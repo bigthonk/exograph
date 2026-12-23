@@ -143,7 +143,9 @@ impl FakeRemotes {
     }
 }
 
-const NO_ANSWER: &str = "git: git ls-remote failed (exit status: 128): nobody is there";
+/// What this program's own remote says of one that does not answer, with the system's
+/// git (`exograph/tests/repo_command.rs` has it from the program).
+const NO_ANSWER: &str = "git: git ls-remote failed (exit status: 128): Git reported an error (check the repository, network and mirror)";
 
 impl ToolSource for FakeRemotes {
     type Set = NoTools;
@@ -423,7 +425,7 @@ fn the_origin_of_a_checkout_is_tracked_only_when_it_answers() {
         // Nothing answers there.
         (
             "http://user:s3cret@127.0.0.1:1/a/b.git",
-            "because its origin http://127.0.0.1:1/a/b.git does not answer (git: git ls-remote failed (exit status: 128): nobody is there);",
+            "because its origin http://127.0.0.1:1/a/b.git does not answer (git: git ls-remote failed (exit status: 128): Git reported an error (check the repository, network and mirror));",
         ),
     ] {
         let mut git = FakeGit::with_repository(&place.code).origin(origin);

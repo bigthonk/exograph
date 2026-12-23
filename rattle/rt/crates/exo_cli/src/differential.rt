@@ -396,11 +396,21 @@ fn differential_repo_is_the_twins_alone() {
         &["repo", "add", "."],
         &["repo", "remove", "a/b"],
         &["repo", "zap"],
+        &["repo", "--help"],
+        &["repo", "-h"],
+        &["repo", "list", "--help"],
     ];
     for args in commands {
         let (code, out, err) = run_ours(args);
         assert!(code == 2 && out.is_empty());
         assert!(err == format!("exograph: unknown command \"repo\"\n\n{}", crate::USAGE).into_bytes());
+    }
+    // The twin prints its help for the last three, which here are no command either.
+    let helps: &[&[&str]] = &[&["repo", "--help"], &["repo", "-h"], &["repo", "list", "--help"]];
+    for args in helps {
+        let (code, out, err) = run_theirs(args);
+        assert!(code == 0 && err.is_empty());
+        assert!(out == exo_cli::USAGE.as_bytes().to_vec());
     }
     let said: &[(&[&str], &str)] = &[
         (&["repo"], "`repo` needs add, remove or list"),
@@ -413,16 +423,20 @@ fn differential_repo_is_the_twins_alone() {
         assert!(code == 2 && out.is_empty());
         assert!(err == format!("exograph: {message}\n\n{}", exo_cli::USAGE).into_bytes());
     }
-    // The flags of `repo add`, given to a command that both programs have.
-    let flags: &[(&[&str], &str, &str)] = &[
-        (&["sync", "--ref", "x", "--root", "/r"], "--ref", "sync"),
-        (&["serve", "--id", "x", "--root", "/r"], "--id", "serve"),
-        (&["credential", "list", "--id"], "--id", "credential-list"),
+    // The flags of `repo add`, given to a command that both programs have: the
+    // argument as this program quotes it (all of `--ref=x`), the flag as the twin names
+    // it, and the twin's name of the command.
+    let flags: &[(&[&str], &str, &str, &str)] = &[
+        (&["sync", "--ref", "x", "--root", "/r"], "--ref", "--ref", "sync"),
+        (&["serve", "--id", "x", "--root", "/r"], "--id", "--id", "serve"),
+        (&["credential", "list", "--id"], "--id", "--id", "credential-list"),
+        (&["sync", "--ref=x", "--root", "/r"], "--ref=x", "--ref", "sync"),
+        (&["serve", "--id=x", "--root", "/r"], "--id=x", "--id", "serve"),
     ];
-    for (args, flag, command) in flags {
+    for (args, quoted, flag, command) in flags {
         let (code, out, err) = run_ours(args);
         assert!(code == 2 && out.is_empty());
-        assert!(err == format!("exograph: unknown option {flag:?}\n\n{}", crate::USAGE).into_bytes());
+        assert!(err == format!("exograph: unknown option {quoted:?}\n\n{}", crate::USAGE).into_bytes());
         let (code, out, err) = run_theirs(args);
         assert!(code == 2 && out.is_empty());
         assert!(err == format!("exograph: {flag} does not apply to `{command}`\n\n{}", exo_cli::USAGE).into_bytes());

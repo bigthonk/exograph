@@ -1,6 +1,6 @@
 //! Tests of `edit`: the reference's unit tests of `src/store/edit.rs`, as far as they
-//! need no git. Those that do are in `exograph/tests/repo_command.rs`, which runs the
-//! program.
+//! need no git. Those that do are in `exo_cli/src/repo_tests.rs`, with git played by a
+//! fake, and `exograph/tests/repo_command.rs` runs the program with the system's git.
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};

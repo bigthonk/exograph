@@ -1147,6 +1147,32 @@ fn a_remote_is_asked_about_refs_as_the_config_writes_them() {
     );
 }
 
+/// A source without the system's git asks over http and https in process. Of any other
+/// URL it says that it cannot ask, and `repo add` prints that as the reason.
+#[test]
+fn a_source_without_git_says_which_remotes_it_cannot_ask() {
+    use exo_cli::ToolSource;
+    let source = crate::Source::new();
+    for url in [
+        "ssh://git@example.test/acme/pay.git",
+        "git@example.test:acme/pay.git",
+        "/srv/code",
+        "file:///srv/code",
+    ] {
+        assert_eq!(
+            source.remote_refs(url, &["HEAD"]),
+            Some(Err(
+                "this build of exograph asks a remote over http and https only".to_string()
+            )),
+            "{url}"
+        );
+    }
+    assert_eq!(
+        crate::NO_TRANSPORT,
+        "this build of exograph asks a remote over http and https only"
+    );
+}
+
 fn status_of(root: &TestRoot, args: &str) -> Value {
     let mut tools = Tools::new();
     call(&mut tools, root, "status", args).unwrap()

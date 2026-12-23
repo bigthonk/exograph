@@ -358,7 +358,8 @@ which the skeleton never is.
     - A remote is asked as the next sync will fetch from it (`ToolSource::remote_refs`),
       not by `git ls-remote`. The reason that follows `does not answer` is therefore
       this program's own, where the original repeats what git wrote.
-    - Whether a remote has a ref given with `--ref` is decided as the fetch decides it
+    - Whether a remote has a ref, one given with `--ref` or the default `HEAD`, is
+      decided as the fetch decides it
       (`exo_tools::remote::names_ref`: the full name, or the name under `refs/`,
       `refs/tags/`, `refs/heads/` or `refs/remotes/`). The original takes any ref that
       ends with `/<name>`, as `git ls-remote` matches a pattern, so it is silent about

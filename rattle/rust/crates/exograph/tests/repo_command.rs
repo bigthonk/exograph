@@ -337,6 +337,81 @@ fn one_command_adds_a_checkout_that_a_server_then_serves() {
     assert_eq!(list["repos"].as_array().unwrap(), []);
 }
 
+/// What this program says of a remote that does not answer, where the original repeats
+/// what git wrote (difference 18 of `exo_cli`).
+const NO_ANSWER: &str = "git: git ls-remote failed (exit status: 128): Git reported an error \
+                         (check the repository, network and mirror)";
+
+/// The remote is asked by the program itself, as a sync would fetch from it: one that
+/// does not answer, and one that answers and has no ref yet. The reference's unit tests
+/// have the first two cases with its own git; here the unit tests play the remote.
+#[test]
+fn a_remote_that_does_not_answer_and_one_that_has_no_ref_yet() {
+    let machine = Machine::new("answers");
+    let dead = "http://127.0.0.1:1/a/b.git";
+
+    // A URL is added as given, and the note says that nothing is there now.
+    let (added, said) = machine.json(&["repo", "add", dead], None);
+    assert_eq!(
+        (added["id"].as_str(), added["url"].as_str()),
+        (Some("127.0.0.1/a/b"), Some(dead))
+    );
+    assert_eq!(
+        said,
+        format!(
+            "exograph: {dead} does not answer now, so nothing is indexed until it does: \
+             {NO_ANSWER}\nexograph: {ADDED}\n"
+        )
+    );
+
+    // A checkout of it is tracked itself.
+    let checkout = machine.repo("work/dead", "render_bilby");
+    machine.git(&checkout, &["config", "remote.origin.url", dead]);
+    let (added, said) = machine.json(&["repo", "add", "work/dead"], None);
+    assert_eq!(added["url"].as_str(), Some(text(&checkout)));
+    assert_eq!(
+        said,
+        format!(
+            "exograph: tracking the local repository itself, {here}, because its origin {dead} \
+             does not answer ({NO_ANSWER}); commits are indexed without a push\nexograph: \
+             {ADDED}\n",
+            here = text(&checkout)
+        )
+    );
+
+    // An origin before the first push answers, with nothing: it is tracked, and the
+    // notes say what is not there.
+    let upstream = machine.dir.join("remote/acme/new.git");
+    std::fs::create_dir_all(&upstream).unwrap();
+    machine.git(&upstream, &["init", "-q", "--bare", "-b", "main"]);
+    let checkout = machine.repo("work/new", "render_numbat");
+    let origin = "https://example.test/acme/new.git";
+    machine.git(&checkout, &["config", "remote.origin.url", origin]);
+    let (added, said) = machine.json(&["repo", "add", "work/new"], None);
+    assert_eq!(
+        (added["id"].as_str(), added["url"].as_str()),
+        (Some("example.test/acme/new"), Some(origin))
+    );
+    assert_eq!(added["refs"], exo_json::parse(r#"["HEAD"]"#).unwrap());
+    assert_eq!(
+        said,
+        format!(
+            "exograph: tracking {origin}, the origin of {here}: what is pushed there is indexed. \
+             To index the local repository instead, unpushed commits included, add \
+             file://{here}\nexograph: the branch you are on, main, is not on the origin, so it \
+             is not indexed\nexograph: {origin} has no ref HEAD now\nexograph: {ADDED}\n",
+            here = text(&checkout)
+        )
+    );
+    // The same remote by its URL, with a branch that is named.
+    let add = ["repo", "add", origin, "--ref", "main", "--id", "n/2"];
+    let (_, said) = machine.json(&add, None);
+    assert_eq!(
+        said,
+        format!("exograph: {origin} has no ref main now\nexograph: {ADDED}\n")
+    );
+}
+
 /// A checkout of a remote is tracked at the remote, with the branch it is on when that
 /// was pushed.
 #[test]
@@ -501,7 +576,8 @@ fn a_directory_is_added_only_when_git_takes_it_for_a_repository() {
     let add = ["repo", "add", &url, "--ref", "release", "--id", "a/b"];
     let (added, said) = machine.json(&add, None);
     assert_eq!(added["refs"], exo_json::parse(r#"["release"]"#).unwrap());
-    assert!(!said.contains("HEAD"), "{said}");
+    // All of standard error: the branch is there, and nothing is said of HEAD.
+    assert_eq!(said, format!("exograph: {ADDED}\n"));
     machine.json(&["repo", "remove", "a/b"], None);
     machine.json(&add, None);
     let twice = [
