@@ -311,7 +311,7 @@ each. `proof_report_test.py` loads both and compares the text.
 - `runs/interrupted.json`, `runs/interrupted.txt`: the same command, interrupted with
   Ctrl-C (SIGINT) while Bazel was building.
 
-Both were made on 2026-12-23 at Exograph `761ba73b363b55220d579752a530ed6e7d6da878` and
+Both were made on 2026-12-23 at Exograph `b68798f5f1bcfe67ccad280386a437e615e0af6d` and
 Rattle `3237c1496bb7566637d2bacf51c67d8c984d4e56`, with Bazel 9.3.1 on x86-64 Linux and the
 compiler `f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0`, by
 
@@ -332,19 +332,20 @@ actions of every kind and does not say which of them were proofs.
 | Verdict | `passed with exceptions` | `incomplete` |
 | Exit code of `run` | 4 | 3 |
 | Bazel's exit code | 0 | 8 |
-| Targets built | 522 of 522 | 271 of 522; 251 `not run` |
-| Tests | 74 `passed` | 8 `passed`, 66 `not run` |
+| Targets built | 522 of 522 | 362 of 522; 160 `not run` |
+| Tests | 74 `passed` | 2 `passed`, 72 `not run` |
 
 The complete run is not all clear for the reasons given above: eight harnesses with proving
 off and four crates that leave test modules unproved. The interrupted run was stopped
-about half a minute in, when 8 tests had passed and 251 targets were still unbuilt.
+a few seconds in, when 2 tests had passed and 160 targets were still unbuilt: the disk
+cache held most of what Bazel had to build, and a busier machine gets less far.
 Every target Bazel had not finished is in it as `not run`, and what had finished
 keeps its result:
 
 ```console
 $ python3 toolchain/proof_report.py cite toolchain/runs/interrupted.json //rust/crates/exo_bignum:exo_bignum //rust/crates/exograph:exograph
-report sha256:20cd634fc788840c14d317f7f655a0e756ac6b36f63241d9e59d21507c3019f8 (interrupted, incomplete)
-exograph 761ba73b363b55220d579752a530ed6e7d6da878, rattle 3237c1496bb7566637d2bacf51c67d8c984d4e56
+report sha256:98bfe8550f18c4dcbfcdb09f82c15074ddb79c583b6f53ea893429a07e65a248 (interrupted, incomplete)
+exograph b68798f5f1bcfe67ccad280386a437e615e0af6d, rattle 3237c1496bb7566637d2bacf51c67d8c984d4e56
 //rust/crates/exo_bignum:exo_bignum: proved
 //rust/crates/exograph:exograph: not run
 ```
