@@ -19,22 +19,26 @@ built from the original, and releases stay so until
 
 | Question | Answer | Rests on |
 |---|---|---|
-| Is SQLite the store? | In the original only. Both rewrites keep their index as plain files under `index/rattle-v1/`. In all three the index is disposable and the files in git are the truth. | What the programs do (section 3). That the contract allows it: **decision 1** |
-| Is there a UI? | Yes, the Brain Inspector stays. The original has it. The port to `rattle/rust/` is open work. | [#34's decision](../decisions/2026-12-21-embedded-ui.md), and the owner's in [#350](https://github.com/bigthonk/exograph/issues/350) |
+| Is SQLite the store? | In the original only. Both rewrites keep their index as plain files under `index/rattle-v1/`. In all three the index is disposable; the truth is the files in the vaults and the git objects in the mirrors. | What the programs do (section 3). That the contract allows it: **decision 1** |
+| Is there a UI? | Yes, the Brain Inspector stays. The original has it when built with the `ui` feature; release 0.1.0 came before it. The port to `rattle/rust/` is open work. | [#34's decision](../decisions/2026-12-21-embedded-ui.md), and the owner's in [#350](https://github.com/bigthonk/exograph/issues/350) |
 | May I add a feature to `src/`? | No. It takes only fixes that the comparison with the rewrite needs. | [The freeze](../decisions/2026-12-23-freeze-the-original.md), rule 2 |
 | Where does new behaviour go? | `rattle/rust/`, with the native twin in `rattle/rt/` where one exists. | The freeze, rule 2, and [RATTLE.md](../RATTLE.md) |
 | Where does #329 go? | Into the rewrite. Not into `src/`. | The freeze, applied in section 5: **decision 2** |
 | May I edit the contract? | Not without a decision note. That covers `docs/CONTRACT.md` and `docs/contract/`. | [Contract version 2 is frozen](../decisions/2026-12-05-contract-v2-frozen.md) |
-| Does Exograph commit my notes? | Not in local mode. A hosted server does, on a timer. | [Contract 7.7](../CONTRACT.md#77-git-in-vaults) |
+| Does Exograph commit my notes? | Not in local mode. A hosted server does, on a timer, unless Rattle built it (section 3). | [Contract 7.7](../CONTRACT.md#77-git-in-vaults) |
 
-When two documents disagree, the later dated decision note wins over the text it names.
-Where no note names the conflict, ask; do not pick the reading that suits the task.
+The order already written down is: `KICKOFF.md` governs, then the contract, then
+`docs/ARCHITECTURE.md`. A change to a rule or to the contract goes in a note under
+`docs/decisions/` ([CONTRIBUTING](../../CONTRIBUTING.md)), so the owner's later decision
+holds over the older text it contradicts. Where no decision covers a conflict, ask; do not
+pick the reading that suits the task.
 
 ## 2. Which directions still bind
 
 **Binds**: follow it in all three programs. **Replaced**: a recorded decision already
 changed it. **Original only**: true of `src/`, and proposed not to bind the rewrites.
-The tables say what a program must do, not that each one already does it.
+**Unclear** and **In conflict** wait for the decision named beside them. The tables say
+what a program must do, not that each one already does it.
 
 ### KICKOFF.md
 
@@ -43,27 +47,33 @@ The tables say what a program must do, not that each one already does it.
 | Truth is in git; everything else is an index that can be deleted and rebuilt | Binds | Contract 0, rules 1 to 3 |
 | "a Markdown vault" for one data owner | Replaced | [One vault per scope](../decisions/2026-12-03-scopes-identity-agents.md) |
 | "one SQLite file per repository plus a catalog"; Store: SQLite with FTS5; text index: FTS5 trigram | Original only | Decision 1 |
+| Language: Rust, one static binary | Binds for what is released | #347 makes the Cargo-built rewrite the product. The native program is Rattle and is not for release |
 | Parsing with tree-sitter, Git through `gix`, MCP through `rmcp` | Original only | [The rewrite's rules](../../rattle/CONVENTIONS.md) allow std only, except in `rattle/rust/platform/`. Decision 3 |
 | No model in the indexing path; eight tools; locations, never summaries; authorship on every line | Binds | Contract 0, 3 and 5 |
 | Naming: `exograph`, never `exo`; agents never publish | Binds | The rewrite's `exograph` crate keeps `publish = false` |
 | Rule 1, no new features, tools, modules or dependencies without asking | Binds | |
 | Rule 1, the cap of ten modules | Unclear | It counts the modules of `src/`. The rewrites have 36 and 37 crates, and no note says how the cap applies. Decision 3 |
-| Rule 2, no feature without a failing evaluation question | Binds | Matching what the original does is not a new feature: a failing fixture or test is enough, as for a fix in [CONTRIBUTING](../../CONTRIBUTING.md) |
-| Rule 6, do not push | Replaced | [Branches may be pushed](../decisions/2026-11-30-commit-and-push.md). `main`, force pushes and merging still need asking |
+| Rule 2, no feature without a failing evaluation question | Binds for new features | Unclear for work that only matches the original, such as the UI port. CONTRIBUTING asks a fix for a failing test instead. Decision 6 |
+| Rule 6, do not push | Replaced in part | [Branches may be pushed](../decisions/2026-11-30-commit-and-push.md). Pushing `main` or tags, force pushes, rewriting history, creating remotes, deleting remote branches and merging still need asking |
 | Rules 4, 5, 7, 8 and 9 (licences, public data, honest numbers, tests, invented rules) | Binds | |
-| Not doing: "Human UI" | Replaced | #34's decision, and #350 |
+| Not doing: "Human UI" | Replaced | The owner decided on a UI in #34 and to keep it in #350. Neither names this line, so it still reads as a ban |
 | Not doing: dashboards, review queues | Replaced in part | The Inspector's [review](../decisions/2026-12-21-api-triage-routes.md) and [activity](../decisions/2026-12-21-api-activity.md) views only |
 | Not doing: embeddings, a graph database, extracted summaries, agent-written SQL, language servers | Binds | |
-| Session plan and its gates | Unclear | Its sessions are done and work now runs from issues. Decision 4 |
+| Rule 3, stop at review gates, and the session plan that sets them | Unclear | Work now runs from issues. The last stage, "Scale and hybrid", is not finished: embeddings are not built. Decision 4 |
 
 ### docs/ARCHITECTURE.md
 
-It describes the original, and says so only by naming `src/`. It stays right for that
-program apart from three lines: the root layout leaves out `index/events-v1.sqlite`; the
-module map lists four commands and omits `init`, `ui` and `demo`; and "What is not built"
-still lists a user interface, which the same file describes under "The web UI". Do not
-read its index, locks or module map as a design for the rewrites. Theirs are in the
-`NOTES.md` of each crate.
+It describes the original, and says so only by naming `src/`. Do not read its index, locks
+or module map as a design for the rewrites. Theirs are in the `NOTES.md` of each crate.
+
+It was not checked line by line here. For the original itself, at least these places are
+out of date:
+
+- The root layout leaves out `index/events-v1.sqlite`.
+- "Local and hosted" says the HTTP server refuses any `Origin`. With `--ui`, the pages and
+  `/api/*` accept the server's own (contract 7.8, row 98).
+- The module map gives four commands and omits `init`, `ui` and `demo`.
+- "What is not built" lists a user interface, which the file describes under "The web UI".
 
 ### Contract, sections 0 to 2
 
@@ -72,7 +82,9 @@ read its index, locks or module map as a design for the rewrites. Theirs are in 
 | 0, the six rules, and the encodings used in tool calls and vault text | Binds | |
 | 0, the SQL column of the encodings | Original only | The rewrites have no SQL |
 | 0, "the binary and the tests load the three files as they are" | Binds for `tools-v2.json` | The two `.sql` files: original only |
-| 1, truth, `mirrors/`, `.lock`, file modes, `index/` always safe to delete | Binds | The vault paths are those of 7.2 |
+| 1, truth, `mirrors/`, `.lock`, file modes, `index/` always safe to delete | Binds | |
+| 1, one `vault/`, and a config with `schema = 1`, `principal` and `[vault]` | Replaced | 7.1 and 7.2: `vaults/` and `schema = 2`. [No command starts](../decisions/2026-12-11-schema-1-withdrawn.md) on the config shown there |
+| 1, "It never runs git here", of the vault | Replaced | 7.7: `git init` for a new vault, and commits in hosted mode |
 | 1, the file names inside `index/` | Original only | Decision 1 |
 | 1, "exograph only reads" `exograph.toml` | Binds | `init` may write a new one and never replaces one (7.8, row 96). #329 runs into this; see section 5 |
 | 1, mirrors change "only by running system git" (also 7.8, row 85) | In conflict | The rewrite fetches in process. Its Cargo build is to use system git for more sources ([#348](https://github.com/bigthonk/exograph/issues/348)). Decision 1 |
@@ -89,7 +101,7 @@ relative to the root; `<repo>` is a repository id.
 |---|---|---|
 | Indexer lease | `index/lease.lock` | `index/rattle-v1/sync.lock` |
 | Notes index | `index/catalog-v1.sqlite` | `index/rattle-v1/vault/index`, `vault/stamp` |
-| Repository index | `index/shards/<repo>-v1.sqlite` | `index/rattle-v1/repos/<repo>/`: `state`, `blobs`, `facts/`, and `refs/<ref>/` with `graph-`, `history-` and `text-<commit>` |
+| Repository index | `index/shards/<repo>-v1.sqlite` | `index/rattle-v1/repos/<repo>/`: `state`, `blobs`, `facts/`, and `refs/<hash of the ref name>/` with `graph-`, `history-` and `text-<commit>` |
 | What the remote was last seen at | Columns in the catalog | `index/rattle-v1/repos/<repo>/remote` |
 | Live activity | `index/events-v1.sqlite` | None yet |
 | Config, notes, mirrors, credentials, write lock | `exograph.toml`, `vaults/`, `mirrors/<repo>.git`, `credentials/`, `.lock` | The same files |
@@ -120,8 +132,9 @@ mirrors.
 Live history is a convenience, never evidence. Deleting it loses recent activity and
 nothing else, and no tool reads it. [Its decision](../decisions/2026-12-21-live-activity-events.md)
 binds any port: the file stays under `index/`, is bounded (1,000 events a session, 5,000
-in all, 24 hours), holds no note text, and never slows a call. The rewrite's file name and
-format are open. [#446](https://github.com/bigthonk/exograph/pull/446) proposes one, and
+in all, 24 hours), holds no note text, and never slows a call. Each viewer gets only the
+events its chain and vaults allow, checked again while a stream runs. The rewrite's file
+name and format are open. [#446](https://github.com/bigthonk/exograph/pull/446) proposes one, and
 [#363](https://github.com/bigthonk/exograph/issues/363) asks that it be settled with the
 port's integration owner. This file does not choose it.
 
@@ -132,8 +145,10 @@ port's integration owner. This file does not choose it.
   person's to make.
 - So a fresh note is an untracked file. Cloning or pushing a vault does not back it up.
   Copy the files, hidden ones included.
-- **A hosted server commits** the vaults it wrote, every `[hosted] commit_seconds` and
-  when it stops. The original and the Cargo build of `rattle/rust/` do this. The Rattle
+- **A hosted server commits.** Its first commit takes in every vault that has a `.git`,
+  with whatever is uncommitted there, such as notes written earlier in local mode. After
+  that it commits the vaults written since, every `[hosted] commit_seconds` and when it
+  stops. The original and the Cargo build of `rattle/rust/` do this. The Rattle
   builds cannot start git, so they leave hosted vaults uncommitted.
 - This is about users' vaults. The rule on commits to this repository is KICKOFF rule 6,
   as changed in section 2.
@@ -145,16 +160,26 @@ asks for once the original is removed. It does not exist yet: use the middle col
 
 | Part | Original (frozen) | Rewrite | Native twin | After #352 |
 |---|---|---|---|---|
-| Program and command line | `src/main.rs` | `rattle/rust/crates/exograph/`, `rattle/rust/crates/exo_cli/` | `rattle/rt/crates/exograph/`, `rattle/rt/crates/exo_cli/` | `crates/`, `rattle/crates/` |
+| Program and command line | `src/main.rs`, `src/mcp/clients.rs` | `rattle/rust/crates/exograph/`, `rattle/rust/crates/exo_cli/` | `rattle/rt/crates/exograph/`, `rattle/rt/crates/exo_cli/` | `crates/`, `rattle/crates/` |
 | Config and `init` | `src/store/config.rs`, `src/store/init.rs` | `rattle/rust/crates/exo_config/` | `rattle/rt/crates/exo_config/` | same pattern |
 | Index, `sync`, indexer | `src/store/`, `src/mcp/server.rs` | `rattle/rust/crates/exo_tools/` | `rattle/rt/crates/exo_tools/` | same pattern |
 | The eight tools | `src/mcp/tools/` | `rattle/rust/crates/exo_tools/` | `rattle/rt/crates/exo_tools/` | same pattern |
 | MCP and HTTP | `src/mcp/` | `rattle/rust/crates/exo_mcp/`, `rattle/rust/crates/exo_http/` | `rattle/rt/crates/exo_mcp/`, `rattle/rt/crates/exo_http/` | same pattern |
+| `exograph demo` | `src/demo.rs` | Open: [#469](https://github.com/bigthonk/exograph/issues/469) | None | |
+| Identities, reach, credentials | `src/access/` | `rattle/rust/crates/exo_access/` | `rattle/rt/crates/exo_access/` | same pattern |
+| Mirrors: reading | `src/git/` | `rattle/rust/crates/exo_git/` | `rattle/rt/crates/exo_git/` | same pattern |
+| Mirrors: clone and fetch | `src/git/mirror.rs` | `rattle/rust/crates/exo_fetch/`, `rattle/rust/crates/exo_smart/` | the same names under `rattle/rt/crates/` | same pattern |
+| History, diffs, blame | `src/history/` | `rattle/rust/crates/exo_history/`, `rattle/rust/crates/exo_diff/` | the same names | same pattern |
+| Symbols and the code graph | `src/syntax/` | `rattle/rust/crates/exo_syntax/`, `rattle/rust/crates/exo_graph/`, `rattle/rust/crates/exo_code/` | the same names | same pattern |
+| Text search | `src/text/` | `rattle/rust/crates/exo_text/`, `rattle/rust/crates/exo_search/`, `rattle/rust/crates/exo_regex/` | the same names | same pattern |
 | Notes: parse, index, write | `src/vault/` | `rattle/rust/crates/exo_vault/`, `rattle/rust/crates/exo_notes/`, `rattle/rust/crates/exo_write/` | the same names under `rattle/rt/crates/` | same pattern |
 | Starting programs, signals | in the modules above | `rattle/rust/platform/` | None: Rattle cannot start a process | not named by #352 |
 | UI server | `src/mcp/api/`, `src/mcp/events/` | Open: #350 | None planned in #350 | |
 | UI pages | `ui/` | the same `ui/` | | `ui/` |
-| What the original does | `tests/` | `fixtures/compat/`, played by `rattle/rust/compat/` | compared with the rewrite | `fixtures/`, `tests/` |
+| What the original does | `tests/` | `fixtures/compat/`, played through `rattle/rust/compat/` | compared with the rewrite | `fixtures/`, `tests/` |
+
+In `rattle/rust/`, `cargo test --locked -p exo_cli -p exograph --test reference` compares
+the rewrite with those fixtures.
 
 The freeze note names `src/` only, while #347 names `src/` and `tests/`. Decision 5
 settles what that means for `tests/`.
@@ -181,20 +206,22 @@ each at `e6500a49e`, on a scratch root with a server running:
 
 **Proposed resolution (decision 2):**
 
-1. #329 stays open and is built in `rattle/rust/`: the command in `exo_cli` and
-   `exo_config`, following the config and answering `sync` in `exo_tools`. The native
-   twins change with it, because their tests compare answers and usage text.
-2. #339 is not merged into `src/`. Its decision note and tests are the best description of
+1. #329 stays open. As a new feature it first needs its failing evaluation question; the
+   acceptance scenario in the issue, several servers and one command, is the one to write.
+2. It is built in `rattle/rust/`: the command in `exo_cli` and `exo_config`, following the
+   config and answering `sync` in `exo_tools`. The native twins change with it, because
+   their tests compare answers and usage text.
+3. #339 is not merged into `src/`. Its decision note and tests are the best description of
    the wanted behaviour, such as what a half-written file or a changed URL does. They
    carry over; its handling of SQLite files does not.
-3. Two parts change the contract, so each needs a decision note and a row in 7.8 first:
+4. Two parts change the contract, so each needs a decision note and a row in 7.8 first:
    a command that **writes** `exograph.toml`, and any new field in `status`, such as
    #339's `server.config_error`. An MCP tool for adding repositories stays out, as #329
    itself says.
-4. Wherever a compatibility fixture shows the change, it is marked `deliberate` in
+5. Wherever a compatibility fixture shows the change, it is marked `deliberate` in
    `fixtures/compat/differences.json` with its reason. The tag does not move and nothing
    is recorded again.
-5. It does not hold up #352, which lists #329 only in case it lands in the original.
+6. It does not hold up #352, which lists #329 only in case it lands in the original.
    Following the config can start now. Adding a local checkout also needs #348.
 
 **What it costs.** People on a release built from the original keep
@@ -215,12 +242,13 @@ note records that as a debt, not as leave for the next feature.
 | 1 | Do section 2 of the contract, the file names inside `index/`, and "only by running system git" bind the rewrites? | No. Each program keeps its own index under `index/`, held to contract 0 and to "always safe to delete". | A new decision note, a row in contract 7.8, and KICKOFF's store and text index rows |
 | 2 | Is #329 built in the rewrite only? | Yes, as in section 5. | #329 and #339, by comment. The contract parts get notes of their own |
 | 3 | Do KICKOFF's module cap and library choices apply to the rewrites? | The library choices do not. In place of the cap, a new crate or outside dependency needs asking. | KICKOFF rule 1 and its decision table |
-| 4 | Is KICKOFF's session plan finished? | Yes: keep it as a dated record. The contract, releases and merges still wait for the owner. | A dated line above the plan |
+| 4 | Is KICKOFF's session plan, with the gates of rule 3, still how work is run? | No: close it as a dated record, and move its unfinished stage to issues. Changes to the contract, releases and merges still wait for the owner. | KICKOFF rule 3, a dated line above the plan, and the "stage 5" of its embeddings line |
 | 5 | Does the freeze cover `tests/`? | Yes for new behaviour of the original. Tests may still change to run against the rewrite, or to cover files outside `src/`. | A dated line in the freeze note |
+| 6 | Does work that only matches the original need a failing evaluation question? | No: a failing compatibility fixture or test is enough. | KICKOFF rule 2, by a dated line |
 
-Whatever is decided, two plain corrections are due: KICKOFF's "Human UI" line should
-point to #34's decision, and `docs/ARCHITECTURE.md` should say at the top that it
-describes the original and lose the three stale lines of section 2.
+Two plain corrections are due whatever is decided, and also wait for approval: KICKOFF's
+"Human UI" line should point to #34's decision, and `docs/ARCHITECTURE.md` should say at
+the top that it describes the original, with the places listed in section 2 corrected.
 
 **Records stay as they were written.** Decision notes, audits and `docs/archive/` keep
 their dates and text. A note that is overtaken gets one dated line pointing to the newer
