@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Exograph · Identity proposals</title>
+<style>
+  * { box-sizing: border-box }
+  body {
+    margin: auto;
+    padding: 4vw;
+    max-width: 1380px;
+    background: #eef1f5;
+    color: #12141a;
+    font: 16px/1.5 system-ui, sans-serif;
+  }
+  img { display: block }
+  a { color: #4338ca; text-underline-offset: .2em }
+  a:focus-visible, input:focus-visible { outline: 3px solid #4338ca; outline-offset: 4px }
+  h1, h2, p, figure, fieldset { margin: 0 }
+  h1 { font-size: clamp(24px, 4vw, 40px); letter-spacing: -.04em }
+  h2 { font-size: 18px; margin: 2em 0 .7em }
+  fieldset { border: 0; padding: 0; margin-block: 1em }
+  label { display: inline-block; margin-right: 1em; padding: .6em 0; cursor: pointer }
+  input { accent-color: #4338ca }
+  body:has(#index:checked) .orbit, body:has(#orbit:checked) .index { display: none }
+  .row, .logo, .sizes, nav { display: flex; align-items: center }
+  .row { flex-wrap: wrap }
+  .sizes, nav { justify-content: space-between; gap: 16px; padding: 24px; flex-wrap: wrap }
+  .sizes { flex: 1; background: white }
+  .dark { background: #12151b; color: #eef0f4 }
+  .logo { gap: .35em; font-size: 28px }
+  .logo img { width: 1em }
+  .logo .name { width: 4.7em }
+  .icons { display: flex; gap: 16px; align-items: center }
+  .landing { background: white }
+  nav { border-bottom: 1px solid #d5dae3 }
+  /* Keep each SVG on the surface it was designed for. Controls use system colours. */
+  .sizes, nav .logo, .atlas .logo, .social { forced-color-adjust: none }
+  nav .logo { background: white }
+  .hero { text-align: center; padding: 5% 4% }
+  .hero strong { display: block; font-size: clamp(32px, 6.4vw, 88px); letter-spacing: -.065em; line-height: 1.06 }
+  .hero span { color: #4338ca }
+  body:has(#orbit:checked) .hero span { color: #0b6e7a }
+  .hero p { max-width: 36em; margin: 1.4em auto; font-size: clamp(16px, 1.7vw, 22px); color: #3f4754 }
+  @media (max-width: 480px) {
+    nav { padding: 16px; gap: 8px; font-size: 14px }
+    nav .logo { font-size: 21px }
+    .hero { padding-block: 32px }
+  }
+  .atlas { position: relative; margin: 0 5%; container-type: inline-size }
+  .atlas > img { width: 100% }
+  /* Cover only the contents of the existing 239 × 55 sidebar header. */
+  .atlas .logo {
+    position: absolute; inset: 0 auto auto 0;
+    width: 17.57%; height: 6.7%; padding-left: 1.47cqw; font-size: 1.62cqw;
+    background: #12151b;
+  }
+  figcaption { padding: 16px 5%; color: #3f4754; font-size: 14px }
+  .social {
+    container-type: inline-size;
+    aspect-ratio: 2;
+    background: #0b0d11 url(terrain.svg) right center / 50% 100% no-repeat;
+    color: #eef0f4;
+  }
+  .social .logo { padding: 12cqw 0 0 6.25cqw; font-size: 6.5cqw }
+  .social p { margin: 2.6cqw 0 0 6.25cqw; font-size: 3.4cqw; line-height: 1.18; letter-spacing: -.04em }
+  .social small { display: block; margin: 4.4cqw 0 0 6.25cqw; color: #c2c8d4; font: 1.7cqw ui-monospace, monospace }
+</style>
+
+<main>
+<h1>Exograph identity proposals</h1>
+<fieldset>
+  <legend>Choose a mark to preview across all three surfaces.</legend>
+  <label><input type="radio" name="mark" id="index" checked> A · Index</label>
+  <label><input type="radio" name="mark" id="orbit"> B · Orbit</label>
+</fieldset>
+
+<h2>App marks · 16, 24 and 32 px</h2>
+<div class="row">
+  <div class="sizes">
+    <div class="logo">
+      <img class="index" src="index-light.svg" alt=""><img class="orbit" src="orbit-light.svg" alt="">
+      <img class="name" src="wordmark-light.svg" alt="Exograph">
+    </div>
+    <div class="icons index">
+      <img src="index-light.svg" width="16" alt="Index"><img src="index-light.svg" width="24" alt=""><img src="index-light.svg" width="32" alt="">
+    </div>
+    <div class="icons orbit">
+      <img src="orbit-light.svg" width="16" alt="Orbit"><img src="orbit-light.svg" width="24" alt=""><img src="orbit-light.svg" width="32" alt="">
+    </div>
+  </div>
+  <div class="sizes dark">
+    <div class="logo">
+      <img class="index" src="index-dark.svg" alt=""><img class="orbit" src="orbit-dark.svg" alt="">
+      <img class="name" src="wordmark-dark.svg" alt="Exograph">
+    </div>
+    <div class="icons index">
+      <img src="index-dark.svg" width="16" alt="Index"><img src="index-dark.svg" width="24" alt=""><img src="index-dark.svg" width="32" alt="">
+    </div>
+    <div class="icons orbit">
+      <img src="orbit-dark.svg" width="16" alt="Orbit"><img src="orbit-dark.svg" width="24" alt=""><img src="orbit-dark.svg" width="32" alt="">
+    </div>
+  </div>
+</div>
+
+<h2>Sample landing page</h2>
+<section class="landing">
+  <nav>
+    <div class="logo">
+      <img class="index" src="index-light.svg" alt=""><img class="orbit" src="orbit-light.svg" alt="">
+      <img class="name" src="wordmark-light.svg" alt="Exograph">
+    </div>
+    <a href="https://github.com/bigthonk/exograph">View on GitHub ↗</a>
+  </nav>
+  <div class="hero">
+    <strong>Switch assistants.<br><span>Keep the thread.</span></strong>
+    <p>Exograph keeps your team’s Markdown notes alongside your code history. Ask your AI assistant who recorded a decision and which sources they cited.</p>
+    <a href="#atlas">See the Atlas ↓</a>
+  </div>
+  <figure id="atlas">
+    <div class="atlas">
+      <img src="atlas.png" alt="Brain Atlas showing the synthetic Larkspur team’s platform notes grouped by folder.">
+      <div class="logo">
+        <img class="index" src="index-dark.svg" alt=""><img class="orbit" src="orbit-dark.svg" alt="">
+        <img class="name" src="wordmark-dark.svg" alt="Exograph">
+      </div>
+    </div>
+    <figcaption>Atlas with the proposed logo over the sidebar header. <a href="atlas.png">Open the original screenshot</a></figcaption>
+  </figure>
+</section>
+
+<h2>Social preview · 1280 × 640</h2>
+<div class="social">
+  <div class="logo">
+    <img class="index" src="index-dark.svg" alt=""><img class="orbit" src="orbit-dark.svg" alt="">
+    <img class="name" src="wordmark-dark.svg" alt="Exograph">
+  </div>
+  <p>Shared memory for<br>people and AI assistants.</p>
+  <small>github.com/bigthonk/exograph</small>
+</div>
+<p><a class="index" href="social-index.png">Open Index PNG</a><a class="orbit" href="social-orbit.png">Open Orbit PNG</a></p>
+</main>
+</html>
