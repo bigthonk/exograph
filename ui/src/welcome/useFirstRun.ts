@@ -41,16 +41,20 @@ export function useFirstRun(
   // before replacing the Atlas. Keep it mounted while the check is pending.
   // Keep a failed check and its RetryLater countdown across filters and Live
   // toggles. Allow an explicit retry there without replacing a filtered map.
-  const [retry, setRetry] = useState<ApiError | 'requested'>();
+  const [retry, setRetry] = useState<ApiError | { forOverview: AtlasSnapshot['overview'] }>();
   const check =
     empty && !overview?.cut && snapshot.asOf === null && (enabled || retry !== undefined);
-  const failure = retry === 'requested' ? undefined : retry;
-  // An explicit retry owns its request until it settles, even while a vault
-  // listing temporarily makes the overview ineligible for Welcome.
-  const query = retry === 'requested' || (check && !failure);
+  const requested = retry !== undefined && 'forOverview' in retry;
+  const failure = requested ? undefined : retry;
+  // A vault listing keeps the same overview, so an explicit retry can finish.
+  // A newly accepted overview needs its own counts, even on returning to Now.
+  const query = requested || (check && !failure);
   const { data, loading, error: statusError, reload } = useToolQuery('status', query ? {} : null);
-  if (statusError) setRetry(statusError);
-  else if (retry === 'requested' && !loading && data) setRetry(undefined);
+  if (requested && retry.forOverview !== overview) {
+    setRetry(undefined);
+    reload();
+  } else if (statusError) setRetry(statusError);
+  else if (requested && !loading && data) setRetry(undefined);
   useEffect(() => {
     // A disabled query keeps its previous answer. Invalidate it without a
     // request so returning from a deep link waits for fresh counts.
@@ -80,7 +84,7 @@ export function useFirstRun(
     check,
     error: failure,
     reload: () => {
-      setRetry('requested');
+      setRetry({ forOverview: overview });
       reload();
     },
   };

@@ -302,6 +302,53 @@ it('keeps an explicit status retry pending while a filtered Atlas lists a vault'
   expect(call).toHaveBeenCalledTimes(2);
 });
 
+it('requires fresh status after a date change supersedes an explicit retry', async () => {
+  const source = { path: 'sources/rota.md', title: 'On call' };
+  const client = graphClient({
+    answer: (query) =>
+      query.vault && !query.as_of
+        ? { ...empty, vaults: [{ id: 'eng', notes: 0, sources: [source] }] }
+        : empty,
+  });
+  let finish: (() => void) | undefined;
+  const stale = new Promise<typeof fresh>((resolve) => {
+    finish = () => resolve(fresh);
+  });
+  let finishCurrent: (() => void) | undefined;
+  const current = new Promise<typeof fresh>((resolve) => {
+    finishCurrent = () => resolve({ ...fresh, vault: { ...fresh.vault, notes: 1 } });
+  });
+  const call = vi
+    .spyOn(client, 'call')
+    .mockRejectedValueOnce(new ApiError(503, 'internal', 'Busy'))
+    .mockReturnValueOnce(stale)
+    .mockReturnValue(current);
+  const router = renderApp(client);
+  await userEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+  expect(call).toHaveBeenCalledTimes(2);
+  await act(() => router.navigate('/atlas?vault=eng&as_of=2026-01-01'));
+  await waitFor(() =>
+    expect(client.graphCalls).toContainEqual({ vault: 'eng', as_of: '2026-01-01' }),
+  );
+  await screen.findByText('No notes you can read yet.');
+  const beforeReturn = client.graphCalls.length;
+  await act(() => router.navigate('/atlas'));
+  await waitFor(() =>
+    expect(client.graphCalls.slice(beforeReturn)).toContainEqual({ vault: 'eng' }),
+  );
+  await waitFor(() => expect(call).toHaveBeenCalledTimes(3));
+  await act(async () => {
+    finish?.();
+    await stale;
+  });
+  expect(call.mock.calls[1]?.[2]?.signal?.aborted).toBe(true);
+  expect(screen.queryByText('Try the sample')).toBeNull();
+  finishCurrent?.();
+  expect(await screen.findByText('No notes you can read yet.')).toBeVisible();
+  expect(screen.queryByText('Try the sample')).toBeNull();
+  expect(await screen.findByRole('heading', { name: 'Atlas', level: 1 })).toBeVisible();
+});
+
 it('honours a status retry delay across Live firing changes and local filters', async () => {
   const client = graphClient({ answer: () => empty, tools: { status: fresh } });
   const call = vi
