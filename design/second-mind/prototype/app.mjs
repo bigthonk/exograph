@@ -306,7 +306,11 @@ narrow.addEventListener('change', () => {
   const inPanel = panel.contains(had);
   draw(false);
   // What had focus in the panel was drawn again; under a drawer nothing else may have it.
-  if (inPanel && had?.id) document.getElementById(had.id)?.focus();
+  const again = inPanel && had?.id ? document.getElementById(had.id) : null;
+  again?.focus();
+  if (had instanceof HTMLTextAreaElement && again instanceof HTMLTextAreaElement) {
+    again.setSelectionRange(had.selectionStart, had.selectionEnd, had.selectionDirection);
+  }
   if ((inPanel || covered()) && !panel.contains(document.activeElement)) panelHeading()?.focus();
 });
 

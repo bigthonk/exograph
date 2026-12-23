@@ -70,9 +70,9 @@ Then the second prototype. Press Start again, close that tab, and open the other
 address in a new tab, on "After the correction" and with nothing chosen. Let the person look
 for two minutes, and ask for T5, T6 and T8 again, each from its own story as before. Score nothing here.
 
-When a task is not right, score it, say "Let us go on from here", and set the page up for the
-next one as this table says. Say nothing about the answer. The next task is then scored as
-any other, with a note that you set it up.
+Before T5 and T8, set the page up as this table says for everyone, right or wrong. Before
+the others, do so only when the task before was not right, and note that you did. Say "Let us
+go on from here", and nothing about the answer. Then score the task as any other.
 
 | Before | Set the page to |
 |---|---|
@@ -81,7 +81,7 @@ any other, with a note that you set it up.
 | T6 | The release check, opened from the line that cites it |
 | T7 | The overview, with nothing chosen |
 | T8 | "Before the correction", from its start |
-| T9 | The line they wrote; if there is none, write Friday, citing the release check |
+| T9 | Unless a line of theirs has replaced Thursday: Start again, then replace Thursday with Friday yourself, citing the release check, and leave the new line open |
 
 T4 matters most. A person who answers "because of the accessibility review" has been
 misled by the page, however quick they were.
@@ -94,10 +94,11 @@ Give each task one of four scores:
 - **aided**: right after one prompt, "What would you try next?". Give it at half the time
   limit when there is no answer yet, or at once when they say they are stuck. Never give it
   sooner, or twice.
-- **wrong**: the last answer is not right, however sure of it they are, prompted or not. Write
+- **wrong**: they gave an answer and the last one is not right, also when the time ran out
+  after it, however sure of it they are, prompted or not. Write
   down their words, and whether they were sure. For T4 "probably the review" is wrong. "It
   does not say, the AI thinks it was the review" is right.
-- **not done**: no answer, gave up, or out of time.
+- **not done**: they gave up or the time ran out, and they had given no answer.
 
 Note the time, the first thing used, and their words. Afterwards ask, of each prototype, "In
 one sentence, what was that page for?", and which they would open tomorrow, and why.

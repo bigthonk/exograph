@@ -499,6 +499,9 @@ for (const view of ['map', 'list']) {
         assert.equal(await focused(page), 'draft-text');
         await page.setViewportSize(PHONE);
         await until('focus stays in the draft', async () => (await focused(page)) === 'draft-text');
+        // The words were selected to be replaced, and still are.
+        await page.keyboard.type('Saturday.');
+        assert.equal(await page.locator('#draft-text').inputValue(), 'Saturday.');
         await page.setViewportSize(WIDE);
         await panel(page).getByRole('button', { name: 'Cancel' }).click();
         await page.getByRole('button', { name: 'Overview' }).focus();
