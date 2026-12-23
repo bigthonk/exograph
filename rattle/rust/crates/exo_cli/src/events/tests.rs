@@ -660,3 +660,65 @@ fn check_filtered_tail(poll_before_transfer: bool, hidden_reads: u64) {
     assert_eq!(data(next(&mut stream))["tool"].as_str(), Some("read"));
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_slow_read_invalidated_by_transfer_restarts_at_the_last_delivery() {
+    let dir = root();
+    fs::write(
+        dir.join("exograph.toml"),
+        ORG.replace("person:alice", "person:bob"),
+    )
+    .unwrap();
+    let mut stream = open(&dir, &Map::new(), None);
+    call(&dir, "person:alice", "http", "status", "{}", "{}");
+    let args = ObjectBuilder::new()
+        .field("repo", "sample")
+        .field("path", "x".repeat(12_000))
+        .build()
+        .to_string();
+    for _ in 0..100 {
+        call(&dir, "person:bob", "http", "read", &args, "{}");
+    }
+    call(&dir, "agent:bot", "http", "map", "{}", "{}");
+    flush();
+    assert_eq!(data(next(&mut stream))["seq"].as_u64(), Some(1));
+    assert_eq!(stream.next(Duration::ZERO), Next::Idle);
+    assert_eq!(stream.cursor.as_ref().unwrap().seq, 102);
+    assert_eq!(stream.delivered.as_ref().unwrap().seq, 1);
+
+    // Finish reading under the old viewer, but let its lease expire before
+    // the first frame is handed out. Avoid relying on actual disk latency.
+    call(&dir, "person:alice", "http", "read", "{}", "{}");
+    flush();
+    stream.fill().unwrap();
+    assert_eq!(stream.pending.len(), 1);
+    fs::write(dir.join("exograph.toml"), ORG).unwrap();
+    stream.checked = Instant::now() - RECHECK;
+    assert_eq!(data(next(&mut stream))["seq"].as_u64(), Some(102));
+    assert_eq!(data(next(&mut stream))["seq"].as_u64(), Some(103));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_transfer_between_batches_applies_to_the_257th_row() {
+    let dir = root();
+    fs::write(
+        dir.join("exograph.toml"),
+        ORG.replace("person:alice", "person:bob"),
+    )
+    .unwrap();
+    let mut stream = open(&dir, &Map::new(), None);
+    call(&dir, "person:alice", "http", "status", "{}", "{}");
+    for _ in 0..255 {
+        call(&dir, "agent:bot", "http", "map", "{}", "{}");
+    }
+    call(&dir, "agent:bot", "http", "read", "{}", "{}");
+    flush();
+    assert_eq!(data(next(&mut stream))["seq"].as_u64(), Some(1));
+    assert_eq!(stream.cursor.as_ref().unwrap().seq, 256);
+    assert!(stream.pending.is_empty());
+    fs::write(dir.join("exograph.toml"), ORG).unwrap();
+    stream.checked = Instant::now() - RECHECK;
+    assert_eq!(data(next(&mut stream))["seq"].as_u64(), Some(257));
+    fs::remove_dir_all(dir).unwrap();
+}

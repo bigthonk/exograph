@@ -323,7 +323,8 @@ impl Stream {
                 self.recheck()?;
             }
             if self.pending.is_empty() {
-                self.delivered = self.cursor.clone();
+                // A fill advances the scan cursor through hidden calls. Keep
+                // the last delivery for a stale batch that needs rechecking.
                 self.fill()?;
             }
             // A disk read can outlive the viewer check at the start of fill.
