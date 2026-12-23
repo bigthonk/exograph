@@ -262,6 +262,7 @@ main {
   stroke-width: 1.25;
 }
 .edge {
+  fill: none;
   stroke: var(--edge-relation);
   stroke-width: 1.25;
 }
@@ -327,6 +328,14 @@ marker.depends {
 .decision-row .text,
 .row .text {
   font-weight: 500;
+}
+.card .text,
+.card .was {
+  /* A long decision is whole in the panel; on a card it must leave room for the others. */
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
 }
 .card[data-kind='source'],
 .card[data-kind='gone'] {

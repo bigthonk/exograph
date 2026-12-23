@@ -87,6 +87,8 @@ export function sceneOf(memory, shown, { others, fresh }) {
     if (note.path === chosen?.note || (!others && !related)) continue;
     const quiet = shown.level !== 'overview' && !related && note.path !== shown.selection.note;
     const own = memory.decisions.filter((d) => d.note === note.path);
+    // What stands where the open decision's own lines and sources go is out of view.
+    if (!related && covers(at.x, at.y)) continue;
     if (own.length === 0) {
       const line = memory.lines.find((l) => l.loc.note === note.path);
       if (line && dayOf(line) > day) continue;
@@ -119,6 +121,13 @@ export function sceneOf(memory, shown, { others, fresh }) {
     }
   }
   return { nodes, edges, focus };
+
+  /** @param {number} x @param {number} y */
+  function covers(x, y) {
+    return nodes.some(
+      (n) => focus.includes(n.key) && Math.abs(n.x - x) < 200 && Math.abs(n.y - y) < 165,
+    );
+  }
 
   /** @param {string} key */
   function noteOfKey(key) {

@@ -216,6 +216,21 @@ export class GraphView {
       const a = boxes.get(e.from);
       const b = boxes.get(e.to);
       if (!a || !b || (!camera && e.kind !== 'replaced')) continue;
+      const between = [...boxes.values()].filter(
+        (c) => c.x === a.x && c.x === b.x && (c.y - a.y) * (c.y - b.y) < 0,
+      );
+      if (between.length > 0) {
+        // Another card stands on the straight way down: go round it on the right.
+        const right = Math.max(...between.map((c) => c.x + c.w)) + 24;
+        const [x1, x2, middle] = [a.x + a.w + 4, b.x + b.w + 8, (a.y + b.y) / 2];
+        const d = `M${x1} ${a.y}C${right} ${a.y} ${right} ${a.y} ${right} ${middle}S${right} ${b.y} ${x2} ${b.y}`;
+        shapes.push(svg('path', { class: `edge ${e.kind}`, d }));
+        const word = h('span', { class: `edge-word ${e.kind}` }, e.label);
+        word.style.left = `${right}px`;
+        word.style.top = `${b.y - (b.y - a.y) * 0.2}px`;
+        words.push(word);
+        continue;
+      }
       const [p, q] = [border(a, b, 4), border(b, a, 8)];
       shapes.push(
         svg('line', {

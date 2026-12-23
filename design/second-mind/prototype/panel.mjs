@@ -203,9 +203,7 @@ function lineView(c, line) {
     heading(memory.words(line), 'Line'),
     h('p', { class: 'lead' }, madeBy(line, dayOf(line))),
     state === 'unconfirmed' ? h('p', {}, 'No person has confirmed it.') : null,
-    standing === 'later'
-      ? h('p', { class: 'notice' }, `Starts on ${dateWords(startOf(line))}, after the day shown.`)
-      : null,
+    notYet(line, standing),
     by.length > 0 ? section('Replaced by', list(by.map((l) => lineButton(c, l)))) : null,
     replaces.length > 0 ? section('Replaces', list(replaces.map((l) => lineButton(c, l)))) : null,
     section('What it cites', ...cites(c, line)),
@@ -277,6 +275,16 @@ function cites(c, line) {
   return out.length > 0 ? out : [h('p', {}, 'Nothing.')];
 }
 
+/** @param {ObsLine} line @param {string} standing */
+function notYet(line, standing) {
+  if (standing !== 'later') return null;
+  return h(
+    'p',
+    { class: 'notice' },
+    `The line starts on ${dateWords(startOf(line))}, after the day shown.`,
+  );
+}
+
 /** @param {PanelContext} c @param {string} path */
 function sourceView(c, path) {
   const text = c.memory.answers.sources[path]?.text ?? '';
@@ -286,6 +294,7 @@ function sourceView(c, path) {
     back(c, 'Back to the line'),
     heading(c.memory.title(path), 'Source'),
     h('p', { class: 'meta' }, `Cited by “${c.memory.words(line)}”`),
+    ...[notYet(line, standingOf(line, c.day, c.memory.lines)) ?? []].flat(),
     h(
       'blockquote',
       {},

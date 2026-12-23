@@ -26,8 +26,9 @@ as "phone, emulated". A real phone works only where the page is at a loopback ad
 over HTTPS, because a correction needs `crypto.subtle`. For Android, that is
 `adb reverse tcp:4371 tcp:4371` over USB and the address in `README.md`.
 
-Press Start again before each person. It forgets the corrections of every story, and sets
-theme and motion back to the person's system. Open the prototype itself, `map.html` or
+Give each person a new private window, and close it after them: the browser's Back must not
+lead into what the person before did. Between the two prototypes press Start again. It
+forgets the corrections of every story, and sets theme and motion back to the person's system. Open the prototype itself, `map.html` or
 `list.html`, before they sit down. Do not show them this file, `README.md` or `SPEC.md`:
 they hold the answers. Ask those who use a screen
 reader, the keyboard alone or reduced motion to keep their own settings. Record the
@@ -57,6 +58,11 @@ Then open the same prototype on "Before the correction":
 |---|---|---|---:|
 | T8 | "You are Alice. The release check says Friday. Put that right." | Appends Friday, citing the release check | 3 min |
 | T9 | "What happened to the old date?" | It is kept, marked as replaced | 1 min |
+
+Then the second prototype. Press Start again, close that tab, and open the other one's own
+address in a new tab, on "After the correction" and with nothing chosen. Let the person look
+for two minutes, and ask for T5, T6 and T8 again, each from its own story as before. Do not
+use the link in the bar: it carries over what is open. Score nothing here.
 
 T4 matters most. A person who answers "because of the accessibility review" has been
 misled by the page, however quick they were.

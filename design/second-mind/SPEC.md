@@ -31,6 +31,8 @@ Rules for both:
   panel say the same thing. The drawn lines are hidden from assistive technology.
 - One earlier line stands beside what holds: the one that is open, else the latest. When
   others lie between, the drawn line says "2 changes later", not "replaced by".
+- A card shows four lines of text at most; the panel has the rest. No drawn line runs through
+  a card. An unrelated card that stands where the open decision needs room is out of view.
 - A line beside the decision is joined by "same note". It is never drawn or told as a cause.
 
 The prototypes hold five notes, so every card is a button in reading order and the arrow
@@ -67,7 +69,7 @@ language first, technical details last and closed.
 | An earlier day | A banner with Return to now. Correct stays visible, off, with its reason |
 | A name that is not here | "That is not in a vault you can read.", over the nearest level that is |
 | A day the server refuses | "“2026-02-30” is not a date.", and the last good day stays |
-| A line still to start | "Starts on 20 Dec 2026, after the day shown." |
+| A line still to start | "The line starts on 20 Dec 2026, after the day shown.", on the line and on its source |
 | Just written | "Added, indexing…" in the panel, "New" on the card |
 
 ## 4. Small screens

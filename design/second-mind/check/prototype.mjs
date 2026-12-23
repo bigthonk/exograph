@@ -356,6 +356,81 @@ for (const view of ['map', 'list']) {
     }),
   );
 
+  check(`${view}: no line runs through a card, and no card lies on another`, () =>
+    visit(view, '', { reducedMotion: 'reduce' }, async (page) => {
+      const clear = async (what) => {
+        const faults = await page.evaluate(() => {
+          const cards = [...document.querySelectorAll('.graph .card')]
+            .filter((c) => c.checkVisibility())
+            .map((c) => ({
+              name: c.innerText.split('\n').join(' '),
+              r: c.getBoundingClientRect(),
+            }));
+          const out = [];
+          cards.forEach(({ name, r }, i) => {
+            for (const { name: other, r: s } of cards.slice(i + 1)) {
+              const apart =
+                r.right <= s.left || s.right <= r.left || r.bottom <= s.top || s.bottom <= r.top;
+              if (!apart) out.push(`${name} lies on ${other}`);
+            }
+          });
+          const svg = document.querySelector('.edges').getBoundingClientRect();
+          for (const edge of document.querySelectorAll('.edges .edge')) {
+            const length = edge.getTotalLength();
+            for (let at = 0; at <= length; at += 4) {
+              const p = edge.getPointAtLength(at);
+              const [x, y] = [svg.left + p.x, svg.top + p.y];
+              const hit = cards.find(
+                ({ r }) => x > r.left && x < r.right && y > r.top && y < r.bottom,
+              );
+              if (!hit) continue;
+              out.push(`${edge.getAttribute('class')} runs through ${hit.name}`);
+              break;
+            }
+          }
+          return out;
+        });
+        assert.deepEqual(faults, [], what);
+      };
+      await surface(page).getByRole('button', { name: FRIDAY }).last().click();
+      await clear('the decision');
+      await panel(page)
+        .getByRole('button', { name: /accessibility review/ })
+        .click();
+      await clear('the line beside it');
+      await still(page, `${view}-beside`);
+      await page.getByRole('button', { name: 'Overview' }).click();
+      await surface(page)
+        .getByRole('button', { name: /starter plan/ })
+        .click();
+      await panel(page)
+        .getByRole('button', { name: /starter plan/ })
+        .click();
+      await correct(page, 'The starter plan costs £5.', 'Launch plan');
+      await clear('Pricing, corrected');
+      // However long it is, it keeps its place in the overview.
+      const long = `The starter plan costs £6. ${'It was announced at length. '.repeat(60)}`.trim();
+      await correct(page, long, 'Launch plan');
+      await clear('a long line');
+      await page.getByRole('button', { name: 'Overview' }).click();
+      await surface(page)
+        .getByRole('button', { name: /costs £6/ })
+        .waitFor();
+    }),
+  );
+
+  check(`${view}: a source keeps the warning of a line that is still to start`, () =>
+    visit(view, '', {}, async (page) => {
+      await surface(page).getByRole('button', { name: FRIDAY }).last().click();
+      await panel(page).getByRole('button', { name: FRIDAY }).last().click();
+      await panel(page)
+        .getByRole('button', { name: /Release check/ })
+        .click();
+      await page.getByLabel('View as of').selectOption('2026-12-15');
+      await panel(page).getByText('The line starts on 16 Dec 2026, after the day shown.').waitFor();
+    }),
+  );
+
   check(`${view}: Start again forgets the corrections of every story`, () =>
     visit(view, '?story=before', {}, async (page) => {
       await surface(page).getByRole('button', { name: THURSDAY }).last().click();
