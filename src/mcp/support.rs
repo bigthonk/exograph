@@ -370,17 +370,20 @@ pub fn tracked_ref_reaching<'v>(
     if let Some(head) = order.iter().find(|h| h.commit == *commit) {
         return Ok(Some(&head.ref_name));
     }
-    let indexed = view
-        .conn
-        .prepare_cached("SELECT 1 FROM commits WHERE oid = ?1")?
-        .query_row([commit], |_| Ok(()))
-        .optional()?
-        .is_some();
     // Being indexed says something of these heads only while the index has them: a sync may
-    // have put others there since the view was opened. Looked at after the commit was.
-    let current = indexed && crate::store::heads(&view.conn)? == view.heads;
-    if indexed {
-        if current && order.len() == 1 {
+    // have put others there since the view was opened. Both are read from one snapshot.
+    let (indexed, current) = {
+        let snapshot = view.conn.unchecked_transaction()?;
+        let indexed = snapshot
+            .prepare_cached("SELECT 1 FROM commits WHERE oid = ?1")?
+            .query_row([commit], |_| Ok(()))
+            .optional()?
+            .is_some();
+        let current = crate::store::heads(&snapshot)? == view.heads;
+        (indexed && current, current)
+    };
+    if indexed || !current {
+        if indexed && order.len() == 1 {
             return Ok(Some(&preferred.ref_name));
         }
         for head in &order {
@@ -400,7 +403,7 @@ pub fn tracked_ref_reaching<'v>(
         }
     }
     // An indexed commit is on an indexed head's history even if no walk above saw it.
-    Ok(current.then_some(preferred.ref_name.as_str()))
+    Ok(indexed.then_some(preferred.ref_name.as_str()))
 }
 
 /// What a `When` argument comes to in one repository.
@@ -980,6 +983,8 @@ mod tests {
         root.config.repos[0].refs = vec!["dev".into()];
         crate::store::sync_all(&root, &lease, &Default::default()).unwrap();
         assert_eq!(reaching(&other), None);
+        // Its own are, though the index has them no more.
+        assert_eq!(reaching(&first), Some("refs/heads/main"));
     }
 
     #[test]

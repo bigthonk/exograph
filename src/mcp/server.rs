@@ -1393,9 +1393,15 @@ impl Indexer {
             let old = before.iter().find(|repo| repo.id == *id);
             let new = self.root.config.repo(id);
             if old.map(|repo| &repo.url) != new.map(|repo| &repo.url) {
-                // What is known of it was of another remote.
+                // What is known of it was of another remote. That a failure was over by
+                // then stays true.
                 self.failing.remove(id);
-                self.recovered.remove(id);
+                match (new, self.recovered.get_mut(id)) {
+                    (Some(_), Some(asked_at)) => *asked_at = None,
+                    _ => {
+                        self.recovered.remove(id);
+                    }
+                }
             } else if let Some(failing) = self.failing.get_mut(id) {
                 // The same remote is asked for other refs: at once, and if it fails
                 // again, it has failed since then.
@@ -3234,6 +3240,9 @@ mod tests {
             "{head}{}",
             table("x/one", one.url(), "[\"HEAD\", \"dev\"]")
         ));
+        indexer.follow_config();
+        assert_eq!(indexer.recovered.get("x/one"), Some(&None));
+        write(head.to_string());
         indexer.follow_config();
         assert!(indexer.recovered.is_empty());
     }

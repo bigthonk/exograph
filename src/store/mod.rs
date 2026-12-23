@@ -566,7 +566,8 @@ fn one_line(message: &str) -> String {
         .filter(|line| !line.is_empty())
         .collect();
     // A name in the file can hold any character, written as an escape.
-    let plain = |c: char| if c.is_control() { ' ' } else { c };
+    let breaks = |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}');
+    let plain = |c: char| if breaks(c) { ' ' } else { c };
     said.join(": ").chars().map(plain).take(500).collect()
 }
 
@@ -939,9 +940,10 @@ mod tests {
         );
         assert!(!line.contains('\n') && !line.contains("secret"), "{line}");
         assert_eq!(one_line(&"x".repeat(900)).len(), 500);
-        let text = "schema = 2\norganisation = \"a\"\n[people.\"bad\\r\\u001bname\"]\n";
+        let text =
+            "schema = 2\norganisation = \"a\"\n[people.\"bad\\r\\u001b\\u2028\\u2029name\"]\n";
         let line = one_line(&Config::parse(text).unwrap_err().to_string());
-        assert!(line.contains("[people.bad  name]"), "{line:?}");
+        assert!(line.contains("[people.bad    name]"), "{line:?}");
     }
 
     /// A named pipe in place of the config is an error at once: opening it would wait.
