@@ -12,7 +12,7 @@ use exograph::util::{
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
-use super::mounts;
+use super::mounts::{self, Mounts, System};
 use super::plan::{Plan, PlannedFile, Status};
 
 /// The server reads no larger note (`MAX_NOTE_BYTES` of src/vault/index.rs).
@@ -27,11 +27,12 @@ pub enum Outcome {
 }
 
 /// The checked plan: an outcome for each of its files, in its order.
-pub struct Work {
+pub struct Work<'a> {
     pub outcomes: Vec<Outcome>,
+    mounts: &'a dyn Mounts,
 }
 
-impl Work {
+impl Work<'_> {
     pub fn count(&self, wanted: &Outcome) -> usize {
         self.outcomes.iter().filter(|o| *o == wanted).count()
     }
@@ -129,44 +130,56 @@ pub fn lock(vault: &Path) -> Result<File, String> {
 
 /// Decides what happens to each file, from the files as they are now. The plan's word
 /// that a file can be copied is not taken: both sides may have changed since.
-pub fn check(plan: &Plan, collection: &Path, vault: &Path) -> Result<Work, String> {
-    let mut checks = Checks::new(plan, collection, vault)?;
+pub fn check(plan: &Plan, collection: &Path, vault: &Path) -> Result<Work<'static>, String> {
+    check_with(&System, plan, collection, vault)
+}
+
+pub fn check_with<'a>(
+    mounts: &'a dyn Mounts,
+    plan: &Plan,
+    collection: &Path,
+    vault: &Path,
+) -> Result<Work<'a>, String> {
+    let mut checks = Checks::new(mounts, plan, collection, vault)?;
     let mut outcomes = Vec::with_capacity(plan.files.len());
     for file in &plan.files {
         outcomes.push(checks.outcome(file, collection, vault)?);
     }
-    Ok(Work { outcomes })
+    Ok(Work { outcomes, mounts })
 }
 
 /// What the files of a plan are checked against.
 struct Checks<'a> {
-    listings: Listings,
+    listings: Listings<'a>,
     history: History,
     /// The spellings of each path and directory the plan has, by [`fold`].
     spellings: HashMap<String, BTreeSet<&'a str>>,
 }
 
 impl<'a> Checks<'a> {
-    fn new(plan: &'a Plan, collection: &Path, vault: &Path) -> Result<Checks<'a>, String> {
+    fn new(
+        mounts: &'a dyn Mounts,
+        plan: &'a Plan,
+        collection: &Path,
+        vault: &Path,
+    ) -> Result<Checks<'a>, String> {
         // The paths were compared, but a file system can take two spellings for one name.
         if is_or_holds(collection, vault)? || is_or_holds(vault, collection)? {
             return Err("the collection and the vault must not contain one another".to_string());
         }
-        if let Some((ours, theirs)) = mounts::meeting(collection, vault)? {
+        if let Some(ours) = mounts::meeting(mounts, collection, vault)? {
             return Err(format!(
                 "{} and {} are one place, or one is in the other, through a mount; a copy could write to the originals",
                 ours.display(),
-                theirs.display()
+                vault.display()
             ));
         }
-        // A mount can also pass for a file of an earlier run.
-        if let Some(point) = mounts::below(&vault.join(&plan.subtree))? {
-            return Err(format!(
-                "{} is a mount in the place of the import",
-                point.display()
-            ));
-        }
-        let mut listings = Listings::default();
+        let mut listings = Listings {
+            mounts,
+            own: mounts.id_of(vault)?,
+            names: HashMap::new(),
+            elsewhere: HashMap::new(),
+        };
         let history = History::read(plan, vault, &mut listings)?;
         let mut spellings: HashMap<String, BTreeSet<&str>> = HashMap::new();
         for prefix in plan.files.iter().flat_map(|f| prefixes(&f.destination)) {
@@ -237,7 +250,8 @@ impl<'a> Checks<'a> {
             Ok(there) if meta.len() != file.size || there != bytes => refused(
                 "the vault already has a file there with other content, and sources never change; to keep both, plan under another name",
             ),
-            Ok(_) if has_other_names(&path, &meta) => refused(
+            Ok(_) if self.listings.is_elsewhere(&path) != Ok(false) => refused(ELSEWHERE),
+            Ok(_) if has_other_names(&path, &meta, &mut self.listings) => refused(
                 "the vault's file there has another name somewhere (a hard link), so an edit under that name would change it too; replace it with a copy",
             ),
             Ok(_) => Outcome::Present,
@@ -263,7 +277,7 @@ fn records(path: &str, sha256: &str) -> impl Iterator<Item = (String, Record)> {
 }
 
 impl History {
-    fn read(plan: &Plan, vault: &Path, listings: &mut Listings) -> Result<History, String> {
+    fn read(plan: &Plan, vault: &Path, listings: &mut Listings<'_>) -> Result<History, String> {
         let mut history = History::default();
         // With something else in place of the directory every file is refused, and says so.
         if !matches!(spot(vault, &plan.subtree, listings), Spot::Directory) {
@@ -273,7 +287,7 @@ impl History {
         for entry in sorted_dir(&dir).map_err(|e| at(&dir, &e))? {
             let name = entry.file_name().to_string_lossy().into_owned();
             if is_manifest_name(&name) {
-                let manifest = read_manifest(&entry.path(), &name, plan)?;
+                let manifest = read_manifest(&entry.path(), &name, plan, listings)?;
                 let files = manifest.files.iter();
                 for (folded, record) in files.flat_map(|(path, i)| records(path, &i.sha256)) {
                     // Two vaults that were merged can each have a true manifest.
@@ -309,7 +323,12 @@ impl History {
     }
 }
 
-fn read_manifest(path: &Path, name: &str, plan: &Plan) -> Result<Manifest, String> {
+fn read_manifest(
+    path: &Path,
+    name: &str,
+    plan: &Plan,
+    listings: &mut Listings<'_>,
+) -> Result<Manifest, String> {
     let unusable = |why: &str| {
         format!(
             "{} is not a manifest this program wrote ({why}); move it away or plan under another name",
@@ -320,7 +339,10 @@ fn read_manifest(path: &Path, name: &str, plan: &Plan) -> Result<Manifest, Strin
     if !meta.is_file() {
         return Err(unusable("it is not an ordinary file"));
     }
-    if has_other_names(path, &meta) {
+    if listings.is_elsewhere(path)? {
+        return Err(unusable(ELSEWHERE));
+    }
+    if has_other_names(path, &meta, listings) {
         return Err(unusable("it has another name somewhere, a hard link"));
     }
     let bytes = fs::read(path).map_err(|e| at(path, &e))?;
@@ -406,23 +428,25 @@ fn is_or_holds(outer: &Path, inner: &Path) -> Result<bool, String> {
 /// original's, and the link count is the only trace of it. A run that was killed right
 /// after it put a file in place left its temporary name, and that one does not count.
 #[cfg(unix)]
-fn has_other_names(path: &Path, meta: &fs::Metadata) -> bool {
+fn has_other_names(path: &Path, meta: &fs::Metadata, listings: &mut Listings<'_>) -> bool {
     use std::os::unix::fs::MetadataExt;
-    let is_own = |entry: fs::DirEntry| {
+    // A mount shows a file under a name that is not a link to it.
+    let mut is_own = |entry: fs::DirEntry| {
         let same = |other: fs::Metadata| (other.dev(), other.ino()) == (meta.dev(), meta.ino());
         is_temporary_name(&entry.file_name().to_string_lossy())
             && fs::symlink_metadata(entry.path()).is_ok_and(same)
+            && listings.is_elsewhere(&entry.path()) == Ok(false)
     };
     let mut beside = path.parent().into_iter().flat_map(fs::read_dir).flatten();
     match meta.nlink() {
         0 | 1 => false,
-        2 => !beside.any(|entry| entry.is_ok_and(is_own)),
+        2 => !beside.any(|entry| entry.is_ok_and(&mut is_own)),
         _ => true,
     }
 }
 
 #[cfg(not(unix))]
-fn has_other_names(_: &Path, _: &fs::Metadata) -> bool {
+fn has_other_names(_: &Path, _: &fs::Metadata, _: &mut Listings<'_>) -> bool {
     false
 }
 
@@ -439,7 +463,7 @@ enum Spot {
     NoWay(String),
 }
 
-fn spot(vault: &Path, rel: &str, listings: &mut Listings) -> Spot {
+fn spot(vault: &Path, rel: &str, listings: &mut Listings<'_>) -> Spot {
     let mut path = vault.to_path_buf();
     let mut parts = rel.split('/').peekable();
     while let Some(part) = parts.next() {
@@ -458,6 +482,13 @@ fn spot(vault: &Path, rel: &str, listings: &mut Listings) -> Spot {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Spot::Free,
             Err(e) => return Spot::NoWay(at(&path, &e)),
         };
+        if meta.is_dir() {
+            match listings.is_elsewhere(&path) {
+                Ok(false) => {}
+                Ok(true) => return Spot::NoWay(format!("{part:?} in the vault: {ELSEWHERE}")),
+                Err(why) => return Spot::NoWay(why),
+            }
+        }
         if parts.peek().is_none() {
             return if meta.is_file() {
                 Spot::File(meta)
@@ -474,15 +505,33 @@ fn spot(vault: &Path, rel: &str, listings: &mut Listings) -> Spot {
     Spot::Free
 }
 
-/// The names in the directories of the vault, by [`fold`], each directory read once.
-#[derive(Default)]
-struct Listings(HashMap<PathBuf, HashMap<String, Vec<String>>>);
+const ELSEWHERE: &str = "something is mounted there, and an import stays on the mount of the vault, as a mount can lead back to the originals";
 
-impl Listings {
+/// What was learned of the vault's directories, each looked at once.
+struct Listings<'a> {
+    mounts: &'a dyn Mounts,
+    /// The mount the vault is on.
+    own: String,
+    /// The names in each directory, by [`fold`].
+    names: HashMap<PathBuf, HashMap<String, Vec<String>>>,
+    elsewhere: HashMap<PathBuf, bool>,
+}
+
+impl Listings<'_> {
+    /// Whether a file or directory is on another mount than the vault.
+    fn is_elsewhere(&mut self, path: &Path) -> Result<bool, String> {
+        if let Some(known) = self.elsewhere.get(path) {
+            return Ok(*known);
+        }
+        let elsewhere = self.mounts.id_of(path)? != self.own;
+        self.elsewhere.insert(path.to_path_buf(), elsewhere);
+        Ok(elsewhere)
+    }
+
     /// An entry of `dir` that some file systems take for `name`, though it is spelled
     /// another way.
     fn other_spelling(&mut self, dir: &Path, name: &str) -> Result<Option<String>, String> {
-        if !self.0.contains_key(dir) {
+        if !self.names.contains_key(dir) {
             let mut names: HashMap<String, Vec<String>> = HashMap::new();
             match fs::read_dir(dir) {
                 Ok(entries) => {
@@ -495,15 +544,15 @@ impl Listings {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                 Err(e) => return Err(at(dir, &e)),
             }
-            self.0.insert(dir.to_path_buf(), names);
+            self.names.insert(dir.to_path_buf(), names);
         }
-        let same = self.0[dir].get(&fold(name));
+        let same = self.names[dir].get(&fold(name));
         Ok(same.and_then(|names| names.iter().find(|n| *n != name).cloned()))
     }
 }
 
 /// The planner's `fold`: equal for names that a file system may hold to be one.
-fn fold(name: &str) -> String {
+pub fn fold(name: &str) -> String {
     name.nfd()
         .flat_map(char::to_lowercase)
         .flat_map(char::to_uppercase)
@@ -551,7 +600,7 @@ pub fn copy(plan: &Plan, work: &Work, collection: &Path, vault: &Path) -> Result
     }
     // The manifest says that the vault has what the collection has. Someone may have
     // worked in either since the check.
-    let mut checks = Checks::new(plan, collection, vault)?;
+    let mut checks = Checks::new(work.mounts, plan, collection, vault)?;
     let mut files = BTreeMap::new();
     for (file, _) in accepted() {
         match checks.outcome(file, collection, vault)? {

@@ -7,6 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use exograph::util::sha256_hex;
+use mounts::Mounts;
 use serde_json::json;
 
 #[expect(dead_code, reason = "these tests use only part of it")]
@@ -158,4 +159,84 @@ fn directories_that_are_one_under_two_names_are_not_checked_further() {
         assert!(error.contains("must not contain one another"), "{error}");
         fs::remove_file(&alias).unwrap();
     }
+}
+
+/// The mounts as they are, but with something mounted at every path in the vault that ends
+/// in `at`, and a line more in the table.
+struct Mounted {
+    at: &'static str,
+    line: String,
+}
+
+impl Mounts for Mounted {
+    fn table(&self) -> Result<Option<Vec<u8>>, String> {
+        let real = mounts::System.table()?;
+        Ok(real.map(|table| [&table[..], self.line.as_bytes()].concat()))
+    }
+
+    fn id_of(&self, path: &Path) -> Result<String, String> {
+        let real = mounts::System.id_of(path)?;
+        let path = path.to_str().unwrap();
+        let other = !self.at.is_empty() && path.contains("/vault/") && path.ends_with(self.at);
+        Ok(if other { real + "0000" } else { real })
+    }
+}
+
+#[test]
+fn nothing_that_is_mounted_in_the_vault_is_used() {
+    let desk = Desk::new();
+    let plan = desk.plan();
+    desk.copy(|| {}).unwrap();
+    // A killed run leaves a second link, and a mount could show the file by such a name.
+    let left = desk.imported(".import-0123456789abcdef.tmp");
+    fs::hard_link(desk.imported("sluice.md"), left).unwrap();
+    for (at, refused) in [
+        ("", &[][..]),
+        ("/field", &["field/Herons.md"]),
+        ("/index.md", &["index.md"]),
+        (".tmp", &["sluice.md"]),
+        ("/sources", &["field/Herons.md", "index.md", "sluice.md"]),
+        ("/notebook", &["field/Herons.md", "index.md", "sluice.md"]),
+    ] {
+        let line = String::new();
+        let mounted = Mounted { at, line };
+        let work = copy::check_with(&mounted, &plan, &desk.collection, &desk.vault);
+        let outcomes = work.unwrap().outcomes;
+        let found: Vec<&str> = NOTES
+            .iter()
+            .zip(&outcomes)
+            .filter(|(_, outcome)| matches!(outcome, copy::Outcome::Refused(_)))
+            .map(|((source, _), _)| *source)
+            .collect();
+        assert_eq!(found, refused, "{at}");
+    }
+    let line = String::new();
+    let mounted = Mounted { at: ".json", line };
+    let error = copy::check_with(&mounted, &plan, &desk.collection, &desk.vault);
+    let error = error.err().unwrap();
+    assert!(error.contains("something is mounted there"), "{error}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_vault_that_is_mounted_in_the_collection_is_not_written_to() {
+    let desk = Desk::new();
+    let plan = desk.plan();
+    let table = String::from_utf8(mounts::System.table().unwrap().unwrap()).unwrap();
+    // The device and root of the mount the vault is on, as if it were mounted once more.
+    let id = mounts::System.id_of(&desk.vault).unwrap();
+    let own = table
+        .lines()
+        .find(|line| line.starts_with(&format!("{id} ")));
+    let own: Vec<&str> = own.unwrap().split(' ').collect();
+    let line = format!(
+        "999999 {id} {} {} {}/.view rw - x x rw\n",
+        own[2],
+        own[3],
+        desk.collection.display()
+    );
+    let mounted = Mounted { at: "", line };
+    let error = copy::check_with(&mounted, &plan, &desk.collection, &desk.vault);
+    let error = error.err().unwrap();
+    assert!(error.contains("/.view and "), "{error}");
 }
