@@ -96,7 +96,8 @@ Usage:
       and the branch a checkout is on when its origin has it. --id names the
       repository when the id made from the URL is taken or does not suit.
   exograph repo remove [--root <dir>] <id>
-      Take a repository out of exograph.toml. Its index goes, its mirror stays.
+      Take a repository out of exograph.toml, with the comments inside its table.
+      Its index goes, its mirror stays.
   exograph repo list [--root <dir>]
       Print the repositories of exograph.toml. The `status` tool says how far each is.
   exograph call --root <dir> [--as <identity> [--for <identity>]... | --agent <name>] <tool> ['<json arguments>']
@@ -979,7 +980,7 @@ fn run(command: Command) -> std::result::Result<ExitCode, Failure> {
                      index/lease.lock), so nothing was synced here. If that is a running \
                      server, there is no need to: it takes up a change of exograph.toml \
                      within seconds and asks the remotes every {} seconds, and the `status` \
-                     tool says how far each repository is. If it is another `exograph sync`, \
+tool says how far each repository is (one of release 0.1.0 must be restarted to see the file). If it is another `exograph sync`, \
                      run this again when that has ended",
                     root.config.poll_seconds
                 ))
@@ -1007,8 +1008,9 @@ fn run(command: Command) -> std::result::Result<ExitCode, Failure> {
             }
             print_json(&repo_json(&added.repo))?;
             print_err(
-                "exograph: added; a running server indexes it within seconds, or once a sync \
-                 that is running ends. With none running, run `exograph sync`\n",
+                "exograph: added; running servers take it up within seconds and index it once \
+                 its remote answers (one of release 0.1.0 must be restarted first). With none \
+                 running, run `exograph sync`\n",
             );
             Ok(ExitCode::SUCCESS)
         }

@@ -30,7 +30,7 @@ hand, in which the URL, the refs and the id had to be right.
 5. **A path inside the root is refused.** Reach (contract 7.3) covers notes only, so a vault
    served as code would show its notes to every caller.
 6. **The file stays the owner's.** An entry is appended as text, or its lines are cut out;
-   comments and layout stay. The result must parse to the old config with exactly that
+comments and layout stay, but for the comments inside a table that is removed. The result must parse to the old config with exactly that
    change, else the file is left alone and the command says to edit it by hand. The new file
    is renamed into place, under the root's write lock.
 7. **An entry that cannot be reached now is added all the same,** with a warning: a remote

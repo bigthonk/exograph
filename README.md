@@ -74,7 +74,8 @@ and any assistant can search both. In a source build:
 cd my-project && exograph repo add .
 ```
 
-Running servers index it within seconds, without a restart. For 0.1.0, which does not have
+Running servers take it up within seconds, without a restart, and index it in the
+background. For 0.1.0, which does not have
 the command, and for what is indexed, see the [guide](docs/GUIDE.md#add-your-code).
 
 ## What is on your disk

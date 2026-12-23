@@ -4,6 +4,7 @@
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Output, Stdio};
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use exograph::git::testkit::TestRepo;
@@ -83,7 +84,7 @@ impl Machine {
             .unwrap();
         let mut server = Server {
             stdin: child.stdin.take().unwrap(),
-            stdout: BufReader::new(child.stdout.take().unwrap()),
+            lines: lines_of(child.stdout.take().unwrap()),
             child,
             next_id: 0,
         };
@@ -98,10 +99,23 @@ impl Machine {
     }
 }
 
+fn lines_of(stdout: ChildStdout) -> Receiver<String> {
+    let (sender, lines) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if sender.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    lines
+}
+
 struct Server {
     child: Child,
     stdin: ChildStdin,
-    stdout: BufReader<ChildStdout>,
+    /// The lines it writes, read by a thread, so that one that hangs fails the test.
+    lines: Receiver<String>,
     next_id: u64,
 }
 
@@ -112,8 +126,7 @@ impl Server {
         let message = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
         writeln!(self.stdin, "{message}").unwrap();
         loop {
-            let mut line = String::new();
-            assert_ne!(self.stdout.read_line(&mut line).unwrap(), 0, "server ended");
+            let line = self.lines.recv_timeout(POLL).expect("the server answers");
             let frame: Value = serde_json::from_str(&line).unwrap();
             if frame["id"] == id {
                 return frame["result"].clone();
@@ -128,19 +141,29 @@ impl Server {
         answer["structuredContent"].clone()
     }
 
-    /// Whether `status` lists the repository as indexed and `search` finds `name` in it.
-    fn serves(&mut self, id: &str, name: &str) -> bool {
+    /// The refs of the repository that `status` lists as indexed.
+    fn indexed(&mut self, id: &str) -> Vec<String> {
         // The concise answer lists only what is behind.
         let status = self.call("status", json!({"verbosity": "detailed"}));
-        let listed = status["repos"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|repo| repo["repo"] == id && repo["indexed"].is_string());
-        listed
-            && self.call("search", json!({"query": name}))["hits"]
-                .to_string()
-                .contains("src/lib.rs")
+        let repos = status["repos"].as_array().unwrap().iter();
+        repos
+            .filter(|repo| repo["repo"] == id && repo["indexed"].is_string())
+            .map(|repo| repo["ref"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    /// Whether `search` finds the function in some repository. Nothing indexed at all is
+    /// an error of the tool, and not found.
+    fn finds(&mut self, name: &str) -> bool {
+        let arguments = json!({"name": "search", "arguments": {"query": name}});
+        let answer = self.request("tools/call", arguments);
+        answer["structuredContent"]["hits"]
+            .to_string()
+            .contains("src/lib.rs")
+    }
+
+    fn serves(&mut self, id: &str, name: &str) -> bool {
+        !self.indexed(id).is_empty() && self.finds(name)
     }
 
     fn running(&mut self) -> bool {
@@ -181,7 +204,9 @@ fn one_command_adds_a_checkout_to_every_running_server() {
             std::thread::sleep(Duration::from_millis(100));
         }
     }
-    println!("served by all three after {:?}", added_at.elapsed());
+    let took = added_at.elapsed();
+    println!("served by all three after {took:?}");
+    assert!(took < POLL, "{took:?}");
 
     // The same command again says that it is there.
     let again = machine.run(&["repo", "add", "."], Some(checkout.path()));
@@ -205,7 +230,8 @@ fn one_command_adds_a_checkout_to_every_running_server() {
     let (removed, _) = machine.json(&["repo", "remove", &id], None);
     assert_eq!(removed, added);
     for server in &mut servers {
-        assert!(!server.serves(&id, "render_quokka"));
+        assert!(server.indexed(&id).is_empty());
+        assert!(!server.finds("render_quokka"));
     }
 
     // All the time it was the same three processes, in the same roles.
@@ -220,8 +246,11 @@ fn one_command_adds_a_checkout_to_every_running_server() {
 #[test]
 fn a_checkout_of_a_remote_is_tracked_at_its_origin() {
     let machine = Machine::new();
-    let upstream = machine.repo("remote/acme/pay.git", "render_wombat");
-    upstream.git(&["branch", "feature"]);
+    let mut upstream = machine.repo("remote/acme/pay.git", "render_wombat");
+    upstream.git(&["checkout", "-q", "-b", "feature"]);
+    upstream.write("src/more.rs", "pub fn render_numbat() {}\n");
+    upstream.commit("Add more");
+    upstream.git(&["checkout", "-q", "main"]);
     let checkout = machine.repo("work/pay", "not_pushed");
     // The password is not written down.
     let origin = "https://someone:t0ken@example.test/acme/pay.git";
@@ -234,13 +263,15 @@ fn a_checkout_of_a_remote_is_tracked_at_its_origin() {
     assert!(said.contains("the origin of"), "{said}");
     assert!(!said.contains("t0ken"), "{said}");
 
+    // A tag of the same name does not hide a branch.
+    checkout.git(&["tag", "feature"]);
     for (branch, refs, why) in [
+        ("local", json!(["HEAD"]), "is not on the origin"),
         (
             "feature",
             json!(["HEAD", "feature"]),
             "beside the default branch",
         ),
-        ("local", json!(["HEAD"]), "is not on the origin"),
     ] {
         checkout.git(&["checkout", "-q", "-B", branch]);
         machine.json(&["repo", "remove", "example.test/acme/pay"], None);
@@ -256,4 +287,6 @@ fn a_checkout_of_a_remote_is_tracked_at_its_origin() {
     assert_eq!((&report["ok"], said.as_str()), (&json!(true), ""));
     let mut server = machine.serve();
     assert!(server.serves("example.test/acme/pay", "render_wombat"));
+    let refs = server.indexed("example.test/acme/pay");
+    assert_eq!(refs, ["refs/heads/main", "refs/heads/feature"]);
 }

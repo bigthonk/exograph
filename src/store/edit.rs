@@ -38,11 +38,18 @@ pub fn add_repo(
     id: Option<&str>,
     cwd: &Path,
 ) -> Result<Added> {
+    if let Some(twice) = (1..refs.len()).find(|&n| refs[..n].contains(&refs[n])) {
+        return Err(Error::invalid(
+            "ref",
+            format!("{} is given twice", refs[twice]),
+        ));
+    }
     let Source {
         url,
         default_refs,
         mut notes,
-    } = source(root, value, cwd)?;
+        asked,
+    } = source(root, value, refs.is_empty(), cwd)?;
     let id = match id {
         Some(id) => id.to_string(),
         None => repo_id_from_url(&url)?,
@@ -57,8 +64,11 @@ pub fn add_repo(
             refs.to_vec()
         },
     };
-    refuse_duplicate(&root.config, &repo.id)?;
-    notes.extend(look_at_refs(&repo, refs));
+    // Before the remote is asked, and again under the lock.
+    refuse_duplicate(&Config::load(root.dir())?, &repo.id)?;
+    if !(asked && refs.is_empty()) {
+        notes.extend(look_at_refs(&repo, refs));
+    }
     edit(root, |text, config| {
         refuse_duplicate(config, &repo.id)?;
         config.repos.push(repo.clone());
@@ -106,9 +116,12 @@ struct Source {
     url: String,
     default_refs: Vec<String>,
     notes: Vec<String>,
+    /// The remote has answered for the default refs.
+    asked: bool,
 }
 
-fn source(root: &Root, value: &str, cwd: &Path) -> Result<Source> {
+/// `follow_defaults`: the user named no refs, so the notes speak of the default ones.
+fn source(root: &Root, value: &str, follow_defaults: bool, cwd: &Path) -> Result<Source> {
     let head = || vec!["HEAD".to_string()];
     let url = repo_url(value, cwd)?;
     if let Some(path) = local_dir(&url)? {
@@ -132,33 +145,54 @@ fn source(root: &Root, value: &str, cwd: &Path) -> Result<Source> {
             url,
             default_refs: head(),
             notes: Vec::new(),
+            asked: false,
         });
     }
 
     let checkout = Path::new(&url);
-    let ask = |args: &[&str]| {
-        git::run_git(Some(checkout), args, None, LOCAL_LIMIT)
-            .ok()
-            .map(|out| String::from_utf8_lossy(&out).trim().to_string())
-            .filter(|said| !said.is_empty())
-    };
     let itself = |why: &str| Source {
         url: url.clone(),
         default_refs: head(),
         notes: vec![format!(
-            "tracking the local repository itself, {url}, because {why}; its HEAD is followed, \
-             so commits appear without a push"
+            "tracking the local repository itself, {url}, because {why}; commits are indexed \
+             without a push"
         )],
+        asked: false,
     };
-    let Some(origin) = ask(&["config", "--get", "remote.origin.url"]) else {
+    // The whole list, because asking for one key fails alike when it is not there and when
+    // git could not look. git fetches from the first URL; more of them are for pushing.
+    let list = git::run_git(
+        Some(checkout),
+        ["config", "--list", "-z"],
+        None,
+        LOCAL_LIMIT,
+    )?;
+    let origin = String::from_utf8_lossy(&list)
+        .split('\0')
+        .find_map(|entry| entry.strip_prefix("remote.origin.url\n"))
+        .map(|url| url.trim().to_string())
+        .filter(|url| !url.is_empty());
+    let Some(origin) = origin else {
         return Ok(itself("it has no remote called origin"));
     };
     if is_local_path(&origin) || origin.starts_with("file://") {
         return Ok(itself("its origin is a local directory too"));
     }
     let origin = without_userinfo(&origin);
-    let branch = ask(&["symbolic-ref", "--quiet", "--short", "HEAD"]);
-    let pushed = branch.as_ref().map(|name| format!("refs/heads/{name}"));
+    // None when no branch is checked out. The full name: git writes a short one in another
+    // way when a tag has it too.
+    let pushed = git::run_git(
+        Some(checkout),
+        ["symbolic-ref", "--quiet", "HEAD"],
+        None,
+        LOCAL_LIMIT,
+    )
+    .ok()
+    .map(|out| String::from_utf8_lossy(&out).trim().to_string());
+    let branch = pushed
+        .as_ref()
+        .and_then(|full| full.strip_prefix("refs/heads/"))
+        .map(str::to_string);
     let mut patterns = vec!["HEAD"];
     patterns.extend(pushed.as_deref());
     let (found, default) = match git::ls_remote_with_default(&origin, &patterns) {
@@ -174,7 +208,8 @@ fn source(root: &Root, value: &str, cwd: &Path) -> Result<Source> {
          the local repository instead, unpushed commits included, add file://{url}"
     )];
     let mut default_refs = head();
-    if let (Some(name), Some(full)) = (branch, pushed)
+    if follow_defaults
+        && let (Some(name), Some(full)) = (branch, pushed)
         && default.as_ref() != Some(&full)
     {
         if found.iter().any(|target| target.name == full) {
@@ -192,11 +227,12 @@ fn source(root: &Root, value: &str, cwd: &Path) -> Result<Source> {
         url: origin,
         default_refs,
         notes,
+        asked: true,
     })
 }
 
 /// The directory a URL of this machine names, resolved; `None` for a URL of another. It
-/// must exist as it is written: git also decodes `%2F` in a `file://` URL, and such a one
+/// must exist as it is written: git decodes `%2F` in a `file://` URL, and such a one
 /// would name a directory that is not the one checked here.
 fn local_dir(url: &str) -> Result<Option<PathBuf>> {
     let path = match url.strip_prefix("file://") {
@@ -204,10 +240,15 @@ fn local_dir(url: &str) -> Result<Option<PathBuf>> {
         None if is_local_path(url) => url,
         None => return Ok(None),
     };
-    if url.starts_with("file://") && path.contains('%') {
+    let encoded = |rest: &str| {
+        let hex = rest.as_bytes().get(..2);
+        hex.is_some_and(|hex| hex.iter().all(u8::is_ascii_hexdigit))
+    };
+    if url.starts_with("file://") && path.split('%').skip(1).any(encoded) {
         return Err(Error::invalid(
             "repo",
-            "a file:// URL with a % in it is not taken; give the path instead",
+            "git would decode the % in this file:// URL and look in another directory; give \
+             the path, or move the repository to a path without it",
         ));
     }
     std::fs::canonicalize(path)
@@ -298,7 +339,8 @@ fn with_blank_line(text: &str) -> String {
 }
 
 /// `text` without its `at`-th `[[repo]]` table: from the header to the last line before
-/// the next header that is not blank or a comment. Comments around the table stay. `None`
+/// the next header that is not blank or a comment. Comments around the table stay, and
+/// those between its lines go with it. `None`
 /// when there is no such header. The caller checks the result by parsing it.
 fn without_table(text: &str, at: usize) -> Option<String> {
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
@@ -366,14 +408,29 @@ fn edit(root: &Root, change: impl FnOnce(&str, &mut Config) -> Result<String>) -
         let mut file = new_private_file(&temp)?;
         file.write_all(new.as_bytes())?;
         file.set_permissions(std::fs::metadata(&path)?.permissions())?;
-        file.sync_all()?;
-        drop(file);
-        std::fs::rename(&temp, &path)
-    })();
-    written.map_err(|e| {
-        let _ = std::fs::remove_file(&temp);
-        Error::io(format!("write {}", path.display()), e)
+        file.sync_all()
+    })()
+    .map_err(|e| Error::io(format!("write {}", path.display()), e))
+    // An editor does not take the lock. This is a last look, not a guard.
+    .and_then(|()| match Config::read(root.dir())? == text {
+        true => Ok(()),
+        false => Err(Error::refused(
+            "exograph.toml changed while this command ran, so it was left as it is; run the \
+             command again",
+        )),
     })
+    .and_then(|()| {
+        std::fs::rename(&temp, &path)
+            .map_err(|e| Error::io(format!("rename onto {}", path.display()), e))
+    });
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temp);
+        return written;
+    }
+    match path.parent() {
+        Some(dir) => crate::vault::append::sync_dir(dir),
+        None => Ok(()),
+    }
 }
 
 #[cfg(test)]
@@ -457,7 +514,7 @@ mod tests {
             ("http://user:s3cret@127.0.0.1:1/a/b.git", "does not answer"),
         ] {
             set(origin);
-            let source = source(&root, "code", tmp.path()).unwrap();
+            let source = source(&root, "code", true, tmp.path()).unwrap();
             assert!(Path::new(&source.url).ends_with("code"));
             assert!(source.notes[0].contains(why), "{:?}", source.notes);
             assert!(!source.notes[0].contains("s3cret"), "{:?}", source.notes);
@@ -487,6 +544,55 @@ mod tests {
         ] {
             assert_eq!(without_userinfo(url), clean);
         }
+    }
+
+    /// git fetches from the first URL of a remote, and a failure to look is no answer.
+    #[test]
+    fn the_origin_is_the_one_git_fetches_from() {
+        let (tmp, root) = root_with(BASE);
+        let mut repo = TestRepo::init(tmp.path().join("code"));
+        repo.write("a.rs", "fn a() {}\n");
+        repo.commit("a");
+        for url in [
+            "http://127.0.0.1:1/first/x.git",
+            "http://127.0.0.1:1/second/x.git",
+        ] {
+            repo.git(&["config", "--add", "remote.origin.url", url]);
+        }
+        let from = source(&root, "code", true, tmp.path()).unwrap();
+        assert!(from.notes[0].contains("/first/x.git"), "{:?}", from.notes);
+
+        let odd = tmp.path().join("team:work/code");
+        std::fs::create_dir_all(odd.parent().unwrap()).unwrap();
+        std::fs::rename(repo.path(), &odd).unwrap();
+        assert!(source(&root, odd.to_str().unwrap(), true, tmp.path()).is_err());
+    }
+
+    /// What is said is about the refs that were chosen, and an entry can come back
+    /// through a root that was opened before it went.
+    #[test]
+    fn named_refs_are_the_ones_spoken_of() {
+        let (tmp, root) = root_with(BASE);
+        let mut repo = TestRepo::init(tmp.path().join("100%/code"));
+        repo.write("a.rs", "fn a() {}\n");
+        repo.commit("a");
+        repo.git(&["branch", "release"]);
+        let release = ["release".to_string()];
+        let url = format!("file://{}", repo.path().display());
+        let added = add_repo(&root, &url, &release, Some("a/b"), tmp.path()).unwrap();
+        assert_eq!(added.repo.refs, release);
+        assert!(
+            added.notes.iter().all(|note| !note.contains("HEAD")),
+            "{:?}",
+            added.notes
+        );
+        let opened = Root::open(root.dir()).unwrap();
+        remove_repo(&opened, "a/b").unwrap();
+        add_repo(&opened, &url, &release, Some("a/b"), tmp.path()).unwrap();
+
+        let twice = ["dev".to_string(), "dev".to_string()];
+        let e = add_repo(&root, &url, &twice, Some("a/c"), tmp.path()).unwrap_err();
+        assert!(e.to_string().contains("given twice"), "{e}");
     }
 
     #[test]
