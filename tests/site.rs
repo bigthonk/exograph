@@ -74,7 +74,8 @@ fn words(html: &str) -> String {
 }
 
 /// A stamped line with what differs from run to run made the same: the day, and the id of
-/// the line it replaces, which is a hash that takes in the day.
+/// the line it replaces, which is a hash that takes in the day. So the day and the id printed
+/// on the page are those of the recording, and are not checked.
 fn settled(line: &str) -> String {
     let mut out = String::new();
     let mut rest = line;
@@ -100,7 +101,7 @@ fn settled(line: &str) -> String {
 }
 
 /// Runs the program in `home` with nothing of this machine's own settings.
-fn exograph(home: &Path, args: &[&str]) -> serde_json::Value {
+fn exograph(home: &Path, args: &[&str]) -> String {
     let out = Command::new(env!("CARGO_BIN_EXE_exograph"))
         .args(args)
         .env_clear()
@@ -113,7 +114,7 @@ fn exograph(home: &Path, args: &[&str]) -> serde_json::Value {
         "{args:?}: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    serde_json::from_slice(&out.stdout).unwrap_or(serde_json::Value::Null)
+    String::from_utf8(out.stdout).unwrap()
 }
 
 const ALICE: &[&str] = &["--as", "person:alice"];
@@ -122,7 +123,8 @@ const CURSOR: &[&str] = &["--as", "agent:cursor", "--for", "person:alice"];
 
 fn call(home: &Path, who: &[&str], tool: &str, args: &serde_json::Value) -> serde_json::Value {
     let args = args.to_string();
-    exograph(home, &[&["call"], who, &[tool, args.as_str()]].concat())
+    let answer = exograph(home, &[&["call"], who, &[tool, args.as_str()]].concat());
+    serde_json::from_str(&answer).unwrap()
 }
 
 /// The story on the page, played through the program. The lines printed on the page are the
@@ -132,7 +134,11 @@ fn the_page_shows_what_the_program_writes() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();
     let note = "projects/launch.md";
-    exograph(home, &["init", "--name", "alice", "--no-clients"]);
+    let said = exograph(home, &["init", "--name", "alice", "--no-clients"]);
+    assert!(
+        said.contains(" serve --root "),
+        "init prints no command: {said}"
+    );
 
     let mut before: Option<String> = None;
     let mut ids = Vec::new();
@@ -223,7 +229,14 @@ fn the_page_shows_what_the_program_writes() {
 #[test]
 fn the_page_offers_the_real_install_routes() {
     let html = page();
-    for client in exograph::mcp::clients::Client::ALL {
+    let offered: Vec<&str> = html
+        .split("init --client ")
+        .skip(1)
+        .map(|s| &s[..s.find('<').unwrap()])
+        .collect();
+    let real = exograph::mcp::clients::Client::ALL;
+    assert_eq!(offered, real.map(|c| c.name()));
+    for client in real {
         let row = format!(
             "<th scope=\"row\">{}</th><td><code>exograph init --client {}</code></td>",
             client.label(),
@@ -235,6 +248,11 @@ fn the_page_offers_the_real_install_routes() {
         "curl -fsSL https://github.com/bigthonk/exograph/releases/latest/download/install.sh | sh";
     assert!(read("install.sh").contains(script));
     assert!(html.contains(&format!("<code>{script}</code>")));
+    let brew = "brew install bigthonk/tap/exograph";
+    assert!(read("CONTRIBUTING.md").contains(&format!("`{brew}`")));
+    assert!(html.contains(&format!("<code>{brew}</code>")));
+    let cargo = concat!("<code>cargo install ", env!("CARGO_PKG_NAME"), "</code>");
+    assert!(html.contains(cargo));
     let rust = read("Cargo.toml")
         .lines()
         .find_map(|l| Some(l.strip_prefix("rust-version = \"")?.replace('"', "")))
@@ -388,7 +406,7 @@ fn search_and_social_previews_are_filled_in() {
 }
 
 /// WCAG 2.2 AA for text, 4.5 to 1, for each pair of colours the style sheet sets text in,
-/// in both themes.
+/// in both themes. A colour outside the tokens would escape the check, so there is none.
 #[test]
 fn text_has_enough_contrast() {
     let css = read("site/style.css");
@@ -409,6 +427,10 @@ fn text_has_enough_contrast() {
     let mut dark = light.clone();
     dark.extend(tokens(dark_block));
     assert_ne!(light["bg"], dark["bg"]);
+    let colours = css
+        .lines()
+        .filter(|l| l.contains('#') && !l.trim().starts_with("--"));
+    assert_eq!(colours.collect::<Vec<_>>(), Vec::<&str>::new());
 
     let luminance = |hex: &str| -> f64 {
         let part = |at: usize| {
@@ -431,6 +453,10 @@ fn text_has_enough_contrast() {
             ("thread", "field"),
             ("on-thread", "thread"),
             ("on-thread", "paper"),
+            ("on-paper", "paper"),
+            ("paper-muted", "paper"),
+            ("on-stated", "stated"),
+            ("on-guess", "guess"),
         ] {
             let (a, b) = (luminance(&t[text]), luminance(&t[ground]));
             let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);

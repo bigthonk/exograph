@@ -8,7 +8,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <title>Exograph: switch AI assistants, keep the thread</title>
-<meta name="description" content="Exograph is an open-source memory for AI assistants. What you decide in one is there in the next, as Markdown files on your own disk. No account.">
+<meta name="description" content="Exograph is an open-source memory for AI assistants. What you ask one to remember is there in the next, as Markdown files on your own disk. No account.">
 <link rel="canonical" href="https://bigthonk.github.io/exograph/">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
@@ -60,8 +60,8 @@
  <div class="band hero">
   <div class="pitch">
     <h1 id="promise">Switch assistants. Keep the thread.</h1>
-    <p>Exograph is an open-source memory for AI assistants. What you decide while working
-      in one is there when you open another, along with who said it and what it replaced.
+    <p>Exograph is an open-source memory for AI assistants. What you ask one to
+      remember is there when you open another, along with who said it and what it replaced.
       It lives in Markdown files on your own disk.</p>
     <p class="actions">
       <a class="button" href="demo/">Try it in your browser</a>
@@ -105,7 +105,7 @@
 
 <section class="band" id="file" aria-labelledby="file-h">
   <h2 id="file-h">The memory is a file you can open</h2>
-  <p class="lead">This is that note as Exograph 0.1.0 wrote it. New lines are added and old
+  <p class="lead">These are that note’s lines as Exograph 0.1.0 wrote them. New lines are added and old
     ones are never rewritten, so a correction keeps its history.</p>
   <pre><code>- [decision] <s>The launch is Thursday</s> #stated (by:alice@8f5c015b 2026-12-23) (unsourced - owner fiat, said at planning) (2026-12-23)
 - [reason] The launch may depend on the accessibility review #inferred (by:claude-code@97fe3f6e 2026-12-23) (unsourced - owner fiat, a guess from the plan) (2026-12-23)
@@ -136,7 +136,8 @@
     <div class="route">
       <h3>macOS or Linux</h3>
       <pre><code>curl -fsSL https://github.com/bigthonk/exograph/releases/latest/download/install.sh | sh</code></pre>
-      <p>Checks the download and puts one program in <code>~/.local/bin</code>.
+      <p>Checks the download and puts one program in <code>~/.local/bin</code>,
+        and says what to do if that is not on your <code>PATH</code>.
         <a href="https://github.com/bigthonk/exograph/blob/main/install.sh">Read the script</a> first
         if you like.</p>
     </div>
@@ -192,7 +193,7 @@
         becomes part of that chat, and goes where the rest of the chat goes.</li>
       <li><b>Leaving is copying a folder.</b> The notes stay readable without Exograph. In local
         mode it leaves commits and backups to you.</li>
-      <li><b>This website cannot see your memory.</b> It never connects to an Exograph on your
+      <li><b>This page cannot see your memory.</b> It never connects to an Exograph on your
         machine, and it has no analytics and no forms.</li>
     </ul>
   </div>

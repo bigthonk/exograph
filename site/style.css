@@ -1,5 +1,5 @@
 /* One idea: a yellow thread on the product's own indigo. No web fonts, no images but the
-   favicon. Colours are the tokens below; tests/site.rs checks their contrast. */
+   favicon. Every colour is a token below; tests/site.rs checks the contrast of each pair. */
 
 :root {
   color-scheme: light dark;
@@ -8,6 +8,12 @@
   --thread: #ffc928;
   --on-thread: #17123f;
   --paper: #ffffff;
+  --on-paper: #17123f;
+  --paper-muted: #4c4870;
+  --stated: #dff3e6;
+  --on-stated: #0b5a3a;
+  --guess: #ffe9c7;
+  --on-guess: #713f00;
   --bg: #ffffff;
   --ink: #17123f;
   --muted: #4c4870;
@@ -284,7 +290,7 @@ nav a,
   padding: 14px 20px 16px;
   border-radius: 6px;
   background: var(--paper);
-  color: #17123f;
+  color: var(--on-paper);
 }
 
 .slip.right {
@@ -357,14 +363,14 @@ nav a,
 .tag {
   padding: 0 9px;
   border-radius: 999px;
-  background: #dff3e6;
-  color: #0b5a3a;
+  background: var(--stated);
+  color: var(--on-stated);
   font-size: 0.85rem;
 }
 
 .tag.guess {
-  background: #ffe9c7;
-  color: #713f00;
+  background: var(--guess);
+  color: var(--on-guess);
 }
 
 .slip .line {
@@ -380,16 +386,17 @@ nav a,
 }
 
 .then {
-  color: #4c4870;
+  color: var(--paper-muted);
   font-size: 0.94rem;
 }
 
 .slip.next {
   background: var(--thread);
+  color: var(--on-thread);
 }
 
 .slip.next .then {
-  color: #17123f;
+  color: var(--on-thread);
 }
 
 .slip.next::after {
@@ -441,7 +448,7 @@ dd {
 
 .sun pre {
   background: var(--on-thread);
-  color: #ffffff;
+  color: var(--paper);
 }
 
 .routes {
