@@ -31,7 +31,9 @@ From the Exograph root, if you need a fresh toolchain, run
 ```
 
 Pass the Rattle **checkout root** (the directory containing `antt/` and
-`rattle/`) to the [recipe](reproduce.sh).
+`rattle/`) to the [recipe](reproduce.sh). Use a clean checkout and a compiler
+bootstrapped from that revision. The script checks HEAD and tracked changes
+but can't tell which sources produced an existing compiler binary.
 
 ```sh
 bash rattle/examples/graph-proof/reproduce.sh ../rattle-toolchain
@@ -54,8 +56,8 @@ Observed on 2026-12-23 with the revisions above and a warm Bazel cache.
 | Patched | 1 | `goal returns-then-n_edges-eq7-clause-complete, line 395` |
 | Restored | 0 | `Build completed successfully` |
 
-The script succeeds only after recovery. The middle build must fail with
-that named goal. A missing compiler, a failed dependency download or a
+The script succeeds only after recovery. The middle build must exit 1 with
+that named goal at line 395. A missing compiler, a failed dependency download or a
 failure of the first build means the experiment hasn't run successfully.
 Check setup before interpreting any failure. A `.dev` run gives no proof
 verdict.

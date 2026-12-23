@@ -6,8 +6,9 @@ base=503fe14b301b7fe91df2e027bd8007d42bdcda8f
 rattle_rev=3237c1496bb7566637d2bacf51c67d8c984d4e56
 rattle=$(realpath "${1:?pass the bootstrapped Rattle checkout root}")
 patch=$PWD/rattle/examples/graph-proof/reject-seven.patch
-if [[ ! -x "$rattle/rattle/build/rattle" || $(git -C "$rattle" rev-parse HEAD) != "$rattle_rev" ]]; then
-    echo "Setup failed. Bootstrap Rattle at $rattle_rev first." >&2
+if [[ ! -x "$rattle/rattle/build/rattle" || $(git -C "$rattle" rev-parse HEAD) != "$rattle_rev" ]] ||
+    ! git -C "$rattle" diff --quiet HEAD --; then
+    echo "Setup failed. Bootstrap a clean Rattle checkout at $rattle_rev first." >&2
     exit 1
 fi
 
@@ -36,13 +37,16 @@ prove
 echo '2. Reject seven edges and check the failed obligation'
 git -C "$tree" apply --check "$patch"
 git -C "$tree" apply "$patch"
-if prove >"$scratch/build.log" 2>&1; then
+status=0
+prove >"$scratch/build.log" 2>&1 || status=$?
+if (( status == 0 )); then
     echo 'Unexpected success with the patch applied.' >&2
     exit 1
 fi
-if ! grep -m1 -oF 'goal returns-then-n_edges-eq7-clause-complete, line 395' "$scratch/build.log"; then
+if (( status != 1 )) ||
+    ! grep -m1 -oF 'goal returns-then-n_edges-eq7-clause-complete, line 395 :' "$scratch/build.log"; then
     cat "$scratch/build.log" >&2
-    echo 'Build failed without the expected proof diagnostic.' >&2
+    echo "Could not confirm the seven-edge proof failure (Bazel exit $status)." >&2
     exit 1
 fi
 
