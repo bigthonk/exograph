@@ -64,6 +64,7 @@ section { min-width: 0; padding: clamp(20px, 3vw, 32px); }
 .switch [aria-pressed=true] { background: white; color: #163c33; box-shadow: 0 2px 4px #15302213; }
 @media (forced-colors: active) {
   .switch [aria-pressed=true] { border: 2px solid ButtonText; text-decoration: underline; }
+  .action { border: 2px solid; }
 }
 .reader .switch { background: #244744; }
 .reader [aria-pressed=false]:hover { background: #345753; }

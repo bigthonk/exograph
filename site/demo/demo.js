@@ -72,6 +72,9 @@ function render() {
   }
 }
 
+byId('next').onkeydown = event => {
+  if (event.key === 'Enter' && event.repeat) event.preventDefault();
+};
 byId('next').onclick = event => {
   // The same button advances two steps. A double click should take only one.
   if (event.detail > 1) return;

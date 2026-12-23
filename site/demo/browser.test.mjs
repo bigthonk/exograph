@@ -69,8 +69,12 @@ for (const [width, height] of [[375, 812], [1280, 800]]) {
     await button('Scout').click();
     assert.ok(await install.isHidden());
     await button(/before correction/i).click();
-    await button(/return to friday/i).click();
+    await button(/return to friday/i).focus();
+    await page.keyboard.down('Enter');
+    await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
     assert.match(await answer.innerText(), /Friday/);
+    assert.equal(await button('Scout').getAttribute('aria-pressed'), 'true');
     await button('Relay').press('Enter');
     assert.match(await page.getByRole('status').innerText(), /Handoff complete/);
 
@@ -91,3 +95,17 @@ for (const [width, height] of [[375, 812], [1280, 800]]) {
     assert.deepEqual(errors, []);
   });
 }
+
+test('an incomplete copy shows recovery instructions', async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ offline: true });
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.route('**/replay.js', route => route.abort());
+  await page.goto(demo.href);
+  assert.ok(await page.locator('#fallback').isVisible());
+  assert.ok(await page.locator('#story').isHidden());
+  assert.ok(await page.locator('#reset').isHidden());
+  assert.deepEqual(errors, []);
+});
