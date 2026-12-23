@@ -1157,7 +1157,8 @@ fn cancelling_an_mcp_write_waiting_for_an_inspector_slot() {
             ("MCP-Protocol-Version", "2025-06-18"),
         ],
         &json!({"jsonrpc":"2.0","id":id,"method":"tools/call",
-        "params":{"name":"note_append","arguments":args(4)}})
+        "params":{"name":"note_append","arguments":args(4),
+        "_meta":{"io.modelcontextprotocol/clientInfo":{"name":"withdrawn","version":"1"}}}})
         .to_string(),
         Some(&|body| body.contains("id:")),
     );
@@ -1171,7 +1172,42 @@ fn cancelling_an_mcp_write_waiting_for_an_inspector_slot() {
     assert_eq!(status, 202);
     // A later read in the same session can run while all four writes are still blocked.
     assert!(!mcp.call("status", &json!({})).0);
+    // A stateless request waits for the same permit, even for schema validation.
+    let mut direct = server.start_request(
+        "POST",
+        "/mcp",
+        &[
+            ("Authorization", &auth),
+            ("Content-Type", "application/json"),
+            ("Accept", "application/json, text/event-stream"),
+            ("MCP-Protocol-Version", "2026-07-28"),
+            ("Mcp-Method", "tools/call"),
+            ("Mcp-Name", "note_append"),
+        ],
+        &json!({"jsonrpc":"2.0","id":10,"method":"tools/call","params":{
+            "name":"note_append","arguments":{}, "_meta":{
+                "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities":{},
+                "io.modelcontextprotocol/clientInfo":{"name":"direct","version":"1"}
+            }
+        }})
+        .to_string(),
+    );
+    direct
+        .set_read_timeout(Some(Duration::from_millis(300)))
+        .unwrap();
+    let mut reply = String::new();
+    let err = direct.read_to_string(&mut reply).unwrap_err();
+    assert!(matches!(
+        err.kind(),
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+    ));
+    assert!(message_with_id(&reply, 10).is_none(), "{reply}");
     drop(held);
+    direct.set_read_timeout(Some(ANSWER)).unwrap();
+    direct.read_to_string(&mut reply).unwrap();
+    let result = message_with_id(&reply, 10).unwrap_or_else(|| panic!("{reply}"));
+    assert_eq!(result["result"]["isError"], true, "{result}");
     for mut writer in writers {
         let mut response = String::new();
         writer.read_to_string(&mut response).unwrap();
@@ -1182,23 +1218,35 @@ fn cancelling_an_mcp_write_waiting_for_an_inspector_slot() {
         assert!(vault.join(format!("queued-{i}.md")).exists());
     }
     assert!(!vault.join("queued-4.md").exists());
-    let trace = server
-        .send(
-            "GET",
-            "/api/trace?own=1",
-            &[("Authorization", &auth)],
-            "",
-            None,
-        )
-        .json();
-    assert!(
-        !trace["events"]
-            .as_array()
-            .unwrap()
+    // Recording is asynchronous. Wait for the two HTTP calls we expect.
+    let started = Instant::now();
+    loop {
+        let trace = server
+            .send(
+                "GET",
+                "/api/trace?own=1",
+                &[("Authorization", &auth)],
+                "",
+                None,
+            )
+            .json();
+        let events = trace["events"].as_array().unwrap();
+        let status = events
             .iter()
-            .any(|e| e["tool"] == "note_append" && e["via"] != "ui"),
-        "{trace}"
-    );
+            .any(|e| e["tool"] == "status" && e["ok"] == true && e["client"] == "parity-check 1");
+        let writes: Vec<_> = events
+            .iter()
+            .filter(|e| e["tool"] == "note_append" && e["via"] != "ui")
+            .collect();
+        if status && !writes.is_empty() {
+            assert_eq!(writes.len(), 1, "{trace}");
+            assert_eq!(writes[0]["client"], "direct 1", "{trace}");
+            assert_eq!(writes[0]["ok"], false, "{trace}");
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_secs(5), "{trace}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 #[test]

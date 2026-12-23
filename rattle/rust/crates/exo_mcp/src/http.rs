@@ -281,13 +281,15 @@ impl<T> Live<T> {
     /// The client cancelled its request `id` (`notifications/cancelled`): its stream ends
     /// without an answer, and a call that waits leaves the queue. One that runs is not
     /// interrupted.
-    fn cancel(&self, id: &RequestId) {
+    fn cancel(&self, id: &RequestId, gate: &Gate) {
         {
             let mut signal = lock(&self.signal);
             // Of requests with one id, which a client must not send, the last one counts.
             let number = match signal.asked.iter().rev().find(|asked| asked.id == *id) {
                 Some(asked) if lock(&asked.part).ended.is_none() => {
-                    asked.cancelled.store(true, Ordering::Release);
+                    if !gate.try_cancel(&asked.cancelled) {
+                        return;
+                    }
                     asked.number
                 }
                 _ => return,
@@ -371,6 +373,40 @@ struct Entry<T> {
 struct Gate {
     passing: Mutex<Passing>,
     idle: Condvar,
+}
+
+impl Gate {
+    // A cancellation POST may itself have entered before shutdown. Decide
+    // when it reaches the call, under the same lock that closes admission.
+    // Release that lock before ending the stream can drop an InFlight.
+    fn try_cancel(&self, cancelled: &AtomicBool) -> bool {
+        let passing = lock(&self.passing);
+        if passing.closed {
+            return false;
+        }
+        cancelled.store(true, Ordering::Release);
+        true
+    }
+
+    fn close(&self, stopping: &AtomicBool) {
+        let mut passing = lock(&self.passing);
+        passing.closed = true;
+        stopping.store(true, Ordering::SeqCst);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn an_in_flight_cancel_must_reach_the_call_before_shutdown() {
+    let gate = Arc::new(Gate::default());
+    let _notification = InFlight::enter(&gate, false).unwrap();
+    let early = AtomicBool::new(false);
+    let late = AtomicBool::new(false);
+    assert!(gate.try_cancel(&early));
+    gate.close(&AtomicBool::new(false));
+    assert!(!gate.try_cancel(&late));
+    assert!(early.load(Ordering::Acquire));
+    assert!(!late.load(Ordering::Acquire));
 }
 
 #[derive(Default)]
@@ -876,8 +912,7 @@ impl<H: Host> Hosted<H> {
 
     /// From now on every request is answered `503`, and standing streams end.
     pub fn begin_stop(&self) {
-        self.stopping.store(true, Ordering::SeqCst);
-        lock(&self.gate.passing).closed = true;
+        self.gate.close(&self.stopping);
         for entry in lock(&self.sessions).iter() {
             entry.live.close();
         }
@@ -1266,7 +1301,7 @@ impl<H: Host> Hosted<H> {
             checks::validate_standard_headers(head, &message)?;
             let Incoming::Request(request) = message else {
                 if let Some(id) = session::cancels(&message) {
-                    live.cancel(&id);
+                    live.cancel(&id, &self.gate);
                 }
                 return Ok(Response::new(202));
             };
@@ -1351,8 +1386,18 @@ impl<H: Host> Hosted<H> {
         };
         let state = Session::direct(self.settings.server.clone(), version);
         let mut tools = self.host.open();
-        let step = session::handle(state, Incoming::Request(request), Some(caller), &mut tools);
-        let Some(first) = step.out.into_iter().next() else {
+        // Stateless calls have no session queue or cancellation notification,
+        // but take the same server-wide permit before validating arguments.
+        let answer = match session::begin(state, Incoming::Request(request), tools.catalog()) {
+            Begun::Done(step) => step.out.into_iter().next(),
+            Begun::Call(mut state, call) => {
+                tools.with_http_admission(&call.name, &AtomicBool::new(false), |tools| {
+                    let client = call.announce(&mut state);
+                    call.run(client.as_ref(), Some(caller), tools)
+                })
+            }
+        };
+        let Some(first) = answer else {
             return plain(500, "Internal Server Error: empty response");
         };
         let status = checks::jsonrpc_http_status(&first, malformed);
