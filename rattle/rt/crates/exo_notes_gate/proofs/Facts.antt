@@ -2,15 +2,16 @@
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, [], drop, take, false, length, true, ℕ, ◌++◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+    Bool, List, None, Option, Some, [], cond, drop, eqb, take, false, length, true, ℕ, ◌++◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
 from Rattle.core.specs.Sequences.Slice use HasAt, Gets
 from Rattle.core.specs.Text.Str use is_utf8
 from Rattle.core.specs.Text.Utf8 use IsUtf8
 from Rattle.core.specs.Lemmas.Text.Str use test_out
 from RattleOwnership.References use RefValue
-from Rattle.exo_notes_gate_rt.specs use texts, all, eq_bytes, Bound, Bound_none, sha256, key_bytes, slot_bytes, Within, In
+from Rattle.exo_notes_gate_rt.specs use texts, all, notes_from, eq_bytes, Bound, Bound_none, sha256, key_bytes, slot_bytes, Within, In
 from Rattle.exo_notes_rt.types use rows-NoteRow as NoteRow
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_set
+from Rattle.exo_notes_gate_rt.types use gate-VNote as VNote
 from native.List use set, length-set, length-append, take-append-drop
 from std.Logic use inl, inr
 from std.Path use ◌∙◌
@@ -48,6 +49,17 @@ pub map-at : {A B : Type 0} (f : A → B) (xs : List A) (i : ℕ) (y : B)
 map-at _ [] _ _ h = absurd (grind only h)
 map-at f (x ∷ xs) zero y h = (x, refl, grind only h)
 map-at f (x ∷ xs) (suc i) y h = map-at f xs i y h
+
+-- A matching row in the suffix occurs in the selection at its original table id.
+pub notes-member : (v start : ℕ) (rows : List NoteRow) (j : ℕ) (r : NoteRow)
+    → HasAt rows j r → r.vault ≡ v → In (notes_from v start rows) (record { id = start + j })
+notes-member _ _ [] _ _ at _ = absurd (grind only at)
+notes-member v start (x ∷ xs) zero r at same = (0, grind (at, same))
+notes-member v start (x ∷ xs) (suc j) r at same =
+    let later = notes-member v (start + 1) xs j r at same in
+    let front : List VNote = cond (eqb x.vault v) [ record { id = start } ] [] in
+    let i = length front + later.0 in
+    (i, at_back front (notes_from v (start + 1) xs) i later.0 refl ∙ grind (later.1))
 
 -- Strings of different lengths differ.
 pub eq-len : (a b : List ℕ) → ¬ (length a ≡ length b) → eq_bytes a b ≡ false

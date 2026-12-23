@@ -462,12 +462,22 @@ impl RunDir {
         self.dir.join(run_file_name(n))
     }
 
-    /// Writes `bytes` under `name` by way of a temporary file and a rename.
+    /// Writes `bytes` under `name` by way of a temporary file and a rename. The runs are
+    /// part of a root's index, so the file is open to its owner only (0600 on Unix),
+    /// however open the umask (`docs/CONTRACT.md`, section 1). What a run that was stopped
+    /// left under the temporary name is removed first, so the file is this call's own
+    /// (`O_EXCL`): it never keeps an older mode, and is never opened through a link.
     fn write_file(&self, name: &str, bytes: &[u8]) -> Result<(), StoreError> {
+        use std::io::Write as _;
         let mut tmp_name = String::from(name);
         tmp_name.push_str(".tmp");
         let tmp = self.dir.join(tmp_name);
-        std::fs::write(&tmp, bytes)?;
+        let _ = std::fs::remove_file(&tmp);
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        options.open(&tmp)?.write_all(bytes)?;
         std::fs::rename(&tmp, self.dir.join(name))?;
         Ok(())
     }
@@ -741,16 +751,42 @@ pub(crate) mod tests {
         assert!(runs.stack().unwrap().is_empty());
         runs.merge().unwrap();
 
+        // What a run that was stopped left under the temporary names, open to all.
+        #[cfg(unix)]
+        for name in ["CURRENT.tmp".to_string(), format!("{}.tmp", run_file_name(0))] {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::write(dir.join(&name), b"half").unwrap();
+            std::fs::set_permissions(dir.join(&name), std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
         let mut a = RunBuilder::new(5);
         a.post(b"x", 1);
         a.post(b"y", 1);
         a.post(b"x", 2);
         runs.push(&a.data()).unwrap();
+        // The first run and `CURRENT` took the place of what was left, and are their
+        // owner's alone.
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        #[cfg(unix)]
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            use std::os::unix::fs::PermissionsExt as _;
+            let path = entry.unwrap().path();
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "{}", path.display());
+        }
         let mut b = RunBuilder::new(5);
         b.post(b"y", 2);
         b.remove(1);
         runs.push(&b.data()).unwrap();
         assert_eq!(runs.run_count(), 2);
+        // The runs and `CURRENT` are their owner's alone (0600); nothing else is there.
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
+        #[cfg(unix)]
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            use std::os::unix::fs::PermissionsExt as _;
+            let path = entry.unwrap().path();
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "{}", path.display());
+        }
         assert!(matches!(
             runs.push(&RunBuilder::new(6).data()),
             Err(StoreError::Run(RunError::KindMismatch))

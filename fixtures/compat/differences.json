@@ -72,6 +72,11 @@
    "kind": "deliberate",
    "what": "init leaves a server named exograph that Codex has already, which the original replaces. For every client it says whether that server is the one it would register, and if not what it runs and how to replace it. Its first prompt names Exograph."
   },
+  "exo_cli/16": {
+   "kind": "deliberate",
+   "what": "The Cargo browser opener is reaped. A spawn failure or nonzero exit in the first five seconds removes the redirect and points to the printed link. The original keeps the file until shutdown and only reports spawn failures. With --open, the Rattle build and Cargo skeleton print the link without launching a browser.",
+   "not_recorded": "The HTTP fixtures use the printed link. The platform tests substitute an opener and check its arguments, lifetime and failure modes."
+  },
   "exo_mcp/1": {
    "kind": "deliberate",
    "what": "Calls on one session run one at a time, and there is no session_busy.",
