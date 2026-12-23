@@ -101,8 +101,8 @@ class Answers(unittest.TestCase):
             run.Reader(PATTERN).read(dict(served(NEW), truncated=True))
 
     def test_every_wrong_answer_is_a_problem(self):
-        def wrong(name, answers):
-            return bool(run.problems([run.row(name, "detailed search", answers, 0, [])]))
+        def wrong(name, answers, served=True):
+            return bool(run.problems([run.row(name, "detailed search", answers, served, 0, [])]))
 
         self.assertFalse(wrong("decision", ANSWER))
         self.assertFalse(wrong("no-answer", []))
@@ -111,6 +111,18 @@ class Answers(unittest.TestCase):
         self.assertTrue(wrong("decision", [("14 days", "org/other.md#^0abfb358e64a")]))
         self.assertTrue(wrong("decision", ANSWER + ANSWER))
         self.assertTrue(wrong("no-answer", ANSWER))
+        self.assertTrue(wrong("no-answer", [], served=False), "an empty search passed for no answer")
+
+    def test_a_control_must_give_its_own_answer(self):
+        def control(answers):
+            row = run.row("decision", "detailed search", answers, True, 0, [])
+            with mock.patch.object(run, "prepare"), mock.patch.object(run, "measure", return_value=row):
+                run.control(None, None, "decision", None, run.WITHOUT_CURRENT)
+
+        control(run.WITHOUT_CURRENT)
+        for answers in (ANSWER, []):
+            with self.assertRaises(run.Failed):
+                control(answers)
 
 
 class Counts(unittest.TestCase):
@@ -119,7 +131,7 @@ class Counts(unittest.TestCase):
 
     def test_a_row_keeps_the_categories_apart(self):
         call = lambda tool, sent, back: {"tool": tool, "argument_bytes": sent, "returned_bytes": back}
-        r = run.row("decision", "detailed search", ANSWER, 1000,
+        r = run.row("decision", "detailed search", ANSWER, True, 1000,
                     [call("search", 10, 200), call("read", 20, 300), call("read", 30, 400)])
         self.assertEqual(r["requests"], {"tools/list": 1, "search": 1, "read": 2})
         self.assertEqual(r["bytes"], {"tools/list": 1000, "arguments": 60, "returned": 900, "total": 1960})
@@ -127,7 +139,7 @@ class Counts(unittest.TestCase):
 
 class Report(unittest.TestCase):
     def main(self, *results):
-        """main() with the server's part replaced: (exit, output, whether --out was written)."""
+        """main() with the server's part replaced: (exit, output, what --out holds)."""
         out = io.StringIO()
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.dict(run.os.environ), \
@@ -135,6 +147,7 @@ class Report(unittest.TestCase):
                 mock.patch.object(run, "measure_all", side_effect=list(results)), \
                 contextlib.redirect_stdout(out):
             path = Path(tmp) / "report.json"
+            path.write_text("null")  # the report of an earlier run
             argv = ["run.py", "--binary", "/bin/echo", "--out", str(path)]
             with mock.patch.object(sys, "argv", argv):
                 try:
@@ -146,7 +159,7 @@ class Report(unittest.TestCase):
 
     def rows(self, answers=ANSWER, returned=5):
         calls = [{"tool": "search", "argument_bytes": 4, "returned_bytes": returned}]
-        return [run.row("decision", "detailed search", answers, 9, calls)]
+        return [run.row("decision", "detailed search", answers, True, 9, calls)]
 
     def test_estimates_are_labelled_and_apart_from_what_was_measured(self):
         code, text, report = self.main(self.rows(), self.rows())
@@ -158,7 +171,7 @@ class Report(unittest.TestCase):
         self.assertLess(text.index("MEASURED: requests and bytes"), text.index("ESTIMATED TOKENS: "))
         self.assertIn("MEASURED TOKENS: none", text)
 
-    def test_a_missing_answer_fails_and_writes_no_report(self):
+    def test_a_missing_answer_fails_and_leaves_no_report(self):
         code, _, report = self.main(self.rows([]), self.rows([]))
         self.assertIn("expected [('14 days'", code)
         self.assertIsNone(report)

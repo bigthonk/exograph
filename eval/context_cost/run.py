@@ -12,7 +12,7 @@ network, no key. README.md says what is counted and what is not.
 
 Exits 1, and writes no report, when an answer or its source is not the expected one, when
 an answer breaks a response shape, when a second run on a new root differs, or when one of
-two controls (the decision taken out, a missing answer put in) goes unnoticed. Python
+two controls (the decision taken out, a missing answer put in) does not change the answer. Python
 standard library only.
 """
 import argparse
@@ -37,26 +37,32 @@ HANDOFF = "handoffs/export-service.md"
 LIMIT = 5  # hits asked for; a strategy looks at one page and no further
 
 # `answer` finds the answer in the text of a decision line. `expected` is every answer to
-# be found, each with its source: the vault, the note and the id of the line.
+# be found, each with its source: the vault, the note and the id of the line. `served` is
+# text every strategy must have been given: without it, "no answer" could be an empty search.
 QUESTIONS = {
     "decision": {
         "question": "How long are finished exports kept?",
         "query": "finished exports kept",
         "answer": r"Finished exports are kept for (\d+ \w+)",
         "expected": [("14 days", "org/%s#^0abfb358e64a" % HANDOFF)],
+        "served": "Finished exports are kept for 14 days",
     },
     "no-answer": {
         "question": "How long is the audit log kept?",
         "query": "audit log kept",
         "answer": r"The audit log is kept for (\d+ \w+)",
         "expected": [],
+        "served": "How long to keep the audit log is open",
     },
 }
 
-# The lines of the handoff note the controls take out and put in.
+# The lines of the handoff note the controls take out and put in, and the answers that
+# every strategy must then give: the superseded decision, and the one put in.
 CURRENT = "- [supersedes] Finished exports are kept for 14 days,"
 AUDIT = ("- [decision] The audit log is kept for 400 days #stated (by:scout@501c49ae 2026-12-23) "
          "src:[[Export review 2026-12-08]] @m5 (2026-12-08)\n")
+WITHOUT_CURRENT = [("30 days", "org/%s#^253b58882c5a" % HANDOFF)]
+WITH_AUDIT = [("400 days", "org/%s#^3fcbf1fcf813" % HANDOFF)]
 
 BYTES_PER_TOKEN = 4  # a rule of thumb, used for the estimates and for nothing else
 
@@ -93,7 +99,11 @@ class Session:
         self.wire = self.server.proc.stdout = Tee(self.server.proc.stdout)
         self.calls = []
         self.server.handshake()
-        tools = compact(self.server.tools())
+        listed = self.server.tools()
+        wrong = mcp.tools_problems(listed)
+        if wrong:
+            raise Failed("\n".join(wrong))
+        tools = compact(listed)
         if tools.encode() not in self.wire.last:
             raise Failed("tools/list is not compact JSON on the wire: its bytes cannot be counted")
         self.tools_bytes = len(tools.encode())
@@ -150,13 +160,16 @@ class Reader:
         for item in body.get("superseded", []):
             self.superseded.add(self.key(loc, item["line"]))
 
+    def was_served(self, text):
+        return any(text in line for line in self.text.values())
+
     def answers(self):
-        found = []
+        out = []
         for key, line in sorted(self.text.items()):
             match = self.pattern.match(line)
             if match and key not in self.superseded:
-                found.append((match.group(1), "%s/%s#^%s" % (key[0], key[1], self.ids.get(key))))
-        return found
+                out.append((match.group(1), "%s/%s#^%s" % (key[0], key[1], self.ids.get(key))))
+        return out
 
 
 # ---- the strategies: each stops as soon as it has an answer ----
@@ -220,15 +233,17 @@ def measure(binary, root, name, strategy):
     reader = Reader(question["answer"])
     STRATEGIES[strategy](session, reader, question["query"])
     session.close()
-    return row(name, strategy, reader.answers(), session.tools_bytes, session.calls)
+    return row(name, strategy, reader.answers(), reader.was_served(question["served"]),
+               session.tools_bytes, session.calls)
 
 
-def row(name, strategy, answers, tools_bytes, calls):
+def row(name, strategy, answers, served, tools_bytes, calls):
     sent = sum(c["argument_bytes"] for c in calls)
     returned = sum(c["returned_bytes"] for c in calls)
     return {
         "question": name, "strategy": strategy,
         "answers": [{"answer": a, "source": s} for a, s in answers],
+        "served_the_line_that_settles_it": served,
         "requests": {"tools/list": 1, "search": sum(c["tool"] == "search" for c in calls),
                      "read": sum(c["tool"] == "read" for c in calls)},
         "bytes": {"tools/list": tools_bytes, "arguments": sent, "returned": returned,
@@ -245,11 +260,17 @@ def problems(rows):
     """What is wrong with the answers of `rows`: empty when every one is the expected one."""
     out = []
     for r in rows:
-        got = [(a["answer"], a["source"]) for a in r["answers"]]
         want = QUESTIONS[r["question"]]["expected"]
-        if got != want:
-            out.append("%s, %s: expected %s, got %s" % (r["question"], r["strategy"], want, got))
+        if found(r) != want:
+            out.append("%s, %s: expected %s, got %s" % (r["question"], r["strategy"], want, found(r)))
+        if not r["served_the_line_that_settles_it"]:
+            out.append("%s, %s: never served %r" % (
+                r["question"], r["strategy"], QUESTIONS[r["question"]]["served"]))
     return out
+
+
+def found(r):
+    return [(a["answer"], a["source"]) for a in r["answers"]]
 
 
 def without_current(text):
@@ -268,13 +289,13 @@ def with_audit_answer(text):
     return head + AUDIT + marker + tail
 
 
-def control(binary, root, name, edit):
-    """Every strategy must give another answer than the expected one on the edited root."""
+def control(binary, root, name, edit, want):
+    """On the edited root every strategy must give the answers `want`."""
     prepare(binary, root, edit)
     for strategy in STRATEGIES:
-        r = measure(binary, root, name, strategy)
-        if not problems([r]):
-            raise Failed("control: %s, %s did not notice the change" % (name, strategy))
+        got = found(measure(binary, root, name, strategy))
+        if got != want:
+            raise Failed("control: %s, %s: expected %s, got %s" % (name, strategy, want, got))
 
 
 # ---- the report ----
@@ -323,8 +344,8 @@ def table(report):
             b["tools/list"], b["arguments"], b["returned"], b["total"]))
     lines += ["", "ANSWERS"]
     for name, question in QUESTIONS.items():
-        found = ", ".join("%s (%s)" % x for x in question["expected"]) or "none in the memory"
-        lines.append("%-10s %s %s; the same from every strategy" % (name, question["question"], found))
+        answer = ", ".join("%s (%s)" % x for x in question["expected"]) or "none in the memory"
+        lines.append("%-10s %s %s; the same from every strategy" % (name, question["question"], answer))
     lines += ["", "MEASURED TOKENS: none, no model was run",
               "ESTIMATED TOKENS: " + report["estimated_tokens"]["method"],
               "%-10s %-31s %10s %9s %8s %6s" % (
@@ -346,8 +367,8 @@ def run(binary, work, revision=None):
     prepare(binary, work / "second")
     if measure_all(binary, work / "second") != rows:
         raise Failed("a second run on a new root gave other requests, bytes or answers")
-    control(binary, work / "control-decision", "decision", without_current)
-    control(binary, work / "control-no-answer", "no-answer", with_audit_answer)
+    control(binary, work / "control-decision", "decision", without_current, WITHOUT_CURRENT)
+    control(binary, work / "control-no-answer", "no-answer", with_audit_answer, WITH_AUDIT)
     return make_report(binary, revision, rows)
 
 
@@ -357,6 +378,8 @@ def main():
     parser.add_argument("--revision", help="the commit the binary was built from, copied into the report")
     parser.add_argument("--out", type=Path, help="write the report here as JSON")
     args = parser.parse_args()
+    if args.out:
+        args.out.unlink(missing_ok=True)  # a run that fails must not leave an older report
     for name in list(os.environ):
         if name.startswith(("GIT_", "EXOGRAPH_")):
             del os.environ[name]
@@ -370,7 +393,7 @@ def main():
         args.out.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(table(report))
     print("\nPASS  Same answer and source from every strategy; a second run was identical; "
-          "both controls were noticed.")
+          "both controls changed the answer.")
 
 
 if __name__ == "__main__":

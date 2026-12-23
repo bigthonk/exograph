@@ -44,10 +44,10 @@ counts.
 |---|---|---|---|---|---|---|
 | Decision | concise search, targeted reads | 1 + 1 + 1 | 12,718 | 128 | 1,700 | 14,546 |
 | Decision | detailed search | 1 + 1 + 0 | 12,718 | 84 | 4,838 | 17,640 |
-| Decision | detailed search, full note | 1 + 1 + 1 | 12,718 | 135 | 9,714 | 22,567 |
+| Decision | detailed search, full note | 1 + 1 + 1 | 12,718 | 135 | 9,676 | 22,529 |
 | No answer | concise search, targeted reads | 1 + 1 + 4 | 12,718 | 319 | 3,187 | 16,224 |
 | No answer | detailed search | 1 + 1 + 0 | 12,718 | 77 | 5,852 | 18,647 |
-| No answer | detailed search, full note | 1 + 1 + 2 | 12,718 | 178 | 12,092 | 24,988 |
+| No answer | detailed search, full note | 1 + 1 + 2 | 12,718 | 178 | 12,054 | 24,950 |
 
 - The tool definitions are the largest part of every row, 51% to 87% of the bytes.
 - Concise search with targeted reads returns the fewest bytes for both questions. It pays
@@ -75,19 +75,24 @@ large memory.
 
 ## When it fails
 
-The script exits 1 and writes no report when
+The script removes the file named by `--out` first. It exits 1 and writes no report when
 
 - any strategy gives another answer or source than the expected one, or finds an answer
   to the second question;
+- a strategy is never served the line that settles the question. For the second question
+  that is the line that says it is open, so an empty search does not pass for "no answer";
+- `tools/list` is not what `docs/contract/tools-v2.json` gives;
 - an answer breaks the response shapes that `eval/mcp.py` checks;
 - a second run, on a new copy of the fixture, differs in any request, byte or answer;
-- a control goes unnoticed. One takes the current decision out of the note, the other
-  puts an answer to the second question in. Every strategy must then answer differently.
+- a control gives another answer than its own. One takes the current decision out of the
+  note, and every strategy must then answer 30 days. The other puts an answer to the
+  second question in, and every strategy must find it.
 
-The report names the binary by version and SHA-256, and holds no time or path, so the same
-binary writes the same file. `--revision` is copied into it and not checked: the binary
-does not know its commit. When a change to the tools or the answers moves the counts, run
-it again and update the table with the new revision.
+The report names the binary by version and SHA-256 and holds no time or path, and `search`
+and `read` do not depend on the clock, so the same binary writes the same file.
+`--revision` is copied into it and not checked: the binary does not know its commit. When
+a change to the tools or the answers moves the counts, run it again and update the table
+with the new revision.
 
 ## The fixture
 
