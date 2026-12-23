@@ -269,10 +269,26 @@ fn harness(from_client: bool) -> Option<String> {
 #[unconfined]
 #[partial]
 fn round(dir: &std::path::Path, config: &exo_config::Config, native_config: &exo_config_rt::Config) -> ([bool; 6], Vec<String>) {
+    let (reached, vaults, _) = round_refused(dir, config, native_config, None);
+    (reached, vaults)
+}
+
+/// [`round`] of sessions that were told why the config on disk is not in force
+/// (`refused`); also returns every native answer, one after the other.
+#[unconfined]
+#[partial]
+fn round_refused(
+    dir: &std::path::Path,
+    config: &exo_config::Config,
+    native_config: &exo_config_rt::Config,
+    refused: Option<&str>,
+) -> ([bool; 6], Vec<String>, String) {
     let catalog = exo_mcp::Catalog::contract().unwrap();
     let source = crate::Source::new();
     let mut ours = exo_cli_rt::ToolSource::open(&source, dir, native_config);
     let mut twin_tools = exo_tools::Tools::new();
+    twin_tools.refused_config(refused);
+    let mut answers = String::new();
     let twin_callers = [
         exo_access::Caller::local(exo_access::Chain::parse("person:alex").unwrap()),
         exo_access::Caller::local(exo_access::Chain::parse("person:blake").unwrap()),
@@ -291,7 +307,7 @@ fn round(dir: &std::path::Path, config: &exo_config::Config, native_config: &exo
             credential: Some("cred-1".to_string()),
         },
     ];
-    let session = exo_cli_rt::SessionInfo { root_dir: dir, config: native_config };
+    let session = exo_cli_rt::SessionInfo { root_dir: dir, config: native_config, config_error: refused };
     let id = exo_mcp_rt::RequestId::Number(1);
     let client = exo_mcp_rt::ClientInfo { name: "test-client".to_string(), version: "1.2".to_string() };
     let mut reached = [false; 6];
@@ -329,6 +345,8 @@ fn round(dir: &std::path::Path, config: &exo_config::Config, native_config: &exo
                 eprintln!("{text} {which:?}\nnative {native}\ntwin   {before}");
             }
             assert!(native == before || native == after, "{text} {which:?}\nnative {native}\ntwin {before}");
+            answers.push_str(&native);
+            answers.push('\n');
             for (k, mark) in MARKS.iter().enumerate() {
                 if native.contains(mark) {
                     reached[k] = true;
@@ -345,7 +363,7 @@ fn round(dir: &std::path::Path, config: &exo_config::Config, native_config: &exo
             }
         }
     }
-    (reached, vaults)
+    (reached, vaults, answers)
 }
 
 #[test]
@@ -384,5 +402,71 @@ fn status_answers_as_the_twin_on_an_indexed_root() {
     let (stored, stored_vaults) = round(&dir, &config, &native_config);
     assert_eq!(stored, [true; 6]);
     assert_eq!(stored_vaults, vaults);
+
+    // A session that was told why the config on disk is not in force says so in
+    // `server`, as the twin's does.
+    let why = "config: exograph.toml: TOML parse error at line 3, column 1";
+    let told = format!("\"config_error\":\"{why}\"");
+    let (_, _, plain) = round_refused(&dir, &config, &native_config, None);
+    assert!(!plain.contains("config_error"));
+    let (refused, _, said) = round_refused(&dir, &config, &native_config, Some(why));
+    assert_eq!(refused, [true; 6]);
+    // Every answer says it; the errors (a pattern that matches nothing) do not.
+    let answered = said.lines().filter(|line| !line.starts_with("error ")).count();
+    assert!(answered >= 30 && said.matches(&told).count() == answered, "{answered} {said}");
+    assert!(said.lines().any(|line| line.starts_with("error ")));
+
+    // The URL the last sync was of (`source`): while the config has another for the
+    // id, nothing of the remote before is shown and the repository is behind. Here
+    // `fails` was synced from elsewhere, `even` from its own URL, and what `stale` has
+    // is no mark.
+    let failing = r#""lag_seconds":null,"ref":"refs/heads/main","repo":"example.test/acme/fails""#;
+    let checked = r#""lag_seconds":0,"ref":"refs/heads/main","repo":"example.test/acme/even""#;
+    assert!(!plain.contains(failing) && plain.contains(checked), "{plain}");
+    let source = |id: &str| crate::shared::store::repo_dir(&dir, id).join("source");
+    let elsewhere = "https://example.test/elsewhere/fails.git";
+    let own = "https://example.test/acme/even.git";
+    for url in [elsewhere, own, "", "https://user:secret@example.test/acme/even.git"] {
+        assert_eq!(super::remote::url_mark(url), exo_tools::remote::url_mark(url));
+    }
+    let mark = super::remote::url_mark(elsewhere);
+    assert!(mark.len() == 64 && !mark.contains("example"));
+    std::fs::write(source("example.test/acme/fails"), format!("{mark}\n")).unwrap();
+    std::fs::write(source("example.test/acme/even"), format!("{}\n", super::remote::url_mark(own))).unwrap();
+    std::fs::write(source("example.test/other/stale"), &mark).unwrap();
+    for id in ["example.test/acme/fails", "example.test/acme/even", "example.test/other/stale", "example.test/acme/absent"] {
+        let native = native_config.repo(id).unwrap();
+        let twin = config.repo(id).unwrap();
+        assert_eq!(super::remote::read_source(&dir, id), exo_tools::remote::read_source(&dir, id), "{id}");
+        assert_eq!(super::remote::moved(&dir, native), exo_tools::remote::moved(&dir, twin), "{id}");
+        assert_eq!(super::remote::moved(&dir, native), id == "example.test/acme/fails", "{id}");
+    }
+    // What is no whole mark is none, for both.
+    let whole = format!("{mark}\n");
+    for text in ["", "\n", mark.as_str(), &whole[1..], &format!("{mark}\n\n"), &format!("{}g\n", &mark[..63]), &format!("{}\n", mark.to_uppercase())] {
+        std::fs::write(source("example.test/other/stale"), text).unwrap();
+        let ours = super::remote::read_source(&dir, "example.test/other/stale");
+        assert_eq!(ours, exo_tools::remote::read_source(&dir, "example.test/other/stale"), "{text:?}");
+        assert_eq!(ours.is_some(), text == mark.to_uppercase() + "\n", "{text:?}");
+    }
+    let (moved, _, shown) = round_refused(&dir, &config, &native_config, None);
+    assert_eq!(moved, [true; 6]);
+    assert!(shown.contains(failing) && shown.contains(checked), "{shown}");
+    assert!(shown != plain);
+
+    // A failure of the index says in its message that the config is not in force.
+    let note = format!("the config is not in force: {why}");
+    for (code, message) in [
+        ("not_indexed", "repository x has not been indexed yet"),
+        ("internal", "internal: read the vaults: Io"),
+        ("not_found", "no such repository: x"),
+        ("invalid_argument", ""),
+    ] {
+        let ours = super::with_note(exo_mcp_rt::ToolError::new(code, message), &note);
+        let theirs = exo_tools::status::with_note(exo_mcp::ToolError::new(code, message), &note);
+        assert_eq!(outcome_text(&Some(Err(twin_error(&ours)))), outcome_text(&Some(Err(theirs))));
+        let noted = code == "not_indexed" || code == "internal";
+        assert_eq!(ours.message, if noted { format!("{message}; {note}") } else { message.to_string() });
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

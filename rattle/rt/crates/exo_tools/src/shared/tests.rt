@@ -755,6 +755,118 @@ fn a_session_follows_a_sync_that_moved_a_head() {
     keep(file, &report);
 }
 
+/// Which tracked ref of both sides' views reaches `commit`, compared.
+#[unconfined]
+#[partial]
+fn reaching(
+    report: &mut String,
+    view: &mut shared::store::RepoView,
+    twin_view: &mut exo_tools::store::RepoView,
+    commit: &exo_git::Oid,
+    what: &str,
+) -> Option<usize> {
+    let found = shared::support::tracked_ref_reaching(view, 0, &rt_oid(commit));
+    let twin_found = exo_tools::support::tracked_ref_reaching(twin_view, 0, commit);
+    let a = match &found {
+        Ok(found) => format!("{found:?}"),
+        Err(e) => rt_err(e),
+    };
+    let b = match &twin_found {
+        Ok(found) => format!("{found:?}"),
+        Err(e) => twin_err(e),
+    };
+    same(report, "outlived.txt", &format!("tracked_ref_reaching {what}"), &a, &b);
+    found.ok().unwrap()
+}
+
+/// A view that was open while a sync put another branch in the place of its own does
+/// not say that a commit of the new one is on the old one (a running server's config
+/// can drop a ref), and a repository the config stopped listing is hidden at once and
+/// closed: all as the twin.
+#[unconfined]
+#[partial]
+#[test]
+fn a_view_that_outlived_a_change_of_the_config_says_what_the_twins_says() {
+    let mut f = fixture("outlived", false);
+    let mut report = String::new();
+    let file = "outlived.txt";
+    let alex = "Alex Example <alex@example.test>";
+    // A branch with a history of its own.
+    let tree = f.git.tree(&[("d.txt", false, f.git.blob(b"d\n"))]);
+    let other = f.git.commit(tree, &[], alex, "Add d");
+    f.git.set_ref("refs/heads/dev", &other);
+    let tracking = |f: &mut Fixture, refs: &str| {
+        let text = CONFIG.replace("refs = [\"HEAD\", \"feature\"]", refs);
+        assert!(text != CONFIG);
+        std::fs::write(f.dir.join("exograph.toml"), text).unwrap();
+        f.config = exo_config::Config::load(&f.dir).unwrap();
+        f.rt_config = exo_config_rt::Config::load(&f.dir).ok().unwrap();
+        let synced = exo_tools::sync::sync(&f.dir, &f.config, &exo_tools::sync::SyncOptions::default()).unwrap();
+        assert!(synced.repos[1].error.is_none());
+    };
+    tracking(&mut f, "refs = [\"main\"]");
+    let mut view = shared::store::RepoView::open(&f.dir, &f.rt_config, TINY).ok().unwrap();
+    let mut twin_view = exo_tools::store::RepoView::open(&f.dir, &f.config, TINY).unwrap();
+    let (first, main) = (f.first, f.main);
+    assert!(view.is_current() && twin_view.is_current());
+    assert_eq!(reaching(&mut report, &mut view, &mut twin_view, &first, "first, current"), Some(0));
+    assert_eq!(reaching(&mut report, &mut view, &mut twin_view, &other, "dev, current"), None);
+
+    // Meanwhile its branch moves to where the new one is not, and the config tracks
+    // the other one.
+    let tree = f.git.tree(&[("e.txt", false, f.git.blob(b"e\n"))]);
+    let elsewhere = f.git.commit(tree, &[], alex, "Add e");
+    f.git.set_ref("refs/heads/main", &elsewhere);
+    tracking(&mut f, "refs = [\"dev\"]");
+    assert_eq!(shared::store::read_state(&f.dir, TINY).unwrap().heads[0].commit.to_hex(), other.to_hex());
+    assert!(!view.is_current() && !twin_view.is_current());
+    assert_eq!(reaching(&mut report, &mut view, &mut twin_view, &elsewhere, "the moved main"), None);
+    assert_eq!(reaching(&mut report, &mut view, &mut twin_view, &other, "dev, tracked since"), None);
+    // Its own are, though the index has them no more.
+    assert_eq!(reaching(&mut report, &mut view, &mut twin_view, &first, "first, stale"), Some(0));
+    assert_eq!(reaching(&mut report, &mut view, &mut twin_view, &main, "main, stale"), Some(0));
+    // A state file that cannot be read is not the view's either.
+    std::fs::write(shared::store::repo_dir(&f.dir, TINY).join("state"), "no state").unwrap();
+    assert!(!view.is_current() && !twin_view.is_current());
+    std::fs::remove_file(shared::store::repo_dir(&f.dir, TINY).join("state")).unwrap();
+    assert!(!view.is_current() && !twin_view.is_current());
+    tracking(&mut f, "refs = [\"dev\"]");
+
+    // The views of a session: a repository the config stopped listing is hidden at
+    // once, though it is open, and closed.
+    let from = CONFIG.find("[[repo]]\nurl  = ").unwrap();
+    let to = CONFIG.find("[people.alex]").unwrap();
+    let without = format!("{}{}", &CONFIG[..from], &CONFIG[to..]);
+    let twin_without = exo_config::Config::parse(&without).unwrap();
+    let rt_without = exo_config_rt::Config::parse(&without).ok().unwrap();
+    assert!(twin_without.repo(TINY).is_none() && twin_without.repo(ABSENT).is_some());
+    let mut ours = shared::store::Views::new();
+    let mut theirs = exo_tools::store::Views::new();
+    assert!(ours.repo(&f.dir, &f.rt_config, TINY).is_ok() && theirs.repo(&f.dir, &f.config, TINY).is_ok());
+    assert_eq!((ours.open_repos(), theirs.open_repos()), (1, 1));
+    let a = match ours.repo(&f.dir, &rt_without, TINY) {
+        Ok(_) => "opened".to_string(),
+        Err(e) => rt_err(&e),
+    };
+    let b = match theirs.repo(&f.dir, &twin_without, TINY) {
+        Ok(_) => "opened".to_string(),
+        Err(e) => twin_err(&e),
+    };
+    same(&mut report, file, "a repository that is open and no longer listed", &a, &b);
+    assert!(a.contains("no such repository: example.test/acme/tiny"), "{a}");
+    assert_eq!((ours.open_repos(), theirs.open_repos()), (0, 0));
+    // Before a call, what is no longer listed is closed: its files may be deleted.
+    assert!(ours.repo(&f.dir, &f.rt_config, TINY).is_ok() && theirs.repo(&f.dir, &f.config, TINY).is_ok());
+    ours.keep_listed(&f.rt_config);
+    theirs.keep_listed(&f.config);
+    assert_eq!((ours.open_repos(), theirs.open_repos()), (1, 1));
+    ours.keep_listed(&rt_without);
+    theirs.keep_listed(&twin_without);
+    assert_eq!((ours.open_repos(), theirs.open_repos()), (0, 0));
+    keep(file, &report);
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
 /// Damage to one file of a synced index, in a root of its own.
 #[unconfined]
 #[partial]

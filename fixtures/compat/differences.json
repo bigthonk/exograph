@@ -81,6 +81,11 @@
    "kind": "deliberate",
    "what": "Help includes the offline demo added after legacy-rust-final and clarifies which commands use the default root. The tag rejects demo as unknown. The rewrite can run it without a Git executable because note_append initializes the vault in process. The help fixture covers usage and exograph/tests/demo.rs checks the command."
   },
+  "exo_cli/18": {
+   "kind": "deliberate",
+   "what": "A running server follows the [[repo]] list of exograph.toml, as the original does since its PR 339, which is after legacy-rust-final: a changed list is in force before the next call, and status.server.config_error says why a file that cannot be used is not in force. The tag serves the list it started with.",
+   "not_recorded": "No scenario changes exograph.toml under a running server. exograph/tests/follow.rs does, against the program."
+  },
   "exo_mcp/1": {
    "kind": "deliberate",
    "what": "Calls on one session run one at a time, and there is no session_busy.",
@@ -189,6 +194,11 @@
    "kind": "deliberate",
    "what": "The indexer has a lease of its own, one thread, and repairs no damaged file.",
    "not_recorded": "The suite holds both programs' leases, so that what a server says does not hang on its indexer. The first sync of a server is recorded, and is the same (stdio.json)."
+  },
+  "exo_tools/12": {
+   "kind": "deliberate",
+   "what": "The indexer of a running server syncs what exograph.toml added or changed at its next tick and deletes the index of what it no longer lists, as the original does since its PR 339, which is after legacy-rust-final. A repository whose URL changed is behind until it is synced. sync beside a lease holder is refused in the original's later words, with this build's lock file (index/rattle-v1/sync.lock), where the tag says only that index/lease.lock is held.",
+   "not_recorded": "No scenario changes exograph.toml under a running server or runs sync beside one. exograph/tests/follow.rs does both, against the program."
   },
   "exograph/fallback": {
    "kind": "deliberate",

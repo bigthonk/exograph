@@ -784,8 +784,8 @@ fn differential_status_matches_the_twin() {
         ] {
             let who = if with_caller { Some(&caller) } else { None };
             let our_who = if with_caller { Some(&native_caller) } else { None };
-            let our_session = crate::status::Session { role, caller: our_who, client: Some("cli 1.0") };
-            let their_session = exo_cli::status::Session { role, caller: who, client: Some("cli 1.0") };
+            let our_session = crate::status::Session { role, caller: our_who, client: Some("cli 1.0"), config_error: None };
+            let their_session = exo_cli::status::Session { role, caller: who, client: Some("cli 1.0"), config_error: None };
             let ours = crate::status::status(&native, &our_session, patterns, detailed);
             let theirs = exo_cli::status::status(&config, &their_session, patterns, detailed);
             match (&ours, &theirs) {
@@ -803,7 +803,8 @@ fn differential_status_matches_the_twin() {
     }
     assert!(answered == 35 && refused == 5);
     // The detailed answer with a caller has an author, with owners.
-    let session = crate::status::Session { role: "indexer", caller: Some(&native_caller), client: Some("cli 1.0") };
+    let session =
+        crate::status::Session { role: "indexer", caller: Some(&native_caller), client: Some("cli 1.0"), config_error: None };
     let full = exo_json_rt::to_string(&crate::status::status(&native, &session, None, true).ok().unwrap());
     assert!(full.contains("\"author\":{\"actor\":\"agent:claude-code\""));
     assert!(full.contains("\"owners\":{\"agent:claude-code\":\"person:alice\"}"));
@@ -811,9 +812,28 @@ fn differential_status_matches_the_twin() {
     assert!(full.contains("\"write_vaults\":[\"person/alice\",\"org\"]"));
     assert!(full.contains("\"repo\":\"github.com/z/multi\",\"ref\":\"refs/heads/dev\""));
     // Without a caller, `detailed` has no author to give.
-    let nobody = crate::status::Session { role: "reader", caller: None, client: None };
+    let nobody = crate::status::Session { role: "reader", caller: None, client: None, config_error: None };
     let bare = exo_json_rt::to_string(&crate::status::status(&native, &nobody, None, true).ok().unwrap());
     assert!(!bare.contains("\"author\""));
+    assert!(!full.contains("config_error") && !bare.contains("config_error"));
+    // A config on disk that is not in force (issue #329): `server.config_error`, with
+    // and without a caller, concise and detailed.
+    let why = "config: exograph.toml: TOML parse error at line 3, column 8: unclosed array table, expected `]`";
+    let mut told = 0;
+    for (with_caller, detailed) in [(false, false), (true, false), (true, true)] {
+        let who = if with_caller { Some(&caller) } else { None };
+        let our_who = if with_caller { Some(&native_caller) } else { None };
+        let ours = crate::status::Session { role: "reader", caller: our_who, client: None, config_error: Some(why) };
+        let theirs = exo_cli::status::Session { role: "reader", caller: who, client: None, config_error: Some(why) };
+        let ours = crate::status::status(&native, &ours, None, detailed).ok().unwrap();
+        let theirs = exo_cli::status::status(&config, &theirs, None, detailed).unwrap();
+        let shown = exo_json::to_string(&crate::twin_values::value_from_rt(&ours));
+        assert!(shown == exo_json::to_string(&theirs));
+        if exo_json_rt::to_string(&ours).contains("\"config_error\":\"config: exograph.toml: TOML parse error at line 3, column 8: unclosed array table, expected `]`\"") {
+            told += 1;
+        }
+    }
+    assert!(told == 3);
 
     let arguments = [
         "{}",
@@ -830,8 +850,10 @@ fn differential_status_matches_the_twin() {
     for text in arguments {
         let args = exo_json::parse(text).ok().unwrap();
         let map = args.as_object().unwrap();
-        let our_session = crate::status::Session { role: "reader", caller: Some(&native_caller), client: None };
-        let their_session = exo_cli::status::Session { role: "reader", caller: Some(&caller), client: None };
+        let our_session =
+            crate::status::Session { role: "reader", caller: Some(&native_caller), client: None, config_error: None };
+        let their_session =
+            exo_cli::status::Session { role: "reader", caller: Some(&caller), client: None, config_error: None };
         let ours = crate::status::run(&native, &our_session, &crate::twin_values::map_to_rt(map));
         let theirs = exo_cli::status::run(&config, &their_session, map);
         match (&ours, &theirs) {
@@ -1615,4 +1637,287 @@ fn differential_init_with_clients_matches_the_twin() {
     assert!(ours.text == theirs.text && ours.failed && theirs.failed);
     assert!(ours.text.matches("cannot start another program").count() == 2);
     let _ = std::fs::remove_dir_all(&home);
+}
+
+// ---------------------------------------------------------------------------
+// The followed `[[repo]]` list (issue #329)
+// ---------------------------------------------------------------------------
+
+#[partial]
+#[unconfined]
+fn same_list(ours: &[exo_config_rt::RepoConfig], theirs: &[exo_config::RepoConfig]) -> bool {
+    if ours.len() != theirs.len() {
+        return false;
+    }
+    for i in 0..ours.len() {
+        if ours[i].id != theirs[i].id || ours[i].url != theirs[i].url || ours[i].refs != theirs[i].refs {
+            return false;
+        }
+    }
+    true
+}
+
+#[partial]
+#[unconfined]
+fn same_looked(ours: &crate::Looked, theirs: &exo_cli::Looked) -> bool {
+    ours.changes.changed == theirs.changes.changed
+        && ours.changes.removed == theirs.changes.removed
+        && ours.refused == theirs.refused
+        && ours.current == theirs.current
+}
+
+#[partial]
+#[unconfined]
+fn repo_table(id: &str, refs: &str) -> String {
+    format!("[[repo]]\nurl = \"/srv/{id}\"\nid = \"{id}\"\nrefs = {refs}\n")
+}
+
+/// The file as each step leaves it, for [`differential_follow_matches_the_twin`]:
+/// `None` takes the file away.
+#[partial]
+#[unconfined]
+fn followed_steps() -> Vec<Option<Vec<u8>>> {
+    let minimal = "schema = 2\norganisation = \"acme\"\n";
+    let a = repo_table("a", "[\"HEAD\"]");
+    let a2 = repo_table("a", "[\"HEAD\", \"dev\"]");
+    let b = repo_table("b", "[\"HEAD\"]");
+    let c = repo_table("c", "[\"HEAD\"]");
+    let start = format!("{minimal}{a}{b}");
+    let edited = format!("{minimal}[fetch]\npoll_seconds = 7\n{a2}{c}[people.bea]\n");
+    let mut steps: Vec<Option<Vec<u8>>> = Vec::new();
+    // Nothing changed.
+    steps.push(Some(start.clone().into_bytes()));
+    // `a` tracks another ref, `b` is gone, `c` is new, and the pace changes too.
+    steps.push(Some(edited.clone().into_bytes()));
+    steps.push(Some(edited.clone().into_bytes()));
+    // An id twice, a table that does not close, a key the file may not have, another
+    // schema, bytes that are no text, nothing at all.
+    steps.push(Some(format!("{edited}{c}").into_bytes()));
+    steps.push(Some(format!("{edited}[[repo]\n").into_bytes()));
+    steps.push(Some(format!("{minimal}secret = = 1\n").into_bytes()));
+    steps.push(Some(format!("{minimal}[people.\"bad\\r\\u001b\\u2028\\u2029name\"]\n").into_bytes()));
+    steps.push(Some(b"schema = 9\n".to_vec()));
+    steps.push(Some(vec![0xff, 0xfe, b'\n']));
+    steps.push(Some(Vec::new()));
+    steps.push(None);
+    // The file in force is put back; then the same repositories in another order, a
+    // URL alone changes, and every repository goes.
+    steps.push(Some(edited.into_bytes()));
+    steps.push(Some(format!("{minimal}{c}{a2}").into_bytes()));
+    steps.push(Some(format!("{minimal}{c}{}", a2.replace("/srv/a", "/srv/moved")).into_bytes()));
+    steps.push(Some(minimal.as_bytes().to_vec()));
+    steps.push(Some(start.into_bytes()));
+    steps
+}
+
+/// The `[[repo]]` list a server follows, against the twin's, as the file goes through
+/// good and bad states: what each look says changed, why the file is not in force, and
+/// the list itself. Two holders of each side follow one list: the second looks only
+/// while the file is bad or gone, and still takes what the first one took.
+#[test]
+#[partial]
+#[unconfined]
+fn differential_follow_matches_the_twin() {
+    let parent = temp_parent();
+    let root = parent.join("root");
+    std::fs::create_dir_all(&root).unwrap();
+    let path = root.join("exograph.toml");
+    let steps = followed_steps();
+    std::fs::write(&path, steps[0].as_ref().unwrap()).unwrap();
+    let config = exo_config::Config::load(&root).unwrap();
+    let native = exo_config_rt::Config::load(&root).ok().unwrap();
+    let ours = crate::Follow::new(&root, &native);
+    let theirs = exo_cli::Follow::new(&root, &config);
+    let mut our_list = native.repos.clone();
+    let mut their_list = config.repos.clone();
+    let mut our_late = native.repos.clone();
+    let mut their_late = config.repos.clone();
+    let (mut changed, mut refused, mut late) = (0, 0, 0);
+    let mut reasons: Vec<String> = Vec::new();
+    for step in &steps {
+        match step {
+            Some(bytes) => std::fs::write(&path, bytes).unwrap(),
+            None => std::fs::remove_file(&path).unwrap(),
+        }
+        let a = ours.refresh(&mut our_list);
+        let b = theirs.refresh(&mut their_list);
+        assert!(same_looked(&a, &b));
+        assert!(same_list(&our_list, &their_list));
+        if !a.changes.is_empty() {
+            changed += 1;
+        }
+        if let Some(why) = &a.refused {
+            refused += 1;
+            assert!(!why.contains('\n') && !why.contains(root.to_str().unwrap()) && why.chars().count() <= 500);
+            reasons.push(why.clone());
+            // A holder that never saw the good list before this bad file.
+            let a = ours.refresh(&mut our_late);
+            let b = theirs.refresh(&mut their_late);
+            assert!(same_looked(&a, &b));
+            assert!(same_list(&our_late, &their_late) && same_list(&our_late, &their_list));
+            if !a.changes.is_empty() {
+                late += 1;
+            }
+        }
+    }
+    assert!(changed == 4 && refused == 8 && late == 1);
+    assert!(reasons[0].contains("configured twice"));
+    assert!(reasons[1].starts_with("config: exograph.toml: TOML parse error at line "));
+    assert!(reasons[2].starts_with("config: exograph.toml: TOML parse error at line 3, column") && !reasons[2].contains("secret"));
+    assert!(reasons[3].contains("[people.bad    name]"));
+    assert!(reasons[7].starts_with("read <root>/exograph.toml: "));
+
+    // The first look. A file that lists what the server started with is the file it
+    // started with, whatever else it says by now; one that lists others is a change.
+    std::fs::write(&path, format!("schema = 2\norganisation = \"acme\"\n[fetch]\npoll_seconds = 7\n{}", repo_table("a", "[\"HEAD\"]"))).unwrap();
+    let config = exo_config::Config::load(&root).unwrap();
+    let native = exo_config_rt::Config::load(&root).ok().unwrap();
+    std::fs::write(&path, format!("schema = 2\norganisation = \"other\"\n{}", repo_table("a", "[\"HEAD\"]"))).unwrap();
+    let (ours, theirs) = (crate::Follow::new(&root, &native), exo_cli::Follow::new(&root, &config));
+    let (mut our_list, mut their_list) = (native.repos.clone(), config.repos.clone());
+    let (a, b) = (ours.refresh(&mut our_list), theirs.refresh(&mut their_list));
+    assert!(same_looked(&a, &b) && a.changes.is_empty() && a.current && a.refused.is_none());
+    std::fs::write(&path, "schema = 2\norganisation = \"acme\"\n").unwrap();
+    let (ours, theirs) = (crate::Follow::new(&root, &native), exo_cli::Follow::new(&root, &config));
+    let (a, b) = (ours.refresh(&mut our_list), theirs.refresh(&mut their_list));
+    assert!(same_looked(&a, &b) && a.changes.removed == vec!["a".to_string()] && our_list.is_empty() && their_list.is_empty());
+    let _ = std::fs::remove_dir_all(&parent);
+}
+
+/// A session's whole config follows the list ([`crate::follow::Follow::refresh_config`]):
+/// the repositories are the file's, and everything else is as the session found it.
+#[test]
+#[partial]
+#[unconfined]
+fn a_followed_config_keeps_everything_but_its_repositories() {
+    let (parent, _config) = root_with_repos();
+    let root = parent.join("root");
+    let path = root.join("exograph.toml");
+    let started = std::fs::read_to_string(&path).unwrap();
+    let mut held = crate::init::load_config(&root).ok().unwrap();
+    let follow = crate::Follow::new(&root, &held);
+    let same = held.clone();
+    let looked = follow.refresh_config(&mut held).ok().unwrap();
+    assert!(looked.changes.is_empty() && std::sync::Arc::ptr_eq(&held, &same));
+    // Another principal, another pace, another person, and one repository.
+    let edited = "schema = 2\norganisation = \"other\"\n[fetch]\npoll_seconds = 7\n[people.zed]\n[[repo]]\nurl = \"https://github.com/a/b.git\"\n";
+    std::fs::write(&path, edited).unwrap();
+    let looked = follow.refresh_config(&mut held).ok().unwrap();
+    assert!(looked.changes.changed.is_empty() && looked.changes.removed.len() == 3);
+    assert!(held.repos.len() == 1 && held.repos[0].id == "github.com/a/b");
+    assert!(held.principal == same.principal && held.poll_seconds == same.poll_seconds);
+    assert!(held.people.len() == same.people.len() && held.agents.len() == same.agents.len());
+    assert!(held.max_text_bytes == same.max_text_bytes && held.commit_seconds == same.commit_seconds);
+    // The copy answers `status` as the first config does, but for its repositories.
+    let nobody = crate::status::Session { role: "reader", caller: None, client: None, config_error: None };
+    let before = exo_json_rt::to_string(&crate::status::status(&same, &nobody, None, false).ok().unwrap());
+    let after = exo_json_rt::to_string(&crate::status::status(&held, &nobody, None, false).ok().unwrap());
+    assert!(before.contains("\"repos\":4") && after.contains("\"repos\":1"));
+    assert!(before.split("\"server\"").nth(1).unwrap().split("\"totals\"").next() == after.split("\"server\"").nth(1).unwrap().split("\"totals\"").next());
+    std::fs::write(&path, started).unwrap();
+    let looked = follow.refresh_config(&mut held).ok().unwrap();
+    assert!(looked.changes.changed.len() == 3 && held.repos.len() == 4);
+    let _ = std::fs::remove_dir_all(&parent);
+}
+
+/// A config error on one line, against the twin's: the lines of the file that a TOML
+/// error quotes are left out, a control character is a space, and 500 characters are
+/// the most.
+#[test]
+#[partial]
+#[unconfined]
+fn differential_one_line_matches_the_twin() {
+    let mut messages: Vec<String> = Vec::new();
+    for text in [
+        "schema = 2\norganisation = \"a|b\"\nsecret = = 1\n",
+        "schema = 2\norganisation = \"a\"\n[people.\"bad\\r\\u001b\\u2028\\u2029name\"]\n",
+        "schema = 2\norganisation = \"a\"\n[[repo]\n",
+        "schema = 9\n",
+        "",
+        "[[repo]]\nurl = 3\n",
+    ] {
+        messages.push(exo_config::Config::parse(text).unwrap_err().to_string());
+    }
+    for text in [
+        "", "plain", "a\nb", "a\r\nb\r\n", "  |", "3 | secret = 1", " 12 |x", "12|", "|", "x | y", "1 2 | y", "12", "12 ",
+        "\u{a0}7 | q", "7\u{a0}| q", "a\n\n\n  \nb", "\n", "a\tb\u{7f}c\u{85}d\u{2028}e\u{2029}f", "a\rb", "trailing\r",
+        "one\n  |\n3 | x = = 1\n  |     ^\nexpected a value\n", "é\n ü ",
+    ] {
+        messages.push(text.to_string());
+    }
+    messages.push("x".repeat(900));
+    messages.push("é".repeat(600));
+    messages.push(format!("{}\n{}", "a".repeat(498), "b".repeat(10)));
+    messages.push(format!("{}\u{1}{}", "a".repeat(499), "b".repeat(10)));
+    let (mut cut, mut dropped) = (0, 0);
+    for message in &messages {
+        let ours = crate::follow::one_line(message);
+        assert!(ours == exo_cli::follow::one_line(message));
+        assert!(!ours.contains('\n') && ours.chars().count() <= 500);
+        if ours.chars().count() == 500 {
+            cut += 1;
+        }
+        if message.contains('|') && !ours.contains('|') {
+            dropped += 1;
+        }
+    }
+    assert!(cut == 4 && dropped >= 6);
+    let first = crate::follow::one_line(&messages[0]);
+    assert!(first.starts_with("config: exograph.toml: TOML parse error at line 3, column") && !first.contains("secret"));
+    assert!(crate::follow::one_line(&messages[1]).contains("[people.bad    name]"));
+}
+
+/// What compares two `[[repo]]` lists, against the twin's derived equality, on every
+/// pair of a few lists.
+#[test]
+#[partial]
+#[unconfined]
+fn differential_repo_changes_match_the_twin() {
+    let texts = [
+        String::new(),
+        repo_table("a", "[\"HEAD\"]"),
+        repo_table("a", "[\"HEAD\", \"dev\"]"),
+        repo_table("a", "[\"dev\", \"HEAD\"]"),
+        repo_table("a", "[\"HEAD\"]").replace("/srv/a", "/srv/b"),
+        format!("{}{}", repo_table("a", "[\"HEAD\"]"), repo_table("b", "[\"HEAD\"]")),
+        format!("{}{}", repo_table("b", "[\"HEAD\"]"), repo_table("a", "[\"HEAD\"]")),
+        format!("{}{}", repo_table("b", "[\"HEAD\"]"), repo_table("c", "[\"x\"]")),
+    ];
+    let mut ours: Vec<Vec<exo_config_rt::RepoConfig>> = Vec::new();
+    let mut theirs: Vec<Vec<exo_config::RepoConfig>> = Vec::new();
+    for text in &texts {
+        let whole = format!("schema = 2\norganisation = \"acme\"\n{text}");
+        ours.push(exo_config_rt::Config::parse(&whole).ok().unwrap().repos.clone());
+        theirs.push(exo_config::Config::parse(&whole).unwrap().repos);
+    }
+    let (mut same, mut pairs) = (0, 0);
+    for i in 0..texts.len() {
+        for j in 0..texts.len() {
+            pairs += 1;
+            assert!(crate::follow::same_repos(&ours[i], &ours[j]) == (theirs[i] == theirs[j]));
+            if crate::follow::same_repos(&ours[i], &ours[j]) {
+                same += 1;
+            }
+            // The twin's rule, written out: a table of now that before did not hold as
+            // it is, and an id of before that now does not list.
+            let found = crate::follow::changes(&ours[i], &ours[j]);
+            let mut changed: Vec<String> = Vec::new();
+            for repo in &theirs[j] {
+                if !theirs[i].contains(repo) {
+                    changed.push(repo.id.clone());
+                }
+            }
+            let mut removed: Vec<String> = Vec::new();
+            for old in &theirs[i] {
+                if !theirs[j].iter().any(|repo| repo.id == old.id) {
+                    removed.push(old.id.clone());
+                }
+            }
+            assert!(found.changed == changed && found.removed == removed);
+            if theirs[i] == theirs[j] {
+                assert!(found.is_empty());
+            }
+        }
+    }
+    assert!(pairs == 64 && same == 8);
 }

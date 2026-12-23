@@ -1155,8 +1155,9 @@ fn a_poll_records_what_the_remote_says_and_status_reports_the_lag() {
 #[test]
 fn a_sync_records_its_fetches_and_failures_for_status() {
     let (root, _) = synced("record");
+    const TINY_URL: &str = "https://example.test/acme/tiny.git";
     let fetched = crate::sync::RepoSync { repo_id: TINY.to_string(), fetched: true, ..Default::default() };
-    crate::remote::record_sync(&root.dir, &fetched, 1_000);
+    crate::remote::record_sync(&root.dir, TINY_URL, &fetched, 1_000);
     let seen = crate::remote::read(&root.dir, TINY);
     assert_eq!(seen.error, None);
     assert_eq!(seen.refs.len(), 2);
@@ -1166,21 +1167,21 @@ fn a_sync_records_its_fetches_and_failures_for_status() {
     assert_eq!(text(&detailed, "/repos/0/checked_at"), "1970-01-01T00:16:40Z");
 
     let failed = crate::sync::RepoSync { repo_id: TINY.to_string(), error: Some("git: refused\nmore".to_string()), ..Default::default() };
-    crate::remote::record_sync(&root.dir, &failed, 2_000);
-    crate::remote::record_sync(&root.dir, &failed, 3_000);
+    crate::remote::record_sync(&root.dir, TINY_URL, &failed, 2_000);
+    crate::remote::record_sync(&root.dir, TINY_URL, &failed, 3_000);
     assert_eq!(crate::remote::read(&root.dir, TINY).error, Some((2_000, "git: refused".to_string())));
     // A sync without a fetch says nothing of the remote.
     let unfetched = crate::sync::RepoSync { repo_id: TINY.to_string(), ..Default::default() };
-    crate::remote::record_sync(&root.dir, &unfetched, 4_000);
+    crate::remote::record_sync(&root.dir, TINY_URL, &unfetched, 4_000);
     assert_eq!(crate::remote::read(&root.dir, TINY).error, Some((2_000, "git: refused".to_string())));
-    crate::remote::record_sync(&root.dir, &fetched, 5_000);
+    crate::remote::record_sync(&root.dir, TINY_URL, &fetched, 5_000);
     let seen = crate::remote::read(&root.dir, TINY);
     assert_eq!((seen.error, seen.refs[0].checked_at), (None, 5_000));
     // A repository this build cannot fetch from: a sync that indexed its mirror as it
     // is clears a failure, and says nothing of the remote.
-    crate::remote::record_sync(&root.dir, &failed, 6_000);
+    crate::remote::record_sync(&root.dir, TINY_URL, &failed, 6_000);
     let local = crate::sync::RepoSync { repo_id: TINY.to_string(), unfetched: Some("a note".to_string()), ..Default::default() };
-    crate::remote::record_sync(&root.dir, &local, 7_000);
+    crate::remote::record_sync(&root.dir, TINY_URL, &local, 7_000);
     let seen = crate::remote::read(&root.dir, TINY);
     assert_eq!((seen.error, seen.refs[0].checked_at), (None, 5_000));
 
@@ -1198,9 +1199,14 @@ fn sync_is_refused_while_another_process_holds_the_lease() {
     assert!(lease.still_held());
     assert!(store::Lease::try_acquire(&root.dir).unwrap().is_none(), "one holder at a time");
     let e = sync(&root.dir, &config, &SyncOptions::default()).unwrap_err();
+    // The reference's words since `exograph repo` (contract row 105), with this build's
+    // lock file: a running server follows the file by itself.
     assert_eq!(
         (e.code.as_str(), e.message.as_str()),
-        ("refused", "another exograph process is indexing this root; it holds index/rattle-v1/sync.lock")
+        (
+            "refused",
+            "another exograph process is indexing this root (it holds index/rattle-v1/sync.lock), so nothing was synced here. If that is a running server, there is no need to: it takes up a change of exograph.toml within seconds, or after the sync it is in, and asks the remotes every 90 seconds, and the `status` tool says how far each repository is. If it is another `exograph sync`, run this again when that has ended"
+        )
     );
     drop(lease);
     assert!(sync(&root.dir, &config, &SyncOptions::default()).is_ok());
@@ -1371,12 +1377,12 @@ fn a_server_is_the_indexer_until_it_stops_and_another_then_takes_over() {
     assert_eq!(config.poll_seconds, 1);
     let first = crate::Source::new();
     assert_eq!(first.open(&root.dir, &config).role(), "reader", "not serving yet");
-    first.start_serving(&root.dir, &config);
+    first.start_serving(&root.dir, &config, &followed(&root, &config));
     assert_eq!(first.open(&root.dir, &config).role(), "indexer");
     wait_for("the first pass", || store::read_state(&root.dir, TINY).is_some());
 
     let second = crate::Source::new();
-    second.start_serving(&root.dir, &config);
+    second.start_serving(&root.dir, &config, &followed(&root, &config));
     let session = second.open(&root.dir, &config);
     assert_eq!(session.role(), "reader");
     let answer = status_of_session(session, &root);
@@ -1389,6 +1395,11 @@ fn a_server_is_the_indexer_until_it_stops_and_another_then_takes_over() {
     assert_eq!(answer.pointer("/server/role").and_then(Value::as_str), Some("indexer"));
     second.stop_serving();
     assert!(store::Lease::try_acquire(&root.dir).unwrap().is_some(), "the lease is given back");
+}
+
+/// The `[[repo]]` list of a server that starts on `root` with `config`.
+fn followed(root: &TestRoot, config: &Config) -> std::sync::Arc<exo_cli::Follow> {
+    std::sync::Arc::new(exo_cli::Follow::new(&root.dir, config))
 }
 
 /// Waits up to 20 seconds for `done`.
@@ -1577,3 +1588,4 @@ fn a_source_ends_the_writes_of_the_sessions_it_opened() {
 }
 
 mod demo;
+mod follow;

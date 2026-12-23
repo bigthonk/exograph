@@ -90,9 +90,13 @@ native dispatch's session state and that background work:
   (`tools::run`, below), which does what the twin's `Tools::run` does.
 - `role` is `indexer` while the server the session is of holds the indexer lease, else
   `reader`.
-- `sync`, `start_serving` and `stop_serving` are native (see "sync and the indexer") and
-  run on the config they are handed.
-- Nothing reads `exograph.toml` again: a session runs on the config it is handed too.
+- `sync`, `start_serving` and `stop_serving` are native (see "sync and the indexer").
+  `sync` runs on the config it is handed. A server's indexer starts from the config it
+  is handed and follows the `[[repo]]` list of `exograph.toml` from then on, through
+  the `exo_cli_rt::Follow` that `start_serving` is given.
+- A session runs on the config each call is handed: it is `exo_cli_rt`'s `SessionTools`
+  that follows the file and hands the list in force. `SessionInfo::config_error` goes
+  to `status`, which shows it as `server.config_error`.
 
 The three stages above are the native port of the stages of a call, tested against
 the same twin. They are not yet what `Source` runs: the tool modules below are.
@@ -174,6 +178,28 @@ that of `remote.rs`:
 - `background.rt`: the thread that ticks the indexer, and how a server stops it. It is
   in the Rust dialect because it waits on a condition variable with a time limit, and
   native std's `Condvar` has no `wait_timeout`.
+
+**Following the config** (issue #329) is the twin's, function for function; its NOTES.md
+("The indexer", and difference 12) has the account. Here it is in these places:
+
+- `indexer.rt`: `follow_config` at the head of every tick, with the three lines it
+  logs; `confirm_lease`, without which a process that has the lease is not the indexer;
+  `sync_changed`; and `sync`, which ends with `remove_unlisted`. The repositories the
+  file added or changed are kept in a `Vec`, each once, where the twin has a `BTreeSet`:
+  they are synced in config order either way.
+- `sync.rt`: `remove_unlisted`, `lease_held` (what `exograph sync` says beside a lease
+  holder) and the names an index is made of.
+- `files.rt`: `Lease::check`.
+- `tools/status/remote.rt` and `remote.rt`: the `source` file (`url_mark`, `read_source`,
+  `moved`; written after the remote file by `record_sync` and `poll`).
+- `shared/store.rt`: `Views::keep_listed`, a repository hidden as soon as it is not
+  listed, and `RepoView::is_current`, which `shared/support.rt`'s
+  `tracked_ref_reaching` asks.
+- `tools/status.rt`: a moved repository is behind and shows nothing of its remote
+  (`repo_entries` is handed an empty remote state), and `with_note`.
+
+Nothing of it is left out: the native indexer has a thread and waits as the twin's
+does (`background.rt`), and `Follow::refresh` sleeps on the thread that asked.
 
 `exo_config_rt`'s `Config` has no `Clone`, so `indexer::copy_config` builds the thread's
 copy, with the organisation built again from the same people and agents. Should that
@@ -619,7 +645,27 @@ paths aside):
 - **`a_poll_asks_records_and_decides_as_the_twin`**,
   **`a_sync_is_recorded_as_the_twin_records_it`**,
   **`names_and_listings_are_the_twins`**, **`the_state_file_is_written_as_the_twin_writes_it`**:
-  the remote file, what a remote is asked, and the texts.
+  the remote file, what a remote is asked, and the texts. The second also syncs from
+  another URL for two runs and back: the `source` file is the digest of the URL (never
+  the URL, which holds a password there) and 0600, and what the remote file held of
+  the URL before is gone.
+- **`the_indexer_follows_the_config_as_the_twin_does`**: ten ticks of both indexers over
+  the same changes of `exograph.toml`, with the lines logged, the role and every file
+  of the two indexes compared after each: a file that is no config (logged once), the
+  file put back, a repository added (synced at that tick, the poll being minutes away),
+  refs changed, a URL changed, a repository removed (its index goes, its mirror stays),
+  and `index/` deleted while the file is no config (no lease, no index, until the file
+  is one again).
+- **`the_index_of_an_unlisted_repository_is_removed_as_the_twin_removes_it`**:
+  `remove_unlisted` of both under four configs on roots with an index nested in
+  another's directory, temporary files, files and a directory that are nobody's index
+  and a link out of `index/`; then a `sync` that removes; then both leases lost with
+  `index/`, where neither deletes anything of the next holder's.
+- **`a_server_follows_the_config_on_disk_as_the_twin_does`**: a native server on one
+  root and the twin's on another, started with a config while `exograph.toml` names
+  another repository (that one is indexed, the one handed over is not) or is no config
+  (a reader that indexes nothing, until the file is a config again). The two indexes
+  must be the same.
 - **`the_indexer_syncs_follows_its_mirrors_and_the_vault_and_takes_the_lease_back`**,
   **`the_indexer_logs_the_lines_the_twin_logs`**, **`the_waits_are_the_twins`**,
   **`a_failing_repository_is_counted_and_not_polled`**,
@@ -643,11 +689,13 @@ paths aside):
   themselves run under umask 022 in the `sync` and `sync-open-index` cases of
   `//rt/crates/exograph:exograph_rt_vs_rust`, on roots without a repository.
 - **`a_session_runs_on_the_config_a_call_is_handed`**,
-  **`a_sync_runs_on_the_config_it_is_handed`**, **`a_server_runs_on_the_config_it_is_handed`**:
+  **`a_sync_runs_on_the_config_it_is_handed`**:
   `exograph.toml` changed after the config was read, once to another repository and once
   to text that does not parse. The repositories in the answer, the report (compared with
   the twin's) and the index are those of the config that was handed over; a session's
   are those of each call's config, not of the one it was opened with or called with before.
+  (Until issue #329 a third test said the same of a server. A server follows the file
+  now: `a_server_follows_the_config_on_disk_as_the_twin_does`.)
 - **`a_sync_clones_and_fetches_over_http_as_the_twin`**: a clone, a fetch that has nothing
   to do and one that moves a head, from a git server on the loopback interface. (The
   test target is tagged `needs_loopback` for it.)
@@ -662,10 +710,24 @@ for a short name (`names_and_listings_...`), the first backoff doubled (`the_wai
 the unfetched note logged every time (`the_indexer_logs_...`), a clone not reported
 (`a_sync_clones_...`), a failing repository polled (`a_failing_repository_...`), names
 that are not UTF-8 left out of the counts (`_3`), and a first server not stopped by a
-second start (`servers_of_both_builds_...`). And in `source.rt`: a session, a `sync` and
-a server that read `exograph.toml` again and take it when it parses (each caught by its
+second start (`servers_of_both_builds_...`). And in `source.rt`: a session and a `sync`
+that read `exograph.toml` again and take it when it parses (each caught by its
 own `..._handed` test); an `open` that refuses when the file names other repositories, and
 a session that keeps its first call's config (`a_session_runs_on_the_config_...`).
+
+Planted for following the config (issue #329), each failed the test named. In the
+indexer: a removal not noted, a changed list left to the poll, a lost lease that waits
+for the poll (`the_indexer_follows_...`), and a lease confirmed without a look at the
+file (that test and `a_server_follows_...`). In `sync.rt`: a file deleted without asking
+for the lease, a temporary file taken for nobody's (`the_index_of_an_unlisted_...`), and
+the refusal in other words (`the_lease_excludes_...`). Of the `source` file: a `moved`
+that is never true (`the_indexer_follows_...` and `status_answers_...`), a sync that
+keeps what the file held of the other URL (`a_sync_is_recorded_...`), a poll that does
+not write the file when it asked, or when it failed, and a poll that asks the remote of
+a moved repository (`a_poll_asks_...`). In the views: an unlisted repository that stays
+open or is not closed, a stale view asked as a current one, and a state file that
+cannot be read taken for the view's own (`a_view_that_outlived_...`). In `status`: the
+reason not handed on, and every error noted (`status_answers_...`).
 
 ## Open
 

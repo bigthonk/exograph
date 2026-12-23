@@ -6,6 +6,7 @@
 //!     sync.lock                                 the indexer lease (flock)
 //!     repos/<repo id>/state                     the indexed heads and the counts `status` prints
 //!     repos/<repo id>/remote                    what the remote was last seen at, for `lag_seconds`
+//!     repos/<repo id>/source                    which URL the last sync was of (its SHA-256)
 //!     repos/<repo id>/facts/                    exo_code's cache: one record per file content
 //!     repos/<repo id>/refs/<16 hex>/graph-<commit>     exo_graph::encode
 //!     repos/<repo id>/refs/<16 hex>/history-<commit>   exo_history::encode
@@ -226,6 +227,16 @@ impl Lease {
             Err(_) => return false,
         };
         mine.dev() == named.dev() && mine.ino() == named.ino()
+    }
+
+    /// Fails when the lease is no longer held. A pass asks right before it deletes the
+    /// index of a repository: what is at the path after `index/` was deleted may be the
+    /// new holder's (the reference's `Lease::check`).
+    pub fn check(&self) -> Result<()> {
+        if self.still_held() {
+            return Ok(());
+        }
+        Err(internal("index/ was deleted during the pass, and the lease with it"))
     }
 }
 
@@ -487,6 +498,18 @@ impl RepoView {
         })
     }
 
+    /// True while the index still has the heads this view was opened at. A sync may
+    /// have put others there since: the next call opens a new view.
+    pub fn is_current(&self) -> bool {
+        match std::fs::read_to_string(self.dir.join("state")) {
+            Ok(text) => match decode_state(&text) {
+                Some(state) => state.heads == self.heads,
+                None => false,
+            },
+            Err(_) => false,
+        }
+    }
+
     /// The head a `Ref` argument names; `None` is the default ref. `not_found` when
     /// the ref is not tracked.
     pub fn head(&self, wanted: Option<&str>) -> Result<usize> {
@@ -708,8 +731,10 @@ impl Views {
         );
         let mut at = self.find(repo_id);
         if let Some(i) = at {
+            // One the config stopped listing is hidden at once, open or not.
+            let listed = config.repo(repo_id).is_some();
             let current = match self.repos.get(i) {
-                Some((_, open)) => open.files == files,
+                Some((_, open)) => listed && open.files == files,
                 None => false,
             };
             if !current {
@@ -749,6 +774,29 @@ impl Views {
     pub fn clear(&mut self) {
         self.repos.clear();
         self.xedges = None;
+    }
+
+    /// Closes the repositories that `config` does not list (the reference's
+    /// `Views::keep_listed`): an open file keeps its space on the disk after it was
+    /// deleted.
+    pub fn keep_listed(&mut self, config: &Config) {
+        let mut at = 0usize;
+        while at < self.repos.len() {
+            let listed = match self.repos.get(at) {
+                Some((id, _)) => config.repo(id).is_some(),
+                None => true,
+            };
+            if listed {
+                at += 1;
+            } else {
+                self.repos.remove(at);
+            }
+        }
+    }
+
+    /// How many repositories are open now.
+    pub fn open_repos(&self) -> usize {
+        self.repos.len()
     }
 }
 

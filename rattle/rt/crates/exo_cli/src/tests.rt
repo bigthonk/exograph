@@ -1338,7 +1338,7 @@ impl ToolSource for HookSource {
     }
 
     #[unconfined]
-    fn start_serving(&self, _root_dir: &Path, _config: &exo_config_rt::Config) {
+    fn start_serving(&self, _root_dir: &Path, _config: &exo_config_rt::Config, _follow: &Arc<crate::Follow>) {
         self.note("start");
     }
 

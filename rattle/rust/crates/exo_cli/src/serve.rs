@@ -20,6 +20,7 @@ use exo_mcp::http::{Host, Hosted, Settings};
 use exo_mcp::stdio::{self, End};
 use exo_mcp::{CallContext, Catalog, ServerInfo, ToolError, ToolResult, Tools};
 
+use crate::follow::Follow;
 use crate::status::VERSION;
 use crate::tools::{SessionTools, ToolSet, ToolSource, root_texts, without_root};
 
@@ -134,11 +135,13 @@ pub(crate) fn serve_stdio_within<S: ToolSource, R: Read, W: Write, L: Write, D: 
             }
         }
     });
-    source.start_serving(root_dir, &config);
+    // One list of repositories for the session and the indexer thread (issue #329).
+    let follow = Arc::new(Follow::new(root_dir, &config));
+    source.start_serving(root_dir, &config, &follow);
     let set = source.open(root_dir, &config);
     let mut log = Prefixed::new(log);
     let _ = writeln!(log, "serving {} as {}", root_dir.display(), set.role());
-    let tools = SessionTools::new(catalog, root_dir, config, set).via("stdio");
+    let tools = SessionTools::new(catalog, root_dir, config, set).via("stdio").following(follow, true);
     let input = StoppableInput { inner: input, turn: turn.clone() };
     let mut tools = StdioTools { inner: tools, turn: turn.clone() };
     let ended = stdio::serve(input, output, &mut log, server_info(), caller.as_ref(), &mut tools);
@@ -416,16 +419,30 @@ pub struct CliHost<S: ToolSource, L: Log> {
     catalog: Arc<Catalog>,
     pub(crate) source: S,
     log: L,
+    /// The `[[repo]]` list every session of this server follows, and its indexer thread.
+    pub(crate) follow: Arc<Follow>,
 }
 
 impl<S: ToolSource, L: Log> CliHost<S, L> {
     pub(crate) fn ui_tools(&self, config: &Config) -> SessionTools<S::Set> {
         let set = self.source.open(&self.root_dir, config);
-        SessionTools::new(self.catalog.clone(), &self.root_dir, config.clone(), set).via("ui").with_slots(self.api.calls.clone())
+        SessionTools::new(self.catalog.clone(), &self.root_dir, config.clone(), set)
+            .via("ui")
+            .with_slots(self.api.calls.clone())
+            .following(self.follow.clone(), false)
     }
 
-    pub fn new(root_dir: &Path, catalog: Arc<Catalog>, source: S, log: L) -> CliHost<S, L> {
-        CliHost { api: crate::api::Sessions::new(), root_dir: root_dir.to_path_buf(), roots: root_texts(root_dir), catalog, source, log }
+    /// The host of a server that starts on `root_dir` with `config`.
+    pub fn new(root_dir: &Path, config: &Config, catalog: Arc<Catalog>, source: S, log: L) -> CliHost<S, L> {
+        CliHost {
+            api: crate::api::Sessions::new(),
+            root_dir: root_dir.to_path_buf(),
+            roots: root_texts(root_dir),
+            catalog,
+            source,
+            log,
+            follow: Arc::new(Follow::new(root_dir, config)),
+        }
     }
 }
 
@@ -461,7 +478,9 @@ impl<S: ToolSource, L: Log> Host for CliHost<S, L> {
         let tools = match Config::load(&self.root_dir) {
             Ok(config) => {
                 let set = self.source.open(&self.root_dir, &config);
-                SessionTools::new(self.catalog.clone(), &self.root_dir, config, set)
+                // The caller of each request is judged by the file as it is then, and a
+                // bad file refuses the request, so nothing refused is ever reported here.
+                SessionTools::new(self.catalog.clone(), &self.root_dir, config, set).following(self.follow.clone(), false)
             }
             Err(e) => SessionTools::broken(self.catalog.clone(), &self.root_dir, &e.to_string()),
         };
@@ -555,7 +574,7 @@ impl<S: ToolSource, L: Log> HttpServer<S, L> {
                 return Err(Error::io(format!("listen on {addr}"), e));
             }
         };
-        let host = CliHost::new(root_dir, catalog, source, log);
+        let host = CliHost::new(root_dir, config, catalog, source, log);
         let mut settings = Settings::contract(server_info(), server.local_addr().ip(), &extra);
         // Reserve half the spare descriptors for connections, indexing and
         // requests. Measure once, before server threads can contend for them.
@@ -599,7 +618,7 @@ impl<S: ToolSource, L: Log> HttpServer<S, L> {
     pub(crate) fn run_with_ui<D: Shutdown>(self, shutdown: D, ui: bool) {
         let local = self.server.local_addr();
         let source = &self.hosted.host().source;
-        source.start_serving(&self.root_dir, &self.config);
+        source.start_serving(&self.root_dir, &self.config, &self.hosted.host().follow);
         source.start_hosting(&self.root_dir, &self.config);
         let role = source.open(&self.root_dir, &self.config).role();
         self.hosted.host().log.line(&format!(

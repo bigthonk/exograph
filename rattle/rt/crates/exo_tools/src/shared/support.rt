@@ -252,9 +252,14 @@ pub fn tracked_ref_reaching(view: &mut RepoView, preferred: usize, commit: &Oid)
             None => {}
         }
     }
-    let indexed = view.commit_indexed(commit)?;
-    if indexed {
-        if order.len() == 1 {
+    // Being indexed says something of these heads only while the index has them: a sync
+    // may have put others there since the view was opened (the config can drop a ref of
+    // a running server, issue #329). The view's own files may be gone then, so they are
+    // not asked.
+    let same = view.is_current();
+    let indexed = if same { view.commit_indexed(commit)? } else { false };
+    if indexed || !same {
+        if indexed && order.len() == 1 {
             return Ok(Some(preferred));
         }
         for at in order.iter() {
@@ -266,6 +271,11 @@ pub fn tracked_ref_reaching(view: &mut RepoView, preferred: usize, commit: &Oid)
                 return Ok(Some(*at));
             }
         }
+    }
+    if !same {
+        // The mirror may have moved a ref that is not tracked any more, so it is not
+        // asked. Until the next call opens a new view, other commits are not found.
+        return Ok(None);
     }
     // Fetched but not indexed: the mirror says where the refs point now.
     for at in order.iter() {

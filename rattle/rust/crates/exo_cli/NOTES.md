@@ -54,11 +54,12 @@ pub trait ToolSource: Send + Sync + 'static {
     fn open(&self, root_dir: &Path, config: &Config) -> Self::Set;   // one per session
     fn sync(&self, root_dir: &Path, config: &Config, fetch: bool, repo: Option<&str>)
         -> Option<Result<SyncDone, ToolError>> { None }               // `exograph sync`
-    fn start_serving(&self, root_dir: &Path, config: &Config) {}     // `serve` starts
+    fn start_serving(&self, root_dir: &Path, config: &Config, follow: &Arc<Follow>) {} // `serve` starts
     fn stop_serving(&self) {}                                         // `serve` is over
 }
 pub struct SyncDone { pub report: Value, pub notes: Vec<String> }
-pub struct SessionInfo<'a> { pub root_dir: &'a Path, pub config: &'a Config }
+pub struct SessionInfo<'a> { pub root_dir: &'a Path, pub config: &'a Config,
+                             pub config_error: Option<&'a str> }
 ```
 
 - `Some(answer)`: the set's answer. `SessionTools` sorts its keys, cuts it to 256 KiB
@@ -80,6 +81,24 @@ refusal above.
 neither. The crate `exo_tools` takes the indexer lease and runs its indexer thread
 there. `a_server_starts_the_sources_background_work_first_and_stops_it_last` tests the
 order.
+
+**Following `exograph.toml`** (`follow.rs`, issue #329, contract row 104; the
+reference's `Root::refresh_repos`). A server makes one `Follow` when it starts and
+hands it to `start_serving` and to every session (`SessionTools::following`). Before
+each tool call a session asks `Follow::refresh`, and the source's indexer asks at each
+of its ticks: the file is read again, and when its text changed, parses, and a second
+read `CONFIG_SETTLE` (50 ms) later finds the same text, its `[[repo]]` list is in force
+for the whole process. Only that list follows: every other setting stays as it was when
+the server started. A file that cannot be read or does not parse changes nothing, and
+`Looked::refused` says why on one line: at most 500 characters, without the lines of
+the file a TOML error quotes, and with `<root>` for the root's path
+(`follow::one_line`). A stdio session hands that to the set as
+`SessionInfo::config_error`, and `status` shows it as `server.config_error`; a session
+of an HTTP server does not, because that server reads the whole file again for every
+request and refuses the request while it is bad (`503`, "internal: the server's config
+cannot be read"). `Looked::current` is false while the file is bad or in the middle of
+a change, which is what keeps a process from indexing by a list it could not confirm
+(`exo_tools`' NOTES.md, "The indexer").
 
 `NoTools` answers `None` to everything and is what `skeleton/src/main.rs` runs with. The crate
 that implements the eight tools writes a `ToolSource` and a `main` of its own:
@@ -208,7 +227,7 @@ into three crates, the first two without IO:
 | Would-be crate | Modules | Lines | IO |
 |---|---|---|---|
 | arguments and clients | `args`, `clients` | 1,074 | `clients`: the JSON config files, at the edge |
-| answers | `fit`, `status`, `tools` | 1,100 | `tools::root_texts` resolves one path |
+| answers | `fit`, `status`, `tools`, `follow` | 1,400 | `tools::root_texts` resolves one path; `follow` reads `exograph.toml` |
 | program | `api`, `demo`, `events`, `init`, `serve`, `run`, `lib`, `main` | about 5,400 | everything |
 
 ## Public API
@@ -228,6 +247,8 @@ fit::{fit_answer(&mut Value, cap) -> bool, fit_or_size, ANSWER_MAX_BYTES}
 status::{status, run, Session, expand_repos, repo_glob_match, readable_vaults, writable_vaults, VERSION}
 tools::{ToolSet, ToolSource, SyncDone, SessionInfo, NoTools, SessionTools, not_built, tool_error,
         root_texts, without_root, public_error}
+follow::{Follow::{new, refresh}, Looked{changes, refused, current}, RepoChanges{changed, removed},
+         one_line, CONFIG_SETTLE, CONFIG_ERROR_MAX_CHARS}
 serve::{serve_stdio, serve_http, HttpServer::{bind, local_addr, stopper, run}, HttpStopper::stop,
         CliHost, Log, StderrLog, Shutdown, NoSignals, bind_addresses, allowed_hosts, now_unix, Prefixed}
 run::{run_main(args, default_root, platform, stdin, &mut out, &mut err) -> u8,
@@ -328,6 +349,13 @@ which the skeleton never is.
     The command itself is checked by `exograph/tests/demo.rs`. A tool panic
     runs cleanup in Cargo builds that unwind. Rattle aborts on a panic,
     which can leave the temporary vault behind.
+18. **A running server follows the `[[repo]]` list of `exograph.toml`** (#329; "The
+    seam for the tools crate"). The reference does since its PR 339, which is after
+    the tag: the tag serves the list it started with until it is restarted, and its
+    `status` has no `server.config_error`. Against the reference as it is on `main`
+    nothing differs in this crate; what differs in the indexer is `exo_tools`'
+    difference 12. `exograph/tests/follow.rs` runs the reference's scenarios against
+    the program.
 
 ## std APIs
 

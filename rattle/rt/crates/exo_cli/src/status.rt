@@ -34,6 +34,9 @@ pub struct Session<'a> {
     pub caller: Option<&'a Caller>,
     /// The client's reported name and version, once known.
     pub client: Option<&'a str>,
+    /// Why the `exograph.toml` on disk is not in force, when the server goes on with the
+    /// last good one: `server.config_error`, left out when it is `None`.
+    pub config_error: Option<&'a str>,
 }
 
 #[unconfined]
@@ -173,6 +176,10 @@ pub fn status(
         caller,
         vaults: readable_vaults(config, session.caller),
         write_vaults: writable_vaults(config, session.caller),
+        config_error: match session.config_error {
+            Some(why) => Some(why.to_string()),
+            None => None,
+        },
     };
     let mut author = None;
     if detailed {

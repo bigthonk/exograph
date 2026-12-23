@@ -455,6 +455,36 @@ cannot show the order, and adding `"cut"` sorts the top object anyway. `differen
 `public_error` with the twin's on string, number, list and object members; a
 `public_error` that kept string members as they were failed it.
 
+### Following `exograph.toml`
+
+`follow.rt` is the twin's `follow.rs` (issue #329; the twin's NOTES.md, "The seam for
+the tools crate", has the account): one `Follow` per server, shared by its sessions
+and, through `ToolSource::start_serving`, by the source's indexer. `SessionTools::run`
+asks it before each call and hands the set the list in force and, over stdio, why the
+file on disk is not (`SessionInfo::config_error`, which `status` shows as
+`server.config_error`).
+
+What changes and what a reason says is total: `changes` (which ids a new list adds,
+changes or drops), `one_line` (the first line of a reason and what follows it, without
+the lines of the file a TOML error quotes, at most 500 characters) and the comparisons
+of two lists, written out because `RepoConfig` has no derived equality here. Reading
+the file, the pause before the second read and the lock are not.
+
+`exo_config_rt`'s `Config` has no `Clone`, and a session holds its config in an `Arc`.
+So `Follow::refresh_config` builds a config with the new list (`with_repos`, the
+organisation built again from the same people and agents) and puts that in the
+session's `Arc`. Should the organisation not build, the call is answered with that
+error; the config it was built from parsed, so it built before.
+
+`differential_follow_matches_the_twin` gives both a scripted file (the same text again,
+a text that changes between the two reads, texts that do not parse, a file that cannot
+be read, lists that add, change, drop and reorder repositories) and compares what each
+`refresh` finds and the list it leaves. `differential_one_line_matches_the_twin` and
+`differential_repo_changes_match_the_twin` compare the two total parts on their own
+inputs, and `a_followed_config_keeps_everything_but_its_repositories` checks
+`with_repos`. `differential_status_matches_the_twin` has sessions that were told a
+reason.
+
 ## Differences from the Rust twin
 
 Behaviour is the twin's unless listed here. The differential tests and the ported

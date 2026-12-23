@@ -3,6 +3,14 @@
 //! `sync_error:<repository>` rows, in one file per repository,
 //! `<index dir>/repos/<repo id>/remote`. Only the lease holder writes it.
 //!
+//! Beside it, `<index dir>/repos/<repo id>/source` says which URL the last sync was of
+//! (the reference's `url` column of `repo`), as the SHA-256 of the URL as the config
+//! writes it: a URL can hold a password, and the file only has to tell one URL from
+//! another. While the config has another URL for the id than that one, the repository
+//! was not synced since the change: what the remote file holds is of the remote before,
+//! and `status` shows none of it and counts the repository as behind
+//! ([`moved`]).
+//!
 //! Two writers, as in the reference:
 //!
 //! - [`record_sync`], after each repository of a sync (`exograph sync` or a pass of the
@@ -217,6 +225,61 @@ pub fn write(root_dir: &Path, repo_id: &str, state: &RemoteState) -> crate::err:
     store::write_replacing(&path(root_dir, repo_id), encode(state).as_bytes())
 }
 
+// ---------------------------------------------------------------------------
+// Which URL the remote file is of
+// ---------------------------------------------------------------------------
+
+/// What the `source` file holds for `url`: the SHA-256 of the URL as the config writes
+/// it, in hex.
+pub fn url_mark(url: &str) -> String {
+    exo_hash::sha256_hex_prefix(url.as_bytes(), 64)
+}
+
+fn source_path(root_dir: &Path, repo_id: &str) -> std::path::PathBuf {
+    store::repo_dir(root_dir, repo_id).join("source")
+}
+
+/// The mark of the URL the last sync of a repository was of; `None` when no sync
+/// recorded one (none ran yet, or an earlier build ran it).
+pub fn read_source(root_dir: &Path, repo_id: &str) -> Option<String> {
+    let text = match std::fs::read_to_string(source_path(root_dir, repo_id)) {
+        Ok(text) => text,
+        Err(_) => return None,
+    };
+    let mark = text.strip_suffix('\n')?;
+    if mark.len() != 64 {
+        return None;
+    }
+    for byte in mark.bytes() {
+        if !byte.is_ascii_hexdigit() {
+            return None;
+        }
+    }
+    Some(mark.to_string())
+}
+
+/// True when the last sync of `repo` was of another URL than the config has for it now
+/// (the reference's `moved_repos`): what the remote file says is then of the remote
+/// before. False when no sync recorded its URL.
+pub fn moved(root_dir: &Path, repo: &RepoConfig) -> bool {
+    match read_source(root_dir, &repo.id) {
+        Some(recorded) => recorded != url_mark(&repo.url),
+        None => false,
+    }
+}
+
+/// Notes that what the remote file holds from now on is of `url`. Best effort, as the
+/// remote file is.
+fn write_source(root_dir: &Path, repo_id: &str, url: &str) {
+    let mark = url_mark(url);
+    if read_source(root_dir, repo_id).as_deref() == Some(mark.as_str()) {
+        return;
+    }
+    let mut text = mark;
+    text.push('\n');
+    let _ = store::write_replacing(&source_path(root_dir, repo_id), text.as_bytes());
+}
+
 /// What one repository's sync tells about its remote, recorded as the reference's
 /// `sync_catalog` records it: a failure is kept (since when, and the message); a fetch
 /// that worked clears it and sets every indexed head's remote to the indexed commit,
@@ -225,9 +288,18 @@ pub fn write(root_dir: &Path, repo_id: &str, state: &RemoteState) -> crate::err:
 /// A sync that was to fetch, but found a URL this build cannot fetch from and indexed
 /// the mirror as it is (`unfetched`), also clears a failure: it did all this build can
 /// do, where the reference's git would have fetched. It says nothing of the remote.
-pub fn record_sync(root_dir: &Path, done: &RepoSync, now: i64) {
+///
+/// `url` is the URL the sync was of. When the sync before it was of another, what the
+/// file held was of that remote and is dropped first: the new one has not been asked
+/// for those refs, and a failure of the old one is not its failure.
+pub fn record_sync(root_dir: &Path, url: &str, done: &RepoSync, now: i64) {
     let mut state = read(root_dir, &done.repo_id);
     let before = state.clone();
+    if let Some(recorded) = read_source(root_dir, &done.repo_id) {
+        if recorded != url_mark(url) {
+            state = RemoteState::default();
+        }
+    }
     let heads = match store::read_state(root_dir, &done.repo_id) {
         Some(indexed) => indexed.heads,
         None => Vec::new(),
@@ -249,6 +321,9 @@ pub fn record_sync(root_dir: &Path, done: &RepoSync, now: i64) {
     if state != before {
         let _ = write(root_dir, &done.repo_id, &state);
     }
+    // After the remote file: until this is written, a reader takes the file for the
+    // other remote's and shows none of it.
+    write_source(root_dir, &done.repo_id, url);
 }
 
 /// `lag_seconds` of an indexed ref (the reference's `status::lag_seconds`): `None`
@@ -418,6 +493,7 @@ pub fn poll<L: Lister>(root_dir: &Path, config: &Config, _lease: &Lease, skip: &
                 let mut state = read(root_dir, &repo.id);
                 state.fail(now, &message);
                 let _ = write(root_dir, &repo.id, &state);
+                write_source(root_dir, &repo.id, &repo.url);
                 polled.failed.push((repo.id.clone(), message));
             }
         }
@@ -441,6 +517,10 @@ fn poll_one<L: Lister>(
         // Never indexed, or an index of another version: a sync builds it.
         None => return Ok(true),
     };
+    if moved(root_dir, repo) {
+        // Indexed from another URL: the sync of this one is still to come.
+        return Ok(true);
+    }
     let mut mirror = match Repo::open(&mirror_path) {
         Ok(mirror) => mirror,
         Err(e) => return Err(format!("git: {e}")),
@@ -562,6 +642,7 @@ fn poll_one<L: Lister>(
     if let Err(e) = write(root_dir, &repo.id, &state) {
         return Err(e.message);
     }
+    write_source(root_dir, &repo.id, &repo.url);
     Ok(behind)
 }
 

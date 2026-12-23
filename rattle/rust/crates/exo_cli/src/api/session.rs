@@ -395,7 +395,8 @@ mod tests {
         use exo_mcp::http::Host;
 
         let root = std::path::Path::new("Cargo.toml");
-        let host = CliHost::new(root, contract_catalog().unwrap(), NoTools, StderrLog);
+        let started_with = exo_config::Config::parse("schema = 2\norganisation = \"acme\"\n").unwrap();
+        let host = CliHost::new(root, &started_with, contract_catalog().unwrap(), NoTools, StderrLog);
         assert!(host.org().is_err());
         let mut tools = host.open();
         let writes = &host.api.calls.writes;

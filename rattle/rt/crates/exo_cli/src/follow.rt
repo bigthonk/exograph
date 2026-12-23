@@ -1,0 +1,460 @@
+//! The `[[repo]]` list a running server follows: the reference's `Root::refresh_repos`
+//! (`src/store/mod.rs`), issue #329. A port of the twin's `follow.rs`.
+//!
+//! A server reads `exograph.toml` again before each tool call and at every tick of its
+//! indexer thread, and puts a changed `[[repo]]` list in force without a restart. Every
+//! other setting stays as it was when the server started: a stdio session's identity is
+//! fixed at start, and the poller's pace and the index's limits belong to the running
+//! process.
+//!
+//! One [`Follow`] serves one process: its sessions and its indexer thread share it, so
+//! what one has taken the others take, even when the file is bad by the time they look.
+//! Each of them keeps a list of its own and asks [`Follow::refresh`] to bring it up to
+//! date, which says how that list changed.
+//!
+//! The text is compared, not the modification time: the file is small, and an edit can
+//! keep both its size and its time. An editor may empty a file before it writes it, and
+//! half a config can parse with repositories missing, so a changed text counts only
+//! when a second read, [`CONFIG_SETTLE`] later, finds the same. A file that cannot be
+//! read or does not parse changes nothing: the last good list stays in force, and
+//! [`Looked::refused`] says why until the file is good again.
+//!
+//! What compares two lists, says how one became the other and puts a config error on
+//! one line is total ([`same_repos`], [`changes`], [`one_line`]). Reading the file,
+//! waiting and the lock are not.
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use exo_access_rt::{Error, Result};
+use exo_config_rt::{AgentConfig, Config, RepoConfig};
+
+use crate::seam::without_root;
+use crate::tools::root_texts;
+
+/// How long [`Follow::refresh`] waits before it reads a changed file once more, to see
+/// that nobody is in the middle of writing it.
+pub const CONFIG_SETTLE: Duration = Duration::from_millis(50);
+
+/// The most characters of a config error that `status` shows.
+pub const CONFIG_ERROR_MAX_CHARS: usize = 500;
+
+/// How one holder's `[[repo]]` list changed in one [`Follow::refresh`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Drop)]
+pub struct RepoChanges {
+    /// Ids listed now that were not before, and ids whose URL or refs changed.
+    pub changed: Vec<String>,
+    /// Ids no longer listed.
+    pub removed: Vec<String>,
+}
+
+impl RepoChanges {
+    #[total]
+    pub fn is_empty(&self) -> bool {
+        self.changed.is_empty() && self.removed.is_empty()
+    }
+}
+
+/// What one [`Follow::refresh`] found.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Drop)]
+pub struct Looked {
+    /// How the list that was handed in changed.
+    pub changes: RepoChanges,
+    /// Why the `exograph.toml` on disk is not in force, on one line; `None` when it is.
+    pub refused: Option<String>,
+    /// Whether the list in force is that of the file on disk. False while the file is
+    /// bad or being changed: another process may have seen a newer list then, and
+    /// index by it.
+    pub current: bool,
+}
+
+// ---------------------------------------------------------------------------
+// Two lists
+// ---------------------------------------------------------------------------
+
+#[total]
+fn same_texts(a: &[String], b: &[String]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    for i in 0..a.len() {
+        match (a.get(i), b.get(i)) {
+            (Some(x), Some(y)) => {
+                if x.as_str() != y.as_str() {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// Whether two `[[repo]]` tables say the same: the id, the URL and the refs in order.
+#[total]
+pub fn same_repo(a: &RepoConfig, b: &RepoConfig) -> bool {
+    a.id.as_str() == b.id.as_str() && a.url.as_str() == b.url.as_str() && same_texts(&a.refs, &b.refs)
+}
+
+/// Whether two `[[repo]]` lists are the same tables in the same order.
+#[total]
+pub fn same_repos(a: &[RepoConfig], b: &[RepoConfig]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    for i in 0..a.len() {
+        match (a.get(i), b.get(i)) {
+            (Some(x), Some(y)) => {
+                if !same_repo(x, y) {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+    true
+}
+
+#[total]
+fn holds_repo(repos: &[RepoConfig], wanted: &RepoConfig) -> bool {
+    for repo in repos {
+        if same_repo(repo, wanted) {
+            return true;
+        }
+    }
+    false
+}
+
+#[total]
+fn lists_id(repos: &[RepoConfig], id: &str) -> bool {
+    for repo in repos {
+        if repo.id.as_str() == id {
+            return true;
+        }
+    }
+    false
+}
+
+/// How the list `before` became `now`: the ids of the tables of `now` that `before`
+/// did not hold as they are, in the order of `now`, and the ids `before` listed that
+/// `now` does not, in the order of `before`.
+#[total]
+pub fn changes(before: &[RepoConfig], now: &[RepoConfig]) -> RepoChanges {
+    let mut changed: Vec<String> = Vec::new();
+    for repo in now {
+        if !holds_repo(before, repo) {
+            changed.push(repo.id.clone());
+        }
+    }
+    let mut removed: Vec<String> = Vec::new();
+    for old in before {
+        if !lists_id(now, old.id.as_str()) {
+            removed.push(old.id.clone());
+        }
+    }
+    RepoChanges { changed, removed }
+}
+
+// ---------------------------------------------------------------------------
+// A config error on one line
+// ---------------------------------------------------------------------------
+
+/// True for a line of a TOML error that quotes the file: `  |`, `3 | secret = 1`.
+#[total]
+pub fn quotes_the_file(line: &str) -> bool {
+    let rest = line.trim_start();
+    let bytes = rest.as_bytes();
+    let mut digits = 0usize;
+    for byte in bytes {
+        if !byte.is_ascii_digit() {
+            break;
+        }
+        digits = digits.saturating_add(1);
+    }
+    let after = match rest.get(digits..) {
+        Some(after) => after.trim_start(),
+        None => return false,
+    };
+    match after.as_bytes().first() {
+        Some(byte) => *byte == b'|',
+        None => false,
+    }
+}
+
+/// A config error on one line, for `status`: without the lines of the file that the
+/// TOML parser quotes, and at most [`CONFIG_ERROR_MAX_CHARS`] characters.
+#[total]
+pub fn one_line(message: &str) -> String {
+    let mut joined = String::new();
+    for line in message.split('\n') {
+        if quotes_the_file(line) {
+            continue;
+        }
+        let said = line.trim();
+        if said.is_empty() {
+            continue;
+        }
+        if !joined.is_empty() {
+            joined.push_str(": ");
+        }
+        joined.push_str(said);
+    }
+    let mut out = String::new();
+    let mut taken = 0usize;
+    for c in joined.chars() {
+        if taken >= CONFIG_ERROR_MAX_CHARS {
+            break;
+        }
+        // A name in the file can hold any character, written as an escape.
+        if c.is_control() || c == '\u{2028}' || c == '\u{2029}' {
+            out.push(' ');
+        } else {
+            out.push(c);
+        }
+        taken = taken.saturating_add(1);
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// The file
+// ---------------------------------------------------------------------------
+
+/// An `exograph.toml` that was read after the server started and is not used.
+#[derive(Drop)]
+struct Refused {
+    /// What the file held; `None` when it could not be read.
+    text: Option<String>,
+    /// What is wrong with it, on one line.
+    why: String,
+}
+
+/// The `[[repo]]` list in force for one process.
+#[derive(Drop)]
+struct Followed {
+    /// The text of the last `exograph.toml` that was good. `None` until the first
+    /// look: the server was handed the parsed file, not its text.
+    text: Option<String>,
+    /// Its `[[repo]]` tables.
+    repos: Vec<RepoConfig>,
+    /// The file on disk, when it is not that one and cannot be used.
+    refused: Option<Refused>,
+    /// Whether the last look found the file to be that one: neither refused nor in the
+    /// middle of a change.
+    current: bool,
+}
+
+/// Where the text of the config comes from: the file, or what a test says it holds.
+pub trait ConfigText {
+    #[unconfined]
+    fn read(&mut self) -> Result<String>;
+}
+
+/// `<root>/exograph.toml`.
+#[derive(Drop)]
+struct OnDisk<'a> {
+    root_dir: &'a Path,
+}
+
+impl ConfigText for OnDisk<'_> {
+    #[unconfined]
+    fn read(&mut self) -> Result<String> {
+        config_text(self.root_dir)
+    }
+}
+
+/// The text of `<root>/exograph.toml`.
+// PLACEHOLDER(#352): `Config::read` of exo_config_rt, once the repo-command stream has landed it.
+#[unconfined]
+fn config_text(root_dir: &Path) -> Result<String> {
+    let path = root_dir.join(exo_config_rt::FILE_NAME);
+    match std::fs::read_to_string(&path) {
+        Ok(text) => Ok(text),
+        Err(e) => Err(Error::io(format!("read {}", path.to_string_lossy()), e)),
+    }
+}
+
+/// Whether `held` is the text `text`.
+#[total]
+fn is_text(held: &Option<String>, text: &str) -> bool {
+    match held {
+        Some(held) => held.as_str() == text,
+        None => false,
+    }
+}
+
+impl Followed {
+    #[total]
+    fn accept(&mut self) {
+        self.refused = None;
+        self.current = true;
+    }
+
+    /// Whether the file on disk was already refused holding `text`.
+    #[total]
+    fn refused_as(&self, text: &str) -> bool {
+        match &self.refused {
+            Some(refused) => is_text(&refused.text, text),
+            None => false,
+        }
+    }
+
+    /// Reads the file again; `settle` is the pause before the second read of a text
+    /// that changed.
+    #[unconfined]
+    fn look<F: ConfigText>(&mut self, file: &mut F, roots: &[String], settle: Duration) {
+        let mut read = file.read();
+        if let Ok(text) = &read {
+            if is_text(&self.text, text.as_str()) {
+                // The file in force: as it was, or put back after a bad edit.
+                self.accept();
+                return;
+            }
+            if self.text.is_none() {
+                // The first look. A file that says what the server started with is the
+                // one it started with, as far as the repositories go.
+                if let Ok(config) = Config::parse(text.as_str()) {
+                    if same_repos(&config.repos, &self.repos) {
+                        self.text = Some(text.clone());
+                        self.accept();
+                        return;
+                    }
+                }
+            }
+            self.current = false;
+            if self.refused_as(text.as_str()) {
+                return;
+            }
+            std::thread::sleep(settle);
+            let again = file.read();
+            if let Ok(now) = &again {
+                if now.as_str() != text.as_str() {
+                    // Still being written: looked at later. Unless it is the file in
+                    // force again.
+                    if is_text(&self.text, now.as_str()) {
+                        self.accept();
+                    }
+                    return;
+                }
+            }
+            read = again;
+        }
+        match read {
+            Ok(text) => match Config::parse(text.as_str()) {
+                Ok(config) => {
+                    self.text = Some(text);
+                    self.repos = config.repos.clone();
+                    self.accept();
+                }
+                Err(e) => self.refuse(Some(text), &e, roots),
+            },
+            Err(e) => self.refuse(None, &e, roots),
+        }
+    }
+
+    #[unconfined]
+    fn refuse(&mut self, text: Option<String>, e: &Error, roots: &[String]) {
+        let why = one_line(without_root(e.message().as_str(), roots).as_str());
+        self.refused = Some(Refused { text, why });
+        self.current = false;
+    }
+}
+
+/// The `[[repo]]` list of one server process, as its sessions and its indexer thread
+/// follow it.
+#[derive(Drop)]
+pub struct Follow {
+    root_dir: PathBuf,
+    /// The texts the root is known by, which a reason does not show.
+    roots: Vec<String>,
+    state: Mutex<Followed>,
+}
+
+impl Follow {
+    /// The list of a server that starts on `root_dir` with `config`, which was read
+    /// from its `exograph.toml` a moment ago.
+    #[unconfined]
+    pub fn new(root_dir: &Path, config: &Config) -> Follow {
+        Follow {
+            root_dir: root_dir.to_path_buf(),
+            roots: root_texts(root_dir),
+            state: Mutex::new(Followed { text: None, repos: config.repos.clone(), refused: None, current: true }),
+        }
+    }
+
+    /// Reads `exograph.toml` again and, when it changed and parses, puts its `[[repo]]`
+    /// list in force for this process; then brings `repos`, the caller's own list, up
+    /// to date, and says how it changed. Blocks for [`CONFIG_SETTLE`] when the file
+    /// changed.
+    #[unconfined]
+    pub fn refresh(&self, repos: &mut Vec<RepoConfig>) -> Looked {
+        let mut file = OnDisk { root_dir: &self.root_dir };
+        self.refresh_from(&mut file, repos, CONFIG_SETTLE)
+    }
+
+    /// [`Follow::refresh`] of the text `file` gives, with `settle` between two reads.
+    #[unconfined]
+    pub fn refresh_from<F: ConfigText>(&self, file: &mut F, repos: &mut Vec<RepoConfig>, settle: Duration) -> Looked {
+        let mut state = self.state.lock();
+        state.look(file, &self.roots, settle);
+        let refused = match &state.refused {
+            Some(refused) => Some(refused.why.clone()),
+            None => None,
+        };
+        let current = state.current;
+        if same_repos(&state.repos, repos) {
+            return Looked { changes: RepoChanges { changed: Vec::new(), removed: Vec::new() }, refused, current };
+        }
+        let before = std::mem::replace(repos, state.repos.clone());
+        Looked { changes: changes(&before, repos), refused, current }
+    }
+
+    /// [`Follow::refresh`] for a holder that keeps a whole config: when the list
+    /// changed, `config` becomes a copy of itself with the list in force
+    /// ([`with_repos`]). `exo_config_rt`'s `Config` has no `Clone`.
+    #[unconfined]
+    pub fn refresh_config(&self, config: &mut std::sync::Arc<Config>) -> Result<Looked> {
+        let mut repos = config.repos.clone();
+        let looked = self.refresh(&mut repos);
+        if !looked.changes.is_empty() || !same_repos(&repos, &config.repos) {
+            let copy = with_repos(&**config, repos)?;
+            *config = std::sync::Arc::new(copy);
+        }
+        Ok(looked)
+    }
+}
+
+/// A copy of `config` whose `[[repo]]` list is `repos`. `exo_config_rt`'s `Config` has
+/// no `Clone`, because its organisation has none; the organisation is built again from
+/// the same people and agents, as [`Config::write_config`] builds it.
+#[unconfined]
+pub fn with_repos(config: &Config, repos: Vec<RepoConfig>) -> Result<Config> {
+    let org = config.write_config()?.org;
+    let mut agents = std::collections::BTreeMap::new();
+    for (name, agent) in config.agents.iter() {
+        agents.insert(
+            name.clone(),
+            AgentConfig {
+                kind: agent.kind,
+                owner: agent.owner.copy(),
+                teams: agent.teams.clone(),
+                ceiling: agent.ceiling,
+                model: agent.model.clone(),
+                harness: agent.harness.clone(),
+            },
+        );
+    }
+    Ok(Config {
+        principal: config.principal.clone(),
+        max_text_bytes: config.max_text_bytes,
+        poll_seconds: config.poll_seconds,
+        commit_seconds: config.commit_seconds,
+        repos,
+        people: config.people.clone(),
+        agents,
+        legacy: config.legacy.clone(),
+        org,
+        document: config.document.clone(),
+    })
+}

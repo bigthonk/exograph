@@ -312,6 +312,28 @@ pub fn read_state(root_dir: &Path, repo_id: &str) -> Option<RepoState> {
     }
 }
 
+/// Whether two lists of heads are the same: the refs, their commits and when each was
+/// written, in order.
+pub fn same_heads(a: &[Head], b: &[Head]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    for i in 0..a.len() {
+        match b.get(i) {
+            Some(other) => {
+                if a[i].ref_name.as_str() != other.ref_name.as_str()
+                    || a[i].commit != other.commit
+                    || a[i].indexed_at != other.indexed_at
+                {
+                    return false;
+                }
+            }
+            None => return false,
+        }
+    }
+    true
+}
+
 /// Picks the head a `Ref` argument names: `None` and `HEAD` are the first tracked
 /// ref; otherwise a full name, or a short one such as `main` or `v3.2`.
 pub fn find_head(heads: &[Head], wanted: Option<&str>) -> Option<usize> {
@@ -471,6 +493,20 @@ impl RepoView {
             code,
             history,
         })
+    }
+
+    /// True while the index still has the heads this view was opened at. A sync may
+    /// have put others there since: the next call opens a new view.
+    #[unconfined]
+    #[partial]
+    pub fn is_current(&self) -> bool {
+        match std::fs::read_to_string(self.dir.join("state")) {
+            Ok(text) => match decode_state(text.as_str()) {
+                Some(state) => same_heads(state.heads.as_slice(), self.heads.as_slice()),
+                None => false,
+            },
+            Err(_) => false,
+        }
     }
 
     /// The head a `Ref` argument names; `None` is the default ref. `not_found` when
@@ -747,8 +783,10 @@ impl Views {
         let mut at = self.find(repo_id);
         match at {
             Some(i) => {
+                // One the config stopped listing is hidden at once, open or not.
+                let listed = config.repo(repo_id).is_some();
                 let current = match self.repos.get(i) {
-                    Some((_, open)) => open.files == files,
+                    Some((_, open)) => listed && open.files == files,
                     None => false,
                 };
                 if !current {
@@ -792,5 +830,30 @@ impl Views {
     pub fn clear(&mut self) {
         self.repos.clear();
         self.xedges = None;
+    }
+
+    /// Closes the repositories that `config` does not list (the reference's
+    /// `Views::keep_listed`): an open file keeps its space on the disk after it was
+    /// deleted.
+    #[unconfined]
+    #[partial]
+    pub fn keep_listed(&mut self, config: &Config) {
+        let mut at = 0usize;
+        while at < self.repos.len() {
+            let listed = match self.repos.get(at) {
+                Some((id, _)) => config.repo(id.as_str()).is_some(),
+                None => true,
+            };
+            if listed {
+                at += 1;
+            } else {
+                let _gone = self.repos.remove(at);
+            }
+        }
+    }
+
+    /// How many repositories are open now.
+    pub fn open_repos(&self) -> usize {
+        self.repos.len()
     }
 }

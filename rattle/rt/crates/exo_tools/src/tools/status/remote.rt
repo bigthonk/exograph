@@ -6,10 +6,17 @@
 //! Only the holder of the indexer lease writes the file (`record_sync` and `poll` in
 //! [`crate::indexing::remote`]); `status` reads it. [`encode`] is the format they write.
 //!
-//! All of it is total but [`read`], which reads the file.
+//! Beside it, `<index dir>/repos/<repo id>/source` says which URL the last sync was of,
+//! as the SHA-256 of the URL as the config writes it ([`url_mark`]). While the config
+//! has another URL for the id, the repository was not synced since the change: what the
+//! remote file holds is of the remote before, and `status` shows none of it and counts
+//! the repository as behind ([`moved`]).
+//!
+//! All of it is total but [`read`], [`read_source`] and [`moved`], which read the files.
 
 use std::path::{Path, PathBuf};
 
+use exo_config_rt::RepoConfig;
 use exo_git_rt::Oid;
 
 /// What the remote of one indexed ref was last seen at.
@@ -137,21 +144,76 @@ pub fn decode(text: &str) -> Option<RemoteState> {
     if ended { Some(state) } else { None }
 }
 
-/// The twin's `store::repo_dir(root_dir, repo_id).join("remote")`: the repository id's
+/// The twin's `store::repo_dir(root_dir, repo_id).join(name)`: the repository id's
 /// segments under `<root>/index/rattle-v1/repos`, or a name no file has when the id
 /// has an empty, dot or backslashed segment.
-fn path(root_dir: &Path, repo_id: &str) -> PathBuf {
+fn file(root_dir: &Path, repo_id: &str, name: &str) -> PathBuf {
     let base = root_dir.join("index").join("rattle-v1").join("repos");
     let mut out = base.clone();
     let mut any = false;
     for segment in repo_id.split('/') {
         if segment.is_empty() || segment == "." || segment == ".." || segment.contains('\\') {
-            return base.join("\0invalid").join("remote");
+            return base.join("\0invalid").join(name);
         }
         out.push(segment);
         any = true;
     }
-    if any { out.join("remote") } else { base.join("\0invalid").join("remote") }
+    if any { out.join(name) } else { base.join("\0invalid").join(name) }
+}
+
+/// The remote file of a repository.
+fn path(root_dir: &Path, repo_id: &str) -> PathBuf {
+    file(root_dir, repo_id, "remote")
+}
+
+/// The file that says which URL the last sync of a repository was of.
+pub fn source_path(root_dir: &Path, repo_id: &str) -> PathBuf {
+    file(root_dir, repo_id, "source")
+}
+
+/// What the `source` file holds for `url`: the SHA-256 of the URL as the config writes
+/// it, in hex. A URL can hold a password, and the file only has to tell one URL from
+/// another.
+pub fn url_mark(url: &str) -> String {
+    exo_hash_rt::sha256_hex_prefix(url.as_bytes(), 64)
+}
+
+/// The mark a `source` file of this text holds: 64 hex digits and a line end, and
+/// nothing else.
+pub fn source_mark(text: &str) -> Option<String> {
+    let mark = text.strip_suffix('\n')?;
+    if mark.len() != 64 {
+        return None;
+    }
+    for byte in mark.bytes() {
+        if !byte.is_ascii_hexdigit() {
+            return None;
+        }
+    }
+    Some(String::from(mark))
+}
+
+/// The mark of the URL the last sync of a repository was of; `None` when no sync
+/// recorded one (none ran yet, or an earlier build ran it).
+#[unconfined]
+#[partial]
+pub fn read_source(root_dir: &Path, repo_id: &str) -> Option<String> {
+    match std::fs::read_to_string(source_path(root_dir, repo_id)) {
+        Ok(text) => source_mark(&text),
+        Err(_) => None,
+    }
+}
+
+/// True when the last sync of `repo` was of another URL than the config has for it now
+/// (the reference's `moved_repos`): what the remote file says is then of the remote
+/// before. False when no sync recorded its URL.
+#[unconfined]
+#[partial]
+pub fn moved(root_dir: &Path, repo: &RepoConfig) -> bool {
+    match read_source(root_dir, repo.id.as_str()) {
+        Some(recorded) => recorded != url_mark(repo.url.as_str()),
+        None => false,
+    }
 }
 
 /// The remote file of a repository; empty when there is none or it cannot be read

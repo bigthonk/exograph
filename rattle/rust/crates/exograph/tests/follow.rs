@@ -1,0 +1,850 @@
+//! Running servers follow the `[[repo]]` tables of `exograph.toml` (issue #329), against
+//! the Cargo binary and real repositories: the reference's
+//! `running_servers_follow_the_repositories_of_the_config` (`tests/mcp_stdio.rs`) and
+//! `an_open_session_follows_the_repositories_of_the_config` (`tests/mcp_http.rs`), and what
+//! it does for a changed URL, for changed refs and for a lease that changes hands.
+#![cfg(unix)]
+
+use exo_json::Value;
+use exo_tools::store;
+use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::Receiver;
+use std::time::{Duration, Instant};
+
+/// How long a server has to answer, or to follow the file.
+const PATIENCE: Duration = Duration::from_secs(60);
+
+const HEAD: &str =
+    "schema = 2\norganisation = \"alex\"\n[people.alex]\n[fetch]\npoll_seconds = 1\n";
+const TINY: &str = "example.test/acme/tiny";
+const WEB: &str = "example.test/acme/web";
+const INITIALIZE: &str =
+    r#"{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}"#;
+
+/// A directory of one test: the root in `root`, and the repositories beside it.
+struct Fixture(PathBuf);
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+impl Fixture {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("exo-follow-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir(&dir).unwrap();
+        let f = Self(dir.canonicalize().unwrap());
+        fs::create_dir(f.0.join("root")).unwrap();
+        f
+    }
+
+    fn root(&self) -> PathBuf {
+        self.0.join("root")
+    }
+
+    fn command(&self, program: &str) -> Command {
+        let mut cmd = Command::new(program);
+        cmd.current_dir(&self.0)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("HOME", &self.0)
+            .env("USER", "alex")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null");
+        cmd
+    }
+
+    fn git(&self, work: &str, args: &[&str]) {
+        let output = self
+            .command("git")
+            .args([
+                "-C",
+                work,
+                "-c",
+                "user.name=T",
+                "-c",
+                "user.email=t@example.test",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    }
+
+    /// A repository in `<name>` with one commit of one file; its URL.
+    fn repo(&self, name: &str, path: &str, text: &str) -> String {
+        let work = self.0.join(name);
+        fs::create_dir_all(work.join(path).parent().unwrap()).unwrap();
+        self.git(name, &["init", "-q", "--object-format=sha1", "-b", "main"]);
+        fs::write(work.join(path), text).unwrap();
+        self.git(name, &["add", "."]);
+        self.git(name, &["commit", "-qm", &format!("Add {path}")]);
+        work.to_str().unwrap().to_string()
+    }
+
+    fn exograph(&self, args: &[&str]) -> Command {
+        let mut cmd = self.command(env!("CARGO_BIN_EXE_exograph"));
+        cmd.args(args).env("EXOGRAPH_GIT_TIMEOUT_SECONDS", "20");
+        cmd
+    }
+
+    fn write_config(&self, text: &str) {
+        fs::write(self.root().join("exograph.toml"), text).unwrap();
+    }
+
+    /// How many heads the index of a repository has; 0 when there is none.
+    fn heads(&self, id: &str) -> usize {
+        store::read_state(&self.root(), id).map_or(0, |state| state.heads.len())
+    }
+
+    fn wait_for<F: Fn() -> bool>(&self, what: &str, done: F) {
+        let started = Instant::now();
+        while !done() {
+            assert!(started.elapsed() < PATIENCE, "{what}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+fn table(id: &str, url: &str, refs: &str) -> String {
+    format!("\n[[repo]]\nurl = \"{url}\"\nid = \"{id}\"\nrefs = {refs}\n")
+}
+
+/// The lines a process wrote, as a thread reads them.
+fn lines_of<R: Read + Send + 'static>(from: R) -> Receiver<String> {
+    let (tell, lines) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(from).lines().map_while(Result::ok) {
+            if tell.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    lines
+}
+
+fn parse(text: &str) -> Value {
+    exo_json::parse(text).unwrap_or_else(|e| panic!("not JSON: {e:?}: {text}"))
+}
+
+fn at<'a>(value: &'a Value, pointer: &str) -> &'a Value {
+    value
+        .pointer(pointer)
+        .unwrap_or_else(|| panic!("no {pointer} in {}", exo_json::to_string(value)))
+}
+
+fn string(value: &Value, pointer: &str) -> String {
+    match at(value, pointer) {
+        Value::String(text) => text.clone(),
+        other => panic!("{pointer} is {}", exo_json::to_string(other)),
+    }
+}
+
+fn number(value: &Value, pointer: &str) -> u64 {
+    at(value, pointer)
+        .as_u64()
+        .unwrap_or_else(|| panic!("{pointer} in {}", exo_json::to_string(value)))
+}
+
+/// A running `exograph serve` over stdio, as person:alex.
+struct Server {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    answers: Receiver<String>,
+    said: Receiver<String>,
+    heard: Vec<String>,
+    next: u64,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Server {
+    fn start(f: &Fixture) -> Server {
+        let mut child = f
+            .exograph(&["serve", "--root", "root"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let answers = lines_of(child.stdout.take().unwrap());
+        let said = lines_of(child.stderr.take().unwrap());
+        let stdin = child.stdin.take();
+        let mut server = Server {
+            child,
+            stdin,
+            answers,
+            said,
+            heard: Vec::new(),
+            next: 0,
+        };
+        server.request("initialize", INITIALIZE);
+        server.send(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);
+        server
+    }
+
+    fn send(&mut self, message: &str) {
+        let stdin = self.stdin.as_mut().unwrap();
+        writeln!(stdin, "{message}").unwrap();
+        stdin.flush().unwrap();
+    }
+
+    /// The `result` of one request.
+    fn request(&mut self, method: &str, params: &str) -> Value {
+        self.next += 1;
+        let id = self.next;
+        self.send(&format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"{method}","params":{params}}}"#
+        ));
+        let line = match self.answers.recv_timeout(PATIENCE) {
+            Ok(line) => line,
+            Err(_) => panic!(
+                "no answer to {method} {params}; it said {:?}",
+                self.all_said()
+            ),
+        };
+        let answer = parse(&line);
+        assert_eq!(number(&answer, "/id"), id, "{line}");
+        at(&answer, "/result").clone()
+    }
+
+    fn call(&mut self, tool: &str, arguments: &str) -> Value {
+        self.request(
+            "tools/call",
+            &format!(r#"{{"name":"{tool}","arguments":{arguments}}}"#),
+        )
+    }
+
+    /// The answer of `status`, which must not be an error.
+    fn status(&mut self, arguments: &str) -> Value {
+        let result = self.call("status", arguments);
+        assert_eq!(
+            at(&result, "/isError"),
+            &Value::Bool(false),
+            "{}",
+            exo_json::to_string(&result)
+        );
+        at(&result, "/structuredContent").clone()
+    }
+
+    fn status_until<F: Fn(&Value) -> bool>(
+        &mut self,
+        arguments: &str,
+        what: &str,
+        done: F,
+    ) -> Value {
+        let started = Instant::now();
+        loop {
+            let status = self.status(arguments);
+            if done(&status) {
+                return status;
+            }
+            assert!(
+                started.elapsed() < PATIENCE,
+                "{what}: {}; it said {:?}",
+                exo_json::to_string(&status),
+                self.all_said()
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    fn role(&mut self) -> String {
+        string(&self.status("{}"), "/server/role")
+    }
+
+    /// The paths of the code a search for `query` finds.
+    fn finds(&mut self, query: &str) -> Vec<String> {
+        let found = self.call(
+            "search",
+            &format!(r#"{{"query":"{query}","scope":["code"]}}"#),
+        );
+        assert_eq!(
+            at(&found, "/isError"),
+            &Value::Bool(false),
+            "{}",
+            exo_json::to_string(&found)
+        );
+        let mut paths = Vec::new();
+        for hit in at(&found, "/structuredContent/hits").as_array().unwrap() {
+            let path = string(hit, "/loc/path");
+            if !paths.contains(&path) {
+                paths.push(path);
+            }
+        }
+        paths
+    }
+
+    /// The error a call is answered with.
+    fn refused(&mut self, tool: &str, arguments: &str) -> (String, String) {
+        let result = self.call(tool, arguments);
+        assert_eq!(
+            at(&result, "/isError"),
+            &Value::Bool(true),
+            "{}",
+            exo_json::to_string(&result)
+        );
+        (
+            string(&result, "/structuredContent/error/code"),
+            string(&result, "/structuredContent/error/message"),
+        )
+    }
+
+    /// Everything the process wrote to standard error so far.
+    fn all_said(&mut self) -> Vec<String> {
+        while let Ok(line) = self.said.try_recv() {
+            self.heard.push(line);
+        }
+        self.heard.clone()
+    }
+
+    /// Waits until a line on standard error holds `part`.
+    fn says(&mut self, part: &str) {
+        let started = Instant::now();
+        while !self.all_said().iter().any(|line| line.contains(part)) {
+            assert!(
+                started.elapsed() < PATIENCE,
+                "it never said {part:?}: {:?}",
+                self.heard
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    fn times_said(&mut self, part: &str) -> usize {
+        self.all_said()
+            .iter()
+            .filter(|line| line.contains(part))
+            .count()
+    }
+
+    /// Closes standard input; true when the process ended well. And all it said.
+    fn close(mut self) -> (bool, Vec<String>) {
+        drop(self.stdin.take());
+        let status = self.child.wait().unwrap();
+        while let Ok(line) = self.said.recv_timeout(PATIENCE) {
+            self.heard.push(line);
+        }
+        (status.success(), std::mem::take(&mut self.heard))
+    }
+}
+
+/// `exograph.toml` changes under several running servers. The lease holder indexes a
+/// repository that was added, every process lists it and finds its code, and a repository
+/// that was removed is gone from all of them. No process is restarted.
+#[test]
+fn running_servers_follow_the_repositories_of_the_config() {
+    let f = Fixture::new("servers");
+    let tiny = f.repo("tiny", "src/price.rs", "fn price() -> u32 { 7 }\n");
+    let before = format!("{HEAD}{}", table(TINY, &tiny, "[\"HEAD\"]"));
+    f.write_config(&before);
+    let mut servers: Vec<Server> = (0..3).map(|_| Server::start(&f)).collect();
+    for server in &mut servers {
+        server.status_until("{}", "the first sync", |s| number(s, "/totals/behind") == 0);
+    }
+    let started_as: Vec<String> = servers.iter_mut().map(Server::role).collect();
+    assert_eq!(
+        started_as.iter().filter(|role| *role == "indexer").count(),
+        1,
+        "{started_as:?}"
+    );
+    let holder = started_as
+        .iter()
+        .position(|role| role == "indexer")
+        .unwrap();
+
+    let web = f.repo("web", "src/page.rs", "fn render_quokka() {}\n");
+    let added = format!("{before}{}", table(WEB, &web, "[\"HEAD\"]"));
+    f.write_config(&added);
+
+    // The lease holder indexes it before any client calls. Then the file breaks: the
+    // holder's session, which never saw the good one, still lists the repository.
+    f.wait_for("the repository was not indexed", || f.heads(WEB) == 1);
+    let bad = format!("{added}\n[[repo]\n");
+    f.write_config(&bad);
+    let named = format!(r#"{{"repo":["{WEB}"]}}"#);
+    let status = servers[holder].status(&named);
+    assert_eq!(number(&status, "/totals/repos"), 2);
+    assert!(matches!(
+        at(&status, "/server/config_error"),
+        Value::String(_)
+    ));
+
+    f.write_config(&added);
+    for server in &mut servers {
+        // Listed by the next call, indexed or not yet.
+        let status = server.status(&named);
+        assert_eq!(number(&status, "/totals/repos"), 2);
+        assert!(status.pointer("/server/config_error").is_none());
+        server.status_until(&named, "indexing the new repository", |s| {
+            string(s, "/repos/0/repo") == WEB
+                && matches!(s.pointer("/repos/0/indexed"), Some(Value::String(_)))
+        });
+        assert_eq!(server.finds("render_quokka"), ["src/page.rs"]);
+    }
+
+    // A file that does not parse changes nothing, and every process says so: on one
+    // line, without the lines of the file and without the place of the root.
+    f.write_config(&bad);
+    for server in &mut servers {
+        let status = server.status(&named);
+        assert_eq!(
+            string(&status, "/server/config_error"),
+            "config: exograph.toml: TOML parse error at line 17, column 8: unclosed array table, expected `]`"
+        );
+        assert_eq!(number(&status, "/totals/repos"), 2);
+        assert_eq!(server.finds("render_quokka"), ["src/page.rs"]);
+    }
+    // The indexer says it once on standard error, and once that the file is good again.
+    servers[holder].says("exograph.toml changed and cannot be used, so the last good one stays in force: config: exograph.toml: TOML parse error at line 17, column 8: unclosed array table, expected `]`");
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(servers[holder].times_said("cannot be used"), 1);
+
+    // The table is taken out again: gone from every session, open views included.
+    f.write_config(&before);
+    let gone = (
+        "not_found".to_string(),
+        format!("no such repository: {WEB}"),
+    );
+    for server in &mut servers {
+        let status = server.status("{}");
+        assert_eq!(number(&status, "/totals/repos"), 1);
+        assert!(
+            status.pointer("/server/config_error").is_none(),
+            "{}",
+            exo_json::to_string(&status)
+        );
+        assert_eq!(server.refused("status", &named), gone);
+        assert_eq!(
+            server.refused(
+                "search",
+                &format!(r#"{{"query":"render_quokka","repo":["{WEB}"]}}"#)
+            ),
+            gone
+        );
+        assert!(server.finds("render_quokka").is_empty());
+        assert_eq!(server.finds("fn price"), ["src/price.rs"]);
+    }
+    f.wait_for("the index was not removed", || {
+        !store::repo_dir(&f.root(), WEB).exists()
+    });
+    assert!(
+        store::mirror_path(&f.root(), WEB).is_dir(),
+        "a mirror stays"
+    );
+    assert!(store::repo_dir(&f.root(), TINY).join("state").is_file());
+    servers[holder].says("exograph.toml can be used again");
+    let roles: Vec<String> = servers.iter_mut().map(Server::role).collect();
+    assert_eq!(roles, started_as, "no process was replaced");
+
+    // `exograph sync` beside them is refused, and says that there is no need for it
+    // (contract row 105).
+    let ran = f.exograph(&["sync", "--root", "root"]).output().unwrap();
+    assert_eq!(ran.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8(ran.stderr).unwrap(),
+        "exograph: another exograph process is indexing this root (it holds index/rattle-v1/sync.lock), so nothing was synced here. If that is a running server, there is no need to: it takes up a change of exograph.toml within seconds, or after the sync it is in, and asks the remotes every 1 seconds, and the `status` tool says how far each repository is. If it is another `exograph sync`, run this again when that has ended\n"
+    );
+    assert!(ran.stdout.is_empty());
+
+    for (n, server) in servers.into_iter().enumerate() {
+        let (ended_well, said) = server.close();
+        assert!(ended_well, "{said:?}");
+        // What each process wrote: the holder its work, a reader only what it follows.
+        let changes: Vec<&String> = said
+            .iter()
+            .filter(|line| line.contains("the repositories of exograph.toml changed"))
+            .collect();
+        assert_eq!(
+            changes,
+            [
+                "exograph: the repositories of exograph.toml changed: 1 added or changed, 0 removed",
+                "exograph: the repositories of exograph.toml changed: 0 added or changed, 1 removed"
+            ],
+            "{said:?}"
+        );
+        let indexed = said
+            .iter()
+            .filter(|line| line.starts_with("exograph: indexed "))
+            .count();
+        assert_eq!(indexed, if n == holder { 2 } else { 0 }, "{said:?}");
+    }
+}
+
+/// A repository is its id. When its URL changes, the index of the old URL is served until
+/// the sync of the new one is done, and `status` counts it as behind meanwhile; so with
+/// its refs. A process that takes the lease over goes on following the file.
+#[test]
+fn a_changed_url_and_changed_refs_are_synced_and_the_next_holder_follows_too() {
+    let f = Fixture::new("moved");
+    let tiny = f.repo("tiny", "src/price.rs", "fn price() -> u32 { 7 }\n");
+    f.git("tiny", &["branch", "side"]);
+    let other = f.repo("other", "src/cost.rs", "fn cost_wombat() -> u32 { 9 }\n");
+    f.write_config(&format!("{HEAD}{}", table(TINY, &tiny, "[\"HEAD\"]")));
+    let mut first = Server::start(&f);
+    first.status_until("{}", "the first sync", |s| number(s, "/totals/behind") == 0);
+    assert_eq!(first.role(), "indexer");
+    let named = format!(r#"{{"repo":["{TINY}"]}}"#);
+    let indexed_first = string(&first.status(&named), "/repos/0/indexed");
+
+    // A URL that does not answer: the old index is served, and the repository is behind.
+    let nowhere = f.0.join("nowhere");
+    f.write_config(&format!(
+        "{HEAD}{}",
+        table(TINY, nowhere.to_str().unwrap(), "[\"HEAD\"]")
+    ));
+    first.status_until(&named, "the repository is behind", |s| {
+        number(s, "/totals/behind") == 1
+    });
+    first.says(&format!("could not sync {TINY}: "));
+    let status = first.status(&named);
+    assert_eq!(number(&status, "/totals/behind"), 1);
+    assert_eq!(string(&status, "/repos/0/indexed"), indexed_first);
+    assert_eq!(first.finds("fn price"), ["src/price.rs"]);
+
+    // The URL of another repository: its code replaces the old.
+    f.write_config(&format!("{HEAD}{}", table(TINY, &other, "[\"HEAD\"]")));
+    first.status_until(&named, "the other repository", |s| {
+        number(s, "/totals/behind") == 0
+            && s.pointer("/repos/0/indexed").and_then(Value::as_str) != Some(indexed_first.as_str())
+    });
+    assert_eq!(first.finds("cost_wombat"), ["src/cost.rs"]);
+    assert!(first.finds("fn price").is_empty());
+
+    // Back, with another ref beside the head: each is a row of `status`.
+    f.write_config(&format!(
+        "{HEAD}{}",
+        table(TINY, &tiny, "[\"HEAD\", \"refs/heads/side\"]")
+    ));
+    let status = first.status_until(&named, "two refs", |s| {
+        number(s, "/totals/behind") == 0 && at(s, "/repos").as_array().unwrap().len() == 2
+    });
+    assert_eq!(string(&status, "/repos/0/ref"), "refs/heads/main");
+    assert_eq!(string(&status, "/repos/1/ref"), "refs/heads/side");
+    assert_eq!(string(&status, "/repos/1/indexed"), indexed_first);
+    assert_eq!(first.finds("fn price"), ["src/price.rs"]);
+
+    // A second server reads. The first ends, and the second takes the lease and
+    // indexes what the file adds from then on.
+    let mut second = Server::start(&f);
+    assert_eq!(second.role(), "reader");
+    let (ended_well, said) = first.close();
+    assert!(ended_well, "{said:?}");
+    assert_eq!(
+        said.iter()
+            .filter(|line| line.contains(
+                "the repositories of exograph.toml changed: 1 added or changed, 0 removed"
+            ))
+            .count(),
+        3,
+        "{said:?}"
+    );
+    second.status_until("{}", "the lease is taken", |s| {
+        string(s, "/server/role") == "indexer"
+    });
+    second.says("took the indexer lease; this process indexes now");
+    let web = f.repo("web", "src/page.rs", "fn render_quokka() {}\n");
+    f.write_config(&format!(
+        "{HEAD}{}{}",
+        table(TINY, &tiny, "[\"HEAD\"]"),
+        table(WEB, &web, "[\"HEAD\"]")
+    ));
+    second.status_until("{}", "the new holder indexes", |s| {
+        number(s, "/totals/repos") == 2 && number(s, "/totals/behind") == 0
+    });
+    assert_eq!(second.finds("render_quokka"), ["src/page.rs"]);
+    assert_eq!(f.heads(TINY), 1, "the ref that is no longer tracked went");
+    let (ended_well, said) = second.close();
+    assert!(ended_well, "{said:?}");
+}
+
+// ---------------------------------------------------------------------------
+// A hosted server
+// ---------------------------------------------------------------------------
+
+/// The value of `"key": "..."` in JSON the program printed.
+fn member(json: &str, key: &str) -> String {
+    string(&parse(json), &format!("/{key}"))
+}
+
+/// A running `exograph serve --http`, and one session of person:alex.
+struct Hosted {
+    child: Child,
+    addr: String,
+    token: String,
+    said: Receiver<String>,
+}
+
+impl Drop for Hosted {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// An HTTP answer: its status, the session it names, and its body without the chunk
+/// framing.
+fn answer_of(raw: &[u8]) -> (u16, Option<String>, String) {
+    let text = String::from_utf8_lossy(raw).into_owned();
+    let (head, body) = text
+        .split_once("\r\n\r\n")
+        .unwrap_or_else(|| panic!("no header end in {text}"));
+    let status: u16 = head.split(' ').nth(1).unwrap().parse().unwrap();
+    let mut session = None;
+    let mut chunked = false;
+    for line in head.lines().skip(1) {
+        if let Some((name, value)) = line.split_once(':') {
+            if name.eq_ignore_ascii_case("mcp-session-id") {
+                session = Some(value.trim().to_string());
+            }
+            if name.eq_ignore_ascii_case("transfer-encoding")
+                && value.trim().eq_ignore_ascii_case("chunked")
+            {
+                chunked = true;
+            }
+        }
+    }
+    if !chunked {
+        return (status, session, body.to_string());
+    }
+    let mut out = String::new();
+    let mut rest = body;
+    while let Some((size, after)) = rest.split_once("\r\n") {
+        let size = usize::from_str_radix(size.trim(), 16).unwrap();
+        if size == 0 {
+            break;
+        }
+        out.push_str(&after[..size]);
+        rest = after[size..].strip_prefix("\r\n").unwrap();
+    }
+    (status, session, out)
+}
+
+impl Hosted {
+    fn start(f: &Fixture) -> Hosted {
+        let issued = f
+            .exograph(&[
+                "credential",
+                "issue",
+                "--root",
+                "root",
+                "--as",
+                "person:alex",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            issued.status.success(),
+            "{}",
+            String::from_utf8_lossy(&issued.stderr)
+        );
+        let token = member(&String::from_utf8(issued.stdout).unwrap(), "token");
+        let mut child = f
+            .exograph(&["serve", "--root", "root", "--http", "127.0.0.1:0"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let said = lines_of(child.stderr.take().unwrap());
+        let mut server = Hosted {
+            child,
+            addr: String::new(),
+            token,
+            said,
+        };
+        let marker = " over HTTP at http://";
+        let line = server.says(marker);
+        server.addr = line
+            .split_once(marker)
+            .unwrap()
+            .1
+            .trim_end_matches("/mcp")
+            .to_string();
+        server
+    }
+
+    /// The first line on standard error from now on that holds `part`.
+    fn says(&mut self, part: &str) -> String {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            match self
+                .said
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            {
+                Ok(line) if line.contains(part) => return line,
+                Ok(_) => {}
+                Err(_) => panic!("the server never said {part:?}"),
+            }
+        }
+    }
+
+    fn post(&self, session: Option<&str>, message: &str) -> (u16, Option<String>, String) {
+        let mut stream = TcpStream::connect(&self.addr).unwrap();
+        stream.set_read_timeout(Some(PATIENCE)).unwrap();
+        let session = match session {
+            Some(id) => format!("Mcp-Session-Id: {id}\r\n"),
+            None => String::new(),
+        };
+        let request = format!(
+            "POST /mcp HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nAuthorization: Bearer {}\r\nAccept: application/json, text/event-stream\r\nContent-Type: application/json\r\n{session}Content-Length: {}\r\n\r\n{message}",
+            self.addr,
+            self.token,
+            message.len()
+        );
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut raw = Vec::new();
+        stream.read_to_end(&mut raw).unwrap();
+        answer_of(&raw)
+    }
+
+    /// A new session.
+    fn open(&self) -> String {
+        let (status, session, body) = self.post(
+            None,
+            &format!(r#"{{"jsonrpc":"2.0","id":0,"method":"initialize","params":{INITIALIZE}}}"#),
+        );
+        assert_eq!(status, 200, "{body}");
+        let session = session.unwrap();
+        self.post(
+            Some(&session),
+            r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        );
+        session
+    }
+
+    /// The `result` of a tool call in `session`, or the HTTP status that refused it.
+    fn call(&self, session: &str, tool: &str, arguments: &str) -> Result<Value, (u16, String)> {
+        let message = format!(
+            r#"{{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{{"name":"{tool}","arguments":{arguments}}}}}"#
+        );
+        let (status, _, body) = self.post(Some(session), &message);
+        if status != 200 {
+            return Err((status, body));
+        }
+        // The answer is the last event of the stream, or the body itself.
+        let json = match body.lines().rev().find(|line| line.starts_with("data: {")) {
+            Some(line) => line["data: ".len()..].to_string(),
+            None => body,
+        };
+        Ok(at(&parse(&json), "/result").clone())
+    }
+}
+
+/// A session that was open before `exograph.toml` changed serves the new `[[repo]]`
+/// list, as one opened later does. While the file is bad no caller can be checked, so
+/// requests are refused.
+#[test]
+fn an_open_session_follows_the_repositories_of_the_config() {
+    let f = Fixture::new("hosted");
+    f.write_config(HEAD);
+    let mut server = Hosted::start(&f);
+    let client = server.open();
+    let status = server.call(&client, "status", "{}").unwrap();
+    assert_eq!(number(&status, "/structuredContent/totals/repos"), 0);
+
+    let web = f.repo("web", "src/page.rs", "fn render_quokka() {}\n");
+    let added = format!("{HEAD}{}", table(WEB, &web, "[\"HEAD\"]"));
+    f.write_config(&added);
+    let named = format!(r#"{{"repo":["{WEB}"]}}"#);
+    let started = Instant::now();
+    loop {
+        let status = server.call(&client, "status", &named).unwrap();
+        assert_eq!(
+            at(&status, "/isError"),
+            &Value::Bool(false),
+            "{}",
+            exo_json::to_string(&status)
+        );
+        if matches!(
+            status.pointer("/structuredContent/repos/0/indexed"),
+            Some(Value::String(_))
+        ) {
+            break;
+        }
+        assert!(
+            started.elapsed() < PATIENCE,
+            "not indexed: {}",
+            exo_json::to_string(&status)
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let later = server.open();
+    for session in [&client, &later] {
+        let status = server.call(session, "status", "{}").unwrap();
+        assert_eq!(number(&status, "/structuredContent/totals/repos"), 1);
+        assert!(
+            status
+                .pointer("/structuredContent/server/config_error")
+                .is_none()
+        );
+        let found = server
+            .call(session, "search", r#"{"query":"render_quokka"}"#)
+            .unwrap();
+        assert!(
+            exo_json::to_string(&found).contains("src/page.rs"),
+            "{}",
+            exo_json::to_string(&found)
+        );
+    }
+
+    // While the file is bad requests are refused, and the reason stays on the server's
+    // standard error. The session goes on once it is good, here without the repository.
+    f.write_config(&format!("{added}[[repo]\n"));
+    assert_eq!(
+        server.call(&client, "status", "{}"),
+        Err((503, r#"{"error":{"code":"internal","message":"internal: the server's config cannot be read"}}"#.to_string()))
+    );
+    server.says("cannot read exograph.toml, refusing requests: config: exograph.toml: TOML parse error at line 11, column 8");
+    f.write_config(HEAD);
+    for (tool, arguments) in [
+        ("status", named.clone()),
+        (
+            "search",
+            format!(r#"{{"query":"render_quokka","repo":["{WEB}"]}}"#),
+        ),
+    ] {
+        let gone = server.call(&client, tool, &arguments).unwrap();
+        assert_eq!(
+            string(&gone, "/structuredContent/error/code"),
+            "not_found",
+            "{}",
+            exo_json::to_string(&gone)
+        );
+        assert_eq!(
+            string(&gone, "/structuredContent/error/message"),
+            format!("no such repository: {WEB}")
+        );
+    }
+    let all = server
+        .call(&client, "search", r#"{"query":"render_quokka"}"#)
+        .unwrap();
+    assert_eq!(at(&all, "/isError"), &Value::Bool(false));
+    assert!(
+        at(&all, "/structuredContent/hits")
+            .as_array()
+            .unwrap()
+            .is_empty(),
+        "{}",
+        exo_json::to_string(&all)
+    );
+    let status = server.call(&later, "status", "{}").unwrap();
+    assert_eq!(number(&status, "/structuredContent/totals/repos"), 0);
+    f.wait_for("the index was not removed", || {
+        !store::repo_dir(&f.root(), WEB).exists()
+    });
+    assert!(
+        Path::new(&store::mirror_path(&f.root(), WEB)).is_dir(),
+        "a mirror stays"
+    );
+}
