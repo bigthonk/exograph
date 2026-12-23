@@ -25,6 +25,7 @@ import {
   readCompare,
   recording,
   recordingText,
+  replacedNames,
   replaces,
   span,
   stampedBy,
@@ -78,47 +79,39 @@ describe('changes of a note', () => {
     expect(unnamedChanges(sides)).toBe(0);
   });
 
-  it('reads what a line says it replaces from its own pointers', () => {
+  it('reads what a line says it replaces from its own pointers, and the server’s word on their names', () => {
     const late = sides.find((s) => s.line.loc.line_id === HARBOR_LINES.late);
     if (!late) throw new Error('the fixture has no late line');
-    const self = { path: 'decisions/harbor-refunds.md', title: 'Harbor refunds' };
-    const none = { here: 0, unread: 0, elsewhere: [], unsure: [], unresolved: 0 };
-    // Its pointer names this note, by title, and the line is among those read.
-    expect(replaces(late.line, sides, self)).toEqual({ ...none, here: 1 });
+    const self = 'decisions/harbor-refunds.md';
+    const none = { here: 0, unread: 0, elsewhere: [], unsure: [], pending: 0, unresolved: 0 };
+    const mine = () => self;
+    // The server says its pointer names this note, and the line is among those read.
+    expect(replaces(late.line, sides, self, mine)).toEqual({ ...none, here: 1 });
     // The same pointer when that line was not read: unread, and not another note.
     const others = sides.filter((s) => s.line.loc.line_id !== HARBOR_LINES.first);
-    expect(replaces(late.line, others, self)).toEqual({ ...none, unread: 1 });
-    // By path, with or without .md.
-    for (const target of ['decisions/harbor-refunds.md', 'decisions/harbor-refunds']) {
-      const byPath = {
-        ...late.line,
-        pointers: late.line.pointers.map((p) => ({ ...p, target })),
-      };
-      expect(replaces(byPath, sides, self)).toEqual({ ...none, here: 1 });
-    }
-    // A pointer that names another note is elsewhere, whatever ids this note holds.
-    const away = {
-      ...late.line,
-      pointers: late.line.pointers.map((p) => ({ ...p, target: 'Harbor limits' })),
-    };
-    expect(replaces(away, sides, self)).toEqual({ ...none, elsewhere: ['Harbor limits'] });
+    expect(replaces(late.line, others, self, mine)).toEqual({ ...none, unread: 1 });
+    // A name the server gives to another note is elsewhere, whatever this note is called
+    // and whatever ids it holds: nothing is matched to a title here.
+    expect(replaces(late.line, sides, self, () => 'Harbor refunds.md')).toEqual({
+      ...none,
+      elsewhere: ['Harbor refunds'],
+    });
+    // Not answered yet, and not answerable: neither this note nor another.
+    expect(replaces(late.line, sides, self, () => undefined)).toEqual({ ...none, pending: 1 });
+    expect(replaces(late.line, sides, self, () => null)).toEqual({
+      ...none,
+      unsure: ['Harbor refunds'],
+    });
     const unresolved = {
       ...late.line,
       pointers: late.line.pointers.map((p) => ({ ...p, resolved: false })),
     };
-    expect(replaces(unresolved, others, self)).toEqual({ ...none, unresolved: 1 });
-    // While this note's title is not known, a name is neither this note nor another:
-    // only its path settles it.
-    const untitled = { path: self.path, title: undefined };
-    expect(replaces(late.line, sides, untitled)).toEqual({ ...none, unsure: ['Harbor refunds'] });
-    expect(replaces(away, sides, untitled)).toEqual({ ...none, unsure: ['Harbor limits'] });
-    const byPath = {
-      ...late.line,
-      pointers: late.line.pointers.map((p) => ({ ...p, target: self.path })),
-    };
-    expect(replaces(byPath, others, untitled)).toEqual({ ...none, unread: 1 });
+    expect(replaces(unresolved, others, self, mine)).toEqual({ ...none, unresolved: 1 });
+    expect(replacedNames(late.line)).toEqual(['Harbor refunds']);
+    expect(replacedNames(unresolved)).toEqual([]);
     // A line with no supersedes pointer replaces nothing.
-    expect(replaces(first, sides, self)).toEqual(none);
+    expect(replaces(first, sides, self, mine)).toEqual(none);
+    expect(replacedNames(first)).toEqual([]);
   });
 });
 
@@ -178,6 +171,10 @@ describe('the address', () => {
     expect(pickChange(changes, null, HARBOR_LINES.unstamped)).toBe(-1);
     expect(pickChange(changes, null, null)).toBe(0);
     expect(pickChange([], pair, null)).toBe(-1);
+    // A line the address names alone is the line in view, before the selected one.
+    expect(readCompare(HARBOR_LINES.unstamped)).toEqual({ only: HARBOR_LINES.unstamped });
+    expect(pickChange(changes, { only: HARBOR_LINES.unstamped }, HARBOR_LINES.first)).toBe(-1);
+    expect(pickChange(changes, { only: HARBOR_LINES.first }, null)).toBe(0);
   });
 });
 

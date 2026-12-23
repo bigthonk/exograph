@@ -17,19 +17,39 @@ export interface ComparisonAddress {
    * view. The atlas does not read it; the comparison starts from it when it is there.
    */
   decision: string | null;
-  /** Writes `compare` and `source`, and nothing else. A history entry unless `replace`. */
+  /**
+   * Which citation the open source was opened from, kept with this history entry (its
+   * state, not its address), so that Back and Forward know it as well.
+   */
+  from: string | null;
+  /**
+   * Writes `compare` and `source`, and nothing else. A history entry unless `replace`,
+   * which keeps the entry's citation; a new entry has the citation given, or none.
+   */
   set: (
     patch: Partial<Pick<AtlasLocation, 'compare' | 'source'>>,
     how?: 'push' | 'replace',
+    citation?: string,
   ) => void;
 }
 
+interface EntryState {
+  citation?: string;
+}
+
+function citationOf(state: unknown): string | null {
+  const citation = (state as EntryState | null)?.citation;
+  return typeof citation === 'string' ? citation : null;
+}
+
 export function useComparisonAddress(): ComparisonAddress {
-  const { pathname, search } = useLocation();
+  const location = useLocation();
+  const { pathname, search } = location;
   const navigate = useNavigate();
   const at = useMemo(() => readAtlasLocation(new URLSearchParams(search)), [search]);
+  const from = citationOf(location.state);
   const set = useCallback<ComparisonAddress['set']>(
-    (patch, how = 'push') => {
+    (patch, how = 'push', citation) => {
       const next = new URLSearchParams(search);
       for (const key of ['compare', 'source'] as const) {
         const value = patch[key];
@@ -38,10 +58,15 @@ export function useComparisonAddress(): ComparisonAddress {
         else next.set(key, value);
       }
       if (next.toString() === new URLSearchParams(search).toString()) return;
-      void navigate({ pathname, search: next.toString() }, { replace: how === 'replace' });
+      const kept = how === 'replace' ? (from ?? undefined) : citation;
+      const entry: EntryState | null = kept === undefined ? null : { citation: kept };
+      void navigate(
+        { pathname, search: next.toString() },
+        { replace: how === 'replace', state: entry },
+      );
     },
-    [search, navigate, pathname],
+    [search, navigate, pathname, from],
   );
   const decision = useMemo(() => new URLSearchParams(search).get('decision'), [search]);
-  return { at, decision, set };
+  return { at, decision, from, set };
 }

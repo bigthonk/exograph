@@ -24,11 +24,11 @@ cd ui && npm test -- src/timeline
 change is a line and one of the lines in its `superseded_by`. Each side has its words (those
 that differ are marked), its author, what it cites, and three dates that are never merged:
 
-| Row     | From                                                              | When it is missing                                                |
-| ------- | ----------------------------------------------------------------- | ----------------------------------------------------------------- |
-| Applies | `valid`, as the Atlas reads `as_of`: from inclusive, to exclusive | "Unknown: the line has no effective date and no date it was said" |
-| Said    | `date`, the observation date                                      | "Unknown: no date on the line"                                    |
-| Stamp   | `written`, the stamp's date                                       | "None: when the line was written down is unknown"                 |
+| Row      | From                                                              | When it is missing                                                |
+| -------- | ----------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Applies  | `valid`, as the Atlas reads `as_of`: from inclusive, to exclusive | "Unknown: the line has no effective date and no observation date" |
+| Observed | `date`, the observation date: when it was said or true            | "Unknown: no observation date on the line"                        |
+| Stamp    | `written`, the stamp's date                                       | "None: when the line was written down is unknown"                 |
 
 A line whose stamp is after the start of its range is marked **Backdated**, with the days
 between when both are written as days. On the scrubber's day each side says whether it
@@ -70,20 +70,23 @@ what could have been known is specified, not built, in
   selected line, else of the decision in view (the selection contract's `decision`, the id
   of its first line), else the note's first. A line or a decision in view that is part of
   no change is shown alone. Opening a source, stepping to another change and choosing the
-  note's change write both line ids. A pair chosen by the decision in view is written at
-  once, in the same history entry, since the Atlas does not keep `decision` when the day
-  changes. A replacement in another note
-  is written as `<before id>..<after id>@<its note>`, since a line id is unique only within
-  a note. A pair that is not among the note's changes is said to be missing: no other
-  change is shown under its name.
+  note's change write both line ids. What the decision in view chose is written at once,
+  in the same history entry, since the Atlas does not keep `decision` when the day
+  changes: its pair, or its line id alone (`compare=<line id>`) when it is part of no
+  change. A replacement in another note is written as `<before id>..<after id>@<its note>`,
+  since a line id is unique only within a note. A pair that is not among the note's
+  changes is said to be missing: no other change is shown under its name.
 - `source` is the selection contract's (`design/second-mind/SELECTION.md`): the path of the
   open source in the note's vault. A citation that names its source by title is written
   as cited, and replaced by the path once `read` has answered, in the same history entry.
   Which citation holds the open source is asked of the server, with a `read` of one line for
   each name cited on the sides shown: a title rebuilt from a source's first lines is not
   taken for it. The answers are kept for the note as it was read, and only while a source
-  is open, and a source is read anew each time it is opened. A source that neither side cites is not shown, and its name stays in the address
-  as written.
+  is open, and a source is read anew each time it is opened. A source that neither side
+  cites is not shown, and its name stays in the address as written.
+- Which citation a source was opened from (the side and its place in the list) is kept in
+  the history entry's state, not in the address: it only says where the focus returns
+  when two citations name the same source. An address opened without it takes the first.
 - The comparison's own writes set these two parameters and leave every other one as it is.
   A change of day goes through the scrubber, which writes the address as the Atlas does on
   any of its own actions (`src/atlas/url.ts`), keeping the parameters the Atlas reads.
@@ -99,11 +102,13 @@ what could have been known is specified, not built, in
 - The before side is a line of the selected note. A replacement in another note of the same
   vault is read from there, and its card says which note that is. All such replacements of
   the note are read when the comparison opens, so that today, as the server's stamps give
-  it, is the same for each of the note's changes. A line that replaces a line of another note is not paired from
-  its own note: the sheet names that note, where the pair is shown. What a selected line
-  replaces is read from its own `supersedes` pointers, and a line of this note that was not
-  read, or that lost its details, is said to be so. When the note was read in part and
-  that part holds no title, a pointer by title is not said to name this note or another.
+  it, is the same for each of the note's changes. A line that replaces a line of another
+  note is not paired from its own note: the sheet names that note, where the pair is shown.
+  What a selected line replaces is read from its own `supersedes` pointers. Which note a
+  pointer names is asked of the server, as for a citation, and never matched to a title
+  here: a note can be named as another is titled. While the server has not answered, or
+  cannot be asked, the sheet says neither "this note" nor "another". A line of this note
+  that was not read, or that lost its details, is said to be so.
 - A line marked as replaced by a line the server gives no id is said to be replaced, with
   no pair to show.
 - A note longer than one `read` (2,000 lines) is compared over what was read, and the sheet

@@ -1,6 +1,6 @@
 // The scrubber's comparison view (#417): one change of the selected note as a before
 // and after pair, each side with its words, its author, its evidence and its three
-// dates kept apart: when it applies, when it was said, and the day of its stamp. The
+// dates kept apart: when it applies, its observation date, and the date of its stamp. The
 // scrubber's day says which side applies then, and whether that side's stamp is of that
 // day or before. A stamp is shown as a stamp: it is what the line says about when it was
 // written down, not proof of it. The pair and the open source live in the address
@@ -61,12 +61,14 @@ import {
   effectText,
   hindsight,
   isDay,
+  isPair,
   neverApplied,
   pickChange,
   rangeText,
   readCompare,
   recording,
   recordingText,
+  replacedNames,
   replaces,
   stampText,
   unmarked,
@@ -75,8 +77,6 @@ import {
   type WordPart,
 } from './model';
 
-/** A file name that is no note's title, to see whether a note's text gives one. */
-const NO_TITLE = '\u0000untitled';
 /** The most lines one `read` gives (its schema's `max_lines` maximum), as the atlas asks. */
 const READ_MAX_LINES = 2000;
 /** How much of a cited source is shown under its citation. */
@@ -589,8 +589,8 @@ interface SideProps {
   /** The selected note: a side from another note says which. */
   home: string;
   quote: Quote;
-  /** Opens the source a citation names, or closes it with null; `from` is the citation. */
-  onSource: (target: string | null, from: HTMLElement) => void;
+  /** Opens the source a citation names, or closes it with null; `cite` says which citation. */
+  onSource: (target: string | null, cite: string) => void;
 }
 
 function SideCard({
@@ -641,17 +641,17 @@ function SideCard({
               {rangeText(line.valid, replaced)}
               {raw === undefined || effective
                 ? ''
-                : ' (counted from the date it was said: it names no effective date)'}
+                : ' (counted from the observation date: it names no effective date)'}
             </span>
           ) : (
-            <Unknown>Unknown: the line has no effective date and no date it was said</Unknown>
+            <Unknown>Unknown: the line has no effective date and no observation date</Unknown>
           )}
         </Fact>
-        <Fact term="Said">
+        <Fact term="Observed">
           {line.date ? (
             <span className="tabular-nums">{line.date}</span>
           ) : (
-            <Unknown>Unknown: no date on the line</Unknown>
+            <Unknown>Unknown: no observation date on the line</Unknown>
           )}
         </Fact>
         <Fact term="Stamp">
@@ -685,9 +685,10 @@ function SideCard({
                       type="button"
                       aria-expanded={open}
                       data-source={source.target}
+                      data-cite={`${role}:${String(i)}`}
                       className={`min-h-6 text-left ${LINK}`}
-                      onClick={(event) => {
-                        onSource(open ? null : source.target, event.currentTarget);
+                      onClick={() => {
+                        onSource(open ? null : source.target, `${role}:${String(i)}`);
                       }}
                     >
                       {source.target}
@@ -777,7 +778,7 @@ function OpenComparison({
   vault,
   note,
 }: ComparisonProps & { vault: string; note: string }) {
-  const { at, decision, set } = useComparisonAddress();
+  const { at, decision, from, set } = useComparisonAddress();
   const session = useReadySession();
   const { overlayOpen } = useKeyboard();
   const read = useToolQuery('read', {
@@ -794,9 +795,11 @@ function OpenComparison({
   );
   const changes = useMemo(() => changesOf(lines), [lines]);
   const compared = readCompare(at.compare);
-  // The line in view: the selected one, else the first line of the decision in view
-  // (the selection contract's `decision`, which the atlas itself does not read).
-  const focus = at.line ?? decision;
+  // The line in view: the one `compare` names alone, else the selected one, else the
+  // first line of the decision in view (the selection contract's `decision`, which the
+  // atlas itself does not read).
+  const only = compared !== null && !isPair(compared) ? compared.only : null;
+  const focus = only ?? at.line ?? decision;
   const index = pickChange(changes, compared, focus);
   const change = changes[index];
   const checksum = data && 'checksum' in data.loc ? data.loc.checksum : '';
@@ -814,18 +817,19 @@ function OpenComparison({
   const after = here ?? fetched?.side;
 
   // A pair the address names that is not among the changes: said, not replaced by another.
-  const stale = data !== undefined && compared !== null && !change;
+  const stale = data !== undefined && isPair(compared) && !change;
   const selected = focus === null ? undefined : lines.find((l) => l.line.loc.line_id === focus);
   const alone = change || stale ? undefined : selected;
 
-  // A pair chosen by the decision in view is named in the address, in the same history
-  // entry: a change of day goes through the atlas, which keeps `compare` and not
-  // `decision`, and the pair on show must not change with the day.
+  // What the decision in view chose is named in the address, in the same history entry:
+  // its pair, or its line when it is part of no change. A change of day goes through the
+  // atlas, which keeps `compare` and not `decision`, and what is on show must not change
+  // with the day.
   const byDecision = at.line === null && decision !== null && at.compare === COMPARE_OPEN;
-  const pair = change && byDecision ? compareValue(change) : null;
+  const chosen = !byDecision || !data ? null : change ? compareValue(change) : decision;
   useEffect(() => {
-    if (pair !== null) set({ compare: pair }, 'replace');
-  }, [pair, set]);
+    if (chosen !== null) set({ compare: chosen }, 'replace');
+  }, [chosen, set]);
 
   // Which note each citation on show names, asked of the server while a source is open:
   // that alone says which citation holds the open source.
@@ -859,13 +863,20 @@ function OpenComparison({
   // nothing (design/second-mind/SELECTION.md, section 4).
   const openSource = cited || finding || unfound;
 
-  // The citation a source was opened from, to give the focus back to.
-  const opener = useRef<HTMLElement | null>(null);
   // Opening a source names both sides too, so the address alone restores what is shown.
-  const onSource = (target: string | null, from: HTMLElement) => {
-    opener.current = target === null ? null : from;
-    set({ compare: change ? compareValue(change) : at.compare, source: target });
+  // Which citation it was opened from goes with the history entry, for the focus.
+  const onSource = (target: string | null, cite: string) => {
+    const named = change ? compareValue(change) : at.compare;
+    set({ compare: named, source: target }, 'push', target === null ? undefined : cite);
   };
+
+  // Which notes the selected line's own pointers name as holding the line it replaces,
+  // asked of the server as the citations are: a name is not matched to a title here.
+  const replaced = useMemo(
+    () => (alone && !alone.line.cut ? replacedNames(alone.line) : []),
+    [alone],
+  );
+  const pointed = usePaths(vault, `${scope}\npointers`, replaced, replaced.length > 0);
 
   const stated = asOf === null ? null : (resolved ?? asOf);
   const day = stated === null ? null : (asOfDay(stated) ?? stated.slice(0, 10));
@@ -876,12 +887,6 @@ function OpenComparison({
     ...[...elsewhere.got.values()].map((f) => f.side?.line.written),
   ]);
   const title = data ? noteTitle(textByLine(data), note) : null;
-  // A note read in part, with no title in that part, is named by its file: that is not
-  // known to be its title, which may come further down. Whether the part read holds a
-  // title is asked of the same rule, with a file name that no title is.
-  const untitled =
-    data?.truncated === true && noteTitle(textByLine(data), `${NO_TITLE}.md`) === NO_TITLE;
-  const sureTitle = title !== null && !untitled ? title : undefined;
   const heading = useId();
   const { ref, room } = useCovered();
 
@@ -893,6 +898,16 @@ function OpenComparison({
     if (document.activeElement?.id === TOGGLE_ID) top.current?.focus();
   }, []);
 
+  // The citation that holds the open source for the focus: the one this history entry
+  // was opened from, if it is open now; else the first that is.
+  const openCitation = useCallback(() => {
+    const open = [
+      ...(ref.current?.querySelectorAll<HTMLElement>('button[data-source][aria-expanded="true"]') ??
+        []),
+    ];
+    return open.find((button) => button.dataset['cite'] === from) ?? open[0] ?? null;
+  }, [ref, from]);
+
   // Escape steps back one level wherever the focus is, as the atlas's own does: the open
   // source first, then the comparison. It is heard before the atlas hears it (on
   // `window`), so the note stays selected; an open dialog takes it first.
@@ -902,15 +917,7 @@ function OpenComparison({
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       event.preventDefault();
       if (openSource) {
-        // Back to the citation it was opened from, if that one is open now; else to the
-        // first that is; else to the heading.
-        const open = [
-          ...(ref.current?.querySelectorAll<HTMLElement>(
-            'button[data-source][aria-expanded="true"]',
-          ) ?? []),
-        ];
-        const to = open.find((button) => button === opener.current) ?? open[0] ?? top.current;
-        opener.current = null;
+        const to = openCitation() ?? top.current;
         set({ source: null });
         to?.focus();
       } else {
@@ -922,19 +929,14 @@ function OpenComparison({
     return () => {
       document.removeEventListener('keydown', onKey);
     };
-  }, [overlayOpen, openSource, set, ref]);
+  }, [overlayOpen, openSource, set, openCitation]);
 
   // When the open source goes and takes the focus with it, as on the browser's Back, the
   // focus returns to its citation (design/second-mind/SELECTION.md, section 3).
   const lastOpen = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (openSource) {
-      const open = [
-        ...(ref.current?.querySelectorAll<HTMLElement>(
-          'button[data-source][aria-expanded="true"]',
-        ) ?? []),
-      ];
-      const now = open.find((button) => button === opener.current) ?? open[0] ?? null;
+      const now = openCitation();
       // Another source took its place, as on Back between two, and the focus went with
       // the one that closed.
       if (now && lastOpen.current && now !== lastOpen.current && focusLost()) now.focus();
@@ -1046,10 +1048,15 @@ function OpenComparison({
     // What the selected line's own pointers say it replaces, when its details are whole.
     const says =
       alone && !alone.line.cut
-        ? replaces(alone.line, lines, { path: note, title: sureTitle })
+        ? replaces(alone.line, lines, note, (name) => pointed.paths.get(name))
         : null;
     const pointers = says
-      ? says.here + says.unread + says.elsewhere.length + says.unsure.length + says.unresolved
+      ? says.here +
+        says.unread +
+        says.elsewhere.length +
+        says.unsure.length +
+        says.pending +
+        says.unresolved
       : 0;
     let none: string;
     if (stale) {
@@ -1097,10 +1104,20 @@ function OpenComparison({
           </p>
         ) : null}
         {says && says.unsure.length > 0 ? (
-          <p className="text-md text-fg">
-            It replaces a line of {says.unsure.map((name) => `“${name}”`).join(' and ')}. The part
-            of this note that was read does not give its title, so whether that is this note is not
-            known here.
+          <p className="flex flex-wrap items-center gap-2 text-md text-fg">
+            <span>
+              It replaces a line of {says.unsure.map((name) => `“${name}”`).join(' and ')}. The
+              server could not be asked which note that is, so whether it is this note is not known
+              here.
+            </span>
+            <Button className="h-7 text-sm" onClick={pointed.retry}>
+              Try again
+            </Button>
+          </p>
+        ) : null}
+        {says && says.pending > 0 ? (
+          <p role="status" className="text-md text-fg-muted">
+            Finding which note it names as holding the line it replaces…
           </p>
         ) : null}
         {says && says.unresolved > 0 ? (

@@ -99,6 +99,9 @@ function missing(vault: string, asked: string) {
   );
 }
 
+/** The title of the Harbor note, as a pointer names it. */
+const HARBOR_TITLE = 'Harbor refunds';
+
 /**
  * A signed-in client over the Harbor vault; `note` answers the decision note's `read`,
  * and `others` the `read` of further names, by path or by title: an answer, or the error
@@ -129,7 +132,8 @@ export function harborClient(
       if (read.vault !== HARBOR_VAULT) return Promise.reject(missing(read.vault ?? '', name));
       const other = others[name];
       if (other) return other instanceof Error ? Promise.reject(other) : Promise.resolve(other);
-      if (name === HARBOR_NOTE) return Promise.resolve(note);
+      // The note answers to its path and to its title, as the server resolves both.
+      if (name === HARBOR_NOTE || name === HARBOR_TITLE) return Promise.resolve(note);
       if (name === SHIPPING_NOTE) return Promise.resolve(SHIPPING_READ);
       // A source answers to its path and to its title, as the server resolves both.
       const source = SOURCES.find((s) => s.title === name || pathOf(s.read) === name);

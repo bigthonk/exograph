@@ -46,15 +46,6 @@ export function unnamedChanges(lines: readonly Side[]): number {
     .length;
 }
 
-/**
- * A note as a pointer may name it: by its path or by its title. The title is undefined
- * when what was read of the note does not settle it.
- */
-export interface NoteName {
-  path: string;
-  title: string | undefined;
-}
-
 /** What a line's own `supersedes` pointers say it replaces, against the lines read. */
 export interface Replaces {
   /** Lines of this note that were read. */
@@ -63,42 +54,57 @@ export interface Replaces {
   unread: number;
   /** Other notes it replaces a line of, as the pointers name them. */
   elsewhere: string[];
-  /** Names that may be this note or another: its title is not known. */
+  /** Names the server could not be asked about: this note or another, not known. */
   unsure: string[];
+  /** Names the server has not answered for yet. */
+  pending: number;
   /** Pointers the server could not resolve. */
   unresolved: number;
 }
 
-const bare = (name: string) =>
-  name
-    .trim()
-    .replace(/^\.?\//, '')
-    .replace(/\.md$/i, '')
-    .toLowerCase();
-
 /**
- * What a line says it replaces. A pointer names its note by title or by path: one that
- * names another note is elsewhere whatever ids this note holds, and one that names this
- * note and a line that was not read is unread, not elsewhere. While this note's title is
- * not known, a name that is not its path is not said to be either.
+ * What a line says it replaces. A pointer names its note by title or by path, and only
+ * the server says which note a name stands for: `noteOf` gives the path it answered, null
+ * when it could not be asked, and undefined while the answer is on its way. Nothing is
+ * guessed from a title. A line of this note that was not read is unread, not elsewhere.
  */
-export function replaces(line: ObsLine, lines: readonly Side[], self: NoteName): Replaces {
+export function replaces(
+  line: ObsLine,
+  lines: readonly Side[],
+  self: string,
+  noteOf: (name: string) => string | null | undefined,
+): Replaces {
   const read = new Set(lines.map((side) => side.line.loc.line_id));
-  const out: Replaces = { here: 0, unread: 0, elsewhere: [], unsure: [], unresolved: 0 };
+  const out: Replaces = {
+    here: 0,
+    unread: 0,
+    elsewhere: [],
+    unsure: [],
+    pending: 0,
+    unresolved: 0,
+  };
   const add = (to: string[], name: string) => {
     if (!to.includes(name)) to.push(name);
   };
   for (const p of line.pointers) {
     if (p.type !== 'supersedes') continue;
-    const mine =
-      bare(p.target) === bare(self.path) ||
-      (self.title !== undefined && bare(p.target) === bare(self.title));
-    if (!p.resolved) out.unresolved += 1;
-    else if (mine) out[read.has(p.line_id) ? 'here' : 'unread'] += 1;
-    else if (self.title === undefined) add(out.unsure, p.target);
-    else add(out.elsewhere, p.target);
+    if (!p.resolved) {
+      out.unresolved += 1;
+      continue;
+    }
+    const path = noteOf(p.target);
+    if (path === undefined) out.pending += 1;
+    else if (path === null) add(out.unsure, p.target);
+    else if (path !== self) add(out.elsewhere, p.target);
+    else out[read.has(p.line_id) ? 'here' : 'unread'] += 1;
   }
   return out;
+}
+
+/** The notes a line's resolved `supersedes` pointers name, each once, as written. */
+export function replacedNames(line: ObsLine): string[] {
+  const names = line.pointers.filter((p) => p.type === 'supersedes' && p.resolved);
+  return [...new Set(names.map((p) => p.target))];
 }
 
 // ---- the address ----
@@ -106,23 +112,35 @@ export function replaces(line: ObsLine, lines: readonly Side[], self: NoteName):
 /** `compare` while the comparison is open and names no pair. */
 export const COMPARE_OPEN = 'open';
 
-/** What `compare` in the address asks for. */
-export interface Compared {
+/** A pair that `compare` names. */
+export interface ComparedPair {
   before: string;
   after: string;
   /** The replacement's note, when it is not the note of the line it replaces. */
   note?: string;
 }
 
+/** What `compare` in the address asks for: a pair, or one line that is part of none. */
+export type Compared = ComparedPair | { only: string };
+
+export function isPair(compared: Compared | null): compared is ComparedPair {
+  return compared !== null && 'before' in compared;
+}
+
 /**
  * `compare=<before line id>..<after line id>`, with `@<note>` after it when the
- * replacement is in another note: a line id is unique only within its note. Null when
- * it names no pair.
+ * replacement is in another note: a line id is unique only within its note. A line id
+ * alone is a line shown alone, one that is part of no change. Null when it names
+ * neither (`open`, or nothing that reads as one).
  */
 export function readCompare(value: string | null): Compared | null {
   const ids = /^([^.\s@]+)\.\.([^.\s@]+)(?:@(.+))?$/.exec(value ?? '');
-  if (!ids?.[1] || !ids[2]) return null;
-  return { before: ids[1], after: ids[2], ...(ids[3] ? { note: ids[3] } : {}) };
+  if (ids?.[1] && ids[2]) {
+    return { before: ids[1], after: ids[2], ...(ids[3] ? { note: ids[3] } : {}) };
+  }
+  return value !== null && value !== COMPARE_OPEN && /^[^.\s@]+$/.test(value)
+    ? { only: value }
+    : null;
 }
 
 /** The value of `compare` for a change: both of its sides. */
@@ -137,10 +155,11 @@ export function compareValue(change: Change | null): string {
 /**
  * Which change to show. A pair the address names is that pair or nothing: -1 when it is
  * not among the changes, so that another change is never shown under its name. With no
- * pair named: the first change of the line in view (the selected line, else the first
- * line of the decision in view), as the line replaced or as the replacement in the same
- * note; with no line in view, the note's first. -1 when there is none: a line in view
- * that is part of no change is shown alone, and no other change in its place.
+ * pair named: the first change of the line in view (the line `compare` names alone, else
+ * the selected line, else the first line of the decision in view), as the line replaced
+ * or as the replacement in the same note; with no line in view, the note's first. -1 when
+ * there is none: a line in view that is part of no change is shown alone, and no other
+ * change in its place.
  */
 export function pickChange(
   changes: readonly Change[],
@@ -148,7 +167,7 @@ export function pickChange(
   line: string | null,
 ): number {
   const before = (change: Change) => change.before.line.loc;
-  if (compared) {
+  if (isPair(compared)) {
     return changes.findIndex(
       (c) =>
         before(c).line_id === compared.before &&
@@ -156,10 +175,11 @@ export function pickChange(
         c.after.note === (compared.note ?? before(c).note),
     );
   }
-  if (line !== null) {
-    const replaced = changes.findIndex((c) => before(c).line_id === line);
+  const view = compared ? compared.only : line;
+  if (view !== null) {
+    const replaced = changes.findIndex((c) => before(c).line_id === view);
     if (replaced >= 0) return replaced;
-    return changes.findIndex((c) => c.after.line_id === line && c.after.note === before(c).note);
+    return changes.findIndex((c) => c.after.line_id === view && c.after.note === before(c).note);
   }
   return changes.length > 0 ? 0 : -1;
 }
