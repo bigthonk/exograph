@@ -95,7 +95,7 @@ never writes.
 | state with no head | `not_indexed` "repository X has no indexed ref yet" | same |
 | mirror moved since the last sync | tools answer from the **indexed** head; a commit the mirror has and no index holds resolves through `tracked_ref_reaching` as in the reference | same |
 | an index file of a head missing or unreadable | `not_indexed` "the index of repository X cannot be read (...); run `exograph sync`" | the reference deletes and rebuilds a damaged shard when it is the indexer; a reader answers an error |
-| `max_text_bytes` changed in the config | next sync rebuilds the repository's index | same idea (parser set / meta mismatch) |
+| `max_text_bytes` changed in the config | next sync rebuilds the repository's index, its history included, and reports its contents as new | same idea (parser set / meta mismatch) |
 | `exo_code::RULES_VERSION` differs from the state's | `not_indexed` "has not been indexed yet" until the next sync, which rebuilds | same idea |
 | vault files changed since sync, or never synced | **the session builds the notes index in memory from the files as they are** and serves it; nothing is written | the reference reads its catalog as of the last sync and the files as they are now, and reports notes as unindexed before the first sync |
 
@@ -267,7 +267,12 @@ passes in, `Source::new().with_vault_git(git)`; cargo's `exograph` passes
 
 ## The differential harness
 
-Outside the tree: `scratchpad/exo_tools_work/harness`. `mkroot.sh` makes a root (this
+What is kept of it is in the tree: `rust/compat/src/generate.rs` makes
+calls of the same kinds, and what the reference answered to them is in
+`fixtures/compat/tools-*.json` (its `README.md`), which `crates/exograph/tests/reference.rs`
+compares with this build. The rest of this section is about the harness those came from.
+
+It was outside the tree: `scratchpad/exo_tools_work/harness`. `mkroot.sh` makes a root (this
 repository and a small synthetic one as mirrors, the fixture vault, a repository that
 was never fetched); the reference's `sync --no-fetch` and this crate's `sync` index the
 same root; `drive.py <generator> <count>` starts both binaries as stdio MCP servers on

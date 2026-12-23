@@ -1,0 +1,181 @@
+{
+ "differences": {
+  "exo_cli/1": {
+   "kind": "deliberate",
+   "what": "The skeleton binary, which has no tools, serves as a reader.",
+   "not_recorded": "The skeleton is played against no server scenario; the complete program takes the lease as the original does."
+  },
+  "exo_cli/2": {
+   "kind": "deliberate",
+   "what": "Answers come in the order asked: a ping waits for a tool call that is running.",
+   "not_recorded": "Whether the original answers a later message first is a matter of timing. The scenarios send the next message when the last is answered."
+  },
+  "exo_cli/3": {
+   "kind": "deliberate",
+   "what": "A failed handshake is reported in exo_mcp's words.",
+   "not_recorded": "It is exo_mcp/5."
+  },
+  "exo_cli/4": {
+   "kind": "deliberate",
+   "what": "The skeleton binary refuses seven tools and sync as not built.",
+   "not_recorded": "The complete program has them all."
+  },
+  "exo_cli/5": {
+   "kind": "deliberate",
+   "what": "A Rattle build starts neither claude nor codex: init prints the commands to run instead. SIGTERM and SIGINT end its HTTP server on the spot. The program cargo builds does as the original. Over stdio a signal ends the process on the spot in both."
+  },
+  "exo_cli/6": {
+   "kind": "deliberate",
+   "what": "Claude Desktop's directory is chosen at run time, not when the program is compiled.",
+   "not_recorded": "It is the same directory on each system."
+  },
+  "exo_cli/7": {
+   "kind": "deliberate",
+   "what": "A client's JSON config that has a key twice is written back with it once, in the first place and with the last value. The original writes back both."
+  },
+  "exo_cli/8": {
+   "kind": "deliberate",
+   "what": "credential list says in other words that a credential file is not JSON."
+  },
+  "exo_cli/9": {
+   "kind": "deliberate",
+   "what": "status of the skeleton binary on an indexed root has no index to read.",
+   "not_recorded": "The complete program reads it."
+  },
+  "exo_cli/10": {
+   "kind": "gap",
+   "issue": 349,
+   "what": "There is no panic hook and no count of descriptors.",
+   "not_recorded": "No scenario makes a tool panic, and the count shows only when descriptors are few."
+  },
+  "exo_cli/11": {
+   "kind": "deliberate",
+   "what": "Text that is not JSON is refused where exo_json refuses it, in serde_json's words where they are known.",
+   "not_recorded": "The texts of the fixtures are refused alike."
+  },
+  "exo_cli/12": {
+   "kind": "deliberate",
+   "what": "A file's temporary copy is removed also when writing it failed.",
+   "not_recorded": "It takes a disk that fails."
+  },
+  "exo_cli/13": {
+   "kind": "deliberate",
+   "what": "While an HTTP server stops, a new connection is answered 503, and calls that are running or not yet counted are treated in another way at the edges.",
+   "not_recorded": "It takes requests that come while a server stops. rattle/rust/crates/exograph/tests/platform.rs stops a server with a write in flight."
+  },
+  "exo_cli/14": {
+   "kind": "deliberate",
+   "what": "An HTTP server that cannot bind its address leaves the vaults as they are.",
+   "not_recorded": "The original commits what was uncommitted first. It takes a port that is in use and a vault with uncommitted writes."
+  },
+  "exo_cli/15": {
+   "kind": "deliberate",
+   "what": "init leaves a server named exograph that Codex has already, which the original replaces. For every client it says whether that server is the one it would register, and if not what it runs and how to replace it. Its first prompt names Exograph."
+  },
+  "exo_mcp/1": {
+   "kind": "deliberate",
+   "what": "Calls on one session run one at a time, and there is no session_busy.",
+   "not_recorded": "It takes requests that overlap, which are answered in no fixed order."
+  },
+  "exo_mcp/2": {
+   "kind": "deliberate",
+   "what": "Token checks have no limit of their own.",
+   "not_recorded": "It takes more connections at once than a scenario makes."
+  },
+  "exo_mcp/3": {
+   "kind": "deliberate",
+   "what": "A finished stream is kept for 60 seconds, and one that is running cannot be attached to again.",
+   "not_recorded": "It takes a call that runs while its stream is asked for again. A finished stream is replayed alike (http.json)."
+  },
+  "exo_mcp/4": {
+   "kind": "deliberate",
+   "what": "The id 9007199254740991.0 is answered as 9007199254740991, not as 9007199254740990."
+  },
+  "exo_mcp/5": {
+   "kind": "deliberate",
+   "what": "A failed handshake is reported in other words."
+  },
+  "exo_mcp/6": {
+   "kind": "deliberate",
+   "what": "A line over the size limit is logged."
+  },
+  "exo_mcp/7": {
+   "kind": "deliberate",
+   "what": "The answer to a body over the limit says connection: close."
+  },
+  "exo_mcp/8": {
+   "kind": "deliberate",
+   "what": "Params as an array in place of an object are not accepted.",
+   "not_recorded": "The original refuses them too, at the level of the message (stdio.json)."
+  },
+  "exo_mcp/9": {
+   "kind": "deliberate",
+   "what": "What is wrong with a body that is not JSON is said by a re-implementation of serde_json's messages.",
+   "not_recorded": "The bodies of the fixtures get the same words."
+  },
+  "exo_mcp/10": {
+   "kind": "deliberate",
+   "what": "Exchanges are checked and counted under one lock.",
+   "not_recorded": "It takes exchanges that overlap."
+  },
+  "exo_tools/1": {
+   "kind": "gap",
+   "issue": 348,
+   "what": "sync fetches over https and http only, with the password in the URL only: not from a path, a file URL or ssh, and not with a credential helper. What goes wrong is said in other words than git's."
+  },
+  "exo_tools/2": {
+   "kind": "deliberate",
+   "what": "Drift is checked when it is served, not stored by sync.",
+   "not_recorded": "The answers are the same after a sync."
+  },
+  "exo_tools/3": {
+   "kind": "deliberate",
+   "what": "A session indexes the notes as they are, not as they were at the last sync, or before the first."
+  },
+  "exo_tools/4": {
+   "kind": "deliberate",
+   "what": "The local date is read from the zone files without a library.",
+   "not_recorded": "The date is the same; the suite runs in UTC."
+  },
+  "exo_tools/5": {
+   "kind": "deliberate",
+   "what": "Only a program that can start git commits hosted writes, so a Rattle build does not. A new vault's .git is written as files, not by git init.",
+   "not_recorded": "The program cargo builds commits as the original does (platform.json)."
+  },
+  "exo_tools/6": {
+   "kind": "deliberate",
+   "what": "History is indexed for each tracked ref.",
+   "not_recorded": "Only a range between commits of two refs, neither of which holds both, is answered from another index."
+  },
+  "exo_tools/7": {
+   "kind": "deliberate",
+   "what": "Edges between repositories are derived when asked for, not stored by sync.",
+   "not_recorded": "The answers are the same."
+  },
+  "exo_tools/8": {
+   "kind": "deliberate",
+   "what": "map reads no package.json over 16 MiB, and matches the names of entry points exactly.",
+   "not_recorded": "The repositories of the suite have neither case."
+  },
+  "exo_tools/9": {
+   "kind": "deliberate",
+   "what": "Commit messages have no stored index, and several vaults are ranked one by one.",
+   "not_recorded": "The searches of the fixtures are answered alike."
+  },
+  "exo_tools/10": {
+   "kind": "deliberate",
+   "what": "The facts of a content that no tracked tree holds any more are kept.",
+   "not_recorded": "It only costs disk."
+  },
+  "exo_tools/11": {
+   "kind": "deliberate",
+   "what": "The indexer has a lease of its own, one thread, and repairs no damaged file.",
+   "not_recorded": "The suite holds both programs' leases, so that what a server says does not hang on its indexer. The first sync of a server is recorded, and is the same (stdio.json)."
+  },
+  "exograph/ui": {
+   "kind": "gap",
+   "issue": 350,
+   "what": "There is no web UI: not `exograph ui`, not `serve --ui`, not `/api/*`, and no word of them in --help."
+  }
+ }
+}

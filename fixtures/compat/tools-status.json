@@ -1,0 +1,1095 @@
+{
+ "about": "Calls of status made by `compat generate`, by an agent for a person, a person, an agent as itself and nobody.",
+ "scenarios": [
+  {
+   "name": "status",
+   "root": "org",
+   "steps": [
+    {
+     "run": ["sync","--root","r","--no-fetch"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "ok": false,
+       "repos": [
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 23,
+         "refs": [
+          {
+           "files": 20,
+           "moved": true,
+           "new_head": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          },
+          {
+           "files": 21,
+           "moved": true,
+           "new_head": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+           "old_head": null,
+           "ref": "refs/heads/dev"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/ledger",
+         "skipped": {"binary":1,"not_utf8":1,"oversize":1}
+        },
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 8,
+         "refs": [
+          {
+           "files": 8,
+           "moved": true,
+           "new_head": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/web",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        },
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 13,
+         "refs": [
+          {
+           "files": 13,
+           "moved": true,
+           "new_head": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/services",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        },
+        {
+         "cloned": false,
+         "error": "repository example.test/acme/unfetched has no mirror yet; sync it with fetching enabled",
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 0,
+         "refs": [],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/unfetched",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        }
+       ],
+       "vault": {"defects":10,"drifted":12,"lines":55,"notes":21,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     }
+    },
+    {"hold":true},
+    {
+     "stdio": ["--root","r","--as","agent:alex-assistant","--for","person:alex"],
+     "send": [
+      {
+       "call": "status",
+       "args": {"repo":["example.test/acme/unfetched"]},
+       "expect": {
+        "answer": {
+         "repos": [{"lag_seconds":null,"ref":"HEAD","repo":"example.test/acme/unfetched"}],
+         "server": {
+          "agent": "alex-assistant",
+          "chain": ["person:alex","agent:alex-assistant"],
+          "identity_trust": "local",
+          "principal": "larkspur",
+          "role": "reader",
+          "schema": 1,
+          "vaults": ["agent/alex-assistant","agent/juno","org","person/alex","team/platform"],
+          "version": "0.1.0",
+          "write_vaults": ["person/alex","org","team/platform"]
+         },
+         "totals": {"behind":1,"max_lag_seconds":0,"repos":4},
+         "vault": {
+          "defects": 8,
+          "drifted": 12,
+          "lines": 50,
+          "notes": 18,
+          "rejected_authors": 1,
+          "skipped": {"oversize":0,"unreadable":0}
+         }
+        }
+       }
+      },
+      {
+       "call": "status",
+       "args": {"verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "author": {
+          "actor": "agent:alex-assistant",
+          "chain": ["person:alex","agent:alex-assistant"],
+          "harness": "compat 1",
+          "harness_trust": "client-reported",
+          "id": "4d94c45d",
+          "identity_trust": "local",
+          "kind": "ai",
+          "origin": "record",
+          "owners": {"agent:alex-assistant":"person:alex"}
+         },
+         "repos": [
+          {
+           "blobs": 23,
+           "commits": 20,
+           "indexed": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "indexed_at": "{now}",
+           "lag_seconds": null,
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/ledger",
+           "skipped": {"binary":1,"not_utf8":1,"oversize":1},
+           "symbols": 60,
+           "text_bytes": 6457
+          },
+          {
+           "indexed": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+           "indexed_at": "{now}",
+           "lag_seconds": null,
+           "ref": "refs/heads/dev",
+           "repo": "example.test/acme/ledger"
+          },
+          {
+           "blobs": 13,
+           "commits": 3,
+           "indexed": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "indexed_at": "{now}",
+           "lag_seconds": null,
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/services",
+           "skipped": {"binary":0,"not_utf8":0,"oversize":0},
+           "symbols": 41,
+           "text_bytes": 3521
+          },
+          {"lag_seconds":null,"ref":"HEAD","repo":"example.test/acme/unfetched"},
+          {
+           "blobs": 8,
+           "commits": 4,
+           "indexed": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "indexed_at": "{now}",
+           "lag_seconds": null,
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/web",
+           "skipped": {"binary":0,"not_utf8":0,"oversize":0},
+           "symbols": 19,
+           "text_bytes": 2366
+          }
+         ],
+         "server": {
+          "agent": "alex-assistant",
+          "chain": ["person:alex","agent:alex-assistant"],
+          "identity_trust": "local",
+          "principal": "larkspur",
+          "role": "reader",
+          "schema": 1,
+          "vaults": ["agent/alex-assistant","agent/juno","org","person/alex","team/platform"],
+          "version": "0.1.0",
+          "write_vaults": ["person/alex","org","team/platform"]
+         },
+         "totals": {"behind":1,"max_lag_seconds":0,"repos":4},
+         "vault": {
+          "defects": 8,
+          "drifted": 12,
+          "lines": 50,
+          "notes": 18,
+          "rejected_authors": 1,
+          "skipped": {"oversize":0,"unreadable":0}
+         }
+        }
+       }
+      },
+      {
+       "call": "status",
+       "args": {"repo":["*/*/web"]},
+       "expect": {
+        "answer": {
+         "repos": [
+          {
+           "indexed": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "lag_seconds": null,
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/web"
+          }
+         ],
+         "server": {
+          "agent": "alex-assistant",
+          "chain": ["person:alex","agent:alex-assistant"],
+          "identity_trust": "local",
+          "principal": "larkspur",
+          "role": "reader",
+          "schema": 1,
+          "vaults": ["agent/alex-assistant","agent/juno","org","person/alex","team/platform"],
+          "version": "0.1.0",
+          "write_vaults": ["person/alex","org","team/platform"]
+         },
+         "totals": {"behind":1,"max_lag_seconds":0,"repos":4},
+         "vault": {
+          "defects": 8,
+          "drifted": 12,
+          "lines": 50,
+          "notes": 18,
+          "rejected_authors": 1,
+          "skipped": {"oversize":0,"unreadable":0}
+         }
+        }
+       }
+      },
+      {
+       "call": "status",
+       "args": {"repo":["example.test/acme/services"]},
+       "expect": {
+        "answer": {
+         "repos": [
+          {
+           "indexed": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "lag_seconds": null,
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/services"
+          }
+         ],
+         "server": {
+          "agent": "alex-assistant",
+          "chain": ["person:alex","agent:alex-assistant"],
+          "identity_trust": "local",
+          "principal": "larkspur",
+          "role": "reader",
+          "schema": 1,
+          "vaults": ["agent/alex-assistant","agent/juno","org","person/alex","team/platform"],
+          "version": "0.1.0",
+          "write_vaults": ["person/alex","org","team/platform"]
+         },
+         "totals": {"behind":1,"max_lag_seconds":0,"repos":4},
+         "vault": {
+          "defects": 8,
+          "drifted": 12,
+          "lines": 50,
+          "notes": 18,
+          "rejected_authors": 1,
+          "skipped": {"oversize":0,"unreadable":0}
+         }
+        }
+       }
+      },
+      {
+       "call": "status",
+       "args": {"repo":["*/*/web"],"verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "author": {
+          "actor": "agent:alex-assistant",
+          "chain": ["person:alex","agent:alex-assistant"],
+          "harness": "compat 1",
+          "harness_trust": "client-reported",
+          "id": "4d94c45d",
+          "identity_trust": "local",
+          "kind": "ai",
+          "origin": "record",
+          "owners": {"agent:alex-assistant":"person:alex"}
+         },
+         "repos": [
+          {
+           "blobs": 8,
+           "commits": 4,
+           "indexed": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "indexed_at": "{now}",
+           "lag_seconds": null,
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/web",
+           "skipped": {"binary":0,"not_utf8":0,"oversize":0},
+           "symbols": 19,
+           "text_bytes": 2366
+          }
+         ],
+         "server": {
+          "agent": "alex-assistant",
+          "chain": ["person:alex","agent:alex-assistant"],
+          "identity_trust": "local",
+          "principal": "larkspur",
+          "role": "reader",
+          "schema": 1,
+          "vaults": ["agent/alex-assistant","agent/juno","org","person/alex","team/platform"],
+          "version": "0.1.0",
+          "write_vaults": ["person/alex","org","team/platform"]
+         },
+         "totals": {"behind":1,"max_lag_seconds":0,"repos":4},
+         "vault": {
+          "defects": 8,
+          "drifted": 12,
+          "lines": 50,
+          "notes": 18,
+          "rejected_authors": 1,
+          "skipped": {"oversize":0,"unreadable":0}
+         }
+        }
+       }
+      },
+      {
+       "call": "status",
+       "args": {"repo":["*/*/web"],"verbosity":"detailed","path":""},
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "path",
+         "message": "path: is not a known parameter; the parameters are: repo, verbosity"
+        }
+       }
+      }
+     ],
+     "expect": {
+      "exit": 0,
+      "stderr": ["exograph: serving {S}/work/r as reader",""],
+      "opened": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}"
+     }
+    },
+    {
+     "stdio": ["--root","r","--as","person:priya"],
+     "send": [
+      {
+       "call": "status",
+       "args": {"verbosity":"detailed","limit":2.5},
+       "pages": 4,
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "limit",
+         "message": "limit: is not a known parameter; the parameters are: repo, verbosity"
+        }
+       }
+      },
+      {
+       "call": "status",
+       "args": {"repo":["example.test/acme/*"],"verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "author": {
+          "actor": "person:priya",
+          "chain": ["person:priya"],
+          "harness": "compat 1",
+          "harness_trust": "client-reported",
+          "id": "6ee340f8",
+          "identity_trust": "local",
+          "kind": "human",
+          "origin": "record",
+          "owners": {}
+         },
+         "repos": [
+          {
+           "blobs": 23,
+           "commits": 20,
+           "indexed": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "indexed_at": "{now}",
+           "lag_seconds": null,
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/ledger",
+           "skipped": {"binary":1,"not_utf8":1,"oversize":1},
+           "symbols": 60,
+           "text_bytes": 6457
+          },
+          {
+           "indexed": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+           "indexed_at": "{now}",
+           "lag_seconds": null,
+           "ref": "refs/heads/dev",
+           "repo": "example.test/acme/ledger"
+          },
+          {
+           "blobs": 13,
+           "commits": 3,
+           "indexed": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "indexed_at": "{now}",
+           "lag_seconds": null,
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/services",
+           "skipped": {"binary":0,"not_utf8":0,"oversize":0},
+           "symbols": 41,
+           "text_bytes": 3521
+          },
+          {"lag_seconds":null,"ref":"HEAD","repo":"example.test/acme/unfetched"},
+          {
+           "blobs": 8,
+           "commits": 4,
+           "indexed": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "indexed_at": "{now}",
+           "lag_seconds": null,
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/web",
+           "skipped": {"binary":0,"not_utf8":0,"oversize":0},
+           "symbols": 19,
+           "text_bytes": 2366
+          }
+         ],
+         "server": {
+          "agent": "priya",
+          "chain": ["person:priya"],
+          "identity_trust": "local",
+          "principal": "larkspur",
+          "role": "reader",
+          "schema": 1,
+          "vaults": ["agent/auditor","agent/juno","org","person/priya","team/finance","team/platform"],
+          "version": "0.1.0",
+          "write_vaults": ["person/priya","org","team/finance","team/platform"]
+         },
+         "totals": {"behind":1,"max_lag_seconds":0,"repos":4},
+         "vault": {
+          "defects": 7,
+          "drifted": 12,
+          "lines": 52,
+          "notes": 19,
+          "rejected_authors": 1,
+          "skipped": {"oversize":0,"unreadable":0}
+         }
+        }
+       }
+      },
+      {
+       "call": "status",
+       "args": {"repo":["example.test/acme/ledger"],"verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "author": {
+          "actor": "person:priya",
+          "chain": ["person:priya"],
+          "harness": "compat 1",
+          "harness_trust": "client-reported",
+          "id": "6ee340f8",
+          "identity_trust": "local",
+          "kind": "human",
+          "origin": "record",
+          "owners": {}
+         },
+         "repos": [
+          {
+           "blobs": 23,
+           "commits": 20,
+           "indexed": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "indexed_at": "{now}",
+           "lag_seconds": null,
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/ledger",
+           "skipped": {"binary":1,"not_utf8":1,"oversize":1},
+           "symbols": 60,
+           "text_bytes": 6457
+          },
+          {
+           "indexed": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+           "indexed_at": "{now}",
+           "lag_seconds": null,
+           "ref": "refs/heads/dev",
+           "repo": "example.test/acme/ledger"
+          }
+         ],
+         "server": {
+          "agent": "priya",
+          "chain": ["person:priya"],
+          "identity_trust": "local",
+          "principal": "larkspur",
+          "role": "reader",
+          "schema": 1,
+          "vaults": ["agent/auditor","agent/juno","org","person/priya","team/finance","team/platform"],
+          "version": "0.1.0",
+          "write_vaults": ["person/priya","org","team/finance","team/platform"]
+         },
+         "totals": {"behind":1,"max_lag_seconds":0,"repos":4},
+         "vault": {
+          "defects": 7,
+          "drifted": 12,
+          "lines": 52,
+          "notes": 19,
+          "rejected_authors": 1,
+          "skipped": {"oversize":0,"unreadable":0}
+         }
+        }
+       }
+      },
+      {
+       "call": "status",
+       "args": {"repo":["example.test/acme/ledger","*/*/web"]},
+       "expect": {
+        "answer": {
+         "repos": [
+          {
+           "indexed": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "lag_seconds": null,
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/ledger"
+          },
+          {
+           "indexed": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+           "lag_seconds": null,
+           "ref": "refs/heads/dev",
+           "repo": "example.test/acme/ledger"
+          },
+          {
+           "indexed": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "lag_seconds": null,
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/web"
+          }
+         ],
+         "server": {
+          "agent": "priya",
+          "chain": ["person:priya"],
+          "identity_trust": "local",
+          "principal": "larkspur",
+          "role": "reader",
+          "schema": 1,
+          "vaults": ["agent/auditor","agent/juno","org","person/priya","team/finance","team/platform"],
+          "version": "0.1.0",
+          "write_vaults": ["person/priya","org","team/finance","team/platform"]
+         },
+         "totals": {"behind":1,"max_lag_seconds":0,"repos":4},
+         "vault": {
+          "defects": 7,
+          "drifted": 12,
+          "lines": 52,
+          "notes": 19,
+          "rejected_authors": 1,
+          "skipped": {"oversize":0,"unreadable":0}
+         }
+        }
+       }
+      },
+      {
+       "call": "status",
+       "args": {"repo":["example.test/acme/web","*/*/web"],"verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "author": {
+          "actor": "person:priya",
+          "chain": ["person:priya"],
+          "harness": "compat 1",
+          "harness_trust": "client-reported",
+          "id": "6ee340f8",
+          "identity_trust": "local",
+          "kind": "human",
+          "origin": "record",
+          "owners": {}
+         },
+         "repos": [
+          {
+           "blobs": 8,
+           "commits": 4,
+           "indexed": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "indexed_at": "{now}",
+           "lag_seconds": null,
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/web",
+           "skipped": {"binary":0,"not_utf8":0,"oversize":0},
+           "symbols": 19,
+           "text_bytes": 2366
+          }
+         ],
+         "server": {
+          "agent": "priya",
+          "chain": ["person:priya"],
+          "identity_trust": "local",
+          "principal": "larkspur",
+          "role": "reader",
+          "schema": 1,
+          "vaults": ["agent/auditor","agent/juno","org","person/priya","team/finance","team/platform"],
+          "version": "0.1.0",
+          "write_vaults": ["person/priya","org","team/finance","team/platform"]
+         },
+         "totals": {"behind":1,"max_lag_seconds":0,"repos":4},
+         "vault": {
+          "defects": 7,
+          "drifted": 12,
+          "lines": 52,
+          "notes": 19,
+          "rejected_authors": 1,
+          "skipped": {"oversize":0,"unreadable":0}
+         }
+        }
+       }
+      },
+      {
+       "call": "status",
+       "args": {"repo":["example.test/acme/nosuch"],"verbosity":"detailed"},
+       "expect": {"error":{"code":"not_found","message":"no such repository: example.test/acme/nosuch"}}
+      }
+     ],
+     "expect": {
+      "exit": 0,
+      "stderr": ["exograph: serving {S}/work/r as reader",""],
+      "opened": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}"
+     }
+    },
+    {
+     "stdio": ["--root","r","--as","agent:juno"],
+     "send": [
+      {
+       "call": "status",
+       "args": {"repo":["*/*/web","example.test/acme/ledger"],"verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "author": {
+          "actor": "agent:juno",
+          "chain": ["agent:juno"],
+          "harness": "compat 1",
+          "harness_trust": "client-reported",
+          "id": "76dd1a32",
+          "identity_trust": "local",
+          "kind": "ai",
+          "origin": "record",
+          "owners": {"agent:juno":"team:platform"}
+         },
+         "repos": [
+          {
+           "blobs": 23,
+           "commits": 20,
+           "indexed": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "indexed_at": "{now}",
+           "lag_seconds": null,
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/ledger",
+           "skipped": {"binary":1,"not_utf8":1,"oversize":1},
+           "symbols": 60,
+           "text_bytes": 6457
+          },
+          {
+           "indexed": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+           "indexed_at": "{now}",
+           "lag_seconds": null,
+           "ref": "refs/heads/dev",
+           "repo": "example.test/acme/ledger"
+          },
+          {
+           "blobs": 8,
+           "commits": 4,
+           "indexed": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "indexed_at": "{now}",
+           "lag_seconds": null,
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/web",
+           "skipped": {"binary":0,"not_utf8":0,"oversize":0},
+           "symbols": 19,
+           "text_bytes": 2366
+          }
+         ],
+         "server": {
+          "agent": "juno",
+          "chain": ["agent:juno"],
+          "identity_trust": "local",
+          "principal": "larkspur",
+          "role": "reader",
+          "schema": 1,
+          "vaults": ["agent/juno","org","team/platform"],
+          "version": "0.1.0",
+          "write_vaults": ["agent/juno","org","team/platform"]
+         },
+         "totals": {"behind":1,"max_lag_seconds":0,"repos":4},
+         "vault": {
+          "defects": 6,
+          "drifted": 12,
+          "lines": 48,
+          "notes": 17,
+          "rejected_authors": 1,
+          "skipped": {"oversize":0,"unreadable":0}
+         }
+        }
+       }
+      },
+      {
+       "call": "status",
+       "args": {"repo":["example.test/acme/web"],"verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "author": {
+          "actor": "agent:juno",
+          "chain": ["agent:juno"],
+          "harness": "compat 1",
+          "harness_trust": "client-reported",
+          "id": "76dd1a32",
+          "identity_trust": "local",
+          "kind": "ai",
+          "origin": "record",
+          "owners": {"agent:juno":"team:platform"}
+         },
+         "repos": [
+          {
+           "blobs": 8,
+           "commits": 4,
+           "indexed": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "indexed_at": "{now}",
+           "lag_seconds": null,
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/web",
+           "skipped": {"binary":0,"not_utf8":0,"oversize":0},
+           "symbols": 19,
+           "text_bytes": 2366
+          }
+         ],
+         "server": {
+          "agent": "juno",
+          "chain": ["agent:juno"],
+          "identity_trust": "local",
+          "principal": "larkspur",
+          "role": "reader",
+          "schema": 1,
+          "vaults": ["agent/juno","org","team/platform"],
+          "version": "0.1.0",
+          "write_vaults": ["agent/juno","org","team/platform"]
+         },
+         "totals": {"behind":1,"max_lag_seconds":0,"repos":4},
+         "vault": {
+          "defects": 6,
+          "drifted": 12,
+          "lines": 48,
+          "notes": 17,
+          "rejected_authors": 1,
+          "skipped": {"oversize":0,"unreadable":0}
+         }
+        }
+       }
+      },
+      {
+       "call": "status",
+       "args": {"repo":["*/*/web","example.test/acme/ledger"]},
+       "expect": {
+        "answer": {
+         "repos": [
+          {
+           "indexed": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "lag_seconds": null,
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/ledger"
+          },
+          {
+           "indexed": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+           "lag_seconds": null,
+           "ref": "refs/heads/dev",
+           "repo": "example.test/acme/ledger"
+          },
+          {
+           "indexed": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "lag_seconds": null,
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/web"
+          }
+         ],
+         "server": {
+          "agent": "juno",
+          "chain": ["agent:juno"],
+          "identity_trust": "local",
+          "principal": "larkspur",
+          "role": "reader",
+          "schema": 1,
+          "vaults": ["agent/juno","org","team/platform"],
+          "version": "0.1.0",
+          "write_vaults": ["agent/juno","org","team/platform"]
+         },
+         "totals": {"behind":1,"max_lag_seconds":0,"repos":4},
+         "vault": {
+          "defects": 6,
+          "drifted": 12,
+          "lines": 48,
+          "notes": 17,
+          "rejected_authors": 1,
+          "skipped": {"oversize":0,"unreadable":0}
+         }
+        }
+       }
+      },
+      {
+       "call": "status",
+       "args": {"repo":["example.test/acme/services","example.test/acme/ledger"]},
+       "expect": {
+        "answer": {
+         "repos": [
+          {
+           "indexed": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "lag_seconds": null,
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/ledger"
+          },
+          {
+           "indexed": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+           "lag_seconds": null,
+           "ref": "refs/heads/dev",
+           "repo": "example.test/acme/ledger"
+          },
+          {
+           "indexed": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "lag_seconds": null,
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/services"
+          }
+         ],
+         "server": {
+          "agent": "juno",
+          "chain": ["agent:juno"],
+          "identity_trust": "local",
+          "principal": "larkspur",
+          "role": "reader",
+          "schema": 1,
+          "vaults": ["agent/juno","org","team/platform"],
+          "version": "0.1.0",
+          "write_vaults": ["agent/juno","org","team/platform"]
+         },
+         "totals": {"behind":1,"max_lag_seconds":0,"repos":4},
+         "vault": {
+          "defects": 6,
+          "drifted": 12,
+          "lines": 48,
+          "notes": 17,
+          "rejected_authors": 1,
+          "skipped": {"oversize":0,"unreadable":0}
+         }
+        }
+       }
+      },
+      {
+       "call": "status",
+       "args": {"repo":["example.test/acme/unfetched"],"verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "author": {
+          "actor": "agent:juno",
+          "chain": ["agent:juno"],
+          "harness": "compat 1",
+          "harness_trust": "client-reported",
+          "id": "76dd1a32",
+          "identity_trust": "local",
+          "kind": "ai",
+          "origin": "record",
+          "owners": {"agent:juno":"team:platform"}
+         },
+         "repos": [{"lag_seconds":null,"ref":"HEAD","repo":"example.test/acme/unfetched"}],
+         "server": {
+          "agent": "juno",
+          "chain": ["agent:juno"],
+          "identity_trust": "local",
+          "principal": "larkspur",
+          "role": "reader",
+          "schema": 1,
+          "vaults": ["agent/juno","org","team/platform"],
+          "version": "0.1.0",
+          "write_vaults": ["agent/juno","org","team/platform"]
+         },
+         "totals": {"behind":1,"max_lag_seconds":0,"repos":4},
+         "vault": {
+          "defects": 6,
+          "drifted": 12,
+          "lines": 48,
+          "notes": 17,
+          "rejected_authors": 1,
+          "skipped": {"oversize":0,"unreadable":0}
+         }
+        }
+       }
+      },
+      {
+       "call": "status",
+       "args": {"repo":["example.test/acme/web","example.test/acme/ledger"],"verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "author": {
+          "actor": "agent:juno",
+          "chain": ["agent:juno"],
+          "harness": "compat 1",
+          "harness_trust": "client-reported",
+          "id": "76dd1a32",
+          "identity_trust": "local",
+          "kind": "ai",
+          "origin": "record",
+          "owners": {"agent:juno":"team:platform"}
+         },
+         "repos": [
+          {
+           "blobs": 23,
+           "commits": 20,
+           "indexed": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "indexed_at": "{now}",
+           "lag_seconds": null,
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/ledger",
+           "skipped": {"binary":1,"not_utf8":1,"oversize":1},
+           "symbols": 60,
+           "text_bytes": 6457
+          },
+          {
+           "indexed": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+           "indexed_at": "{now}",
+           "lag_seconds": null,
+           "ref": "refs/heads/dev",
+           "repo": "example.test/acme/ledger"
+          },
+          {
+           "blobs": 8,
+           "commits": 4,
+           "indexed": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "indexed_at": "{now}",
+           "lag_seconds": null,
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/web",
+           "skipped": {"binary":0,"not_utf8":0,"oversize":0},
+           "symbols": 19,
+           "text_bytes": 2366
+          }
+         ],
+         "server": {
+          "agent": "juno",
+          "chain": ["agent:juno"],
+          "identity_trust": "local",
+          "principal": "larkspur",
+          "role": "reader",
+          "schema": 1,
+          "vaults": ["agent/juno","org","team/platform"],
+          "version": "0.1.0",
+          "write_vaults": ["agent/juno","org","team/platform"]
+         },
+         "totals": {"behind":1,"max_lag_seconds":0,"repos":4},
+         "vault": {
+          "defects": 6,
+          "drifted": 12,
+          "lines": 48,
+          "notes": 17,
+          "rejected_authors": 1,
+          "skipped": {"oversize":0,"unreadable":0}
+         }
+        }
+       }
+      }
+     ],
+     "expect": {
+      "exit": 0,
+      "stderr": ["exograph: serving {S}/work/r as reader",""],
+      "opened": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}"
+     }
+    },
+    {
+     "stdio": ["--root","r"],
+     "send": [
+      {
+       "call": "status",
+       "args": {"verbosity":"detailed","cursor":"bm90IGEgY3Vyc29y"},
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "cursor",
+         "message": "cursor: is not a known parameter; the parameters are: repo, verbosity"
+        }
+       }
+      },
+      {
+       "call": "status",
+       "args": {},
+       "expect": {
+        "answer": {
+         "repos": [{"lag_seconds":null,"ref":"HEAD","repo":"example.test/acme/unfetched"}],
+         "server": {"principal":"larkspur","role":"reader","schema":1,"vaults":[],"version":"0.1.0","write_vaults":[]},
+         "totals": {"behind":1,"max_lag_seconds":0,"repos":4},
+         "vault": {
+          "defects": 0,
+          "drifted": 0,
+          "lines": 0,
+          "notes": 0,
+          "rejected_authors": 0,
+          "skipped": {"oversize":0,"unreadable":0}
+         }
+        }
+       }
+      },
+      {
+       "call": "status",
+       "args": {"repo":["example.test/acme/ledger"]},
+       "expect": {
+        "answer": {
+         "repos": [
+          {
+           "indexed": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "lag_seconds": null,
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/ledger"
+          },
+          {
+           "indexed": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+           "lag_seconds": null,
+           "ref": "refs/heads/dev",
+           "repo": "example.test/acme/ledger"
+          }
+         ],
+         "server": {"principal":"larkspur","role":"reader","schema":1,"vaults":[],"version":"0.1.0","write_vaults":[]},
+         "totals": {"behind":1,"max_lag_seconds":0,"repos":4},
+         "vault": {
+          "defects": 0,
+          "drifted": 0,
+          "lines": 0,
+          "notes": 0,
+          "rejected_authors": 0,
+          "skipped": {"oversize":0,"unreadable":0}
+         }
+        }
+       }
+      },
+      {
+       "call": "status",
+       "args": {"verbosity":"detailed","path":""},
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "path",
+         "message": "path: is not a known parameter; the parameters are: repo, verbosity"
+        }
+       }
+      },
+      {
+       "call": "status",
+       "args": {"repo":["example.test/acme/services"],"verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "repos": [
+          {
+           "blobs": 13,
+           "commits": 3,
+           "indexed": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "indexed_at": "{now}",
+           "lag_seconds": null,
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/services",
+           "skipped": {"binary":0,"not_utf8":0,"oversize":0},
+           "symbols": 41,
+           "text_bytes": 3521
+          }
+         ],
+         "server": {"principal":"larkspur","role":"reader","schema":1,"vaults":[],"version":"0.1.0","write_vaults":[]},
+         "totals": {"behind":1,"max_lag_seconds":0,"repos":4},
+         "vault": {
+          "defects": 0,
+          "drifted": 0,
+          "lines": 0,
+          "notes": 0,
+          "rejected_authors": 0,
+          "skipped": {"oversize":0,"unreadable":0}
+         }
+        }
+       }
+      },
+      {
+       "call": "status",
+       "args": {"repo":["*/*/web","example.test/acme/nosuch"],"verbosity":"detailed"},
+       "expect": {"error":{"code":"not_found","message":"no such repository: example.test/acme/nosuch"}}
+      }
+     ],
+     "expect": {
+      "exit": 0,
+      "stderr": ["exograph: serving {S}/work/r as reader",""],
+      "opened": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}"
+     }
+    }
+   ]
+  }
+ ]
+}

@@ -11,7 +11,7 @@ index. Depends on `exo_access`, `exo_config`, `exo_http`, `exo_json`, `exo_mcp` 
 
 ## State
 
-Works under cargo: 29 tests in `src/tests.rs` and 5 in `tests/reference.rs` pass, no
+Works under cargo: 30 tests in `src/tests.rs` and 4 in `tests/reference.rs` pass, no
 warning. Not built with Bazel here (no Rattle toolchain on this machine). `BUILD.bazel`
 declares the `rattle_library` (all of `src/`) and its `rattle_test`; the `rattle_binary`
 `exograph_skeleton` is its own package, `skeleton/` (`skeleton/src/main.rs`, which cargo
@@ -222,25 +222,18 @@ run::{run_main(args, default_root, platform, stdin, &mut out, &mut err) -> u8,
 
 ## Agreement with the reference
 
-`tests/reference.rs` runs both binaries in turn in one sandbox (an empty environment, a
-home of its own, nothing on `PATH`) and compares standard output, standard error, the
-exit code and every file left behind. It is outside `src/`, so only cargo builds it; it
-does nothing when `<repository>/target/release/exograph` is absent.
+`tests/reference.rs` plays the groups `usage`, `init`, `status` and `credential` of
+`fixtures/compat/` (its `README.md`) with the skeleton binary: each command line runs in
+a sandbox (an empty environment, a home of its own), and standard output, standard
+error, the exit code and what is left in the sandbox (files, directories, links, and
+which of them only their owner may read) have to be what the original did. It is
+outside `src/`, so only cargo builds it. It does not need the original, and a missing
+fixture fails it. The places that differ are marked there with a number of the next
+section.
 
-| Group | Compared | Same |
-|---|---|---|
-| `--help`, `--version`, usage errors, not-a-root, arguments that are not JSON | 53 command lines | 53 |
-| `init`: new roots, existing roots, names, repositories, Cursor and Claude Desktop configs in a temp home | 25 scenarios (30 runs) | 25, but for difference 15 |
-| `call status` and its errors: no caller, chains, `--agent`, `repo` globs, unknown tool, bad arguments, repositories not indexed, a team's agent with a pinned model | 3 scenarios (27 calls) | 3 |
-| `credential` and `serve` refusals | 2 scenarios (10 runs after `init`) | 2 |
-
-The stdio session (initialize, tools/list, status, two failed calls, ping) is compared
-with the complete program instead, in `crates/exograph/tests/reference.rs`: like the
-reference, it serves as the `indexer`, which the skeleton never is.
-
-By hand, with a shell script in the scratchpad, 77 more scenario lines were compared;
-the four that differ are differences 1, 3 and 8 below (three `serve` lines and one
-`credential list`).
+The stdio and HTTP sessions, and these groups again, are played with the complete program
+in `crates/exograph/tests/reference.rs`: like the reference, it serves as the `indexer`,
+which the skeleton never is.
 
 ## Deliberate differences
 
