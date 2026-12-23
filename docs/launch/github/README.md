@@ -60,9 +60,11 @@ Keep security reports private. See the [security policy](../../../SECURITY.md).
       wording with the frozen v2 contract.
 - [ ] Approve the About text, homepage and topics. Approve or replace the placeholder
       before uploading any artwork.
-- [ ] Verify a private reporting channel before enabling forms or publishing notes.
-      On 23 December 2026 GitHub reported private vulnerability reporting disabled,
-      although the security policy directs reporters there.
+- [ ] Before enabling forms or publishing notes, run
+      `gh api repos/bigthonk/exograph/private-vulnerability-reporting --jq .enabled`
+      and confirm it returns `true`. Check that the
+      [Security tab](https://github.com/bigthonk/exograph/security) offers
+      **Report a vulnerability**.
 - [ ] Approve the [draft release notes](release-notes.md) before updating the
       v0.1.0 release description. Keep the installation and checksum instructions.
 - [ ] Review the [bug report](ISSUE_TEMPLATE/bug.yml) and
