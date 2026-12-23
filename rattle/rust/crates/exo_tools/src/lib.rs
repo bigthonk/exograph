@@ -52,6 +52,7 @@ pub mod sync;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::SystemTime;
 
 use exo_access::{Caller, Reach};
 use exo_config::Config;
@@ -130,7 +131,8 @@ impl<'a> Ctx<'a> {
 /// sessions share to write and commit ([`commits::Hosting`]).
 #[derive(Clone, Default)]
 pub struct Source {
-    vault_git: Option<commits::VaultGit>,
+    /// With it, when this process started, as far as the source knows.
+    vault_git: Option<(commits::VaultGit, SystemTime)>,
     hosting: Arc<Mutex<Option<Arc<commits::Hosting>>>>,
     serving: Arc<Mutex<Option<Arc<indexer::Background>>>>,
 }
@@ -141,9 +143,10 @@ impl Source {
     }
 
     /// The same source, committing hosted writes with `git`. Without it an HTTP server
-    /// commits nothing.
+    /// commits nothing. A program calls this before it starts anything: a vault's git
+    /// lock older than this call is a stale one ([`commits::remove_stale_index_locks`]).
     pub fn with_vault_git(mut self, git: commits::VaultGit) -> Source {
-        self.vault_git = Some(git);
+        self.vault_git = Some((git, SystemTime::now()));
         self
     }
 

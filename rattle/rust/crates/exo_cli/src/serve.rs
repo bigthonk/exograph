@@ -409,10 +409,11 @@ impl<S: ToolSource, L: Log> HttpServer<S, L> {
 
         self.server.serve(exo_http::Config::contract(self.allow_remote), self.hosted.clone());
 
+        // First: no write may begin from here on.
+        self.hosted.host().source.stop_hosting();
         *lock(&over.done) = true;
         over.changed.notify_all();
         let _ = timer.join();
-        self.hosted.host().source.stop_hosting();
         self.hosted.host().source.stop_serving();
     }
 }

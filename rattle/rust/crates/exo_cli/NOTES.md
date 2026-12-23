@@ -278,6 +278,9 @@ the four that differ are differences 1, 3 and 8 below (three `serve` lines and o
     whose body is read but which is not counted yet when the stop begins is refused with
     `503`, where the reference counts it and runs it. The answer of the last call is
     written before the exit, where the reference can exit as soon as the call is over.
+14. **An HTTP server that cannot bind its address** leaves the vaults as they are. The
+    reference starts committing before it binds, so it commits what was uncommitted and
+    then fails.
 
 ## std APIs
 

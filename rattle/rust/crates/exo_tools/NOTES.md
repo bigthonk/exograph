@@ -162,8 +162,9 @@ passes in, `Source::new().with_vault_git(git)`; cargo's `exograph` passes
 - All sessions of one HTTP server share one `RootState`, and so one write gate.
   `ToolSource::stop_hosting` closes it, git or no git: a call left behind after the 35
   seconds makes no write it has not begun, and one under way gets 10 seconds more
-  (`WRITE_GRACE`). Then the last commit is made. As in the reference it waits for a
-  `note_append` that has not returned, which gives up on the root's lock after 30 seconds.
+  (`WRITE_GRACE`). Then the last commit is made. As in the reference, when a vault is
+  waiting to be committed it first waits for a `note_append` that has not returned; when
+  none is, a write that outlasts the 10 seconds is cut off by the exit.
 
 ## Deliberate differences from the reference
 

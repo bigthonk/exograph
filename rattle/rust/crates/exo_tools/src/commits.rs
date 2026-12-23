@@ -327,10 +327,9 @@ pub struct Hosting {
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
-/// Starts hosting `root_dir`: with a `git`, removes stale git locks, marks every vault,
-/// and starts the thread that commits every `[hosted] commit_seconds`.
-pub fn start(root_dir: &Path, config: &Config, git: Option<VaultGit>, log: fn(&str)) -> Hosting {
-    let started = SystemTime::now();
+/// Starts hosting `root_dir`: with a git, and when this process started, removes the git
+/// locks older than that, marks every vault, and starts the thread that commits every `[hosted] commit_seconds`.
+pub fn start(root_dir: &Path, config: &Config, git: Option<(VaultGit, SystemTime)>, log: fn(&str)) -> Hosting {
     let mut hosting = Hosting {
         root_state: Arc::new(RootState::new()),
         pending: None,
@@ -340,7 +339,7 @@ pub fn start(root_dir: &Path, config: &Config, git: Option<VaultGit>, log: fn(&s
         stop: Arc::new(Stop::default()),
         thread: Mutex::new(None),
     };
-    let git = match git {
+    let (git, started) = match git {
         Some(git) => git,
         None => return hosting,
     };
@@ -386,17 +385,20 @@ impl Hosting {
     /// Stops hosting, once the server has waited for its calls: closes the writes, so
     /// that one that has not begun refuses before it writes anything, waits up to
     /// `grace` for one under way, and has every pending vault committed one last time.
-    /// Afterwards the process may exit without leaving a write half made, and the writes
-    /// it has answered are in the vaults' history.
+    /// Afterwards the writes the server has answered are in the vaults' history, and,
+    /// unless one took longer than `grace`, no write is left half made.
     pub fn stop(&self, grace: Duration) {
-        if let Ok(root) = Root::open(&self.root_dir, &self.config, &self.root_state) {
-            let writing = root.writes().close(grace);
-            if writing > 0 {
-                (self.log)(&format!(
-                    "{writing} write(s) still under way after {} seconds; exiting anyway",
-                    grace.as_secs()
-                ));
+        match Root::open(&self.root_dir, &self.config, &self.root_state) {
+            Ok(root) => {
+                let writing = root.writes().close(grace);
+                if writing > 0 {
+                    (self.log)(&format!(
+                        "{writing} write(s) still under way after {} seconds; exiting anyway",
+                        grace.as_secs()
+                    ));
+                }
             }
+            Err(e) => (self.log)(&format!("could not end the writes of this server: {e}")),
         }
         self.stop.ask();
         let thread = lock(&self.thread).take();

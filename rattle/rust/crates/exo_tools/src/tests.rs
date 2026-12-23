@@ -1157,7 +1157,7 @@ fn the_ids_a_commit_names_are_those_of_the_log_lines_it_adds() {
 #[test]
 fn hosting_commits_what_its_sessions_wrote_when_it_stops_and_then_takes_no_write() {
     let (root, config) = synced("hosting");
-    let hosting = crate::commits::start(&root.dir, &config, Some(noted_git), quiet);
+    let hosting = crate::commits::start(&root.dir, &config, Some((noted_git, std::time::SystemTime::now())), quiet);
     let pending = hosting.pending.clone().unwrap();
     // At the start every vault is marked, whoever wrote to it.
     let marked: Vec<String> = pending.take().iter().map(|vault| vault.to_string()).collect();
@@ -1205,7 +1205,7 @@ fn failed_commits_are_counted_for_the_vaults_a_caller_reads() {
     let git = root.dir.join("vaults/person/alex/.git");
     std::fs::create_dir_all(&git).unwrap();
     std::fs::write(git.join("broken"), "").unwrap();
-    let hosting = crate::commits::start(&root.dir, &config, Some(noted_git), quiet);
+    let hosting = crate::commits::start(&root.dir, &config, Some((noted_git, std::time::SystemTime::now())), quiet);
     let pending = hosting.pending.clone().unwrap();
     let write_config = config.write_config();
     let opened = exo_write::store::Root::open(&root.dir, &write_config, &hosting.root_state).unwrap();
