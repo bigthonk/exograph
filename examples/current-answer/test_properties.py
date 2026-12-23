@@ -54,13 +54,9 @@ def with_text(line, text):
     return line
 
 
-def plain(text):
-    """`text` without case, for the letters used here."""
-    return text.translate({0x17f: "s", 0x212a: "k", 0xfb05: 0xfb06}).lower()
-
-
 def holds(word, text):
-    return plain(word) in plain(text)
+    """Without case as Python's own expressions have it, which is one letter for one, as on the server."""
+    return bool(re.search(re.escape(word), text, re.IGNORECASE))
 
 
 def indexed(word, text):
@@ -147,8 +143,7 @@ class Model:
                 if "as_of" in args and not (self.on(valid, args["as_of"])):
                     continue
                 hit = {"loc": self.loc(line, at), "text": [line.text], "line": self.observation(at, line),
-                       "by": {"actor": line.kind, "kind": line.kind},
-                       "superseded_by": [self.loc(x) for x in self.into(line, "supersedes")]}
+                       "by": {"actor": line.kind, "kind": line.kind}, **self.replaced(line)}
                 if held and everywhere:
                     hits.append(hit)
                 if 2 * held >= len(words) and any(indexed(word, line.text) for word in words):
@@ -169,8 +164,7 @@ class Model:
                     if pattern.search(line.text) and ("as_of" not in args or (
                             valid and self.on(valid, args["as_of"]))):
                         hits.append({"loc": self.loc(line, at), "text": [line.text], "line": self.observation(at, line),
-                                     "by": {"actor": line.kind, "kind": line.kind},
-                                     "superseded_by": [self.loc(x) for x in self.into(line, "supersedes")]})
+                                     "by": {"actor": line.kind, "kind": line.kind}, **self.replaced(line)})
         return {"hits": hits, "more": False, "vaults": ["org"]}
 
     def named(self, name):
@@ -202,8 +196,11 @@ class Model:
                 "write_id": "w%d" % at, "anchors": [
                     {"anchor": x, "drift": "none", "basis": "blob", "line": at} for x in ANCHORS if x in line.text],
                 "pointers": [{"type": points, "target": t.note[0], "line_id": t.id, "resolved": True}
-                             for t in line.targets],
-                "superseded_by": [self.loc(x) for x in self.into(line, "supersedes")]}
+                             for t in line.targets], **self.replaced(line)}
+
+    def replaced(self, line):
+        by = [self.loc(x) for x in self.into(line, "supersedes")]
+        return {"superseded_by": by} if by else {}   # left out if there is none
 
     def links(self, args):
         line = next(x for x in self.lines if (x.note, x.id) == (args["note"], args["line_id"]))
@@ -1236,17 +1233,26 @@ class Properties(unittest.TestCase):
 
     def test_what_any_answer_tells_of_a_line_must_be_what_was_read_of_it(self):
         """Even if only another reader was told, before or after the line was read."""
-        nine = Line("fact", "apple nine", "stated", "ai", "2026-12-01", None, [])
+        nine = Line("fact", "apple nine code://a/b/c@abcdef01", "stated", "ai", "2026-12-01", None, [])
         over = Line("fact", "apple ten", "stated", "ai", "2026-12-01", None, [])
         noon = Line("supersedes", "pear", "stated", "ai", "2026-12-02", None, [over], note="m.md")
-        model = Model([nine, over, noon])
+        class Anchored(Model):
+            def observation(self, at, line):
+                made = super().observation(at, line)
+                return {**made, "anchors": [{"anchor": "code://a/b/c@abcdef01", "drift": "none"}]} if line is nine else made
+        model = Anchored([nine, over, noon])
         seal, here, read = model.loc(noon), model.loc(nine), {"note": "n.md", "vault": "org"}
         plain, hit = model.read(read), next(h for h in model.search({"query": "nine"})["hits"] if "line" in h)
         full = model.read({**read, "verbosity": "detailed"})["lines"][0]
         edge = {"from": seal, "to": here, "by": {"actor": "ai", "kind": "ai"}}
         also = plain["superseded"] + [{"line": 1, "by": [seal]}]
         part = plain["superseded"] + [{"line": 1, "by": [seal], "cut": True}]
-        for told in ({**plain, "superseded": also}, {**plain, "superseded": also, "cut": True}, {**plain, "superseded": []},
+        here_too = [{"line": 1, "by": [], "cut": True}]   # which had something in it
+        code = [{"anchor": "code://a/b/c@abcdef01", "drift": "none"}, {"anchor": "code://a/b/c@abcdef0", "drift": "none", "cut": True}]
+        for told in ({**plain, "superseded": plain["superseded"] + here_too, "cut": True},
+                     {"lines": [{**full, "superseded_by": [], "cut": True}]}, {"hits": [{**hit, "superseded_by": [], "cut": True}]},
+                     {"lines": [{**full, "anchors": [{**code[1], "cut": False}], "cut": True}]},
+                     {**plain, "superseded": also}, {**plain, "superseded": also, "cut": True}, {**plain, "superseded": []},
                      {**plain, "superseded": also, "text": "- [", "cut": True}, {**plain, "superseded": part, "cut": True},
                      {**plain, "superseded": [{**part[-1], "by": [{**seal, "line_id": "0" * 12}]}], "cut": True},
                      {**plain, "lines": [{**full, "superseded_by": [seal], "cut": True}]},
@@ -1257,7 +1263,8 @@ class Properties(unittest.TestCase):
                      {"edges": [{**edge, "name": "endorses"}]},
                      {"edges": [{**edge, "name": "supersedes", "to": model.loc(over), "by": {"actor": "bob", "kind": "ai"}}]},
                      *(alike := (plain, {**plain, "superseded": [], "cut": True}, {"hits": [hit]}, {**plain, "lines": [full]},
-                                 {**plain, "superseded": [{"line": 2, "by": [], "cut": True}]},
+                                 {**plain, "superseded": [{"line": 2, "by": [], "cut": True}], "cut": True},
+                                 {"lines": [{**full, "anchors": code[:1]}]}, {"lines": [{**full, "anchors": code[1:], "cut": True}]},
                                  {**plain, "lines": [{**full, "category": "fac", "cut": True}]}))):
             fine = told in alike
             for first in (True, False):
@@ -1283,7 +1290,7 @@ class Properties(unittest.TestCase):
         two = [{"line": 1, "by": [model.loc(noon)]}, {"line": 2, "by": [model.loc(noon)]}]
         first, second = model.read({"note": "n.md", "verbosity": "detailed"})["lines"]
         hits = [h for h in model.search({"query": "apple"})["hits"] if "line" in h]
-        short = {"cut": True, "superseded_by": []}
+        short = {"cut": True}
         for told, fine in ((plain, True), ({**plain, "superseded": two}, False), ({**plain, "superseded": []}, False),
                            ({**plain, "superseded": two[:1], "text": nine.text[:30], "cut": True}, True),
                            ({**plain, "superseded": two[1:], "text": plain["text"][:-9], "cut": True}, True),   # of a line not known
@@ -1313,6 +1320,48 @@ class Properties(unittest.TestCase):
             one.check_ends()
             self.assertEqual(one.full, full)
 
+    def test_the_replacements_of_a_line_are_told_of_one_by_one(self):
+        """A replacement written twice is in the list twice, in the order of the notes."""
+        nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
+        noon = Line("supersedes", "pear", "stated", "ai", "2026-12-02", None, [nine], note="m.md")
+        both = [Model([nine, noon], [noon]).loc(noon, at) for at in (1, 2)]
+
+        class Twice(Model):
+            def observation(self, at, line):
+                return {**super().observation(at, line), **({"superseded_by": both} if line is nine else {})}
+
+            def read(self, args):
+                body = super().read(args)
+                return {**body, "superseded": [{"line": 1, "by": both}]} if body["loc"]["note"] == "n.md" else body
+        model = Twice([nine, noon], [noon])
+        for by, more, fine in ((both, {}, True), (both[1:], {}, False), (both[:1], {}, False), (both[::-1], {}, False),
+                               (both[:1], {"cut": True}, True), (both[1:], {"cut": True}, False), ([], {"cut": True}, True)):
+            told = {**model.read({"note": "n.md"}), "superseded": [{"line": 1, "by": by, **more}]}
+            one = ca.Reader(model)
+            one.line(model.loc(nine))
+            ca.Reader(type("Told", (), {"call": lambda self, tool, args: (True, told)})(), one).ask("read", {})
+            if fine:
+                one.check_ends()
+            else:
+                self.assertRaises(ca.Moved, one.check_ends)
+
+    def test_a_title_can_hold_a_letter_in_another_spelling(self):
+        for title, letter in (("\u03c2", "\u03c3"), ("\u1c82", "\u043e"), ("\u10d0", "\u1c90")):
+            class Titled(Model):
+                titles = {"n.md": title, "m.md": "m"}
+            lines = [Line("fact", words, "stated", "ai", "2026-12-01", None, []) for words in ("apple nine", "apple %s ten" % letter)]
+            answer = ca.current_answer(Titled(lines), "apple " + letter, ON, waits=(), settle=0)
+            self.assertEqual((answer["state"], len(answer["current"])), ("disputed", 2))
+
+    def test_a_line_with_too_much_text_for_an_answer_is_no_change(self):
+        nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
+
+        class Long(Model):
+            def read(self, args):
+                body = super().read(args)
+                return {**body, "text": body["text"][:9], "cut": True} if args.get("lines") else body
+        self.assertEqual(ca.current_answer(Long([nine]), "apple", ON, waits=(), settle=0)["reason"], "incomplete")
+
     def test_a_line_too_long_for_an_answer_is_asked_for_once(self):
         nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
         noon = Line("supersedes", "pear", "stated", "ai", "2026-12-02", None, [nine], note="m.md")
@@ -1337,15 +1386,18 @@ class Properties(unittest.TestCase):
         model, by = Model([nine], [nine]), Model([nine, noon]).loc(noon)
         body = model.read({"note": "n.md"})
         for told, fine in ((body, True), ({**body, "superseded": [{"line": 2, "by": [by]}]}, False),
-                           ({**body, "superseded": [{"line": 2, "by": [by], "cut": True}]}, False)):
+                           ({**body, "superseded": [{"line": 2, "by": [by], "cut": True}]}, False),
+                           ({**body, "superseded": [{"line": 2, "by": [], "cut": True}]}, False)):
             one = ca.Reader(model)
             one.line(model.loc(nine))
             ca.Reader(type("Told", (), {"call": lambda self, tool, args: (True, told)})(), one).ask("read", {})
-            one.whole(model.loc(nine))   # which says that neither is replaced
-            if fine:
-                one.check_ends()
-            else:
-                self.assertRaises(ca.Moved, one.check_ends)
+            for whole in (False, True):   # which says that neither is replaced
+                if whole:
+                    one.whole(model.loc(nine))
+                if fine:
+                    one.check_ends()
+                else:
+                    self.assertRaises(ca.Moved, one.check_ends)
         model = Model([nine, noon])
         fence = {**model.read({"note": "n.md"}), "text": "%s\n```\n%s\n```\n" % (nine.text, nine.text)}
         one = ca.Reader(type("Fence", (), {"call": lambda self, tool, args: (True, fence)})())

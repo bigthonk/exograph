@@ -128,6 +128,7 @@ def check_groups(live):
     none([c for c in letters() if uncased(c) != refused(c)], "refused by the client, or not, against the list")
     if len(spelled()) < 1300:   # 1,427 with Unicode 15, and fewer before
         sys.exit("letters_replay: only %d groups of letters" % len(spelled()))
+    none(not_asked(), "in no list of words")
     for name, asked, others in halves():
         none([c for c in (others[0], others[-1]) if not lines(c, name)], "not searched in " + name)
         for some in parts([c for c in asked if not refused(c)], 1000):   # the client refuses the others
@@ -153,6 +154,13 @@ def check_words(live, some):
     return asked
 
 
+def not_asked():
+    """The pairs of letters that no two words of one list have at one place."""
+    asked = {pair for _, same in words() for column in zip(*same) for pair in itertools.combinations(sorted(set(column)), 2)}
+    return [pair for same in spelled() for pair in itertools.combinations(sorted(c for c in same if not refused(c)), 2)
+            if pair not in asked]
+
+
 def check_answers(live):
     """For some groups of letters, the state and every line of the answer: all with any of them are
     in dispute, and all that are over are listed so."""
@@ -163,7 +171,7 @@ def check_answers(live):
                 for name, at in (("current", 1), ("previous", 2))}
         for word in sorted(same):
             answer = current_answer(live, word, DAY, waits=(), settle=0)
-            shown = {name: sorted((x["note"], x["line"], x["quote"]) for x in answer[name])
+            shown = {name: sorted((x["note"], at["line"], at["quote"]) for x in answer[name] for at in [x, *x["copies"]])
                      for name in ("current", "previous", "upcoming", "unconfirmed", "undated") if answer[name]}
             if answer["state"] != "disputed" or shown != want:
                 sys.exit("letters_replay: %s: %.300s" % (ascii(word), answer))
