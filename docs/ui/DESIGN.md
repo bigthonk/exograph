@@ -73,6 +73,9 @@ Query strings are part of the view and are restored by Back:
 - `/review?kind=defect|drift|inference`
 - `/setup?os=<platform>&client=<client>` restores the picker. Check the registration again before testing.
 
+The Atlas replaces an incoming `/atlas#bookmark=<id>` or hosted
+`/atlas#view=1&…` fragment with the resolved Atlas address (section 8.1).
+
 On Atlas and Inspector, `as_of` is a date `YYYY-MM-DD` or an RFC 3339
 time. A ref or a commit id on those views is `invalid_argument`. Search
 may still use a ref or a commit for code. The page always shows what the
@@ -90,7 +93,8 @@ frame only passes them on.)
 - The sidebar, the tab bar, the `g` chords and the palette's Go to rows open
   such a view on what is selected. The other parameters stay with their view.
 - The selection outlives a visit to a view that has none, such as Status, but
-  not the tab's sign-out or a reload there. It is kept in memory, never stored.
+  not the tab's sign-out or a reload there. Only Save view explicitly keeps
+  a bookmark for the selection across sessions (section 8.1).
 - A link to the view already shown goes to its bare path, which clears its
   address. On the Atlas that clears the selection too.
 - An Inspector address that names no note (its bare path, a code anchor, a new
@@ -422,7 +426,9 @@ Measurements:
 
 - Sidebar width 240px from 768px viewport width up. Below that the sidebar
   hides and a tab bar of the seven views sits under the top bar. The bar scrolls
-  sideways, and the current view's tab is brought into sight.
+  sideways, and the current view's tab is brought into sight. A side past which
+  tabs are out of sight fades over its last 24px; the current tab stops 32px
+  short of that side, clear of the fade.
 - Top bar height 56px. Sidebar brand row 56px, aligned with it.
 - View padding 24px, 16px below 768px.
 - Right inspector drawer 400px, overlay below 1100px.
@@ -437,7 +443,8 @@ only cue. The foot of the sidebar holds one sentence: "Every line
 here carries who wrote it, for whom, and on what evidence."
 
 The top bar holds the command-palette trigger (placeholder "Search or jump
-to…", with the platform chord), a Help button that opens the keyboard map,
+to…", with the platform chord), Add a memory (only for a single-person
+caller, and its icon alone below 1024px), a Help button that opens the keyboard map,
 the theme switch (`light` / `dark` / `system` as a radio group), and the
 identity chip: actor name, `local` or `hosted`, and the count of vaults
 the caller reads. Hosted mode adds Sign out, which clears the tab token.
@@ -465,7 +472,8 @@ Empty query, in order:
 
 - Recent notes the person opened this session (at most 5).
 - Go to: the seven views.
-- Actions: New observation, New note, Toggle live firing, Open trace drawer.
+- Actions: Add a memory, Correct a memory, New observation, New note, Toggle live
+  firing, Open trace drawer.
 - Theme: light, dark, system.
 
 Typed query:
@@ -627,7 +635,13 @@ after a vault the caller can read changes size.
 At 1,000 notes the fit view names every island that has clear sea beside
 it. If two vault names would overlap, the later one in vault-id order is
 hidden until zoom or hover, and its accessible tree item still carries
-the name. Folder names hide before vault names.
+the name. The hovered vault's name comes before every other, and then the
+focused vault's (the one under the middle of the canvas when none is
+chosen): a name that would overlap either of them is hidden. A name is
+moved in from the side of the canvas so that it is not cut there, as far
+as it can go and still lie over the centre of its island; a name too wide
+to keep 4px of sea on both sides stays centred on its island. Folder names
+hide before vault names.
 
 Pan and zoom:
 
@@ -647,6 +661,23 @@ Pan and zoom:
 Filters, in a left atlas panel 240px wide, collapsible: vault, folder,
 provenance, author kind, category, drifted anchors, superseded lines.
 Filters hide notes; they do not change layout.
+
+**Saved views**
+
+Open Saved views above the vault tree, pin up to twelve notes, then name and
+save the view. The bookmark keeps the filters, selection, neighbourhood, time
+and Live setting. It belongs to this browser profile, origin, mode and caller
+chain. The actor, chain and bookmark names stay in browser storage after sign-out.
+Return on the same port and root after restart. Reusing the same
+origin for a different root can show the same bookmark names and match the
+same paths there. Removing a bookmark leaves the
+vault alone. The name is stored on this device, so choose one suitable for
+anyone with access to the browser profile.
+
+On a hosted server, use Share current view and copy the View reference field.
+It opens after sign-in with Live off and shows only items still readable by that reader.
+The regular address bar can contain private paths. Share only the generated
+reference. See the [storage and reference decision](../decisions/2026-12-23-saved-views.md).
 
 **Time-travel scrubber**
 
@@ -863,12 +894,39 @@ Browse calls and write calls do not share a read-set. `POST
 `Exograph-Session`. With no header, the call uses one read session per
 token. Opening a composer creates a write session, which first reads the
 target note and any source the person opens from the composer. The
-server ends that write session after its `note_append` returns. Cancel
-sends `DELETE /api/session/<id>`. A write session also ends after five
+server ends that write session once its `note_append` has written. After a
+refused one the page ends it. Cancel sends `DELETE /api/session/<id>`. A write session also ends after five
 minutes without a request. The session belongs to the credential that
 opened it; another credential gets `404`. Each write session has its own
 write-log file and counts toward the hosted limit of 32 sessions per
 credential line.
+
+**Read whole, then written.** A composer saves only to a note it has read
+to its end: every part `next` leads to, in the write session that will
+write, all at one checksum, which is the `expected_checksum` it sends. Each part
+has to start where the one before it ends. A note that changes on the way is read from its start again. Until then the
+submit button is `aria-disabled`, its key does nothing, and the reason
+beside it says that the note is being read and how far. When a part cannot
+be read, the button stays off, the page says so and offers to try again.
+A part is never taken for the whole, however often it was tried. A session
+that ended answers `not_found` too, so a read that took longer than a
+session is sure to last is done again in a new one before the note counts
+as missing. If that one may have ended too, the note could not be read. The
+draft is kept throughout.
+
+Whatever that text holds that the person has not answered for is shown
+beside the draft before they can submit:
+
+- After a submit that did not go through: every line added or removed
+  since the note was as they saw it when they pressed submit.
+- When a replacement opens: every line in the note that replaces the
+  original already, also when one was known before.
+- On a submit: every line with the same words and category as the draft that
+  is not on the screen yet, once for every wording that is submitted.
+
+Submitting again is the answer to what is shown, and to nothing later: a
+note that changes once more is compared once more. If the line to replace
+or endorse is no longer in the note, nothing can be submitted.
 
 **New observation.** Fields: vault (writable vaults, default the caller's
 private vault), note path, category, text, evidence. Evidence is one of:
@@ -909,8 +967,12 @@ field sets `aria-invalid` and is linked from the error summary.
 
 Errors:
 
-- `stale_checksum`: reload the note, keep the draft, say the note changed,
-  and ask the person to submit again.
+- `stale_checksum`: read the whole note again, keep the draft, show what
+  changed, and ask the person to submit again.
+- No answer, or one that does not name the line it wrote: say that it is not
+  known whether the line was written, and read the whole note again. Submit
+  is off until that is done. If the note changed, show how, and say when it
+  now holds the draft's words. If it did not, the draft can be sent again.
 - `invalid_line`: show `reason` next to the field.
 - `invalid_argument`: show the server's message next to the field. Text
   longer than 2,000 characters is refused before submit.
@@ -1126,6 +1188,7 @@ Try again when a retry can help.
 
 | View | Empty | Loading | Error |
 |---|---|---|---|
+| Saved view | Missing items get a dismissible notice. | "Opening saved view…" | Back to Atlas, plus Try again when a retry can help. |
 | Atlas | "No notes you can read yet." Action: New note, if the caller can write. | "Loading the atlas" over the canvas, until `/api/graph` returns. | Banner above the canvas; the last good map stays if there is one. |
 | After a write | n/a | "Superseded (indexing…)" on the original line, re-read for up to 15s. | Pending mark stays, with Retry. |
 | Search | No query: "Search notes, code and history." Query with no hits: "No hits for <q>." plus the vaults searched. | "Searching" in the results region. Previous hits stay until the new answer arrives. | Alert above the results. |
@@ -1191,6 +1254,8 @@ Nothing in the product depends on motion to be understood.
 - Atlas toolbar buttons: "Pan left", "Pan right", "Pan up", "Pan down",
   "Zoom in", "Zoom out", "Fit the atlas".
 - Filters panel: region name "Atlas filters".
+- Saved views: "View name", "Pinned notes", "Local bookmarks" and, on
+  hosted servers, "View reference".
 - Live toggle: "Live firing", `aria-pressed`.
 - Trace drawer: `role="log"`, name "Live trace". Pause: "Pause the live
   trace". Replay: "Replay this session".
@@ -1555,7 +1620,7 @@ once a second except for the event stream.
 | Trace drawer and replay | Section 8.6: drawer fields match the event schema; replay redraws recorded events. |
 | Time-travel `as_of` | Section 8.1: scrubber, valid time, writes off while not Now. |
 | Agent Activity and Review Inbox | Section 8.5 and the routes in section 16. |
-| Disposable index loses no vault data | The page stores only theme, motion and shortcut preferences. Event files sit outside the rebuilt catalog. During a rebuild the page shows `not_indexed` and does not treat a cached note as truth. |
+| Disposable index loses no vault data | The page stores theme, motion and shortcut preferences and explicit local bookmarks. Event files sit outside the rebuilt catalog. During a rebuild the page shows `not_indexed` and does not treat a cached note as truth. |
 | Keyboard, focus, contrast, reduced motion, empty/loading/error | Sections 3.6, 6, 7, 9, 10 and 11. |
 | Atlas at 1,000+ notes, Cmd+K, provenance inspector | Sections 5, 8.1, 8.2 and 8.3. |
 
@@ -1652,13 +1717,15 @@ failures stay 401, 413, 415, 429 and 503.
 - Do not introduce a colour that is not in section 3.
 - Breakpoints: 768px (sidebar becomes a tab bar) and 1100px (inspector
   drawer overlays). Z-index: canvas 0, frame 10, drawer 20, palette 40,
-  skip link 50.
+  skip link 50. Below 768px the open vault panel uses 30 so readers can
+  pin a note while its drawer is open.
 - Icons are inline SVG in the bundle.
 - Do not show a vault `GET /api/session` or `status` did not list.
 - Do not offer a write while `as_of` is set.
 - Do not send `provenance` other than `stated` from the UI.
 - Keep the content security policy in section 14.
-- Tests cover: contrast of the token sheet, palette keyboard, focus
+- Tests cover: Atlas bookmark restart and sharing across readers,
+  contrast of the token sheet, palette keyboard, focus
   restore, atlas level of detail at 1,000 notes, scrubber disabling
   writes, composer sending `#stated` and `expected_checksum`, event
   filtering, and the empty, loading and error states of each view.

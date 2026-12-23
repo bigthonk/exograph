@@ -14,7 +14,10 @@ cargo test --locked -p exo_cli -p exograph --test reference
 The tests need `git` on `PATH` and a umask that lets others read, such as 022, and fail
 without them. A missing
 fixture, a missing expectation and a fixture no test plays are failures too, never skips.
-The answers were recorded on Linux.
+The answers were recorded on Linux. The original UI fixtures use an API-only build.
+When the rewrite is built with `--features ui`, the same tests require the exact
+`ui/dist/index.html`, its entity tag and the embedded page policy at each fallback
+route, and the local startup message without the build warning.
 
 ## Files
 
@@ -25,6 +28,7 @@ The answers were recorded on Linux.
 | `call`, `stdio`, `http` | the eight tools by command line, stdio session and HTTP session; the protocol's edges, authentication, sessions, credential exchange |
 | `platform` | signals, and the commits a hosted server makes |
 | `ui` | `serve --http --ui` and `exograph ui`: the JSON API of the web UI |
+| `ui-tools` | Inspector API v1 tool results and errors, private notes with identical paths, human authorship and separate reading histories per credential |
 | `tools-<tool>` | calls made by the generator, with valid and invalid arguments, for four callers |
 | `manifest.json` | every group, and how many things it expects |
 | `differences.json` | every documented difference between the two implementations |

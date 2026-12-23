@@ -213,6 +213,8 @@ pub enum Program {
     Original,
     /// Expected to do the same, but where a fixture marks a difference (`differs`).
     Rewrite,
+    /// The same rewrite with the built Inspector in place of the build instructions.
+    Embedded,
     /// The rewrite as Rattle builds it, without the seams that only cargo's build fills:
     /// expected to do what the rewrite does, but where a mark is `"only": "skeleton"`.
     Skeleton,
@@ -225,7 +227,7 @@ impl Program {
         let common = marks.iter().find(|mark| mark.get("only").is_none());
         match self {
             Program::Original => None,
-            Program::Rewrite => common,
+            Program::Rewrite | Program::Embedded => common,
             Program::Skeleton => marks
                 .iter()
                 .find(|mark| mark.get("only").is_some())
@@ -246,8 +248,11 @@ pub fn marks(node: &Value) -> &[Value] {
 /// Plays every scenario of `group` with `binary` and says where it does something else
 /// than the fixture expects; empty when it does not.
 pub fn compare(binary: &Path, program: Program, group: &str) -> Vec<String> {
-    let fixture = load(&format!("{group}.json"));
+    let mut fixture = load(&format!("{group}.json"));
     validate(&fixture, group);
+    if matches!(group, "ui" | "ui-tools") && program == Program::Embedded {
+        embedded_pages(&mut fixture);
+    }
     let differences = load("differences.json");
     let mut wrong = Vec::new();
     let places = places(&fixture);
@@ -312,6 +317,49 @@ pub fn compare(binary: &Path, program: Program, group: &str) -> Vec<String> {
         }
     }
     wrong
+}
+
+/// The original was recorded without assets. For a build with assets, require
+/// the exact built document, its entity tag, the page policy and the same
+/// remaining headers. The local server no longer prints the missing-UI warning.
+fn embedded_pages(fixture: &mut Value) {
+    let dist = fixtures().join("../../ui/dist");
+    let html = std::fs::read_to_string(dist.join("index.html")).expect("built Inspector page");
+    let tag = exo_hash::sha256_hex_prefix(html.as_bytes(), 16);
+    for at in places(fixture) {
+        let node = fixture.pointer_mut(&at).unwrap();
+        if node.get("ui").is_some() {
+            let lines = node
+                .pointer_mut("/expect/serves")
+                .unwrap()
+                .as_array_mut()
+                .unwrap();
+            assert!(
+                lines[0]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("exograph: the web UI is not built")
+            );
+            lines.remove(0);
+        }
+        if node.pointer("/differs/why").and_then(Value::as_str) != Some("exograph/fallback") {
+            continue;
+        }
+        let page = node.pointer_mut("/differs/rewrite").unwrap();
+        *page.get_mut("body").unwrap() = Value::Array(html.split('\n').map(Value::from).collect());
+        let headers = page.get_mut("headers").unwrap().as_array_mut().unwrap();
+        headers[1] = Value::from(
+            "content-security-policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+        );
+        let cache = headers
+            .iter()
+            .position(|h| h.as_str() == Some("cache-control: no-cache"))
+            .unwrap();
+        headers.insert(cache, Value::from(format!("etag: \"{tag}\"")));
+        if dist.join("index.html.gz").exists() {
+            headers.insert(headers.len() - 1, Value::from("vary: Accept-Encoding"));
+        }
+    }
 }
 
 /// Fails, with the first places, when [`compare`] finds any.
@@ -429,6 +477,7 @@ mod tests {
         ] {
             assert_eq!(why(Program::Original, differs), None);
             assert_eq!(why(Program::Rewrite, differs).as_deref(), rewrite);
+            assert_eq!(why(Program::Embedded, differs).as_deref(), rewrite);
             assert_eq!(why(Program::Skeleton, differs).as_deref(), skeleton);
             assert!(fits("differs", &node(differs)["differs"]));
         }

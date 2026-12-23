@@ -1,0 +1,128 @@
+# A made-up webhook client and one pull request, as a `git fast-import` stream.
+#
+# refs/heads/main      what a clone has: the start, and the squashed merge of pull 14
+# refs/pull/14/first   the pull request's head as first pushed; a force push replaced it
+# refs/pull/14/head    its head when it was approved; the branch was deleted on merge
+#
+# The evaluation's mirror fetches refs/heads/main only, so it never has the two heads.
+#
+# 1. start
+commit refs/heads/main
+mark :1
+author Nadia <nadia@example.test> 1770717600 +0000
+committer Nadia <nadia@example.test> 1770717600 +0000
+data <<END
+Deliver webhooks to the print gateway
+END
+M 100644 inline retry.py
+data <<END
+"""Deliver webhooks to the print gateway."""
+
+ATTEMPTS = 5
+
+
+def retry_delay(attempt):
+    return 1
+
+
+def deliver(post, event, sleep):
+    for attempt in range(1, ATTEMPTS + 1):
+        if post(event):
+            return True
+        if attempt < ATTEMPTS:
+            sleep(retry_delay(attempt))
+    return False
+END
+
+# 2. first: what Theo proposed
+commit refs/pull/14/first
+mark :2
+author Theo <theo@example.test> 1772459400 +0000
+committer Theo <theo@example.test> 1772459400 +0000
+data <<END
+Double the wait after each failed webhook
+END
+from :1
+M 100644 inline retry.py
+data <<END
+"""Deliver webhooks to the print gateway."""
+
+ATTEMPTS = 5
+
+
+def retry_delay(attempt):
+    return 30 * 2 ** (attempt - 1)
+
+
+def deliver(post, event, sleep):
+    for attempt in range(1, ATTEMPTS + 1):
+        if post(event):
+            return True
+        if attempt < ATTEMPTS:
+            sleep(retry_delay(attempt))
+    return False
+END
+
+# 3. head: what Theo pushed over it after the review
+commit refs/pull/14/head
+mark :3
+author Theo <theo@example.test> 1772551800 +0000
+committer Theo <theo@example.test> 1772551800 +0000
+data <<END
+Retry failed webhooks every 30 seconds
+END
+from :1
+M 100644 inline retry.py
+data <<END
+"""Deliver webhooks to the print gateway."""
+
+ATTEMPTS = 5
+
+
+def retry_delay(attempt):
+    return 30
+
+
+def deliver(post, event, sleep):
+    for attempt in range(1, ATTEMPTS + 1):
+        if post(event):
+            return True
+        if attempt < ATTEMPTS:
+            sleep(retry_delay(attempt))
+    return False
+END
+
+# 4. merged: the squashed merge, the only one of the three that main has
+commit refs/heads/main
+mark :4
+author Theo <theo@example.test> 1772551800 +0000
+committer Mara <mara@example.test> 1772615400 +0000
+data <<END
+Retry failed webhooks every 30 seconds (#14)
+
+Wait 30 seconds before each retry, up to five attempts.
+
+Fixes #12.
+END
+from :1
+M 100644 inline retry.py
+data <<END
+"""Deliver webhooks to the print gateway."""
+
+ATTEMPTS = 5
+
+
+def retry_delay(attempt):
+    return 30
+
+
+def deliver(post, event, sleep):
+    for attempt in range(1, ATTEMPTS + 1):
+        if post(event):
+            return True
+        if attempt < ATTEMPTS:
+            sleep(retry_delay(attempt))
+    return False
+END
+
+done

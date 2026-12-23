@@ -11,6 +11,8 @@
 //!   refused alike in every vault (the UI writing only for a person chain of one, design
 //!   spec 8.4), and a refused one leaves nothing behind.
 //!   `GET /api/session` names exactly the vaults contract 7.3 gives each caller.
+//!   Removing team membership changes the next read, search and session response.
+//!   Multibyte successes and errors keep the same byte limits as the tools.
 //! - Write sessions (design spec 8.4): for each caller, a session it opens is its own
 //!   until it ends, and any other credential gets `404`, as for an id never opened. A
 //!   composer's reads and its `note_append` in one session are what the write records,
@@ -24,7 +26,8 @@
 //!   refusing every `Origin`; the UI's pages are served without a token and carry their
 //!   security headers; without `--ui` nothing of this is served.
 
-use std::collections::BTreeSet;
+mod ui_binary;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
@@ -157,6 +160,7 @@ struct Org {
     _tmp: tempfile::TempDir,
     t: TestRoot,
     commit: String,
+    sync_window: std::ops::RangeInclusive<i64>,
 }
 
 fn write_file(t: &TestRoot, vault: &str, path: &str, body: &str) {
@@ -167,8 +171,15 @@ fn write_file(t: &TestRoot, vault: &str, path: &str, body: &str) {
 
 /// The root, with its repository mirrored and every vault indexed.
 fn org() -> Org {
+    org_with_files(&[])
+}
+
+fn org_with_files(extra: &[(&str, &str)]) -> Org {
     let tmp = tempfile::tempdir().unwrap();
     let mut repo = TestRepo::init(tmp.path().join("up"));
+    for &(path, content) in extra {
+        repo.write(path, content);
+    }
     repo.write("src/lib.rs", "pub fn price() -> u32 {\n    1\n}\n");
     let commit = repo.commit("Add price").to_hex();
     let config = format!(
@@ -188,8 +199,18 @@ fn org() -> Org {
     let report = sync_all(&t.root, &lease, &SyncOptions::default()).unwrap();
     assert!(report.ok(), "{report:?}");
     drop(lease);
+    let now = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64
+    };
+    let start = now();
+    ui_binary::sync_candidate(t.root.dir());
+    let sync_window = start..=now();
     Org {
         _tmp: tmp,
+        sync_window,
         t,
         commit,
     }
@@ -291,7 +312,7 @@ impl Answer {
 }
 
 fn spawn(args: &[&str], root: &Path) -> (Child, Receiver<String>) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_exograph"))
+    let mut child = Command::new(ui_binary::binary())
         .args(&args[..1])
         .arg("--root")
         .arg(root)
@@ -367,16 +388,14 @@ impl Server {
     }
 
     /// One request on a connection of its own, with `Host` the server's address unless
-    /// `headers` names another. With `until`, reading a chunked answer stops once the
-    /// body so far satisfies it (an MCP event stream stays open).
-    fn send(
+    /// `headers` names another.
+    fn start_request(
         &self,
         method: &str,
         path: &str,
         headers: &[(&str, &str)],
         body: &str,
-        until: Option<&dyn Fn(&str) -> bool>,
-    ) -> Answer {
+    ) -> TcpStream {
         let mut stream = TcpStream::connect(&self.addr).unwrap();
         stream.set_read_timeout(Some(ANSWER)).unwrap();
         let mut head = format!("{method} {path} HTTP/1.1\r\n");
@@ -393,6 +412,19 @@ impl Server {
         head.push_str("\r\n");
         stream.write_all(head.as_bytes()).unwrap();
         stream.write_all(body.as_bytes()).unwrap();
+        stream
+    }
+
+    /// With `until`, reading a chunked answer stops once the body so far satisfies it.
+    fn send(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: &str,
+        until: Option<&dyn Fn(&str) -> bool>,
+    ) -> Answer {
+        let stream = self.start_request(method, path, headers, body);
         let mut reader = BufReader::new(stream);
         let mut line = String::new();
         reader.read_line(&mut line).unwrap();
@@ -615,7 +647,7 @@ fn issue(root: &Path, chain: &str) -> String {
     for earlier in before {
         args.extend(["--for", earlier]);
     }
-    let out = Command::new(env!("CARGO_BIN_EXE_exograph"))
+    let out = Command::new(ui_binary::binary())
         .args(&args)
         .output()
         .unwrap();
@@ -803,6 +835,94 @@ fn over_http_a_write_is_accepted_or_refused_alike_in_every_vault() {
 }
 
 #[test]
+fn a_hosted_session_loses_team_access_on_the_next_request() {
+    let o = org();
+    let root = o.t.root.dir();
+    let token = issue(root, "person:alice");
+    let server = Server::hosted(root, true);
+    let args = json!({"note":"oncall.md","vault":"team/platform"});
+    let before = server.api(&token, "read", &args, &[]);
+    assert_eq!(before.status, 200, "{}", before.body);
+    assert!(before.json()["text"].as_str().unwrap().contains("teamword"));
+    let search = || {
+        let query = json!({"query":"teamword","scope":["notes"]});
+        let answer = server.api(&token, "search", &query, &[]);
+        assert_eq!(answer.status, 200, "{}", answer.body);
+        answer.json()
+    };
+    assert_eq!(search()["hits"][0]["loc"]["vault"], "team/platform");
+
+    let path = root.join("exograph.toml");
+    let config = std::fs::read_to_string(&path).unwrap();
+    let changed = config.replacen(
+        "[people.alice]\nteams = [\"platform\"]",
+        "[people.alice]",
+        1,
+    );
+    std::fs::write(path, changed).unwrap();
+
+    let after = server.api(&token, "read", &args, &[]);
+    assert_eq!(after.status, 404, "{}", after.body);
+    assert_eq!(after.json()["error"]["code"], "not_found");
+    assert_eq!(search()["hits"], json!([]));
+    let session = server.session(&token);
+    assert_eq!(session.status, 200);
+    let vaults = &session.json()["vaults"];
+    assert_eq!(
+        strings(&vaults["read"]),
+        [
+            "agent/alice-assistant",
+            "agent/narrow",
+            "org",
+            "person/alice"
+        ]
+    );
+    assert_eq!(strings(&vaults["write"]), ["person/alice", "org"]);
+}
+
+#[test]
+fn api_success_and_error_bodies_keep_the_byte_budget_with_multibyte_text() {
+    use exograph::error::ERROR_TEXT_KEEPS;
+    use exograph::mcp::support::ANSWER_MAX_BYTES;
+
+    // Fewer characters than the cap, more bytes. Both answers have to shorten
+    // the text without breaking UTF-8 or losing the rest of the envelope.
+    let long = "é".repeat(ANSWER_MAX_BYTES * 3 / 4);
+    let note = format!("# Large\n\n{long}\n");
+    let tmp = tempfile::tempdir().unwrap();
+    let t = TestRoot::with_config(tmp.path(), ORG);
+    write_file(&t, "person/alice", "large.md", &note);
+    let report = sync_all(&t.root, &t.lease(), &SyncOptions::default()).unwrap();
+    assert!(report.ok(), "{report:?}");
+    ui_binary::sync_candidate(tmp.path());
+
+    let caller = Caller::local(Chain::parse("person:alice").unwrap());
+    let mut ctx = Ctx::open_as(t.root.clone(), Some(caller), false).unwrap();
+    let args = json!({"note":"large.md"});
+    let expected = call_tool(&mut ctx, "read", &args).unwrap();
+    assert_eq!(expected["cut"], true);
+
+    let token = issue(tmp.path(), "person:alice");
+    let server = Server::hosted(tmp.path(), true);
+    let read = server.api(&token, "read", &args, &[]);
+    assert_eq!(read.status, 200);
+    assert!(read.body.len() <= ANSWER_MAX_BYTES);
+    assert_eq!(read.json(), expected);
+
+    // The extra ASCII byte puts the error's byte limit inside an é.
+    let args = json!({"observations":[{"provenance":format!("x{long}")}]});
+    let refused = server.api(&token, "note_append", &args, &[]);
+    assert_eq!(refused.status, 400);
+    assert!(refused.body.len() <= ANSWER_MAX_BYTES);
+    let error = &refused.json()["error"];
+    assert_eq!(error["code"], "invalid_argument");
+    assert_eq!(error["field"], "observations[0].provenance");
+    let prefix = "observations[0].provenance: is \"x";
+    let kept = "é".repeat((ERROR_TEXT_KEEPS - prefix.len()) / "é".len());
+    assert_eq!(error["message"], format!("{prefix}{kept}..."));
+}
+
+#[test]
 fn a_person_writing_through_the_ui_is_a_human_author_with_the_uis_harness() {
     let o = org();
     let root = o.t.root.dir().to_path_buf();
@@ -920,7 +1040,7 @@ fn over_http_a_write_session_is_its_credentials_until_it_ends() {
 
 #[test]
 fn over_http_a_composers_write_records_what_its_session_served() {
-    let o = org();
+    let o = org_with_files(&[("README.md", "Payment notes\n")]);
     let root = o.t.root.dir().to_path_buf();
     let server = Server::hosted(&root, true);
     let token = issue(&root, "person:carol");
@@ -937,12 +1057,24 @@ fn over_http_a_composers_write_records_what_its_session_served() {
         read.json()["loc"]["checksum"].as_str().unwrap().to_string()
     };
     let first = checksum(&header);
+    // A second composer on the same tab opens an unrelated source. It must
+    // neither contribute evidence to the first nor end when the first writes.
+    let other = server.opened(&token);
+    assert_ne!(id, other);
+    let source = server.api(
+        &token,
+        "read",
+        &json!({"repo": REPO, "path": "README.md"}),
+        &[("Exograph-Session", &other)],
+    );
+    assert_eq!(source.status, 200, "{}", source.body);
+    assert_eq!(source.json()["loc"]["path"], "README.md");
     let append = |checksum: &str, header: &[(&str, &str)]| {
         server.api(
             &token,
             "note_append",
             &json!({"vault": "person/carol", "note": "carol.md", "verbosity": "detailed",
-                    "expected_checksum": checksum,
+                    "expected_checksum": checksum, "model": "some-model",
                     "observations": one_line(&o.commit, "composed")}),
             header,
         )
@@ -965,17 +1097,81 @@ fn over_http_a_composers_write_records_what_its_session_served() {
     assert_eq!(composed.status, 200, "{}", composed.body);
     let body = composed.json();
     Contract::load().assert_valid("AppendResult", &body, "a write in a session");
-    let served: BTreeSet<String> = served_notes(&body).into_iter().collect();
-    assert_eq!(
-        served,
-        BTreeSet::from(["person/carol/carol.md".to_string()]),
-        "{body}"
-    );
-    assert_eq!(body["served"]["tools"]["read"], 2, "{body}");
     assert_eq!(body["author"]["kind"], "human");
+    assert_eq!(body["author"]["actor"], "person:carol");
+    assert_eq!(body["author"]["chain"], json!(["person:carol"]));
+    assert_eq!(body["author"]["identity_trust"], "credential");
+    assert!(body["author"].get("model").is_none());
+    let expected = json!({
+        "code": [], "commits": [], "tools": {"read": 2},
+        "notes": [
+            {"vault": "person/carol", "path": "carol.md", "checksum": first},
+            {"vault": "person/carol", "path": "carol.md", "checksum": again}
+        ]
+    });
+    assert_eq!(body["served"], expected);
+    // The stale attempt must leave no entry in Carol's write log.
+    let records = root.join("vaults/person/carol/.exograph");
+    let logs = walk_files(&records.join("writes"));
+    assert_eq!(logs.len(), 1);
+    let read_entry = |path: &Path| -> Value {
+        let log = std::fs::read_to_string(path).unwrap();
+        assert_eq!(log.lines().count(), 1, "{log}");
+        serde_json::from_str(&log).unwrap()
+    };
+    let entry = read_entry(&logs[0]);
+    assert_eq!(entry["id"], body["write_id"]);
+    assert_eq!(entry["author"], body["author"]["id"]);
+    assert_eq!(entry["before"], again);
+    assert_eq!(entry["after"], body["checksum"]);
+    assert_eq!(entry["served"], expected);
+    let author = entry["author"].as_str().unwrap();
+    let record = std::fs::read_to_string(records.join(format!("authors/{author}.md"))).unwrap();
+    assert!(
+        !record.lines().any(|line| line.starts_with("model:")),
+        "{record}"
+    );
+    for field in [
+        "kind: human",
+        "actor: person:carol",
+        "chain: person:carol",
+        "identity_trust: credential",
+        concat!("harness: exograph-ui ", env!("CARGO_PKG_VERSION")),
+        "harness_trust: client-reported",
+    ] {
+        assert!(
+            record.lines().any(|line| line == field),
+            "{field} in {record}"
+        );
+    }
     // The write ended the session.
     let after = append(body["checksum"].as_str().unwrap(), &header);
     assert_no_session(&after, "after its write");
+    let cancelled = server.opened(&token);
+    assert_eq!(server.close_write(&token, &cancelled).status, 200);
+    assert_no_session(
+        &append(
+            body["checksum"].as_str().unwrap(),
+            &[("Exograph-Session", &cancelled)],
+        ),
+        "after cancelling a composer",
+    );
+    // The second composer still has exactly the source it read.
+    let second = server.api(
+        &token,
+        "note_append",
+        &json!({"vault": "person/carol", "note": "source.md", "title": "Source",
+                "verbosity": "detailed", "observations": one_line(&o.commit, "source")}),
+        &[("Exograph-Session", &other)],
+    );
+    assert_eq!(second.status, 200, "{}", second.body);
+    assert_eq!(
+        second.json()["served"],
+        json!({
+            "code": [format!("code://{REPO}/README.md@{}", o.commit)],
+            "notes": [], "commits": [], "tools": {"read": 1}
+        })
+    );
     // Without the header, a write is the credential's API session's, which served the
     // browsed note and nothing the composer read.
     let browsing = server.api(
@@ -987,17 +1183,30 @@ fn over_http_a_composers_write_records_what_its_session_served() {
     );
     assert_eq!(browsing.status, 200, "{}", browsing.body);
     assert_eq!(
-        served_notes(&browsing.json()),
-        ["org/handbook.md"],
-        "{}",
-        browsing.body
+        browsing.json()["served"],
+        json!({
+            "code": [], "commits": [], "tools": {"read": 1},
+            "notes": [{"vault": "org", "path": "handbook.md",
+                       "checksum": browsed.json()["loc"]["checksum"]}]
+        })
     );
-    // Each session has a write-log file of its own.
-    let logs: Vec<_> = walk_files(&root.join("vaults"))
+    // Each session has its own log and persists exactly the evidence it reports.
+    let mut logs: Vec<_> = walk_files(&root.join("vaults"))
         .into_iter()
         .filter(|path| path.to_string_lossy().contains("/.exograph/writes/"))
+        .map(|path| read_entry(&path))
         .collect();
-    assert_eq!(logs.len(), 2, "{logs:?}");
+    assert_eq!(logs.len(), 3, "{logs:?}");
+    for reply in [body, second.json(), browsing.json()] {
+        let index = logs
+            .iter()
+            .position(|entry| entry["id"] == reply["write_id"])
+            .unwrap_or_else(|| panic!("missing write {} in {logs:?}", reply["write_id"]));
+        let entry = logs.swap_remove(index);
+        assert_eq!(entry["served"], reply["served"]);
+        assert_eq!(entry["author"], reply["author"]["id"]);
+        assert_eq!(entry["after"], reply["checksum"]);
+    }
 }
 
 /// The files under `dir`, at any depth.
@@ -1071,6 +1280,160 @@ fn over_http_a_write_in_a_session_is_a_persons_stated_lines() {
     }
 }
 
+/// A call may already have its session turn and still be waiting behind UI writers.
+/// Cancelling it then must free the turn without writing a note or logging a call.
+#[test]
+fn cancelling_an_mcp_write_waiting_for_an_inspector_slot() {
+    let o = org();
+    let root = o.t.root.dir();
+    let server = Server::hosted(root, true);
+    let token = issue(root, "person:alice");
+    let auth = format!("Bearer {token}");
+    let mut mcp = Mcp::open(&server, &token);
+    let args = |i: usize| {
+        json!({
+            "note": format!("queued-{i}.md"), "title": format!("Queued {i}"),
+            "observations": one_line(&o.commit, "waiting")
+        })
+    };
+    let sessions: Vec<_> = (0..4).map(|_| server.opened(&token)).collect();
+    let held = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(root.join(".lock"))
+        .unwrap();
+    held.lock().unwrap();
+    let mut writers = Vec::new();
+    for (i, session) in sessions.iter().enumerate() {
+        writers.push(server.start_request(
+            "POST",
+            "/api/note_append",
+            &[
+                ("Authorization", &auth),
+                ("Content-Type", "application/json"),
+                ("Exograph-Session", session),
+            ],
+            &args(i).to_string(),
+        ));
+    }
+    // Each connection must still be waiting on the vault lock.
+    for writer in &writers {
+        writer
+            .set_read_timeout(Some(Duration::from_millis(100)))
+            .unwrap();
+        let err = writer.peek(&mut [0u8; 1]).unwrap_err();
+        assert!(matches!(
+            err.kind(),
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+        ));
+        writer.set_read_timeout(Some(ANSWER)).unwrap();
+    }
+    let id = mcp.next_id;
+    mcp.next_id += 1;
+    let call = server.send(
+        "POST",
+        "/mcp",
+        &[
+            ("Authorization", &auth),
+            ("Content-Type", "application/json"),
+            ("Accept", "application/json, text/event-stream"),
+            ("Mcp-Session-Id", mcp.session.as_ref().unwrap()),
+            ("MCP-Protocol-Version", "2025-06-18"),
+        ],
+        &json!({"jsonrpc":"2.0","id":id,"method":"tools/call",
+        "params":{"name":"note_append","arguments":args(4),
+        "_meta":{"io.modelcontextprotocol/clientInfo":{"name":"withdrawn","version":"1"}}}})
+        .to_string(),
+        Some(&|body| body.contains("id:")),
+    );
+    assert_eq!(call.status, 200);
+    assert!(message_with_id(&call.body, id).is_none());
+    let (status, _) = mcp.post(
+        &json!({"jsonrpc":"2.0","method":"notifications/cancelled",
+        "params":{"requestId":id,"reason":"test"}}),
+        None,
+    );
+    assert_eq!(status, 202);
+    // A later read in the same session can run while all four writes are still blocked.
+    assert!(!mcp.call("status", &json!({})).0);
+    // A stateless request waits for the same permit, even for schema validation.
+    let mut direct = server.start_request(
+        "POST",
+        "/mcp",
+        &[
+            ("Authorization", &auth),
+            ("Content-Type", "application/json"),
+            ("Accept", "application/json, text/event-stream"),
+            ("MCP-Protocol-Version", "2026-07-28"),
+            ("Mcp-Method", "tools/call"),
+            ("Mcp-Name", "note_append"),
+        ],
+        &json!({"jsonrpc":"2.0","id":10,"method":"tools/call","params":{
+            "name":"note_append","arguments":{}, "_meta":{
+                "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities":{},
+                "io.modelcontextprotocol/clientInfo":{"name":"direct","version":"1"}
+            }
+        }})
+        .to_string(),
+    );
+    direct
+        .set_read_timeout(Some(Duration::from_millis(300)))
+        .unwrap();
+    let mut reply = String::new();
+    let err = direct.read_to_string(&mut reply).unwrap_err();
+    assert!(matches!(
+        err.kind(),
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+    ));
+    assert!(message_with_id(&reply, 10).is_none(), "{reply}");
+    drop(held);
+    direct.set_read_timeout(Some(ANSWER)).unwrap();
+    direct.read_to_string(&mut reply).unwrap();
+    let result = message_with_id(&reply, 10).unwrap_or_else(|| panic!("{reply}"));
+    assert_eq!(result["result"]["isError"], true, "{result}");
+    for mut writer in writers {
+        let mut response = String::new();
+        writer.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    }
+    let vault = root.join("vaults/person/alice");
+    for i in 0..4 {
+        assert!(vault.join(format!("queued-{i}.md")).exists());
+    }
+    assert!(!vault.join("queued-4.md").exists());
+    // Recording is asynchronous. Wait for the two HTTP calls we expect.
+    let started = Instant::now();
+    loop {
+        let trace = server
+            .send(
+                "GET",
+                "/api/trace?own=1",
+                &[("Authorization", &auth)],
+                "",
+                None,
+            )
+            .json();
+        let events = trace["events"].as_array().unwrap();
+        let status = events
+            .iter()
+            .any(|e| e["tool"] == "status" && e["ok"] == true && e["client"] == "parity-check 1");
+        let writes: Vec<_> = events
+            .iter()
+            .filter(|e| e["tool"] == "note_append" && e["via"] != "ui")
+            .collect();
+        if status && !writes.is_empty() {
+            assert_eq!(writes.len(), 1, "{trace}");
+            assert_eq!(writes[0]["client"], "direct 1", "{trace}");
+            assert_eq!(writes[0]["ok"], false, "{trace}");
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_secs(5), "{trace}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 #[test]
 fn over_http_a_lines_write_sessions_and_mcp_sessions_share_one_cap() {
     let o = org();
@@ -1111,6 +1474,14 @@ fn over_http_a_lines_write_sessions_and_mcp_sessions_share_one_cap() {
     let full = refused.expect("the MCP session and the write sessions share the line's cap");
     assert_eq!(full.status, 429, "{}", full.body);
     assert_eq!(full.json()["error"]["code"], "refused");
+    assert_eq!(full.header("cache-control"), Some("no-store"));
+    assert_eq!(full.header("x-content-type-options"), Some("nosniff"));
+    assert!(
+        full.json()["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("DELETE /api/session/<id>")
+    );
     Contract::load().assert_valid("ErrorBody", &full.json(), "a full line");
     assert!(!open.is_empty(), "no write session opened");
     // The line is full for MCP too, and for both credentials; another line is not.
@@ -1350,6 +1721,35 @@ fn over_http_the_api_refuses_what_is_not_a_json_call() {
     let mut line = String::new();
     BufReader::new(stream).read_line(&mut line).unwrap();
     assert!(line.starts_with("HTTP/1.1 413"), "{line}");
+    // Route, method and media checks precede body collection.
+    for (route, status) in [("session", 405), ("unknown", 404), ("status", 415)] {
+        let mut stream = TcpStream::connect(&server.addr).unwrap();
+        stream.set_read_timeout(Some(ANSWER)).unwrap();
+        write!(
+            stream,
+            "POST /api/{route} HTTP/1.1\r\nHost: {}\r\nAuthorization: {auth}\r\n\
+             Content-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            server.addr,
+            limit + 1
+        )
+        .unwrap();
+        let mut line = String::new();
+        BufReader::new(stream).read_line(&mut line).unwrap();
+        assert!(
+            line.starts_with(&format!("HTTP/1.1 {status} ")),
+            "{route}: {line}"
+        );
+    }
+    let no_session = server.api(
+        &token,
+        "status",
+        &json!([]),
+        &[("Exograph-Session", "ended")],
+    );
+    assert_no_session(
+        &no_session,
+        "session selection precedes argument validation",
+    );
     let get = server.send("GET", "/api/search", &[("Authorization", &auth)], "", None);
     assert_eq!(get.status, 405);
     assert_eq!(get.header("allow"), Some("POST"));
@@ -1506,6 +1906,39 @@ fn exograph_ui_answers_what_the_tools_answer_for_its_person() {
             let over_api = server.api(&token, tool, &args, &[]);
             let mut body = comparable(tool, &over_api.json());
             let mut direct = comparable(tool, &direct);
+            // The two independent indexing passes can finish in different seconds.
+            // Check the second index's time against its own CLI, preserving every
+            // other comparison with the in-process reference.
+            if tool == "status"
+                && let Some(binary) = std::env::var_os("EXOGRAPH_UI_TEST_BIN")
+            {
+                let out = Command::new(binary)
+                    .args(["call", "--root"])
+                    .arg(&root)
+                    .args(["--as", who.chain, tool, &args.to_string()])
+                    .output()
+                    .unwrap();
+                assert!(out.status.success(), "{out:?}");
+                let cli: Value = serde_json::from_slice(&out.stdout).unwrap();
+                for (i, repo) in direct["repos"]
+                    .as_array_mut()
+                    .unwrap()
+                    .iter_mut()
+                    .enumerate()
+                {
+                    if repo.get("indexed_at").is_some() {
+                        let time = &cli["repos"][i]["indexed_at"];
+                        let indexed =
+                            exograph::util::parse_rfc3339(time.as_str().unwrap()).unwrap();
+                        assert!(
+                            o.sync_window.contains(&indexed),
+                            "{time} outside {:?}",
+                            o.sync_window
+                        );
+                        repo["indexed_at"] = time.clone();
+                    }
+                }
+            }
             // The server holds the indexer lease; the direct session is a reader.
             for answer in [&mut body, &mut direct] {
                 if let Some(server) = answer.get_mut("server") {
@@ -1650,7 +2083,7 @@ fn exograph_ui_starts_only_as_a_person_who_may_act() {
         ("person:dave", "dave"),
         ("person:nobody", "nobody"),
     ] {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_exograph"));
+        let mut command = Command::new(ui_binary::binary());
         command.args([
             "ui",
             "--root",
@@ -1666,7 +2099,7 @@ fn exograph_ui_starts_only_as_a_person_who_may_act() {
         assert!(err.contains(why), "{who}: {err}");
     }
     // Several people and no --as: the server cannot tell who you are, and says so.
-    let mut command = Command::new(env!("CARGO_BIN_EXE_exograph"));
+    let mut command = Command::new(ui_binary::binary());
     command
         .args(["ui", "--root", root.to_str().unwrap(), "--port", "0"])
         .env("USER", "nobody-here")
@@ -1708,7 +2141,7 @@ fn exograph_ui_open_hands_the_browser_a_private_page_not_the_token() {
         bin.display(),
         std::env::var("PATH").unwrap_or_default()
     );
-    let mut child = Command::new(env!("CARGO_BIN_EXE_exograph"))
+    let mut child = Command::new(ui_binary::binary())
         .args(["ui", "--root", root.to_str().unwrap()])
         .args(["--as", "person:carol", "--port", "0", "--open"])
         .env("PATH", path)

@@ -22,6 +22,7 @@ use crate::msg::push_debug;
 use crate::out::{AuthorOut, By, Group, Hit, name_of};
 use crate::read::text_of;
 ghost { use Rattle.core.specs.Sequences.Slice as slice };
+ghost { use Rattle.exo_notes_gate_rt.specs.Paging as paging };
 
 /// The most hits one search ranks; past this many the scan stops.
 pub const MAX_RANKED_HITS: usize = 100_000;
@@ -857,9 +858,15 @@ impl Ranking {
         self.hits.truncate(n);
     }
 
-    /// Builds hits `offset..offset + limit` in full, and says whether more follow.
+    /// Pass the same gate used to rank. Take up to `limit` ranked rows from `offset`
+    /// and build every eligible hit in order. Skips consume a slot. More means another
+    /// ranked row follows, even when the page is empty.
     pub fn page(&self, gate: &Gate, detailed: bool, offset: usize, limit: usize) -> Result<(Vec<Hit>, bool), Error>
         ensures { (p : _) → result ≡ Ok p → specs.all (λ h. specs.HitOf gate.now h) p.0 }
+        ensures projection {
+            (p : _) → result ≡ Ok p → paging.Projects gate.now self.now (paging.window self.now offset limit) p.0
+        }
+        ensures more { (p : _) → result ≡ Ok p → p.1 ≡ ltb (offset + limit) (length self.now.hits) }
     {
         let n = self.hits.len();
         let from = if offset < n { offset } else { n };
@@ -868,6 +875,7 @@ impl Ranking {
         let mut i = from;
         while i < to {
             let ranked = self.hits[i];
+            prove! { drop i (take to self.now.hits) ≡ ranked ∷ drop (i + 1) (take to self.now.hits) };
             i += 1;
             let at = ranked.note as usize;
             if at >= self.notes.len() {
@@ -879,6 +887,18 @@ impl Ranking {
             }
         }
         Ok((out, to < n))
+    }
+}
+
+// Exercise paging independently of the scan, including positions a scan never emits.
+#[cfg(test)]
+impl Ranking {
+    pub(crate) fn for_page_test(notes: Vec<VNote>) -> Ranking {
+        Ranking { notes, hits: Vec::new(), stopped: None, any: true }
+    }
+
+    pub(crate) fn push_tied(&mut self, note: u32, line: u32, words: u32) {
+        self.hits.push(Ranked { score: 1.0, note, line, words });
     }
 }
 
@@ -916,12 +936,16 @@ fn hit_by(gate: &Gate, note: VNote, obs: &ObsRow) -> Option<By>
 /// A ranked hit in full; `None` where the twin skips it.
 fn hit_of(gate: &Gate, note: VNote, ranked: &Ranked, detailed: bool, any: bool) -> Result<Option<Hit>, Error>
     ensures { (h : _) → result ≡ Ok (Some h) → specs.HitOf gate.now h }
+    ensures skipped { result ≡ Ok None → ¬ paging.Eligible gate.now note.id ranked.now.line }
+    ensures ranked_hit { (h : _) → result ≡ Ok (Some h) → paging.FromRow gate.now note.id ranked.now any h }
 {
     hit_parts(gate, note, ranked, detailed, any)
 }
 
 /// `hit_of`, clause by clause.
 fn hit_parts(gate: &Gate, note: VNote, ranked: &Ranked, detailed: bool, any: bool) -> Result<Option<Hit>, Error>
+    ensures skipped { result ≡ Ok None → ¬ paging.Eligible gate.now note.id ranked.now.line }
+    ensures ranked_hit { (h : _) → result ≡ Ok (Some h) → paging.FromRow gate.now note.id ranked.now any h }
     ensures place { (h : _) → result ≡ Ok (Some h) → specs.Shown gate.now h.loc }
     ensures note { (h : _) → result ≡ Ok (Some h) → specs.NoteAt gate.now note.id h.loc }
     ensures by { (h : _) → result ≡ Ok (Some h) → specs.ByOf gate.now h.by }
@@ -962,6 +986,9 @@ fn hit_parts(gate: &Gate, note: VNote, ranked: &Ranked, detailed: bool, any: boo
             superseded_by: Vec::new(),
         }));
     }
+    prove! {
+        specs.NoteSeen gate.now note.id → (n : _) → slice.HasAt (specs.parts gate.now).notes note.id n → ¬ (n.layer ≡ 0)
+    };
     let obs = match gate.obs_at(note, ranked.line) {
         Some(obs) => obs,
         None => return Ok(None),

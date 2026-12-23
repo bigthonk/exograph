@@ -9,7 +9,12 @@ use exo_json::Value;
 
 fn check(group: &str) {
     let program = Path::new(env!("CARGO_BIN_EXE_exograph"));
-    exo_compat::check(program, exo_compat::Program::Rewrite, group);
+    let build = if cfg!(feature = "ui") {
+        exo_compat::Program::Embedded
+    } else {
+        exo_compat::Program::Rewrite
+    };
+    exo_compat::check(program, build, group);
 }
 
 macro_rules! groups {
@@ -44,6 +49,7 @@ groups! {
     tools_status "tools-status"
     tools_symbol "tools-symbol"
     ui "ui"
+    ui_tools "ui-tools"
     usage "usage"
 }
 

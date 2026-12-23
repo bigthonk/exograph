@@ -88,23 +88,56 @@ _CASES = [
     ("credentials", [_INIT, "credential list --root r", "credential revoke --root r nosuch"], [0, 0, 1]),
     ("call", [_INIT, "call --root r status", "call --root r nosuch '{}'", "call --root r status 'not json'", "call --root r status '[1]'", "call --root r -- status '{}'"], [0, 0, 1, 1, 1, 0]),
     ("sync", [_INIT, "sync --root r", "sync --root r --repo nosuch"], [0, 0, 1]),
+    ("sync-open-index", [_INIT, "sync --root r"], [0, 0]),
     ("stdio-session", [_INIT, "serve --root r --as agent:cursor --for person:dan <in"], [0, 0]),
 ]
 
 _STEP = ('  env -i HOME="$T/s/home" USER=dan PATH="$T/s/empty" "$T/s/x/exograph" ' +
          '>>"$T/$1.out" 2>>"$T/$1.err" </dev/null %s; echo $? >>"$T/$1.codes"')
 
+# After the steps of these cases, the report lists what is under the index of each
+# program, with its kind and mode. The script runs under umask 022, and what a program
+# makes under the index is open to its owner only all the same (docs/CONTRACT.md,
+# section 1): directories 0700, files 0600. The second case starts with an `index/` and
+# an `index/rattle-v1/` that are there already, as `mkdir` makes them under that umask
+# (0755): they keep their modes, and what is made in them is private. The roots have no
+# repository (nothing here can make a mirror), so this is the lease and the vault's
+# pair. `find -printf` is GNU's: the native program is built for Linux only.
+_MODES = '  find r/index -printf "modes: $1: %y%m %p\\n" | LC_ALL=C sort >>"$REPORT"'
+_OPEN_INDEX = "  mkdir -p r/index/rattle-v1 && chmod 755 r/index r/index/rattle-v1"
+_MODES_CASES = {
+    "sync": [
+        "d700 r/index",
+        "d700 r/index/rattle-v1",
+        "d700 r/index/rattle-v1/vault",
+        "f600 r/index/rattle-v1/sync.lock",
+        "f600 r/index/rattle-v1/vault/index",
+        "f600 r/index/rattle-v1/vault/stamp",
+    ],
+    "sync-open-index": [
+        "d700 r/index/rattle-v1/vault",
+        "d755 r/index",
+        "d755 r/index/rattle-v1",
+        "f600 r/index/rattle-v1/sync.lock",
+        "f600 r/index/rattle-v1/vault/index",
+        "f600 r/index/rattle-v1/vault/stamp",
+    ],
+}
+
 # One shell function a case: `case_N rt|rust BINARY` runs its steps.
 _CASE_LINES = [
     line
     for i, case in enumerate(_CASES)
-    for line in ["case_%d() {" % i, '  start "$1" "$2"'] + [_STEP % step for step in case[1]] + ['  cd "$T"', "}"]
+    for line in ["case_%d() {" % i, '  start "$1" "$2"'] + ([_OPEN_INDEX] if case[0] == "sync-open-index" else []) +
+                [_STEP % step for step in case[1]] + ([_MODES] if case[0] in _MODES_CASES else []) + ['  cd "$T"', "}"]
 ]
 
 _SCRIPT = "\n".join([
     # A genrule's bash stops at the first failing command; here most steps fail on purpose.
     "set +e -u",
-    "T=$(mktemp -d)",
+    "umask 022",
+    # Without the setgid bit a directory would hand down to what is made in it.
+    'T=$(mktemp -d); chmod g-s "$T"',
     "start() {",
     '  rm -rf "$T/s"; mkdir -p "$T/s/x" "$T/s/home" "$T/s/work" "$T/s/empty"',
     '  cp "$2" "$T/s/x/exograph"; printf \'' + _SESSION + '\' >"$T/s/work/in"',
@@ -114,8 +147,12 @@ _SCRIPT = "\n".join([
     '  if cmp -s "$T/rt.out" "$T/rust.out" && cmp -s "$T/rt.err" "$T/rust.err" && cmp -s "$T/rt.codes" "$T/rust.codes"; then',
     '    echo "same: $1: exit $(tr "\\n" " " <"$T/rt.codes" | sed "s/ $//")" >>"$REPORT"',
     "  else",
-    '    echo "DIFFERENT: $1" >>"$REPORT"',
-    '    for part in codes out err; do diff "$T/rust.$part" "$T/rt.$part" >>"$REPORT"; done',
+    '    echo "different: $1: exit $(tr "\\n" " " <"$T/rt.codes" | sed "s/ $//")" >>"$REPORT"',
+    '    for part in codes out err; do',
+    '      if ! cmp -s "$T/rust.$part" "$T/rt.$part"; then',
+    '        echo "$part" >>"$REPORT"; diff "$T/rust.$part" "$T/rt.$part" >>"$REPORT"',
+    '      fi',
+    '    done',
     "  fi",
     "}",
 ] + _CASE_LINES + [
@@ -123,9 +160,50 @@ _SCRIPT = "\n".join([
     for i, case in enumerate(_CASES)
 ] + ['rm -rf "$T"'])
 
+# Only the dialect program serves the Inspector. Require the exact diff, on
+# the right stream, including the hunk positions. Usage errors have two
+# lines before the help, and serve-help-flag prints two copies back to back.
+_HELP_DIFF = """%s
+<   exograph serve --root <dir> --http <addr> [--allow-remote] [--allowed-host <name>]... [--ui]
+---
+>   exograph serve --root <dir> --http <addr> [--allow-remote] [--allowed-host <name>]...
+%s
+<       Origin header is refused, except as --ui allows. Writes are committed to each
+<       vault's git every [hosted] commit_seconds (default 30). --ui also serves the web
+<       UI: its pages at http://<addr>/ hold no data and need no token, and its API at
+<       /api/* takes the bearer token of each person's own credential, as /mcp does, and
+<       accepts an Origin only when it is this server itself.
+<   exograph ui [--root <dir>] [--as person:<name>] [--port <port>] [--open]
+<       Preview. Serve the web UI to one person on this machine, at http://127.0.0.1:<port>/
+<       (4747 by default, or a free port when it is taken; --port 0 picks one). It acts
+<       as --as, else as the root's one person or the one named like your login. It
+<       prints a link with a token made at start; only that link opens the UI. --open
+<       opens it in your browser.
+---
+>       Origin header is refused. Writes are committed to each vault's git every
+>       [hosted] commit_seconds (default 30).
+"""
+_HELP = "out\n" + _HELP_DIFF % ("15c15", "23,33c23,24")
+_USAGE_ERROR = "err\n" + _HELP_DIFF % ("17c17", "25,35c25,26")
+_EXPECTED_DIFF = {
+    "help": _HELP,
+    "help-short": _HELP,
+    "help-word-and-more": _HELP,
+    "credential-help": _HELP,
+    "credential-help-short": _HELP,
+    "serve-help-flag": _HELP + _HELP_DIFF % ("71c62", "79,89c70,71"),
+}
+
 _EXPECTED = "".join([
-    "same: %s: exit %s\n" % (case[0], " ".join([str(code) for code in case[2]]))
-    for case in _CASES
+    "%s%s: %s: exit %s\n%s" % (
+        "".join(["modes: %s: %s\n" % (program, entry) for program in ["rt", "rust"] for entry in _MODES_CASES.get(name, [])]),
+        "different" if delta else "same",
+        name,
+        " ".join([str(code) for code in codes]),
+        delta,
+    )
+    for name, steps, codes in _CASES
+    for delta in [_USAGE_ERROR if 2 in codes else _EXPECTED_DIFF.get(name, "")]
 ])
 
 genrule(
@@ -142,8 +220,8 @@ genrule(
     tags = ["runs_program"],
 )
 
-# Passes when both binaries gave the same output, error output and exit codes in every
-# case, and those exit codes are the ones listed above.
+# Require the listed exit codes and byte-for-byte agreement except for the exact
+# Inspector help differences above.
 file_test(
     name = "exograph_rt_vs_rust",
     size = "small",

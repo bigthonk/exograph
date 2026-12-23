@@ -72,6 +72,11 @@
    "kind": "deliberate",
    "what": "init leaves a server named exograph that Codex has already, which the original replaces. For every client it says whether that server is the one it would register, and if not what it runs and how to replace it. Its first prompt names Exograph."
   },
+  "exo_cli/16": {
+   "kind": "deliberate",
+   "what": "The Cargo browser opener is reaped. A spawn failure or nonzero exit in the first five seconds removes the redirect and points to the printed link. The original keeps the file until shutdown and only reports spawn failures. With --open, the Rattle build and Cargo skeleton print the link without launching a browser.",
+   "not_recorded": "The HTTP fixtures use the printed link. The platform tests substitute an opener and check its arguments, lifetime and failure modes."
+  },
   "exo_mcp/1": {
    "kind": "deliberate",
    "what": "Calls on one session run one at a time, and there is no session_busy.",
@@ -118,10 +123,19 @@
    "what": "Exchanges are checked and counted under one lock.",
    "not_recorded": "It takes exchanges that overlap."
   },
+  "exo_mcp/11": {
+   "kind": "deliberate",
+   "what": "A tool panic in a Cargo build ends stdio or returns a generic internal error over HTTP.",
+   "not_recorded": "No fixture makes a tool panic."
+  },
+  "exo_mcp/12": {
+   "kind": "deliberate",
+   "what": "For duplicate request IDs, cancellation selects the last matching request retained for replay.",
+   "not_recorded": "No fixture has two outstanding requests with the same ID."
+  },
   "exo_tools/1": {
-   "kind": "gap",
-   "issue": 348,
-   "what": "sync fetches over https and http only, with the password in the URL only: not from a path, a file URL or ssh, and not with a credential helper. What goes wrong is said in other words than git's."
+   "kind": "deliberate",
+   "what": "The Cargo binary lists refs before cloning and reports the failed Git command with a short reason, keeping URLs and helper output out of the report."
   },
   "exo_tools/2": {
    "kind": "deliberate",
@@ -172,10 +186,9 @@
    "what": "The indexer has a lease of its own, one thread, and repairs no damaged file.",
    "not_recorded": "The suite holds both programs' leases, so that what a server says does not hang on its indexer. The first sync of a server is recorded, and is the same (stdio.json)."
   },
-  "exograph/ui": {
-   "kind": "gap",
-   "issue": 350,
-   "what": "There is no web UI: not `exograph ui`, not `serve --ui`, not `/api/*`, and no word of them in --help."
+  "exograph/fallback": {
+   "kind": "deliberate",
+   "what": "Without embedded assets the build instructions name the rewrite workspace and package."
   }
  }
 }

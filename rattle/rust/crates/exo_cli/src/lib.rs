@@ -29,8 +29,10 @@
 #![allow(clippy::never_loop)]
 #![allow(clippy::manual_flatten)]
 
+mod api;
 pub mod args;
 pub mod clients;
+mod events;
 pub mod fit;
 pub mod init;
 pub mod run;
@@ -39,7 +41,7 @@ pub mod status;
 pub mod tools;
 
 pub use args::{Command, USAGE, Who, parse_args, utf8_args};
-pub use clients::{Client, Env, Launch, NoRunner, Outcome, RunOutput, Runner, add_server};
+pub use clients::{BrowserOpener, Client, Env, Launch, NoRunner, Outcome, RunOutput, Runner, add_server};
 pub use fit::{ANSWER_MAX_BYTES, fit_answer};
 pub use init::{InitEnv, InitOptions, InitReport, OpenRoot, init, open_root};
 pub use run::{EXIT_FAILED, EXIT_OK, EXIT_USAGE, Failure, Platform, run_main, run_process, run_process_with};

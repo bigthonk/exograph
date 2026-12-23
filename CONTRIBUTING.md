@@ -1,8 +1,11 @@
 # Contributing to Exograph
 
-Thank you for looking. Exograph is pre-alpha: the contract in `docs/CONTRACT.md` is still
-a draft, and things change quickly. Open an issue before starting anything large, so that
-the work fits the plan in `KICKOFF.md` and `docs/VISION.md`.
+**New here?** [Run the offline demo and a first test](docs/contributing/README.md)
+or [choose a starter task](docs/contributing/starters.md). Neither needs an AI account.
+
+Exograph is pre-alpha. The [v2 contract is frozen](docs/decisions/2026-12-05-contract-v2-frozen.md).
+Open an issue before starting anything large, so that the work fits the plan in
+`KICKOFF.md` and `docs/VISION.md`.
 
 ## Sign off every commit (DCO)
 
@@ -46,6 +49,20 @@ The web UI is built with Node 22.12 or later, in `ui/` (`ui/README.md`):
 cd ui && npm ci && npm run check   # lint, typecheck, test, build into ui/dist
 cargo build --features ui          # embeds ui/dist; without the feature, pages say how to build it
 ```
+
+To include the [offline browser demo](site/demo/README.md) and all
+[UI journeys](ui/e2e/README.md), run these commands from the repository root
+with Rust and Node installed.
+
+```sh
+(cd ui && npm ci && npx playwright install chromium-headless-shell)
+ui/scripts/check-web.sh
+```
+
+The script runs `npm run check`, tests the demo, then builds the portable Rust binary
+with that UI and runs the journeys in strict mode. On Linux, add `--with-deps` to
+the Playwright install command if Chromium needs system libraries. Keep
+`target/ui-e2e/` private, including `run.log`. Failures can include sign-in links.
 
 The audit's reproducers of findings still open are `#[ignore]`d tests in
 `tests/audit_p0_*.rs` and `tests/audit_p1_*.rs`. `cargo test --locked --test

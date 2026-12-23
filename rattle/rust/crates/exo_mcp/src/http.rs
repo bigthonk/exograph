@@ -24,7 +24,7 @@ use crate::jsonrpc::{self, DecodeError, INVALID_REQUEST, Incoming, Outgoing, PAR
 use crate::limits::{
     Attempts, CALLS_GRACE, EXCHANGE_BODY_LIMIT, FAILED_ATTEMPT_WINDOW, Lines, MAX_BODY,
     MAX_EXCHANGES_PER_WINDOW, MAX_FAILED_ATTEMPTS, MAX_FAILED_PER_SOURCE, MAX_LIVE_EXCHANGED,
-    MAX_WAITING_CALLS, REFUSAL_FLOOR, SESSION_IDLE, SessionCaps, no_room, whole_seconds,
+    MAX_WAITING_CALLS, REFUSAL_FLOOR, SESSION_IDLE, NoRoom, SessionCaps, no_room, whole_seconds,
 };
 use crate::serde_text;
 use crate::schema::Catalog;
@@ -56,6 +56,11 @@ pub trait Host: Send + Sync + 'static {
     fn org(&self) -> Result<Org, String>;
     /// The tools of one new session.
     fn open(&self) -> Self::Tools;
+    /// Open UI write sessions in the given credential line and in total.
+    /// Called under the MCP session lock, also held while a write session opens.
+    fn write_sessions(&self, _line: &str) -> (usize, usize) {
+        (0, 0)
+    }
     /// One line for the operator's log.
     fn log(&self, _line: &str) {}
     /// An error text as a client may see it: the reference takes the root's path out.
@@ -187,6 +192,9 @@ struct Asked {
     /// The stream's number in the session.
     number: u64,
     id: RequestId,
+    // Only an explicit cancellation withdraws a call from shared admission.
+    // A lost stream or a deleted session still lets it run.
+    cancelled: AtomicBool,
     part: Mutex<Part>,
 }
 
@@ -207,7 +215,7 @@ struct Ended {
 
 /// A tool call that waits for its turn in its session.
 struct Turn {
-    number: u64,
+    asked: Arc<Asked>,
     call: ToolCall,
     caller: Caller,
     /// Shared with the call's stream, so that a stop waits for a call whose client is
@@ -273,23 +281,28 @@ impl<T> Live<T> {
     /// The client cancelled its request `id` (`notifications/cancelled`): its stream ends
     /// without an answer, and a call that waits leaves the queue. One that runs is not
     /// interrupted.
-    fn cancel(&self, id: &RequestId) {
+    fn cancel(&self, id: &RequestId, gate: &Gate) {
         {
             let mut signal = lock(&self.signal);
             // Of requests with one id, which a client must not send, the last one counts.
             let number = match signal.asked.iter().rev().find(|asked| asked.id == *id) {
-                Some(asked) if lock(&asked.part).ended.is_none() => asked.number,
+                Some(asked) if lock(&asked.part).ended.is_none() => {
+                    if !gate.try_cancel(&asked.cancelled) {
+                        return;
+                    }
+                    asked.number
+                }
                 _ => return,
             };
             signal.end(number, None);
-            signal.waiting.retain(|turn| turn.number != number);
+            signal.waiting.retain(|turn| turn.asked.number != number);
         }
         self.changed.notify_all();
     }
 }
 
 /// The turn of one call. Dropping it answers the call and gives the turn to the next one.
-/// That a call has no answer by then means that its tool panicked, or that no thread
+/// A call can have no answer if it was cancelled, its tool panicked or no thread
 /// could be started for it.
 struct Running<T: Tools + Send + 'static> {
     live: Arc<Live<T>>,
@@ -299,10 +312,11 @@ struct Running<T: Tools + Send + 'static> {
 
 impl<T: Tools + Send + 'static> Running<T> {
     fn run(&mut self) {
-        let Turn { call, caller, .. } = &self.turn;
-        let client = call.announce(&mut lock(&self.live.state));
-        let answer = call.run(client.as_ref(), Some(caller), &mut *lock(&self.live.tools));
-        self.answer = Some(answer);
+        let Turn { call, caller, asked, .. } = &self.turn;
+        self.answer = lock(&self.live.tools).with_http_admission(&call.name, &asked.cancelled, |tools| {
+            let client = call.announce(&mut lock(&self.live.state));
+            call.run(client.as_ref(), Some(caller), tools)
+        });
     }
 }
 
@@ -312,7 +326,7 @@ impl<T: Tools + Send + 'static> Drop for Running<T> {
             Some(answer) => answer,
             None => self.turn.call.answer(Err(ToolError::internal("the call did not finish"))),
         };
-        next_turn(&self.live, self.turn.number, &answer);
+        next_turn(&self.live, self.turn.asked.number, &answer);
     }
 }
 
@@ -359,6 +373,40 @@ struct Entry<T> {
 struct Gate {
     passing: Mutex<Passing>,
     idle: Condvar,
+}
+
+impl Gate {
+    // A cancellation POST may itself have entered before shutdown. Decide
+    // when it reaches the call, under the same lock that closes admission.
+    // Release that lock before ending the stream can drop an InFlight.
+    fn try_cancel(&self, cancelled: &AtomicBool) -> bool {
+        let passing = lock(&self.passing);
+        if passing.closed {
+            return false;
+        }
+        cancelled.store(true, Ordering::Release);
+        true
+    }
+
+    fn close(&self, stopping: &AtomicBool) {
+        let mut passing = lock(&self.passing);
+        passing.closed = true;
+        stopping.store(true, Ordering::SeqCst);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn an_in_flight_cancel_must_reach_the_call_before_shutdown() {
+    let gate = Arc::new(Gate::default());
+    let _notification = InFlight::enter(&gate, false).unwrap();
+    let early = AtomicBool::new(false);
+    let late = AtomicBool::new(false);
+    assert!(gate.try_cancel(&early));
+    gate.close(&AtomicBool::new(false));
+    assert!(!gate.try_cancel(&late));
+    assert!(early.load(Ordering::Acquire));
+    assert!(!late.load(Ordering::Acquire));
 }
 
 #[derive(Default)]
@@ -426,11 +474,11 @@ pub struct Stream<T: Tools> {
 }
 
 pub(crate) fn priming(id: &str) -> Event {
-    Event { event: None, data: Some(String::new()), id: Some(id.to_string()), retry: Some(RETRY_MS) }
+    Event { comment: None, event: None, data: Some(String::new()), id: Some(id.to_string()), retry: Some(RETRY_MS) }
 }
 
 fn answer_event(text: &str, number: u64) -> Event {
-    Event { event: None, data: Some(text.to_string()), id: Some(format!("1/{number}")), retry: None }
+    Event { comment: None, event: None, data: Some(text.to_string()), id: Some(format!("1/{number}")), retry: None }
 }
 
 fn fixed<T: Tools>(mut events: Vec<Event>) -> Stream<T> {
@@ -468,14 +516,17 @@ fn ask<T: Tools + Send + 'static>(
         }
         let number = signal.streams;
         signal.streams = signal.streams.saturating_add(1);
-        let asked = Arc::new(Asked { number, id, part: Mutex::new(Part { reader: 0, ended: None, in_flight: Some(in_flight.clone()) }) });
+        let asked = Arc::new(Asked {
+            number, id, cancelled: AtomicBool::new(false),
+            part: Mutex::new(Part { reader: 0, ended: None, in_flight: Some(in_flight.clone()) }),
+        });
         signal.asked.push(asked.clone());
         match call {
             Some(call) if signal.running && signal.waiting.len() >= MAX_WAITING_CALLS => {
                 answer = Some(call.answer(Err(session_busy())));
             }
             Some(call) => {
-                let turn = Turn { number, call, caller, _in_flight: in_flight.clone() };
+                let turn = Turn { asked: asked.clone(), call, caller, _in_flight: in_flight.clone() };
                 if signal.running {
                     signal.waiting.push_back(turn);
                 } else {
@@ -815,6 +866,10 @@ impl<H: Host> Hosted<H> {
         hosted
     }
 
+    pub fn hosts(&self) -> &[AllowedHost] {
+        &self.settings.hosts
+    }
+
     pub fn host(&self) -> &H {
         &self.host
     }
@@ -857,8 +912,7 @@ impl<H: Host> Hosted<H> {
 
     /// From now on every request is answered `503`, and standing streams end.
     pub fn begin_stop(&self) {
-        self.stopping.store(true, Ordering::SeqCst);
-        lock(&self.gate.passing).closed = true;
+        self.gate.close(&self.stopping);
         for entry in lock(&self.sessions).iter() {
             entry.live.close();
         }
@@ -920,13 +974,13 @@ impl<H: Host> Hosted<H> {
 
     /// Refuses a request whose token was not accepted: counts it, waits out the floor,
     /// and answers `429` when the key was already locked, else `401`.
-    fn refuse(
+    fn refuse<S>(
         &self,
         source: Option<&str>,
         presented: Option<&str>,
         locked: Option<Duration>,
         started: Instant,
-    ) -> Answered<H> {
+    ) -> Response<S> {
         let seconds = self.settings.window.as_secs();
         if let Some(source) = source {
             if lock(&self.by_source).failed(source, started) {
@@ -995,9 +1049,87 @@ impl<H: Host> Hosted<H> {
         None
     }
 
-    fn room_refusal(&self, sessions: &[Entry<H::Tools>], line: &str) -> Option<Answered<H>> {
+    /// Common authentication and failed-attempt budget of the hosted transports.
+    /// The caller still has to check Host and the Origin policy of its route.
+    pub fn authenticate<S>(&self, head: &Head, peer: SocketAddr) -> Result<(Credential, String, Org, i64), Response<S>> {
+        if self.stopping.load(Ordering::SeqCst) {
+            return Err(Response::text(503, STOPPING));
+        }
+        let started = Instant::now();
+        let now = self.host.now();
+        let source = policy::source_of(peer.ip()).name();
+        let token = policy::bearer(head);
+        let presented = match token.and_then(exo_access::token::token_id) {
+            Some(id) => Some(format!("{source} {id}")),
+            None => None,
+        };
+        let mut locked = None;
+        if token.is_some() {
+            locked = lock(&self.by_source).blocked(&source, started);
+            if locked.is_none() {
+                if let Some(key) = &presented {
+                    locked = lock(&self.attempts).blocked(key, started);
+                }
+            }
+        }
+        let checked = match token {
+            Some(token) => credential::authenticate_line(&self.host.store(), token, now),
+            None => None,
+        };
+        let Some((credential, top)) = checked else {
+            let source = if token.is_some() { Some(source.as_str()) } else { None };
+            return Err(self.refuse(source, presented.as_deref(), locked, started));
+        };
+        let org = match self.host.org() {
+            Ok(org) => org,
+            Err(why) => {
+                self.host.log(&format!("cannot read exograph.toml, refusing requests: {why}"));
+                return Err(error_json(
+                    503,
+                    &ToolError::internal("the server's config cannot be read"),
+                ));
+            }
+        };
+        if reach(&org, &credential.chain).is_err() {
+            return Err(self.refuse(Some(&source), presented.as_deref(), locked, started));
+        }
+        if let Some(key) = &presented {
+            lock(&self.attempts).succeeded(key);
+        }
+        Ok((credential, top, org, now))
+    }
+
+    /// The Inspector also checks this before serving static assets.
+    pub fn is_stopping(&self) -> bool {
+        self.stopping.load(Ordering::SeqCst)
+    }
+
+    /// Count an API call in the same shutdown grace period as MCP.
+    pub fn during_call<S>(&self, run: impl FnOnce() -> Response<S>) -> Response<S> {
+        let Some(_call) = InFlight::enter(&self.gate, true) else {
+            return Response::text(503, STOPPING);
+        };
+        run()
+    }
+
+    /// The same admission lock for both ways to acquire a session slot.
+    pub fn open_write_session<T>(&self, line: &str, open: impl FnOnce() -> T) -> Result<T, NoRoom> {
+        let mut sessions = lock(&self.sessions);
+        self.sweep(&mut sessions, Instant::now());
+        match self.full(&sessions, line) {
+            Some(reason) => Err(reason),
+            None => Ok(open()),
+        }
+    }
+
+    fn full(&self, sessions: &[Entry<H::Tools>], line: &str) -> Option<NoRoom> {
         let mine = sessions.iter().filter(|entry| entry.line == line).count();
-        let refusal = no_room(mine, sessions.len(), self.settings.caps)?;
+        let (writes, total) = self.host.write_sessions(line);
+        no_room(mine + writes, sessions.len() + total, self.settings.caps)
+    }
+
+    fn room_refusal<S>(&self, sessions: &[Entry<H::Tools>], line: &str) -> Option<Response<S>> {
+        let refusal = self.full(sessions, line)?;
         Some(error_json(refusal.status(), &ToolError::refused(&refusal.message())))
     }
 
@@ -1169,7 +1301,7 @@ impl<H: Host> Hosted<H> {
             checks::validate_standard_headers(head, &message)?;
             let Incoming::Request(request) = message else {
                 if let Some(id) = session::cancels(&message) {
-                    live.cancel(&id);
+                    live.cancel(&id, &self.gate);
                 }
                 return Ok(Response::new(202));
             };
@@ -1254,8 +1386,18 @@ impl<H: Host> Hosted<H> {
         };
         let state = Session::direct(self.settings.server.clone(), version);
         let mut tools = self.host.open();
-        let step = session::handle(state, Incoming::Request(request), Some(caller), &mut tools);
-        let Some(first) = step.out.into_iter().next() else {
+        // Stateless calls have no session queue or cancellation notification,
+        // but take the same server-wide permit before validating arguments.
+        let answer = match session::begin(state, Incoming::Request(request), tools.catalog()) {
+            Begun::Done(step) => step.out.into_iter().next(),
+            Begun::Call(mut state, call) => {
+                tools.with_http_admission(&call.name, &AtomicBool::new(false), |tools| {
+                    let client = call.announce(&mut state);
+                    call.run(client.as_ref(), Some(caller), tools)
+                })
+            }
+        };
+        let Some(first) = answer else {
             return plain(500, "Internal Server Error: empty response");
         };
         let status = checks::jsonrpc_http_status(&first, malformed);
@@ -1349,50 +1491,11 @@ impl<H: Host> exo_http::Handler for Hosted<H> {
     /// The reference's `route`: the token first, then `Host` and `Origin`, then the
     /// path, and for `/mcp` everything that can be said from the head.
     fn admit(&self, head: &Head, peer: SocketAddr) -> Admission<Ticket, Stream<H::Tools>> {
-        if self.stopping.load(Ordering::SeqCst) {
-            return Admission::Reject(Response::text(503, STOPPING));
-        }
         let started = Instant::now();
-        let now = self.host.now();
-        let source = policy::source_of(peer.ip()).name();
-        let token = policy::bearer(head);
-        let presented = match token.and_then(exo_access::token::token_id) {
-            Some(id) => Some(format!("{source} {id}")),
-            None => None,
+        let (credential, top, org, now) = match self.authenticate(head, peer) {
+            Ok(access) => access,
+            Err(refused) => return Admission::Reject(refused),
         };
-        let mut locked = None;
-        if token.is_some() {
-            locked = lock(&self.by_source).blocked(&source, started);
-            if locked.is_none() {
-                if let Some(key) = &presented {
-                    locked = lock(&self.attempts).blocked(key, started);
-                }
-            }
-        }
-        let checked = match token {
-            Some(token) => credential::authenticate_line(&self.host.store(), token, now),
-            None => None,
-        };
-        let Some((credential, top)) = checked else {
-            let source = if token.is_some() { Some(source.as_str()) } else { None };
-            return Admission::Reject(self.refuse(source, presented.as_deref(), locked, started));
-        };
-        let org = match self.host.org() {
-            Ok(org) => org,
-            Err(why) => {
-                self.host.log(&format!("cannot read exograph.toml, refusing requests: {why}"));
-                return Admission::Reject(error_json(
-                    503,
-                    &ToolError::internal("the server's config cannot be read"),
-                ));
-            }
-        };
-        if reach(&org, &credential.chain).is_err() {
-            return Admission::Reject(self.refuse(Some(&source), presented.as_deref(), locked, started));
-        }
-        if let Some(key) = &presented {
-            lock(&self.attempts).succeeded(key);
-        }
         if let Some(refusal) = policy::refused_host_or_origin(head, &self.settings.hosts) {
             return Admission::Reject(error_json(403, &ToolError::refused(refusal.message())));
         }

@@ -101,6 +101,12 @@ export class AtlasEngine {
   private camera: Camera = { x: 0, y: 0, zoom: 0.3 };
   private viewport: Viewport = { width: 0, height: 0 };
   private fitted = false;
+  /**
+   * Whether the view is still the first fit, which nobody has moved or chosen anything
+   * in. The page around the canvas can settle after the map has arrived, so until then
+   * a new size is fitted again.
+   */
+  private untouched = true;
   private hovered: string | null = null;
   private frame = 0;
   private palette: Palette | null = null;
@@ -207,6 +213,7 @@ export class AtlasEngine {
   }
 
   private setCamera(next: Camera, animate = false) {
+    this.untouched = false;
     const duration = animate ? readDuration('--duration-slow') : 0;
     const now = performance.now();
     if (duration > 0) {
@@ -236,6 +243,7 @@ export class AtlasEngine {
 
   /** Brings a note into view, zooming in enough to draw discs if needed. */
   revealNote(key: string) {
+    this.untouched = false;
     const note = this.inputs.scene.notes.get(key);
     if (!note) return;
     if (this.camera.zoom < 0.5) this.setCamera({ x: note.x, y: note.y, zoom: 0.8 }, true);
@@ -246,6 +254,7 @@ export class AtlasEngine {
 
   /** Brings an island into view. */
   revealVault(id: string) {
+    this.untouched = false;
     const island = this.inputs.scene.world.byId.get(id);
     if (!island) return;
     if (!isOnScreen(this.camera, this.viewport, island.cx, island.cy, 32)) {
@@ -286,7 +295,8 @@ export class AtlasEngine {
     this.canvas.height = Math.max(1, Math.round(rect.height * dpr));
     this.canvas.style.width = `${rect.width}px`;
     this.canvas.style.height = `${rect.height}px`;
-    if (!this.fitted && rect.width > 0 && this.inputs.scene.world.islands.length > 0) {
+    const first = !this.fitted || (this.untouched && this.inputs.selected === null);
+    if (first && rect.width > 0 && this.inputs.scene.world.islands.length > 0) {
       this.fitted = true;
       this.camera = fitBounds(this.inputs.scene.world.bounds, this.viewport);
     }
@@ -602,6 +612,7 @@ export class AtlasEngine {
     const onDown = (event: PointerEvent) => {
       if (event.pointerType === 'mouse' && event.button !== 0) return;
       canvas.setPointerCapture(event.pointerId);
+      this.untouched = false;
       const at = local(event);
       pointers.set(event.pointerId, at);
       this.flight = null;

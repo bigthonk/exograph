@@ -1,0 +1,7 @@
+schema       = 2
+organisation = "acme"
+
+[people.alice]
+
+[agents.alice-assistant]
+owner = "person:alice"

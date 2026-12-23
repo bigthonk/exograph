@@ -291,7 +291,8 @@ impl Gate {
 
     /// The decision for the vault at place `v` of the index.
     fn admit_at(&self, v: u32) -> bool
-        ensures { result ≡ true → specs.Visible self.now v }
+        ensures shown { result ≡ true → specs.Visible self.now v }
+        ensures complete { specs.Visible self.now v → result ≡ true }
     {
         let i = v as usize;
         if i >= self.seen.len() {
@@ -448,6 +449,7 @@ impl Gate {
             (r : _) → result ≡ Some r
             → slice.HasAt (specs.parts self.now).notes note.id r.now × specs.Visible self.now r.now.vault
         }
+        ensures paging { result ≡ None → ¬ specs.NoteSeen self.now note.id }
     {
         let p = self.snap.index.parts();
         let i = note.id as usize;
@@ -461,6 +463,13 @@ impl Gate {
     /// The notes of a vault, in id order (path order: the index is sealed).
     pub fn notes(&self, vault: VVault) -> Vec<VNote>
         ensures { specs.all (λ x. specs.NoteOf self.now x.id vault.v) result }
+        ensures complete {
+            specs.Visible self.now vault.v →
+            result ≡ specs.notes_from vault.v 0 (specs.parts self.now).notes
+        }
+        ensures member {
+            (id : ℕ) → specs.NoteOf self.now id vault.v → specs.In result (record { id = id })
+        }
     {
         let p = self.snap.index.parts();
         let mut out: Vec<VNote> = Vec::new();
@@ -551,6 +560,10 @@ impl Gate {
             (b : _) → result ≡ Some b
             → (r : _) × slice.HasAt (specs.parts self.now).notes note.id r × specs.Visible self.now r.vault
               × (specs.sha256 b.now ≡ r.checksum) × slice.HasAt self.now.snap.texts note.id (Some b.now)
+        }
+        ensures paging {
+            result ≡ None → specs.NoteSeen self.now note.id
+            → (b : _) → ¬ slice.HasAt self.now.snap.texts note.id (Some b)
         }
     {
         match self.row(note) {
@@ -739,6 +752,10 @@ impl Gate {
         ensures {
             (o : _) → result ≡ Some o
             → (o.note ≡ note.id) × (o.line ≡ line) × specs.In (specs.parts self.now).obs o × specs.NoteSeen self.now note.id
+        }
+        ensures paging {
+            result ≡ None → specs.NoteSeen self.now note.id
+            → (o : _) → specs.In (specs.parts self.now).obs o → o.note ≡ note.id → o.line ≡ line → ⊥
         }
     {
         let p = self.snap.index.parts();
@@ -968,6 +985,7 @@ impl Gate {
               × (l.note ≡ specs.string (specs.parts self.now) r.path) × (l.checksum ≡ specs.sum_text r.checksum)
               × (l.lines ≡ None) × (l.line_id ≡ None)
         }
+        ensures paging { result ≡ None → ¬ specs.NoteSeen self.now note.id }
     {
         let p = self.snap.index.parts();
         let row = self.row(note)?;
@@ -995,6 +1013,7 @@ impl Gate {
               × (l.note ≡ specs.string (specs.parts self.now) r.path) × (l.checksum ≡ specs.sum_text r.checksum)
               × (l.lines ≡ lines) × (l.line_id ≡ specs.opt_now (λ s. s.now) line_id)
         }
+        ensures paging { result ≡ None → ¬ specs.NoteSeen self.now note.id }
     {
         let mut loc = self.loc(note)?;
         loc.lines = lines;
@@ -1013,6 +1032,7 @@ impl Gate {
               × (l.note ≡ specs.string (specs.parts self.now) r.path) × (l.checksum ≡ specs.sum_text r.checksum)
               × (l.lines ≡ Some (line, line)) × (l.line_id ≡ specs.opt_now (λ s. s.now) line_id)
         }
+        ensures paging { result ≡ None → ¬ specs.NoteSeen self.now note.id }
     {
         self.loc_with(note, Some((line, line)), line_id)
     }
