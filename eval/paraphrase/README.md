@@ -31,8 +31,9 @@ comparison neither imports nor supplies these cases.
   and limit 100. The entire corpus fits on one page. There is no query
   expansion, second lookup or model judgment.
 - `expected.tsv` pins the current answer independently by vault, path
-  and one-based source line. An evidence fragment checks that the line
-  still holds the fact. An old value, rejected proposal or alias alone
+  and one-based source line. An answer fragment checks that the line
+  still holds the fact. Each hit's checksum must match the fixture bytes.
+  An old value, rejected proposal or alias alone
   cannot satisfy the pin. Four tasks have no accessible answer (`-`).
 - Scout acts for Lee. Ren's private note has the same path as a shared
   note and contains an exact distractor and a private-only fact. The
@@ -43,7 +44,8 @@ comparison neither imports nor supplies these cases.
   the server's complete ranking. Both pay for the same response. The
   partial column counts flagged responses, including those discarded.
 - Recall at 1 and 5 uses every answerable task in the class. Rank is the
-  first matching location's position starting at 1. A dash means no match,
+  first matching location's position starting at 1. Title-only hits occupy
+  a rank and cannot satisfy a line pin. A dash means no match,
   and mean rank includes only found locations. Bytes are the UTF-8 size
   of the actual MCP text block, counted once, averaged over all tasks.
 - Treating the first hit as the answer is a retrieval proxy. **Wrong-current**

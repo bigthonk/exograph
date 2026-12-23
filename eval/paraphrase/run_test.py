@@ -2,7 +2,7 @@
 
 import json
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import run
 
@@ -28,6 +28,14 @@ class Holdout(unittest.TestCase):
         self.assertEqual(run.score(TARGET, []), ("abstain", None))
         self.assertEqual(run.score(None, []), ("abstain", None))
         self.assertEqual(run.score(None, [OTHER]), ("false-positive", None))
+
+    def test_alias_alone_is_not_a_current_answer(self):
+        questions = run.table("questions.tsv")
+        pins = run.table("expected.tsv")
+        pins["15"].update(note="sources/planning.md", line="3")
+        with patch.object(run, "table", side_effect=[questions, pins]):
+            with self.assertRaisesRegex(ValueError, "15: pinned evidence moved"):
+                run.cases()
 
     def test_partial_is_a_view_of_words(self):
         words = run.Response([OTHER, TARGET], 120, True)
@@ -64,6 +72,21 @@ class Holdout(unittest.TestCase):
         body.update(vaults=["org"], more=True, cursor="next")
         with self.assertRaisesRegex(RuntimeError, "incomplete search"):
             answer()
+        body.pop("cursor")
+        body.update(more=False, cut=True)
+        with self.assertRaisesRegex(RuntimeError, "incomplete search"):
+            answer()
+
+    def test_private_checksum_cannot_pass_for_a_shared_hit(self):
+        note = "sources/operations.md"
+        loc = {"vault": "org", "note": note, "lines": [2, 2],
+               "checksum": run.FIXTURES[run.PRIVATE, note][0]}
+        with self.assertRaisesRegex(RuntimeError, "checksum"):
+            run.location(loc)
+        loc["checksum"] = run.FIXTURES["org", note][0]
+        pin = run.location(loc)
+        del loc["lines"]
+        self.assertEqual(run.score(pin, [run.location(loc), pin]), ("wrong-current", 2))
 
 
 if __name__ == "__main__":

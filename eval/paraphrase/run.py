@@ -5,6 +5,7 @@ import argparse
 from collections import defaultdict
 from contextlib import contextmanager
 import csv
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -28,6 +29,20 @@ owner = "person:lee"
 PRIVATE = "person/ren"
 
 
+def fixtures():
+    notes = {}
+    for vault in ("org", PRIVATE):
+        root = HERE / "vaults" / vault
+        for path in root.rglob("*.md"):
+            data = path.read_bytes()
+            checksum = "sha256:" + hashlib.sha256(data).hexdigest()
+            notes[vault, path.relative_to(root).as_posix()] = (checksum, data.decode().splitlines())
+    return notes
+
+
+FIXTURES = fixtures()
+
+
 def table(name):
     with (HERE / name).open(encoding="utf-8", newline="") as f:
         rows = list(csv.DictReader(f, delimiter="\t"))
@@ -48,7 +63,7 @@ def cases():
         pin = None
         if row["vault"] != "-":
             vault, note, line = row["vault"], row["note"], int(row["line"])
-            lines = (HERE / "vaults" / vault / note).read_text(encoding="utf-8").splitlines()
+            _, lines = FIXTURES[vault, note]
             if not 1 <= line <= len(lines) or not row["evidence"] or row["evidence"] not in lines[line - 1]:
                 raise ValueError(f"{ident}: pinned evidence moved")
             pin = (vault, note, line)
@@ -64,6 +79,25 @@ class Response(NamedTuple):
     partial: bool
 
 
+def location(loc):
+    vault, note = loc["vault"], loc["note"]
+    checksum, lines = FIXTURES[vault, note]
+    if loc["checksum"] != checksum:
+        raise RuntimeError(f"unexpected checksum for {vault}/{note}")
+    if "lines" not in loc:
+        return vault, note, None  # Title hits occupy a rank but cannot satisfy a line pin.
+    start, end = loc["lines"]
+    if not 1 <= start == end <= len(lines):
+        raise RuntimeError(f"unexpected source span for {vault}/{note}")
+    return vault, note, start
+
+
+def was_cut(value):
+    if isinstance(value, dict):
+        return value.get("cut") or any(was_cut(v) for v in value.values())
+    return isinstance(value, list) and any(was_cut(v) for v in value)
+
+
 def search(server, query, mode, *, owner=False):
     # The whole corpus fits in a single page, so even ranks below five are observable.
     args = {"query": query, "mode": mode, "scope": ["notes"], "limit": 100}
@@ -74,7 +108,7 @@ def search(server, query, mode, *, owner=False):
     if result.get("isError") or text["type"] != "text" or json.loads(text["text"]) != body:
         raise RuntimeError(f"{mode} search failed or inconsistent MCP content: {query}")
     errors = mcp.check("search", args, True, body)
-    if errors or body["more"] or body.get("partial") or body.get("unindexed") or body.get("skipped"):
+    if errors or was_cut(body) or any(body.get(k) for k in ("more", "partial", "unindexed", "skipped")):
         raise RuntimeError(f"invalid or incomplete search for {query}: {errors}")
     if "org" not in body["vaults"] or (not owner and PRIVATE in body["vaults"]):
         raise RuntimeError(f"unexpected vaults for {query}")
@@ -82,11 +116,9 @@ def search(server, query, mode, *, owner=False):
         raise RuntimeError(f"unexpected fallback for {mode}")
     locations = []
     for hit in body["hits"]:
-        loc = hit["loc"]
-        start, end = loc.get("lines", [None, None])
-        if hit["scope"] != "notes" or start != end:
+        if hit["scope"] != "notes":
             raise RuntimeError(f"unexpected hit for {query}")
-        locations.append((loc["vault"], loc["note"], start))
+        locations.append(location(hit["loc"]))
     return Response(locations, len(text["text"].encode("utf-8")), body.get("match") == "partial")
 
 
@@ -134,7 +166,7 @@ def evaluate(binary, root):
     shutil.copytree(HERE / "vaults", root / "vaults")
     sync = subprocess.check_output([binary, "sync", "--root", root, "--no-fetch"])
     report = json.loads(sync)
-    if not report["ok"] or report["vault"]["notes"] != len(list((HERE / "vaults").rglob("*.md"))):
+    if not report["ok"] or report["vault"]["notes"] != len(FIXTURES):
         raise RuntimeError("fixture sync incomplete")
 
     # Prove the private distractor is searchable before testing a different caller.
