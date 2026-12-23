@@ -1,5 +1,5 @@
-// Whether the built UI is whole, and a server serves it so: each file of the build, byte
-// for byte.
+// Whether the built UI is whole, and a server serves it so: the contents of each file of
+// the build. Of a compressed answer those are the bytes a browser gets out of it.
 
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';

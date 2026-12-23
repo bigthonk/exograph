@@ -99,8 +99,11 @@ async function expectWriteSession(server: UiServer, seen: Sessions, route: strin
   expect(after.status, 'the session ends with its write').toBe(404);
 }
 
+/** The marker of a line without a source, which names where its owner stated it. */
+const unsourced = (where: string) => `(unsourced - owner fiat, ${where})`;
+
 /**
- * Checks the one line the UI appended to a note: `#stated`, stamped with alice's author
+ * Checks the one line the UI appended to a note: what the person `wrote`, `#stated`, stamped with alice's author
  * id, whose record says a human wrote it through the UI, and whose write log entry is a
  * `note_append` of that line after the UI read the note.
  */
@@ -109,7 +112,7 @@ function expectHumanLine(
   vault: string,
   path: string,
   before: string[],
-  category: string,
+  wrote: { category: string; text: string; evidence: string },
   browsed: string[] = [],
   made = false,
 ) {
@@ -117,16 +120,17 @@ function expectHumanLine(
   const added = after.filter((line) => !before.includes(line));
   expect(added, 'exactly one new line, and no line edited').toHaveLength(1);
   const line = added[0] ?? '';
-  // Without its one occurrence, the note holds the observations it held, in their order.
-  const observations = (lines: string[]) => lines.filter((l) => l.startsWith('- ['));
-  const rest = observations(after);
-  rest.splice(rest.indexOf(line), 1);
-  expect(rest, 'the other observations as they were').toEqual(observations(before));
-  expect(line).toMatch(new RegExp(`^- \\[${category}\\] `));
-  expect(line).toContain(' #stated ');
-  expect(line).not.toMatch(/#inferred|#hunch/);
+  if (!made) {
+    // Without its one occurrence, the note is as it was, line for line.
+    const rest = [...after];
+    rest.splice(rest.indexOf(line), 1);
+    expect(rest, 'the rest of the note as it was').toEqual(before);
+  }
   const stamp = stampOf(line);
   expect(stamp?.name).toBe('alice');
+  expect(line, 'the line holds what the person wrote').toBe(
+    `- [${wrote.category}] ${wrote.text} #stated (by:alice@${stamp?.id ?? ''} ${stamp?.date ?? ''}) ${wrote.evidence} (${stamp?.date ?? ''})`,
+  );
   const record = authorRecord(root, vault, stamp?.id ?? '');
   expect(record).toMatchObject({
     type: 'author',
@@ -246,15 +250,18 @@ test.describe('human writes from the browser', () => {
       const source = dialog.getByRole('checkbox', { name: /Vendor call 2026-12-04/ });
       await expect(source).not.toBeChecked();
       await source.check();
-      await text.fill(`Kestrelquill is the second cheapest, per the call ${pointer}`);
+      const correction = `Kestrelquill is the second cheapest, per the call ${pointer}`;
+      await text.fill(correction);
       await text.press('ControlOrMeta+Enter');
       await expect(dialog).toHaveCount(0);
       await expect(page.getByText('Appended 1 line to Vendor shortlist.')).toBeAttached();
 
-      const line = expectHumanLine(desk.root, vault, path, before, 'supersedes');
+      expectHumanLine(desk.root, vault, path, before, {
+        category: 'supersedes',
+        text: correction,
+        evidence: 'src:[[Vendor call 2026-12-04]]',
+      });
       await expectWriteSession(desk.alice, sessions, '/api/review/correct');
-      expect(line).toContain(pointer);
-      expect(line).toContain('src:[[Vendor call 2026-12-04]]');
       // The original stays, and leaves the queue once the index has the pointer.
       expect(noteLines(desk.root, vault, path)).toContain(original);
       await expect(card(page, AI_LINES.vendor)).toHaveCount(0, { timeout: 20_000 });
@@ -272,6 +279,8 @@ test.describe('human writes from the browser', () => {
       const dialog = page.getByRole('dialog');
       await expect(dialog).toBeVisible();
       const append = dialog.getByRole('button', { name: 'Append' });
+      const draft = await dialog.getByRole('textbox', { name: /^Text/ }).inputValue();
+      expect(draft).toMatch(/\[\[On-call rota#\^[0-9a-f]{12}\]\]$/);
       // No evidence yet: Append stays aria-disabled, with its reason, and in the tab order.
       await expect(append).toHaveAttribute('aria-disabled', 'true');
       await dialog.getByRole('radio', { name: 'Unsourced' }).focus();
@@ -284,9 +293,12 @@ test.describe('human writes from the browser', () => {
       await page.keyboard.type('on-call handover, 2026-12-21');
       await page.keyboard.press('ControlOrMeta+Enter');
       await expect(dialog).toHaveCount(0);
-      const line = expectHumanLine(desk.root, DEFECT.vault, DEFECT.path, before, 'supersedes');
+      expectHumanLine(desk.root, DEFECT.vault, DEFECT.path, before, {
+        category: 'supersedes',
+        text: draft,
+        evidence: unsourced('on-call handover, 2026-12-21'),
+      });
       await expectWriteSession(desk.alice, sessions, '/api/review/correct');
-      expect(line).toMatch(/\(unsourced - (owner fiat, )?on-call handover, 2026-12-21\)/);
     },
   );
 
@@ -300,18 +312,21 @@ test.describe('human writes from the browser', () => {
       await card(page, AI_LINES.train).getByRole('button', { name: 'Endorse' }).click();
       const dialog = page.getByRole('dialog', { name: /^Endorse line [0-9a-f]{12}$/ });
       await expect(dialog).toContainText('Writing as person:alice');
-      await expect(dialog.getByRole('textbox', { name: 'Text' })).toHaveValue(
-        /^Accepted \[\[Release train#\^[0-9a-f]{12}\]\]/,
-      );
+      const text = dialog.getByRole('textbox', { name: 'Text' });
+      await expect(text).toHaveValue(/^Accepted \[\[Release train#\^[0-9a-f]{12}\]\]/);
+      const draft = await text.inputValue();
       await expect(dialog.getByRole('radio', { name: 'Unsourced' })).toBeChecked();
       await dialog
         .getByRole('textbox', { name: 'Where the owner stated it' })
         .fill('release planning, 2026-12-21');
       await dialog.getByRole('button', { name: 'Append' }).click();
       await expect(dialog).toHaveCount(0);
-      const line = expectHumanLine(desk.root, 'org', path, before, 'endorsed');
+      expectHumanLine(desk.root, 'org', path, before, {
+        category: 'endorsed',
+        text: draft,
+        evidence: unsourced('release planning, 2026-12-21'),
+      });
       await expectWriteSession(desk.alice, sessions, '/api/review/accept');
-      expect(line).toContain('Accepted [[Release train#^');
     },
   );
 
@@ -324,9 +339,9 @@ test.describe('human writes from the browser', () => {
       await open(page, desk.alice, '/review?kind=inference');
       await card(page, AI_LINES.rollbacks).getByRole('button', { name: 'Dismiss' }).click();
       const dialog = page.getByRole('dialog', { name: /^Dismiss line [0-9a-f]{12}$/ });
-      await expect(dialog.getByRole('textbox', { name: 'Text' })).toHaveValue(
-        /^Dismissed \[\[Release train#\^[0-9a-f]{12}\]\]/,
-      );
+      const text = dialog.getByRole('textbox', { name: 'Text' });
+      await expect(text).toHaveValue(/^Dismissed \[\[Release train#\^[0-9a-f]{12}\]\]/);
+      const draft = await text.inputValue();
       await dialog
         .getByRole('textbox', { name: 'Where the owner stated it' })
         .fill('release review, 2026-12-21');
@@ -334,9 +349,12 @@ test.describe('human writes from the browser', () => {
         .getByRole('textbox', { name: 'Where the owner stated it' })
         .press('ControlOrMeta+Enter');
       await expect(dialog).toHaveCount(0);
-      const line = expectHumanLine(desk.root, 'org', path, before, 'endorsed');
+      expectHumanLine(desk.root, 'org', path, before, {
+        category: 'endorsed',
+        text: draft,
+        evidence: unsourced('release review, 2026-12-21'),
+      });
       await expectWriteSession(desk.alice, sessions, '/api/review/dismiss');
-      expect(line).toContain('Dismissed [[Release train#^');
       await expect(card(page, AI_LINES.rollbacks)).toHaveCount(0, { timeout: 20_000 });
     },
   );
@@ -367,11 +385,13 @@ test.describe('human writes from the browser', () => {
         .fill('on-call handover, 2026-12-21');
       await page.keyboard.press('ControlOrMeta+Enter');
       await expect(dialog).toHaveCount(0);
-      const line = expectHumanLine(desk.root, DEFECT.vault, DEFECT.path, before, 'fact', [
-        HANDBOOK.path,
-      ]);
+      const wrote = {
+        category: 'fact',
+        text: 'The rota handover is at nine',
+        evidence: unsourced('on-call handover, 2026-12-21'),
+      };
+      expectHumanLine(desk.root, DEFECT.vault, DEFECT.path, before, wrote, [HANDBOOK.path]);
       await expectWriteSession(desk.alice, sessions, '/api/note_append');
-      expect(line).toContain('The rota handover is at nine #stated');
       // The page shows the new line, provisionally, until the index has it.
       await expect(page.getByRole('listbox').first()).toContainText('The rota handover is at nine');
     },
@@ -419,9 +439,13 @@ test.describe('human writes from the browser', () => {
       expect(made).toContain('title: Palette notes');
       // A new note: its frontmatter and headings, and one observation line.
       const frame = made.filter((l) => !l.startsWith('- ['));
-      const line = expectHumanLine(desk.root, 'person/alice', path, frame, 'decision', [], true);
+      const wrote = {
+        category: 'decision',
+        text: 'New notes start from the palette',
+        evidence: unsourced('design review, 2026-12-21'),
+      };
+      expectHumanLine(desk.root, 'person/alice', path, frame, wrote, [], true);
       await expectWriteSession(desk.alice, sessions, '/api/note_append');
-      expect(line).toContain('New notes start from the palette #stated');
     },
   );
 });

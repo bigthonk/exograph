@@ -42,6 +42,7 @@ import {
   tripleOf,
   playwrightEnv,
 } from './parity/judge.mjs';
+import { runGroup } from './parity/run.mjs';
 
 const UI = join(dirname(fileURLToPath(import.meta.url)), '..');
 const REPO = resolve(UI, '..');
@@ -278,12 +279,16 @@ function buildScenarios() {
 /** How long a list of tests, and a scenario, may take: one that hangs must not stop the run. */
 const LIST = { timeout: 120_000, killSignal: /** @type {const} */ ('SIGKILL') };
 const SCENARIO = { ...LIST, timeout: 600_000 };
-/** The journeys take minutes, and each has a time limit of its own. */
+/**
+ * The journeys take minutes, and each has a time limit of its own. Playwright ends them all
+ * a while before it would be stopped, so that it stops the servers itself.
+ */
 const JOURNEYS = { ...LIST, timeout: 3_600_000 };
+const GLOBAL_TIMEOUT = `--global-timeout=${JOURNEYS.timeout - 300_000}`;
 
-/** Runs a program to its end and keeps what it said. @param {string} what @param {string} program @param {string[]} args @param {import('node:child_process').SpawnSyncOptions} options */
+/** Runs a program to its end, or its time limit with all it started, and keeps what it said. @param {string} what @param {string} program @param {string[]} args @param {import('node:child_process').SpawnSyncOptions} options */
 function finish(what, program, args, options) {
-  const done = spawnSync(program, args, { ...options, encoding: 'utf8', maxBuffer: 1 << 28 });
+  const done = runGroup(program, args, options);
   keep(what, `status ${done.status}`, done.error, done.stdout, done.stderr);
   return done;
 }
@@ -326,7 +331,7 @@ const browserList = finish('the list of journeys', process.execPath, list, {
 let browser = null;
 if (listedJourneys(browserList) !== null) {
   console.error('parity: the browser journeys, local and hosted; this takes minutes');
-  const { status } = spawnSync(process.execPath, playwright, {
+  const { status } = spawnSync(process.execPath, [...playwright, GLOBAL_TIMEOUT], {
     ...JOURNEYS,
     cwd: UI,
     stdio: ['ignore', raw, raw],

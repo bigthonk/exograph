@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 
 import {
   ACCEPTANCE,
@@ -33,6 +33,7 @@ import {
   tripleOf,
   playwrightEnv,
 } from './judge.mjs';
+import { runGroup } from './run.mjs';
 
 const UI = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 /** @type {import('./judge.mjs').Matrix} */
@@ -565,6 +566,29 @@ describe('the report', () => {
   });
 });
 
+describe('a program that is run to its time limit', () => {
+  it('ends with everything it started', async () => {
+    // It waits for a child, whose number it prints, as a scenario waits for the binary.
+    const child = 'setInterval(() => {}, 1000); console.log(process.pid)';
+    const parent = `require('node:child_process').execFileSync(process.execPath, ['-e', ${JSON.stringify(child)}], { stdio: 'inherit' })`;
+    const done = runGroup(process.execPath, ['-e', parent], {
+      timeout: 3000,
+      killSignal: 'SIGKILL',
+    });
+    expect(done.error).toMatchObject({ code: 'ETIMEDOUT' });
+    const pid = Number(done.stdout);
+    expect(pid).toBeGreaterThan(0);
+    await vi.waitFor(() => {
+      expect(() => process.kill(pid, 0)).toThrow('ESRCH');
+    });
+  });
+
+  it('gives what the program said when it ends by itself', () => {
+    const done = runGroup(process.execPath, ['-e', 'console.log(1); process.exit(3)'], {});
+    expect(done).toMatchObject({ status: 3, stdout: '1\n' });
+  });
+});
+
 describe('the environment of the journeys', () => {
   it('keeps nothing of how the caller set up Playwright but its browsers', () => {
     const kept = { PATH: '/bin', PWD: '/here', PLAYWRIGHT_BROWSERS_PATH: '/browsers' };
@@ -660,7 +684,7 @@ describe('npm run parity', () => {
     const scripts = join(repo, 'ui', 'scripts');
     mkdirSync(join(scripts, 'parity'), { recursive: true });
     mkdirSync(join(repo, 'ui', 'public'));
-    for (const file of ['parity.mjs', 'parity/judge.mjs']) {
+    for (const file of ['parity.mjs', 'parity/judge.mjs', 'parity/run.mjs']) {
       copyFileSync(join(UI, 'scripts', file), join(scripts, file));
     }
     const git = (/** @type {string[]} */ ...args) =>
