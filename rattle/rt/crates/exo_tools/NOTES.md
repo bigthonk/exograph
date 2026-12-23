@@ -184,6 +184,16 @@ What reads or writes files, git or the network is `#[unconfined]` and `#[partial
 texts, the decisions on refs and remotes, the counts and the waits are total. None of
 it has a contract; it is tested against the twin (see "Tests").
 
+The modes are the twin's (its NOTES.md, "The index on disk", has the whole account and
+what differs from the reference): every directory made under `index/` is made 0700
+and every file 0600, and no umask makes them wider, as `docs/CONTRACT.md` section 1
+and row 88 say. `files.rt` makes them so from the start (`write_replacing`, the
+lease's lock file, `copy_flat_dir` through `copy_private`), over `exo_write_rt`'s
+`create_private_dir_all` and `new_private_file`. The mode of nothing that is there
+already is changed: an index made by an earlier, unreleased build keeps its old modes,
+and the files written into it are 0600. With no server running, remove `index/`: it
+is rebuilt private.
+
 ## search
 
 `tools/search.rt` (Rust dialect) only builds `run::Env` from `Ctx`: the root, the
@@ -619,6 +629,19 @@ paths aside):
   beside the stamp of the current one, and neither side uses them. The next tick replaces
   the one of another length. It leaves the one of the same length, since a tick compares
   no digest: sessions then build theirs in memory until the vaults are next indexed.
+- **`everything_made_under_the_index_is_its_owners_alone`**,
+  **`an_index_of_an_earlier_build_keeps_its_modes_and_what_is_written_is_private`**:
+  the modes of everything under `index/` after a first sync and after a head moved,
+  with the bytes of the copied runs; an index set to 0755 and 0644 with a temporary
+  file left in it, then a sync (the directories keep their modes, what is written is
+  0600, what is made 0700); an `index/` the owner made at 0750; and the owner's vault,
+  mirror and root unchanged. They check what the test's own umask gives, as the twin's
+  tests of the same names do: under 077 a build that leaves the modes to the umask
+  passes them, but for the temporary file left behind and the copies of 0644 runs.
+  **`a_copy_is_private_and_replaces_nothing`**: `copy_private` from a 0644 file, onto
+  a file that is there and onto a link, and a copy that fails part way. The programs
+  themselves run under umask 022 in the `sync` and `sync-open-index` cases of
+  `//rt/crates/exograph:exograph_rt_vs_rust`, on roots without a repository.
 - **`a_session_runs_on_the_config_a_call_is_handed`**,
   **`a_sync_runs_on_the_config_it_is_handed`**, **`a_server_runs_on_the_config_it_is_handed`**:
   `exograph.toml` changed after the config was read, once to another repository and once

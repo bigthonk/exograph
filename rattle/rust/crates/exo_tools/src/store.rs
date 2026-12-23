@@ -118,17 +118,25 @@ pub fn now_unix() -> i64 {
 /// temporary name holds the process id (`<name>.<process id>.tmp`): after
 /// `rm -rf index/` two processes can write the same file at once (`Lease::still_held`).
 /// Processes in two containers can have one id. Then a rename can fail, and a session
-/// still takes only the index that the stamp names.
+/// still takes only the index that the stamp names. The directories it has to make are
+/// open to their owner only (0700), and so is the file (0600), however open the umask
+/// (`docs/CONTRACT.md`, section 1).
 pub fn write_replacing(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write as _;
     if let Some(dir) = path.parent() {
-        if let Err(e) = std::fs::create_dir_all(dir) {
+        if let Err(e) = exo_write::fsio::create_private_dir_all(dir) {
             return Err(io(&format!("create {}", dir.display()), &e));
         }
     }
     let mut tmp = path.as_os_str().to_os_string();
     tmp.push(format!(".{}.tmp", std::process::id()));
     let tmp = PathBuf::from(tmp);
-    if let Err(e) = std::fs::write(&tmp, bytes) {
+    let mut file = match new_private_file(&tmp) {
+        Ok(file) => file,
+        // What is under the name now is not this call's to remove.
+        Err(e) => return Err(io(&format!("write {}", tmp.display()), &e)),
+    };
+    if let Err(e) = file.write_all(bytes) {
         // What was written of it would stay: the next process has another name.
         let _ = std::fs::remove_file(&tmp);
         return Err(io(&format!("write {}", tmp.display()), &e));
@@ -136,6 +144,29 @@ pub fn write_replacing(path: &Path, bytes: &[u8]) -> Result<()> {
     if let Err(e) = std::fs::rename(&tmp, path) {
         let _ = std::fs::remove_file(&tmp);
         return Err(io(&format!("rename to {}", path.display()), &e));
+    }
+    Ok(())
+}
+
+/// A new file at `path` that only its owner can read and write (0600). What a run
+/// that was stopped left at `path` is removed first, so the file is this call's own
+/// (`O_EXCL`): it never keeps the mode of an older file, and is never opened through
+/// a link.
+fn new_private_file(path: &Path) -> std::io::Result<std::fs::File> {
+    let _ = std::fs::remove_file(path);
+    exo_write::fsio::new_private_file(path)
+}
+
+/// Copies the file `from` to a new file `to` that only its owner can read and write
+/// (0600), whatever the mode of `from`. What is at `to` already is left as it is, and
+/// the copy fails. The file of a copy that fails part way is removed, if it can be.
+pub fn copy_private(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut source = std::fs::File::open(from)?;
+    let mut file = exo_write::fsio::new_private_file(to)?;
+    if let Err(e) = std::io::copy(&mut source, &mut file) {
+        // Part of a copy, in a file this call made: none is better.
+        let _ = std::fs::remove_file(to);
+        return Err(e);
     }
     Ok(())
 }
@@ -163,12 +194,13 @@ pub struct Lease {
 impl Lease {
     /// Takes the lease without waiting. `Ok(None)` when another process holds it.
     pub fn try_acquire(root_dir: &Path) -> Result<Option<Lease>> {
+        use std::os::unix::fs::OpenOptionsExt as _;
         let dir = index_dir(root_dir);
-        if let Err(e) = std::fs::create_dir_all(&dir) {
+        if let Err(e) = exo_write::fsio::create_private_dir_all(&dir) {
             return Err(io(&format!("create {}", dir.display()), &e));
         }
         let path = lease_path(root_dir);
-        let file = match std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path) {
+        let file = match std::fs::OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).open(&path) {
             Ok(file) => file,
             Err(e) => return Err(io(&format!("open {}", path.display()), &e)),
         };
