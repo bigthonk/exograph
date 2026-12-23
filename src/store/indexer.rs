@@ -248,6 +248,7 @@ fn sync_repo_once(root: &Root, lease: &Lease, repo: &RepoConfig, fetch: bool) ->
 
     let mirror = if fetch {
         let (mut mirror, cloned) = Mirror::ensure(&mirror_path, &url)?;
+        lease.check()?;
         // A clone takes branches, tags and notes; a tracked ref elsewhere is fetched on
         // its own.
         if !cloned || repo.refs.iter().any(|r| Mirror::needs_own_refspec(r)) {
@@ -1180,6 +1181,89 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    /// Whenever a pass finds the lease lost, it stops, and the index of the new holder is
+    /// as it was. Each pass is run once for each of its checks.
+    #[test]
+    fn a_pass_that_loses_its_lease_at_any_check_changes_nothing() {
+        let (_tmp, mut repo, t) = fixture();
+        let id = "example.test/acme/payments";
+        sync_all(&t.root, &t.lease(), &SyncOptions::default()).unwrap();
+        repo.write("src/later.rs", "fn later() {}\n");
+        repo.commit("Later");
+        let entry = t.root.config.repo(id).unwrap();
+        let mut gone = t.root.clone();
+        gone.config.repos[0].url = "/no/such/repository".into();
+        let mut none = t.root.clone();
+        none.config.repos.clear();
+
+        let rows = |conn: &Connection, table: &str| -> Vec<Vec<rusqlite::types::Value>> {
+            let mut stmt = conn.prepare(&format!("SELECT * FROM {table}")).unwrap();
+            let columns = stmt.column_count();
+            stmt.query_map([], |r| (0..columns).map(|i| r.get(i)).collect())
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap()
+        };
+        let index = || {
+            let catalog = Catalog::open_ro(&t.root).unwrap().conn;
+            let shard = Shard::open_ro(&t.root, id).unwrap().conn;
+            (rows(&catalog, "repo_ref"), rows(&shard, "head"))
+        };
+        let mirrored = || {
+            let mirror = Mirror::open(&t.root.mirror_path(id)).unwrap();
+            mirror.resolve_ref("HEAD").unwrap().commit
+        };
+        type Pass<'a> = &'a dyn Fn(&Lease) -> Result<()>;
+        let passes: [(&str, u32, Pass); 6] = [
+            ("poll", 2, &|lease| poll_remotes(&t.root, lease).map(|_| ())),
+            ("failed poll", 2, &|lease| {
+                poll_remotes(&gone, lease).map(|_| ())
+            }),
+            ("sync", 4, &|lease| {
+                sync_repo(&t.root, lease, entry, true).map(|_| ())
+            }),
+            ("catalog", 4, &|lease| {
+                sync_catalog(&t.root, lease, &[]).map(|_| ())
+            }),
+            ("vault", 2, &|lease| sync_vault(&t.root, lease).map(|_| ())),
+            // Last: it deletes the shard and its two directories.
+            ("removal", 5, &|lease| {
+                sync_catalog(&none, lease, &[]).map(|_| ())
+            }),
+        ];
+        for (name, checks, pass) in passes {
+            for nth in 1..=checks {
+                let (before, mirror) = (index(), mirrored());
+                let lease = t.lease();
+                crate::store::testkit::lose_lease_at(nth);
+                let result = pass(&lease);
+                assert!(crate::store::testkit::lease_was_lost(), "{name} {nth}");
+                let e = result.expect_err(name).to_string();
+                assert!(e.contains("the lease with it"), "{name} {nth}: {e}");
+                if ["catalog", "removal"].contains(&name) && nth > 2 {
+                    // The catalog was committed while the lease was held. What is left
+                    // is deleting files, and no shard was.
+                    assert!(t.root.shard_path(id).exists());
+                    if name == "removal" {
+                        break;
+                    }
+                    continue;
+                }
+                assert_eq!(index(), before, "{name} {nth}");
+                if name != "sync" || nth <= 2 {
+                    assert_eq!(mirrored(), mirror, "{name} {nth}");
+                }
+            }
+            let lease = t.lease();
+            crate::store::testkit::lose_lease_at(checks + 1);
+            pass(&lease).expect(name);
+            assert!(
+                !crate::store::testkit::lease_was_lost(),
+                "{name}: more checks"
+            );
+        }
     }
 
     /// GC-5: a pushed tree that names a file twice is indexed with the path once, and

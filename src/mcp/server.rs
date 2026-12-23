@@ -2937,8 +2937,9 @@ mod tests {
         let status = run_tool(&shared, "status", &json!({"repo": ["x/one"]})).unwrap();
         assert_eq!(status["repos"][0]["repo"], "x/one");
         let named = json!({"query": "a", "repo": ["x/one"]});
-        if let Err(e) = run_tool(&shared, "search", &named) {
-            assert_eq!(e.code(), "not_indexed", "{e}");
+        match run_tool(&shared, "search", &named) {
+            Ok(found) => assert_eq!(found["hits"], json!([]), "{found}"),
+            Err(e) => assert_eq!(e.code(), "not_indexed", "{e}"),
         }
     }
 

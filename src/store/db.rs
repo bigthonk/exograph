@@ -648,10 +648,13 @@ pub fn heads(conn: &Connection) -> Result<Vec<Head>> {
                 (SELECT value FROM meta WHERE key = ?1)
          FROM head ORDER BY ref_name",
     )?;
-    let mut tracked: Option<String> = None;
+    // The same in every row, and not short: taken from the first.
+    let mut tracked: Option<Option<String>> = None;
     let mut rows: Vec<Head> = stmt
         .query_map([META_TRACKED_REFS], |r| {
-            tracked = r.get(4)?;
+            if tracked.is_none() {
+                tracked = Some(r.get(4)?);
+            }
             Ok(Head {
                 ref_id: r.get(0)?,
                 ref_name: r.get(1)?,
@@ -660,7 +663,7 @@ pub fn heads(conn: &Connection) -> Result<Vec<Head>> {
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
-    let tracked = tracked.unwrap_or_default();
+    let tracked = tracked.flatten().unwrap_or_default();
     let order: Vec<&str> = tracked.lines().collect();
     rows.sort_by_key(|h| {
         order
