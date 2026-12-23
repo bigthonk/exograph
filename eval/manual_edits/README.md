@@ -15,6 +15,9 @@ vault. Here is every match for `marigold` before the edit. Line numbers start at
 | `stall.md` 11 | Fact with provenance and an unsourced reason | Yes | `agent:scout`, implicit |
 | [`review.md`](fixture/review.md) 1 | Endorsement of both facts | Yes | `agent:unknown`, implicit |
 
+A search for `kiosk` finds both copies by title, without a line span or author.
+It also finds the literal `title: Kiosk hours` on line 2 of the source alone.
+
 The unstamped facts [inherit `author: scout`](../../docs/CONTRACT.md#42-lines)
 from the note. The review has no frontmatter author. None of these lines has
 a write ID. `status` counts three notes, three observations and one defect.
@@ -51,8 +54,9 @@ time still resolves. The defect count stays at one.
 }
 ```
 
-For a new derived note, supply `title` instead of `expected_checksum`. In the
-example, the append adds line 12 with `author.origin` set to `record`, a write ID
+For a new derived note, supply `title` instead of `expected_checksum`. After
+the CLI write, run `exograph sync --root myroot --no-fetch` again to refresh
+the index. In this example the append adds line 12 with `author.origin` set to `record`, a write ID
 and a resolved citation. Search finds the new fact alongside the old one.
 The earlier bytes, implicit credit, defect and broken pointer remain. A reviewer
 can cite the new line ID in a fresh endorsement.

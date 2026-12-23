@@ -119,6 +119,7 @@ def evaluate(server, derived, write=None):
         dawn.append((NOTE, 12))
     queries = {
         "marigold": [(SOURCE, 6), (SOURCE, 10), (SOURCE, 11), *observations],
+        "kiosk": [(SOURCE, 0), (NOTE, 0), (SOURCE, 2)],
         "dawn": dawn,
         "noon": [(NOTE, 10)] if edited else [],
     }
@@ -128,12 +129,15 @@ def evaluate(server, derived, write=None):
 
 def search(server, query, wanted, files, observations):
     hits = call(server, "search", scope=["notes"], query=query)["hits"]
-    # Use 0 for a title so an unexpected title or paragraph shows in the diff.
+    # Use 0 for whole-note title hits, which have no line span.
     found = [(hit["loc"]["note"], hit["loc"].get("lines", [0])[0]) for hit in hits]
     check(query + " hits", sorted(found), sorted(wanted))
-    for hit in hits:
+    for hit, (path, n) in zip(hits, found):
         loc = hit["loc"]
-        path, n = loc["note"], loc["lines"][0]
+        if n == 0:
+            check("title location", loc, dict(vault="org", note=path, checksum=checksum(files[path])))
+            check("title metadata", set(hit) & {"text", "line", "by"}, set())
+            continue
         check("matching text", hit["text"], [files[path].splitlines()[n - 1].decode()])
         if path == SOURCE:
             check("source location", loc, dict(vault="org", note=SOURCE,

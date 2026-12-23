@@ -1,5 +1,5 @@
 ---
-title: Market hours
+title: Kiosk hours
 author: scout
 ---
 
