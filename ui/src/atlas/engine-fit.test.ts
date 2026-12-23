@@ -92,6 +92,8 @@ describe('the first view', () => {
     engine.update(inputs);
     expect(engine.zoom).toBe(fitted(MOUNTED));
     expect(fitted(MOUNTED)).not.toBe(fitted(SETTLED));
+    // It can settle in several steps.
+    resizeTo({ width: 910, height: 618 });
     resizeTo(SETTLED);
     expect(engine.zoom).toBe(fitted(SETTLED));
     engine.fit();
