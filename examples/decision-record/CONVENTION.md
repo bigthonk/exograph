@@ -70,7 +70,8 @@ it always did.
    said yes to those. A record for a team goes to the team's vault only when the user
    said to share it.
 2. **Check every reference first.** Each source is under `sources/` of the vault you
-   write to, has the place you cite, and says the words you take from it there. Each line
+   write to, has the place you cite, and says the words you take from it there. Cite a
+   place you can open: a numbered message, not a day or a page you did not look at. Each line
    you name is in the note and is its latest version. Each anchor resolves with `read`.
    The server refuses a source that does not exist. It does not look at the place, and it
    writes a pointer to a line that is not there. A plain `[[Title]]` in a line's text is
@@ -78,7 +79,8 @@ it always did.
 3. **The reason comes from whoever decided, in their words.** Write the words of the
    message that gives it, and cite that place. If no source gives it, ask. Write what the
    user answers as `stated`, with the unsourced marker and where they said it. If nobody
-   says, write no reason.
+   says, write no reason. When they later give another reason, write it the same way as
+   a `[supersedes]` line that points at the reason it replaces. Do not reword theirs.
 4. **Your own idea of the motive is a guess.** So is your summary of what they said. Write
    it as `[reason]` with `hunch`, or `inferred` if you worked it out from a source or
    from code, and cite what it rests on. Repeating a guess does not make it `stated`.

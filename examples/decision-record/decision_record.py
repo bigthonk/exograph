@@ -108,6 +108,10 @@ def preview(client, args, root, a_draft, why_not, approved):
         print("\n--write was refused: it would not go to the invented scenario of this example (%s). Make its root "
               "with run.py --seed <new folder>. On a root of your own this example previews." % why_not)
         return 2
+    if checked["unverified"]:
+        print("\n--write was refused: this draft cites by day or page, which this example cannot look up. "
+              "Cite the numbered message that says it.")
+        return 2
     if checked["checksum"] != approved.get("checksum"):
         # The guard read the file, and the check read the note from the server: a write goes on only
         # if they are one revision, so that what is appended to is what was looked at.
@@ -142,7 +146,8 @@ def main():
     shown.add_argument("--record", type=int, metavar="N", help="with --note and --draft: which record of the note")
     drafted.add_argument("file", metavar="FILE", help="the draft, as JSON")
     drafted.add_argument("--reason", action="append", default=[], metavar="PART=WORDS",
-                         help="a reason in the user's own words, for the decision or an option by its key")
+                         help="a reason in the user's own words: for the decision or an option, by its key, or in "
+                              "place of a reason of the draft, by that reason's key (reason-1 is the first)")
     drafted.add_argument("--said", metavar="WHERE", help="where and when the user said it")
     drafted.add_argument("--on", metavar="DATE", help="the day they said it; default: today")
     drafted.add_argument("--write", action="store_true", help="write the lines; only to the scenario of run.py --seed")

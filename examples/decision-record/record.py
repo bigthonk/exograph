@@ -12,6 +12,7 @@ Python 3.9 or later, standard library only.
 """
 import collections
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -136,6 +137,8 @@ def citation(cite):
         what = ": NO SUCH SOURCE"
     elif not cite.get("source", True):
         what = ": A DERIVED NOTE, NOT A SOURCE"
+    elif cite.get("twice"):
+        what = ": MORE THAN ONE MESSAGE HAS THIS NUMBER"
     elif cite.get("says"):
         what = ": %s" % cite["says"]
     else:       # a day or a page is not looked up here; a numbered message is
@@ -150,6 +153,12 @@ def lines_of(text):
     the words of one line under the number of another."""
     lines = text.split("\n")
     return [l[:-1] if l.endswith("\r") else l for l in (lines[:-1] if lines[-1] == "" else lines)]
+
+
+def line_id(line):
+    """The id of a line by contract 4.4: the first 12 hex digits of the SHA-256 of its
+    bytes, without the space and the `- ` in front and the space behind."""
+    return hashlib.sha256(re.sub(r"^\s*- ", "", line).rstrip().encode("utf-8", "surrogatepass")).hexdigest()[:12]
 
 
 def key_of(loc):
@@ -186,6 +195,8 @@ def not_borne_out(entry):
             lacks.append("%s is no source here" % cite["target"])
         elif not cite.get("source"):
             lacks.append("%s is a derived note, not a source" % cite["target"])
+        elif cite.get("twice"):
+            lacks.append("%s is the number of more than one message" % name)
         elif not cite.get("says"):
             lacks.append("%s is no message to look up" % name)
         elif not says(cite["says"], text):
@@ -346,8 +357,9 @@ class Memory:
         for t in typed:
             number = t["loc"]["lines"][0]
             author = t["author"]
-            # What the server says of a line is joined to the text by the line's number: the text there must be a line.
-            if not (0 < number <= len(text) and text[number - 1].lstrip().startswith("- [")):
+            # What the server says of a line is joined to the text by the line's number: the
+            # text there must be the very line the id names, which its hash says (4.4).
+            if not (0 < number <= len(text) and line_id(text[number - 1]) == t["loc"]["line_id"]):
                 raise Stop("%s: line %d, as it was served, is not the observation the server lists there"
                            % (loc["note"], number))
             line = {"vault": loc["vault"], "note": loc["note"], "line": number, "line_id": t["loc"]["line_id"],
@@ -478,9 +490,13 @@ class Memory:
             whole = self._whole(vault=vault, note=title)
             if whole:
                 loc, text, typed = whole
-                places = dict(m.groups() for m in map(PLACE.match, text) if m)
+                numbered = [m.groups() for m in map(PLACE.match, text) if m]
+                count = collections.Counter(place for place, _ in numbered)
+                # A number that two messages have names neither: it is kept apart, and says nothing.
                 whole = {"vault": loc["vault"], "note": loc["note"], "title": title_of(text),
-                         "places": places, "lines": typed}
+                         "places": {place: said for place, said in numbered if count[place] == 1},
+                         "repeated": sorted((place for place in count if count[place] > 1), key=by_number),
+                         "lines": typed}
             self.sources[vault, title] = whole
         return self.sources[vault, title]
 
@@ -494,7 +510,8 @@ class Memory:
         for cite in line["cites"]:
             source = self.source(line["vault"], cite["target"])
             said = source["places"].get(cite.get("at")) if source else None
-            out["cites"].append(dict(cite, says=said, source=bool(source and source["note"].startswith("sources/"))))
+            out["cites"].append(dict(cite, says=said, source=bool(source and source["note"].startswith("sources/")),
+                                     twice=bool(source and cite.get("at") in source["repeated"])))
         # What the server logged as served to the writer's session before this line (5.2),
         # without what the line cites: having been shown a note is not citing it.
         def context(l):     # by the line's place; by its id from a server that gives an edge no place

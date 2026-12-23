@@ -193,7 +193,13 @@ def not_the_scenario(root, a_draft=None, scenario=None, seen=None):
         found = line.fullmatch(text)
         if not found or text.count("(by:") != 1 or not (found.group(3) or pinned(found.group(1))):
             return False
-        return draft.a_day(found.group(2)) and draft.a_day(found.group(4))
+        period = record.EFFECTIVE.match(text)       # a period the line gives itself is one of days too
+        if found.group(1).startswith("@effective") and not (period and draft.a_day(period.group(1) or period.group(2)) and (
+                not period.group(3) or draft.a_day(period.group(3))
+                and draft.first_day(period.group(3)) > draft.first_day(period.group(2)))):
+            return False
+        cited = re.findall(r"\]\] @(%s)" % DAY, found.group(3) or "")
+        return all(map(draft.a_day, [found.group(2), found.group(4)] + cited))
     try:
         with open(os.path.join(root, note), "rb") as f:
             data = f.read()
@@ -391,6 +397,7 @@ def juniper(binary, root, scenario, expected, show, found_out, problems):
         for title in first["reads"]:
             client.must("read", vault=first["draft"]["vault"], note=title)
         checked = draft.check(client, first["draft"], first["said"])
+        show(draft.render(checked, record.Memory(client)) + "\n")
         problems += shown("the preview with Alice's reason", draft.render(checked), planned(want["file"]["first"], {}))
         problems += whole("the preview with Alice's reason", draft.render(checked, record.Memory(client)),
                           want["shown"]["preview with the reason"], root)

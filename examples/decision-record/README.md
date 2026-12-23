@@ -168,7 +168,12 @@ for a period of its own (`@effective`) has `effective_from` and, if the period e
   reason: it goes under `guesses`. A reason that no source gives is not taken from the
   draft at all. Words are matched whole and in a row. The user passes it: `--reason decision="Thursday is the first day the
   support lead is back" --said "call with Alice, 2026-12-02"`. With neither, the preview
-  says that no reason is recorded, and that is what a reader is told later.
+  says that no reason is recorded, and that is what a reader is told later. A reason the
+  user gave is corrected the same way, by the user: its words cannot be changed in the
+  draft. Pass the new words in place of it, by the key of that reason in the draft:
+  `--reason reason-1="..." --said "..."` (`reason-1` is the first of the draft's
+  `reasons`). The preview plans a `[supersedes]` line on the user's word that points at
+  the reason it replaces, which stays in the record's history.
 - **A reason stays with its line.** A reason is the reason of the line it points at. Change
   a decision's words and its reason stays with the old line. Change both, and the new
   words of the reason are written as the new line's reason. Change the line's words and
@@ -203,6 +208,7 @@ for a period of its own (`@effective`) has `effective_from` and, if the period e
 | A source that does not exist, or is a derived note; a line with no evidence at all | the server (`invalid_line`), and the preview before it, with a correction |
 | A note under `sources/`, or a name that starts with a dot or a hyphen | the server (`refused`), and the preview before it for the plain spellings. The server also knows look-alikes of `sources` |
 | A date, a period or a day cited that is no day of the calendar (`2026-02-29`) | the server (`invalid_line`), and the preview before it, so that no earlier call of the same draft is written first |
+| A day or a page cited by a line this draft adds, which nobody could look up; a message number that two messages of the source have | the preview only: it lists the first and `--write` refuses the draft; it refuses the second. The server opens neither |
 | A place the source does not have; words the place does not say | the preview only. The server does not open the source |
 | A pointer to a line that is not in the note | the preview only. The server writes the pointer and serves no link for it; `show` lists it as naming no line |
 | A line that was replaced since the draft was made | the preview only |
@@ -238,10 +244,15 @@ reason needs another home: the user's words filed under `sources/`, and cited.
   types a reason into `--reason` itself has lied in the place the convention gives it to
   lie. The line then says where the user is supposed to have said it, and who wrote it.
 - **Places are numbered messages** (`m4`), a line of the source that starts with `m4 `. A
-  citation by date or page is passed on and listed as not looked up.
+  day or a page cannot be looked up here. The preview lists such a citation, and `--write`
+  refuses a draft that brings one: nobody looked at that place. A line that has one
+  already keeps it when its words are corrected. A number that two messages of a source
+  have names neither: a new citation of it is refused, and one in the note is marked.
 - **A record is read from one `[decision]` line.** Two lines that replace the same line
   both show as the latest, and such a record is not offered as a draft until one line
-  replaces both.
+  replaces both. That is asked of what a draft would edit: the latest version of each
+  part and its reasons. Two versions of a reason for a line that was itself replaced
+  since are both shown, and do not stop the export.
 - **The latest line, and the line in effect.** The reader shows the latest version of each
   part: the line nothing has replaced. A line is in effect from its date. When that day
   is still ahead, or a line ended and nothing replaced it, the reader says so, by this

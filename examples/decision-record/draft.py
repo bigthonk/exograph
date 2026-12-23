@@ -156,6 +156,22 @@ def parts_of(draft, said, problem):
             add(role, part, "%s-%d" % (role, n))
     for n, part in enumerate(said, 1):
         add("reason", part, "said-%d" % n, direct=True)
+    # What the user says about a reason of the draft corrects that reason: it takes the
+    # reason's place, with the line it replaces and what it is about. The part's own
+    # text is then not looked at: the user's words are the reason.
+    for item in [i for i in items if i["direct"]]:
+        old = next((i for i in items if not i["direct"] and i["role"] == "reason" and i["key"] == item["about"]), None)
+        if old is None:
+            continue
+        if old["line"]:
+            item.update(line=old["line"], about=old["about"], corrects=old["key"])
+            items.remove(old)
+        else:
+            if not old["void"]:
+                problem(item["key"], "%s is not a line of the note, so there is nothing of it to correct" % old["key"],
+                        "Leave that part out of the draft and pass the words for what it is about: "
+                        "--reason %s=\"...\"." % (old["about"] or "decision"))
+            item["about"] = old["about"]
     return items
 
 
@@ -192,6 +208,7 @@ class Check:
         self.client, self.memory, self.problems = client, record.Memory(client), []
         self.draft, self.vault, self.path = draft, draft.get("vault"), draft.get("note")
         self.unchecked, self.stale, self.repos, self.actor = [], [], None, "agent:unknown"
+        self.unverified = []
         self.items = parts_of(draft, list(said), self.problem)
         self.by_key = {i["key"]: i for i in self.items}
 
@@ -246,7 +263,7 @@ class Check:
                 "new_note": note is None, "checksum": note["checksum"] if note else None,
                 "items": self.items, "steps": [steps[n] for n in sorted(steps)],
                 "problems": self.problems, "missing": self.missing(), "unchecked": self.unchecked,
-                "stale": self.stale, "guessed": self.guessed()}
+                "stale": self.stale, "guessed": self.guessed(), "unverified": self.unverified}
 
     def guessed(self):
         """The guesses that stand beside each line once this draft is written: a new one
@@ -322,9 +339,17 @@ class Check:
                 item["state"] = "there"
             elif there["replaced_by"]:
                 now = [l for l in self.memory.chain(there) if not l["replaced_by"]]
-                if len(now) == 1 and item["text"] is not None and same(item, now[0]):
+                here = all((l["vault"], l["note"]) == (there["vault"], there["note"]) for l in now)
+                if len(now) == 1 and here and item["text"] is not None and same(item, now[0]):
                     # This very correction is in already: a write that stopped half-way, or the draft again.
                     item["there"], item["moved"] = now[0], True
+                elif not here:
+                    # A line of another note cannot stand for a part of this draft: a pointer to it
+                    # would be written with this note's title, and name no line.
+                    self.problem(item["key"], "^%s has been replaced since this draft was made, in another note" % item["line"],
+                                 "It was replaced by: %s. A draft holds the lines of one note, so this record cannot "
+                                 "be edited as one." % "; ".join(
+                                     "^%s (%s line %d) %s" % (l["line_id"], l["note"], l["line"], l["words"]) for l in now))
                 else:
                     self.problem(item["key"], "^%s has been replaced since this draft was made" % item["line"],
                                  "It was replaced by: %s. Export the record again and edit that." % "; ".join(
@@ -609,6 +634,11 @@ class Check:
                              "Pass it with --said, for example --said \"call with Alice, 2026-12-02\".")
             return
         if item["role"] == "reason" and item["unsourced"]:
+            if item["line"]:    # a reason the user gave before, changed in the draft
+                self.problem(key, "a reason with no source is taken only from the user's own input, not from a draft",
+                             "To correct this reason, leave the part as it was exported and pass the words whoever "
+                             "decided gives now: --reason %s=\"...\" --said \"where and when\"." % key)
+                return
             self.problem(key, "a reason with no source is taken only from the user's own input, not from a draft",
                          "Ask whoever decided, and pass their words: --reason %s=\"...\" --said \"where and when\". "
                          "If nobody says, leave the reason out: it then reads as not recorded."
@@ -684,8 +714,18 @@ class Check:
                 return self.problem(key, "words quoted from %s %s cannot be looked up: this example opens only "
                                     "numbered messages" % (title, at),
                                     "Cite the message that has the words: %s has %s." % (title, span(found["places"])))
-            self.unchecked.append("%s: %s %s" % (key, title, at))     # a day or a page: this example cannot look there
+            # A day or a page: this example cannot look there. A citation the line already
+            # had is carried over as it is. One this draft brings is not written by it.
+            self.unchecked.append("%s: %s %s" % (key, title, at))
+            carried = item["there"] is not None and any(
+                (c["target"], c.get("at")) == (title, at) for c in item["there"]["cites"])
+            if not carried:
+                self.unverified.append("%s: %s %s" % (key, title, at))
             return None
+        if at is not None and at in found["repeated"]:
+            return self.problem(key, "%s has more than one message numbered %s" % (title, at),
+                                "A citation of it names neither. Number the messages of the source apart first, "
+                                "then cite the one that says it.")
         if at is not None and at not in found["places"]:
             return self.problem(key, "%s has no %s" % (title, at), "It has %s.%s" % (
                 span(found["places"]), " The words quoted are at %s." % ", ".join(holders) if holders else ""))
@@ -843,6 +883,9 @@ def render(checked, memory=None):
                 "If not, leave it: it reads as not recorded, and nobody's guess becomes the reason."]
     if checked["unchecked"]:
         out += ["", "Cited by date or page, which this example cannot look up: %s" % "; ".join(checked["unchecked"])]
+    if checked["unverified"]:
+        out += ["Of these, new in this draft, which --write therefore refuses: %s" % "; ".join(checked["unverified"]),
+                "Cite the numbered message that says it, which can be looked up."]
     if checked["stale"]:
         out += ["", "In the note already, resting on what is no longer there. Nothing here rewrites these lines:"]
         out += ["  " + line for line in checked["stale"]]
@@ -857,6 +900,9 @@ def write(client, checked, model=None):
     opened to write. Returns the lines written, by the key of their part."""
     if checked["problems"]:
         raise Stop("the draft was refused: %s" % "; ".join(p["problem"] for p in checked["problems"]))
+    if checked["unverified"]:
+        raise Stop("the draft cites by day or page, which could not be looked up: %s. Cite the numbered message "
+                   "that says it" % "; ".join(checked["unverified"]))
     by_key = {i["key"]: i for i in checked["items"]}
     ids = {i["key"]: i["there"]["line_id"] for i in checked["items"] if i["state"] == "there" and i["there"]}
     checksum, written = checked["checksum"], []
