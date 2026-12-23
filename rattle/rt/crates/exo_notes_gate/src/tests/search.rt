@@ -272,21 +272,23 @@ fn searches_are_the_twins() {
                             let b: Vec<(u64, u32, u32)> = r_rs.hits().iter().map(|h| (h.score.to_bits(), h.line, h.words)).collect();
                             assert_eq!(a, b, "{what} {any} {max} shares");
                             let pages = [(0, 0), (1, 0), (0, 1), (1, 1), (0, 2), (1, 3), (5, 100), (usize::MAX, 1), (2, usize::MAX)];
-                            for (offset, limit) in pages {
-                                let page = r.page(&gate, detailed, offset, limit);
-                                let page_rs = r_rs.page(&rs, detailed, offset, limit);
-                                let (hs, more) = page.unwrap();
-                                let (hs_rs, more_rs) = page_rs.unwrap();
-                                if limit == 0 {
-                                    assert!(hs.is_empty() && hs_rs.is_empty(), "{what} {offset} 0");
-                                }
-                                assert_eq!(more, more_rs, "{what} {offset} {limit}");
-                                assert_eq!(more, limit < r.len().saturating_sub(offset), "{what} {offset} {limit}");
-                                let a: Vec<String> = hs.iter().map(hit_text).collect();
-                                let b: Vec<String> = hs_rs.iter().map(hit_text_rs).collect();
-                                assert_eq!(a, b, "{what} {any} {max} {offset} {limit}");
-                                if more {
-                                    counts[12] += 1;
+                            for page_detail in [false, true] {
+                                for (offset, limit) in pages {
+                                    let page = r.page(&gate, page_detail, offset, limit);
+                                    let page_rs = r_rs.page(&rs, page_detail, offset, limit);
+                                    let (hs, more) = page.unwrap();
+                                    let (hs_rs, more_rs) = page_rs.unwrap();
+                                    if limit == 0 {
+                                        assert!(hs.is_empty() && hs_rs.is_empty(), "{what} page detail={page_detail} {offset} 0");
+                                    }
+                                    assert_eq!(more, more_rs, "{what} page detail={page_detail} {offset} {limit}");
+                                    assert_eq!(more, limit < r.len().saturating_sub(offset), "{what} page detail={page_detail} {offset} {limit}");
+                                    let a: Vec<String> = hs.iter().map(hit_text).collect();
+                                    let b: Vec<String> = hs_rs.iter().map(hit_text_rs).collect();
+                                    assert_eq!(a, b, "{what} {any} {max} page detail={page_detail} {offset} {limit}");
+                                    if more {
+                                        counts[12] += 1;
+                                    }
                                 }
                             }
                         }

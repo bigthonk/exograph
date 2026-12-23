@@ -637,10 +637,10 @@ No goal is open. What the contracts leave unsaid:
   slots, not a `BTreeMap`; the place of each note id is a vector as long as the
   largest id. The counts per group are a list of keys grouped by `group_keys` (count
   descending, then key), where the twin counts in a `BTreeMap`.
-- A `Ranking` holds bare note ids (`VNote`), where the twin's notes carry their gate:
-  `page` takes a gate, and must be handed the one that ranked. Paged with another,
-  every hit is still `HitOf` that gate (each is built through it), but which hits
-  there are, and their scores, come from the first.
+- A `Ranking` holds bare note ids (`VNote`). The twin's notes carry their gate.
+  Pass `page` the gate that built the ranking. The ranking supplies the candidate
+  positions and scores. The supplied gate determines eligibility and builds the
+  hits, so using a different gate can change which candidates produce hits.
 - The scan reads a note's observation rows with `gate.obs` (a scan of the table, see
   above) and each hit's superseding lines with `superseded_by` (the note's incoming
   relations, once per hit), where the twin reads spans and builds the superseders
@@ -858,8 +858,9 @@ the same hits (every field, the score to the bit) or the same error. For a third
 the asks, `rank_with` with budgets of 0 and 3 without partial matches, 7 with, and
 100,000 with and without gives the same `stopped` and count. After `sort` and again
 after `sort_by_share`, the test compares the sequence of score bits, line numbers
-and word counts. It then compares rendered hits and `more` for nine pages, including
-zero and one-row limits at offsets 0 and 1, and checks `more` against the count of
+and word counts. It then compares rendered hits and `more` for nine pages with
+and without detail, including zero and one-row limits at offsets 0 and 1.
+It also checks `more` against the count of
 ranked rows remaining at each offset. For a third of the asks, both crates' `matchers` agree, or fail
 with the same error. A second test compares `Literal` with the twin's on needles and texts past ASCII
 (the long s, the sharp s, the Kelvin sign, accents, a replacement character), in
@@ -869,7 +870,7 @@ word index, with `regex`, `literal` and `words` patterns (so that the caller's
 matchers meet the ranking by terms and the partial rescoring). 546 searches have hits: 11,500 hits (242 on titles, 568 on source lines,
 10,690 on observation lines), 11,176 texts, 10,608 lines in full and 10,690 authors;
 12,162 partial hits, 462 errors, 6,366 groups, 412 scans stopped at their budget and
-3,632 pages with more. The caller's matchers give 812 hits and 892 groups. Planted bugs caught: a line's score with half the weight of its words, lines of
+7,264 pages with more. The caller's matchers give 812 hits and 892 groups. Planted bugs caught: a line's score with half the weight of its words, lines of
 equal score ordered backwards, a partial floor rounded down, the raw-text pre-check
 run on a note with carriage returns, or on one that is not UTF-8 (the test root has one
 of each, `misc/crlf.md` and `misc/latin-lf.md`, beside `misc/latin.md`, which is both).
@@ -906,7 +907,7 @@ its codec against the twin's.
 | | Lines |
 |---|---|
 | Code (`src/*.rt` without tests) | 6,361 |
-| Tests (`src/tests.rt`, `src/tests/*.rt`) | 3,783 |
+| Tests (`src/tests.rt`, `src/tests/*.rt`) | 3,785 |
 | Specs (`specs/*.antt`) | 666 |
 | Proofs (`proofs/*.antt`) | 1,323 |
 
