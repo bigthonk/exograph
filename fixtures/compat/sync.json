@@ -2047,7 +2047,7 @@
         "repos": [
          {
           "cloned": false,
-          "error": "git: HTTP 404: no repository at http://{git host}/none.git",
+          "error": "git: git ls-remote failed (exit status: 128): repository not found (check the path and access)",
           "fetched": false,
           "missing_refs": [],
           "new_blobs": 0,

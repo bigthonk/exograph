@@ -177,6 +177,8 @@ dependencies = [
  "exo_access",
  "exo_cli",
  "exo_config",
+ "exo_fetch",
+ "exo_smart",
  "exo_tools",
  "exo_write",
  "signal-hook",
