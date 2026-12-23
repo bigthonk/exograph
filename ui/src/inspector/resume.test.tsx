@@ -167,6 +167,67 @@ it('requires complete reads in one vault, note and revision', () => {
   }
 });
 
+it('preserves a rejection when an agent guesses it was reversed', () => {
+  const project = buildNote([
+    {
+      ...NOTE_READ,
+      text: [
+        '- [rejected] Roll out [[Juniper]] region by region #stated',
+        '- [supersedes] It might work now #hunch',
+      ].join('\n'),
+      lines: [
+        obsLine({
+          loc: noteLoc(1, 'r'),
+          category: 'rejected',
+          valid: { from: '2026-01-01', to: '2026-02-01' },
+          superseded_by: [noteLoc(2, 'h')],
+        }),
+        obsLine({
+          loc: noteLoc(2, 'h'),
+          category: 'supersedes',
+          provenance: 'hunch',
+          valid: { from: '2026-02-01' },
+          pointers: [{ type: 'supersedes', target: NOTE, line_id: 'r', resolved: true }],
+        }),
+      ],
+    },
+  ]);
+  if (!project) throw new Error('Missing project');
+  const { markdown } = handoff(project, '2026-03-01', 'Juniper', 4096);
+  expect(markdown).toMatch(/Rejected · Replacement unverified.*region by region/);
+  expect(markdown).toContain('[rejected]');
+  expect(markdown).toMatch(/Limited to text .*Juniper/);
+  expect(markdown).not.toContain('might work');
+});
+
+it('never matches a replacement by two missing ids', () => {
+  const loc = {
+    vault: VAULT,
+    note: NOTE,
+    checksum: note.checksum,
+    lines: [2, 2] as [number, number],
+  };
+  const project = buildNote([
+    {
+      ...NOTE_READ,
+      text: '- [decision] Use the hall #stated\n- [supersedes] Use the park #stated',
+      lines: [
+        obsLine({
+          loc: noteLoc(1, 'a'),
+          category: 'decision',
+          valid: { from: '2026-01-01' },
+          superseded_by: [loc],
+        }),
+        obsLine({ loc, category: 'supersedes', valid: { from: '2026-02-01' } }),
+      ],
+    },
+  ]);
+  if (!project) throw new Error('Missing project');
+  expect(handoff(project, '2026-03-01', '', 4096).markdown).toMatch(
+    /Decision · Replacement unverified.*hall/,
+  );
+});
+
 it('does not let a guessed replacement settle a dispute or silently hide a statement', async () => {
   const valid = { from: '2026-01-01', to: '2026-02-01' };
   const superseded_by = [noteLoc(4, 'd')];

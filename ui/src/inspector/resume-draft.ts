@@ -88,6 +88,7 @@ function item(kind: string, body: string, line: ObsLine, number: number, id: str
   const by = author.chain.length > 1 ? author.chain.join(' → ') : author.actor;
   const cite = [
     quote(`L${number} #^${id}`),
+    quote(`[${line.category}]`),
     `${author.kind} ${quote(by)}${author.origin === 'implicit' ? ' (implicit)' : ''}`,
     line.valid?.from ?? 'undated',
   ];
@@ -164,7 +165,7 @@ export function handoff(
     if (
       match &&
       !body
-        .replace(/\[\[[^[\]]+\]\]/g, ' ')
+        .replace(/\[\[[^[\]]+\]\]/g, (link) => (link.includes('#^') ? ' ' : link))
         .toLowerCase()
         .includes(match)
     ) {
@@ -188,7 +189,7 @@ export function handoff(
       kind,
       rank: priorities.indexOf(kind),
       text: item(
-        status === 'Disputed' && unverified.has(line) ? 'Disputed · Replacement unverified' : kind,
+        status && unverified.has(line) ? `${status} · ${kind}` : kind,
         body,
         line,
         number,
@@ -198,7 +199,8 @@ export function handoff(
   }
   items.sort((a, b) => a.rank - b.rank);
 
-  const heading = `# Resume ${quote(`${note.vault ?? ''}/${note.path}`)} · ${day}\n${quote(note.checksum)}\n\nThis note only. No linked notes, source bodies or session history.\n\n`;
+  const scope = match ? `Limited to text ${quote(filter.trim())}. ` : '';
+  const heading = `# Resume ${quote(`${note.vault ?? ''}/${note.path}`)} · ${day}\n${quote(note.checksum)}\n\nThis note only. ${scope}No linked notes, source bodies or session history.\n\n`;
   const other = visible.length - filtered - items.length;
   const remaining = new Map<string, number>();
   for (const { kind } of items) remaining.set(kind, (remaining.get(kind) ?? 0) + 1);

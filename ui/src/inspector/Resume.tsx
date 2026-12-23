@@ -131,7 +131,7 @@ function Editor({ note, day, historical, ready }: Props) {
           />
         </label>
       ) : valid ? (
-        <p>No complete item fits. Check the filter and budget.</p>
+        <p>No eligible observations in this selection or budget.</p>
       ) : null}
       <div className="flex flex-wrap items-center gap-3">
         <Button

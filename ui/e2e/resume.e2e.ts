@@ -46,7 +46,7 @@ test('Resume carries the selected project across clients without the transcript'
     execFileSync(
       'python3',
       [join(REPO, 'eval/handoff/run.py'), '--binary', binary(), '--seed', '414', '--keep', work],
-      { timeout: 90000 },
+      { timeout: 90000, stdio: 'inherit' },
     );
     await resume(join(work, '0/root'), 'team/juniper', 'decisions/juniper-launch.md', async () => {
       await page.getByLabel('Limit to text (optional)').fill('Juniper');

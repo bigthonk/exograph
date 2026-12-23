@@ -35,8 +35,9 @@ check its author and evidence in **Why this line**.
   marked. The heading identifies the note revision. Each item cites a line
   number and ID, writer, provenance and available evidence.
 - For a mixed note, **Limit to text** keeps only observations whose body
-  contains that text, ignoring case and wiki links. This is literal. A correction using
-  other words may be filtered out. The replaced line stays out too.
+  contains that text, ignoring case and line pointers. Ordinary wiki links
+  still match. The draft includes your filter text. A correction using other
+  words may be filtered out. The replaced line stays out too.
 - Inspect the default 4096-byte draft or set a budget of 256 to 65536 UTF-8
   bytes. Complete items fit in priority order, starting with actions and
   decisions. A smaller item can fit after a larger one is skipped. The report
@@ -54,7 +55,9 @@ Only dated, stated `next`, `todo` and `follow-up` lines can supply actions.
 The draft also takes decisions, questions, rejected alternatives and code
 anchors. Other stated categories such as facts and rules are omitted unless
 anchored or flagged for review. Guesses in any category are unconfirmed.
-Open questions, objections, guesses and lines needing review count as
+Resume keeps the original provenance even after an endorsement. It does
+not use endorsements to confirm a replacement. Open questions, objections,
+guesses, unverified replacements and lines needing review count as
 unresolved. An objection in this note marks its target disputed even when
 the filter hides the objection. It follows corrections in this note until
 the objection itself ends or is replaced by a stated line.
