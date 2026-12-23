@@ -1,6 +1,6 @@
 //! The `exograph` program as Cargo builds it: `src/main.rs` with the platform seams of
-//! `exo_cli` filled in from `exo_platform`, which Rattle cannot build. Rattle's rules
-//! read only `src/`. See NOTES.md, "The two mains".
+//! `exo_cli` and `exo_fetch` filled in from `exo_platform`. Rattle's rules read only
+//! `src/`. See NOTES.md, "The two mains".
 
 /// The commit this program was built from, where a check can read it from the file alone.
 /// No command prints it: what they print is the reference's.
@@ -34,7 +34,9 @@ fn main() -> std::process::ExitCode {
     #[cfg(feature = "revision")]
     std::hint::black_box((REVISION, LIBC));
     exo_cli::run_process_with(exo_cli::Platform {
-        tools: exo_tools::Source::new().with_vault_git(exo_platform::vault_git),
+        tools: exo_tools::Source::new()
+            .with_git(&exo_platform::SystemGit)
+            .with_vault_git(exo_platform::vault_git),
         runner: exo_platform::Programs,
         shutdown: exo_platform::StopSignals::new(),
     })

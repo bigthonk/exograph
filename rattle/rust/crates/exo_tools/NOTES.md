@@ -66,7 +66,7 @@ reference's rule: it does not limit code by caller either.
     repos/<repo id>/refs/<16 hex>/history-<commit>    exo_history::encode (one index per tracked ref)
     repos/<repo id>/refs/<16 hex>/text-<commit>/      exo_text trigram runs
     vault/index                                       exo_notes::codec::encode
-    vault/stamp                                       the vault files the index was built from
+    vault/stamp                                       the vault files the index was built from, and that index's length and SHA-256
 ```
 
 `<16 hex>` starts the SHA-256 of the full ref name. It sits beside the reference's
@@ -77,7 +77,15 @@ served by both programs (the differential harness does exactly that).
 before `state`, which is replaced by rename; old files are swept after. A reader sees a
 repository wholly at its old heads or wholly at its new ones. A reader that loaded the
 old state just before the sweep can find a file gone: it answers `not_indexed` once,
-and the next call re-reads `state`.
+and the next call re-reads `state`. The notes index and its stamp are two files. The
+stamp names its index by digest, and a session that finds another index beside it builds
+the notes index in memory. `rm -rf index/` under a running server takes the lease file
+too, so until the server's next tick it and a new `sync` can both write there; for the
+same reason a temporary name holds the process id (a process killed while writing the
+notes index leaves one such file, until `index/` is deleted). The indexer writes the pair again when the
+lengths differ. It does not read the index on every tick, so another index of the same
+length stays until the vaults are next indexed, and sessions build theirs in memory until
+then.
 
 **Incremental.** A second `sync` with nothing moved reads only refs and `state`
 (7 ms on the test root). When a head moves: contents already in the facts cache are
@@ -138,7 +146,7 @@ of its catalog (`poll_remotes_except`, the `state` columns of `repo_ref`, the
   commit and clears the failure; a failure is kept; a sync that was to fetch but
   indexed the mirror of a URL this build cannot fetch from as it is clears the failure
   too (it did what this build can), and says nothing of the remote. `remote::poll` lists each remote's
-  tracked refs (`exo_smart::Remote::ls_refs`; the reference runs `git ls-remote`) and
+  tracked refs (`git ls-remote` in the Cargo binary, `exo_smart::Remote::ls_refs` in Rattle) and
   records what it saw. A repository is behind when it has no mirror or no index, a
   tracked ref's remote commit differs from the indexed one, the remote gained a tracked
   ref the mirror lacks or dropped one the index holds, or its `HEAD` names another
@@ -170,7 +178,11 @@ passes in, `Source::new().with_vault_git(git)`; cargo's `exograph` passes
 
 ## Deliberate differences from the reference
 
-1. **Fetching is in process, over https and http only.** With fetching asked for,
+1. **Fetching depends on the adapter.** The Cargo binary supplies system Git with
+   `Source::with_git` for sync and polling. It lists refs before cloning and
+   reports the failing command with a short reason, keeping URLs and helper
+   output out of diagnostics. The following limitations apply to
+   `Source::new()`, the in-process HTTP(S) implementation used by Rattle. With fetching asked for,
    `sync` clones or fetches each mirror through `exo_fetch` (see
    `exograph/NOTES.md`) and reports `cloned` and `fetched` as the reference does. A
    repository at another URL is indexed as its mirror is, and `Source::sync` prints
@@ -253,12 +265,12 @@ passes in, `Source::new().with_vault_git(git)`; cargo's `exograph` passes
      it keeps checking the vault, and retries a failing repository on a thread of its
      own; here a long pass delays the next vault check (no answer depends on it: a
      session builds the notes index from the files whenever the stored one is not of
-     the files as they are) and a stalled remote costs up to `exo_smart`'s 30-second
-     stall timeout per try.
+     the files as they are) and a stalled remote delays that thread until the transport
+     times out.
    - A lease that cannot even be asked for (an `index/` that cannot be created) does not
      stop `serve`: it is logged, the process serves as a reader and asks again at every
      tick. The reference's `serve` fails then.
-   - A repository whose URL this build cannot fetch from or ask (a local path, ssh) is
+   - With the in-process transport, a local path or SSH repository is
      not polled: it is behind, and synced from its mirror, when the mirror's tracked
      refs are not the indexed heads, so a mirror another program fetches is followed.
      Its `lag_seconds` stays `null`. Its note ("indexed as it is on disk") is logged
@@ -432,7 +444,8 @@ The indexer adds `std::thread::Builder` (`name`, `spawn`), `Mutex`, `Condvar::wa
 `AtomicBool`, `Arc`, `Instant::{now, elapsed, checked_add}`, `Duration::{saturating_sub,
 is_zero}`, `File::metadata` and `std::os::unix::fs::MetadataExt::{dev, ino}`; tests use
 `std::thread::sleep`.
-Not used: process spawning, mmap, `HashMap`, `dyn`, `RefCell`, `unsafe`.
+The optional Git adapter uses `&dyn Git` and a cancellation callback. This crate
+uses no process spawning, mmap, `HashMap`, `RefCell` or `unsafe`.
 
 ## Gaps and oddities in sibling crates
 
