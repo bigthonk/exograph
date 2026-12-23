@@ -93,7 +93,7 @@ const CONFIG_SETTLE: Duration = Duration::from_millis(50);
 impl Followed {
     /// Reads the file again. See [`Root::refresh_repos`].
     fn look(&mut self, root: &Root) {
-        let read = Config::read(root.dir());
+        let mut read = Config::read(root.dir());
         if let Ok(text) = &read {
             if *text == self.text {
                 // The file in force: as it was, or put back after a bad edit.
@@ -104,9 +104,11 @@ impl Followed {
                 return;
             }
             std::thread::sleep(CONFIG_SETTLE);
-            if Config::read(root.dir()).ok().as_ref() != Some(text) {
+            let again = Config::read(root.dir());
+            if again.as_ref().is_ok_and(|now| now != text) {
                 return;
             }
+            read = again;
         }
         let text = read.as_ref().ok().cloned();
         match read.and_then(|text| Ok((Config::parse(&text)?, text))) {

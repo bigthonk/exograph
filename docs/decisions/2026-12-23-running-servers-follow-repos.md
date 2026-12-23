@@ -25,15 +25,18 @@ every one of them was restarted, in apps the user may not want to touch.
 3. **The lease holder acts at that tick, not at the next poll.** It syncs each repository
    that was added or whose URL or refs changed, and the catalog pass drops the rows and the
    shard of each one removed. Mirrors stay, as before. Ticks are
-   at most 5 seconds apart, but a sync that is already running is finished first, and after
-   a pass that could not write the catalog the next one waits for `poll_seconds`.
+   at most 5 seconds apart, but a sync that is already running is finished first.
 4. **The text is compared, not the modification time.** The file is small, and an edit can
    keep both its size and its time. A changed text counts only when a second read 50 ms
    later finds the same, so a file an editor is still writing does not make repositories
-   look removed.
+   look removed. This is a guard, not a proof: an editor that writes a valid first part,
+   pauses for longer and then writes the rest can still make them look removed for that
+   while, and their index is then built again from the mirrors. Replacing the file whole
+   (write another, rename it over) avoids it.
 5. **A bad file changes nothing and is reported.** The last good list stays in force.
    `status` carries the reason as `server.config_error`: one line, at most 500 characters,
-   without the lines of the file that the TOML parser quotes. Standard error has it too.
+   without the lines of the file that the TOML parser quotes. The indexer thread also
+   writes a bad file it meets at a tick to standard error.
    The field is an addition to the answer of `status`; the tool file `tools-v2.json`, which
    describes arguments, does not change.
 6. **A hosted server still refuses requests while the file is bad.** It checks each caller

@@ -1201,7 +1201,11 @@ fn running_servers_follow_the_repositories_of_the_config() {
             assert_eq!(error_of(&gone)["code"], "not_found");
         }
         let all = server.call("search", json!({"query": "render_quokka"}));
-        assert!(!all.to_string().contains("src/page.rs"), "{all}");
+        assert_eq!(all["isError"], false, "{all}");
+        assert_eq!(all["structuredContent"]["hits"], json!([]), "{all}");
+        let kept = server.call("search", json!({"query": "fn price"}));
+        let hits = kept["structuredContent"]["hits"].to_string();
+        assert!(hits.contains("src/price.rs"), "{kept}");
     }
     let started = Instant::now();
     while root.shard_path(web_id).exists() {

@@ -1979,13 +1979,19 @@ fn an_open_session_follows_the_repositories_of_the_config() {
     std::fs::write(&config_path, format!("{added}[[repo]\n")).unwrap();
     assert_eq!(client.call("status", json!({})), Err(503));
     std::fs::write(&config_path, &config).unwrap();
-    let gone = client.call("status", json!({"repo": [id]})).unwrap();
-    assert_eq!(
-        gone["structuredContent"]["error"]["code"], "not_found",
-        "{gone}"
-    );
+    for (tool, arguments) in [
+        ("status", json!({"repo": [id]})),
+        ("search", json!({"query": "render_quokka", "repo": [id]})),
+    ] {
+        let gone = client.call(tool, arguments).unwrap();
+        assert_eq!(
+            gone["structuredContent"]["error"]["code"], "not_found",
+            "{gone}"
+        );
+    }
     let all = client
         .call("search", json!({"query": "render_quokka"}))
         .unwrap();
-    assert!(!all.to_string().contains("src/page.rs"), "{all}");
+    assert_eq!(all["isError"], false, "{all}");
+    assert_eq!(all["structuredContent"]["hits"], json!([]), "{all}");
 }
