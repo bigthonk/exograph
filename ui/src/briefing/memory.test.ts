@@ -190,8 +190,8 @@ describe('what the browser keeps', () => {
     expect(vaultMemory(seen, 'v').seen).toEqual([seenKey('stale', REF)]);
     expect(vaultMemory(toggleSeen(seen, 'v', 'stale', REF), 'v').seen).toEqual([]);
     // Seen in one group is not seen in another: the same line can wait in two. And a
-    // change seen as one kind is not seen as the next.
-    expect(vaultMemory(seen, 'v').seen).not.toContain(seenKey('change', REF));
+    // change seen before it took effect is not seen once it has.
+    expect(vaultMemory(seen, 'v').seen).not.toContain(seenKey('change:current', REF));
     expect(seenKey('change:scheduled', REF)).not.toBe(seenKey('change:current', REF));
   });
 

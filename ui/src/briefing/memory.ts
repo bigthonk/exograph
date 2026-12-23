@@ -77,8 +77,9 @@ export const EMPTY: Memory = { last: null, visits: {}, unfinished: {}, vaults: {
 const NO_VAULT: VaultMemory = { pins: [], seen: [], opened: null };
 
 /**
- * What a seen mark is kept under. `mark` is the group, and for a change also its kind
- * (`change:scheduled`): a line seen as "starts later" is news again once it is in effect.
+ * What a seen mark is kept under. `mark` is the group, and for a change also where the
+ * line is in its own life (`change:scheduled`, digest.ts `markOf`): a line seen while it
+ * "starts later" is news again once it is in effect.
  */
 export function seenKey(mark: string, ref: LineRef): string {
   return JSON.stringify([mark, ref.note, ref.line]);

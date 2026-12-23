@@ -135,7 +135,7 @@ function other(entry: Indexed): Other {
 }
 
 function isEnded(line: Pick<ObsLine, 'valid'>, today: string): boolean {
-  return line.valid?.to !== undefined && line.valid.to <= today;
+  return phaseOf(line, today) === 'ended';
 }
 
 /**
@@ -209,6 +209,19 @@ export function buildDigest(loaded: Loaded, window: Window, memory: Memory): Dig
     const { note, line, raw } = entry;
     const id = line.loc.line_id ?? '';
     const replaced = replacedBy.get(lineKey(note.path, id)) ?? [];
+    // And what those replaced in their turn: when a chain of replacements is in one
+    // window, only its last line is listed, and it names every line before it.
+    const keyOf = (entry: Indexed) => lineKey(entry.note.path, entry.line.loc.line_id ?? '');
+    const chain = [...replaced];
+    const met = new Set([lineKey(note.path, id), ...chain.map(keyOf)]);
+    for (let at = 0; at < chain.length; at += 1) {
+      const earlier = chain[at];
+      for (const before of earlier ? (replacedBy.get(keyOf(earlier)) ?? []) : []) {
+        if (met.has(keyOf(before))) continue;
+        met.add(keyOf(before));
+        chain.push(before);
+      }
+    }
     const pointsAt = line.pointers.filter((p) => p.type === 'supersedes');
     const disputed = line.pointers
       .filter((p) => p.type === 'contradicts')
@@ -230,7 +243,7 @@ export function buildDigest(loaded: Loaded, window: Window, memory: Memory): Dig
       record: line,
       standing: standing(line, window.today, { raw, startOf }),
       fresh: place(line.written, window) === 'within',
-      replaces: replaced.map(other),
+      replaces: chain.map(other),
       replacesUnread:
         pointsAt.length > replaced.length
           ? pointsAt.some((p) => !p.resolved)
@@ -305,7 +318,8 @@ export function buildDigest(loaded: Loaded, window: Window, memory: Memory): Dig
       cannotPlace.push({ ...item, unplaced: why });
     }
   }
-  // A line whose replacement is listed is told there, as what it replaces. One whose
+  // A line whose replacement is listed is told there, as what it replaces: directly, or
+  // through the lines between them, which are dropped for the same reason. One whose
   // replacement is not listed (another folder or vault, a note not read) stays, as
   // "replaced": the project lost a decision, and nothing else here would say so.
   const changes = [...candidates.values()].filter(

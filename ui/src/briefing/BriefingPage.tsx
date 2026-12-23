@@ -238,8 +238,8 @@ export default function BriefingPage() {
   const location = readBriefingLocation(params);
   const actor = session.caller.actor;
   const { memory, kept, update, forget } = useMemory(actor);
-  // After Forget, this page records no visit and no project of its own accord: the
-  // browser stays empty until a person pins, marks or opens something, or comes back.
+  // After Forget, this page records no visit and no project of its own accord for as long
+  // as it stays open: the browser holds only what a person then pins, marks or opens.
   const [forgotten, setForgotten] = useState(false);
   const readable = session.vaults.read;
 
@@ -374,7 +374,8 @@ export default function BriefingPage() {
             GROUPS.flatMap((g) => digest?.groups[g] ?? []).find((item) => sameRef(item, opened)) ??
             digest?.pins
               .flatMap((pin) => (pin.state === 'shown' ? [pin.item] : []))
-              .find((item) => sameRef(item, opened)),
+              .find((item) => sameRef(item, opened)) ??
+            digest?.unplaced.find((item) => sameRef(item, opened)),
         }
       : null;
   const pinCount = vaultMemory(memory, scope.vault).pins.length;

@@ -66,16 +66,16 @@ export type ChangeKind =
   | 'new'
   /** Written down in the window; it starts to apply after today. */
   | 'scheduled'
-  /** Written down in the window; no date says to the day when it applies. */
+  /** Written down in the window; no date says when it applies. */
   | 'recorded'
   /** It started to apply in the window; it was written down before, or nothing says when. */
   | 'effective'
-  /** Its own end fell in the window, and no line replaces it. */
+  /** One of its dates is in the window, and it no longer applies; no line replaces it. */
   | 'ended'
   /**
-   * A line replaced it from a day in the window. The briefing lists it only when the
-   * line that replaces it is not listed itself (digest.ts): one in another folder or
-   * vault, or in a note that was not read.
+   * One of its dates is in the window, it no longer applies, and a line replaces it. The
+   * briefing lists it only when that line is not listed itself (digest.ts): one in
+   * another folder or vault, or in a note that was not read.
    */
   | 'replaced';
 
@@ -84,19 +84,28 @@ type Timed = Pick<ObsLine, 'written' | 'valid' | 'superseded_by'>;
 /**
  * Why `line` belongs in the window, or undefined when neither of its times puts it
  * there. Write time decides first: what was written down since the last visit is news
- * whatever day it applies from, and the kind then says which of the two it is.
+ * whatever day it applies from, and the kind then says which of the two it is. A line
+ * that no longer applies today says that instead, whichever date put it in the window:
+ * "new" or "now in effect" would be false of it.
+ *
+ * The effective range is always days: the server answers `@effective:2026-03` as its
+ * first day and an end as the first day after it. A stamp can be a month or a year.
  */
 export function changeKind(line: Timed, window: Window): ChangeKind | undefined {
   const from = place(line.valid?.from, window);
-  if (place(line.written, window) === 'within') {
-    if (from === 'before') return 'late';
-    if (from === 'within') return 'new';
-    if (from === 'after') return 'scheduled';
-    return 'recorded';
+  const held =
+    place(line.written, window) === 'within' ||
+    from === 'within' ||
+    place(line.valid?.to, window) === 'within';
+  if (!held) return undefined;
+  if (phaseOf(line, window.today) === 'ended') {
+    return (line.superseded_by?.length ?? 0) > 0 ? 'replaced' : 'ended';
   }
-  if (from === 'within') return 'effective';
-  if (place(line.valid?.to, window) !== 'within') return undefined;
-  return (line.superseded_by?.length ?? 0) > 0 ? 'replaced' : 'ended';
+  if (place(line.written, window) !== 'within') return 'effective';
+  if (from === 'before') return 'late';
+  if (from === 'within') return 'new';
+  if (from === 'after') return 'scheduled';
+  return 'recorded';
 }
 
 /**
@@ -115,20 +124,17 @@ export function phaseOf(line: Pick<ObsLine, 'valid'>, today: string): Phase {
 }
 
 /**
- * Why nothing can say whether `line` belongs in the window, or undefined when something
- * can. It has no stamp, or a stamp or an effective date that names only a month or a
- * year around the window's edge, and no other date of it puts it in the window. Such a
- * line is counted, never listed as a change and never passed over as old.
+ * Why nothing can say whether `line` was written down in the window, or undefined when
+ * something can. It has no stamp, or one that names only a month or a year around the
+ * window's edge, and its effective dates do not put it in the window either. Such a line
+ * is counted, never listed as a change and never passed over as old.
  */
 export function unplacedWhy(line: Timed, window: Window): string | undefined {
   if (changeKind(line, window) !== undefined) return undefined;
-  const coarse = (date: string | undefined) =>
-    date !== undefined && place(date, window) === 'unknown';
   if (line.written === undefined) return 'no stamp';
-  if (coarse(line.written)) return `stamped ${line.written}, which is not a day`;
-  if (coarse(line.valid?.from)) return `applies from ${line.valid?.from ?? ''}, which is not a day`;
-  if (coarse(line.valid?.to)) return `applies until ${line.valid?.to ?? ''}, which is not a day`;
-  return undefined;
+  return place(line.written, window) === 'unknown'
+    ? `stamped ${line.written}, which is not a day`
+    : undefined;
 }
 
 export function unplaced(line: Timed, window: Window): boolean {
@@ -177,11 +183,7 @@ export function changeText(kind: ChangeKind, line: Timed, window: Window): strin
     case 'scheduled':
       return `Not in effect yet: it starts on ${from ?? 'a later day'}. ${noted}`;
     case 'recorded':
-      // A month or a year around the window's edge is a date, but not one that tells
-      // whether the line started to apply in the window.
-      return from === undefined
-        ? `${noted} No date says when it applies.`
-        : `${noted} It applies from ${from}, which does not say to the day whether that is in this window.`;
+      return `${noted} No date says when it applies.`;
     case 'effective':
       return from === window.today
         ? `In effect from today. ${earlier}`
@@ -189,7 +191,8 @@ export function changeText(kind: ChangeKind, line: Timed, window: Window): strin
     case 'ended':
       return `It stopped applying on ${to ?? 'a day in this window'}, with no line in its place. ${noted}`;
     case 'replaced':
-      return `A line replaced it from ${to ?? 'a day in this window'}. That line is outside what this briefing read, so it is not listed here. ${noted}`;
+      // Not "replaced on": the end may be the line's own, with the replacement later.
+      return `It stopped applying on ${to ?? 'a day in this window'}, and a line replaces it. That line is outside what this briefing lists. ${noted}`;
   }
 }
 

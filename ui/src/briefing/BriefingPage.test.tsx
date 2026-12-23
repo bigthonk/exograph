@@ -1,7 +1,7 @@
 // The briefing as a person uses it, over what a real server answered for the Harbor root
 // (testing.ts). The four questions of eval/briefing/README.md are the first four tests.
 
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -229,7 +229,9 @@ describe('what needs my attention since my last visit (eval/briefing)', () => {
     const card = within(cardOf(LABELS));
     expect(card.getByText('Replaced')).toBeInTheDocument();
     expect(
-      card.getByText(/^A line replaced it from 2026-03-10\. That line is outside/),
+      card.getByText(
+        /^It stopped applying on 2026-03-10, and a line replaces it\. That line is outside/,
+      ),
     ).toBeInTheDocument();
     expect(card.getByRole('link', { name: 'a line of ops/labels.md' })).toHaveAttribute(
       'href',
@@ -252,6 +254,13 @@ describe('what needs my attention since my last visit (eval/briefing)', () => {
       line: LINE.unstamped,
       group: 'change',
     });
+    // Back on the briefing, the box names the line: it is still on the page, in that list.
+    cleanup();
+    resetMemory();
+    open();
+    const left = within(await screen.findByRole('region', { name: 'Where you left off' }));
+    expect(left.getByRole('paragraph')).toHaveTextContent('The Harbor courier is Swift');
+    expect(left.queryByText(/not in this briefing any more/)).not.toBeInTheDocument();
   });
 
   it('briefing-3: says so when it could not read everything, and does not move the visit on', async () => {

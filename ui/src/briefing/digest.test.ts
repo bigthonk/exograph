@@ -263,6 +263,45 @@ describe('a decision replaced from outside the project', () => {
     expect(ids(digest, 'stale')).toEqual([]);
   });
 
+  it('says replaced, with the link, also when the line was written down in the window', async () => {
+    // Written down and in effect on the 10th, replaced from outside on the 11th: the
+    // window holds it by write time, and "new" would be false of it.
+    const digest = await digestOf(PROJECT, EMPTY, (loaded) =>
+      withLine(loaded, SHIPPING, LINE.scheduled, (l) => ({
+        ...l,
+        valid: { from: '2026-03-10', to: '2026-03-11' },
+        superseded_by: [by],
+      })),
+    );
+    const item = digest.groups.change.find((i) => i.line === LINE.scheduled);
+    expect(item?.change).toMatchObject({ kind: 'replaced', phase: 'ended' });
+    expect(item?.change?.text).toBe(
+      'It stopped applying on 2026-03-11, and a line replaces it. That line is outside what this briefing lists. It was written down on 2026-03-10.',
+    );
+    expect(item?.replacedBy).toHaveLength(1);
+  });
+
+  it('names every line of a chain of replacements under its last line', async () => {
+    // The 50 euro line was replaced by the 80 euro line; here that one is replaced in its
+    // turn by the Quay line (stood in for a third limit), all three in one long window.
+    const third = { vault: VAULT, note: SHIPPING, checksum: 'sha256:0', line_id: LINE.scheduled };
+    const loaded = withLine(
+      await loadProject(harborClient(), PROJECT),
+      REFUNDS,
+      LINE.late,
+      (l) => ({
+        ...l,
+        valid: { from: '2026-02-16', to: '2026-03-10' },
+        superseded_by: [third],
+      }),
+    );
+    const digest = buildDigest(loaded, { since: '2026-02-01', today: '2026-03-11' }, EMPTY);
+    expect(ids(digest, 'change')).not.toContain(LINE.first);
+    expect(ids(digest, 'change')).not.toContain(LINE.late);
+    const last = digest.groups.change.find((i) => i.line === LINE.scheduled);
+    expect(last?.replaces.map((o) => o.line)).toEqual([LINE.late, LINE.first]);
+  });
+
   it('tells it under its replacement instead, when that is listed', async () => {
     // The 50 euro line was replaced from 16 February by the late correction: in a window
     // that holds both, only the correction is listed, and it names what it replaces.

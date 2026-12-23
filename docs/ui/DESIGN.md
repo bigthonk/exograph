@@ -1173,14 +1173,14 @@ them falls in the window:
 | in the window | from a later day | Starts later |
 | in the window | no date | Written down |
 | before it, or unknown | from a day in it | Now in effect |
-| before it, or unknown | until a day in it, with no replacement | Ended |
-| before it, or unknown | until a day in it, replaced by a line the briefing does not list | Replaced, with a link to that line |
+| any of the above, or until a day in it | ended by today, with no replacement | Ended |
+| any of the above, or until a day in it | ended by today, replaced by a line the briefing does not list | Replaced, with a link to that line |
 
 Write time decides first. A line with no stamp whose effective range does not
 touch the window is not placed: it is counted under "cannot be placed in
 time", neither listed as new nor passed over as old. So is a line whose stamp
-or effective date names only a month or a year around the window's edge. A
-replaced line is told under its replacement where that is listed. The window starts on the
+names only a month or a year around the window's edge. A replaced line is told
+under its replacement where that is listed. The window starts on the
 day of the last visit, that day included, because write time is a day. On a
 hosted server, whose day may be behind the browser's, it starts a day earlier;
 a server started with `exograph ui` is taken to share the browser's day.

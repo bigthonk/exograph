@@ -108,19 +108,6 @@ describe('why a line is in the window', () => {
     expect(unplaced(unstamped, WINDOW)).toBe(true);
   });
 
-  it('does not say a line has no effective date when its date is only coarse', () => {
-    const coarse = { written: '2026-03-10', valid: { from: '2026-03' } };
-    expect(changeKind(coarse, WINDOW)).toBe('recorded');
-    expect(changeText('recorded', coarse, WINDOW)).toBe(
-      'It was written down on 2026-03-10. It applies from 2026-03, which does not say to the day whether that is in this window.',
-    );
-    // A month wholly before the window is a date that can be placed.
-    expect(changeKind({ written: '2026-03-10', valid: { from: '2026-02' } }, WINDOW)).toBe('late');
-    expect(changeText('recorded', { written: '2026-03-10' }, WINDOW)).toBe(
-      'It was written down on 2026-03-10. No date says when it applies.',
-    );
-  });
-
   it('covers every combination of the two times', () => {
     const at = (written: string | undefined, from?: string, to?: string) =>
       changeKind(
@@ -150,7 +137,7 @@ describe('why a line is in the window', () => {
     };
     expect(changeKind(replaced, WINDOW)).toBe('replaced');
     expect(changeText('replaced', replaced, WINDOW)).toBe(
-      'A line replaced it from 2026-03-10. That line is outside what this briefing read, so it is not listed here. It was written down on 2026-01-05.',
+      'It stopped applying on 2026-03-10, and a line replaces it. That line is outside what this briefing lists. It was written down on 2026-01-05.',
     );
     // Replaced before the window: old news.
     const before = { ...replaced, valid: { from: '2026-01-05', to: '2026-02-10' } };
@@ -169,23 +156,34 @@ describe('why a line is in the window', () => {
     );
   });
 
-  it('counts an old line whose effective date is a month around the window, and says why', () => {
-    // Written down on 20 February to apply "from March": did it start in a window of
-    // 27 February to 2 March? Nothing says, so it is neither listed nor passed over.
+  it('counts a line whose stamp is a month around the window, and says why', () => {
     const window = { since: '2026-02-27', today: '2026-03-02' };
-    const line = { written: '2026-02-20', valid: { from: '2026-03' } };
-    expect(changeKind(line, window)).toBeUndefined();
-    expect(unplaced(line, window)).toBe(true);
-    expect(unplacedWhy(line, window)).toBe('applies from 2026-03, which is not a day');
     expect(unplacedWhy({ written: '2026-02' }, window)).toBe('stamped 2026-02, which is not a day');
     expect(unplacedWhy({}, window)).toBe('no stamp');
-    expect(
-      unplacedWhy({ written: '2026-01-05', valid: { from: '2026-01-05', to: '2026-03' } }, window),
-    ).toBe('applies until 2026-03, which is not a day');
     // A month wholly before the window is placed: old.
-    expect(
-      unplacedWhy({ written: '2026-01-05', valid: { from: '2026-01' } }, window),
-    ).toBeUndefined();
+    expect(unplacedWhy({ written: '2026-01' }, window)).toBeUndefined();
+    // The effective range is always days (the server answers `@effective:2026-03` as
+    // 2026-03-01), so it places a line whatever its stamp.
+    const march = { written: '2026-02', valid: { from: '2026-03-01' } };
+    expect(changeKind(march, window)).toBe('effective');
+    expect(unplaced(march, window)).toBe(false);
+  });
+
+  it('says that a line no longer applies, whichever date put it in the window', () => {
+    const by = [{ vault: VAULT, note: 'ops/labels.md', checksum: 'sha256:0', line_id: 'abc' }];
+    // Written down and in effect yesterday, replaced today: not "new".
+    const brief = { written: '2026-03-10', valid: { from: '2026-03-10', to: '2026-03-11' } };
+    expect(changeKind({ ...brief, superseded_by: by }, WINDOW)).toBe('replaced');
+    expect(changeKind(brief, WINDOW)).toBe('ended');
+    // In effect from the 9th, written down on the 2nd, replaced on the 10th: not "now in effect".
+    const short = { written: '2026-03-02', valid: { from: '2026-03-09', to: '2026-03-10' } };
+    expect(changeKind({ ...short, superseded_by: by }, WINDOW)).toBe('replaced');
+    // Written down late about a range that ended long ago.
+    const past = { written: '2026-03-10', valid: { from: '2026-01-05', to: '2026-02-01' } };
+    expect(changeKind(past, WINDOW)).toBe('ended');
+    // An end that is still to come changes nothing yet.
+    const coming = { written: '2026-03-10', valid: { from: '2026-03-10', to: '2026-03-20' } };
+    expect(changeKind({ ...coming, superseded_by: by }, WINDOW)).toBe('new');
   });
 
   it('says where a line is in its own life, whatever the window', () => {

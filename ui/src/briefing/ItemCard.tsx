@@ -204,7 +204,8 @@ export function ItemCard({
           other={other}
         />
       ))}
-      {item.change?.kind === 'replaced'
+      {/* Whatever put the line here: the way to the line that replaces it. */}
+      {item.replacedBy.length > 0
         ? item.replacedBy.map((by) => (
             <p
               key={`${by.vault}\n${by.note}\n${by.line}`}

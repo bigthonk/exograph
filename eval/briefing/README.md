@@ -83,7 +83,8 @@ touches the graph, read or review answers.
 - The time of day. Write time is a day, in the server's time zone, so the window includes
   the whole day of the last visit and may show again what was read that day. On a hosted
   server, whose day may be behind the browser's, it starts one day earlier still. That
-  rule is tested with a session in hosted mode, not with a server in another time zone.
+  rule is tested with a session in hosted mode, not with a server in another time zone. A
+  server started with `exograph ui` is taken to share the browser's day.
 - Drifted code anchors. The root has no code repository, so the review queue's drift
   items are tested with an item typed as the server words it (`<drift> <anchor>`, joined
   by `; `), not with a captured one.

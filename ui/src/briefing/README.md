@@ -52,13 +52,15 @@ A link to a briefing is `briefingHref(scope, since)` from `scope.ts`:
 decides first, so a line written in the window that started to apply before it is "added
 late" and never "new". A line with no stamp, whose effective range does not touch the
 window either, is not guessed at: it is counted under "cannot be placed in time". So is a
-line whose stamp or effective date names only a month or a year around the window's edge,
-when no other date of it puts it in the window; the count says which date it is.
+line whose stamp names only a month or a year around the window's edge. The effective
+range needs no such care: the server answers it in days (`@effective:2026-03` as
+`2026-03-01`).
 
-A line whose effective range ended in the window with nothing in its place is "ended". One
-that another line replaced is told under that line ("Replaces"), where that line is
-listed. Where it is not (it sits in another folder or vault, or in a note that was not
-read), the replaced line is listed itself, as "replaced", with a link to the line the
+A line that no longer applies today says that, whichever date put it in the window:
+"ended" when nothing replaces it, "replaced" when a line does. A replaced line is told
+under the line that replaces it ("Replaces", through a whole chain of replacements), where
+that line is listed. Where it is not (it sits in another folder or vault, or in a note
+that was not read), the replaced line is listed itself, with a link to the line the
 server names: otherwise a project would lose a decision without a word.
 
 ## What it reads, and what it leaves out
