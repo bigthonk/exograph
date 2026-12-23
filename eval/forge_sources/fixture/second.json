@@ -1,0 +1,124 @@
+{
+ "about": "Invented. The same repository read again at noon on 4 March. Since the first reading Mara corrected her review comment, Theo deleted his issue comment, pushed another commit over the first and rewrote the pull request's title and text, Mara approved and merged it, and the issue was closed. As most forge APIs do, this gives each text as it is now and says when it was last edited; the earlier wording is not in it.",
+ "forge": "example.test",
+ "repository": "juniper/webhooks",
+ "fetched_at": "2026-03-04T12:00:00Z",
+ "issues": [
+  {
+   "number": 12,
+   "user": "mara",
+   "created_at": "2026-03-01T09:00:00Z",
+   "edited_at": null,
+   "state": "closed",
+   "title": "Failed webhooks are retried after one second and the gateway blocks us",
+   "body": "When the print gateway is down we retry a failed webhook after one second, five times. The gateway blocks a sender that calls more than twice a minute, so one outage gets us blocked for an hour.\n\nWe need a longer wait. A job waits five minutes for its webhook before the shop counts it as lost.",
+   "comments": [
+    {
+     "id": 2001,
+     "user": "nadia",
+     "created_at": "2026-03-01T10:15:00Z",
+     "edited_at": null,
+     "body": "We could retry once, after five minutes, and leave it at that. One call can never trip the limit."
+    }
+   ],
+   "events": [
+    {
+     "id": 5003,
+     "event": "closed",
+     "actor": "mara",
+     "created_at": "2026-03-04T09:10:01Z",
+     "commit_id": "b23fa38ef218f4c048036c8ccacaa0a58b333860"
+    }
+   ]
+  }
+ ],
+ "pulls": [
+  {
+   "number": 14,
+   "user": "theo",
+   "created_at": "2026-03-02T14:00:00Z",
+   "edited_at": "2026-03-03T15:35:00Z",
+   "state": "closed",
+   "title": "Retry failed webhooks every 30 seconds",
+   "body": "Wait 30 seconds before each retry, up to five attempts.\n\nFixes #12.",
+   "base": {"ref": "main", "sha": "9760ae69ee9f8a377b62e46ccbaceb38f5908d09"},
+   "head": {"ref": "retry-wait", "sha": "203ca16a5a598ad8431a84082066706b7a022423"},
+   "merged": true,
+   "merge_commit_sha": "b23fa38ef218f4c048036c8ccacaa0a58b333860",
+   "comments": [],
+   "reviews": [
+    {
+     "id": 4001,
+     "user": "mara",
+     "submitted_at": "2026-03-03T09:40:00Z",
+     "edited_at": null,
+     "state": "CHANGES_REQUESTED",
+     "commit_id": "7bd53d7aae1109d94c6a4bb98540aa87cecd0624",
+     "body": "Not like this, see my comment on `retry_delay`."
+    },
+    {
+     "id": 4002,
+     "user": "mara",
+     "submitted_at": "2026-03-04T09:05:00Z",
+     "edited_at": null,
+     "state": "APPROVED",
+     "commit_id": "203ca16a5a598ad8431a84082066706b7a022423",
+     "body": "Thirty seconds it is. Approved."
+    }
+   ],
+   "review_comments": [
+    {
+     "id": 3001,
+     "review_id": 4001,
+     "user": "mara",
+     "created_at": "2026-03-03T09:40:00Z",
+     "edited_at": "2026-03-03T10:12:00Z",
+     "original_commit_id": "7bd53d7aae1109d94c6a4bb98540aa87cecd0624",
+     "path": "retry.py",
+     "original_line": 7,
+     "diff_hunk": "@@ -4,7 +4,7 @@ ATTEMPTS = 5\n \n \n def retry_delay(attempt):\n-    return 1\n+    return 30 * 2 ** (attempt - 1)",
+     "body": "Doubling will not do. The fifth attempt would come seven and a half minutes after the first, and a job waits only five. Keep the wait at 30 seconds: that is two calls a minute, which the gateway allows, and the fifth attempt comes after two minutes."
+    }
+   ],
+   "events": [
+    {
+     "id": 5001,
+     "event": "head_ref_force_pushed",
+     "actor": "theo",
+     "created_at": "2026-03-03T15:30:10Z",
+     "before": "7bd53d7aae1109d94c6a4bb98540aa87cecd0624",
+     "after": "203ca16a5a598ad8431a84082066706b7a022423"
+    },
+    {
+     "id": 5002,
+     "event": "merged",
+     "actor": "mara",
+     "created_at": "2026-03-04T09:10:00Z",
+     "commit_id": "b23fa38ef218f4c048036c8ccacaa0a58b333860"
+    }
+   ]
+  }
+ ],
+ "commits": [
+  {
+   "sha": "203ca16a5a598ad8431a84082066706b7a022423",
+   "author": "Theo <theo@example.test>",
+   "authored_at": "2026-03-03T15:30:00Z",
+   "committer": "Theo <theo@example.test>",
+   "committed_at": "2026-03-03T15:30:00Z",
+   "parents": ["9760ae69ee9f8a377b62e46ccbaceb38f5908d09"],
+   "message": "Retry failed webhooks every 30 seconds\n",
+   "files": ["retry.py"]
+  },
+  {
+   "sha": "b23fa38ef218f4c048036c8ccacaa0a58b333860",
+   "author": "Theo <theo@example.test>",
+   "authored_at": "2026-03-03T15:30:00Z",
+   "committer": "Mara <mara@example.test>",
+   "committed_at": "2026-03-04T09:10:00Z",
+   "parents": ["9760ae69ee9f8a377b62e46ccbaceb38f5908d09"],
+   "message": "Retry failed webhooks every 30 seconds (#14)\n\nWait 30 seconds before each retry, up to five attempts.\n\nFixes #12.\n",
+   "files": ["retry.py"]
+  }
+ ]
+}
