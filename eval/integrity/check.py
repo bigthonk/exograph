@@ -37,8 +37,10 @@ STAMP = re.compile(rf"\(by:{NAME}(?:@([0-9a-f]{{8}}))? "
                    r"([0-9]{4})(?:-([0-9]{2})(?:-([0-9]{2}))?)?\)")
 OBSERVATION = re.compile(rf"[{SPACE}]*- \[(?!(?:[{SPACE}]*|[xX-])\])[^\]]+\]( .*[^{SPACE}].*)")
 LINK = re.compile(r"\[\[([^\[\]]+)\]\]")
-RELATION = re.compile(r"- [a-z][a-z0-9_]* \[\[[^\[\]|\n]+\]\]")
-GLUED = re.compile(rf"code://[^{SPACE}]*\(by:")
+# A title of 1 to 500 characters with no space at its ends, and not the id of a line.
+RELATION = re.compile(rf"- [a-z][a-z0-9_]* \[\[(?![{SPACE}])(?!.*#\^[0-9a-f]{{12}}\]\])"
+                      rf"[^\[\]|\n]{{1,500}}(?<![{SPACE}])\]\]")
+TOKEN = re.compile(f"code://[^{SPACE}]*")
 FENCE = re.compile(rf"[{SPACE}]*(`{{3,}}(?!.*`)|~{{3,}})(.*)")
 AUTHOR = re.compile("[0-9a-f]{8}")
 WRITE = re.compile(r"([0-9a-f]{12})\.([1-9][0-9]{0,18})")
@@ -86,8 +88,8 @@ RECOVER = {
         "Compare the logs with a backup and " + COPY_LOG + "If the lines were copied or edited "
         "by hand, there is nothing to recover.",
     "unclear_stamp":
-        "No server writes such a line: it has a code anchor and a stamp inside a link or right "
-        "after the anchor. Compare the note with a backup to see who wrote it.",
+        "No write entry holds this line, and a code anchor in it touches a stamp or a link with "
+        "a stamp. Compare the note and the logs with a backup to see who wrote it.",
     "unfamiliar_record":
         "Compare with a backup, and copy the record back if the backup's is another. `status` "
         "counts it under rejected_authors if Exograph does not take it.",
@@ -173,12 +175,21 @@ def stamp_ids(text):
 def read_line(line):
     """None when the line is no observation. Else the author id of its last stamp, "" when
     that has none, None when there is no stamp; and whether that is unclear. It is when a
-    code anchor and a stamp are so close that the form of the anchor decides."""
+    code anchor may touch a stamp or a link with one: the anchor's form then decides what is
+    read. In a line that a server wrote its own stamp is the last outside links."""
     found = OBSERVATION.fullmatch(line)
     if not found:
         return None
-    ids = stamp_ids(LINK.sub(blank, found[1]))
-    unclear = "code://" in line and (ids != stamp_ids(found[1]) or bool(GLUED.search(line)))
+    text = found[1]
+    tokens = [token.span() for token in TOKEN.finditer(text)]
+
+    def touched(link):
+        near = any(start < link.end() and link.start() < end for start, end in tokens)
+        return link[0] if near else blank(link)
+
+    ids = stamp_ids(LINK.sub(blank, text))
+    unclear = (ids != stamp_ids(LINK.sub(touched, text))
+               or any("(by:" in text[start:end] for start, end in tokens))
     return ids[-1] if ids else None, unclear
 
 
@@ -202,16 +213,17 @@ def text_lines(lines):
 
 def read_note(data):
     """Where each line of a note is, the author id of each observation's stamp as in
-    `read_line`, and how many of these are unclear."""
+    `read_line`, and the lines where that is unclear."""
     lines = [line.removesuffix("\r") for line in data.decode("utf-8", "replace").split("\n")]
-    places, stamps, unclear = defaultdict(list), {}, 0
+    places, stamps, unclear = defaultdict(list), {}, set()
     for number, line in enumerate(lines):
         places[line.rstrip(SPACE)].append(number)
     for number, line in text_lines(lines):
         found = read_line(line)
         if found:
             stamps[number] = found[0]
-            unclear += found[1]
+            if found[1]:
+                unclear.add(number)
     return dict(checksum="sha256:" + hashlib.sha256(data).hexdigest(), places=places,
                 stamps=stamps, unclear=unclear)
 
@@ -378,7 +390,7 @@ def parse(data, vault, log):
         for values in (line["lines"], served["code"], served["commits"]):
             texts(values)
         # A server writes relations, and observations stamped with the author of the entry.
-        need(all(RELATION.fullmatch(text) or read_line(text) == (line["author"], False)
+        need(all(RELATION.fullmatch(text) or (read_line(text) or [None])[0] == line["author"]
                  for text in line["lines"]))
         for note in served["notes"]:
             need_fields(note, ["vault?", "path", "checksum"])
@@ -396,6 +408,18 @@ def parse(data, vault, log):
             served=len(served["notes"]) + redacted, size=entry_size(line, served))
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         return None
+
+
+def other_size(data):
+    """What the server may count a line as that `parse` does not take: ("entry" | "read",
+    size). It reads forms that it never writes, and those take room too."""
+    try:
+        line = json.loads(data.decode())
+        if "write" in line:
+            return "read", read_size(line)
+        return "entry", entry_size(line, line["served"] if "served" in line else line["read_set"])
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return "entry", 0
 
 
 def log_lines(path):
@@ -425,8 +449,8 @@ def write_order(entries):
 
 def read_vault(name, path):
     """The derived notes of a vault, and its records and log where the server reads them."""
-    vault = dict(notes={}, records={}, entries=[], reads=[], read_size=0, unfamiliar=0,
-                 oversize=0)
+    vault = dict(notes={}, records={}, entries=[], reads=[], size=dict(entry=0, read=0),
+                 unfamiliar=0, oversize=0)
     ids = set()  # of writes; with the vault for a read line, which has one for each write
     for file in walk(path):
         parts = file.relative_to(path).parts
@@ -436,8 +460,8 @@ def read_vault(name, path):
         elif parts[:2] == (".exograph", "writes") and len(parts) == 4 and file.suffix == ".jsonl":
             for line in log_lines(file):
                 kind, fields = parse(line, name, file.stem) or (None, None)
-                if kind == "read":
-                    vault["read_size"] += fields["size"]
+                counted, size = (kind, fields["size"]) if kind else other_size(line)
+                vault["size"][counted] += size
                 if kind == "entry":
                     # No server writes an id twice. Which one counts is for `credited`.
                     vault["unfamiliar"] += fields["id"] in ids
@@ -491,9 +515,9 @@ def credited(vault):
     return list(found.values())
 
 
-def unlogged(vault, entries):
-    """How many lines of each note carry an author id and belong to none of these writes. A
-    write claims the first copy of a line that no earlier one has."""
+def claims(vault, entries):
+    """The (note, line number) pairs that these writes wrote. A write claims the first copy
+    of a line that no earlier one has."""
     claimed = set()
     for entry in entries:
         for line in entry["lines"]:
@@ -501,9 +525,7 @@ def unlogged(vault, entries):
                 if (entry["note"], place) not in claimed:
                     claimed.add((entry["note"], place))
                     break
-    return Counter(path for path, note in sorted(vault["notes"].items())
-                   for place, author in note["stamps"].items()
-                   if author and (path, place) not in claimed)
+    return claimed
 
 
 # ---------------------------------------------------------------------------
@@ -547,16 +569,18 @@ def check(root):
                 unexplained.append(finding(
                     "read_line", name, write=entry["id"], note=entry["note"], named=len(found),
                     expected=entry["redacted"]))
-        extra = unlogged(vault, writes)
-        if extra:
-            unexplained.append(finding("unlogged_lines", name, lines=sum(extra.values()),
-                                       notes=dict(extra)))
-        unclear = sum(note["unclear"] for note in vault["notes"].values())
-        if unclear:
-            unexplained.append(finding("unclear_stamp", name, lines=unclear))
+        claimed = claims(vault, writes)
+        for kind, lines in (
+                ("unlogged_lines", lambda note: {at for at, id in note["stamps"].items() if id}),
+                ("unclear_stamp", lambda note: note["unclear"])):
+            extra = Counter(path for path, note in sorted(vault["notes"].items())
+                            for at in lines(note) if (path, at) not in claimed)
+            if extra:
+                unexplained.append(finding(kind, name, lines=sum(extra.values()),
+                                           notes=dict(extra)))
         if vault["unfamiliar"]:
             unexplained.append(finding("unfamiliar_log_lines", name, lines=vault["unfamiliar"]))
-        if sum(entry["size"] for entry in vault["entries"]) > MAX_ENTRIES:
+        if vault["size"]["entry"] > MAX_ENTRIES:
             unexplained.append(finding("log_limit", name, over="entries"))
 
         counts[name] = dict(
@@ -585,7 +609,7 @@ def check(root):
                 finding("write_entry", name, at_least=max(lost, len(orphans)), orders=gaps,
                         writes=orphans))
 
-    if sum(vault["read_size"] for vault in held.values()) > MAX_READS:
+    if sum(vault["size"]["read"] for vault in held.values()) > MAX_READS:
         unexplained.append(finding("log_limit", None, over="read lines of all vaults"))
 
     sessions = defaultdict(set)

@@ -52,7 +52,7 @@ python3 eval/integrity/run.py --fixture-binary target/release/exograph \
 | Not there | Evidence | Count given |
 | --- | --- | --- |
 | Author record | A write entry that names this vault has an author id with no record. The server writes the record first | Writes and lines that name it |
-| Write entries | A gap in the vault's `order`, or a read line in another vault for a write that is not logged, in a log with no unfamiliar line where every entry names the vault | A lower bound: the larger of the two |
+| Write entries | A gap in the vault's `order`, or a read line in another vault for a write that is not logged, in a log with no unfamiliar line where every entry with an `order` names the vault | A lower bound: the larger of the two |
 
 **Seen, but there may be nothing to recover.** The verdict is `REVIEW`.
 
@@ -61,7 +61,7 @@ python3 eval/integrity/run.py --fixture-binary target/release/exograph \
 | An entry with a line in its note counts more left-out notes (`redacted`) than read lines name. The checker gives both numbers | The write was interrupted before the read line, or the note's vault was already gone |
 | A line stamped with an author id that no write entry holds, or whose record is absent when no entry names it | Someone edited or pasted the line |
 | The same two things in a log whose entries are older and do not name their vault | The log was copied from another vault |
-| A line with a stamp so close to a code anchor that the anchor's form decides which stamp counts | Someone edited the line: no server writes one |
+| A line without an entry, in which a code anchor touches a stamp or a link with a stamp. The checker does not decide which stamp counts | Someone edited the line |
 | A number missing from a session. Sessions number their writes across vaults | The server skipped a number after a failed write |
 | A record or log line that is not as a server writes it, a write logged twice, or a log in another vault's folder | An append was cut short and lost no write, or someone reformatted the file |
 | More log than Exograph reads: about 512 MiB of entries in a vault, or 128 MiB of read lines in all, by the size it counts them as | Nothing is lost on disk, but the index leaves out the rest |
@@ -141,5 +141,5 @@ text. Protect them like the most private vault.
    `origin: "implicit"`.
 
 The inventory is this evaluation's own file, a JSON object of paths with sizes,
-checksums and line counts. A supported manifest and guided recovery are #419. Showing
+checksums and line counts. Compare with the version of `check.py` that saved it. A supported manifest and guided recovery are #419. Showing
 any of this in `status` would change the frozen contract and needs a decision.

@@ -124,10 +124,13 @@ class CheckTest(unittest.TestCase):
             self.assertIn("unclear_stamp", self.found()[1], line)
         self.note(stamped("a") + " [[barcode://h/o/r/a.rs@abcdef0|(by:claude 2026)]]")
         self.assertEqual(self.found(), ([], ["unlogged_lines", "unclear_stamp"]))
-        line = stamped("At code://h/o/r/a.rs@abcdef0 and [[Example]].")
-        self.note(line)
-        self.log(self.entry(1, 1, line))
-        self.assertEqual(self.found(), ([], []))
+        # A server's own stamp is the last outside links. A source title may look like one.
+        for line in (stamped("At code://h/o/r/a.rs@abcdef0 and [[Example]]."),
+                     stamped("At code://h/o/r/a.rs@abcdef0") + " src:[[Recipe (by:claude 2026)]]",
+                     stamped("At noon") + " src:[[About code://foo (by:claude 2026)]]"):
+            self.note(line)
+            self.log(self.entry(1, 1, line))
+            self.assertEqual(self.found(), ([], []), line)
 
     def test_a_pasted_line_is_unexplained_and_not_missing(self):
         self.note(stamped("pasted", "00000000"))
@@ -360,7 +363,9 @@ class CheckTest(unittest.TestCase):
     def test_an_entry_that_contradicts_its_own_lines_proves_nothing(self):
         self.note(stamped("a"))
         for line in (stamped("a"), "- [fact] a #stated (2026-12-02)", "a",
-                     "- [fact] a (by:sam 2026-12-02)"):
+                     "- [fact] a (by:sam 2026-12-02)", "- depends_on [[   ]]",
+                     "- depends_on [[Oven ]]", "- depends_on [[Oven#^0123456789ab]]",
+                     f"- depends_on [[{'x' * 501}]]", "- depends_on [[Oven]] now"):
             self.log(self.entry(1, 1, line, author=SAM))
             self.assertEqual(self.found(), ([], ["unlogged_lines", "unfamiliar_log_lines"]), line)
         # A relation has no stamp to compare with.
@@ -407,11 +412,12 @@ class CheckTest(unittest.TestCase):
         self.note(stamped("a"), stamped("b"))
         self.log(self.entry(1, 1, stamped("a"), redacted=1),
                  self.entry(2, 2, stamped("b"), before=SUM, redacted=1))
-        self.log(self.read(1, 0), self.read(1, 0), self.read(2, 0), vault="person/alex")
         size = check.read_size(self.read(1, 0))
-        for room, found in ((3 * size, []), (3 * size - 1, ["log_limit"])):
-            with mock.patch.object(check, "MAX_READS", room):
-                self.assertEqual(self.found(), ([], ["unfamiliar_log_lines", *found]))
+        for again in (self.read(1, 0), compact(self.read(1, 0)) + "\r"):
+            self.log(self.read(1, 0), again, self.read(2, 0), vault="person/alex")
+            for room, found in ((3 * size, []), (3 * size - 1, ["log_limit"])):
+                with mock.patch.object(check, "MAX_READS", room):
+                    self.assertEqual(self.found(), ([], ["unfamiliar_log_lines", *found]))
 
     def test_a_log_larger_than_the_server_reads_is_for_review(self):
         self.note(stamped("a"))
