@@ -213,6 +213,8 @@ pub enum Program {
     Original,
     /// Expected to do the same, but where a fixture marks a difference (`differs`).
     Rewrite,
+    /// The same rewrite with the built Inspector in place of the build instructions.
+    Embedded,
     /// The rewrite as Rattle builds it, without the seams that only cargo's build fills:
     /// expected to do what the rewrite does, but where a mark is `"only": "skeleton"`.
     Skeleton,
@@ -225,13 +227,42 @@ impl Program {
         let common = marks.iter().find(|mark| mark.get("only").is_none());
         match self {
             Program::Original => None,
-            Program::Rewrite => common,
+            Program::Rewrite | Program::Embedded => common,
             Program::Skeleton => marks
                 .iter()
                 .find(|mark| mark.get("only").is_some())
                 .or(common),
         }
     }
+}
+
+/// The differences a mark is about: its `why`, and those of `also` that the same place
+/// shows too.
+pub fn reasons(mark: &Value) -> Vec<&str> {
+    let mut ids = Vec::new();
+    ids.extend(text(mark, "why"));
+    for id in items(mark, "also") {
+        ids.push(id.as_str().expect("the id of a difference"));
+    }
+    ids
+}
+
+/// The ids a mark gives that `differences` (`differences.json`) does not list. A mark
+/// without `why` gives the empty id, which is never listed: a difference that nothing
+/// explains is reported like one that names an unknown reason.
+fn unlisted<'a>(mark: &'a Value, differences: &Value) -> Vec<&'a str> {
+    let mut ids = vec![text(mark, "why").unwrap_or("")];
+    for id in items(mark, "also") {
+        ids.push(id.as_str().expect("the id of a difference"));
+    }
+    ids.retain(|id| differences["differences"].get(id).is_none());
+    ids
+}
+
+/// Whether the mark says what the rewrite does by what it changes in what is recorded
+/// (`after_usage`, `lines`, `after`), and not by a whole `rewrite`.
+pub fn is_compact(mark: &Value) -> bool {
+    COMPACT.iter().any(|key| mark.get(key).is_some())
 }
 
 /// What `differs` holds: one mark, or the rewrite's and then the skeleton's.
@@ -243,11 +274,92 @@ pub fn marks(node: &Value) -> &[Value] {
     }
 }
 
+/// The keys of a mark that says what the rewrite does by what it changes in what is
+/// recorded, where `rewrite` would repeat all the rest.
+const COMPACT: [&str; 3] = ["after_usage", "lines", "after"];
+
+/// A mark's complete expected output: its `rewrite`, or what is recorded with the
+/// changes the mark names. The demo came after the freeze: `after_usage` and
+/// `root_default` pin both of its changes to the help. `lines` holds pairs of a
+/// recorded line and the rewrite's line in its place, wherever it stands; `after`
+/// holds pairs of a recorded line and the lines the rewrite prints after it. Every
+/// line a pair names has to be in what is recorded.
+pub fn rewrite<'a>(original: &Value, mark: &'a Value) -> std::borrow::Cow<'a, Value> {
+    if !is_compact(mark) {
+        return std::borrow::Cow::Borrowed(&mark["rewrite"]);
+    }
+    assert!(mark.get("rewrite").is_none());
+    let mut expected = original.clone();
+    if let Some(extra) = mark.get("after_usage") {
+        let lines = expected.get_mut("stdout").unwrap().as_array_mut().unwrap();
+        assert_eq!(lines[2].as_str(), Some("Usage:"));
+        let root = lines
+            .iter_mut()
+            .find(|line| {
+                line.as_str()
+                    .is_some_and(|s| s.starts_with("Without --root "))
+            })
+            .expect("default root in frozen help");
+        *root = mark["root_default"].clone();
+        lines.splice(3..3, extra.as_array().unwrap().iter().cloned());
+    }
+    for pair in items(mark, "lines") {
+        let (recorded, now) = (&pair[0], &pair[1]);
+        assert!(recorded.is_string() && now.is_string(), "{pair}");
+        assert!(
+            change_lines(&mut expected, recorded, std::slice::from_ref(now), false) > 0,
+            "nothing recorded has the line {recorded}"
+        );
+    }
+    for pair in items(mark, "after") {
+        let recorded = &pair[0];
+        let added = pair[1].as_array().expect("the lines to add");
+        assert!(recorded.is_string() && !added.is_empty(), "{pair}");
+        assert!(
+            change_lines(&mut expected, recorded, added, true) > 0,
+            "nothing recorded has the line {recorded}"
+        );
+    }
+    std::borrow::Cow::Owned(expected)
+}
+
+/// Puts `lines` in the place of each `recorded` in a list of `value`, or after it when
+/// it is to `stay`; how many times.
+fn change_lines(value: &mut Value, recorded: &Value, lines: &[Value], stay: bool) -> usize {
+    let mut changed = 0;
+    match value {
+        Value::Array(list) => {
+            let mut n = 0;
+            while n < list.len() {
+                if list[n] == *recorded {
+                    let from = if stay { n + 1 } else { n };
+                    list.splice(from..n + 1, lines.iter().cloned());
+                    n = from + lines.len();
+                    changed += 1;
+                } else {
+                    changed += change_lines(&mut list[n], recorded, lines, stay);
+                    n += 1;
+                }
+            }
+        }
+        Value::Object(map) => {
+            for member in map.values_mut() {
+                changed += change_lines(member, recorded, lines, stay);
+            }
+        }
+        _ => {}
+    }
+    changed
+}
+
 /// Plays every scenario of `group` with `binary` and says where it does something else
 /// than the fixture expects; empty when it does not.
 pub fn compare(binary: &Path, program: Program, group: &str) -> Vec<String> {
-    let fixture = load(&format!("{group}.json"));
+    let mut fixture = load(&format!("{group}.json"));
     validate(&fixture, group);
+    if matches!(group, "ui" | "ui-tools") && program == Program::Embedded {
+        embedded_pages(&mut fixture);
+    }
     let differences = load("differences.json");
     let mut wrong = Vec::new();
     let places = places(&fixture);
@@ -296,15 +408,18 @@ pub fn compare(binary: &Path, program: Program, group: &str) -> Vec<String> {
             continue;
         };
         let why = text(marked, "why").unwrap_or("");
-        if differences["differences"].get(why).is_none() {
-            wrong.push(format!("{}: differences.json has no {why:?}", place()));
+        for id in unlisted(marked, &differences) {
+            wrong.push(format!("{}: differences.json has no {id:?}", place()));
         }
         if first_difference(&node["expect"], found, "").is_none() {
             wrong.push(format!(
                 "{}: marked {why:?}, but it does what the original did: take the mark away",
                 place()
             ));
-        } else if let Some(how) = first_difference(&marked["rewrite"], found, "") {
+            continue;
+        }
+        let expected = rewrite(&node["expect"], marked);
+        if let Some(how) = first_difference(&expected, found, "") {
             wrong.push(format!(
                 "{}: not the difference recorded for {why:?}: {how}",
                 place()
@@ -312,6 +427,49 @@ pub fn compare(binary: &Path, program: Program, group: &str) -> Vec<String> {
         }
     }
     wrong
+}
+
+/// The original was recorded without assets. For a build with assets, require
+/// the exact built document, its entity tag, the page policy and the same
+/// remaining headers. The local server no longer prints the missing-UI warning.
+fn embedded_pages(fixture: &mut Value) {
+    let dist = fixtures().join("../../ui/dist");
+    let html = std::fs::read_to_string(dist.join("index.html")).expect("built Inspector page");
+    let tag = exo_hash::sha256_hex_prefix(html.as_bytes(), 16);
+    for at in places(fixture) {
+        let node = fixture.pointer_mut(&at).unwrap();
+        if node.get("ui").is_some() {
+            let lines = node
+                .pointer_mut("/expect/serves")
+                .unwrap()
+                .as_array_mut()
+                .unwrap();
+            assert!(
+                lines[0]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("exograph: the web UI is not built")
+            );
+            lines.remove(0);
+        }
+        if node.pointer("/differs/why").and_then(Value::as_str) != Some("exograph/fallback") {
+            continue;
+        }
+        let page = node.pointer_mut("/differs/rewrite").unwrap();
+        *page.get_mut("body").unwrap() = Value::Array(html.split('\n').map(Value::from).collect());
+        let headers = page.get_mut("headers").unwrap().as_array_mut().unwrap();
+        headers[1] = Value::from(
+            "content-security-policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+        );
+        let cache = headers
+            .iter()
+            .position(|h| h.as_str() == Some("cache-control: no-cache"))
+            .unwrap();
+        headers.insert(cache, Value::from(format!("etag: \"{tag}\"")));
+        if dist.join("index.html.gz").exists() {
+            headers.insert(headers.len() - 1, Value::from("vary: Accept-Encoding"));
+        }
+    }
 }
 
 /// Fails, with the first places, when [`compare`] finds any.
@@ -410,6 +568,63 @@ mod tests {
     }
 
     #[test]
+    fn the_help_mark_pins_line_order_and_the_root_sentence() {
+        let json = |s| exo_json::parse(s).unwrap();
+        let original = json(r#"{"stdout":["header","","Usage:","init","Without --root ...",""]}"#);
+        let expected =
+            json(r#"{"stdout":["header","","Usage:","demo","details","init","default",""]}"#);
+        let mark = json(r#"{"after_usage":["demo","details"],"root_default":"default"}"#);
+        assert_eq!(*rewrite(&original, &mark), expected);
+        for wrong in [
+            r#"{"after_usage":["details","demo"],"root_default":"default"}"#,
+            r#"{"after_usage":["demo","details"]}"#,
+        ] {
+            assert!(first_difference(&rewrite(&original, &json(wrong)), &expected, "").is_some());
+        }
+    }
+
+    #[test]
+    fn a_mark_changes_the_lines_it_names_and_no_other() {
+        let json = |s| exo_json::parse(s).unwrap();
+        let original =
+            json(r#"{"exit":0,"a/":"","a/f":["one","two","two","three"],"g":"two","h":["two"]}"#);
+        let mark = json(
+            r#"{"why":"a/1","also":["a/2"],"lines":[["two","2"]],"after":[["one",["1a","1b"]]]}"#,
+        );
+        let expected = json(
+            r#"{"exit":0,"a/":"","a/f":["one","1a","1b","2","2","three"],"g":"two","h":["2"]}"#,
+        );
+        assert_eq!(*rewrite(&original, &mark), expected);
+        assert_eq!(reasons(&mark), ["a/1", "a/2"]);
+        // A full mark is taken as it is.
+        let full = json(r#"{"why":"a/1","rewrite":{"exit":1}}"#);
+        assert_eq!(*rewrite(&original, &full), json(r#"{"exit":1}"#));
+        assert_eq!(reasons(&full), ["a/1"]);
+        assert!(is_compact(&mark) && !is_compact(&full));
+        // Each id a mark gives has to be listed, and a mark that gives no `why` is
+        // reported too, whatever else it holds.
+        let listed = json(r#"{"differences":{"a/1":{}}}"#);
+        assert_eq!(unlisted(&full, &listed), [""; 0]);
+        assert_eq!(unlisted(&mark, &listed), ["a/2"]);
+        for nameless in [r#"{"lines":[["two","2"]]}"#, r#"{"rewrite":{"exit":1}}"#] {
+            assert_eq!(unlisted(&json(nameless), &listed), [""], "{nameless}");
+        }
+        let both = json(r#"{"also":["a/1","a/3"],"lines":[["two","2"]]}"#);
+        assert_eq!(unlisted(&both, &listed), ["", "a/3"]);
+        // A line that is not recorded, and a mark that is of both kinds.
+        for wrong in [
+            r#"{"lines":[["four","4"]]}"#,
+            r#"{"after":[["four",["4"]]]}"#,
+            r#"{"after":[["one",[]]]}"#,
+            r#"{"lines":[["two","2"]],"rewrite":{"exit":1}}"#,
+        ] {
+            let mark = json(wrong);
+            let made = std::panic::catch_unwind(|| rewrite(&original, &mark).into_owned());
+            assert!(made.is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
     fn a_place_has_a_mark_for_each_program() {
         let node =
             |differs: &str| exo_json::parse(&format!(r#"{{"differs":{differs}}}"#)).expect("JSON");
@@ -429,6 +644,7 @@ mod tests {
         ] {
             assert_eq!(why(Program::Original, differs), None);
             assert_eq!(why(Program::Rewrite, differs).as_deref(), rewrite);
+            assert_eq!(why(Program::Embedded, differs).as_deref(), rewrite);
             assert_eq!(why(Program::Skeleton, differs).as_deref(), skeleton);
             assert!(fits("differs", &node(differs)["differs"]));
         }

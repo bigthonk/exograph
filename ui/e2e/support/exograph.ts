@@ -44,12 +44,14 @@ process.once('exit', () => {
 /** How long a server may take to start or answer: the suite runs many processes. */
 const START = 60_000;
 
-/** Runs `exograph <args>` to its end and returns its standard output. */
-export function run(args: string[]): string {
+/** Runs `exograph <args>` to its end, within `timeout` ms, and returns its standard output. */
+export function run(args: string[], timeout = START * 2): string {
   return execFileSync(binary(), args, {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
-    timeout: START * 2,
+    timeout,
+    // One that ignores SIGTERM would hold up the whole run.
+    killSignal: 'SIGKILL',
   });
 }
 
@@ -192,7 +194,7 @@ function start(
   });
 }
 
-/** `exograph ui` for one person: the server, and the link it printed. */
+/** The UI for one person: the server, and the link that signs them in. */
 export class UiServer extends Server {
   readonly token: string;
   readonly person: string;
@@ -203,7 +205,7 @@ export class UiServer extends Server {
     this.person = person;
   }
 
-  /** The link the server printed: the page moves the token into session storage. */
+  /** The link `exograph ui` prints: the page moves the token into session storage. */
   link(path = '/'): string {
     return `${this.origin}${path}#token=${this.token}`;
   }
@@ -240,9 +242,67 @@ export class UiServer extends Server {
   }
 }
 
-export async function startUi(root: string, person: string): Promise<UiServer> {
+/**
+ * How a person reaches the UI: `local` is `exograph ui`, their own server on loopback;
+ * `hosted` is `exograph serve --http --ui`, a shared server each person signs in to with
+ * a credential. Playwright runs the journeys in both, as two projects, each in worker
+ * processes of its own (support/test.ts sets the mode when a worker starts).
+ */
+export const MODES = ['local', 'hosted'] as const;
+export type Mode = (typeof MODES)[number];
+let mode: Mode = 'local';
+
+export function setMode(name: string): void {
+  const known = MODES.find((m) => m === name);
+  if (!known) throw new Error(`no such mode: ${name} (${MODES.join(' or ')})`);
+  mode = known;
+}
+
+/** The author record's `identity_trust` of a write by a person signed in in this mode. */
+export function identityTrust(): string {
+  return mode === 'hosted' ? 'credential' : 'local';
+}
+
+/**
+ * The UI served to `person` in this worker's mode, signed in as they would be; at `port`, for
+ * a browser that has to find it at an address it knows.
+ */
+export async function startUi(root: string, person: string, port = '0'): Promise<UiServer> {
+  const [server] = await startUis(root, [person], port);
+  if (!server) throw new Error('no server was started');
+  return server;
+}
+
+/** The UI for several people of one root: a server each, or one hosted server for all. */
+export async function startUis(root: string, people: string[], port = '0'): Promise<UiServer[]> {
+  if (mode === 'hosted') {
+    const hosted = await startHosted(root, port);
+    try {
+      return people.map((person) => {
+        // Issued while the server runs, as a new colleague's is.
+        const server = new UiServer(hosted.child, hosted.origin, issue(root, person), person);
+        server.log.push(...hosted.log);
+        return server;
+      });
+    } catch (error) {
+      await hosted.stop();
+      throw error;
+    }
+  }
+  const servers: UiServer[] = [];
+  try {
+    for (const person of people) servers.push(await startLocal(root, person, port));
+  } catch (error) {
+    await Promise.all(servers.map((server) => server.stop()));
+    throw error;
+  }
+  return servers;
+}
+
+/** `exograph ui --as <person>`, signed in through the link it prints. */
+async function startLocal(root: string, person: string, port: string): Promise<UiServer> {
   const { child, match, log } = await start(
-    ['ui', '--root', root, '--as', person, '--port', '0'],
+    ['ui', '--root', root, '--as', person, '--port', port],
     /open this link to use the UI: (http:\/\/127\.0\.0\.1:\d+)\/#token=(\S+)/,
   );
   const server = new UiServer(child, match[1] ?? '', match[2] ?? '', person);
@@ -251,14 +311,32 @@ export async function startUi(root: string, person: string): Promise<UiServer> {
 }
 
 /** `exograph serve --http 127.0.0.1:0 --ui`: a hosted server; each caller brings a credential. */
-export async function startHosted(root: string): Promise<Server> {
+export async function startHosted(root: string, port = '0'): Promise<Server> {
   const { child, match, log } = await start(
-    ['serve', '--root', root, '--http', '127.0.0.1:0', '--ui'],
+    ['serve', '--root', root, '--http', `127.0.0.1:${port}`, '--ui'],
     / over HTTP at (http:\/\/127\.0\.0\.1:\d+)\/mcp/,
   );
   const server = new Server(child, match[1] ?? '');
   server.log.push(...log);
   return server;
+}
+
+/**
+ * The HTTP server an agent calls while `viewer` watches: hosted, the one that serves the
+ * viewer; locally one of its own, on the same root.
+ */
+export async function startForAgent(
+  root: string,
+  viewer: UiServer,
+): Promise<{ origin: string; stop(): Promise<void> }> {
+  if (mode === 'hosted') return { origin: viewer.origin, stop: () => Promise.resolve() };
+  return startHosted(root);
+}
+
+/** Whether an MCP tools/call answer is a result, not an error. */
+export function answered(message: unknown): boolean {
+  const m = message as { result?: { isError?: boolean }; error?: unknown } | null;
+  return m?.result !== undefined && m.error === undefined && m.result.isError !== true;
 }
 
 /** One MCP call over streamable HTTP, with a bearer credential; resolves on its answer. */
@@ -334,13 +412,13 @@ export class StdioAgent {
   readonly child: ChildProcess;
   private id = 0;
   private readonly waiting = new Map<number, (message: unknown) => void>();
-  private readonly exit: Promise<void>;
+  private readonly exit: Promise<number | string>;
 
   private constructor(child: ChildProcess) {
     this.child = child;
     this.exit = new Promise((resolveExit) => {
-      child.once('exit', () => {
-        resolveExit();
+      child.once('exit', (code, signal) => {
+        resolveExit(code ?? signal ?? 'unknown');
       });
     });
     if (!child.stdout) throw new Error('no standard output');
@@ -403,13 +481,14 @@ export class StdioAgent {
     return this.request('tools/call', { name, arguments: args });
   }
 
-  /** Ends the session (stdin closed, SIGTERM) and waits for the server to exit. */
+  /** End the MCP session with EOF, so the recorder can drain before process exit. */
   async stop(): Promise<void> {
-    if (this.child.exitCode !== null || this.child.signalCode !== null) return;
-    this.child.stdin?.end();
-    this.child.kill('SIGTERM');
+    if (this.child.exitCode === null && this.child.signalCode === null) this.child.stdin?.end();
     const timer = setTimeout(() => this.child.kill('SIGKILL'), 10_000);
-    await this.exit;
+    const status = await this.exit;
     clearTimeout(timer);
+    if (status !== 0) {
+      throw new Error(`stdio server failed to close cleanly: ${String(status)}`);
+    }
   }
 }

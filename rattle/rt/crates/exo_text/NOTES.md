@@ -649,6 +649,8 @@ only samples inputs.
   every section is read through `read_section` is by reading the code (the header's
   112 bytes are read directly). `Run::read_all` and `Stack::merged` have no functional
   contract. `first ≤ next` in `RunDir` is kept by the code but not stated as a type invariant.
+  The mode of the files `RunDir` writes (0600 however open the umask, as the twin's:
+  `docs/CONTRACT.md`, section 1) is tested in `a_directory_of_runs`, not proved.
 - **The run round trip needs `Fits`**: `parse_run`'s `round_trip` asks that the numbers
   of the run fit their types. `encode_run`'s `encodes` gives that, so the composition is
   closed, but a `RunData` built in a spec with ids past `2^64` is outside it.

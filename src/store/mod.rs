@@ -6,6 +6,7 @@
 
 pub mod config;
 pub mod db;
+pub mod edit;
 pub mod indexer;
 pub mod init;
 pub mod testkit;
@@ -40,13 +41,109 @@ pub(crate) fn is_plain_dir(path: &Path) -> bool {
 #[derive(Clone, Debug)]
 pub struct Root {
     dir: PathBuf,
-    /// The parsed `exograph.toml`, read once when the root was opened.
+    /// The parsed `exograph.toml`, as it was when the root was opened. Its `[[repo]]`
+    /// list follows the file from then on ([`Root::refresh_repos`]); the other tables
+    /// stay as they were.
     pub config: Config,
+    /// What this process last made of `exograph.toml`; shared by every clone, so that
+    /// a server's sessions and its indexer thread follow one list.
+    followed: Arc<Mutex<Followed>>,
+    /// Why the `exograph.toml` on disk is not in force, when it is not, as of this
+    /// clone's last [`Root::refresh_repos`].
+    config_refused: Option<String>,
+    /// See [`Root::config_is_current`].
+    config_current: bool,
     /// Set by [`Root::for_vault`]: the vault the single-vault paths name instead of
     /// the default one.
     vault: Option<(VaultId, PathBuf)>,
     /// Whether this opening of the root still starts writes; shared by every clone.
     writes: Arc<WriteGate>,
+}
+
+/// The `[[repo]]` list in force for one opened [`Root`] and its clones.
+#[derive(Debug)]
+struct Followed {
+    /// The text of the last `exograph.toml` that was good.
+    text: String,
+    /// Its `[[repo]]` tables.
+    repos: Vec<RepoConfig>,
+    /// The file on disk, when it is not that one and cannot be used.
+    refused: Option<RefusedConfig>,
+    /// Whether the last look found the file to be that one: neither refused nor in the
+    /// middle of a change.
+    current: bool,
+}
+
+/// An `exograph.toml` that was read after the root was opened and is not used.
+#[derive(Debug)]
+struct RefusedConfig {
+    /// What the file held; `None` when it could not be read.
+    text: Option<String>,
+    /// What is wrong with it, on one line.
+    why: String,
+}
+
+/// How the `[[repo]]` list of a [`Root`] changed in one [`Root::refresh_repos`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RepoChanges {
+    /// Ids listed now that were not before, and ids whose URL or refs changed.
+    pub changed: Vec<String>,
+    /// Ids no longer listed.
+    pub removed: Vec<String>,
+}
+
+/// How long [`Root::refresh_repos`] waits before it reads a changed file once more, to
+/// see that nobody is in the middle of writing it.
+pub(crate) const CONFIG_SETTLE: Duration = Duration::from_millis(50);
+
+impl Followed {
+    /// Reads the file again. See [`Root::refresh_repos`].
+    fn look(&mut self, root: &Root) {
+        self.look_with(root, || Config::read(root.dir()));
+    }
+
+    /// [`Followed::look`], with `file` for the reads.
+    fn look_with(&mut self, root: &Root, mut file: impl FnMut() -> Result<String>) {
+        let mut read = file();
+        if let Ok(text) = &read {
+            if *text == self.text {
+                // The file in force: as it was, or put back after a bad edit.
+                self.refused = None;
+                self.current = true;
+                return;
+            }
+            self.current = false;
+            if self.refused.as_ref().and_then(|r| r.text.as_ref()) == Some(text) {
+                return;
+            }
+            std::thread::sleep(CONFIG_SETTLE);
+            let again = file();
+            if again.as_ref().is_ok_and(|now| now != text) {
+                if again.is_ok_and(|now| now == self.text) {
+                    self.refused = None;
+                    self.current = true;
+                }
+                return;
+            }
+            read = again;
+        }
+        let text = read.as_ref().ok().cloned();
+        match read.and_then(|text| Ok((Config::parse(&text)?, text))) {
+            Ok((config, text)) => {
+                *self = Followed {
+                    text,
+                    repos: config.repos,
+                    refused: None,
+                    current: true,
+                };
+            }
+            Err(e) => {
+                let why = one_line(&crate::mcp::without_root_paths(root, e).to_string());
+                self.refused = Some(RefusedConfig { text, why });
+                self.current = false;
+            }
+        }
+    }
 }
 
 /// Whether the writes of one opened [`Root`] (and its clones) may still start, and how
@@ -126,13 +223,90 @@ impl Root {
         let dir = dir.as_ref();
         let dir = std::path::absolute(dir)
             .map_err(|e| Error::io(format!("resolve {}", dir.display()), e))?;
-        let config = Config::load(&dir)?;
+        let text = Config::read(&dir)?;
+        let config = Config::parse(&text)?;
+        let followed = Arc::new(Mutex::new(Followed {
+            text,
+            repos: config.repos.clone(),
+            refused: None,
+            current: true,
+        }));
         Ok(Root {
             dir,
             config,
+            followed,
+            config_refused: None,
+            config_current: true,
             vault: None,
             writes: Arc::default(),
         })
+    }
+
+    /// Reads `exograph.toml` again and, when it changed and parses, puts its `[[repo]]`
+    /// list in force for this root and its clones, each of which takes it over at its
+    /// own next call; returns how the list of this one changed. Every other setting
+    /// stays as it was when the root was opened: a session's identity is fixed at
+    /// start, and the poller's pace and the index's limits belong to the running
+    /// process.
+    ///
+    /// A file that cannot be read or does not parse changes nothing: the list in force
+    /// stays, and [`Root::config_refused`] says why until the file is good again.
+    ///
+    /// The file is read whole and compared, so a change that keeps its size and time is
+    /// seen. An editor may empty a file before it writes it, and half a config can
+    /// parse with repositories missing; so a changed file counts only when a second
+    /// read, a moment later, finds the same. Blocks for that moment, so it is not for
+    /// an async thread.
+    pub fn refresh_repos(&mut self) -> RepoChanges {
+        let followed = self.followed.clone();
+        let now = {
+            let mut followed = followed
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            followed.look(self);
+            self.config_refused = followed.refused.as_ref().map(|r| r.why.clone());
+            self.config_current = followed.current;
+            if followed.repos == self.config.repos {
+                return RepoChanges::default();
+            }
+            followed.repos.clone()
+        };
+        let before = std::mem::replace(&mut self.config.repos, now);
+        let now = &self.config.repos;
+        RepoChanges {
+            changed: now
+                .iter()
+                .filter(|repo| !before.contains(repo))
+                .map(|repo| repo.id.clone())
+                .collect(),
+            removed: before
+                .iter()
+                .filter(|old| now.iter().all(|repo| repo.id != old.id))
+                .map(|old| old.id.clone())
+                .collect(),
+        }
+    }
+
+    /// Why the `exograph.toml` on disk is not in force, as the last
+    /// [`Root::refresh_repos`] found it. `None` when it is.
+    pub fn config_refused(&self) -> Option<&str> {
+        self.config_refused.as_deref()
+    }
+
+    /// Whether the last [`Root::refresh_repos`] found the list in force to be that of the
+    /// file on disk. False while the file is bad or being changed: another process may
+    /// have seen a newer list then, and index by it.
+    pub fn config_is_current(&self) -> bool {
+        self.config_current
+    }
+
+    /// Takes the people and agents of `config`, which was read from this root's
+    /// `exograph.toml` for the request at hand (contract 7.4). That file was good, so
+    /// nothing refused is reported for the request.
+    pub fn use_identities(&mut self, config: &Config) {
+        self.config.people = config.people.clone();
+        self.config.agents = config.agents.clone();
+        self.config_refused = None;
     }
 
     /// Whether writes through this root, and its clones, may still start.
@@ -177,6 +351,9 @@ impl Root {
         Some(Root {
             dir: self.dir.clone(),
             config: self.config.clone(),
+            followed: self.followed.clone(),
+            config_refused: self.config_refused.clone(),
+            config_current: self.config_current,
             vault: Some((vault.clone(), dir)),
             writes: self.writes.clone(),
         })
@@ -375,6 +552,26 @@ impl Root {
     }
 }
 
+/// A config error on one line, for `status`: without the lines of the file that the
+/// TOML parser quotes, and at most 500 characters.
+fn one_line(message: &str) -> String {
+    let said: Vec<&str> = message
+        .lines()
+        .filter(|line| {
+            let quoted = line
+                .trim_start()
+                .trim_start_matches(|c: char| c.is_ascii_digit());
+            !quoted.trim_start().starts_with('|')
+        })
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    // A name in the file can hold any character, written as an escape.
+    let breaks = |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}');
+    let plain = |c: char| if breaks(c) { ' ' } else { c };
+    said.join(": ").chars().map(plain).take(500).collect()
+}
+
 /// The indexer lease: an exclusive lock on `index/lease.lock`.
 ///
 /// Several server processes may share one root. The one that holds the lease fetches and
@@ -389,6 +586,8 @@ pub struct Lease {
 impl Lease {
     /// Tries to take the lease without waiting. `Ok(None)` when another process holds it.
     pub fn try_acquire(root: &Root) -> Result<Option<Lease>> {
+        #[cfg(test)]
+        testkit::about_to_ask();
         let path = root.lease_path();
         if let Some(dir) = path.parent() {
             crate::util::create_private_dir_all(dir)
@@ -418,6 +617,22 @@ impl Lease {
             return false;
         };
         same_file(&mine, &named)
+    }
+
+    /// Fails when the lease is no longer held. Every pass asks right before it opens an
+    /// index file for writing, which may replace it, before it commits, and before it
+    /// deletes one: what is at the path after `index/` was deleted may be the new
+    /// holder's. As good as [`Lease::still_held`], which on systems other than Unix
+    /// cannot tell a new lock file from the old one.
+    pub(crate) fn check(&self) -> Result<()> {
+        #[cfg(all(test, unix))]
+        testkit::maybe_lose(&self.path);
+        if self.still_held() {
+            return Ok(());
+        }
+        Err(Error::internal(
+            "index/ was deleted during the pass, and the lease with it",
+        ))
     }
 }
 
@@ -620,6 +835,133 @@ mod tests {
         let found: Vec<String> = found.iter().map(|(id, _)| id.to_string()).collect();
         assert_eq!(found, ["agent/juno", "person/bea", "team/platform"]);
         assert_eq!(skipped, 2, "person/alex and person/carl");
+    }
+
+    fn repo_table(id: &str, refs: &str) -> String {
+        format!("[[repo]]\nurl = \"/srv/{id}\"\nid = \"{id}\"\nrefs = {refs}\n")
+    }
+
+    #[test]
+    fn refresh_repos_follows_the_repositories_and_nothing_else() {
+        let a = repo_table("a", "[\"HEAD\"]");
+        let b = repo_table("b", "[\"HEAD\"]");
+        let (tmp, mut root) = root_with(&format!("{MINIMAL}{a}{b}"));
+        let path = tmp.path().join("exograph.toml");
+        let write = |text: String| std::fs::write(&path, text).unwrap();
+        let none = RepoChanges::default();
+        assert_eq!(root.refresh_repos(), none, "nothing changed");
+
+        // `a` tracks another ref, `b` is gone, `c` is new, and the pace changes too.
+        let a2 = repo_table("a", "[\"HEAD\", \"dev\"]");
+        let c = repo_table("c", "[\"HEAD\"]");
+        let edited = format!("{MINIMAL}[fetch]\npoll_seconds = 7\n{a2}{c}[people.bea]\n");
+        write(edited.clone());
+        let mut other = root.clone();
+        let expected = RepoChanges {
+            changed: vec!["a".into(), "c".into()],
+            removed: vec!["b".into()],
+        };
+        assert_eq!(root.refresh_repos(), expected);
+        assert_eq!(root.config.repo("a").unwrap().refs, ["HEAD", "dev"]);
+        assert!(root.config.repo("b").is_none());
+        assert_eq!(root.config.poll_seconds, config::DEFAULT_POLL_SECONDS);
+        assert!(root.config.people.is_empty(), "identities are the start's");
+        assert_eq!(root.refresh_repos(), none, "said once");
+
+        // A bad file changes nothing. A clone that never saw the good one before it
+        // takes over the same list, and says the same about the bad one.
+        write(format!("{edited}{c}"));
+        assert_eq!(root.refresh_repos(), none);
+        let why = root.config_refused().unwrap().to_string();
+        assert!(why.contains("configured twice"), "{why}");
+        assert_eq!(other.refresh_repos(), expected);
+        assert_eq!(other.config, root.config);
+        assert_eq!(other.config_refused(), Some(why.as_str()));
+
+        // So with one that is not there. Its place on the machine is not told.
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(root.refresh_repos(), none);
+        let why = root.config_refused().unwrap();
+        assert!(why.starts_with("read <root>/exograph.toml: "), "{why}");
+
+        // The file in force is put back.
+        write(edited);
+        assert_eq!(root.refresh_repos(), none);
+        assert_eq!(root.config_refused(), None);
+        assert_eq!(root.config.repos.len(), 2);
+    }
+
+    /// What the second read of a changed file finds decides.
+    #[test]
+    fn a_changed_file_counts_when_a_second_read_finds_the_same() {
+        let (_tmp, root) = root_with(MINIMAL);
+        let look = |second: Result<String>| {
+            let mut followed = Followed {
+                text: MINIMAL.to_string(),
+                repos: Vec::new(),
+                refused: Some(RefusedConfig {
+                    text: None,
+                    why: "an earlier one".to_string(),
+                }),
+                current: true,
+            };
+            let new = format!("{MINIMAL}{}", repo_table("a", "[\"HEAD\"]"));
+            let mut reads = vec![second, Ok(new)];
+            followed.look_with(&root, || reads.pop().expect("at most two reads"));
+            assert!(reads.is_empty(), "both reads were made");
+            let current = followed.current;
+            (
+                followed.repos.len(),
+                followed.refused.map(|r| r.why),
+                current,
+            )
+        };
+        let new = format!("{MINIMAL}{}", repo_table("a", "[\"HEAD\"]"));
+        assert_eq!(look(Ok(new.clone())), (1, None, true));
+        let still = Some("an earlier one".to_string());
+        assert_eq!(
+            look(Ok(format!("{new}# more"))),
+            (0, still, false),
+            "looked at later"
+        );
+        assert_eq!(look(Ok(MINIMAL.to_string())), (0, None, true), "put back");
+        let (repos, why, current) = look(Err(Error::internal("the file went away")));
+        assert_eq!((repos, current), (0, false));
+        assert!(why.is_some_and(|why| why.contains("the file went away")));
+    }
+
+    #[test]
+    fn a_config_error_is_told_on_one_line_without_the_file_s_text() {
+        let e = Config::parse("schema = 2\norganisation = \"a|b\"\nsecret = = 1\n").unwrap_err();
+        assert!(e.to_string().contains("secret"), "{e}");
+        let line = one_line(&e.to_string());
+        assert!(
+            line.starts_with("config: exograph.toml: TOML parse error at line 3, column"),
+            "{line}"
+        );
+        assert!(!line.contains('\n') && !line.contains("secret"), "{line}");
+        assert_eq!(one_line(&"x".repeat(900)).len(), 500);
+        let text =
+            "schema = 2\norganisation = \"a\"\n[people.\"bad\\r\\u001b\\u2028\\u2029name\"]\n";
+        let line = one_line(&Config::parse(text).unwrap_err().to_string());
+        assert!(line.contains("[people.bad    name]"), "{line:?}");
+    }
+
+    /// A named pipe in place of the config is an error at once: opening it would wait.
+    #[cfg(unix)]
+    #[test]
+    fn a_config_that_is_a_pipe_is_refused_and_the_file_after_it_read() {
+        let (_tmp, mut root) = root_with(MINIMAL);
+        let (path, aside) = (root.config_path(), root.dir().join("aside"));
+        std::fs::rename(&path, &aside).unwrap();
+        let made = std::process::Command::new("mkfifo").arg(&path).status();
+        assert!(made.unwrap().success());
+        assert_eq!(root.refresh_repos(), RepoChanges::default());
+        let why = root.config_refused().unwrap();
+        assert!(why.contains("not a regular file"), "{why}");
+        std::fs::rename(&aside, &path).unwrap();
+        root.refresh_repos();
+        assert_eq!(root.config_refused(), None);
     }
 
     #[test]

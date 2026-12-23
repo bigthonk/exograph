@@ -24,7 +24,7 @@
 //! `docs/ASSUMPTIONS.md` (Vault module).
 
 pub mod anchor;
-mod append;
+pub(crate) mod append;
 mod authors;
 pub mod curation;
 mod drift;

@@ -14,13 +14,15 @@
     "preview": "vite preview",
     "gen:api": "node scripts/gen-api.mjs",
     "check:api": "node scripts/gen-api.mjs --check",
+    "check:bundle": "node scripts/check-bundle.mjs",
     "check:licenses": "node scripts/licenses.mjs --check",
     "lint": "npm run check:api && eslint . --max-warnings=0 && prettier --check .",
     "format": "prettier --write .",
     "typecheck": "tsc -b --noEmit",
     "test": "vitest run",
     "check": "npm run lint && npm run typecheck && npm run test && npm run build",
-    "e2e": "npm run build && playwright test -c e2e/playwright.config.ts"
+    "e2e": "npm run build && playwright test -c e2e/playwright.config.ts",
+    "parity": "node scripts/parity.mjs"
   },
   "dependencies": {
     "react": "19.3.1",
@@ -44,6 +46,7 @@
     "eslint-plugin-react-refresh": "0.5.8",
     "globals": "17.15.0",
     "jsdom": "31.3.0",
+    "lightningcss": "1.33.0",
     "prettier": "3.10.3",
     "tailwindcss": "4.3.5",
     "typescript": "6.0.3",

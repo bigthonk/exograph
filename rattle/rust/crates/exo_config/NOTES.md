@@ -8,9 +8,8 @@ side that `exograph init` uses. Ported from the reference's `src/store/config.rs
 
 ## State
 
-Done and tested: 40 tests pass under cargo with no warning. Not built with Bazel here
-(no Rattle toolchain on this machine); `BUILD.bazel` follows the siblings'. `specs/` and
-`proofs/` are empty.
+Done and tested: 41 unit tests and `tests/read.rs` pass under cargo with no warning.
+`specs/` and `proofs/` are empty.
 
 ## What it reads
 
@@ -97,9 +96,15 @@ TOML-only run of 1,250,558 documents also had none.
 answers (written by the harness's `record` mode); `the_reference_cases` replays them, so
 the agreement is checked without the harness.
 
+Eleven of its typed answers, all about a refused `[[repo]]` table, are no longer the
+tag's: they are what the original says since #339 (difference 8). On 2026-12-23 each of
+the file's 225 refusals was asked again of the original built from `main`, as `exograph
+credential list` on a root with that document; those eleven were the only ones that had
+changed, and the file holds the new text.
+
 ## Layout: several crates in one
 
-About 5,100 lines without tests, where the conventions ask for about 1,000. It splits
+About 5,800 lines without tests, where the conventions ask for about 1,000. It splits
 along the passes, each depending only on those above it:
 
 | Would-be crate | Modules | Lines | IO |
@@ -107,14 +112,16 @@ along the passes, each depending only on those above it:
 | toml text | `error`, `lexer`, `events` | 1,445 | none |
 | toml values | `strings`, `scalar`, `datetime`, `value` | 1,604 | none |
 | toml document | `document`, `plain` | 577 | none |
-| config | `raw`, `config` | 1,187 | `Config::load` reads one file |
+| config | `raw`, `config` | 1,271 | `Config::load` reads one file |
 | init | `init` | 326 | writes one file, reads the environment |
+| edit | `edit` | 530 | replaces one file under the root's write lock |
 
 ## Public API
 
 ```
 parse_toml(&str) -> Result<Table, TomlError>          // TomlError::{message, span, line_column, render}
 Config::load(root_dir) / Config::parse(text) -> exo_access::Result<Config>
+Config::read(root_dir) -> exo_access::Result<String>   // the file's text; load is parse(read)
 Config { principal, max_text_bytes, poll_seconds, commit_seconds, repos, people, agents, legacy, org }
 Config::{teams, teams_of, is_member, repo, write_config() -> exo_write::Config}
 RepoConfig { id, url, refs }::clone_url(root_dir)   PersonConfig { teams }
@@ -122,6 +129,9 @@ AgentConfig { kind, owner, teams, ceiling, model, harness }
 is_agent_name, is_local_path, repo_id_from_url, validate_repo_id
 init::{NewRoot{organisation, person, agents, repos}::config_text, toml_string, repo_url,
        write_config, default_root, default_root_from, login_name, name_from_login}
+edit::{add(root_dir, &RepoConfig, random), remove(root_dir, id, random) -> RepoConfig,
+       table, with_blank_line, without_table, refuse_duplicate, shown_id, shown_url, as_typed,
+       is_http, refuse_query, has_password, without_userinfo, git_decodes, local_dir}
 ```
 
 ## Deliberate differences
@@ -137,15 +147,69 @@ init::{NewRoot{organisation, person, agents, repos}::config_text, toml_string, r
 6. A datetime is kept as a validated value only; nothing in the config is a datetime.
 7. `default_root_from` is public, so the default root can be tested without the
    environment.
+8. **What is said of a refused `[[repo]]` table is the original's since #339, not the
+   tag's.** The message names the table by an `id` the owner wrote (`repository
+   "acme/pay": ...`), else by its place (`[[repo]] table 2 of the file: ...`), and never
+   quotes the URL or an id made from it: either can hold a password or a token, and
+   `status` and logs show these messages. An id the owner wrote is shown as written
+   when it is usable, also where they wrote an scp-like URL there (`git@h:x/y` passes
+   for an id; a URL with `://` has an empty segment and does not). This holds for what
+   `Config::parse` says of a table's id and its refs. A message that begins
+   `exograph.toml: TOML parse error` still shows the line it is about, URL and all, as
+   in the original: a fault of syntax, and a key or a value that the tables do not take
+   (a `url` that is a list, a misspelt key in an inline table). The tag said `repository id "h/a/b" is
+   configured twice` and `cannot derive a repository id from "<url>": ...`.
+   `repo_id_from_url` by itself says `cannot derive a repository id from its url: ...`;
+   `validate_repo_id` still quotes the id it was given. `Config::load` reads through
+   `Config::read`, which opens without waiting and refuses what is not a regular file
+   (`read <path>: it is not a regular file`), where the tag would wait at a named pipe
+   for a writer. `tests/read.rs` (cargo only: it starts `mkfifo`) checks the pipe, and
+   the case `config-is-a-pipe` of `//rt/crates/exograph:exograph_rt_vs_rust` checks it
+   for the program Bazel builds from this crate: `credential list`, `call`, `sync` and
+   `serve`.
+9. **An `exograph.toml` that exists is changed, and `init`'s comment says how (#352).**
+   The tag wrote a config once, in `init`; the original has `exograph repo add` and
+   `remove` since its #503, and `edit.rs` is its `src/store/edit.rs` without the part
+   that asks git (`exo_cli::repo`, its difference 18). The file is the owner's: an
+   entry is added as text at the end, or its table is cut out with the comments
+   inside it, and everything else stays byte for byte, line endings included. The
+   result must parse to the old config with exactly that change, or the file is left
+   and the owner is told to edit it. It replaces the file by a rename under the
+   root's write lock, with the mode and the owner of the old file, through a link if
+   the file is one, after a last look that the file is still the text that was read
+   (`a_file_saved_while_the_command_runs_is_left_as_it_was_saved`, a test the original
+   has not: the test's random source saves the file when the name of the temporary
+   file is asked for).
+   That the owner and the group are kept is not tested, here or in the original: a
+   test would need a second account. When the system's random source fails, the
+   refusal is the write crate's (`the system's random source failed: ...`) where the
+   original says `make a temporary name: ...`.
+   What `repo` prints of a URL or an id never holds a query or a password
+   (`shown_url`, `shown_id`). The comment `init` writes above the `[[repo]]` tables
+   names the command, as the original's does now; the fixtures that show a new
+   `exograph.toml` are marked with this number.
 
 ## std APIs
 
 `BTreeMap`, `String`/`str`/`char` methods, `i64`/`u64`/`i128`/`u128` `from_str_radix`
 and `FromStr`, `f64` `FromStr` and `Display`, `fs::{read_to_string, create_dir_all,
 OpenOptions with create_new, canonicalize}`, `env::{var, var_os, home_dir}`, `Path`.
-Each was found in Rattle's library. `%` is used rather than `is_multiple_of` (which
-exists too, `library/core/src/num/unsigned/dividing.rt:143`). `Debug for str` (`{:?}`),
-once listed here as not found, exists as `impl Debug for &str`
+Each was found in Rattle's library. So were those of `Config::read`: `OpenOptions::read`,
+`os::unix::fs::OpenOptionsExt::custom_flags` (`library/std/src/fs/options.rt`),
+`File::metadata`, `Metadata::is_file`, `io::Read::read_to_string`, `io::Error::other`
+and `env::consts::OS`. Neither std names `O_NONBLOCK`, so `open_nonblocking` picks the
+number by `OS` at run time: 0o4000 on Linux and Android, 4 elsewhere (macOS and the
+BSDs). That is right for the targets exograph is built for (x86-64 and aarch64, Linux
+and macOS). Linux on mips, sparc, alpha and parisc numbers the flag otherwise, and
+there the pipe would be waited at, as at the tag; a port to one of them must add its
+number. It is behind `#[cfg(unix)]`, which the dialect takes as true. `edit` adds
+`fs::{canonicalize, metadata, rename, remove_file}`, `io::Write::write_all`,
+`File::{metadata, set_permissions, sync_all}`, `Metadata::permissions`,
+`os::unix::fs::MetadataExt::{uid, gid}` and `os::unix::fs::fchown`, all found too (the
+crate's Bazel test runs its tests). `%` is used
+rather than `is_multiple_of` (which exists too,
+`library/core/src/num/unsigned/dividing.rt:143`). `Debug for str` (`{:?}`), once
+listed here as not found, exists as `impl Debug for &str`
 (`library/std/src/fmt.rt:330`; corrected 2026-12-19).
 
 No recursion: the event parser and the document builder keep their own stacks, and

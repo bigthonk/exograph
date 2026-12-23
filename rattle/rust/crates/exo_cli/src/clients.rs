@@ -234,12 +234,33 @@ pub struct RunOutput {
     pub stderr: Vec<u8>,
 }
 
-/// Starts another program with no input and waits for it. The reference does this with
+/// Starts the browser without waiting. The argument is a private page path, never
+/// the sign-in link. On a spawn error the caller removes it. After a successful
+/// spawn the opener may report an early failure and remove the page itself.
+/// The server removes any remaining page at shutdown.
+pub type BrowserOpener = fn(&Path) -> std::io::Result<()>;
+
+/// Starts another program with no input. The reference does this with
 /// `std::process::Command`, which Rattle's std does not have; whoever builds a binary
 /// on a platform that can start a program gives its own.
 pub trait Runner {
-    /// Runs `program` with `args`. `Err` says why it could not be started.
+    /// Runs `program` with `args` and waits for it. `Err` says why it could not be started.
     fn run(&mut self, program: &Path, args: &[OsString]) -> Result<RunOutput, String>;
+
+    /// Without an opener, the CLI prints the link and never writes it to disk.
+    fn browser_opener(&self) -> Option<BrowserOpener> {
+        None
+    }
+
+    /// Runs the system's git with `args` in `dir`, or in a directory that is no
+    /// repository when there is none, and gives what it printed: the reference's
+    /// `run_git` for a command that talks to no remote. `Err` says why it could not be
+    /// run, or how it failed, and is printed: it names the command by its first
+    /// argument and never by another, which may be a URL with a token in it. Without
+    /// it (the default), `exograph repo add` cannot look at a local repository.
+    fn git(&mut self, _dir: Option<&Path>, _args: &[&str]) -> Result<Vec<u8>, String> {
+        Err(NO_RUNNER.to_string())
+    }
 }
 
 /// The runner of a build that cannot start a program: every run fails, and `init`

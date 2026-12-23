@@ -111,6 +111,6 @@ fn session_caps_follow_the_free_descriptors() {
     assert_eq!(no_room(2, 4, caps), Some(NoRoom::Line(2)), "the line's cap is said first");
     assert_eq!(NoRoom::Line(2).status(), 429);
     assert_eq!(NoRoom::Server(4).status(), 503);
-    assert_eq!(NoRoom::Server(4).message(), "the server has 4 MCP sessions open, the most it serves at once; try again later");
-    assert!(NoRoom::Line(32).message().starts_with("this credential, and those exchanged from the same issued credential, have 32 MCP sessions open"));
+    assert_eq!(NoRoom::Server(4).message(), "the server has 4 sessions open (MCP sessions and the web UI's write sessions together), the most it serves at once; try again later");
+    assert!(NoRoom::Line(32).message().starts_with("this credential, and those exchanged from the same issued credential, have 32 sessions open (MCP sessions and the web UI's write sessions together)"));
 }

@@ -1,9 +1,18 @@
 # Exograph demos
 
+## Try a handoff without installing
+
+Open `site/demo/index.html`, in the `site` folder beside this one, from a copy of this
+repository ([how](../README.md#try-a-handoff-without-installing),
+[about the page](../site/demo/README.md)). It needs nothing installed: no Exograph, no
+server and no build, and the page uses no network. It replays the
+[versioned sample](memory/replay-v1.json) of the story below, with simulated clients.
+
 ## Try a handoff offline
 
-With Git and an installed build that lists `demo` in `exograph --help`, run
-either command from any directory.
+With an installed build that lists `demo` in `exograph --help`, run either
+command from any directory. The original build needs Git on your path.
+The rewrite initializes the temporary vault itself.
 
 ```sh
 exograph demo                 # Switch from Scout to Relay
@@ -20,8 +29,8 @@ Scout and Relay are simulated clients. They act for Alice and use the real
 local tools in the same temporary demo root. The command makes no
 network requests, registers no clients and removes the root before printing.
 It ignores `EXOGRAPH_ROOT` and rejects `--root`. No model, account, checkout
-or existing Exograph setup is needed. To install from this checkout, use
-`cargo install --locked --path .`.
+or existing Exograph setup is needed. To install the rewrite from this
+checkout, use `cargo install --locked --path rattle/rust/crates/exograph`.
 
 ```sh
 exograph demo --without-correction   # Leave Thursday current

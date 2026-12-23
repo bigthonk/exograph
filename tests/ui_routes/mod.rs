@@ -12,6 +12,8 @@
 //! relation and an unreviewed `#hunch`. `person/carol` holds [`MANY`] more notes, so a
 //! vault takes two pages.
 
+use crate::ui_binary;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
@@ -189,6 +191,8 @@ impl Org {
         let lease = self.t.lease();
         let report = sync_all(&self.t.root, &lease, &SyncOptions::default()).unwrap();
         assert!(report.ok(), "{report:?}");
+        drop(lease);
+        ui_binary::sync_candidate(self.root());
     }
 
     pub fn root(&self) -> &Path {
@@ -398,7 +402,7 @@ impl Server {
         root: &Path,
         ready: impl Fn(&str) -> Option<(String, Option<String>)>,
     ) -> Server {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_exograph"))
+        let mut child = Command::new(ui_binary::binary())
             .args(&args[..1])
             .arg("--root")
             .arg(root)
@@ -557,7 +561,7 @@ pub fn issue(root: &Path, chain: &str) -> String {
     for earlier in before {
         args.extend(["--for", earlier]);
     }
-    let out = Command::new(env!("CARGO_BIN_EXE_exograph"))
+    let out = Command::new(ui_binary::binary())
         .args(&args)
         .output()
         .unwrap();

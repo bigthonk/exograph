@@ -18,7 +18,7 @@ use exo_mcp::{CallContext, ToolError};
 use crate::args::{Command, USAGE, Who, parse_args, utf8_args};
 use crate::clients::Runner;
 use crate::init::{InitEnv, InitOptions, OpenRoot, init, open_root};
-use crate::serve::{Shutdown, StderrLog, contract_catalog, now_unix, serve_http, serve_stdio};
+use crate::serve::{Shutdown, StderrLog, contract_catalog, now_unix, HttpServer, serve_stdio};
 use crate::status::VERSION;
 use crate::tools::{SessionTools, ToolSource, tool_error};
 
@@ -174,6 +174,15 @@ fn run<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Write>(
 ) -> Result<u8, Failure> {
     let mut platform = platform;
     match command {
+        Command::Demo { same_client, without_correction, json } => {
+            let replay = crate::demo::replay(&platform.tools, same_client, without_correction)?;
+            if json {
+                print_json(out, &replay)?;
+            } else {
+                print_out(out, &crate::demo::story(&replay)?)?;
+            }
+            Ok(EXIT_OK)
+        }
         Command::Init { root, name, org, repos, clients, no_clients } => {
             let env = InitEnv::from_process()?;
             let options = InitOptions { root, name, org, repos, clients, no_clients };
@@ -204,18 +213,25 @@ fn run<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Write>(
             )?;
             Ok(EXIT_OK)
         }
-        Command::ServeHttp { root, addr, allow_remote, allowed_hosts } => {
+        Command::Ui { root, as_, port, open } => {
             let root = open_root(&root)?;
-            serve_http(
-                &root.dir,
-                &root.config,
-                &addr,
-                allow_remote,
-                &allowed_hosts,
-                platform.tools,
-                StderrLog,
-                platform.shutdown,
-            )?;
+            let identity = match as_ {
+                Some(name) => name,
+                None => format!("person:{}", crate::init::select_person(&root, None, || {
+                    exo_config::init::login_name().as_deref().and_then(exo_config::init::name_from_login)
+                }, "--as person:<name>")?),
+            };
+            let caller = caller_from_flags(&root.config.org, &identity, None)
+                .map_err(|e| Error::refused(format!("cannot start as {identity}: {e}")))?;
+            crate::api::local::serve(root, caller, port, open, platform)?;
+            Ok(EXIT_OK)
+        }
+        Command::ServeHttp { root, addr, allow_remote, allowed_hosts, ui } => {
+            let root = open_root(&root)?;
+            let mut shutdown = platform.shutdown;
+            shutdown.listen()?;
+            let server = HttpServer::bind(&root.dir, &root.config, &addr, allow_remote, &allowed_hosts, platform.tools, StderrLog)?;
+            server.run_with_ui(shutdown, ui);
             Ok(EXIT_OK)
         }
         Command::CredentialIssue { root, who, expires } => {
@@ -286,6 +302,46 @@ fn run<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Write>(
                 _ => false,
             };
             Ok(if ok { EXIT_OK } else { EXIT_FAILED })
+        }
+        Command::RepoAdd {
+            root,
+            source,
+            refs,
+            id,
+        } => {
+            let root = open_root(&root)?;
+            let cwd = match std::env::current_dir() {
+                Ok(cwd) => cwd,
+                Err(e) => return Err(Error::io("find the current directory".to_string(), e).into()),
+            };
+            let added = crate::repo::add_repo(
+                &root,
+                &source,
+                &refs,
+                id.as_deref(),
+                &cwd,
+                &platform.tools,
+                &mut platform.runner,
+            )?;
+            for note in &added.notes {
+                print_err(err, &format!("exograph: {note}\n"));
+            }
+            print_json(out, &crate::repo::repo_json(&added.repo))?;
+            print_err(err, &format!("exograph: {}\n", crate::repo::ADDED));
+            Ok(EXIT_OK)
+        }
+        Command::RepoRemove { root, id } => {
+            let root = open_root(&root)?;
+            print_json(
+                out,
+                &crate::repo::repo_json(&crate::repo::remove_repo(&root, &id)?),
+            )?;
+            Ok(EXIT_OK)
+        }
+        Command::RepoList { root } => {
+            let root = open_root(&root)?;
+            print_json(out, &crate::repo::list_json(&root.config))?;
+            Ok(EXIT_OK)
         }
         Command::Call { root, who, tool, args } => {
             let args = match exo_json::parse(&args) {

@@ -82,6 +82,46 @@ describe('the app shell', () => {
     scroll.mockRestore();
   });
 
+  it('marks each side of the tab bar that has tabs out of sight', async () => {
+    renderApp(fakeClient({ status: STATUS }));
+    await screen.findByRole('heading', { name: 'Atlas', level: 1 });
+    const bar = screen.getAllByRole('navigation', { name: 'Views' })[1];
+    if (!bar) throw new Error('no tab bar');
+    // jsdom does not lay out: a bar 390 wide, its tabs from 8 to 712, scrolled as said.
+    let scrolled = 0;
+    let tabs = 712;
+    const rect = (left: number, right: number) => () => new DOMRect(left, 0, right - left, 32);
+    bar.getBoundingClientRect = rect(0, 390);
+    const first = bar.firstElementChild;
+    const last = bar.lastElementChild;
+    if (!first || !last) throw new Error('no tabs');
+    first.getBoundingClientRect = () => rect(8 - scrolled, 90 - scrolled)();
+    last.getBoundingClientRect = () => rect(tabs - 80 - scrolled, tabs - scrolled)();
+    const scrollTo = (left: number) => {
+      scrolled = left;
+      act(() => {
+        bar.dispatchEvent(new Event('scroll'));
+      });
+    };
+    expect(bar).not.toHaveAttribute('data-more');
+    scrollTo(0);
+    expect(bar).toHaveAttribute('data-more', 'right');
+    scrollTo(120);
+    expect(bar).toHaveAttribute('data-more', 'left right');
+    scrollTo(330);
+    expect(bar).toHaveAttribute('data-more', 'left');
+    // Only the bar's own padding is out of sight, and half a pixel of a tab: a scroll
+    // position is that far off at some zoom levels.
+    scrollTo(8.5);
+    expect(bar).toHaveAttribute('data-more', 'right');
+    scrollTo(321.5);
+    expect(bar).toHaveAttribute('data-more', 'left');
+    // A bar that shows every tab has no side to mark.
+    tabs = 382;
+    scrollTo(0);
+    expect(bar).not.toHaveAttribute('data-more');
+  });
+
   it('switches theme from the sidebar and remembers it', async () => {
     const user = userEvent.setup();
     renderApp(fakeClient());
@@ -161,6 +201,8 @@ describe('the command palette', () => {
       'Review',
       'Status',
       'Setup',
+      'Add a memoryRecord a decision, a fact or a rule in your own words',
+      'Correct a memoryReplace something that is wrong; the earlier version is kept',
       'New observation',
       'New note',
       'Toggle live firingLight the notes agents touch on the atlas',
@@ -180,6 +222,33 @@ describe('the command palette', () => {
     await user.keyboard('dark theme{Enter}');
     await act(() => Promise.resolve());
     expect(document.documentElement.dataset['theme']).toBe('dark');
+  });
+});
+
+describe('quick capture', () => {
+  it('opens from the top bar on any view, and gives focus back', async () => {
+    const user = userEvent.setup();
+    renderApp(fakeClient({ status: STATUS }), '/status');
+    const add = await screen.findByRole('button', { name: 'Add a memory' });
+    await user.click(add);
+    const dialog = await screen.findByRole('dialog', { name: 'Add a memory' });
+    const text = within(dialog).getByLabelText('What should be remembered?');
+    expect(text).toHaveFocus();
+    // The frame's keys are text here.
+    await user.keyboard('g?');
+    expect(text).toHaveValue('g?');
+    expect(text).toHaveFocus();
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(add).toHaveFocus();
+  });
+
+  it('has no button for an assistant signed in on its own', async () => {
+    const caller = { actor: 'agent:codex', chain: [], identity_trust: 'local' as const };
+    renderApp(fakeClient({ status: STATUS }, { ...SESSION, caller }), '/status');
+    await screen.findByRole('heading', { name: 'Status', level: 1 });
+    expect(screen.queryByRole('button', { name: 'Add a memory' })).not.toBeInTheDocument();
   });
 });
 

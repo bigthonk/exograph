@@ -74,7 +74,7 @@ pub struct NewRoot {
 }
 
 /// A TOML string, quoted and escaped.
-fn toml_string(s: &str) -> String {
+pub(super) fn toml_string(s: &str) -> String {
     toml::Value::String(s.to_string()).to_string()
 }
 
@@ -108,8 +108,8 @@ impl NewRoot {
             }
         }
         text.push_str(
-            "# Code to index. Add a [[repo]] table for each repository; a running server\n\
-             # fetches them, or run `exograph sync`. Private repositories need the same\n\
+            "# Code to index. `exograph repo add` adds a repository; a running server\n\
+             # fetches it, or run `exograph sync`. Private repositories need the same\n\
              # ssh key or credential helper that `git clone` uses.\n",
         );
         if self.repos.is_empty() {

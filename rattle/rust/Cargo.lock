@@ -37,9 +37,11 @@ dependencies = [
  "exo_access",
  "exo_compat",
  "exo_config",
+ "exo_hash",
  "exo_http",
  "exo_json",
  "exo_mcp",
+ "exo_vault",
  "exo_write",
 ]
 
@@ -176,6 +178,8 @@ dependencies = [
  "exo_access",
  "exo_cli",
  "exo_config",
+ "exo_fetch",
+ "exo_smart",
  "exo_tools",
  "exo_write",
  "signal-hook",
@@ -309,6 +313,7 @@ version = "0.1.0"
 dependencies = [
  "exo_cli",
  "exo_compat",
+ "exo_inflate",
  "exo_json",
  "exo_platform",
  "exo_tools",

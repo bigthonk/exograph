@@ -1,0 +1,45 @@
+-- Successful paging over a fixed ranking. Eligibility depends only on the
+-- snapshot, the current gate and the ranked row, never on the page's output.
+from RattleGenerated.Prelude use
+    Bool, List, Option, Some, None, [], ℕ, cond, eqb, drop, take, min, length, ◌+◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.exo_notes_gate_rt.types use
+    gate-Gate as Gate, gate-VNote as VNote, search-Ranking as Ranking, search-Ranked as Ranked, out-Hit as Hit
+from Rattle.exo_notes_gate_rt.specs use parts, NoteSeen, NoteAt, In, string, all, TextOf
+from Rattle.exo_notes_rt.types use rows-NoteRow as NoteRow, rows-ObsRow as ObsRow
+
+-- A title or source line needs only a visible, bound note. A derived
+-- line also needs the corresponding observation in the sealed table.
+abbrev pub EligibleAt : Gate → ℕ → ℕ → Option (List ℕ) → Type 0
+EligibleAt g id line line_id =
+    NoteSeen g id × ((b : _) × HasAt g.snap.texts id (Some b))
+    × (((line ≡ 0) × (line_id ≡ None))
+       ⊎ ((n : NoteRow) × HasAt (parts g).notes id n × (n.layer ≡ 0) × (line_id ≡ None))
+       ⊎ ((o : ObsRow) × In (parts g).obs o × (o.note ≡ id) × (o.line ≡ line)
+          × (¬ (line ≡ 0)) × ((n : NoteRow) → HasAt (parts g).notes id n → ¬ (n.layer ≡ 0))
+          × (line_id ≡ Some (string (parts g) o.line_id))))
+
+abbrev pub Eligible : Gate → ℕ → ℕ → Type 0
+Eligible g id line = (line_id : _) × EligibleAt g id line line_id
+
+-- The identity and ranking fields carried into a full hit.
+abbrev pub FromRow : Gate → ℕ → Ranked → Bool → Hit → Type 0
+FromRow g id row any h =
+    EligibleAt g id row.line h.loc.line_id × NoteAt g id h.loc
+    × (h.loc.lines ≡ cond (eqb row.line 0) None (Some (row.line, row.line)))
+    × ((ts : _) → h.text ≡ Some ts → all (λ t. TextOf g id t) ts)
+    × (h.score ≡ row.score) × (h.matched ≡ cond any (Some row.words) None)
+
+-- Consume exactly one hit for every eligible row, in order, even on ties.
+-- An absent note position or an ineligible note consumes no hit.
+abbrev pub Projects : Gate → Ranking → List Ranked → List Hit → Type 0
+Projects _ _ [] hs = hs ≡ []
+Projects g r (row ∷ rows) hs =
+    (((n : VNote) → HasAt r.notes row.note n → ¬ Eligible g n.id row.line)
+     × Projects g r rows hs)
+    ⊎ ((n : VNote) × HasAt r.notes row.note n
+       × (h : Hit) × FromRow g n.id row r.any h
+       × (tail : List Hit) × (hs ≡ h ∷ tail) × Projects g r rows tail)
+
+abbrev pub window : Ranking → ℕ → ℕ → List Ranked
+window r offset limit = drop (min offset (length r.hits)) (take (min (offset + limit) (length r.hits)) r.hits)

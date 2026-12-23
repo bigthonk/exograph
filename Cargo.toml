@@ -71,6 +71,16 @@ path = "src/lib.rs"
 name = "exograph"
 path = "src/main.rs"
 
+# The planner beside it, examples/import/main.rs, is found by Cargo's own rule.
+[[example]]
+name = "import-apply"
+path = "examples/import/apply/main.rs"
+
+# Beside the modules it tests, which a file in tests/ could only reach with #[path].
+[[test]]
+name = "import_apply_steps"
+path = "examples/import/apply/steps.rs"
+
 # Every crate below is recorded in docs/DEPENDENCIES.md with its licence. Edit this list
 # by hand and update that file in the same commit.
 [dependencies]
@@ -143,6 +153,11 @@ tree-sitter-c = "=0.24.2"
 tree-sitter-cpp = "=0.23.4"
 tree-sitter-c-sharp = "=0.24.0"
 tree-sitter-ruby = "=0.23.1"
+
+# store: O_NONBLOCK, to open the config without waiting on a named pipe. In the tree
+# already, through tokio.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.191"
 
 [dev-dependencies]
 tempfile = "3.27.0"

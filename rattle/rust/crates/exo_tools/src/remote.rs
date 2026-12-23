@@ -277,7 +277,8 @@ pub fn seconds_since(since: i64, now: i64) -> u64 {
 // ---------------------------------------------------------------------------
 
 /// What a remote lists: each ref's full name and the commit it leads to (the peeled
-/// object of an annotated tag), and the branch its `HEAD` names.
+/// object of an annotated tag), and the branch its `HEAD` names, in full too
+/// (`refs/heads/main`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Listing {
     pub refs: Vec<(String, Oid)>,
@@ -299,9 +300,14 @@ pub trait Lister {
 }
 
 impl Lister for Fetcher {
-    /// Over git's smart HTTP protocol (`exo_smart`), with the stall timeout and the
-    /// transfer limit of a fetch.
+    /// Ask through the same transport as the next fetch.
     fn list(&mut self, url: &str, prefixes: &[&str]) -> core::result::Result<Option<Listing>, String> {
+        if let Some(git) = self.git {
+            let listed = git
+                .list(url, prefixes, false, Some(&|| self.stopped()))
+                .map_err(|e| format!("git: {e}"))?;
+            return Ok(Some(listing_of(&listed)));
+        }
         let secure = match exo_smart::parse_url(url) {
             Ok(parsed) => parsed.secure,
             Err(exo_smart::FetchError::Unsupported(_)) => return Ok(None),
@@ -378,6 +384,43 @@ fn prefixes_naming(short: &str, out: &mut Vec<String>) {
     }
 }
 
+/// Asks the remote at `url` about `names`, each a ref as the config writes one: for
+/// each, whether the remote has a ref it names ([`names_ref`]), and the branch its
+/// `HEAD` names. `exograph repo add` warns with it. `Ok(None)` and `Err` as
+/// [`Lister::list`] gives them.
+pub fn asked<L: Lister>(
+    lister: &mut L,
+    url: &str,
+    names: &[&str],
+) -> core::result::Result<Option<exo_cli::RemoteRefs>, String> {
+    let mut prefixes: Vec<String> = Vec::new();
+    for name in names {
+        prefixes_naming(name, &mut prefixes);
+    }
+    let mut asked: Vec<&str> = Vec::with_capacity(prefixes.len());
+    for prefix in &prefixes {
+        asked.push(prefix.as_str());
+    }
+    let listing = match lister.list(url, &asked)? {
+        Some(listing) => listing,
+        None => return Ok(None),
+    };
+    let mut has = Vec::with_capacity(names.len());
+    for name in names {
+        let mut found = false;
+        for (full, _) in &listing.refs {
+            if names_ref(name, full) {
+                found = true;
+            }
+        }
+        has.push(found);
+    }
+    Ok(Some(exo_cli::RemoteRefs {
+        has,
+        default_branch: listing.head,
+    }))
+}
+
 /// What one round of asking the remotes found.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Polled {
@@ -406,6 +449,10 @@ pub fn poll<L: Lister>(root_dir: &Path, config: &Config, _lease: &Lease, skip: &
             Ok(true) => polled.behind.push(repo.id.clone()),
             Ok(false) => {}
             Err(message) => {
+                // A cancelled listing says nothing about this or the remaining remotes.
+                if lister.fetcher().is_some_and(|f| f.stopped()) {
+                    break;
+                }
                 let mut state = read(root_dir, &repo.id);
                 state.fail(now, &message);
                 let _ = write(root_dir, &repo.id, &state);

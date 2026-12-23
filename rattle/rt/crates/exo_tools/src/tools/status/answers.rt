@@ -371,8 +371,10 @@ fn status_answers_as_the_twin_on_an_indexed_root() {
         Err(e) => panic!("{}", e.message),
     };
     std::fs::create_dir_all(crate::shared::store::vault_index_path(&dir).parent().unwrap()).unwrap();
-    std::fs::write(crate::shared::store::vault_index_path(&dir), exo_notes_rt::codec::encode(&loaded.index)).unwrap();
-    std::fs::write(crate::shared::store::vault_stamp_path(&dir), crate::shared::notes::vault_stamp(&dir)).unwrap();
+    let index = exo_notes_rt::codec::encode(&loaded.index);
+    let stamp = crate::shared::notes::stored_stamp(&crate::shared::notes::vault_stamp(&dir), index.as_slice());
+    std::fs::write(crate::shared::store::vault_index_path(&dir), index).unwrap();
+    std::fs::write(crate::shared::store::vault_stamp_path(&dir), stamp).unwrap();
     // Both sides read that index, not the files.
     let mut native_notes = crate::shared::notes::NotesState::new();
     assert!(native_notes.refresh(&dir, &native_config).is_ok());

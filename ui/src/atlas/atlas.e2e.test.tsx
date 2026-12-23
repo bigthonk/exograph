@@ -327,6 +327,61 @@ describe('the atlas', () => {
     expect(hood).toHaveAttribute('aria-pressed', 'false');
   });
 
+  it('takes an Escape pressed as soon as the page shows a change, before the effects after it', async () => {
+    const { router } = await openAtlas(
+      `/atlas?vault=eng&note=${encodeURIComponent(firstNote.path)}`,
+    );
+    const note = await within(tree()).findByRole('treeitem', {
+      name: new RegExp(`^${firstNote.title}, `),
+    });
+    const hood = screen.getByRole('button', { name: "Focus the selected note's neighbourhood" });
+    const escape = () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    /** Presses Escape in the very task that shows the selection as `shown`. */
+    const escapeOnce = (shown: string) =>
+      new Promise<void>((done) => {
+        const seen = new MutationObserver(() => {
+          if (note.getAttribute('aria-selected') !== shown) return;
+          seen.disconnect();
+          escape();
+          done();
+        });
+        seen.observe(note, { attributes: true });
+      });
+    // As in a browser: act() would run the effects before anything else could happen.
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', false);
+    try {
+      escape();
+      await vi.waitFor(() => {
+        expect(note).toHaveAttribute('aria-selected', 'false');
+      });
+      // Back selects the note again, and Escape clears it again.
+      const cleared = escapeOnce('true');
+      void router.navigate(-1);
+      await cleared;
+      await vi.waitFor(() => {
+        expect(search(router)['note']).toBeUndefined();
+        expect(note).toHaveAttribute('aria-selected', 'false');
+      });
+      // With the neighbourhood focused, the second Escape right after the first releases it.
+      void router.navigate(-1);
+      await vi.waitFor(() => {
+        expect(note).toHaveAttribute('aria-selected', 'true');
+      });
+      hood.click();
+      await vi.waitFor(() => {
+        expect(hood).toHaveAttribute('aria-pressed', 'true');
+      });
+      const released = escapeOnce('false');
+      escape();
+      await released;
+      await vi.waitFor(() => {
+        expect(hood).toHaveAttribute('aria-pressed', 'false');
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('takes atlas keys only while the tree or the toolbar has focus', async () => {
     const user = userEvent.setup();
     const { router } = await openAtlas(

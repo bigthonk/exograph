@@ -8,7 +8,9 @@
 //! |---|---|---|
 //! | `args` | the usage text, the parser | none |
 //! | `clients` | the MCP clients, the launch line, the JSON config edit | config files, at the edge |
+//! | `demo` | the offline handoff | a temporary root |
 //! | `init` | `exograph init` | the root, the clients |
+//! | `repo` | `exograph repo add`, `remove` and `list` | the root's config, git, a remote |
 //! | `fit` | the 256 KiB cut of an answer | none |
 //! | `status` | `status` for a root without an index | none |
 //! | `tools` | the seam for the tools crate, the session's tools | none |
@@ -29,23 +31,31 @@
 #![allow(clippy::never_loop)]
 #![allow(clippy::manual_flatten)]
 
+mod api;
 pub mod args;
 pub mod clients;
+mod demo;
+mod events;
 pub mod fit;
 pub mod init;
+pub mod repo;
 pub mod run;
 pub mod serve;
 pub mod status;
 pub mod tools;
 
 pub use args::{Command, USAGE, Who, parse_args, utf8_args};
-pub use clients::{Client, Env, Launch, NoRunner, Outcome, RunOutput, Runner, add_server};
+pub use clients::{BrowserOpener, Client, Env, Launch, NoRunner, Outcome, RunOutput, Runner, add_server};
 pub use fit::{ANSWER_MAX_BYTES, fit_answer};
 pub use init::{InitEnv, InitOptions, InitReport, OpenRoot, init, open_root};
 pub use run::{EXIT_FAILED, EXIT_OK, EXIT_USAGE, Failure, Platform, run_main, run_process, run_process_with};
 pub use serve::{HttpServer, HttpStopper, Log, NoSignals, Shutdown, StderrLog, serve_http, serve_stdio};
 pub use status::VERSION;
-pub use tools::{NoTools, SessionInfo, SessionTools, SyncDone, ToolSet, ToolSource, not_built};
+pub use tools::{
+    NoTools, RemoteRefs, SessionInfo, SessionTools, SyncDone, ToolSet, ToolSource, not_built,
+};
 
+#[cfg(test)]
+mod repo_tests;
 #[cfg(test)]
 mod tests;

@@ -767,16 +767,16 @@ T ok {"organisation"=s"acme","repo"=[{"id"=s"pay","refs"=[s"main",s"dev",],"url"
 C ok principal="acme" max=2097152 poll=90 commit=30\nrepo "pay" "https://github.com/acme/payments" ["main", "dev"]\n
 D schema = 2\norganisation = "acme"\n[[repo]]\nurl = "a"\n[[repo]]\nurl = "a"\n
 T ok {"organisation"=s"acme","repo"=[{"url"=s"a",},{"url"=s"a",},],"schema"=i2,}
-C err config: repository id "localhost/a" is configured twice
+C err config: [[repo]] table 2 of the file: its id is configured twice
 D schema = 2\norganisation = "acme"\n[[repo]]\nurl = ""\n
 T ok {"organisation"=s"acme","repo"=[{"url"=s"",},],"schema"=i2,}
-C err config: cannot derive a repository id from "": the url is empty
+C err config: [[repo]] table 1 of the file: cannot derive a repository id from its url: the url is empty
 D schema = 2\norganisation = "acme"\n[[repo]]\nurl = "https://"\n
 T ok {"organisation"=s"acme","repo"=[{"url"=s"https://",},],"schema"=i2,}
-C err config: cannot derive a repository id from "https://": it has no host
+C err config: [[repo]] table 1 of the file: cannot derive a repository id from its url: it has no host
 D schema = 2\norganisation = "acme"\n[[repo]]\nurl = "https://host"\n
 T ok {"organisation"=s"acme","repo"=[{"url"=s"https://host",},],"schema"=i2,}
-C err config: cannot derive a repository id from "https://host": it has no path
+C err config: [[repo]] table 1 of the file: cannot derive a repository id from its url: it has no path
 D schema = 2\norganisation = "acme"\n[[repo]]\nurl = "ssh://git@[::1]:22/a/b.git"\n
 T ok {"organisation"=s"acme","repo"=[{"url"=s"ssh://git@[::1]:22/a/b.git",},],"schema"=i2,}
 C ok principal="acme" max=2097152 poll=90 commit=30\nrepo "::1/a/b" "ssh://git@[::1]:22/a/b.git" ["HEAD"]\n
@@ -797,25 +797,25 @@ T ok {"organisation"=s"acme","repo"=[{"url"=s"HOST:p",},],"schema"=i2,}
 C ok principal="acme" max=2097152 poll=90 commit=30\nrepo "host/p" "HOST:p" ["HEAD"]\n
 D schema = 2\norganisation = "acme"\n[[repo]]\nurl = "x"\nid = ""\n
 T ok {"organisation"=s"acme","repo"=[{"id"=s"","url"=s"x",},],"schema"=i2,}
-C err config: repository id "" is not usable: it is empty
+C err config: [[repo]] table 1 of the file: its id is not usable: it is empty
 D schema = 2\norganisation = "acme"\n[[repo]]\nurl = "x"\nid = "a/../b"\n
 T ok {"organisation"=s"acme","repo"=[{"id"=s"a/../b","url"=s"x",},],"schema"=i2,}
-C err config: repository id "a/../b" is not usable: it has an empty, '.' or '..' segment
+C err config: [[repo]] table 1 of the file: its id is not usable: it has an empty, '.' or '..' segment
 D schema = 2\norganisation = "acme"\n[[repo]]\nurl = "x"\nid = "a/-b"\n
 T ok {"organisation"=s"acme","repo"=[{"id"=s"a/-b","url"=s"x",},],"schema"=i2,}
-C err config: repository id "a/-b" is not usable: a segment starts with '-'
+C err config: [[repo]] table 1 of the file: its id is not usable: a segment starts with '-'
 D schema = 2\norganisation = "acme"\n[[repo]]\nurl = "x"\nid = "a\\\\b"\n
 T ok {"organisation"=s"acme","repo"=[{"id"=s"a\\\\b","url"=s"x",},],"schema"=i2,}
-C err config: repository id "a\\\\b" is not usable: it holds a control character or a backslash
+C err config: [[repo]] table 1 of the file: its id is not usable: it holds a control character or a backslash
 D schema = 2\norganisation = "acme"\n[[repo]]\nurl = "x"\nrefs = []\n
 T ok {"organisation"=s"acme","repo"=[{"refs"=[],"url"=s"x",},],"schema"=i2,}
-C err config: repository "localhost/x": refs must name at least one ref
+C err config: [[repo]] table 1 of the file: refs must name at least one ref
 D schema = 2\norganisation = "acme"\n[[repo]]\nurl = "x"\nrefs = [" "]\n
 T ok {"organisation"=s"acme","repo"=[{"refs"=[s" ",],"url"=s"x",},],"schema"=i2,}
-C err config: repository "localhost/x": refs must name at least one ref
+C err config: [[repo]] table 1 of the file: refs must name at least one ref
 D schema = 2\norganisation = "acme"\n[[repo]]\nurl = "x"\nrefs = ["a", "a"]\n
 T ok {"organisation"=s"acme","repo"=[{"refs"=[s"a",s"a",],"url"=s"x",},],"schema"=i2,}
-C err config: repository "localhost/x": ref "a" is listed twice
+C err config: [[repo]] table 1 of the file: ref "a" is listed twice
 D schema = 2\norganisation = "acme"\n[[repo]]\nrefs = ["a"]\n
 T ok {"organisation"=s"acme","repo"=[{"refs"=[s"a",],},],"schema"=i2,}
 C err config: exograph.toml: TOML parse error at line 3, column 1\n  |\n3 | [[repo]]\n  | ^^^^^^^^\nmissing field `url`\n

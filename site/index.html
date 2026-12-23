@@ -127,6 +127,11 @@
       <dd>A note can point at a function at a commit. Exograph compares it with the code it
         has indexed.</dd></div>
   </dl>
+
+  <h3>See a decision traced</h3>
+  <p>Three short <a href="scenarios/index.html">decision stories</a> replay public samples in your
+    browser: a launch date that moves, an AI’s date that its own citation contradicts, and a
+    retry rule that the code no longer follows.</p>
 </section>
 
 <section class="sun" aria-labelledby="install-h" id="install">
@@ -157,8 +162,11 @@
   <h3>Then connect your assistant</h3>
   <pre class="big"><code>exograph init</code></pre>
   <p class="lead">This makes your memory in <code>~/exograph</code> and adds Exograph to the
-    clients below that it finds on your machine. Restart the client, then say: <q>Remember that
-    the launch is on Friday.</q></p>
+    clients below that it finds on your machine. Restart one that <code>init</code> lists as
+    registered, then say: <q>Remember in Exograph: Kestrel launches on Thursday
+    2027-06-03.</q></p>
+  <p>Say “Exograph”: asked only to “remember”, Claude Code used its own built-in memory when
+    we tried it.</p>
   <table role="table">
     <caption>To set up one client only</caption>
     <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Client</th><th scope="col" role="columnheader">Command</th></tr></thead>
@@ -243,6 +251,7 @@
   <div class="band foot">
     <p><b>Exograph</b> is open source under Apache-2.0. It is unrelated to exograph.dev.</p>
     <p><a href="demo/">Try it in your browser</a>
+      <a href="scenarios/index.html">Decision stories</a>
       <a href="#install">Install</a>
       <a href="https://github.com/bigthonk/exograph">GitHub</a>
       <a href="https://github.com/bigthonk/exograph/issues">Report a problem</a></p>

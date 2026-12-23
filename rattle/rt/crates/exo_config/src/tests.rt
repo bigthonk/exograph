@@ -678,19 +678,19 @@ fn rejects_bad_configs() {
         (format!("{base}[index]\nmax_bytes = 1\n"), "unknown field `max_bytes`, expected `max_text_bytes`"),
         (
             format!("{base}[[repo]]\nurl = \"git@h:a/b.git\"\n[[repo]]\nurl = \"https://h/a/b\"\n"),
-            "repository id \"h/a/b\" is configured twice",
+            "[[repo]] table 2 of the file: its id is configured twice",
         ),
         (
             format!("{base}[[repo]]\nurl = \"git@h:a/b\"\nrefs = []\n"),
-            "repository \"h/a/b\": refs must name at least one ref",
+            "[[repo]] table 1 of the file: refs must name at least one ref",
         ),
         (
             format!("{base}[[repo]]\nurl = \"git@h:a/b\"\nrefs = [\"main\", \"main\"]\n"),
-            "repository \"h/a/b\": ref \"main\" is listed twice",
+            "[[repo]] table 1 of the file: ref \"main\" is listed twice",
         ),
         (
             format!("{base}[[repo]]\nurl = \"x\"\nid = \"../escape\"\n"),
-            "repository id \"../escape\" is not usable: it has an empty, '.' or '..' segment",
+            "[[repo]] table 1 of the file: its id is not usable: it has an empty, '.' or '..' segment",
         ),
         (
             format!("{base}[agents.Claude]\nowner = \"person:alex\"\n"),
@@ -812,8 +812,121 @@ fn repository_ids_from_urls() {
     }
     assert_eq!(
         repo_id_from_url(" ").unwrap_err().message(),
-        "config: cannot derive a repository id from \" \": the url is empty"
+        "config: cannot derive a repository id from its url: the url is empty"
     );
+    // No message about a table without an `id` shows any of its URL.
+    let head = "schema = 2\norganisation = \"alex\"\n\n[people.alex]\n\n[agents.test-agent]\nowner = \"person:alex\"\n";
+    let good = "[[repo]]\nurl = \"https://example.test/a?token=s3cret\"\n";
+    let pasted = format!("{head}[[repo]]\nurl = \"/srv/a\"\nid = \"https://me:s3cret@example.test/a\"\n");
+    assert_eq!(
+        Config::parse(&pasted).unwrap_err().message(),
+        "config: [[repo]] table 1 of the file: its id is not usable: it has an empty, '.' or '..' segment"
+    );
+    let cases = [
+        ("https://me:s3cret@example.test/", "[\"HEAD\"]", "cannot derive a repository id from its url: it has no path"),
+        ("https://example.test/a?token=s3cret", "[\"HEAD\"]", "its id is configured twice"),
+        ("https://example.test/b?token=s3cret", "[]", "refs must name at least one ref"),
+        ("https://example.test/b?token=s3cret", "[\"x\", \"x\"]", "ref \"x\" is listed twice"),
+        (
+            "https://example.test/-b?token=s3cret",
+            "[\"HEAD\"]",
+            "the id made from its url is not usable: a segment starts with '-'",
+        ),
+    ];
+    for (url, refs, why) in cases {
+        let text = format!("{head}{good}[[repo]]\nurl = {url:?}\nrefs = {refs}\n");
+        assert_eq!(
+            Config::parse(&text).unwrap_err().message(),
+            format!("config: [[repo]] table 2 of the file: {why}")
+        );
+    }
+    // A usable `id` of the owner's own names its table, whatever the URL holds.
+    let named = format!("{head}[[repo]]\nurl = \"https://example.test/a?token=s3cret\"\nid = \"acme/pay\"\nrefs = []\n");
+    assert_eq!(
+        Config::parse(&named).unwrap_err().message(),
+        "config: repository \"acme/pay\": refs must name at least one ref"
+    );
+    // So do the other checks under such an id, and the place counts every table
+    // before it.
+    let own = "[[repo]]\nurl = \"https://example.test/c?token=s3cret\"\nid = \"acme/pay\"\n";
+    let other = "[[repo]]\nurl = \"https://example.test/z?token=s3cret\"\n";
+    let more = [
+        (
+            format!("{own}{own}"),
+            "repository \"acme/pay\": its id is configured twice",
+        ),
+        (
+            format!("{own}refs = [\"x\", \"x\"]\n"),
+            "repository \"acme/pay\": ref \"x\" is listed twice",
+        ),
+        (
+            format!("{good}{other}{own}refs = []\n"),
+            "repository \"acme/pay\": refs must name at least one ref",
+        ),
+        (
+            format!("{good}{other}{other}"),
+            "[[repo]] table 3 of the file: its id is configured twice",
+        ),
+        (
+            format!("{good}{other}[[repo]]\nurl = \"\"\n"),
+            "[[repo]] table 3 of the file: cannot derive a repository id from its url: the url is empty",
+        ),
+        // The owner's id is printed as `Debug` prints it.
+        (
+            format!("{good}[[repo]]\nurl = \"x\"\nid = \"a\\\"b\"\nrefs = []\n"),
+            "repository \"a\\\"b\": refs must name at least one ref",
+        ),
+        (
+            format!("{good}[[repo]]\nurl = \"x\"\nid = \"a\\u200Bb\"\nrefs = []\n"),
+            "repository \"a\\u{200b}b\": refs must name at least one ref",
+        ),
+        // Also where they wrote a URL there that passes for an id.
+        (
+            "[[repo]]\nurl = \"git@h:tok3n/a\"\nid = \"git@h:tok3n/a\"\nrefs = []\n".to_string(),
+            "repository \"git@h:tok3n/a\": refs must name at least one ref",
+        ),
+    ];
+    for (tables, why) in more {
+        assert_eq!(
+            Config::parse(&format!("{head}{tables}")).unwrap_err().message(),
+            format!("config: {why}")
+        );
+    }
+    // A message of the TOML layer still shows the line it is about, URL and all, as
+    // the original's does: a fault of syntax, and a key or a value that the tables
+    // do not take. Each is the original's, byte for byte.
+    let list = "url = [\"https://me:s3cret@example.test/a\"]";
+    let inline = "repo = [{ url = \"https://me:s3cret@example.test/a\", ref = [\"main\"] }]";
+    let open = "url = \"https://me:s3cret@example.test/a";
+    let shown = [
+        (
+            format!("{head}[[repo]]\n{list}\n"),
+            format!(
+                "line 9, column 7\n  |\n9 | {list}\n  |       {}\ninvalid type: sequence, expected a string\n",
+                "^".repeat(36)
+            ),
+        ),
+        (
+            format!("{inline}\n{head}"),
+            format!(
+                "line 1, column 53\n  |\n1 | {inline}\n  | {}^^^\nunknown field `ref`, expected one of `url`, `refs`, `id`\n",
+                " ".repeat(52)
+            ),
+        ),
+        (
+            format!("{head}[[repo]]\n{open}\n"),
+            format!(
+                "line 9, column 40\n  |\n9 | {open}\n  | {}^\ninvalid basic string, expected `\"`\n",
+                " ".repeat(39)
+            ),
+        ),
+    ];
+    for (text, said) in shown {
+        assert_eq!(
+            Config::parse(&text).unwrap_err().message(),
+            format!("config: exograph.toml: TOML parse error at {said}")
+        );
+    }
 }
 
 #[test]
@@ -826,6 +939,10 @@ fn repository_id_validation() {
     for bad in ["", "/a", "a/", "a//b", "a/../b", "./a", "a\\b", "a/-rf", "a\nb"] {
         assert!(validate_repo_id(bad).is_err(), "{bad:?}");
     }
+    assert_eq!(
+        validate_repo_id("a/-rf").unwrap_err().message(),
+        "config: repository id \"a/-rf\" is not usable: a segment starts with '-'"
+    );
 }
 
 #[test]
@@ -1055,6 +1172,34 @@ fn an_existing_config_is_never_replaced() {
     assert_eq!(Config::load(&root).unwrap().principal, "o");
     let missing = Config::load(&dir.0.join("nowhere")).unwrap_err().message();
     assert!(missing.starts_with("read "), "{missing}");
+}
+
+/// The text is the file's, to the letter, and only a regular file is read.
+#[test]
+#[partial]
+#[unconfined]
+fn the_text_of_the_config_is_read_from_a_regular_file_only() {
+    let dir = TempDir::new();
+    let text = "# mine\r\nschema = 2\r\norganisation = \"o\"";
+    std::fs::write(dir.0.join("exograph.toml"), text).unwrap();
+    assert_eq!(Config::read(&dir.0).unwrap(), text);
+    assert_eq!(Config::load(&dir.0).unwrap().principal, "o");
+
+    let missing = Config::read(&dir.0.join("nowhere")).unwrap_err();
+    assert_eq!(missing.code(), "internal");
+    let said = missing.message();
+    assert!(said.starts_with(&format!("read {}: ", dir.0.join("nowhere/exograph.toml").display())), "{said}");
+
+    // A directory of that name can be opened, and is refused all the same.
+    let other = dir.0.join("other");
+    std::fs::create_dir_all(other.join("exograph.toml")).unwrap();
+    let wanted = format!("read {}: it is not a regular file", other.join("exograph.toml").display());
+    assert_eq!(Config::read(&other).unwrap_err().message(), wanted);
+    assert_eq!(Config::load(&other).unwrap_err().message(), wanted);
+
+    std::fs::write(dir.0.join("exograph.toml"), [0xffu8, 0xfe]).unwrap();
+    let said = Config::read(&dir.0).unwrap_err().message();
+    assert!(said.starts_with("read "), "{said}");
 }
 
 /// `levels` tables, one in another, around `true`. With `arrays`, every second level

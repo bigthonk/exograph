@@ -14,7 +14,10 @@ cargo test --locked -p exo_cli -p exograph --test reference
 The tests need `git` on `PATH` and a umask that lets others read, such as 022, and fail
 without them. A missing
 fixture, a missing expectation and a fixture no test plays are failures too, never skips.
-The answers were recorded on Linux.
+The answers were recorded on Linux. The original UI fixtures use an API-only build.
+When the rewrite is built with `--features ui`, the same tests require the exact
+`ui/dist/index.html`, its entity tag and the embedded page policy at each fallback
+route, and the local startup message without the build warning.
 
 ## Files
 
@@ -25,6 +28,7 @@ The answers were recorded on Linux.
 | `call`, `stdio`, `http` | the eight tools by command line, stdio session and HTTP session; the protocol's edges, authentication, sessions, credential exchange |
 | `platform` | signals, and the commits a hosted server makes |
 | `ui` | `serve --http --ui` and `exograph ui`: the JSON API of the web UI |
+| `ui-tools` | Inspector API v1 tool results and errors, private notes with identical paths, human authorship and separate reading histories per credential |
 | `tools-<tool>` | calls made by the generator, with valid and invalid arguments, for four callers |
 | `manifest.json` | every group, and how many things it expects |
 | `differences.json` | every documented difference between the two implementations |
@@ -54,6 +58,23 @@ a difference that stays, and `gap` for something the rewrite still lacks, with t
 Where the two programs differ from the original each in their own way, `differs` is a
 list: the rewrite's mark, then the skeleton's.
 One that no fixture shows says why in `not_recorded`.
+
+For `--help`, the demo mark records `rewrite` compactly. It inserts `after_usage`
+immediately after the recorded `Usage:` line and replaces the old default-root
+sentence with `root_default`. All other lines, their order and the exit code still
+have to match. The original added the demo after the reference tag (#365).
+The rewrite carries it too (#469).
+
+Two more keys say what the rewrite does by what it changes in what is recorded, where
+`rewrite` would repeat a whole file tree. `lines` holds pairs of a recorded line and
+the line the rewrite has in its place, wherever that line stands in the place.
+`after` holds pairs of a recorded line and the lines the rewrite prints after it. A
+line that a pair names has to be recorded there, and everything else still has to
+match. A place that shows a second difference names it in `also`, a list of ids; it
+counts as a mark of each. The original added `exograph repo` after the reference tag
+(#503), and the rewrite carries it too (#352): `--help` has its lines `after` those of
+`sync` (`exo_cli/18`), and the comment that `init` writes above the `[[repo]]` tables
+differs in two `lines` wherever a fixture shows a new `exograph.toml` (`exo_config/9`).
 
 The rewrite has to do exactly what a mark says. When it comes to do what the original
 does, the test fails until the mark is taken away; anything else that differs is a
@@ -100,8 +121,10 @@ cargo run --release -p exo_compat -- mark --why exo_tools/1 --binary target/rele
 
 takes away the marks `exo_tools/1` where nothing differs any more (`--only <text>` keeps
 it to the places whose description has that text). It also marks what still differs, so
-read the diff: a new mark needs a reason that is written down. When no mark of a gap is
-left, take it out of `differences.json` and the NOTES.md.
+read the diff: a new mark needs a reason that is written down. A mark it writes again
+keeps its `also`; whether the place still shows that second difference is for the
+reader of the diff to check. When no mark of a gap is left, take it out of
+`differences.json` and the NOTES.md.
 
 ## Format
 

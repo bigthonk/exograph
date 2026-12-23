@@ -11,6 +11,9 @@ pub const USAGE: &str = "\
 exograph: an MCP-first, code-aware memory engine
 
 Usage:
+  exograph demo [--same-client] [--without-correction] [--json]
+      Replay a launch decision offline with simulated clients in a temporary root.
+      Use a new session of the same client, omit the correction or print the JSON replay.
   exograph init [--root <dir>] [--name <name>] [--org <name>] [--repo <url or path>]...
                 [--client <name>]... [--no-clients]
       Make a root, then register it with the MCP clients on this machine. The root
@@ -22,7 +25,7 @@ Usage:
       it leaves exograph.toml as it is and registers the clients only.
   exograph serve --root <dir> [--as <identity> [--for <identity>]... | --agent <name>]
       Serve the eight tools to one MCP client over stdio.
-  exograph serve --root <dir> --http <addr> [--allow-remote] [--allowed-host <name>]...
+  exograph serve --root <dir> --http <addr> [--allow-remote] [--allowed-host <name>]... [--ui]
       Preview. Serve the eight tools over streamable HTTP at http://<addr>/mcp. Every request
       carries Authorization: Bearer <token>, and the token alone says who is calling.
       Only a loopback address is served unless --allow-remote is given; TLS must then
@@ -30,8 +33,17 @@ Usage:
       127.0.0.1, [::1], the bound address, or a name given with --allowed-host
       (name for any port, name:port for one; repeat the flag for more), with or
       without --allow-remote; behind a proxy, pass its public name. A request with an
-      Origin header is refused. Writes are committed to each vault's git every
-      [hosted] commit_seconds (default 30).
+      Origin header is refused, except as --ui allows. Writes are committed to each
+      vault's git every [hosted] commit_seconds (default 30). --ui also serves the web
+      UI: its pages at http://<addr>/ hold no data and need no token, and its API at
+      /api/* takes the bearer token of each person's own credential, as /mcp does, and
+      accepts an Origin only when it is this server itself.
+  exograph ui [--root <dir>] [--as person:<name>] [--port <port>] [--open]
+      Preview. Serve the web UI to one person on this machine, at http://127.0.0.1:<port>/
+      (4747 by default, or a free port when it is taken; --port 0 picks one). It acts
+      as --as, else as the root's one person or the one named like your login. It
+      prints a link with a token made at start; only that link opens the UI. --open
+      opens it in your browser.
   exograph credential issue --root <dir> --as <identity> [--for <identity>]... [--expires <duration>]
       Issue a credential for the chain and print its token, once. The duration is
       like 90s, 45m, 12h or 30d; without one the credential does not expire.
@@ -42,13 +54,27 @@ Usage:
   exograph sync --root <dir> [--no-fetch] [--repo <id>]
       Fetch the configured repositories and bring the index up to date.
       Prints a JSON report. --no-fetch indexes what the mirrors already hold.
+  exograph repo add [--root <dir>] <url or path> [--ref <ref>]... [--id <id>]
+      Add a repository to exograph.toml, and print its entry. Running servers take it
+      up without a restart, within seconds or after the sync they are in; with none
+      running, run `exograph sync`.
+      Give a clone URL, or the path of a local repository, such as `.`: its origin is
+      tracked when that is a remote that answers, and otherwise the local repository
+      itself. Standard error says which, and why. Without --ref: the default branch,
+      and the branch a checkout is on when its origin has it. --id names the
+      repository when the id made from the URL is taken or does not suit.
+  exograph repo remove [--root <dir>] <id>
+      Take a repository out of exograph.toml, with the comments inside its table.
+      Its index goes, its mirror stays.
+  exograph repo list [--root <dir>]
+      Print the repositories of exograph.toml. The `status` tool says how far each is.
   exograph call --root <dir> [--as <identity> [--for <identity>]... | --agent <name>] <tool> ['<json arguments>']
       Run one tool and print its JSON result.
   exograph --version
   exograph --help
 
 <dir> is a root: a directory with an exograph.toml (docs/CONTRACT.md, sections 1 and 7).
-Without --root a command uses $EXOGRAPH_ROOT, or ~/exograph when that is unset.
+Commands with --root default to $EXOGRAPH_ROOT, or ~/exograph when that is unset.
 --as names who is calling: person:<name> or agent:<name>. --for names who the work is
 for, and is given once for each earlier identity of the chain, in order:
   --as agent:review-bot --for person:alice --for agent:alice-assistant
@@ -79,6 +105,11 @@ impl Who {
 /// A parsed command line.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
+    Demo {
+        same_client: bool,
+        without_correction: bool,
+        json: bool,
+    },
     Serve {
         root: PathBuf,
         who: Who,
@@ -99,6 +130,13 @@ pub enum Command {
         addr: String,
         allow_remote: bool,
         allowed_hosts: Vec<String>,
+        ui: bool,
+    },
+    Ui {
+        root: PathBuf,
+        as_: Option<String>,
+        port: Option<u16>,
+        open: bool,
     },
     CredentialIssue {
         root: PathBuf,
@@ -110,6 +148,22 @@ pub enum Command {
         id: String,
     },
     CredentialList {
+        root: PathBuf,
+    },
+    RepoAdd {
+        root: PathBuf,
+        /// A clone URL, or the path of a local repository.
+        source: String,
+        /// `--ref`, in order; empty for the default ones.
+        refs: Vec<String>,
+        /// `--id`.
+        id: Option<String>,
+    },
+    RepoRemove {
+        root: PathBuf,
+        id: String,
+    },
+    RepoList {
         root: PathBuf,
     },
     Init {
@@ -179,12 +233,29 @@ pub fn parse_args(args: &[String], default_root: Option<PathBuf>) -> Result<Comm
         Some(first) => first.as_str(),
         None => return Err("no command given".to_string()),
     };
-    // `credential issue` is parsed as the command `credential-issue`.
+    // `credential issue` is parsed as the command `credential-issue`, and `repo add` as
+    // `repo-add`.
     let mut start = 1usize;
     let command: String = match first {
         "--version" | "-V" => return Ok(Command::Version),
         "--help" | "-h" | "help" => return Ok(Command::Help),
-        "init" | "serve" | "sync" | "call" => first.to_string(),
+        "demo" => {
+            // A demo never uses the caller's root, credentials or client settings.
+            let mut same_client = false;
+            let mut without_correction = false;
+            let mut json = false;
+            for arg in args.iter().skip(1) {
+                match arg.as_str() {
+                    "--same-client" => same_client = true,
+                    "--without-correction" => without_correction = true,
+                    "--json" => json = true,
+                    "--help" | "-h" => return Ok(Command::Help),
+                    _ => return Err(format!("unexpected demo argument {arg:?}")),
+                }
+            }
+            return Ok(Command::Demo { same_client, without_correction, json });
+        }
+        "init" | "serve" | "sync" | "call" | "ui" => first.to_string(),
         "credential" => match args.get(1) {
             Some(sub) => match sub.as_str() {
                 "issue" | "revoke" | "list" => {
@@ -196,6 +267,17 @@ pub fn parse_args(args: &[String], default_root: Option<PathBuf>) -> Result<Comm
             },
             None => return Err("`credential` needs issue, revoke or list".to_string()),
         },
+        "repo" => match args.get(1) {
+            Some(sub) => match sub.as_str() {
+                "add" | "remove" | "list" => {
+                    start = 2;
+                    format!("repo-{sub}")
+                }
+                "--help" | "-h" => return Ok(Command::Help),
+                _ => return Err(format!("unknown repo command {sub:?}")),
+            },
+            None => return Err("`repo` needs add, remove or list".to_string()),
+        },
         other => return Err(format!("unknown command {other:?}")),
     };
     let command = command.as_str();
@@ -206,6 +288,9 @@ pub fn parse_args(args: &[String], default_root: Option<PathBuf>) -> Result<Comm
     let mut fetch = true;
     let mut http: Option<String> = None;
     let mut allow_remote = false;
+    let mut ui = false;
+    let mut open = false;
+    let mut port = None;
     let mut allowed_hosts: Vec<String> = Vec::new();
     let mut expires: Option<String> = None;
     let mut name: Option<String> = None;
@@ -213,6 +298,8 @@ pub fn parse_args(args: &[String], default_root: Option<PathBuf>) -> Result<Comm
     let mut init_repos: Vec<String> = Vec::new();
     let mut clients: Vec<String> = Vec::new();
     let mut no_clients = false;
+    let mut refs: Vec<String> = Vec::new();
+    let mut id: Option<String> = None;
     let mut positional: Vec<String> = Vec::new();
 
     let mut at = start;
@@ -235,7 +322,7 @@ pub fn parse_args(args: &[String], default_root: Option<PathBuf>) -> Result<Comm
                 who.agent = Some(value_of("--agent", &inline, args, &mut at)?);
             }
             "--as" => {
-                allowed(flag, command, &["serve", "call", "credential-issue"])?;
+                allowed(flag, command, &["serve", "call", "credential-issue", "ui"])?;
                 who.as_ = Some(value_of("--as", &inline, args, &mut at)?);
             }
             "--for" => {
@@ -249,6 +336,14 @@ pub fn parse_args(args: &[String], default_root: Option<PathBuf>) -> Result<Comm
                     allowed(flag, command, &["sync"])?;
                     repo = Some(value_of("--repo", &inline, args, &mut at)?);
                 }
+            }
+            "--ref" => {
+                allowed(flag, command, &["repo-add"])?;
+                refs.push(value_of("--ref", &inline, args, &mut at)?);
+            }
+            "--id" => {
+                allowed(flag, command, &["repo-add"])?;
+                id = Some(value_of("--id", &inline, args, &mut at)?);
             }
             "--name" => {
                 allowed(flag, command, &["init"])?;
@@ -272,6 +367,21 @@ pub fn parse_args(args: &[String], default_root: Option<PathBuf>) -> Result<Comm
                 allowed(flag, command, &["init"])?;
                 no_value("--no-clients", &inline)?;
                 no_clients = true;
+            }
+            "--ui" => {
+                allowed(flag, command, &["serve"])?;
+                no_value(flag, &inline)?;
+                ui = true;
+            }
+            "--open" => {
+                allowed(flag, command, &["ui"])?;
+                no_value(flag, &inline)?;
+                open = true;
+            }
+            "--port" => {
+                allowed(flag, command, &["ui"])?;
+                let text = value_of(flag, &inline, args, &mut at)?;
+                port = Some(text.parse::<u16>().map_err(|_| format!("--port takes a port number, not {text:?}"))?);
             }
             "--http" => {
                 allowed(flag, command, &["serve"])?;
@@ -307,7 +417,10 @@ pub fn parse_args(args: &[String], default_root: Option<PathBuf>) -> Result<Comm
             _ => {
                 if command == "call" && (!arg.starts_with("--") || !positional.is_empty()) {
                     positional.push(arg.to_string());
-                } else if command == "credential-revoke" && !arg.starts_with('-') && positional.is_empty() {
+                } else if matches!(command, "credential-revoke" | "repo-add" | "repo-remove")
+                    && !arg.starts_with('-')
+                    && positional.is_empty()
+                {
                     positional.push(arg.to_string());
                 } else if arg.starts_with('-') {
                     return Err(format!("unknown option {arg:?}"));
@@ -346,7 +459,11 @@ pub fn parse_args(args: &[String], default_root: Option<PathBuf>) -> Result<Comm
     if !allowed_hosts.is_empty() && http.is_none() {
         return Err("--allowed-host needs --http".to_string());
     }
+    if ui && http.is_none() {
+        return Err("--ui needs --http; to serve the UI to yourself, run `exograph ui`".to_string());
+    }
     match command {
+        "ui" => Ok(Command::Ui { root, as_: who.as_, port, open }),
         "serve" => match http {
             Some(addr) => {
                 if !who.is_empty() {
@@ -354,7 +471,7 @@ pub fn parse_args(args: &[String], default_root: Option<PathBuf>) -> Result<Comm
                         "--http takes no --as, --for or --agent: over HTTP each credential names the caller".to_string()
                     );
                 }
-                Ok(Command::ServeHttp { root, addr, allow_remote, allowed_hosts })
+                Ok(Command::ServeHttp { root, addr, allow_remote, allowed_hosts, ui })
             }
             None => Ok(Command::Serve { root, who }),
         },
@@ -371,6 +488,20 @@ pub fn parse_args(args: &[String], default_root: Option<PathBuf>) -> Result<Comm
             None => Err("`credential revoke` needs the credential's id".to_string()),
         },
         "credential-list" => Ok(Command::CredentialList { root }),
+        "repo-add" => match positional.pop() {
+            Some(source) => Ok(Command::RepoAdd {
+                root,
+                source,
+                refs,
+                id,
+            }),
+            None => Err("`repo add` needs a clone URL or a path, such as `.`".to_string()),
+        },
+        "repo-remove" => match positional.pop() {
+            Some(id) => Ok(Command::RepoRemove { root, id }),
+            None => Err("`repo remove` needs the repository's id".to_string()),
+        },
+        "repo-list" => Ok(Command::RepoList { root }),
         _ => {
             if positional.is_empty() {
                 return Err("`call` needs a tool name".to_string());

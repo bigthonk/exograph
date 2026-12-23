@@ -25,7 +25,7 @@ use crate::tools::{NoTools, SessionInfo, ToolSet, ToolSource};
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
 /// A new empty directory.
-fn temp_dir(what: &str) -> PathBuf {
+pub(crate) fn temp_dir(what: &str) -> PathBuf {
     let n = NEXT.fetch_add(1, Ordering::SeqCst);
     let dir = std::env::temp_dir().join(format!("exo_cli-{}-{n}-{what}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -79,6 +79,10 @@ fn commands_parse_as_the_reference_parses_them() {
         (vec!["--version"], Command::Version),
         (vec!["-V"], Command::Version),
         (vec!["--help"], Command::Help),
+        (vec!["demo", "-h"], Command::Help),
+        (vec!["demo"], Command::Demo { same_client: false, without_correction: false, json: false }),
+        (vec!["demo", "--json", "--without-correction", "--same-client"],
+            Command::Demo { same_client: true, without_correction: true, json: true }),
         (vec!["-h"], Command::Help),
         (vec!["help"], Command::Help),
         (vec!["sync", "--help"], Command::Help),
@@ -104,6 +108,14 @@ fn commands_parse_as_the_reference_parses_them() {
             vec!["serve", "--root", "/r", "--agent", "claude-code"],
             Command::Serve { root: "/r".into(), who: who(Some("claude-code"), None, &[]) },
         ),
+        (
+            vec!["ui", "--root=/r", "--port=0", "--as", "person:alice", "--open"],
+            Command::Ui { root: "/r".into(), port: Some(0), as_: Some("person:alice".into()), open: true },
+        ),
+        (
+            vec!["serve", "--root=/r", "--http=localhost:4747", "--ui"],
+            Command::ServeHttp { root: "/r".into(), addr: "localhost:4747".into(), allow_remote: false, allowed_hosts: vec![], ui: true },
+        ),
         (vec!["serve", "--root=/r"], Command::Serve { root: "/r".into(), who: Who::default() }),
         (
             vec!["serve", "--root", "/r", "--as", "agent:juno", "--for", "person:alice", "--for=agent:x"],
@@ -111,7 +123,7 @@ fn commands_parse_as_the_reference_parses_them() {
         ),
         (
             vec!["serve", "--root", "/r", "--http", "127.0.0.1:8080"],
-            Command::ServeHttp { root: "/r".into(), addr: "127.0.0.1:8080".into(), allow_remote: false, allowed_hosts: vec![] },
+            Command::ServeHttp { root: "/r".into(), addr: "127.0.0.1:8080".into(), allow_remote: false, allowed_hosts: vec![], ui: false },
         ),
         (
             vec!["serve", "--root=/r", "--http=0.0.0.0:80", "--allow-remote", "--allowed-host", "a.example", "--allowed-host=b.example:8443"],
@@ -120,6 +132,7 @@ fn commands_parse_as_the_reference_parses_them() {
                 addr: "0.0.0.0:80".into(),
                 allow_remote: true,
                 allowed_hosts: vec!["a.example".into(), "b.example:8443".into()],
+                ui: false,
             },
         ),
         (
@@ -166,6 +179,7 @@ fn commands_parse_as_the_reference_parses_them() {
 fn usage_errors_have_the_reference_text() {
     let cases: Vec<(Vec<&str>, &str)> = vec![
         (vec![], "no command given"),
+        (vec!["demo", "--root", "real"], "unexpected demo argument \"--root\""),
         (vec!["index"], "unknown command \"index\""),
         (vec!["credential"], "`credential` needs issue, revoke or list"),
         (vec!["credential", "mint"], "unknown credential command \"mint\""),
@@ -178,6 +192,10 @@ fn usage_errors_have_the_reference_text() {
         (vec!["serve", "--root", "/r", "-x"], "unknown option \"-x\""),
         (vec!["serve", "--root", "/r", "--as", "person:a", "--agent", "x"], "give --as or --agent, not both"),
         (vec!["serve", "--root", "/r", "--for", "person:a"], "--for needs --as"),
+        (vec!["ui", "--root=/r", "--port=65536"], "--port takes a port number, not \"65536\""),
+        (vec!["ui", "--root=/r", "--open=yes"], "--open takes no value"),
+        (vec!["ui", "--root=/r", "--agent", "bot"], "--agent does not apply to `ui`"),
+        (vec!["serve", "--root=/r", "--ui"], "--ui needs --http; to serve the UI to yourself, run `exograph ui`"),
         (vec!["serve", "--root", "/r", "--allowed-host", "a.example"], "--allowed-host needs --http"),
         (vec!["serve", "--root", "/r", "--allow-remote"], "--allow-remote needs --http"),
         (vec!["serve", "--root", "/r", "--allow-remote=1", "--http", "x"], "--allow-remote takes no value"),
@@ -282,8 +300,16 @@ fn help_and_version() {
     // The usage text names every command and ends with a line end.
     assert!(USAGE.starts_with("exograph: an MCP-first, code-aware memory engine\n\nUsage:\n"));
     assert!(USAGE.ends_with("--agent <name> means --as agent:<name>.\n"));
-    assert_eq!(USAGE.lines().count(), 47);
-    assert_eq!(USAGE.len(), 3202);
+    assert_eq!(USAGE.lines().count(), 73);
+    assert_eq!(USAGE.len(), 5157);
+}
+
+#[test]
+fn the_skeleton_cannot_write_the_demo() {
+    let ran = run(&["demo"]);
+    assert_eq!(ran.code, EXIT_FAILED);
+    assert_eq!(ran.out, "");
+    assert_eq!(ran.err, "exograph: the note_append tool is not built into this exograph binary yet: this build answers status and nothing else\n");
 }
 
 #[test]
@@ -362,8 +388,8 @@ owner = \"person:dan\"
 [agents.codex]
 owner = \"person:dan\"
 
-# Code to index. Add a [[repo]] table for each repository; a running server
-# fetches them, or run `exograph sync`. Private repositories need the same
+# Code to index. `exograph repo add` adds a repository; a running server
+# fetches it, or run `exograph sync`. Private repositories need the same
 # ssh key or credential helper that `git clone` uses.
 # [[repo]]
 # url  = \"https://github.com/BurntSushi/memchr.git\"
@@ -839,7 +865,7 @@ fn the_last_guard_cuts_other_strings_and_nested_lists() {
 // ---------------------------------------------------------------------------
 
 /// A root made by `init` for `dan`, with the given `--repo` values.
-fn new_root(repos: &[&str]) -> PathBuf {
+pub(crate) fn new_root(repos: &[&str]) -> PathBuf {
     let home = temp_dir("root");
     let root = home.join("root");
     let mut wanted = options(&root);

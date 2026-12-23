@@ -141,6 +141,57 @@ beforeEach(() => {
 });
 
 describe('a selected note beside the atlas', () => {
+  it('offers Inspector without blaming the cap when a complete vault lacks the note', async () => {
+    const router = renderApp(graphClient({ world }), '/atlas?vault=eng&note=gone.md');
+    const status = await screen.findByRole('status', { name: 'Linked note' });
+    const link = await within(status).findByRole('link', { name: 'Open in Inspector' });
+    expect(link).toHaveAttribute('href', '/inspect?vault=eng&note=gone.md');
+    expect(status).toHaveTextContent('The linked note is not on this map.');
+    expect(status).not.toHaveTextContent('loads up to');
+
+    const source = must(eng?.sources[0]);
+    await act(() => router.navigate(`/atlas?vault=eng&note=${encodeURIComponent(source.path)}`));
+    expect(await within(status).findByText(/This link points to a source/)).toBeVisible();
+    expect(status).not.toHaveTextContent('not on this map');
+    expect(within(status).getByRole('link')).toHaveAttribute(
+      'href',
+      `/inspect?vault=eng&note=${encodeURIComponent(source.path)}`,
+    );
+  });
+
+  it('waits a frame after focus and cancels the notice if the address changes', async () => {
+    const client = graphClient({
+      answer: (query) => {
+        const graph = answerFromWorld(world, query);
+        if (query.vault) graph.cut = true;
+        return graph;
+      },
+    });
+    const router = renderApp(client, '/atlas?vault=eng');
+    await screen.findByText(/The server cut part of eng/);
+    const status = screen.getByRole('status', { name: 'Linked note' });
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
+    const cancel = vi.spyOn(window, 'cancelAnimationFrame');
+    try {
+      await act(() => router.navigate('/atlas?vault=eng&note=first.md'));
+      expect(status).toBeEmptyDOMElement();
+      await act(() => router.navigate('/atlas?vault=eng&note=second.md'));
+      expect(cancel).toHaveBeenCalled();
+      expect(status).toBeEmptyDOMElement();
+      act(() => {
+        vi.advanceTimersToNextFrame();
+      });
+      expect(status).toHaveTextContent('The server returned only part of this vault.');
+      expect(within(status).getByRole('link')).toHaveAttribute(
+        'href',
+        '/inspect?vault=eng&note=second.md',
+      );
+    } finally {
+      cancel.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it('shows the replacement in this note with its source, then returns to the map in one click', async () => {
     const user = userEvent.setup();
     const client = withTools(graphClient({ world }));
@@ -689,6 +740,66 @@ describe('a vault past the 2,000-note cap', () => {
     const top = n.path.includes('/') ? (n.path.split('/')[0] ?? '') : '';
     counts.set(top, (counts.get(top) ?? 0) + 1);
   }
+
+  it('offers the linked note in Inspector when the map stops just before it', async () => {
+    const outside = must(huge.notes[MEMORY_CAP]);
+    const inside = must(huge.notes[MEMORY_CAP - 1]);
+    const selection = new URLSearchParams({
+      vault: huge.id,
+      note: outside.path,
+      decision: SECOND_LINE,
+      line: FIRST_LINE,
+      source: 'sources/a & b.md',
+      as_of: '2025-06-01',
+    });
+    let release: (() => void) | undefined;
+    const client = graphClient({
+      answer: async (query) => {
+        if (query.cursor && !release) {
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        }
+        return answerFromWorld(big, query, { pageSize: 500 });
+      },
+    });
+    const router = renderApp(client, `/atlas?${selection.toString()}&compare=open`);
+    await waitFor(() => expect(release).toBeDefined());
+    const status = screen.getByRole('status', { name: 'Linked note' });
+    expect(status).toBeEmptyDOMElement();
+    act(() => release?.());
+
+    const link = await within(status).findByRole('link', { name: 'Open in Inspector' });
+    expect(link).toBeVisible();
+    expect(link).toHaveAttribute('href', `/inspect?${selection.toString()}`);
+    expect(status).toHaveTextContent('The linked note is not on this map.');
+    expect(status).toHaveTextContent(`Atlas loads up to ${MEMORY_CAP.toLocaleString()} notes`);
+    expect(status.closest('[data-atlas-held]')).toHaveAttribute(
+      'data-atlas-held',
+      String(MEMORY_CAP),
+    );
+
+    selection.set('note', inside.path);
+    await act(() => router.navigate(`/atlas?${selection.toString()}`));
+    expect(await screen.findByRole('heading', { name: inside.title })).toBeVisible();
+    expect(status).toBeEmptyDOMElement();
+  });
+
+  it('mentions a folder limit only for a note outside the loaded folder', async () => {
+    const user = userEvent.setup();
+    const router = renderApp(graphClient({ world: big }), `/atlas?vault=${huge.id}&note=gone.md`);
+    const status = await screen.findByRole('status', { name: 'Linked note' });
+    await within(status).findByText(/Atlas loads up to/);
+    const folder = must([...counts.keys()].find((path) => path !== ''));
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: `Folder in ${huge.id}` }),
+      folder,
+    );
+    expect(await within(status).findByText(/Only one folder/)).toBeVisible();
+    await act(() => router.navigate(`/atlas?vault=${huge.id}&note=${folder}/gone.md`));
+    expect(await within(status).findByText(/The linked note is not on this map/)).toBeVisible();
+    expect(status).not.toHaveTextContent('Only one folder');
+  });
 
   it('names every folder, with its count, and loads one the cap kept out', async () => {
     const user = userEvent.setup();

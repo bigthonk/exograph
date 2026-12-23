@@ -6,6 +6,9 @@
 //! the file under `index/` and the hub's polling, the path a stdio agent's calls take
 //! to a UI started beside it.
 
+mod ui_binary;
+
+use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
@@ -257,7 +260,11 @@ struct StdioServer {
 impl StdioServer {
     /// `exograph serve --as <as_> [--for <for_>]`.
     fn start(root: &Path, as_: &str, for_: Option<&str>) -> StdioServer {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_exograph"));
+        Self::spawn(OsStr::new(env!("CARGO_BIN_EXE_exograph")), root, as_, for_)
+    }
+
+    fn spawn(binary: &OsStr, root: &Path, as_: &str, for_: Option<&str>) -> StdioServer {
+        let mut command = Command::new(binary);
         command
             .args(["serve", "--root"])
             .arg(root)
@@ -306,7 +313,17 @@ impl StdioServer {
     /// Ends the server's input, as a client that is done does, and waits for it to exit.
     fn close(&mut self) -> std::process::ExitStatus {
         self.stdin = None;
-        self.child.wait().unwrap()
+        let deadline = Instant::now() + ANSWER;
+        loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                return status;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "stdio server did not exit at EOF"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     fn request(&mut self, method: &str, params: Value) -> Value {
@@ -376,7 +393,11 @@ impl HttpServer {
 
     /// `exograph serve --http 127.0.0.1:0` with the `extra` flags.
     fn start_with(root: &Path, extra: &[&str]) -> HttpServer {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_exograph"))
+        Self::spawn(OsStr::new(env!("CARGO_BIN_EXE_exograph")), root, extra)
+    }
+
+    fn spawn(binary: &OsStr, root: &Path, extra: &[&str]) -> HttpServer {
+        let mut child = Command::new(binary)
             .args(["serve", "--root"])
             .arg(root)
             .args(["--http", "127.0.0.1:0"])
@@ -619,7 +640,24 @@ fn open_stream(
     last_event_id: Option<&str>,
     method: &str,
 ) -> (u16, Vec<(String, String)>, Receiver<Frame>) {
-    let mut stream = TcpStream::connect(addr).unwrap();
+    read_stream(
+        TcpStream::connect(addr).unwrap(),
+        addr,
+        token,
+        path,
+        last_event_id,
+        method,
+    )
+}
+
+fn read_stream(
+    mut stream: TcpStream,
+    addr: &str,
+    token: Option<&str>,
+    path: &str,
+    last_event_id: Option<&str>,
+    method: &str,
+) -> (u16, Vec<(String, String)>, Receiver<Frame>) {
     stream.set_read_timeout(Some(ANSWER)).unwrap();
     let mut head = format!("{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n");
     if let Some(token) = token {
@@ -650,8 +688,10 @@ fn open_stream(
         .any(|(n, v)| n == "transfer-encoding" && v.eq_ignore_ascii_case("chunked"));
     let (tx, rx) = channel();
     std::thread::spawn(move || {
-        let mut text = String::new();
+        let mut frame = Vec::new();
         let mut line = String::new();
+        let mut buf = [0u8; 4096];
+        let mut chunk = Vec::new();
         loop {
             let piece = if chunked {
                 line.clear();
@@ -664,24 +704,25 @@ fn open_stream(
                 if size == 0 {
                     break;
                 }
-                let mut chunk = vec![0u8; size + 2];
+                chunk.resize(size + 2, 0);
                 if reader.read_exact(&mut chunk).is_err() {
                     break;
                 }
-                String::from_utf8_lossy(&chunk[..size]).into_owned()
+                &chunk[..size]
             } else {
-                let mut buf = [0u8; 4096];
                 match reader.read(&mut buf) {
                     Ok(0) | Err(_) => break,
-                    Ok(n) => String::from_utf8_lossy(&buf[..n]).into_owned(),
+                    Ok(n) => &buf[..n],
                 }
             };
-            text.push_str(&piece);
-            while let Some(at) = text.find("\n\n") {
-                let frame = text[..at + 2].to_string();
-                text.drain(..at + 2);
-                if tx.send(Some((Instant::now(), frame))).is_err() {
-                    return;
+            // A read or HTTP chunk can end in the middle of a UTF-8 character.
+            for &byte in piece {
+                frame.push(byte);
+                if frame.ends_with(b"\n\n") {
+                    let text = String::from_utf8(std::mem::take(&mut frame)).unwrap();
+                    if tx.send(Some((Instant::now(), text))).is_err() {
+                        return;
+                    }
                 }
             }
         }
@@ -690,13 +731,18 @@ fn open_stream(
     (status, headers, rx)
 }
 
+fn opening_or_heartbeat(text: &str) -> bool {
+    text.lines()
+        .all(|line| line.is_empty() || line.starts_with(':') || line.starts_with("retry:"))
+}
+
 /// Watches a stream for [`QUIET`]: no call may come, and the stream must stay open (a
 /// stream that ended shows nothing because it is gone, not because it was cut).
 fn quiet_stream(rx: &Receiver<Frame>, what: &str) {
     let deadline = Instant::now() + QUIET;
     loop {
         match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-            Ok(Some((_, text))) => assert!(!text.contains("event: call\n"), "{what}: {text}"),
+            Ok(Some((_, text))) => assert!(opening_or_heartbeat(&text), "{what}: unexpected event"),
             Ok(None) | Err(RecvTimeoutError::Disconnected) => panic!("{what}: the stream ended"),
             Err(RecvTimeoutError::Timeout) => return,
         }
@@ -714,15 +760,26 @@ fn quiet_subscriber(rx: &Receiver<Received>, what: &str) {
 
 /// The next `event: call` frame within `within`, parsed, with its id and arrival.
 fn next_call(rx: &Receiver<Frame>, within: Duration) -> Option<(Instant, String, Event)> {
+    next_call_as(rx, within)
+}
+
+fn next_call_as<T: serde::de::DeserializeOwned>(
+    rx: &Receiver<Frame>,
+    within: Duration,
+) -> Option<(Instant, String, T)> {
     let deadline = Instant::now() + within;
     loop {
         let frame = rx
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))
             .ok()??;
         let (at, text) = frame;
-        if !text.contains("event: call\n") {
+        if opening_or_heartbeat(&text) {
             continue;
         }
+        assert_eq!(
+            text.lines().find_map(|l| l.strip_prefix("event: ")),
+            Some("call")
+        );
         let id = text
             .lines()
             .find_map(|l| l.strip_prefix("id: "))
@@ -755,7 +812,10 @@ fn the_api_streams_an_agents_calls_to_its_owner_alone_within_the_budget() {
     let (_tmp, root) = root();
     let alice = issue(root.dir(), "person:alice");
     let bob = issue(root.dir(), "person:bob");
-    let server = HttpServer::start_with(root.dir(), &["--ui"]);
+    // This case uses only public endpoints, so it can run against either event store.
+    let binary = ui_binary::binary();
+    ui_binary::sync_candidate(root.dir());
+    let server = HttpServer::spawn(&binary, root.dir(), &["--ui"]);
     let (status, headers, alice_rx) =
         open_stream(&server.addr, Some(&alice), "/api/events", None, "GET");
     assert_eq!(status, 200);
@@ -774,13 +834,18 @@ fn the_api_streams_an_agents_calls_to_its_owner_alone_within_the_budget() {
         assert!(opening.starts_with("retry: "), "{opening}");
     }
 
-    let mut agent = StdioServer::start(root.dir(), "agent:alice-assistant", Some("person:alice"));
+    let mut agent = StdioServer::spawn(
+        &binary,
+        root.dir(),
+        "agent:alice-assistant",
+        Some("person:alice"),
+    );
     let mut ids = Vec::new();
     for (tool, arguments) in [
         ("search", json!({"query": "Thursday"})),
         ("read", json!({"note": "handbook.md", "vault": "org"})),
     ] {
-        agent.request("tools/call", json!({"name": tool, "arguments": arguments}));
+        let answer = agent.request("tools/call", json!({"name": tool, "arguments": arguments}));
         let answered = Instant::now();
         let (at, id, event) = next_call(&alice_rx, Duration::from_secs(10))
             .unwrap_or_else(|| panic!("alice's stream shows {tool}"));
@@ -789,6 +854,8 @@ fn the_api_streams_an_agents_calls_to_its_owner_alone_within_the_budget() {
             latency < BUDGET,
             "{tool}: {latency:?} from the answer to /api/events"
         );
+        assert!(event.ok, "{tool}: {answer}");
+        check_event(&event, tool, &answer);
         assert_eq!(
             (event.tool.as_str(), event.transport),
             (tool, Transport::Stdio)
@@ -1121,6 +1188,116 @@ fn a_server_writes_the_events_of_its_last_calls_before_it_exits() {
         .unwrap()
         .expect("the event file was made");
     assert_eq!(store.head().unwrap(), 2);
+}
+
+/// A failed read can name a target larger than a tool answer. It still
+/// occupies one trace entry, including when stdio closes immediately after it.
+#[test]
+fn a_large_failed_read_at_stdio_eof_replays_on_trace_and_the_stream() {
+    let (_tmp, root) = root();
+    let binary = ui_binary::binary();
+    let alice = issue(root.dir(), "person:alice");
+    let mut agent = StdioServer::spawn(&binary, root.dir(), "agent:alice-assistant", None);
+    // Hold the portable writer until after EOF, so both calls are still
+    // pending at shutdown. The reference SQLite store ignores this lock.
+    let lock = std::fs::File::create(root.dir().join("index/events-v1.lock")).unwrap();
+    lock.try_lock().unwrap();
+    agent.request("tools/call", json!({"name": "status", "arguments": {}}));
+    let note = format!("{}.md", "n".repeat(270_000));
+    let failure = agent.request(
+        "tools/call",
+        json!({"name": "read", "arguments": {"vault": "org", "note": note}}),
+    );
+    assert_eq!(failure["result"]["isError"], true);
+    agent.stdin = None;
+    std::thread::sleep(Duration::from_millis(200));
+    drop(lock);
+    assert!(agent.close().success());
+
+    // A new process must be able to replay the last call and page past it.
+    let server = HttpServer::spawn(&binary, root.dir(), &["--ui"]);
+    let (status, page) = trace(&server.addr, &alice, "?limit=1");
+    assert_eq!(status, 200);
+    assert_eq!(page["events"].as_array().unwrap().len(), 1);
+    let read = &page["events"][0];
+    assert_eq!(read["tool"], "read");
+    assert_eq!(read["ok"], false);
+    // The owner sees the code. Only the calling chain sees the message.
+    assert_eq!(read["error"], json!({"code": "not_found"}));
+    assert!(
+        read["subject"]["note"] == note,
+        "the failed target must be intact"
+    );
+    assert_eq!(read["args_summary"], format!("{}…", "n".repeat(199)));
+    let before = page["older"].as_str().unwrap();
+    let (status, older) = trace(&server.addr, &alice, &format!("?before={before}"));
+    assert_eq!(status, 200);
+    assert_eq!(older["events"].as_array().unwrap().len(), 1);
+    assert_eq!(older["events"][0]["tool"], "status");
+    assert!(older.get("older").is_none());
+
+    let connection = TcpStream::connect(&server.addr).unwrap();
+    let (status, _, rx) = read_stream(
+        connection.try_clone().unwrap(),
+        &server.addr,
+        Some(&alice),
+        "/api/events?from=oldest",
+        None,
+        "GET",
+    );
+    assert_eq!(status, 200);
+    // Compare the original JSON, including fields a typed Event would ignore.
+    let (_, first_id, first) = next_call_as::<Value>(&rx, ANSWER).unwrap();
+    assert_eq!(older["events"][0], first);
+    connection.shutdown(std::net::Shutdown::Both).unwrap();
+    drop(rx);
+    let (status, _, resumed) = open_stream(
+        &server.addr,
+        Some(&alice),
+        "/api/events",
+        Some(&first_id),
+        "GET",
+    );
+    assert_eq!(status, 200);
+    let (_, id, last) = next_call_as::<Value>(&resumed, ANSWER).unwrap();
+    assert_eq!(page["newest"], id);
+    assert_eq!(before, id);
+    assert!(*read == last, "the stream and trace must agree");
+    quiet_stream(&resumed, "a reconnect replays the last call exactly once");
+
+    // Exercise the portable recorder in its own process. Holding its
+    // process-wide queue here cannot delay other tests' writers.
+    if root.dir().join("index/events-v1.rattle").is_file() {
+        check_busy_trace(root.dir(), &server.addr, &alice, &page);
+    }
+}
+
+fn check_busy_trace(root: &Path, addr: &str, alice: &str, published: &Value) {
+    let lock = std::fs::File::open(root.join("index/events-v1.lock")).unwrap();
+    lock.try_lock().unwrap();
+    assert_eq!(api_call(addr, alice, "status", &json!({})), 200);
+    let start = Instant::now();
+    let (status, pending) = trace(addr, alice, "?own=1&limit=1");
+    let elapsed = start.elapsed();
+    // Allow scheduling and HTTP overhead, but reject a one-second wait
+    // or the longer shutdown drain in place of the trace budget.
+    assert!(
+        (BUDGET..Duration::from_millis(850)).contains(&elapsed),
+        "{elapsed:?}"
+    );
+    assert_eq!(status, 200);
+    assert!(
+        pending == *published,
+        "trace must still serve the published page"
+    );
+    drop(lock);
+    let (status, current) = trace(addr, alice, "?own=1&limit=1");
+    assert_eq!(status, 200);
+    assert_eq!(current["events"][0]["tool"], "status");
+    assert_eq!(
+        current["events"][0]["seq"],
+        published["events"][0]["seq"].as_u64().unwrap() + 1
+    );
 }
 
 /// A trace page's `newest` is where the stream picks up: the first event of

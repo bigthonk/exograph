@@ -8,7 +8,8 @@
 //!     │   ├── [fetch] poll_seconds have passed     -> remote::poll, sync each
 //!     │   │                                           repository that is behind
 //!     │   ├── a failing repository is due again    -> sync it
-//!     │   └── the vault's files changed            -> sync_vault
+//!     │   └── the vault's files changed, or the index
+//!     │       is not of its stamp's length         -> sync_vault
 //!     └── without it:       try to take the lease, in case its holder went away
 //! ```
 //!
@@ -17,8 +18,7 @@
 //! checking the vault, and retries a failing repository on a thread of its own. Here a
 //! long pass delays the next vault check, which costs no answer: a session builds the
 //! notes index from the files whenever the stored one is not of the files as they are
-//! (NOTES.md). A remote that stalls is given up after `exo_smart`'s 30-second stall
-//! timeout.
+//! (NOTES.md). A stop request cancels a pending system git transfer.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -143,6 +143,14 @@ impl Background {
 /// lease that cannot be asked for (an `index/` that cannot be created) is logged and
 /// asked for again at every tick, and the process serves as a reader meanwhile.
 pub fn start(root_dir: &Path, config: &Config) -> Arc<Background> {
+    start_with(root_dir, config, Fetcher::new())
+}
+
+pub(crate) fn start_with(
+    root_dir: &Path,
+    config: &Config,
+    mut fetcher: Fetcher,
+) -> Arc<Background> {
     let background = Arc::new(Background::default());
     let lease = match Lease::try_acquire(root_dir) {
         Ok(lease) => lease,
@@ -152,7 +160,15 @@ pub fn start(root_dir: &Path, config: &Config) -> Arc<Background> {
         }
     };
     background.set_indexer(lease.is_some());
-    let indexer = Indexer::new(root_dir, config, background.clone(), lease, Fetcher::new(), log_stderr);
+    fetcher.background = Some(background.clone());
+    let indexer = Indexer::new(
+        root_dir,
+        config,
+        background.clone(),
+        lease,
+        fetcher,
+        log_stderr,
+    );
     let thread = std::thread::Builder::new().name("exograph-indexer".to_string()).spawn(move || indexer.run());
     if let Err(e) = thread {
         // The closure, and the lease in it, are gone: this process serves as a reader.
@@ -446,14 +462,14 @@ impl<L: Lister> Indexer<L> {
     }
 
     /// Indexes the vaults when their files are not the ones the stored index was
-    /// built from.
+    /// built from, or that index is not the one its stamp was written for. Only its
+    /// length is compared here, on every tick; a session compares its digest too.
     fn check_vault(&mut self) {
-        let stored = std::fs::read_to_string(store::vault_stamp_path(&self.root_dir));
-        let current = match stored {
-            Ok(stamp) => {
-                stamp == crate::notes::vault_stamp(&self.root_dir) && store::vault_index_path(&self.root_dir).is_file()
-            }
-            Err(_) => false,
+        let stored = std::fs::read_to_string(store::vault_stamp_path(&self.root_dir)).unwrap_or_default();
+        let index = std::fs::metadata(store::vault_index_path(&self.root_dir));
+        let current = match (crate::notes::stored_len(&stored, &crate::notes::vault_stamp(&self.root_dir)), index) {
+            (Some(len), Ok(index)) => index.is_file() && index.len() == len,
+            _ => false,
         };
         if current {
             return;

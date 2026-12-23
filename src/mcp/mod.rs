@@ -342,6 +342,14 @@ impl Ctx {
         crate::vault::Vaults::Only(self.vaults())
     }
 
+    /// Takes over the `[[repo]]` list in force ([`Root::refresh_repos`]) before a call,
+    /// and closes the views of repositories it no longer lists: an open file keeps its
+    /// space on the disk after it was deleted.
+    pub(crate) fn follow_repos(&mut self) {
+        self.root.refresh_repos();
+        self.views.keep_listed(&self.root);
+    }
+
     /// Records what the client says it is (`clientInfo`), for the harness field of an
     /// author record.
     pub fn set_client(&mut self, client: &rmcp::model::Implementation) {

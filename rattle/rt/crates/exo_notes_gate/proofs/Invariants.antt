@@ -1,7 +1,8 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use ◌+◌, ⊤, drop, eqb, true, ◌++◌, length, ℕ, ◌<◌, ◌≡◌, ◌≤◌, ◌-◌, ◌/◌, ◌%◌, ◌∷◌, [], List, Some
+from Rattle.exo_notes_gate_rt.specs.Paging use Projects, window
+from RattleGenerated.Prelude use ◌+◌, ⊤, drop, take, eqb, true, ◌++◌, length, ℕ, ◌<◌, ◌≡◌, ◌≤◌, ◌-◌, ◌/◌, ◌%◌, ◌∷◌, [], List, Some
 from Rattle.exo_notes_gate_rt.crate.given use
     gate-admits-given, gate-impl-Gate-new-given, gate-impl-Gate-refused-given, gate-impl-Gate-vaults-given,
     gate-impl-Gate-notes-given, gate-impl-Gate-obs-given,
@@ -29,7 +30,7 @@ from Rattle.exo_notes_gate_rt.crate.given use
 from std.List use map
 from Rattle.std.contracts use string-String-read-Hidden
 from Rattle.exo_notes_gate_rt.specs use
-    In, NoteOf, NoteSeen, Visible, WriteSeen, admits, all, eq_bytes, hex, opens, string, sum_text, each, parts,
+    In, NoteOf, NoteSeen, Visible, WriteSeen, admits, all, eq_bytes, hex, notes_from, opens, string, sum_text, each, parts,
     CodeRead, NamesNote, code_lower, code_upper, sum_vaults, count_oversize, count_notes, count_links, count_obs, count_defects,
     Bound, Bound_none, bound_count, key_bytes, DocOf, Shown, AnchorOf, ReadSetOf, LineOf, RelSeen, Within,
     NoteAt, AnchorIn, LinkOf, AuthorKey, TextOf, HitOf, SearchKey, utf8_from, texts
@@ -61,7 +62,9 @@ gate-impl-Gate-vaults = record {
 
 abbrev pub gate-impl-Gate-notes {𝓁} : gate-impl-Gate-notes-given {𝓁, _}
 gate-impl-Gate-notes = record {
-  loop-i = λ now. all (λ x. NoteOf now.self.now x.id now.vault.v) now.out × Visible now.self.now now.vault.v;
+  loop-i = λ now. all (λ x. NoteOf now.self.now x.id now.vault.v) now.out × Visible now.self.now now.vault.v
+    × (now.out ++ notes_from now.vault.v now.i (drop now.i now.p.now.notes)
+       ≡ notes_from now.vault.v 0 now.p.now.notes);
   loop-i-measure = λ now. length now.p.notes - now.i;
 }
 
@@ -102,7 +105,8 @@ gate-impl-Gate-incoming = record {
 
 abbrev pub gate-impl-Gate-obs_at {𝓁} : gate-impl-Gate-obs_at-given {𝓁, _}
 gate-impl-Gate-obs_at = record {
-  loop-i = λ now. NoteSeen now.self.now now.note.id;
+  loop-i = λ now. NoteSeen now.self.now now.note.id
+    × ((j : ℕ) (o : _) → j < now.i → HasAt now.p.now.obs j o → o.note ≡ now.note.id → o.line ≡ now.line → ⊥);
   loop-i-measure = λ now. length now.p.obs - now.i;
 }
 
@@ -883,8 +887,12 @@ search-impl-Ranking-sort_by_share = record {
   loop-i-measure = λ now. length now.self.hits - now.i;
 }
 
+-- Any projection of the rows still to visit completes the page built so far.
 abbrev pub search-impl-Ranking-page {𝓁} : search-impl-Ranking-page-given {𝓁, _}
 search-impl-Ranking-page = record {
-  loop-i = λ now. (now.to ≤ length now.self.now.hits) × all (λ h. HitOf now.gate.now h) now.out;
+  loop-i = λ now. (now.i ≤ now.to) × (now.to ≤ length now.self.now.hits)
+    × all (λ h. HitOf now.gate.now h) now.out
+    × ((tail : _) → Projects now.gate.now now.self.now (drop now.i (take now.to now.self.now.hits)) tail
+       → Projects now.gate.now now.self.now (window now.self.now now.args.offset now.args.limit) (now.out ++ tail));
   loop-i-measure = λ now. now.to - now.i;
 }

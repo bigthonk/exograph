@@ -6,29 +6,36 @@ binary `exograph`, is the crate `exograph`. Ported from the reference's `src/mai
 duties `exo_mcp` leaves to the binary (`fit_answer` from `src/mcp/support.rs`,
 `without_root_paths` from `src/mcp/mod.rs`, the serve functions of `src/mcp/server.rs`
 and `src/mcp/http.rs`) and `status` (`src/mcp/tools/status.rs`) for a root that has no
-index. Depends on `exo_access`, `exo_config`, `exo_http`, `exo_json`, `exo_mcp` and
-`exo_write`; not on `exo_notes` or `exo_history`. Std only.
+index. Depends on `exo_access`, `exo_config`, `exo_hash`, `exo_http`, `exo_json`,
+`exo_mcp`, `exo_vault` and `exo_write`. Std only.
 
 ## State
 
-Works under cargo: 30 tests in `src/tests.rs` and 4 in `tests/reference.rs` pass, no
-warning. Not built with Bazel here (no Rattle toolchain on this machine). `BUILD.bazel`
+`BUILD.bazel`
 declares the `rattle_library` (all of `src/`) and its `rattle_test`; the `rattle_binary`
 `exograph_skeleton` is its own package, `skeleton/` (`skeleton/src/main.rs`, which cargo
 builds as the `exograph-skeleton` binary), because every rule in a package takes that
 package's `src/`, `specs/` and `proofs/` (Rattle's `docs/REFERENCE.md`, "A crate"). The
-library has `const_eval = True` for its `Duration` constant and its test static. None of
-it has been through Bazel. `specs/` is empty and `proofs/` has no files.
+library has `const_eval = True` for its `Duration` constant and its test static. `specs/` is empty and `proofs/` has no files.
 
 | Command | Today |
 |---|---|
-| `--help`, `--version`, every usage error | the reference's bytes and exit codes |
+| `--help`, `--version`, every usage error | the reference's bytes and exit codes, with the demo help changes in difference 17 |
+| `demo` | The complete program replays a handoff in a private temporary root. The skeleton lacks the tools and reports an error. See difference 17. |
 | `init` | as the reference; `claude` and `codex` are started through the `Runner` it is given (see "Starting a program") |
 | `credential issue`, `revoke`, `list` | as the reference, through `exo_access` |
 | `serve` (stdio) | a full MCP session through `exo_mcp`; `status` answered, seven tools refused as not built |
 | `serve --http` | the same over `exo_http` and `exo_mcp`'s `Hosted`, with credentials |
+| `ui` | person on loopback, private link and optional Cargo browser opener |
+| `serve --http ... --ui` | hosted Brain Inspector alongside MCP, sharing authentication and session limits |
 | `call` | the same validation and tools as a session; prints the answer or the error body |
 | `sync` | parsed exactly; opens the root, then asks `ToolSource::sync`; a source that answers `None` (`NoTools`) gets `refused`, "not built into this exograph binary yet" |
+
+See the [Brain Inspector decision](../../../../docs/decisions/2026-12-23-brain-inspector-rewrite.md)
+for the Cargo asset feature, the API-only build and the event store.
+Opening a browser requires both the default Cargo feature `browser` and an opener
+from `Runner`. Rattle builds and the Cargo skeleton print the link without writing
+a redirect page or launching another program.
 
 ## The seam for the tools crate
 
@@ -39,6 +46,7 @@ it has been through Bazel. `specs/` is empty and `proofs/` has no files.
 pub trait ToolSet: Send + 'static {
     fn call(&mut self, name: &str, args: &Map, caller: Option<&Caller>,
             context: &CallContext<'_>, session: &SessionInfo<'_>) -> Option<ToolResult>;
+    fn session_id(&self) -> Option<&str> { None }    // write log and live activity
     fn role(&self) -> &'static str { "reader" }      // "indexer" when the process indexes
 }
 pub trait ToolSource: Send + Sync + 'static {
@@ -48,7 +56,10 @@ pub trait ToolSource: Send + Sync + 'static {
         -> Option<Result<SyncDone, ToolError>> { None }               // `exograph sync`
     fn start_serving(&self, root_dir: &Path, config: &Config) {}     // `serve` starts
     fn stop_serving(&self) {}                                         // `serve` is over
+    fn remote_refs(&self, url: &str, names: &[&str])
+        -> Option<Result<RemoteRefs, String>> { None }                // `exograph repo add`
 }
+pub struct RemoteRefs { pub has: Vec<bool>, pub default_branch: Option<String> }
 pub struct SyncDone { pub report: Value, pub notes: Vec<String> }
 pub struct SessionInfo<'a> { pub root_dir: &'a Path, pub config: &'a Config }
 ```
@@ -115,12 +126,11 @@ has indexed it is not, and the tools crate answers `status` itself through the s
   }
   ```
 
-  The two servers call `listen` once, before anything else; no other command does, so a
-  signal ends them on the spot. `HttpServer::run`
-  gives `wait` a thread; when it returns a name, the line `<name>: stopping` is logged
-  and `Hosted::shutdown` runs (refuse new requests, wait up to 35 s for calls in flight,
-  with a line that says so, end the accept loop), then `serve` returns and the exit code
-  is 0. The program cargo builds has `exo_platform::StopSignals` here, and stops as the
+  The stdio server and the HTTP launchers (`serve_http`, `serve --http` and `ui`) call
+  `listen` once before serving. Each gives `wait` a thread. When it returns a
+  name, the server logs `<name>: stopping`. Over HTTP, `Hosted::shutdown` refuses
+  new requests, waits up to 35 s for calls in flight and ends the accept loop.
+  The server exits with code 0. The program cargo builds has `exo_platform::StopSignals` here, and stops as the
   reference does but for difference 13. `NoSignals` returns `None`: the default disposition of SIGTERM and
   SIGINT then ends the process on the spot, without that grace. A Rattle binary would
   get the reference's behaviour with a `main` that makes the `Signals` first:
@@ -156,7 +166,13 @@ running `claude mcp add ...` and `codex mcp add ...` (after `codex mcp get`, dif
 15); that goes through
 
 ```rust
-pub trait Runner { fn run(&mut self, program: &Path, args: &[OsString]) -> Result<RunOutput, String>; }
+pub type BrowserOpener = fn(&Path) -> std::io::Result<()>;
+
+pub trait Runner {
+    fn run(&mut self, program: &Path, args: &[OsString]) -> Result<RunOutput, String>;
+    fn browser_opener(&self) -> Option<BrowserOpener> { None }
+    fn git(&mut self, dir: Option<&Path>, args: &[&str]) -> Result<Vec<u8>, String> { Err(NO_RUNNER) }
+}
 ```
 
 The program cargo builds gives it `exo_platform::Programs` (`std::process::Command`, no
@@ -170,6 +186,19 @@ makes the root, registers the JSON clients, and exits 1 for the one it could not
 the command's answers (`command_outcome`, "already exists" included, and
 `codex_outcome`) are pure functions and are tested.
 
+For `ui --open`, the launcher prints the sign-in link first. It gives the opener
+only the path of a private redirect page so the link stays out of process arguments.
+`Programs` starts the opener and waits for it on a separate thread. The page stays
+available until shutdown unless the opener fails at startup (difference 16).
+
+`exograph repo add` looks at a local repository with the system's git, through
+`Runner::git`: whether git takes the directory for a repository, its origin as git
+would fetch from it, and the branch it is on. `Programs` runs it as `exo_platform`
+runs git for a vault (an environment of its own, no hooks, no prompt, a time limit, and
+no repository above the directory), and in `/` when no directory is given, where only
+the user's and the system's configuration count. With `NoRunner` a path cannot be
+added (difference 18).
+
 ## Other duties from exo_mcp's NOTES.md
 
 | Duty | Here |
@@ -179,29 +208,30 @@ the command's answers (`command_outcome`, "already exists" included, and
 | read `exograph.toml` for each HTTP request | `CliHost::org` calls `Config::load` |
 | the tools of a new HTTP session | `CliHost::open`: the config as it is then; a config that cannot be read gives a session whose calls answer `internal` with the reason |
 | remove expired exchanged credentials | at start, then every ten minutes (`PRUNE_EVERY`) on a thread that ends with the server |
-| free file descriptors for the session caps | not measured: std cannot count descriptors, so `SessionCaps::contract()` (128, 32 a line) |
+| free file descriptors for the session caps | measured on hosted startup with the same bounded file-open probe as the reference |
 | signals | the `Shutdown` seam above |
 | stdio: fatal handshake is exit 1, end of input exit 0 | `serve_stdio` |
 
 ## Layout
 
-About 2,900 lines without tests, where the conventions ask for about 1,000. It splits
+About 8,300 lines without tests, where the conventions ask for about 1,000. It splits
 into three crates, the first two without IO:
 
 | Would-be crate | Modules | Lines | IO |
 |---|---|---|---|
-| arguments and clients | `args`, `clients` | 846 | `clients`: the JSON config files, at the edge |
-| answers | `fit`, `status`, `tools` | 958 | `tools::root_texts` resolves one path |
-| program | `init`, `serve`, `run`, `lib`, `main` | 1,131 | everything |
+| arguments and clients | `args`, `clients` | 1,153 | `clients`: the JSON config files, at the edge |
+| answers | `fit`, `status`, `tools` | 1,119 | `tools::root_texts` resolves one path |
+| program | `api`, `demo`, `events`, `init`, `repo`, `serve`, `run`, `lib`, `main` | about 6,000 | everything |
 
 ## Public API
 
 ```
 parse_args(&[String], default_root) -> Result<Command, String>     USAGE     utf8_args
-Command::{Serve, ServeHttp, Sync, Call, CredentialIssue, CredentialRevoke, CredentialList, Init, Version, Help}
+Command::{Demo, Serve, ServeHttp, Ui, Sync, Call, CredentialIssue, CredentialRevoke, CredentialList, Init,
+          RepoAdd, RepoRemove, RepoList, Version, Help}
 Who { agent, as_, for_ }
 clients::{Client, Launch::{serve, shell_line, json_entry}, shell_quote, Env, find_on_path, stable_exe,
-          Outcome, Runner, RunOutput, NoRunner, installed, register, command_args, command_outcome,
+          Outcome, Runner (run, git), BrowserOpener, RunOutput, NoRunner, installed, register, command_args, command_outcome,
           codex_outcome, server_entry, existing_outcome,
           json_config_place, json_config_path, add_server(old text, launch) -> Result<Option<new text>, String>,
           write_replacing, json_error_text}
@@ -209,7 +239,10 @@ init::{InitOptions, InitEnv, InitReport{text, failed}, init, open_root -> OpenRo
        new_person, existing_person}
 fit::{fit_answer(&mut Value, cap) -> bool, fit_or_size, ANSWER_MAX_BYTES}
 status::{status, run, Session, expand_repos, repo_glob_match, readable_vaults, writable_vaults, VERSION}
-tools::{ToolSet, ToolSource, SyncDone, SessionInfo, NoTools, SessionTools, not_built, tool_error,
+repo::{add_repo(root, value, refs, id, cwd, tools, runner) -> Added{repo, notes}, remove_repo, repo_json, list_json,
+       ADDED, NO_REMOTES}
+tools::{ToolSet, ToolSource (remote_refs -> RemoteRefs{has, default_branch}), SyncDone, SessionInfo, NoTools,
+        SessionTools, not_built, tool_error,
         root_texts, without_root, public_error}
 serve::{serve_stdio, serve_http, HttpServer::{bind, local_addr, stopper, run}, HttpStopper::stop,
         CliHost, Log, StderrLog, Shutdown, NoSignals, bind_addresses, allowed_hosts, now_unix, Prefixed}
@@ -249,10 +282,9 @@ which the skeleton never is.
    built**, with the bodies above. The binary `exograph` of the crate `exograph` has
    them all.
 5. **In a Rattle build `claude` and `codex` are not started** (`NoRunner`), and
-   SIGTERM and SIGINT end an HTTP server on the spot (`NoSignals`). The program cargo
-   builds registers both clients, and stops an HTTP server as difference 13 says. Over
-   stdio a signal ends the process on the spot in
-   both, where the reference waits for the calls it has read.
+   SIGTERM and SIGINT end a server on the spot (`NoSignals`). The Cargo program
+   registers both clients and handles signals over stdio as described above and
+   over HTTP as difference 13 describes.
 6. **Claude Desktop's directory** is chosen by `std::env::consts::OS == "macos"` at run
    time where the reference uses `cfg!(target_os = "macos")`: the same directory on each
    system, without a `cfg`.
@@ -264,7 +296,7 @@ which the skeleton never is.
    `exo_access`'s words (`expected an object`), not `serde_json`'s
    (`expected value at line 1 column 1`). That text comes from `exo_access`.
 9. **`status` on an indexed root** has no index to read (see above).
-10. **No panic hook**, no descriptor count. Vault commits in hosted mode are the tool
+10. **No panic hook**. Vault commits in hosted mode are the tool
     source's (`ToolSource::start_hosting`, `stop_hosting`; `exo_tools/NOTES.md`,
     "Hosted commits").
 11. Text that is not JSON (`call`'s arguments, a client's config) is refused when
@@ -274,8 +306,10 @@ which the skeleton never is.
 13. **While an HTTP server stops** (cargo's build), a new connection is answered `503`,
     where the reference has closed its listener and the connection is refused. A call
     whose body is read but which is not counted yet when the stop begins is refused with
-    `503`, where the reference counts it and runs it. The answer of the last call is
-    written before the exit, where the reference can exit as soon as the call is over.
+    `503`, where the reference counts it and runs it. The MCP transport waits for
+    the final response write. The Inspector checks the stopping flag before serving
+    a page. Its API guard spans the handler through response construction. Exit can
+    race the connection writing the response.
 14. **An HTTP server that cannot bind its address** leaves the vaults as they are. The
     reference starts committing before it binds, so it commits what was uncommitted and
     then fails.
@@ -293,21 +327,77 @@ which the skeleton never is.
     gives the README's first prompt, which names Exograph (`init::FIRST_PROMPT`,
     `tests/first_prompt.rs`), where the reference ends with "ask it to remember
     something": Claude Code took that for its own memory.
+16. **Browser handoff.** The reference keeps the redirect until shutdown even
+    when the opener cannot start. It never waits for the opener. The Cargo product
+    removes the page and points to the printed link on a spawn error or a nonzero
+    exit in the first five seconds. A signal or later exit can simply mean the
+    browser closed, so the page stays until shutdown. This adapter uses `open` on
+    macOS and `xdg-open` on other Unix systems. The reference also supports Windows.
+    With `NoRunner`, the Rattle build and Cargo skeleton print the link and skip
+    the browser handoff even when given `--open`.
+17. **The offline demo (#469).** The reference tag predates the command. The
+    demo entry and clarified default root are recorded in `fixtures/compat/usage.json`.
+    The complete program in both builds writes through `note_append`, which
+    initializes the vault with `exo_write::GitSkeleton`. With no Git executable
+    the demo still works, where the later original would fail. The tool-less
+    skeleton reports the missing tool and removes its temporary root.
+    The command itself is checked by `exograph/tests/demo.rs`. A tool panic
+    runs cleanup in Cargo builds that unwind. Rattle aborts on a panic,
+    which can leave the temporary vault behind.
+18. **`exograph repo add`, `remove` and `list` (#352).** The reference tag has no such
+    command and answers `unknown command "repo"`; the original has it since its #503.
+    The help lines are recorded in `fixtures/compat/usage.json`, and the comment that
+    `init` writes above the `[[repo]]` tables, which names the command now, is marked
+    wherever a fixture shows a new `exograph.toml`. `--ref` or `--id` given to another
+    command is answered `--ref does not apply to ...`, as the original answers now,
+    where the tag says `unknown option`. The command is the original's:
+    `repo.rs` is its `add_repo`, `source` and `look_at_refs`, and `exo_config::edit`
+    its change of the file, with the same entry on standard output and the same notes
+    and refusals on standard error. Against the original on `main` it differs in what
+    this program has no way to do alike:
+    - A remote is asked as the next sync will fetch from it (`ToolSource::remote_refs`),
+      not by `git ls-remote`. The reason that follows `does not answer` is therefore
+      this program's own, where the original repeats what git wrote.
+    - Whether a remote has a ref, one given with `--ref` or the default `HEAD`, is
+      decided as the fetch decides it
+      (`exo_tools::remote::names_ref`: the full name, or the name under `refs/`,
+      `refs/tags/`, `refs/heads/` or `refs/remotes/`). The original takes any ref that
+      ends with `/<name>`, as `git ls-remote` matches a pattern, so it is silent about
+      `--ref x` when the remote has only `refs/heads/a/x`, which no sync would index.
+      Here that is said: `<url> has no ref x now`. The branch a checkout is on is asked
+      about by its full name under the same rule, where the original takes that name
+      alone; they part only for an origin that has no branch `<name>` and has a
+      branch, a tag or another ref under `refs/` or `refs/remotes/` literally named
+      `refs/heads/<name>`.
+    - With `NoRunner` (the Rattle build, and the skeleton) there is no git to look at a
+      directory with: a path, or a `file://` URL of this machine, is refused with
+      `git: this build of exograph cannot start another program`. The Rattle build asks a remote over http and https in process
+      and says of any other URL that `this build of exograph asks a remote over http
+      and https only`; with `NoTools` (the skeleton) no remote is asked (`this build of
+      exograph asks no remote`). Either is a note after `does not answer now`, and the
+      URL is added. `remove` and `list` are complete in every build.
+    `repo_tests.rs` has the original's unit tests with git and the remote played by
+    fakes; `exograph/tests/repo_command.rs` runs the program with the system's git,
+    as the original's `tests/repo_command.rs` does. Its first test starts the server
+    after the change, where the original's keeps three running: a running server of
+    this program reads `exograph.toml` at its start.
 
 ## std APIs
 
-`env::{args_os, var_os, home_dir, current_dir, current_exe, split_paths, consts::OS}`,
-`fs::{read_to_string, canonicalize, metadata, rename, remove_file, File::create,
+`env::{args_os, var_os, home_dir, temp_dir, current_dir, current_exe, split_paths, consts::OS}`,
+`fs::{read_to_string, canonicalize, metadata, rename, remove_file,
+create_dir_all, remove_dir_all, write, File::create,
 File::set_permissions}`, `path::{Path, PathBuf, absolute}` (through `exo_write`),
 `io::{Read, Write, stdin, stdout, stderr}`, `net::{SocketAddr, ToSocketAddrs for &str}`,
 `thread::spawn` and `JoinHandle::join`, `sync::{Arc, Mutex, Condvar::wait_timeout}`,
 `time::{SystemTime, UNIX_EPOCH, Instant, Duration}`, `process::ExitCode`. Each was found
-in Rattle's library. The tests also use `net::TcpStream` and `sync::mpsc`; only
-`tests/reference.rs` uses `process::Command`.
+in Rattle's library. The tests also use `net::TcpStream` and `sync::mpsc`.
+The Cargo browser opener uses `process::Command` in `exo_platform`.
 
 Recursion: the three walks of `fit` recurse over a JSON value and stop at depth 128
-(`fit::MAX_DEPTH`); everything else is loops. No `unsafe`, no `dyn`, no `cfg` but
-`cfg(test)`. The two threads of the HTTP server are `move` closures over `Arc`s.
+(`fit::MAX_DEPTH`). The live activity recorder's `Found::walk` also descends through
+nested results with a depth bound. No `unsafe` or `dyn`. Conditional compilation selects tests, embedded assets,
+the Cargo browser adapter and unwind handling. Server threads share state with `Arc`.
 
 ## Workarounds for sibling crates
 

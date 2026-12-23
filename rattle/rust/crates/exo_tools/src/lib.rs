@@ -26,6 +26,10 @@
 #![allow(clippy::question_mark)]
 #![allow(clippy::too_many_arguments)]
 
+pub mod activity;
+pub mod graph;
+pub mod review;
+pub mod triage;
 pub mod call;
 pub mod commits;
 pub mod cursor;
@@ -80,7 +84,7 @@ pub struct Ctx<'a> {
     /// The anchors the session has checked for drift.
     pub drift: &'a mut DriftCache,
     /// What the session was served before this call.
-    pub reads: &'a SessionReads,
+    pub reads: &'a mut SessionReads,
     /// Twelve hex digits chosen when the session opened.
     pub session: &'a str,
     pub session_started: i64,
@@ -131,6 +135,7 @@ impl<'a> Ctx<'a> {
 /// sessions share to write and commit ([`commits::Hosting`]).
 #[derive(Clone, Default)]
 pub struct Source {
+    git: Option<&'static dyn exo_fetch::Git>,
     /// With it, when this process started, as far as the source knows.
     vault_git: Option<(commits::VaultGit, SystemTime)>,
     /// Every session it opens writes through this one gate.
@@ -142,6 +147,12 @@ pub struct Source {
 impl Source {
     pub fn new() -> Source {
         Source::default()
+    }
+
+    /// Use system Git for both sync and the server's remote checks.
+    pub fn with_git(mut self, git: &'static dyn exo_fetch::Git) -> Source {
+        self.git = Some(git);
+        self
     }
 
     /// The same source, committing hosted writes with `git`. Without it an HTTP server
@@ -286,14 +297,21 @@ impl Tools {
             views: &mut self.views,
             notes: &mut self.notes,
             drift: &mut self.drift,
-            reads: &self.reads,
+            reads: &mut self.reads,
             session: &self.session,
             session_started: self.session_started,
             writes: &mut self.writes,
             root_state: &self.root_state,
             pending: self.pending.as_deref(),
         };
+        // Only the UI router invokes these jobs. They share the session's caller,
+        // reads and writer, but they are not announced or dispatched as MCP tools.
         let result = match name {
+            "graph" => return Some(graph::answer(&mut ctx, args)),
+            "activity" => return Some(activity::answer(&mut ctx, args)),
+            "review" => return Some(review::answer(&mut ctx, args)),
+            "review/draft" | "review/accept" | "review/correct" | "review/dismiss" =>
+                return Some(triage::answer(&mut ctx, name, args)),
             "status" => status::run(&mut ctx, &call),
             "read" => read::run(&mut ctx, &call),
             "symbol" => symbol::run(&mut ctx, &call),
@@ -339,6 +357,10 @@ impl exo_cli::ToolSet for Tools {
         self.run(name, args, context.given, caller, client, session.root_dir, session.config)
     }
 
+    fn session_id(&self) -> Option<&str> {
+        Some(&self.session)
+    }
+
     fn role(&self) -> &'static str {
         Tools::role(self)
     }
@@ -382,7 +404,7 @@ impl exo_cli::ToolSource for Source {
     /// Takes the indexer lease when it is free and starts the indexer thread
     /// ([`indexer::start`]).
     fn start_serving(&self, root_dir: &Path, config: &Config) {
-        let started = indexer::start(root_dir, config);
+        let started = indexer::start_with(root_dir, config, sync::Fetcher::with_git(self.git));
         if let Some(earlier) = self.replace(Some(started)) {
             earlier.stop(indexer::SHUTDOWN_GRACE);
         }
@@ -407,7 +429,12 @@ impl exo_cli::ToolSource for Source {
         repo: Option<&str>,
     ) -> Option<core::result::Result<exo_cli::SyncDone, ToolError>> {
         let options = SyncOptions { repo: repo.map(str::to_string), fetch };
-        let report = match sync::sync(root_dir, config, &options) {
+        let report = match sync::sync_with(
+            root_dir,
+            config,
+            &options,
+            sync::Fetcher::with_git(self.git),
+        ) {
             Ok(report) => report,
             Err(e) => return Some(Err(ToolError::new(&e.code, &sync::failure_text(&e)))),
         };
@@ -419,7 +446,26 @@ impl exo_cli::ToolSource for Source {
         }
         Some(Ok(exo_cli::SyncDone { report: report.to_json(), notes }))
     }
+
+    /// Asks the remote as a sync would fetch from it: with system git when the source
+    /// has it, else over HTTP in process.
+    fn remote_refs(
+        &self,
+        url: &str,
+        names: &[&str],
+    ) -> Option<core::result::Result<exo_cli::RemoteRefs, String>> {
+        let mut fetcher = sync::Fetcher::with_git(self.git);
+        match remote::asked(&mut fetcher, url, names) {
+            Ok(Some(answer)) => Some(Ok(answer)),
+            Ok(None) => Some(Err(NO_TRANSPORT.to_string())),
+            Err(e) => Some(Err(e)),
+        }
+    }
 }
+
+/// What a remote is said to answer when this build cannot ask one at such a URL (a
+/// local path, ssh), which only a build without system git meets.
+pub const NO_TRANSPORT: &str = "this build of exograph asks a remote over http and https only";
 
 pub use sync::{SyncOptions, SyncReport, default_root};
 

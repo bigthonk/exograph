@@ -1,0 +1,233 @@
+# Why was this approach rejected in review?
+
+Theo proposed doubling the wait before a failed webhook is tried again. Mara turned it down
+in review, then corrected a figure in her own comment. Theo pushed another commit over the
+first, rewrote the pull request's text, and Mara merged that. Ines was not there. Can she
+find out what was rejected and why, from the exact comment as it stood, and tell the
+proposals from what was decided? And how much of that could she get from Git alone?
+
+This evaluation asks the real server. No model, no network, no account, a few seconds.
+The forge is two JSON files, the repository a `git fast-import` stream, and the people, the
+company and the code are made up.
+
+```sh
+python3 eval/forge_sources/forge_test.py      # checks the evaluation itself, no binary needed
+cargo build --example import --example import-apply
+cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
+python3 eval/forge_sources/run.py             # or --binary target/debug/exograph, the original
+```
+
+It needs Python 3.9 and Git 2.32 or later. Git is run without the configuration and the
+attributes of the person or the machine, and without what the environment would tell
+it, so that what it prints depends on the fixture alone. A scored run ends with the line `PASS` or `FAIL`,
+and anything but `PASS` exits 1. Both implementations pass.
+
+There is no connector here and nothing reaches a forge. What a connector would be allowed
+to read, and what it may keep, is proposed in
+[`docs/decisions/2026-12-23-forge-sources.md`](../../docs/decisions/2026-12-23-forge-sources.md)
+and has to be decided before one is built.
+
+## What happens
+
+The forge is read twice ([`fixture/first.json`](fixture/first.json),
+[`fixture/second.json`](fixture/second.json)). Between the readings a comment is edited,
+another is deleted, the pull request's head is replaced by a force push and its text
+rewritten, and it is approved and merged. The second export is what most forge APIs give:
+each text as it is now, with the time of its last edit. The earlier wording is not in it.
+
+For each reading in turn, the mirror's main branch is first put where it was that day:
+at the start for the first reading, at the merge for the second. The pull request's own
+commits never reach it. Then:
+
+1. **Import.** [`render.py`](render.py) turns the export into a Markdown collection with
+   one file per wording: `pull-14/review-comment-3001/20260303T101200Z-0cf3c6a7a8e9.md` is
+   comment 3001 as edited at 10:12, and the 12 hex digits are a hash of the file itself.
+   `examples/import/plan` and `examples/import/apply`
+   (#377, #378) copy the collection into `sources/forge/` of the team's vault. The copy
+   must add exactly the wordings that are new and change no file that was there.
+2. **Again.** The same export is rendered and copied a second time. Nothing may change:
+   no file, no time stamp, no new manifest.
+3. **Link.** Mara's assistant ([`link.py`](link.py)) records the lines of
+   [`case.json`](case.json) with `note_append`, each citing the files it rests on. Run a
+   second time it must write nothing, and the note may only have grown at its end.
+4. **Ask.** [`engineer.py`](engineer.py) is another process and another person. It gets
+   who it is and four questions as text, and nothing else: no path, no id, no commit, no
+   case. It answers by the rule of the [cold handoff](../handoff/README.md), whose reader
+   it runs.
+5. **Score.** Each answer must be exactly the citation [`expected.py`](expected.py) works
+   out from the files, without asking the server anything.
+6. **Probe.** One more process, which answers no question, asks the server for the lines
+   of each category, for the files and commits that hold a phrase, and whether the mirror
+   has a commit. These are the checks of the sections below.
+
+After the last reading the index is deleted and rebuilt, and the answers must be the same.
+
+## What an answer cites
+
+After the second reading, "Why was doubling the wait rejected in review?" has one answer:
+
+- **the line** that holds now, with its place, checksum and author: `agent:scribe`, acting
+  for `person:mara`. The author of the line is who recorded it. Who said it on the forge
+  is in the source;
+- **the exact comment and its revision**: the file of review comment 3001 as edited at
+  10:12, by path and checksum, returned whole. It says "seven and a half minutes", and
+  its front matter says who wrote it, when, in which review and on which commit and line;
+- **the line it replaced**, which cites the same comment as first written, "fifteen
+  minutes", in another file. That citation names the later wording beside it;
+- **the commit the review was about**, pinned as a `code://` anchor to line 7 of
+  `retry.py`. Its drift is `unresolved` and the server cannot show the code: the commit
+  was replaced by a force push and the mirror never had it. The lines under review are
+  still in the comment's file, because a forge sends the diff hunk with a review comment.
+
+The decision cites the approving review and the merge event. It is pinned to
+`retry_delay` at the merged commit, with drift `none`, and the answer carries the code at
+the pin: `return 30`.
+
+A citation names the other wordings of its comment that the vault holds: the later ones,
+and those with the same time. Two wordings have the same time when the forge changed what
+it says without dating it. Then nothing says which came first, and the answer says so
+instead of guessing.
+
+## Proposals are not decisions
+
+A proposal is a `[proposal]` line, a refusal a `[rejected]` line, and what was accepted a
+`[decision]` line. The decision is a line of its own: it cites the approval and the merge,
+not the pull request's text, and no proposal line is ever changed into it.
+
+- After the first reading nothing is decided, and the mirror has only the start. "What is
+  the decision for a failed webhook?" must be unknown, although two proposals hold most
+  of its words.
+- After the second, that question has one answer, and "Which proposal is there?" has
+  three: the one that was rejected, the one that was accepted, and one nobody answered.
+- `search` with `kind` must give the lines of each category and nothing else, and its
+  counts by category must be these: 2 proposals and 1 rejection, then 3 proposals,
+  1 rejection, 1 correction and 1 decision.
+- The case itself is checked against the forge before anything runs: a decision must cite
+  an approving review of the pull request's head and its merge, and be pinned to the
+  merged commit, all of one pull request. A rejection must cite a comment of a review
+  that requested changes, and be pinned to the commit, file and line that comment is on.
+
+## A refresh adds no duplicates
+
+| | Must hold |
+|---|---|
+| The same export again | No file added, changed or touched; the linker writes no line |
+| The next export | Only the new wordings are added: 8 files. The 7 from before keep their bytes and time stamps |
+| A phrase from one wording, and each phrase of the table below | `search` finds it in exactly the files that hold it, by path, however often its export was copied |
+| The note | Holds no line twice, stamps apart |
+
+"New" means that the file of an item would read differently than before. An edited text
+is a new file with a later time. A review whose state changed, a text whose author's
+login changed, and an edit the forge did not date are new files too, with the same time
+as the old one. They are second files of one text, and `forge_test.py` pins that. What
+leaves the file as it was is not new: an empty text that the forge now gives as nothing,
+a last newline more or less.
+
+`note_append` appends what it is given, so the last row depends on the linker reading the
+note first. It starts a note only when the server says there is none, and stops when the
+note cannot be read whole. The control shows it: a copy of the root whose linker does not look ends with
+all six lines twice, and the same check reports them.
+
+## Linked sources, and Git alone
+
+After the second reading the mirror holds what a clone would, the main branch: the start
+and the squashed merge. Each fact of the rationale is looked for in the engineer's answer,
+and in every commit message and every diff of the mirror, by the server and by `git`
+itself. This is judged at each reading, against the commits the mirror has then.
+
+Where in the answer a fact is counts too: in the line that holds now, in a source that
+line cites, in the code at its pin, in the line it replaced, or in that line's source.
+The reviewer's corrected figure must be in the line that holds now and in its source. The
+figure she corrected must be in the replaced line and its source and nowhere else. A
+correction that cited the edited comment and repeated the old figure would fail, and the
+case is refused before anything runs if its own lines say so.
+
+Each line of the case also names the phrases it rests on, which must be in the line and
+in the forge's own words of a source that line cites: for a proposal, in what somebody
+wrote in the thread, not in a commit or an event. No line may be dated before a source
+it cites. Two proposals with their sources exchanged, a first rejection with another
+figure than its comment, and a proposal that cites the later merge are refused. A
+decision rests on an approval and a merge instead.
+
+The engineer takes no answer that says it is not whole: a search that names a scope it
+skipped, an index it lacks or a scan it stopped, and any answer with something cut from
+it, end the run. A hit counts only in the vault, the repository and the scope that were
+asked for. Code at a pin must come from the pin's repository, file and commit, and from
+the line or symbol it names; the lines it is on are part of the citation. A pin whose
+drift is unresolved must be answered with `not_found`, and any other failure ends the
+run. `not_found` does not say what is missing: that it is the commit is shown by asking
+the server and `git` for each commit at each reading.
+
+| Fact | Phrase | In the answer | In Git |
+|---|---|---|---|
+| What was accepted | every 30 seconds | the line | the message of the merge |
+| The code that was merged | return 30 | the code at the pin | the diff of the merge |
+| The alternative that was turned down | double the wait | the line and its source | nowhere |
+| The code that was turned down | 30 * 2 ** (attempt - 1) | the source, and the source of what was replaced | nowhere |
+| Why it was turned down | seven and a half minutes | the line and its source | nowhere |
+| The deadline the reviewer held it to | a job waits only five | both lines and both sources | nowhere |
+| What the reviewer said before correcting it | fifteen minutes | only the replaced line and its source | nowhere |
+| A proposal nobody answered | once, after five minutes | the line and its source | nowhere |
+
+Git gives the outcome, its code and the pull request's number. With the number Ines could open the
+forge, if it is still there and she may read it. She would find the comment as it is now,
+the description as rewritten, and no trace of the deleted comment.
+
+This is one invented repository, and the table follows from how it was written. Its commit
+messages say what was done and not why, which is common and not universal. A team that
+writes the reasons into its commits has them in Git. The comparison shows what is lost
+when they are only in the review, not how often that is.
+
+## What stays after the forge dropped it
+
+Four files from the first reading are not in the second: the first wording of the review
+comment, the first text of the pull request, the commit that was pushed over, and Theo's
+comment, which named a customer's contact and which he deleted. All four are still in the
+vault, and a phrase from each must still be found in it by search. That is what "sources
+never change" means, and for the deleted comment it is a problem. The run lists the four so that the cost is seen. The
+[proposal](../../docs/decisions/2026-12-23-forge-sources.md) says what a connector should
+do about it.
+
+## Why the expected answers are independent
+
+`expected.py` uses neither the renderer nor the linker, no search result, and no id that
+`note_append` returned. It predicts each line's bytes from the case and the contract
+(canonical order 4.2), hashes them into the line id (4.4), and computes the author id
+(7.5). It looks for a cited file by what the export says of the item: the directory of its
+id, a name made of the time of its last edit and a hash of the file, and a content that
+is, byte for byte, the file the key writes out for the item itself. It shares no code with the
+renderer, so the two have to agree on every file. `forge_test.py` checks that they do,
+also for forms the fixture lacks, and that the key refuses a file with the wrong author
+in its front matter or in its text, the wrong link, commit, line or wording, or both
+wordings.
+
+`forge_test.py` also checks that the fixture is consistent: the commit ids in the exports
+are those of the history, the review comment's hunk is the real diff, and what the case
+expects of Git is what `git` finds.
+
+## What it does not show
+
+- **The lines are a person's paraphrase.** The phrases above tie each line to its source
+  where it matters here: the figure, the deadline, the proposal. A word of a line that no
+  phrase covers is not checked against the comment, and no program could check that a
+  paraphrase is fair.
+- **No model reads the comments.** The lines are planned in `case.json`, as a person or an
+  assistant would write them after reading the sources. Whether a model words them well,
+  or notices that a comment was edited, is not measured.
+- **The engineer matches words.** She finds a line only when it holds every word of the
+  question, as in the cold handoff. A paraphrase is not found.
+- **An edit made and undone between two readings is never seen.** The vault has the
+  wordings it was shown.
+- **The product has no importer and no linker.** `render.py` and `link.py` are part of this
+  evaluation. The server does not know that two source files are wordings of one comment:
+  the engineer finds the later one by the files' names. And it does not flag a line whose
+  source was edited later, as it flags code that drifted.
+- **Around midnight the control can come out one short.** A line's id holds the day it was
+  recorded. If the day changes between the run and its control, the control's correction
+  points at another id, and five lines are found twice instead of six. The run then fails
+  and says so; run it again.
+- **One small repository.** Rate limits, paging, large threads, attachments and renamed
+  repositories are not here.
+
+Calls and response bytes are printed per question. They are measured, not judged: the
+answers after rebuilding the index must say the same, whatever their size on the wire.
