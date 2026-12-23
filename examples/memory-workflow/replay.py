@@ -95,7 +95,8 @@ class Client:
 
     def call(self, tool, **args):
         ok, body, _ = self.server.call(tool, args)
-        self.log.append({"tool": tool, "args": args, "ok": ok, "body": body, "bytes": len(json.dumps(body))})
+        text = json.dumps(body)     # the log has a copy: nothing the client does to an answer reaches it
+        self.log.append({"tool": tool, "args": args, "ok": ok, "body": json.loads(text), "bytes": len(text)})
         return ok, body
 
     def call_when_ready(self, tool, **args):

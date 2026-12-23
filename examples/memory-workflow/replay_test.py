@@ -119,15 +119,18 @@ class Broken(unittest.TestCase):
 
     def test_a_write_not_read_back(self):
         real = replay.Client.remember
-        for reads in ([], [[1, 1]]):        # no read at all, and one of the note's first line
+        for how in ("no read", "the note's first line", "that, with the line put into the answer"):
             def remember(client, item):
                 def read_line(loc):
-                    for lines in reads:
-                        client.open(vault=loc["vault"], note=loc["note"], lines=lines)
-                    return {"provenance": item["line"]["provenance"], "author": {"chain": client.chain}, "text": "", "loc": loc}
+                    back = {"provenance": item["line"]["provenance"], "author": {"chain": client.chain}, "text": "", "loc": loc}
+                    if how != "no read":
+                        body = client.open(vault=loc["vault"], note=loc["note"], lines=[1, 1])
+                        if how.startswith("that"):
+                            body["lines"] = [back]
+                    return back
                 with mock.patch.object(client, "read_line", read_line):
                     return real(client, item)
-            with self.subTest(reads=reads):
+            with self.subTest(how=how):
                 self.assertIn("projects/juniper-tasks.md: written and not read back", self.patched("remember", remember))
 
     def test_an_answer_with_the_wrong_place(self):
@@ -309,15 +312,15 @@ class Works(unittest.TestCase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             replay.show(replay.replay(BINARY, FULL)[0], FULL)
-        proposed = {session.split("   (")[0]: [l.strip() for l in session.splitlines() if "proposed" in l]
-                    for session in out.getvalue().split("\n\n")[1:]}
+        proposed = [(session.split("   (")[0], [l.strip() for l in session.splitlines() if "proposed" in l])
+                    for session in out.getvalue().split("\n\n")[1:]]
         line = ("proposed: Every region gets Juniper on the same day  [inferred, from Juniper sync 2026-12-01 m4, "
                 "for team/juniper decisions/juniper-launch.md]")
-        self.assertEqual(proposed, {
-            "team root, as person:alice > agent:alice-assistant": [line],
-            "team root, as person:bob > agent:bob-assistant": [line],
-            "empty root, as person:alice > agent:codex": [],
-            "empty root, as person:alice > agent:claude-code": []})
+        self.assertEqual(proposed, [
+            ("team root, as person:alice > agent:alice-assistant", [line]),
+            ("team root, as person:bob > agent:bob-assistant", [line]),
+            ("empty root, as person:alice > agent:codex", []),
+            ("empty root, as person:alice > agent:claude-code", [])])
 
     def test_the_command_on_each_clients_page(self):
         subprocess.run([BINARY, "init", "--root", self.root, "--name", "alice", "--no-clients"],
