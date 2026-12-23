@@ -1,10 +1,10 @@
 {
  "schema": "exograph-rattle-proof-report/1",
- "id": "sha256:1d0e92a316fcfdd5fa5cea75c91f15f5bc37bfea1a7b6f016c4702ecf474559d",
+ "id": "sha256:d0cb7727de835e205783946f68f7f388c7c69e178a7f6fbb59850d985a0c9771",
  "state": "finished",
  "mode": "proved",
- "started": "2026-12-23T10:39:04Z",
- "ended": "2026-12-23T10:46:19Z",
+ "started": "2026-12-23T10:56:48Z",
+ "ended": "2026-12-23T11:04:08Z",
  "scope": {
   "patterns": [
    "//..."
@@ -13,8 +13,8 @@
  },
  "source": {
   "exograph": {
-   "revision": "4f40143b6fbfeb9ef06aa9037da1209b5ab2a722",
-   "describe": "legacy-rust-final-570-g4f40143b6",
+   "revision": "57bc7bfd532a9f3419da9f57dac4e9cfa40d3b27",
+   "describe": "legacy-rust-final-572-g57bc7bfd5",
    "dirty": [],
    "changed_during_run": false,
    "inputs_not_in_git": []
@@ -55,7 +55,7 @@
  "build": {
   "ran": true,
   "exit": 0,
-  "command": "bazel --output_base=~/.cache/bz-i432 --host_jvm_args=-Xmx4g test --override_module=rattle=$RATTLE --disk_cache=~/.cache/bazel-disk-cache --experimental_disk_cache_gc_max_size=100G --local_resources=cpu=8 --local_resources=memory=16384 --nocache_test_results -- //...",
+  "command": "bazel --output_base=~/.cache/bz-i432 --host_jvm_args=-Xmx4g test --override_module=rattle=$RATTLE --disk_cache=~/.cache/bazel-disk-cache --experimental_disk_cache_gc_max_size=100G --local_resources=cpu=8 --local_resources=memory=16384 --nocache_test_results --override_module=rattle=$RATTLE -- //...",
   "bazel_version": "9.3.1",
   "events_exit": 0,
   "exit_name": "SUCCESS",
@@ -71,12 +71,13 @@
    "--experimental_disk_cache_gc_max_size=100G",
    "--local_resources=cpu=8",
    "--local_resources=memory=16384",
-   "--cache_test_results=0"
+   "--cache_test_results=0",
+   "--override_module=rattle=$RATTLE"
   ],
   "actions": {
-   "executed": 190,
-   "disk cache hit": 147,
-   "internal": 39,
+   "executed": 103,
+   "disk cache hit": 87,
+   "internal": 12,
    "processwrapper-sandbox": 78
   }
  },
