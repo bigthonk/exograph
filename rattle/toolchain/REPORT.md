@@ -253,7 +253,7 @@ each. `proof_report_test.py` loads both and compares the text.
 - `runs/interrupted.json`, `runs/interrupted.txt`: the same command, interrupted with
   Ctrl-C (SIGINT) while Bazel was building.
 
-Both were made on 2026-12-23 at Exograph `f0f950705217c9c139039f0f3c3f8cc15cbae2ac` and
+Both were made on 2026-12-23 at Exograph `32990dbd0f8dd40641d8a681105a83ffeb24f30c` and
 Rattle `3237c1496bb7566637d2bacf51c67d8c984d4e56`, with Bazel 9.3.1 on x86-64 Linux, by
 
 ```sh
@@ -273,18 +273,18 @@ say which of them were proofs.
 | Verdict | `passed with exceptions` | `incomplete` |
 | Exit code of `run` | 4 | 3 |
 | Bazel's exit code | 0 | 8 |
-| Targets built | 522 of 522 | 382 of 522; 140 `not run` |
+| Targets built | 522 of 522 | 315 of 522; 207 `not run` |
 | Tests | 74 `passed` | 25 `passed`, 49 `not run` |
 
 The complete run is not all clear for the reasons given above: eight harnesses with proving
-off and four crates that leave test modules unproved. The interrupted run was stopped 54
+off and four crates that leave test modules unproved. The interrupted run was stopped 32
 seconds in, when 25 tests had passed. Every target Bazel had not finished is in it as
 `not run`, and what had finished keeps its result:
 
 ```console
 $ python3 toolchain/proof_report.py cite toolchain/runs/interrupted.json //rt/crates/exo_hash:exo_hash_rt //rt/crates/exo_tools:exo_tools_rt
-report sha256:f7faade8e6e96f9a46bf8796625a5aad37e41351d5f5cfeaeeba8f962e82c50d (interrupted, incomplete)
-exograph f0f950705217c9c139039f0f3c3f8cc15cbae2ac, rattle 3237c1496bb7566637d2bacf51c67d8c984d4e56
+report sha256:f1d55426dc850dcf50a40961f44712784fec086141998d5129813cae5e1b5191 (interrupted, incomplete)
+exograph 32990dbd0f8dd40641d8a681105a83ffeb24f30c, rattle 3237c1496bb7566637d2bacf51c67d8c984d4e56
 //rt/crates/exo_hash:exo_hash_rt: proved
 //rt/crates/exo_tools:exo_tools_rt: not run
 ```
