@@ -1,0 +1,96 @@
+# Did my write land?
+
+A client disappears during `note_append`. How does the next one know whether the decision
+landed? It reads the note. This evaluation stops writes at every point where they can stop
+and checks that the note, and nothing else, decides. No model, no network, no key.
+
+```sh
+cargo build --manifest-path rattle/rust/Cargo.toml --locked --release -p exograph
+python3 eval/interrupted_writes/run.py --binary rattle/rust/target/release/exograph
+cargo build --locked --release                      # the original, the default binary
+python3 eval/interrupted_writes/run.py --out report.json
+python3 eval/interrupted_writes/run_test.py         # checks the evaluation itself, no binary needed
+```
+
+The last line is `PASS` or `FAIL`, and a failure exits 1. A run takes from five seconds to
+half a minute: the original looks at the vault every few seconds, and the evaluation waits
+for that. Every root is a disposable copy of one small synthetic one. `--keep DIR` leaves
+them for you to look at.
+
+## What a client should do
+
+An answer that never came says nothing. Read the note again, then:
+
+| The note | What it means | What to do |
+|---|---|---|
+| has the checksum the call was sent with, or is still not there | the write is not in it | send **the same call** again |
+| changed, and has a new line with your words and your author id | that is your write; the line has its `write_id` | nothing |
+| changed, and has no such line | someone else wrote | send the call with the new checksum |
+| changed, and has several such lines | another client with your identity wrote the same words | ask a person: the vault does not say whose is whose |
+
+- **"New" means a `write_id` that you had not seen before the write.** The words alone prove
+  nothing. The same line may be there from an earlier write, on purpose.
+- **Sending the same call again is safe**, even if the first is still under way. Both carry
+  one `expected_checksum`, so only one can land. If the first did, the second is told
+  `stale_checksum`, or `invalid_argument` on `title` when it was to create the note.
+- **Sending it on a fresh checksum without looking is not safe.** The server adds the line
+  again, as it should: it cannot tell a repeat from a second line you meant.
+- A line can be read a few seconds before it has a `write_id`, until the indexer has seen it.
+
+`reconcile` in `run.py` is this rule.
+
+## What happens
+
+A write leaves four things, in this order: the author's record, the entry in the write log, a
+read line in the log of any other vault whose notes the entry may not name, and the note.
+
+1. **Every state in between.** A real write is made in a copy of the root and taken apart.
+   Each of its ten states is laid under a server that is already running, with half-written
+   lines and files not yet renamed among them. Once for an added line, once for a new note.
+2. **Real kills.** A server is killed as soon as each of the four files is there. What it
+   leaves must be one of those states.
+3. **Steps that fail** while the server lives: a folder that cannot be written. The client is
+   told `internal` and reconciles in the same session. (Not run as root, who can write anywhere.)
+4. **A client that left.** Its write is still waiting for its turn when the next client looks
+   and finds nothing. Then it lands after all.
+5. **The same line five times, on purpose.** One of the five answers is lost, and one write
+   stops after its entry. There must be five lines and five writes.
+
+After each interruption, and again after the client reconciled, three sessions are asked: one
+opened before the write, a new one, and a new one of another person. Then `index/` is deleted
+with the first still open, rebuilt, and all three are asked again.
+
+## What is checked
+
+`durable.py` works out the right answers from the files alone. It starts from the note's
+checksum and follows the log back, `after` to `before`; an entry that is not on that path did
+not land. What `read`, `search`, `links` and `status` say must be exactly that: text,
+checksum, every line with its `write_id` and author, the evidence this reader may see, and
+the count of lines. So an entry whose write did not land shows up nowhere, and a line has one
+write.
+
+For a write that landed, the lost answer is also held against what `read` says now.
+
+## What it found
+
+- In the rewrites, deleting `index/` under a running server could leave an old index beside a
+  current stamp. A session opened then said `not_found` for a decision that had landed. It took
+  an unlucky moment: about 1,650 rebuilds aimed at it did not hit it, and it was shown by
+  delaying two system calls. It is fixed, with a test in `exo_tools`; this evaluation alone
+  would rarely catch it.
+- **Known limit: a hand edit before the repeat.** A write stops after its log entry, someone
+  edits the note by hand, and the client sends the write again. The line is there once, but
+  `read` gives it the `write_id` of the write that did *not* land. The edit broke the chain of
+  checksums, and the index then goes by the words ("Left open" in "Which write-log entries are
+  writes", [ASSUMPTIONS](../../docs/ASSUMPTIONS.md)). Changing that is a change of the contract
+  (5.2). The last part shows it, and fails once it is no longer so.
+
+## What it does not show
+
+- **Power loss.** Processes die here, not machines. What the disk keeps rests on the flushes
+  the server makes, which are not tested.
+- **HTTP.** All sessions are stdio.
+- **Who tried.** A write that stopped is only in the log files. No tool reports it, so the next
+  client learns what landed, not what was attempted.
+- **Models.** The client follows a fixed rule. Whether an assistant would is another question.
+- Seven writers racing for one note are in [`eval/writers/`](../writers/README.md).
