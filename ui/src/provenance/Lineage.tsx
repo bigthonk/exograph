@@ -582,8 +582,19 @@ export function ServedSection({
 
 // ---- 3. Time ----
 
+type StartOf = (loc: NoteLoc) => string | undefined;
+
 /** The observation date, the `@effective` range, and when the line is current (`valid`). */
-export function TimeSection({ line, raw }: { line: ObsLine; raw: string | undefined }) {
+export function TimeSection({
+  line,
+  raw,
+  startOf,
+}: {
+  line: ObsLine;
+  raw: string | undefined;
+  /** When a line of this note starts to hold, where the caller knows it. */
+  startOf?: StartOf | undefined;
+}) {
   const effective = raw === undefined ? undefined : parseLine(raw).effective;
   return (
     <Section title="Time">
@@ -600,7 +611,7 @@ export function TimeSection({ line, raw }: { line: ObsLine; raw: string | undefi
           </Fact>
         ) : null}
         <Fact term="Current">
-          <span className="tabular-nums">{currentText(line, raw)}</span>
+          <span className="tabular-nums">{currentText(line, { raw, startOf })}</span>
         </Fact>
       </Facts>
     </Section>
@@ -646,10 +657,12 @@ function StepFailure({
 function StepRow({
   step,
   asOf,
+  startOf,
   onRetry,
 }: {
   step: ChainStep;
   asOf: string | undefined;
+  startOf: StartOf | undefined;
   onRetry: () => void;
 }) {
   const body = step.raw === undefined ? undefined : parseLine(step.raw).body;
@@ -692,7 +705,10 @@ function StepRow({
       )}
       {step.line?.valid ? (
         <span className="text-sm text-fg-muted tabular-nums">
-          {`Current ${currentText(step.line, step.raw)}`.replace(/^Current never/, 'Never current')}
+          {`Current ${currentText(step.line, { raw: step.raw, startOf })}`.replace(
+            /^Current never/,
+            'Never current',
+          )}
         </span>
       ) : null}
       <span className="text-sm text-fg-muted">
@@ -718,11 +734,14 @@ export function ReplacementSection({
   line,
   raw,
   asOf,
+  startOf,
   cache,
 }: {
   line: ObsLine;
   raw: string | undefined;
   asOf: string | undefined;
+  /** When a line of this note starts to hold, where the caller knows it. */
+  startOf?: StartOf | undefined;
   cache: ReadCache;
 }) {
   const chain = useReplacementChain(line, raw, cache);
@@ -745,6 +764,7 @@ export function ReplacementSection({
                 key={`${step.vault ?? ''}/${step.note}#${step.line_id}`}
                 step={step}
                 asOf={asOf}
+                startOf={startOf}
                 onRetry={chain.retry}
               />
             ))}
@@ -852,12 +872,15 @@ export function LineagePanel({
   line,
   raw,
   asOf,
+  startOf,
   viewer,
 }: {
   line: ObsLine;
   /** The line as the file holds it, for its `@effective` range. */
   raw: string | undefined;
   asOf?: string | undefined;
+  /** When a line of this note starts to hold, where the caller knows it. */
+  startOf?: StartOf | undefined;
   /** The signed-in identity, called "you". */
   viewer?: string | undefined;
 }) {
@@ -886,12 +909,13 @@ export function LineagePanel({
       {/* Keyed by line, so a disclosure opened on one line is closed on the next. */}
       <AuthorSection key={`author-${lineKey}`} author={line.author} viewer={viewer} />
       <EvidenceSection key={`evidence-${lineKey}`} line={line} cited={cited} asOf={asOf} />
-      <TimeSection line={line} raw={raw} />
+      <TimeSection line={line} raw={raw} startOf={startOf} />
       <ReplacementSection
         key={`replacement-${lineKey}`}
         line={line}
         raw={raw}
         asOf={asOf}
+        startOf={startOf}
         cache={cache}
       />
       <CitedBySection citedBy={citedBy} asOf={asOf} />

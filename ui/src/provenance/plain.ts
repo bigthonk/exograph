@@ -146,6 +146,28 @@ export interface Standing {
   text: string;
 }
 
+/** What is known of a line besides its record: its text, and when lines of its note start. */
+interface Known {
+  raw?: string | undefined;
+  startOf?: ((loc: NoteLoc) => string | undefined) | undefined;
+}
+
+/**
+ * The first day a newer line replaces `line`, where it is known. `valid.to` is that day
+ * unless it is, or with the text unread may be, the line's own end (contract 4.2).
+ */
+function replacementStart(
+  line: Pick<ObsLine, 'valid' | 'superseded_by'>,
+  { raw, startOf }: Known,
+): string | undefined {
+  const by = line.superseded_by ?? [];
+  if (by.length === 0) return undefined;
+  const { from, to } = line.valid ?? {};
+  const ownEnd = raw !== undefined && parseLine(raw).effective?.to !== undefined;
+  if (to && !ownEnd && (raw !== undefined || (from && to <= from))) return to;
+  return by.flatMap((loc) => startOf?.(loc) ?? []).sort()[0];
+}
+
 /**
  * Whether `line` is current on `day`. A replacement dated later than `day` has not
  * happened yet, so the line is still current and the sentence names the coming date.
@@ -154,10 +176,7 @@ export interface Standing {
 export function standing(
   line: Pick<ObsLine, 'valid' | 'superseded_by'>,
   day: string,
-  known: {
-    raw?: string | undefined;
-    startOf?: ((loc: NoteLoc) => string | undefined) | undefined;
-  } = {},
+  known: Known = {},
 ): Standing {
   const { from, to } = line.valid ?? {};
   // An end of the line's own is not the day a replacement started (contract 4.2). Without
@@ -168,21 +187,22 @@ export function standing(
   const starts = (line.superseded_by ?? []).flatMap((loc) => known.startOf?.(loc) ?? []).sort();
   const started = starts.find((s) => s <= day);
   const coming = (line.superseded_by?.length ?? 0) > 0;
-  // The first day of a replacement, where it is known: `to`, unless it is or may be the
-  // line's own end. A `to` no later than `from` can only be a replacement's.
-  const replacedOn = coming && to && !ownEnd && (!unread || (from && to <= from)) ? to : starts[0];
+  const replacedOn = replacementStart(line, known);
   const holds = unread && to !== undefined && day < to && started === undefined;
   if (replacedCount(line, day, known) > 0 && !holds) {
     if (replacedOn && replacedOn <= day) {
       const rest =
-        from && replacedOn <= from
+        from && replacedOn < from
           ? ` It was never current: it would have started on ${from}.`
           : to === replacedOn
             ? span
             : ownEnd && to && to < replacedOn
               ? ` Its own dates had ended on ${to}.`
               : '';
-      return { state: 'replaced', text: `Replaced on ${replacedOn}.${rest}` };
+      return {
+        state: 'replaced',
+        text: `Replaced on ${replacedOn}${replacedOn === from ? ', the day it started' : ''}.${rest}`,
+      };
     }
     // The replacement is in a note not read here, or has no date: claim none.
     const own = from
@@ -198,10 +218,12 @@ export function standing(
     return { state: 'undated', text: `No date says when this became current.${later}` };
   }
   if (day < from) {
-    const text =
-      replacedOn && replacedOn <= from
-        ? `Not current, and not going to be: a newer line replaces it from ${replacedOn}, and it would start on ${from}.`
-        : `Not current yet. It starts on ${from}.${replacedOn && (!to || replacedOn <= to) ? ` A newer line replaces it from ${replacedOn}.` : ''}`;
+    let text = `Not current yet. It starts on ${from}.`;
+    if (replacedOn && replacedOn < from) {
+      text = `Not current, and not going to be: a newer line replaces it from ${replacedOn}, and it would start on ${from}.`;
+    } else if (replacedOn && (!to || replacedOn <= to)) {
+      text += ` A newer line replaces it from ${replacedOn}.`;
+    }
     return { state: 'later', text };
   }
   if (to && day >= to) return { state: 'ended', text: `Ended on ${to}.${span}` };
@@ -227,25 +249,29 @@ export function rangeText(range: { from: string; to?: string | undefined }): str
 }
 
 /**
- * When a line is current, as words, agreeing with `standing`. `valid.to` is the day of the
- * replacement only when the line has no end of its own (contract 4.2); otherwise a
- * replacement can come sooner, and an undated one leaves no end at all.
+ * When a line is current, as words, from the same dates as `standing`. When the day of the
+ * replacement is not known, the line's own end is the latest it can be, and with no end
+ * either, none is claimed.
  */
 export function currentText(
   line: Pick<ObsLine, 'valid' | 'superseded_by'>,
-  raw: string | undefined,
+  known: Known = {},
 ): string {
   const { valid } = line;
   if (!valid) return 'no date known';
+  const { from, to } = valid;
   if ((line.superseded_by?.length ?? 0) === 0) return rangeText(valid);
-  if (valid.to && valid.to <= valid.from) {
-    return `never: a newer line replaces it from ${valid.to}, and it would start on ${valid.from}`;
+  const start = replacementStart(line, known);
+  if (start) {
+    if (start < from) {
+      return `never: a newer line replaces it from ${start}, and it would start on ${from}`;
+    }
+    if (start === from) return `on ${from} only: a newer line replaces it that day`;
+    return rangeText({ from, to: to && to < start ? to : start });
   }
-  if (!valid.to) return `from ${valid.from}, until a newer line replaces it`;
-  const ends = raw === undefined || parseLine(raw).effective?.to !== undefined;
-  return ends
-    ? `${valid.from} until ${valid.to} at the latest: a newer line replaces it`
-    : rangeText(valid);
+  return to
+    ? `${from} until ${to} at the latest: a newer line replaces it`
+    : `from ${from}, until a newer line replaces it`;
 }
 
 /** Today where the reader is, as a note writes a day. */

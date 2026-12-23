@@ -147,7 +147,7 @@ export function WhyPanel({
         />
         {actions}
       </header>
-      <LineagePanel line={line} raw={raw} asOf={asOf} viewer={viewer} />
+      <LineagePanel line={line} raw={raw} asOf={asOf} startOf={startOf} viewer={viewer} />
       <div className="border-t border-line pt-1">
         <Technical
           key={line.loc.line_id ?? `line-${String(line.loc.lines?.[0])}`}

@@ -174,21 +174,19 @@ describe('whether a line is current', () => {
 
   it('gives the days of a replaced line without contradicting its standing', () => {
     const own = '- [status] @effective[2026-11-01,2026-11-28) Cached #stated';
-    expect(currentText(replaced, '- [fact] x')).toBe('2026-11-01 until 2026-11-28');
-    expect(currentText(replaced, own)).toBe(
+    expect(currentText(replaced, { raw: '- [fact] x' })).toBe('2026-11-01 until 2026-11-28');
+    expect(currentText(replaced, { raw: own })).toBe(
       '2026-11-01 until 2026-11-28 at the latest: a newer line replaces it',
     );
     // An undated replacement gives the line no end, and no date to promise.
     const undated = { valid: { from: '2026-11-01' }, superseded_by: by1 };
-    expect(currentText(undated, '- [fact] x')).toBe(
+    expect(currentText(undated, { raw: '- [fact] x' })).toBe(
       'from 2026-11-01, until a newer line replaces it',
     );
     expect(standing(undated, '2026-12-23', { raw: '- [fact] x' }).text).toBe(
       'A newer line replaces this one: see Replacement. This line’s own dates run from 2026-11-01.',
     );
-    expect(currentText({ valid: { from: '2026-11-01' } }, undefined)).toBe(
-      'from 2026-11-01, with no end',
-    );
+    expect(currentText({ valid: { from: '2026-11-01' } })).toBe('from 2026-11-01, with no end');
     expect(
       standing({ superseded_by: by1 }, '2026-12-23', { startOf: () => '2027-01-01' }).text,
     ).toBe('No date says when this became current. A newer line replaces it from 2027-01-01.');
@@ -203,8 +201,19 @@ describe('whether a line is current', () => {
     expect(standing(early, '2026-12-10', { raw }).text).toBe(
       'Not current, and not going to be: a newer line replaces it from 2026-12-20, and it would start on 2027-03-01.',
     );
-    expect(currentText(early, raw)).toBe(
+    expect(currentText(early, { raw: raw })).toBe(
       'never: a newer line replaces it from 2026-12-20, and it would start on 2027-03-01',
+    );
+  });
+
+  it('says a line corrected the day it was written was replaced that day, not never current', () => {
+    const same = { valid: { from: '2026-12-23', to: '2026-12-23' }, superseded_by: by1 };
+    const raw = '- [fact] Price is 20 #inferred (2026-12-23)';
+    expect(standing(same, '2026-12-23', { raw }).text).toBe(
+      'Replaced on 2026-12-23, the day it started.',
+    );
+    expect(currentText(same, { raw })).toBe(
+      'on 2026-12-23 only: a newer line replaces it that day',
     );
   });
 
@@ -233,14 +242,26 @@ describe('whether a line is current', () => {
               } else {
                 expect(state === 'current', at).toBe(from <= day && (!end || day < end));
                 expect(state === 'replaced', at).toBe(start !== undefined && start <= day);
-                const never = end !== undefined && end <= from;
+                const never = start !== undefined && start < from;
                 expect(/It starts on/.test(text), at).toBe(
                   day < from && state === 'later' && !never,
                 );
                 const claimed = /(?:Replaced on|replaces it from) ([\d-]+)/.exec(text)?.[1];
                 if (claimed) expect(claimed, at).toBe(start);
               }
-              const range = /^([\d-]+) until ([\d-]+)/.exec(currentText(line, raw));
+              const current = currentText(line, { raw, startOf });
+              if (!(own && start && !startOf)) {
+                // The Time section says "never", or a last day, exactly as the sentence has it.
+                const early = start !== undefined && start < from;
+                expect(current.startsWith('never'), at).toBe(early);
+                expect(/never current|not going to be/.test(text), at).toBe(
+                  early && (start <= day || day < from),
+                );
+                const last = / until ([\d-]+)$/.exec(current)?.[1];
+                if (last) expect(last, at).toBe(end);
+                if (/no end$/.test(current)) expect(end, at).toBeUndefined();
+              }
+              const range = /^([\d-]+) until ([\d-]+)/.exec(current);
               if (range) expect((range[1] ?? '') < (range[2] ?? ''), at).toBe(true);
             }
     expect(checked).toBe(900);
