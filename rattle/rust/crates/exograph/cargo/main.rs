@@ -2,7 +2,28 @@
 //! `exo_cli` filled in from `exo_platform`, which Rattle cannot build. Rattle's rules
 //! read only `src/`. See NOTES.md, "The two mains".
 
+/// The commit this program was built from, where a check can read it from the file alone.
+/// No command prints it: what they print is the reference's.
+#[cfg(feature = "revision")]
+const REVISION: &str = concat!("exograph-revision=", env!("EXOGRAPH_REVISION"), ";");
+#[cfg(feature = "revision")]
+const _: () = {
+    let id = env!("EXOGRAPH_REVISION").as_bytes();
+    assert!(id.len() == 40, "EXOGRAPH_REVISION takes a full commit id");
+    let mut at = 0;
+    while at < id.len() {
+        assert!(
+            matches!(id[at], b'0'..=b'9' | b'a'..=b'f'),
+            "EXOGRAPH_REVISION takes a full commit id"
+        );
+        at += 1;
+    }
+};
+
 fn main() -> std::process::ExitCode {
+    // Used, so that the linker keeps it.
+    #[cfg(feature = "revision")]
+    std::hint::black_box(REVISION);
     exo_cli::run_process_with(exo_cli::Platform {
         tools: exo_tools::Source::new(),
         runner: exo_platform::Programs,
