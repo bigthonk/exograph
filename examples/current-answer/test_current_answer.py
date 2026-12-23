@@ -719,24 +719,51 @@ class Trust(unittest.TestCase):
         self.assertNotIn("projects", answer)
 
     def test_a_note_that_got_shorter_is_asked_for_again(self):
-        def shorter(tool, args, body):
-            if tool == "read" and args.get("lines", [1])[0] > 1 and changes:
-                changes.pop()
-                raise ca.ToolError("read", {"error": {"code": "invalid_argument", "message": "lines"}})
-        changes = [1]
-        self.assertEqual(ask(self.case, Changed(shorter), waits=(0,)), ask(self.case))
-        self.assertEqual(changes, [])
-
-    def test_a_note_that_was_emptied_is_asked_for_again(self):
-        class Emptied:   # as both builds answer once a note has no line left
+        class Shorter(Changed):   # once a read of lines is refused, and the note then has another checksum
             def call(self, tool, args):
-                return False, {"error": {"code": "invalid_argument", "field": "lines",
-                                         "message": 'lines: note "a.md" has 0 lines; line 1 is past its end'}}
-        reader, note = ca.Reader(Emptied()), {"vault": "org", "note": "a.md"}
-        with self.assertRaises(ca.Moved):   # its first line, which a search had found
-            reader.known("read", {**note, "lines": [1, 1]})
+                if tool == "read" and args.get("lines", [1])[0] > 1 and not self.steps:
+                    self.steps.append(args["note"])
+                    return False, {"error": {"code": "invalid_argument", "field": "lines", "message": "lines"}}
+                if tool == "read" and self.steps == [args["note"]] and "lines" not in args:   # the client looks at it again
+                    self.steps.append("start")
+                    return True, {"loc": {"vault": args["vault"], "note": args["note"], "checksum": "sha256:shorter"},
+                                  "text": "", "truncated": True}
+                return super().call(tool, args)
+        client = Shorter(lambda *_: None)
+        client.steps = []
+        self.assertEqual(ask(self.case, client, waits=(0,)), ask(self.case))
+        self.assertEqual(len(client.steps), 2)
+
+    def test_a_refused_read_is_a_move_only_if_the_note_changed(self):
+        class Refused:   # as both builds answer for a line that a note does not have
+            def __init__(self, now):
+                self.now = now
+
+            def call(self, tool, args):
+                if "lines" in args or not self.now:
+                    return False, {"error": {"code": "invalid_argument", "field": "lines",
+                                             "message": 'lines: note "a.md" has 0 lines; line 1 is past its end'}}
+                return True, {"loc": self.now, "text": "", "truncated": False}
+        was = {"vault": "org", "note": " a.md", "checksum": "sha256:1"}
+        for now, error in (({**was, "checksum": "sha256:2"}, ca.Moved),   # emptied since the search found its line
+                           (was, ca.ToolError),                           # as it was: the error stands
+                           ({**was, "note": "a.md", "checksum": "sha256:2"}, ca.ToolError)):   # the server reads another note by this name
+            reader = ca.Reader(Refused(now))
+            reader.same(was)
+            with self.assertRaises(error):
+                reader.known("read", {"vault": "org", "note": " a.md", "lines": [1, 1]})
         with self.assertRaises(ca.ToolError):   # no lines were named, so none can have gone
-            reader.known("read", note)
+            ca.Reader(Refused(None)).known("read", {"vault": "org", "note": " a.md"})
+
+    def test_a_path_that_only_titles_answer_to_is_gone(self):
+        class Two:   # as both builds answer for a path that no note has, and that two notes have as their title
+            def call(self, tool, args):
+                return False, {"error": {"code": "ambiguous", "message": "2 notes have the title", "candidates": []}}
+        with self.assertRaises(ca.Moved):
+            ca.Reader(Two()).known("read", {"vault": "org", "note": "old.md", "lines": [1, 1]})
+        for name in (" old.md", "old.md\t", "old\\copy.md"):   # not read as a path as it is written: nothing need have changed
+            with self.assertRaises(ca.ToolError):
+                ca.Reader(Two()).known("read", {"vault": "org", "note": name, "lines": [1, 1]})
 
     def test_a_title_in_letters_too_new_is_not_compared(self):
         def change(tool, args, body):

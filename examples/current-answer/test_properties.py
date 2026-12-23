@@ -157,6 +157,8 @@ class Model:
         if len(found) != 1:
             return False, {"error": {"code": "ambiguous" if found else "not_found", "message": "", "candidates": [
                 {"vault": "org", "note": note, "checksum": self.checksums[note]} for note in found]}}
+        if tool == "read" and "lines" in args and not 1 <= args["lines"][0] <= min(args["lines"][1], len(self.rows(found[0]))):
+            return False, {"error": {"code": "invalid_argument", "field": "lines", "message": "past its end, or not a span"}}
         return True, getattr(self, tool)(args)
 
     def search(self, args):
@@ -214,7 +216,9 @@ class Model:
         return {"hits": hits, "more": False, "vaults": ["org"]}
 
     def named(self, name):
-        """The notes with this path, or else with this title, with case ignored if none has it."""
+        """The notes with this path, or else with this title, with case ignored if none has it. The
+        server trims the name first (Env::named() in src/vault/query.rs)."""
+        name = name.strip()
         return ([x for x in (name, name + ".md") if x in self.notes]
                 or [x for x, title in self.titles.items() if title == name]
                 or [x for x, title in self.titles.items() if title.lower() == name.lower()])
@@ -511,6 +515,43 @@ class Properties(unittest.TestCase):
                     self.assertIn(at, range(1, count.calls))
                 written.calls = 0   # and asked again, the answer is there
                 self.assertIn(ca.current_answer(written, "apple", ON, waits=(0,), settle=0), answers)
+
+    def test_a_note_emptied_or_removed_before_any_call_is_asked_for_again(self):
+        """Both builds refuse a read of a line that a note no longer has. And when a note is gone, they
+        look for its path among the titles, which two notes may have."""
+        class Gone(Model):   # two notes without a line have the title `n.md`
+            titles = {"m.md": "m", "o.md": "n.md", "p.md": "n.md"}
+
+        class There(Model):
+            titles = {"n.md": "n", **Gone.titles}
+        nine = Line("fact", "apple nine", "stated", "ai", "2026-12-01", None, [])   # the first line of n.md
+        ten = Line("fact", "apple ten", "stated", "ai", "2026-12-02", None, [], note="m.md")
+        for before, after in ((Model([nine, ten]), Model([ten])), (There([nine, ten]), Gone([ten]))):
+            answers = [ca.current_answer(model, "apple", ON, waits=(), settle=0) for model in (before, after)]
+            self.assertEqual([x["state"] for x in answers], ["disputed", "current"])
+            count = Written(before, None, 10 ** 6)
+            ca.current_answer(count, "apple", ON, waits=(), settle=0)
+            moved = 0
+            for at in range(count.calls + 1):
+                written = Written(before, after, at)
+                try:
+                    self.assertIn(ca.current_answer(written, "apple", ON, waits=(), settle=0), answers)
+                except ca.Moved:
+                    moved += 1
+                written.calls = 0   # and asked again, the answer is there
+                self.assertIn(ca.current_answer(written, "apple", ON, waits=(0,), settle=0), answers)
+            self.assertGreater(moved, 0)
+
+    def test_a_read_refused_with_nothing_changed_is_no_move(self):
+        """The server trims a name, so for a path with a space before it it reads another note, which
+        may not have the line. Asking again does not help, and the tool's error says what is wrong."""
+        class Spaced(Model):
+            titles = {" a.md": " a", "a.md": "a"}
+        for first in ([], [Line("fact", "pear", "stated", "ai", "2026-12-01", None, [], note=" a.md")]):   # line 1, and line 2
+            nine = Line("fact", "apple nine", "stated", "ai", "2026-12-01", None, [], note=" a.md")
+            with self.assertRaises(ca.ToolError) as error:
+                ca.current_answer(Spaced(first + [nine]), "apple", ON, waits=(0,), settle=0)
+            self.assertEqual(error.exception.code, "invalid_argument")
 
     def test_the_same_line_in_two_notes_is_two_lines(self):
         def line(category, words, day, *targets, **more):
@@ -1575,6 +1616,7 @@ class Properties(unittest.TestCase):
         nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
         noon = Line("supersedes", "pear", "stated", "ai", "2026-12-02", None, [nine], note="m.md")
         one, both = Model([nine, noon]), Model([nine, noon], [noon])
+        one.rows = both.rows   # the text is read as it is now, and the lines and links as they were indexed
         for read in ((nine,), (nine, noon)):
             for model, fine in ((both, True), (one, False)):
                 model.checksums = both.checksums

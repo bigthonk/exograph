@@ -190,7 +190,8 @@ has, except in scripts without case and for the letters that make a question `un
 writes notes with words made of these letters, in each spelling and with a single letter in
 another, and checks that the client finds all of them from each, with a date too. Where the index
 does not find one spelling for another, it also asks in a note that has only that one, for the
-letter by itself and between two others, small or capital.
+letter by itself and between two others, small or capital. One fixed case has a long s in one
+note and `bus` in another: asked for `s`, the client must find both.
 `test_properties.py` checks six rules on random vaults of two notes, asked in whole words: adding an inference, to which no line points yet, never produces an
 answer that was not there, a line that answers alone holds and nothing disputes it, it is
 still the answer when asked for in words only it holds, no other line in effect, endorsements

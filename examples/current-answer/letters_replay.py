@@ -9,7 +9,8 @@ server's comparison, and its expressions for a letter against the groups. Two le
 so for each bit the letters that have it are sought, whatever the case, among those that do
 not: none may be found. And no letter may be left that is not one with the first of its group.
 Then words of several letters are asked for in every spelling, and where the index does not find
-one spelling for another, also in a note that has only that one.
+one spelling for another, also in a note that has only that one. Last, a lone `s` is asked for
+where one note has the long s and another has the `s` inside a word.
 """
 
 import argparse
@@ -29,6 +30,7 @@ from tool_client import Session
 TOGETHER, DAY, SESSIONS = 12, "2026-12-10", 8
 OTHER = "\u2603"   # in no group
 ANSWERS = "\u00b5\u017f\u03c2\u10d0\u13a0"   # of these letters, whole answers are checked
+INSIDE = "bus"   # has an `s` inside it and no word that begins with one, so the index does not find it for `s`
 AROUND = ("q%sq", "q%sQ", "Q%sq", "Q%sQ")   # a letter between two others in either case: a search for it must not go by theirs
 # Signs, marks of several scripts, and the letters that were marks: as the Rust build has them
 LETTERS_BUT_IN_THE_INDEX = "\U0001f130\U0001f150\U0001f170\u0345\u05b0\u064b\u0903\u093e\u0e4d\u102b" + "".join(
@@ -114,8 +116,8 @@ def write(path, rows):
 def rows(word):
     """A line that holds, one that is over, and the first again with other space before it. No other
     word of a row begins with the word asked for, or the index would find the row by that one: so a
-    word that begins with `s` is not `#stated`."""
-    tag = "#inferred" if fold(word[:1]) == "s" else "#stated"
+    word that begins with `s`, or is asked for as `s`, is not `#stated`."""
+    tag = "#inferred" if fold(word[:1]) == "s" or word == INSIDE else "#stated"
     return ["- [fact] %s %s (2026-12-01)" % (word, tag), "- [fact] %s, over @effective[2026-11-01,2026-11-02) %s" % (word, tag),
             "  - [fact] %s %s (2026-12-01)" % (word, tag)]
 
@@ -126,6 +128,8 @@ def fill(notes):
         write(notes / "sources" / (name + ".md"), map("".join, parts(others, 50)))
     for n, some in enumerate(groups()):
         write(notes / "sources" / ("group%d.md" % n), [c for same in some for c in same])
+    for at, word in enumerate(("\u017f", INSIDE)):
+        write(notes / "inside" / ("%d.md" % at), rows(word))
     for n, same in words():
         for at, word in enumerate(same):
             write(notes / "words" / str(n) / ("%d-%d.md" % (n, at)), rows(word))
@@ -215,11 +219,17 @@ def find(live, word, where, files):
     return got, {written for *_, written in found}
 
 
+def check_inside(live):
+    """A lone `s` has another spelling, the long s, and is inside a longer word too. A search of the
+    index finds that word in neither build. So the client has to look in every line for `s`, also
+    with the Rust build, whose index finds the long s for it."""
+    find(live, "s", "inside", [("inside/0.md", "\u017f"), ("inside/1.md", INSIDE)])
+
+
 def check_words(live, some):
-    """What was asked and found: the words asked for, the pairs of letters of which one was asked for
-    and the other found, and for each question about a single note the word asked for with the word
-    found there."""
-    asked, pairs, alone = [], set(), []
+    """What was asked and found: each word asked for in its directory, each such word with each word
+    found there, and for each question about a single note the word asked for with the word found."""
+    asked, met, alone = [], set(), []
     for n, same in some:
         folder = "words/%d" % n
         files = [("%s/%d-%d.md" % (folder, n, at), other) for at, other in enumerate(same)]
@@ -236,13 +246,13 @@ def check_words(live, some):
                     sys.exit("letters_replay: %s was meant, and find() got %s" % (ascii(word), ascii(got)))
                 if where == folder:
                     asked.append(got)
-                    pairs.update(pair for other in written for pair in zip(got, other))
+                    met.update((got, other) for other in written)
                 else:
                     alone += [(got, other) for other in written]
                     shown |= written
             if shown != set(same):   # each other spelling: the index finds it for this word, or the client did where it is alone
                 sys.exit("letters_replay: %s: not asked for alone: %s" % (ascii(word), ascii(sorted(set(same) - shown))))
-    return asked, pairs, alone
+    return asked, met, alone
 
 
 def check_answers(live, letter):
@@ -272,28 +282,34 @@ def main():
             def ask(check, *some):
                 with Session(binary, root, ["--as", "person:alice"]) as live:
                     return check(live, *some)
-            with ThreadPoolExecutor(SESSIONS + 1 + len(ANSWERS)) as pool:   # each has a server of its own
-                checks = [pool.submit(ask, check_groups)] + [pool.submit(ask, check_answers, letter) for letter in ANSWERS]
+            with ThreadPoolExecutor(SESSIONS + 2 + len(ANSWERS)) as pool:   # each has a server of its own
+                checks = [pool.submit(ask, check) for check in (check_groups, check_inside)]
+                checks += [pool.submit(ask, check_answers, letter) for letter in ANSWERS]
                 by_size = sorted(words(), key=lambda some: len(some[1]))   # dealt out so, each session has as much to ask
                 asked = [pool.submit(ask, check_words, by_size[n::SESSIONS]) for n in range(SESSIONS)]
                 for check in checks:
                     check.result()
-                asked, pairs, alone = zip(*(part.result() for part in asked))
+                asked, met, alone = zip(*(part.result() for part in asked))
                 asked = sum(asked, [])
-                pairs = set().union(*pairs)
+                met = set().union(*met)
+                pairs = {pair for got, other in met for pair in zip(got, other)}
                 missing = [pair for same in spelled() for pair in itertools.permutations(
                     [c for c in same if not refused(c)], 2) if pair not in pairs]
                 missing += [word for word in NOT_IN_THE_INDEX if word not in asked]
-                # Each spelling that the client looks for beyond the index, between two letters in each of their cases.
-                # These are written out here, not taken from AROUND, which the notes are made from.
-                missing += [word for same in spelled() if any(map(kept_apart, same)) for c in same if not refused(c)
-                            for word in ("q%sq" % c, "q%sQ" % c, "Q%sq" % c, "Q%sQ" % c) if word not in asked]
+                # Where the client looks beyond the index: each spelling asked for and each other found in one
+                # directory, as the letters by themselves and between two others in each of their cases. The
+                # forms are written out here, not taken from AROUND, which the notes are made from.
+                between = ("q%sq", "q%sQ", "Q%sq", "Q%sQ")
+                missing += [(x % c, y % d) for same in spelled() if any(map(kept_apart, same))
+                            for c, d in itertools.permutations([c for c in same if not refused(c)], 2)
+                            for x, y in [("%s", "%s"), *itertools.product(between, between)] if (x % c, y % d) not in met]
                 if missing:
                     sys.exit("letters_replay: not asked for: %.300s" % ascii(missing))
                 others = sum(got != written for part in alone for got, written in part)   # counted from what was asked and found
                 if not others:
                     sys.exit("letters_replay: no word was asked for where only another spelling is written")
-                print("%d words found in every spelling, %d times where only one that the index does not find is written" % (len(asked), others))
+                print("%d questions about a directory answered with every spelling in it, %d about a single note that has only a spelling "
+                      "that the index does not find" % (len(asked), others))
 
 
 if __name__ == "__main__":
