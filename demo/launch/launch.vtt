@@ -1,0 +1,25 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:08.000
+Alice puts Thursday in a Markdown note.
+Her assistant Scout can now read the plan.
+
+00:00:08.000 --> 00:00:16.000
+Scout sees a pending review on the checklist.
+It records a possible reason for the date.
+
+00:00:16.000 --> 00:00:24.000
+Alice moves the launch to Friday.
+Her correction points back to Thursday.
+
+00:00:24.000 --> 00:00:32.000
+Relay searches Alice’s notes without the old chat.
+A new session in Scout can do this too.
+
+00:00:32.000 --> 00:00:40.000
+Relay finds Alice’s Friday update in Exograph.
+Thursday stays in the note as history.
+
+00:00:40.000 --> 00:00:48.000
+The checklist confirms a pending review.
+Alice never said why she moved the launch.

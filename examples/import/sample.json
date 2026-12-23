@@ -1,0 +1,82 @@
+{
+  "version": 1,
+  "subtree": "sources/notes",
+  "files": [
+    {
+      "source": ".visible.md",
+      "destination": "sources/notes/.visible.md",
+      "size": 21,
+      "sha256": "ceaa5bf9e192be1394dc1fe000320949f1ceaa75d3021a3bf4d0435def504f78",
+      "status": "copy"
+    },
+    {
+      "source": "field/東京.md",
+      "destination": "sources/notes/field/東京.md",
+      "size": 85,
+      "sha256": "ff893a322d65f09a995e93d5b6700c8093c1586006daa095b378497342dd2e93",
+      "status": "copy"
+    },
+    {
+      "source": "new.md",
+      "destination": "sources/notes/new.md",
+      "size": 12,
+      "sha256": "7d39133f7a4a54926142dd6dde0e38c54bb2a54f7e9439517fc8b6a050d6d5da",
+      "status": "changed"
+    },
+    {
+      "source": "return.md",
+      "destination": "sources/notes/return.md",
+      "size": 35,
+      "sha256": "77cdfe55b63b0c43e9859e0ce624ca261c5ca68b32483bd98cd599cc2abb1d78",
+      "status": "copy"
+    },
+    {
+      "source": "route.md",
+      "destination": "sources/notes/route.md",
+      "size": 6,
+      "sha256": "b838915d28cbb04029d3b97fb183b54a75c2f226bff196d023149bd3573bea4f",
+      "status": "case_collision",
+      "reason": "sources/notes/route.md conflicts with sources/notes/Route.md"
+    },
+    {
+      "source": "same.md",
+      "destination": "sources/notes/same.md",
+      "size": 15,
+      "sha256": "6472f2bcae91b6c6fd01ea61d84dfc894af44b088b880368168e8647f5e97630",
+      "status": "identical"
+    }
+  ],
+  "ignored": [
+    {
+      "source": ".cache",
+      "reason": "hidden_directory"
+    },
+    {
+      "source": "alias",
+      "reason": "symlink"
+    },
+    {
+      "source": "draft.MD",
+      "reason": "not_markdown"
+    },
+    {
+      "source": "map.png",
+      "reason": "not_markdown"
+    },
+    {
+      "source": "shortcut.md",
+      "reason": "symlink"
+    }
+  ],
+  "ambiguous_titles": [
+    [
+      "local.md",
+      "sources/notes/field/東京.md",
+      "sources/notes/return.md"
+    ],
+    [
+      "sources/notes/Route.md",
+      "sources/notes/route.md"
+    ]
+  ]
+}

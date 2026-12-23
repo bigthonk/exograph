@@ -1120,3 +1120,163 @@ fn wait_for<F: Fn() -> bool>(what: &str, done: F) {
 fn status_of_session(mut tools: Tools, root: &TestRoot) -> Value {
     call(&mut tools, root, "status", r#"{"verbosity":"concise"}"#).unwrap()
 }
+
+// ---------------------------------------------------------------------------
+// Hosted commits
+// ---------------------------------------------------------------------------
+
+/// A git that notes each command it is given in `<vault>/.git/ran` and has one new
+/// write-log line staged. It fails while `<vault>/.git/broken` is there.
+fn noted_git(dir: &std::path::Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    if dir.join(".git/broken").exists() {
+        return Err("git add failed (exit status: 128): no".to_string());
+    }
+    let path = dir.join(".git/ran");
+    let mut ran = std::fs::read_to_string(&path).unwrap_or_default();
+    ran.push_str(&args.join(" "));
+    ran.push('\n');
+    std::fs::write(&path, ran).unwrap();
+    if args.contains(&"--name-only") {
+        return Ok(b"a.md\0".to_vec());
+    }
+    if args.first() == Some(&"diff") {
+        return Ok(b"+++ b/.exograph/writes/x.jsonl\n@@ -0,0 +1,2 @@\n+{\"id\":\"s.1\"}\n+not json\n-{\"id\":\"s.0\"}\n".to_vec());
+    }
+    Ok(Vec::new())
+}
+
+#[test]
+fn the_ids_a_commit_names_are_those_of_the_log_lines_it_adds() {
+    let ids = crate::commits::added_write_ids("+++ b/x\n {\"id\":\"a\"}\n+{\"id\":\"b\"}\n+{\"id\":7}\n+[]\n+{\"id\":\"c\"}");
+    assert_eq!(ids, ["b", "c"]);
+    assert_eq!(crate::commits::message(&[]), "exograph: vault changes without a write id");
+    assert_eq!(crate::commits::message(&ids[..1]), "exograph: 1 write\n\nExograph-Write: b\n");
+    assert_eq!(crate::commits::message(&ids), "exograph: 2 writes\n\nExograph-Write: b\nExograph-Write: c\n");
+}
+
+#[test]
+fn vaults_are_committed_by_kind_and_then_by_name() {
+    let pending = crate::commits::Pending::new();
+    for vault in ["agent/a", "person/b", "org", "person/a", "team/z", "no such vault", "org"] {
+        pending.mark_text(vault);
+    }
+    let marked: Vec<String> = pending.take().iter().map(|vault| vault.to_string()).collect();
+    assert_eq!(marked, ["org", "team/z", "person/a", "person/b", "agent/a"]);
+}
+
+#[test]
+fn hosting_commits_what_its_sessions_wrote_when_it_stops_and_then_takes_no_write() {
+    let (root, config) = synced("hosting");
+    let hosting = crate::commits::start(&root.dir, &config, Some((noted_git, std::time::SystemTime::now())), quiet);
+    let pending = hosting.pending.clone().unwrap();
+    // At the start every vault is marked, whoever wrote to it.
+    let marked: Vec<String> = pending.take().iter().map(|vault| vault.to_string()).collect();
+    assert_eq!(marked, ["person/alex"]);
+
+    let write = |note: &str| {
+        format!(r#"{{"note":"{note}","title":"{note}","observations":[{{"category":"fact","text":"x","provenance":"stated","unsourced":"the test"}}]}}"#)
+    };
+    let mut tools = Tools::new().hosted(&hosting);
+    call(&mut tools, &root, "status", r#"{"verbosity":"concise"}"#).unwrap();
+    assert!(pending.take().is_empty(), "only a write marks a vault");
+    call(&mut tools, &root, "note_append", &write("one.md")).unwrap();
+    let git = root.dir.join("vaults/person/alex/.git");
+    std::fs::create_dir_all(&git).unwrap();
+
+    hosting.stop(std::time::Duration::from_secs(1));
+    let ran = std::fs::read_to_string(git.join("ran")).unwrap();
+    let ran: Vec<&str> = ran.lines().collect();
+    assert_eq!(ran.len(), 7, "{ran:?}");
+    assert!(ran[0].starts_with("add -A -- . :(exclude,glob)**/.*."), "{ran:?}");
+    assert_eq!(ran[1], "diff --cached --name-only -z");
+    assert_eq!(ran[2], "diff --cached --no-ext-diff --no-textconv --no-color --unified=0 -- .exograph/writes");
+    assert_eq!(
+        ran[3..],
+        [
+            "-c user.name=exograph -c user.email=exograph@localhost -c commit.gpgsign=false commit -q --no-verify -m exograph: 1 write",
+            "",
+            "Exograph-Write: s.1",
+            "",
+        ]
+    );
+
+    // Every session of the server is stopped from writing, one that is open included.
+    for tools in [&mut tools, &mut Tools::new().hosted(&hosting)] {
+        let refused = call(tools, &root, "note_append", &write("two.md")).unwrap_err();
+        assert_eq!(refused.code, "internal");
+        assert!(refused.message.contains("the server is closing, so the write was not made"), "{}", refused.message);
+    }
+    assert!(!root.dir.join("vaults/person/alex/two.md").exists());
+}
+
+#[test]
+fn failed_commits_are_counted_for_the_vaults_a_caller_reads() {
+    let (root, config) = synced("failed-commits");
+    let git = root.dir.join("vaults/person/alex/.git");
+    std::fs::create_dir_all(&git).unwrap();
+    std::fs::write(git.join("broken"), "").unwrap();
+    let hosting = crate::commits::start(&root.dir, &config, Some((noted_git, std::time::SystemTime::now())), quiet);
+    let pending = hosting.pending.clone().unwrap();
+    let write_config = config.write_config();
+    let opened = exo_write::store::Root::open(&root.dir, &write_config, &hosting.root_state).unwrap();
+    let failed = |who: &str| {
+        let caller = exo_access::caller_from_flags(&config.org, who, None).unwrap();
+        let args = object(r#"{"verbosity":"concise"}"#);
+        let mut tools = Tools::new().hosted(&hosting);
+        let status = tools.run("status", &args, &args, Some(&caller), None, &root.dir, &config).unwrap().unwrap();
+        status.pointer("/vault/failed_commits").and_then(Value::as_u64)
+    };
+    assert_eq!(failed("person:alex"), None);
+    for tick in 1..=2 {
+        crate::commits::commit_pending(noted_git, &opened, &pending, quiet);
+        assert_eq!(failed("person:alex"), Some(tick));
+    }
+    assert_eq!(failed("person:blake"), None, "Blake does not read the vault");
+    std::fs::remove_file(git.join("broken")).unwrap();
+    crate::commits::commit_pending(noted_git, &opened, &pending, quiet);
+    assert_eq!(failed("person:alex"), None);
+    hosting.stop(std::time::Duration::from_secs(1));
+}
+
+#[test]
+fn a_git_lock_older_than_the_server_is_removed_at_start_and_a_newer_one_stays() {
+    let (root, config) = synced("stale-lock");
+    let git = root.dir.join("vaults/person/alex/.git");
+    std::fs::create_dir_all(&git).unwrap();
+    let lock = git.join("index.lock");
+    std::fs::write(&lock, "").unwrap();
+    let made = std::fs::metadata(&lock).unwrap().modified().unwrap();
+    let write_config = config.write_config();
+    let state = exo_write::store::RootState::new();
+    let opened = exo_write::store::Root::open(&root.dir, &write_config, &state).unwrap();
+    let five = std::time::Duration::from_secs(5);
+    assert!(crate::commits::remove_stale_index_locks(&opened, made - five, quiet).is_empty());
+    assert!(lock.exists());
+    assert_eq!(crate::commits::remove_stale_index_locks(&opened, made + five, quiet).len(), 1);
+    assert!(!lock.exists());
+}
+
+/// Without a git nothing is committed, and the end of writing is the same.
+#[test]
+fn hosting_without_a_git_commits_nothing() {
+    let (root, config) = synced("no-git");
+    let hosting = crate::commits::start(&root.dir, &config, None, quiet);
+    assert!(hosting.pending.is_none());
+    hosting.stop(std::time::Duration::from_secs(1));
+    let mut tools = Tools::new().hosted(&hosting);
+    let refused = call(&mut tools, &root, "note_append", r#"{"note":"a.md","title":"A","observations":[{"category":"fact","text":"x","provenance":"stated","unsourced":"the test"}]}"#).unwrap_err();
+    assert!(refused.message.contains("the server is closing"), "{}", refused.message);
+}
+
+/// A request that outlasts the stop may open its session after it.
+#[test]
+fn a_session_opened_after_the_end_of_hosting_cannot_write() {
+    use exo_cli::ToolSource;
+    let (root, config) = synced("late-session");
+    let source = crate::Source::new().with_vault_git(noted_git);
+    source.start_hosting(&root.dir, &config);
+    source.stop_hosting();
+    let mut tools = source.open(&root.dir, &config);
+    let refused = call(&mut tools, &root, "note_append", r#"{"note":"a.md","title":"A","observations":[{"category":"fact","text":"x","provenance":"stated","unsourced":"the test"}]}"#).unwrap_err();
+    assert!(refused.message.contains("the server is closing"), "{}", refused.message);
+}

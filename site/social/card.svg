@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" font-family="Inter, system-ui, sans-serif">
+  <rect width="1200" height="630" fill="#3529c4"/>
+  <g fill="#fff">
+    <text x="72" y="104" font-size="34" font-weight="700">Exograph</text>
+    <g font-size="86" font-weight="800" letter-spacing="-3.5">
+      <text x="68" y="246">Switch</text>
+      <text x="68" y="336">assistants.</text>
+      <text x="68" y="426">Keep the</text>
+      <text x="68" y="516">thread.</text>
+    </g>
+  </g>
+  <path d="M700 -10C700 60 1090 40 1090 145S680 210 680 315S1090 380 1090 485S900 560 900 640" fill="none" stroke="#ffc928" stroke-width="9"/>
+  <g fill="#fff">
+    <rect x="640" y="84" width="490" height="122" rx="10"/>
+    <rect x="640" y="254" width="490" height="122" rx="10"/>
+    <rect x="640" y="424" width="490" height="122" rx="10"/>
+  </g>
+  <g fill="#3529c4" stroke="#ffc928" stroke-width="9">
+    <circle cx="1090" cy="145" r="15"/>
+    <circle cx="680" cy="315" r="15"/>
+    <circle cx="1090" cy="485" r="15"/>
+  </g>
+  <g fill="#17123f" font-size="24">
+    <text x="668" y="130">Alice</text>
+    <text x="722" y="300">Claude Code, a guess</text>
+    <text x="668" y="470">Alice</text>
+    <g font-size="34" font-weight="700" letter-spacing="-0.6">
+      <text x="668" y="176" text-decoration="line-through">The launch is Thursday</text>
+      <text x="722" y="346" font-size="31">May depend on a review</text>
+      <text x="668" y="516">The launch is Friday</text>
+    </g>
+  </g>
+</svg>

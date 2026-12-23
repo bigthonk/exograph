@@ -36,8 +36,8 @@ and `proofs/` filled in (`rt/crates/README.md`).
   `Ord`, `Hash`, `Default`) are fine.
 - **The Cargo-only platform crate.** `rust/platform/` (`exo_platform`) is the one
   exception to "std only": what the program cargo builds must do and Rattle's std cannot,
-  such as starting a program or waiting for a signal. It implements a seam that a dialect
-  crate defines (`exo_cli`'s `Runner` and `Shutdown`), whose default keeps the Rattle
+  such as starting a program or waiting for a signal. It fills a seam that a dialect
+  crate defines (`exo_cli`'s `Runner` and `Shutdown`, `exo_tools`' `VaultGit`), whose default keeps the Rattle
   build working. It has no `BUILD.bazel`, only `rust/crates/exograph/cargo/main.rs` names
   it, and a crate from crates.io it uses is recorded in `../docs/DEPENDENCIES.md`.
 - **No `unsafe`.** The workspace forbids it.

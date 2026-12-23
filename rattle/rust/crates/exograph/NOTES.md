@@ -19,10 +19,10 @@ output, standard error and exit code are the same (`gaps_work/harness/cli_sync.s
 
 ## The two mains
 
-| | Built by | `Runner` | `Shutdown` |
-|---|---|---|---|
-| `src/main.rs` | Rattle (`BUILD.bazel`) | `NoRunner` | `NoSignals` |
-| `cargo/main.rs` | cargo: the product | `exo_platform::Programs` | `exo_platform::StopSignals` |
+| | Built by | `Runner` | `Shutdown` | git in hosted vaults |
+|---|---|---|---|---|
+| `src/main.rs` | Rattle (`BUILD.bazel`) | `NoRunner` | `NoSignals` | none: not committed |
+| `cargo/main.rs` | cargo: the product | `exo_platform::Programs` | `exo_platform::StopSignals` | `exo_platform::vault_git` |
 
 Rattle's std can start no process, and has a `Signals` that Rust's std lacks, so no one
 file can do both. `exo_platform` (`rattle/rust/platform/`, cargo only) holds the parts
@@ -85,7 +85,8 @@ that one stdio session gives the reference's answers line for line, `server.role
 `indexer` included, with the same first line on standard error. `tests/platform.rs`
 (cargo only) runs the program with a `claude` and a `codex` of its own on `PATH` (added,
 there already, failing, not startable), and stops HTTP servers with SIGTERM and SIGINT,
-idle and with a write in flight. The
+idle and with a write in flight. It also checks what a hosted server commits: on its
+timer, once more at a signal, after a failure and past a stale git lock. The
 seam itself is tested in `exo_cli` (`sync_goes_through_the_seam`), `sync` in
 `exo_tools`.
 

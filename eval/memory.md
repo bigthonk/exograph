@@ -23,6 +23,10 @@ Send each event's category, text, provenance and either `unsourced` or
 `[[Launch#^<line id>]]` to its text, using the line ID returned for the
 event named by `supersedes`. Check that each event's sentence is present
 in its own returned line, which also includes the server's stamp and tags.
+For a replay using one-shot calls, run `exograph sync --root <demo-root> --no-fetch`
+after writing. In a new session search notes for `launch`, then use `read`
+with `verbosity: detailed` for the matching note. Follow the citation to
+check exactly what the checklist says.
 
 Score the answer by following its IDs into `events` and checking the returned
 text, author, kind, provenance and correction link. The IDs are stable aliases
@@ -40,5 +44,5 @@ give the review as Alice's explanation. Use `expected.handoff` and
 rank. The replay contains no real user data or client configuration.
 
 At `58a25c57b`, `exograph demo --json` exits 2 with `unknown command "demo"`.
-The underlying tools can already represent the three writes. The missing
-step is running the whole handoff offline without configuring a root or client.
+Run `cargo test --locked --test demo` to compare the built command's live
+results to the fixture, including the control and the same-client route.

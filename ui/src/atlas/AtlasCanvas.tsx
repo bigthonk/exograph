@@ -3,7 +3,7 @@
 // every keyboard path, and this canvas draws the tree's focus as a ring. The engine
 // (engine.ts) owns the camera and the frame loop; this component only mounts it.
 
-import { useEffect, useImperativeHandle, useRef, type Ref } from 'react';
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type Ref } from 'react';
 
 import { AtlasEngine, type EngineInputs } from './engine';
 
@@ -25,7 +25,8 @@ export function AtlasCanvas({ ref, ...inputs }: EngineInputs & { ref?: Ref<Atlas
   const engine = useRef<AtlasEngine | null>(null);
   const latest = useRef(inputs);
 
-  useEffect(() => {
+  // A resize callback must see the new selection when the panel takes its width.
+  useLayoutEffect(() => {
     latest.current = inputs;
     engine.current?.update(inputs);
   });
