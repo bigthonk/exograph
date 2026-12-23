@@ -16,6 +16,7 @@
 //!   which no write could take, is refused rather than cut. A line past the first 2,000
 //!   of its note is drafted and accepted like any other.
 
+mod ui_binary;
 #[expect(
     dead_code,
     reason = "the module also holds what the read routes' tests need"
