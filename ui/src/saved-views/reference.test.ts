@@ -106,15 +106,13 @@ it('discards partial results if a vault is refused during pagination', async () 
 it('rejects corrupt, cross-origin and cross-mode references before any graph request', async () => {
   const fragment = await encode();
   const api = graphClient({ world, session });
-  for (const bad of [
-    fragment.replace('server=', 'server=wrong'),
-    fragment.replace('as_of=', 'as_of=private'),
-    'view=1',
-    'x'.repeat(8193),
-  ]) {
-    await expect(resolveView(bad, api, session, signal)).rejects.toThrow();
+  for (const bad of [fragment.replace('as_of=', 'as_of=private'), 'view=1', 'x'.repeat(8193)]) {
+    await expect(resolveView(bad, api, session, signal)).rejects.toThrow('Invalid view');
   }
-  await expect(resolveView(fragment, api, SESSION, signal)).rejects.toThrow();
+  await expect(
+    resolveView(fragment.replace('server=', 'server=wrong'), api, session, signal),
+  ).rejects.toThrow('Different server');
+  await expect(resolveView(fragment, api, SESSION, signal)).rejects.toThrow('Different server');
   vi.stubGlobal('window', { location: { origin: 'https://other.example' } });
   try {
     await expect(resolveView(fragment, api, session, signal)).rejects.toThrow('Different server');
@@ -144,16 +142,21 @@ it('discards stale pages and restarts once after cursor expiry', async () => {
   expect(api.graphCalls.filter((q) => !q.vault)).toHaveLength(2);
 });
 
-it('bounds resolution when a listing never ends', async () => {
+it('bounds a missing selection while leaving room for another vault and deduplicating pins', async () => {
   const api = graphClient({
     session,
     answer: (q) => {
       const page = answerFromWorld(world, {}, {});
       if (!q.vault) return page;
+      if (q.vault === other.vault) return answerFromWorld(world, q);
       return { ...page, more: true, cursor: (q.cursor ?? '') + 'x' };
     },
   });
-  expect((await resolveView(await encode(), api, session, signal)).missing).toBe(true);
+  const params = new URLSearchParams(await encode());
+  params.append('pin', params.getAll('pin')[1] ?? '');
+  const result = await resolveView(params.toString(), api, session, signal);
+  expect(result.missing).toBe(true);
+  expect(result.pins).toEqual([other]);
   expect(api.graphCalls).toHaveLength(65);
 });
 

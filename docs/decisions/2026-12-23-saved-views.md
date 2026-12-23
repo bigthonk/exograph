@@ -21,7 +21,8 @@ is local only.
 
 Treat a reference as project metadata. Salting prevents direct comparisons
 of selectors across references. Readers can still see the number of pins
-and their grouping by vault. Short labels like vault IDs and categories can
+and their grouping by vault, which pin is focused, and the counts of hidden
+vaults and category sources. Short labels like vault IDs and categories can
 be easy to guess and someone with the reference can test those guesses.
 Only distribute references to intended readers on that server. Server
 identity here means the browser origin. Reusing an origin for a different

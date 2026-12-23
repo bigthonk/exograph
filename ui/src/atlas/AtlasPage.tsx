@@ -85,12 +85,16 @@ function useFillHeight(hidden: boolean) {
 const DecisionFixture = lazy(() => import('./DecisionFixture'));
 
 export default function AtlasPage() {
-  const location = useLocation();
-  const pathname = location.pathname.replace(/\/+$/, '');
-  const [restored, setRestored] = useState<Restored | null>(null);
+  const pathname = useLocation().pathname.replace(/\/+$/, '');
   if (pathname === '/atlas/fixture/map' || pathname === '/atlas/fixture/list') {
     return <DecisionFixture entry={pathname.endsWith('/map') ? 'map' : 'list'} />;
   }
+  return <AtlasWorkspace />;
+}
+
+function AtlasWorkspace() {
+  const location = useLocation();
+  const [restored, setRestored] = useState<Restored | null>(null);
   // Unmount the old store, including cached reads, even when opening the
   // same note at the same time. Only the resolved selection enters the URL.
   if (location.hash.startsWith('#view=') || location.hash.startsWith('#bookmark=')) {

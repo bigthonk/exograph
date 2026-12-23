@@ -55,7 +55,9 @@ export function OpenView({
         setError(
           failure instanceof ApiError
             ? failure
-            : new Error('This view could not be opened. Check the server and your access.'),
+            : new Error(
+                'This view could not be opened. Check the link, browser profile and server.',
+              ),
         );
     });
     return () => {
@@ -63,8 +65,8 @@ export function OpenView({
     };
   }, [api, session, navigate, hash, onOpen, retry, attempt]);
   return (
-    <Page title="Saved view">
-      {error ? (
+    <Page title="Atlas">
+      {error instanceof ApiError ? (
         <ServerError
           error={error}
           onRetry={() => {
@@ -72,6 +74,8 @@ export function OpenView({
             setAttempt((n) => n + 1);
           }}
         />
+      ) : error ? (
+        <p role="alert">{error.message}</p>
       ) : (
         <p role="status">Opening saved view…</p>
       )}
@@ -170,7 +174,7 @@ export function SavedViews({ view, categoryVaults, onSelect, restored, ready }: 
         </Button>
         {full ? <p>Up to {MAX_PINS} pins per view.</p> : null}
         {pins.length ? (
-          <p className="text-fg-muted">Save a view to keep these pins when you leave the Atlas.</p>
+          <p className="text-fg-muted">Save a new view to keep changes to your pins.</p>
         ) : null}
         {pins.length ? (
           <ul aria-label="Pinned notes">
@@ -219,9 +223,15 @@ export function SavedViews({ view, categoryVaults, onSelect, restored, ready }: 
           <Button variant="primary" type="submit" disabled={!name.trim() || !ready || busy}>
             Save view
           </Button>
+          {!ready ? (
+            <p role="status">
+              Wait for the map and selection to load. If a note is missing, clear the selection.
+            </p>
+          ) : null}
         </form>
         <p className="text-fg-muted">
-          Bookmarks and their names stay in this browser. Return on the same server and port.
+          Bookmarks stay in this browser. Use the same root and port. Other roots on this origin can
+          show the same names.
         </p>
         {items ? (
           <ul aria-label="Local bookmarks">

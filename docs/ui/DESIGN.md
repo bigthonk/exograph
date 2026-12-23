@@ -93,7 +93,8 @@ frame only passes them on.)
 - The sidebar, the tab bar, the `g` chords and the palette's Go to rows open
   such a view on what is selected. The other parameters stay with their view.
 - The selection outlives a visit to a view that has none, such as Status, but
-  not the tab's sign-out or a reload there. It is kept in memory, never stored.
+  not the tab's sign-out or a reload there. Only Save view explicitly keeps
+  a bookmark for the selection across sessions (section 8.1).
 - A link to the view already shown goes to its bare path, which clears its
   address. On the Atlas that clears the selection too.
 - An Inspector address that names no note (its bare path, a code anchor, a new
@@ -656,7 +657,9 @@ Filters hide notes; they do not change layout.
 Open Saved views above the vault tree, pin up to twelve notes, then name and
 save the view. The bookmark keeps the filters, selection, neighbourhood, time
 and Live setting. It belongs to this browser profile, origin, mode and caller
-chain. Return on the same port after restart. Removing a bookmark leaves the
+chain. Return on the same port and root after restart. Reusing the same
+origin for a different root can show the same bookmark names and match the
+same paths there. Removing a bookmark leaves the
 vault alone. The name is stored on this device, so choose one suitable for
 anyone with access to the browser profile.
 
@@ -1143,6 +1146,7 @@ Try again when a retry can help.
 
 | View | Empty | Loading | Error |
 |---|---|---|---|
+| Saved view | Missing items get a dismissible notice. | "Opening saved view…" | Back to Atlas, plus Try again for server errors. |
 | Atlas | "No notes you can read yet." Action: New note, if the caller can write. | "Loading the atlas" over the canvas, until `/api/graph` returns. | Banner above the canvas; the last good map stays if there is one. |
 | After a write | n/a | "Superseded (indexing…)" on the original line, re-read for up to 15s. | Pending mark stays, with Retry. |
 | Search | No query: "Search notes, code and history." Query with no hits: "No hits for <q>." plus the vaults searched. | "Searching" in the results region. Previous hits stay until the new answer arrives. | Alert above the results. |

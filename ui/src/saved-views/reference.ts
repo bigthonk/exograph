@@ -153,7 +153,11 @@ async function resolveOnce(
   // alone, never a second copy of the graph. All requests use this tab's token.
   // Bound the work a fragment can trigger, even with many missing items.
   let pagesLeft = 64;
+  // Give every pin and focus vault a first page, even when the first
+  // selection is gone from a very large vault. Category-only vaults are last.
+  let reserved = Math.min(needed.size, MAX_PINS + 2);
   for (const key of needed) {
+    reserved = Math.max(0, reserved - 1);
     const name = vaults.get(key);
     if (!name) continue;
     const pending = new Set([...wanted].filter((hash) => hash.startsWith(key + '.')));
@@ -166,7 +170,10 @@ async function resolveOnce(
     const found = new Map<string, string>();
     let cursor: string | undefined;
     try {
-      while (pagesLeft > 0 && (pending.size || pendingFolders.size || pendingCategories.size)) {
+      while (
+        pagesLeft > reserved &&
+        (pending.size || pendingFolders.size || pendingCategories.size)
+      ) {
         signal.throwIfAborted();
         pagesLeft--;
         const page = await api.get(
@@ -183,6 +190,7 @@ async function resolveOnce(
               if (pendingFolders.delete(hash)) folders.set(hash, f.path);
             }),
           );
+          if (listing.folder_index) pendingFolders.clear();
         }
         const labels = new Set<string>();
         await Promise.all(
@@ -252,7 +260,7 @@ async function resolveOnce(
       asOf,
       live: p.get('live') === '1',
     },
-    pins: p.getAll('pin').flatMap((key) => findNote(key) ?? []),
+    pins: [...new Set(p.getAll('pin'))].flatMap((key) => findNote(key) ?? []),
     centre: findNote(centreKey) ?? null,
     filters: {
       folder: within ?? null,
