@@ -11,38 +11,17 @@ import unittest
 
 import baseline
 import current_answer as ca
+from cases import LISTS, RESPONSES, expected, load_cases, summary
 from fixture_root import FIXTURE
-from tool_client import Replay, Session
+from tool_client import Recorder, Replay, Session
 
-DOCUMENT = baseline.load_cases()
-ALIAS = {place: alias for alias, place in DOCUMENT["lines"].items()}
+DOCUMENT = load_cases()
 CASES = {case["id"]: case for case in DOCUMENT["cases"]}
-LISTS = ("current", "previous", "upcoming", "unconfirmed", "undated")
 
 
 def ask(case, client=None, **more):
-    return ca.current_answer(client or Replay(baseline.RESPONSES), case["query"], case["on"],
+    return ca.current_answer(client or Replay(RESPONSES), case["query"], case["on"],
                              case.get("project"), case.get("vault"), **more)
-
-
-def summary(answer):
-    """The answer in the words of cases.json."""
-    out = {"state": answer["state"]}
-    if answer["reason"]:
-        out["reason"] = answer["reason"]
-    for name in LISTS:
-        if answer[name]:
-            out[name] = {ALIAS[receipt["id"]] for receipt in answer[name]}
-    if "projects" in answer:
-        out["projects"] = {"%(vault)s:%(note)s" % p: summary(p["answer"]) for p in answer["projects"]}
-    return out
-
-
-def expected(expect):
-    out = {k: set(v) if k in LISTS else v for k, v in expect.items()}
-    if "projects" in out:
-        out["projects"] = {name: expected(e) for name, e in out["projects"].items()}
-    return out
 
 
 def receipts(answer):
@@ -56,7 +35,7 @@ class Changed:
     """The recorded responses, each passed through `change(tool, args, body)`."""
 
     def __init__(self, change):
-        self.replay, self.change, self.calls = Replay(baseline.RESPONSES), change, 0
+        self.replay, self.change, self.calls = Replay(RESPONSES), change, 0
 
     def call(self, tool, args):
         self.calls += 1
@@ -69,12 +48,12 @@ class Answers(unittest.TestCase):
     def test_every_case(self):
         for name, case in CASES.items():
             with self.subTest(name):
-                self.assertEqual(summary(ask(case)), expected(case["expect"]))
+                self.assertEqual(summary(ask(case), DOCUMENT), expected(case["expect"]))
 
     def test_the_first_hit_alone_does_not_do(self):
-        scores = baseline.score(Replay(baseline.RESPONSES), DOCUMENT).values()
+        scores = baseline.score(Replay(RESPONSES), DOCUMENT).values()
         self.assertEqual((sum(p for p, _ in scores), sum(d for _, d in scores), len(scores)),
-                         (10, 14, 34))
+                         (10, 17, 43))
 
     def test_quotes_and_sources_are_in_the_files(self):
         seen = 0
@@ -84,16 +63,23 @@ class Answers(unittest.TestCase):
                     path = os.path.join(FIXTURE, "vaults", receipt["vault"], receipt["note"])
                     with open(path, encoding="utf-8") as f:
                         self.assertEqual(receipt["quote"], f.read().split("\n")[receipt["line"] - 1])
+                    cited = {}
                     for note in receipt["source_notes"]:
                         self.assertTrue(note["note"].startswith("sources/"))
-                        self.assertTrue(os.path.isfile(
-                            os.path.join(FIXTURE, "vaults", note["vault"], note["note"])))
+                        path = os.path.join(FIXTURE, "vaults", note["vault"], note["note"])
+                        with open(path, encoding="utf-8") as f:
+                            text = f.read()
+                        cited[text.split("\ntitle: ")[1].split("\n")[0]] = text
+                    resolved = [x for x in receipt["sources"] if x["resolved"]]
+                    self.assertEqual({x["target"] for x in resolved}, set(cited))
+                    for source in resolved:
+                        self.assertIn("\n%s " % source["at"], cited[source["target"]])
                     self.assertEqual(receipt["has_source"], bool(receipt["source_notes"]))
                     seen += 1
         self.assertGreater(seen, 40)
 
     def test_raw_history_search_still_leads_with_the_old_wording(self):
-        ok, body = Replay(baseline.RESPONSES).call("search", {
+        ok, body = Replay(RESPONSES).call("search", {
             "query": "support rota", "scope": ["notes"], "limit": 200})
         ids = [h["loc"]["line_id"] for h in body["hits"] if "line_id" in h["loc"]]
         self.assertTrue(ok)
@@ -114,12 +100,12 @@ class Text(unittest.TestCase):
         self.assertIn("source: [[Weekly 2026-12-01]] at m5", self.text("changed-wording"))
         self.assertIn("file: org:sources/weekly-2026-12-01.md", self.text("changed-wording"))
         self.assertRegex(self.text("no-source"), r"(?m)^ +NO SOURCE$")
-        self.assertIn("NO SOURCE: stated without one (retention call 2026-11-21)", self.text("owner-fiat"))
+        self.assertIn("NO SOURCE; the writer noted: retention call 2026-11-21", self.text("owner-fiat"))
         self.assertIn("SOURCE NOT FOUND: [[Badge handbook]] at p.4", self.text("missing-source"))
 
     def test_how_a_previous_line_ended(self):
         self.assertIn("; replaced 2026-12-01", self.text("changed-wording"))
-        self.assertIn("; answered 2026-10-09", self.text("answered-objection"))
+        self.assertIn("; withdrawn 2026-12-04", self.text("withdrawn-change"))
         self.assertIn("; ended 2026-11-15", self.text("ended"))
 
     def test_terminal_escapes_are_shown_not_sent(self):
@@ -131,13 +117,21 @@ class Trust(unittest.TestCase):
 
     case = CASES["changed-wording"]
 
+    def assert_incomplete(self, answer):
+        self.assertEqual((answer["state"], answer["reason"]), ("unknown", "incomplete"))
+        for name in LISTS:
+            self.assertEqual(answer[name], [])
+
+    def assert_refused(self, name, change):
+        with self.assertRaises(ca.Moved):
+            ask(CASES[name], Changed(change), waits=())
+
     def test_an_answer_cut_short_is_not_current(self):
         def cut(tool, args, body):
             if tool == "search" and "as_of" not in args:
                 body["partial"] = [{"vault": "org", "note": "policies/on-call.md"}]
         answer = ask(self.case, Changed(cut))
-        self.assertEqual((answer["state"], answer["reason"]), ("unknown", "incomplete"))
-        self.assertIn("may not be the whole answer", "\n".join(ca.show(answer)))
+        self.assert_incomplete(answer)
 
     def test_more_lines_than_the_limit_is_not_current(self):
         limit, ca.MAX_LINES = ca.MAX_LINES, 1
@@ -145,12 +139,29 @@ class Trust(unittest.TestCase):
             answer = ask(self.case)
         finally:
             ca.MAX_LINES = limit
-        self.assertEqual((answer["state"], answer["reason"]), ("unknown", "incomplete"))
+        self.assert_incomplete(answer)
+
+    def test_a_replaced_line_whose_replacement_was_not_read_is_not_shown_as_holding(self):
+        limit, ca.MAX_LINES = ca.MAX_LINES, 1
+        try:
+            answer = ask(CASES["replaced-inside-its-range"])
+        finally:
+            ca.MAX_LINES = limit
+        self.assert_incomplete(answer)
+        self.assertTrue(answer["leads"])
+
+    def test_a_read_cut_short_while_writing_the_receipt(self):
+        reader = DOCUMENT["lines"]["latency-endorsed"].split("^")[1]
+
+        def change(tool, args, body):
+            if tool == "links" and args["line_id"] == reader:
+                body["partial"] = True
+        self.assert_incomplete(ask(CASES["endorsed-inference"], Changed(change)))
 
     def test_every_page_is_read(self):
         class Paged:
             """One hit per page."""
-            replay = Replay(baseline.RESPONSES)
+            replay = Replay(RESPONSES)
 
             def call(self, tool, args):
                 args = dict(args)
@@ -190,6 +201,50 @@ class Trust(unittest.TestCase):
         with self.assertRaises(ca.Moved):
             ask(self.case, Changed(change), waits=())
 
+    def test_a_read_that_is_not_the_whole_line_is_refused(self):
+        def truncated(tool, args, body):
+            if tool == "read":
+                body["truncated"] = True
+
+        def without_its_marker(tool, args, body):
+            if tool == "read":
+                body["text"] = body["text"].removeprefix("- ")
+        self.assert_refused("changed-wording", truncated)
+        self.assert_refused("changed-wording", without_its_marker)
+
+    def test_replacement_metadata_that_disagrees_is_refused(self):
+        def change(tool, args, body):
+            if tool == "read":
+                for line in body.get("lines", []):
+                    line.pop("superseded_by", None)
+        self.assert_refused("replaced-inside-its-range", change)
+
+    def test_a_shortened_hit_is_read_before_it_is_judged(self):
+        def change(tool, args, body):
+            if tool == "search":
+                for hit in body["hits"]:
+                    if "line_id" in hit["loc"]:
+                        hit["text"] = ["- [decision] The"]
+        for name in ("same-name-projects", "changed-wording"):
+            self.assertEqual(ask(CASES[name], Changed(change)), ask(CASES[name]))
+
+    def test_a_project_that_changes_after_it_was_found_is_refused(self):
+        def change(tool, args, body):
+            if tool == "read" and args["note"] == "Launch":
+                body["loc"]["checksum"] = "sha256:" + "0" * 64
+        self.assert_refused("same-name-chosen", change)
+
+    def test_a_recording_refuses_two_responses_to_one_call(self):
+        answers = iter(({"n": 1}, {"n": 2}))
+
+        class Shifting:
+            def call(self, tool, args):
+                return True, next(answers)
+        recorder = Recorder(Shifting())
+        recorder.call("read", {})
+        with self.assertRaises(RuntimeError):
+            recorder.call("read", {})
+
     def test_a_dated_search_that_disagrees_is_refused(self):
         def change(tool, args, body):
             if tool == "search" and "as_of" in args:
@@ -199,7 +254,7 @@ class Trust(unittest.TestCase):
 
     def test_a_named_project_takes_no_line_of_another_note(self):
         case = CASES["same-name-chosen"]
-        ok, other = Replay(baseline.RESPONSES).call("search", {
+        ok, other = Replay(RESPONSES).call("search", {
             "query": "audit logs", "scope": ["notes"], "limit": ca.PAGE, "verbosity": "detailed"})
         self.assertTrue(ok)
 

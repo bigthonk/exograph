@@ -73,7 +73,9 @@ class Recorder:
 
     def call(self, tool, args):
         ok, body = self.client.call(tool, args)
-        self.responses[_key(tool, args)] = {"tool": tool, "args": args, "ok": ok, "body": body}
+        row = {"tool": tool, "args": args, "ok": ok, "body": body}
+        if self.responses.setdefault(_key(tool, args), row) != row:
+            raise RuntimeError("two different responses to %s" % _key(tool, args))
         return ok, body
 
     def save(self, path):

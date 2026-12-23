@@ -15,4 +15,5 @@ created: 2026-10-05
 - [decision] Build artefacts go to the shared bucket #stated (by:bob 2026-10-06) (unsourced - owner fiat, build chat 2026-10-06) (2026-10-06)
 - [contradiction] Build artefacts must not be public, and the bucket is [[Records#^69ea8608f0d0]] #stated (by:alice 2026-10-08) (unsourced - owner fiat, build chat 2026-10-08) (2026-10-08)
 - [supersedes] Build artefacts go to the private registry [[Records#^69ea8608f0d0]] #stated (by:bob 2026-10-09) (unsourced - owner fiat, build chat 2026-10-09) (2026-10-09)
+- [supersedes] Release files stay private, in the registry [[Records#^a8372d72cb21]] [[Records#^9f22744a7d18]] #stated (by:alice 2026-12-05) (unsourced - owner fiat, build chat 2026-12-05) (2026-12-05)
 - [rule] Visitors sign in at reception #stated (by:bob 2026-10-09) (unsourced - owner fiat, front desk)

@@ -1,0 +1,35 @@
+"""The questions of cases.json, and an answer put in the same words."""
+
+import json
+import os
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+RESPONSES = os.path.join(HERE, "responses.json")
+LISTS = ("current", "previous", "upcoming", "unconfirmed", "undated")
+
+
+def load_cases():
+    with open(os.path.join(HERE, "cases.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def summary(answer, document):
+    """The state and reason of an answer, and its lines by their names in cases.json."""
+    names = {place: name for name, place in document["lines"].items()}
+    out = {"state": answer["state"]}
+    if answer["reason"]:
+        out["reason"] = answer["reason"]
+    for name in LISTS:
+        if answer[name]:
+            out[name] = {names[receipt["id"]] for receipt in answer[name]}
+    if "projects" in answer:
+        out["projects"] = {"%(vault)s:%(note)s" % p: summary(p["answer"], document)
+                           for p in answer["projects"]}
+    return out
+
+
+def expected(expect):
+    out = {k: set(v) if k in LISTS else v for k, v in expect.items()}
+    if "projects" in out:
+        out["projects"] = {name: expected(e) for name, e in out["projects"].items()}
+    return out

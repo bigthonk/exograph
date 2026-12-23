@@ -4,7 +4,8 @@
     python3 examples/current-answer/record.py --binary target/release/exograph          # writes responses.json
     python3 examples/current-answer/record.py --binary target/release/exograph --check  # compares with it
 
-The fixture is hand-dated notes, so the responses hold nothing of the day or the machine.
+Either way each live answer must be the one cases.json expects, and the same call must get
+the same response throughout. The fixture is hand-dated notes, so the responses hold nothing of the day or the machine.
 """
 
 import argparse
@@ -12,7 +13,8 @@ import os
 import sys
 import tempfile
 
-from baseline import RESPONSES, load_cases, score
+from baseline import score
+from cases import RESPONSES, expected, load_cases, summary
 from current_answer import current_answer
 from fixture_root import fixture_root
 from tool_client import Recorder, Session
@@ -24,7 +26,10 @@ def record(binary, path):
         with Session(binary, root, ["--as", document["as"]]) as session:
             client = Recorder(session)
             for case in document["cases"]:
-                current_answer(client, case["query"], case["on"], case.get("project"), case.get("vault"))
+                answer = current_answer(client, case["query"], case["on"], case.get("project"),
+                                        case.get("vault"), waits=())
+                if summary(answer, document) != expected(case["expect"]):
+                    sys.exit("record: %s: got %s" % (case["id"], summary(answer, document)))
             score(client, document)
             client.save(path)
     return len(client.responses)

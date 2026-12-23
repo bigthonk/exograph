@@ -33,11 +33,13 @@ STATES = {
 }
 REASONS = {
     "contradiction": "a line explicitly contradicts another",
+    "open_objection": "an objection to an earlier line was never settled",
     "no_replacement": "several lines match and none replaces the others",
     "no_evidence": "nothing matches",
     "no_vault": "this caller can read no such vault; check --as and --vault",
     "leads_only": "no recorded line matches every word; what does match is listed as leads",
     "unconfirmed": "only lines nobody stated or endorsed match",
+    "unconfirmed_replacement": "a stated line was replaced only by one nobody stated or endorsed",
     "undated": "a matching line does not say when it holds",
     "not_yet": "the matching lines start later",
     "same_name": "several notes have this name; choose one with --vault or its path",
@@ -64,6 +66,11 @@ def first_day(date):
 
 def key_of(loc):
     return "%s:%s#^%s" % (loc["vault"], loc["note"], loc["line_id"])
+
+
+def line_id(text):
+    """The id of a note line: a hash of it without its marker (contract 4.4)."""
+    return hashlib.sha256(re.sub(r"^\s*- ", "", text).rstrip().encode()).hexdigest()[:12]
 
 
 def note_of(loc):
@@ -100,6 +107,9 @@ class Line:
         if self.start is None and obs["pointers"] and obs.get("written"):
             self.start = first_day(obs["written"])
         self.end = valid.get("to")
+        self.end_written = bool(re.search(r"@effective\[[^],]*,\s*\d[^])]*\)", quote))
+        self.edges_agree = ({key_of(x) for x in self.replaced_by}
+                            == {key_of(x) for x in into["supersedes"]})
 
     def started(self, on):
         return self.start is not None and self.start <= on
@@ -108,10 +118,10 @@ class Line:
 class Reader:
     """Reads lines once each, and notices when a note changes on the way."""
 
-    def __init__(self, client):
+    def __init__(self, client, checksums=()):
         self.client = client
         self.lines = {}
-        self.checksums = {}
+        self.checksums = dict(checksums)
         self.titles = {}
         self.full = False
         self.vaults = None
@@ -176,13 +186,15 @@ class Reader:
             self.same(edge["to"])
         quote = body["text"].rstrip("\r\n")
         found = [o for o in body.get("lines") or [] if key_of(o["loc"]) == key]
-        # A line id is a hash of the line (contract 4.4), so this proves the quote.
-        hashed = re.sub(r"^\s*- ", "", quote).rstrip()
-        if (body.get("cut") or len(found) != 1
-                or hashlib.sha256(hashed.encode()).hexdigest()[:12] != loc["line_id"]):
+        if (body.get("cut") or body["truncated"] or len(found) != 1
+                or not body["loc"]["lines"] == found[0]["loc"]["lines"] == loc["lines"]
+                or not re.match(r"\s*- ", quote) or line_id(quote) != loc["line_id"]):
             raise Moved(key)
-        self.lines[key] = Line(found[0], quote, edges)
-        return self.lines[key]
+        line = Line(found[0], quote, edges)
+        if whole and not line.edges_agree:
+            raise Moved(key)
+        self.lines[key] = line
+        return line
 
     def read_all(self, locs):
         return [line for line in map(self.line, locs) if line]
@@ -216,7 +228,11 @@ class Reader:
         search is looser: it also gives lines that hold one word of a note that holds all."""
         if "line_id" not in hit["loc"]:
             return False
-        text = " ".join(hit["text"]).casefold()
+        text = " ".join(hit["text"])
+        if line_id(text) != hit["loc"]["line_id"]:   # shortened to fit the answer
+            line = self.line(hit["loc"])
+            text = line.quote if line else ""
+        text = text.casefold()
         missing = [w for w in words if w not in text]
         return not missing or all(w in self.title(hit["loc"]) for w in missing)
 
@@ -248,18 +264,31 @@ class Answer:
             if holds != (line.key in dated) and not self.reader.full:
                 raise Moved(line.key)
 
-    def replaced(self, line):
-        """The first day on which a line that replaces this one starts, if it has come.
+    def void(self, line):
+        """True for a change that was itself replaced before its first day."""
+        return line.start is not None and any(
+            other.start is not None and other.start < line.start
+            for other in self.reader.read_all(line.replaced_by))
 
-        Only a line that points at this one counts: a change that was itself withdrawn
-        before its first day has not replaced anything yet."""
-        days = [other.start for other in self.reader.read_all(line.replaced_by)
-                if other.started(self.on)]
-        return min(days) if days else None
+    def replacements(self, line):
+        """The lines that point at this one to replace it, and have started."""
+        return [other for other in self.reader.read_all(line.replaced_by)
+                if other.started(self.on) and not self.void(other)]
+
+    def replaced(self, line):
+        """The first day of a replacement, or None."""
+        return min((other.start for other in self.replacements(line)), default=None)
+
+    def ended(self, line):
+        """The day the line's own dates end it, or None. The server also ends a line on
+        the first day of a replacement that was withdrawn; that end does not count."""
+        if line.end is None or self.on < line.end:
+            return None
+        withdrawn = [other.start for other in self.reader.read_all(line.replaced_by) if self.void(other)]
+        return None if line.end in withdrawn and not line.end_written else line.end
 
     def holds(self, line):
-        return (line.started(self.on) and (line.end is None or self.on < line.end)
-                and self.replaced(line) is None)
+        return line.started(self.on) and self.ended(line) is None and self.replaced(line) is None
 
     def endorsers(self, line):
         return [e for e in self.reader.read_all(line.endorsed_by)
@@ -269,13 +298,10 @@ class Answer:
     def confirmed(self, line):
         return line.obs["provenance"] == "stated" or bool(self.endorsers(line))
 
-    def answered(self, line):
-        """An objection is answered once each line it objects to has been replaced, on
-        the day of the objection or later. The day of the last such replacement, or None."""
-        days = [self.replaced(target) for target in self.reader.read_all(line.contradicts)]
-        if not days or None in days or min(days) < (line.start or ""):
-            return None
-        return max(days)
+    def settled(self, line):
+        """False when every replacement so far, and what replaced those, is unconfirmed."""
+        return any(self.confirmed(other) or (self.replaced(other) and self.settled(other))
+                   for other in self.replacements(line))
 
     def _sort(self):
         read = self.reader
@@ -287,10 +313,12 @@ class Answer:
             else:
                 seeds.append(line)
         lines = read.thread(seeds)
-        for line in [x for x in lines.values() if self.holds(x)]:
-            lines.update(read.thread(read.read_all(line.contradicted_by + line.contradicts)))
+        for line in list(lines.values()):   # an objection to an old line is still open
+            lines.update(read.thread(read.read_all(line.contradicted_by)))
+            if self.holds(line):
+                lines.update(read.thread(read.read_all(line.contradicts)))
 
-        holding = {k: x for k, x in lines.items() if self.holds(x) and not self.answered(x)}
+        holding = {k: x for k, x in lines.items() if self.holds(x)}
         claims = {k for k, x in holding.items() if self.confirmed(x)}
         self.objections = [(x.key, key_of(t)) for x in holding.values() for t in x.contradicts
                            if key_of(t) in holding and {x.key, key_of(t)} & claims]
@@ -302,6 +330,8 @@ class Answer:
                          if x.start and x.start > self.on and self.replaced(x) is None]
         shown = set(holding) | {x.key for x in self.undated + self.upcoming}
         self.previous = [x for k, x in lines.items() if k not in shown]
+        self.unsettled = [x for x in self.previous
+                          if self.confirmed(x) and self.replaced(x) and not self.settled(x)]
 
     def state(self):
         if not self.reader.vaults:
@@ -309,9 +339,14 @@ class Answer:
         if self.reader.full:
             return "unknown", "incomplete"
         if len(self.current) > 1:
-            return "disputed", "contradiction" if self.objections else "no_replacement"
+            if self.objections:
+                return "disputed", "contradiction"
+            objects = any(line.contradicts for line in self.current)
+            return "disputed", "open_objection" if objects else "no_replacement"
         if any(self.confirmed(line) for line in self.undated):
             return "unknown", "undated"
+        if self.unsettled:
+            return "unknown", "unconfirmed_replacement"
         if self.current:
             return "current", None
         if self.unconfirmed:
@@ -344,23 +379,27 @@ class Answer:
             "endorsed_by": [{"id": e.key, "actor": e.obs["author"]["actor"]} for e in self.endorsers(line)],
         }
 
-    def ended(self, line):
-        """Why a previous line no longer holds, and since when."""
-        ways = [(self.replaced(line), "replaced"), (self.answered(line), "answered"),
-                (line.end if line.end and line.end <= self.on else None, "ended")]
-        return min((way for way in ways if way[0]), key=lambda way: way[0])
+    def end(self, line):
+        """How and when a previous line stopped holding."""
+        if self.void(line):
+            return {"how": "withdrawn", "on": self.replaced(line)}
+        ways = [(self.replaced(line), "replaced"), (self.ended(line), "ended")]
+        day, how = min((way for way in ways if way[0]), key=lambda way: way[0])
+        return {"how": how, "on": day}
 
     def result(self):
-        state, reason = self.state()
-        out = {"state": state, "reason": reason, "on": self.on}
+        lists = {}
         for name in ("current", "previous", "upcoming", "unconfirmed", "undated"):
             lines = sorted(getattr(self, name), key=lambda x: (x.start or "", x.key))
-            out[name] = [self.receipt(line) for line in lines]
-        for receipt in out["previous"]:
-            day, how = self.ended(self.reader.lines[receipt["id"]])
-            receipt["ended"] = {"how": how, "on": day}
-        out["leads"] = [h["loc"] for h in self.leads]
-        return out
+            lists[name] = [self.receipt(line) for line in lines]
+        for receipt in lists["previous"]:
+            receipt["ended"] = self.end(self.reader.lines[receipt["id"]])
+        leads = [h["loc"] for h in self.leads]
+        state, reason = self.state()   # last: a receipt can read more, and find the reading cut short
+        if reason == "incomplete":     # nothing is known to hold, so nothing is listed as if it did
+            read = [x.obs["loc"] for x in self.reader.lines.values()]
+            return unknown(reason, self.on, leads=read + [loc for loc in leads if loc not in read])
+        return {"state": state, "reason": reason, "on": self.on, **lists, "leads": leads}
 
 
 def unknown(reason, on, **more):
@@ -373,7 +412,8 @@ def _answer(client, query, on, project, vault):
 
     def one(loc):
         where = {"vault": [loc["vault"]], "path": loc["note"]}
-        return Answer(Reader(client), query, where, on, note_of(loc)).result()
+        known = {note_of(loc): loc["checksum"]}
+        return Answer(Reader(client, known), query, where, on, note_of(loc)).result()
 
     def each(locs):
         return unknown("same_name", on, projects=[
@@ -429,7 +469,7 @@ def evidence(receipt):
     for anchor in receipt["anchors"]:
         out.append("code: %(anchor)s (drift: %(drift)s)" % anchor)
     if receipt["unsourced"] is not None:
-        out.append("NO SOURCE: stated without one (%s)" % receipt["unsourced"])
+        out.append("NO SOURCE; the writer noted: %s" % receipt["unsourced"])
     elif not out:
         out.append("NO SOURCE")
     return out
@@ -467,7 +507,7 @@ def show(answer, indent=""):
         if answer[name]:
             title = name.capitalize()
             if name == "current" and answer["state"] == "unknown":
-                title = "Holds on this date, but may not be the whole answer"
+                title = "Holds on this date, but does not settle it"
             out += ["", indent + title]
             for receipt in answer[name]:
                 out += show_line(receipt, indent + "  ")

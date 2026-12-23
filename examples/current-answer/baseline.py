@@ -1,29 +1,20 @@
 #!/usr/bin/env python3
-"""What the first search hit alone gets right on cases.json, with and without a date.
+"""What the first observation hit alone gets right on cases.json, with and without a date.
 
     python3 examples/current-answer/baseline.py            # recorded responses
     python3 examples/current-answer/baseline.py --binary target/release/exograph
 
-The reader scored here takes the first observation line of the search as the answer, and
-"unknown" when there is none. A named project narrows the search to that note where the
+The reader scored here skips hits in sources and titles, takes the first observation line
+of the search as the answer, and answers "unknown" when there is none. A named project narrows the search to that note where the
 name means one. It is right when the case expects exactly that line as current, or
 expects "unknown" and the search found no line.
 """
 
 import argparse
-import json
-import os
 
-from tool_client import Replay, Session
+from cases import RESPONSES, load_cases
 from fixture_root import fixture_root
-
-HERE = os.path.dirname(os.path.abspath(__file__))
-RESPONSES = os.path.join(HERE, "responses.json")
-
-
-def load_cases():
-    with open(os.path.join(HERE, "cases.json"), encoding="utf-8") as f:
-        return json.load(f)
+from tool_client import Replay, Session
 
 
 def first_hit(client, case, dated):
