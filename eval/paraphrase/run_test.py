@@ -47,6 +47,23 @@ class Holdout(unittest.TestCase):
             ("words+partial", "wrong-current", 2, 120, True),
         ])
 
+    def test_weekly_rotation_fallback_from_mcp(self):
+        hits = []
+        for note, line, score in [("sources/planning.md", 10, 1.0),
+                                  ("sources/operations.md", 9, 0.9779)]:
+            loc = {"vault": "org", "note": note, "lines": [line, line],
+                   "checksum": run.FIXTURES["org", note][0]}
+            hits.append({"scope": "notes", "loc": loc, "score": score, "matched": 1})
+        body = {"match": "partial", "words": 2, "hits": hits, "more": False,
+                "vaults": ["agent/scout", "org", "person/lee"]}
+        server = Mock()
+        server.request.return_value = {"result": {
+            "structuredContent": body, "content": [{"type": "text", "text": json.dumps(body)}]}}
+        words = run.search(server, "weekly rotation", "words")
+        self.assertTrue(words.partial)
+        self.assertEqual(words.locations, [("org", "sources/planning.md", 10),
+                                           ("org", "sources/operations.md", 9)])
+
     def test_top_five_includes_misses_in_denominator(self):
         rows = [("correct", 1, 50, False), ("wrong-current", 5, 70, True),
                 ("wrong-current", 6, 90, True), ("abstain", None, 30, False)]

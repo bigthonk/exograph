@@ -40,9 +40,11 @@ comparison neither imports nor supplies these cases.
   runner checks both as Ren before searching as Scout without a vault filter.
 - `literal` and `words` are the two actual calls. The [search contract](../../docs/CONTRACT.md)
   can mark a words response `match: "partial"` when no full hit exists.
-  The **words** row abstains on those responses. **words+partial** accepts
-  the server's complete ranking. Both pay for the same response. The
-  partial column counts flagged responses, including those discarded.
+  The **words** row abstains on those responses. It keeps every hit from
+  an unflagged response, even when the words occur on different lines of
+  one note. **words+partial** accepts the server's complete ranking.
+  Both pay for the same response. The partial column counts flagged
+  responses, including those discarded.
 - Recall at 1 and 5 uses every answerable task in the class. Rank is the
   first matching location's position starting at 1. Title-only hits occupy
   a rank and cannot satisfy a line pin. A dash means no match,
