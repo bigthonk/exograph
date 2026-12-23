@@ -88,6 +88,16 @@ def ask_current(session):
     return asked
 
 
+def source_lines(root, word):
+    """Every place in the sources of the vault org that holds `word`."""
+    for path in (root / "vaults" / "org" / "sources").rglob("*.md"):
+        text = path.read_bytes()
+        for at, row in enumerate(text.decode().split("\n"), 1):
+            if word.lower() in row.lower():
+                yield ("org", path.relative_to(root / "vaults" / "org").as_posix(), at, at,
+                       "sha256:" + hashlib.sha256(text).hexdigest())
+
+
 def ask_disagreement(session, key, root):
     """The five ferries. An endorsement is no claim, and an AI's confirms nothing, so the
     client gives only the place of the one there is, as a lead."""
@@ -121,13 +131,9 @@ def ask_disagreement(session, key, root):
                              "file": {k: line["source"][k] for k in ("vault", "note", "checksum")}}
                             for x in line["sources"]]}
             check(ferry + " receipt", {k: receipt[k] for k in told}, told)
-        # a lead is a review, or a line of a source that holds a word of the question
-        for lead in answer["leads"]:
-            if lead["note"].startswith("sources/"):
-                text = (root / "vaults" / lead["vault"] / lead["note"]).read_bytes()
-                text_there = text.decode().split("\n")[lead["lines"][0] - 1].lower()
-                check(ferry + " lead", (lead["checksum"], any(word in text_there for word in ferry.lower().split())),
-                      ("sha256:" + hashlib.sha256(text).hexdigest(), True))
+        # a lead is a review, or a line of a source that holds the ferry's name
+        check(ferry + " sources", sorted((x["vault"], x["note"], *x["lines"], x["checksum"]) for x in answer["leads"]
+                                         if x["note"].startswith("sources/")), sorted(source_lines(root, ferry)))
         check(ferry + " reviews", [x for x in answer["leads"] if not x["note"].startswith("sources/")],
               [review["loc"] for review in want["reviews"]])
     return len(key)

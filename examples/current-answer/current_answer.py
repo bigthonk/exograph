@@ -27,6 +27,7 @@ MAX_PAGES = 20     # pages read of one search
 NOTE_LINES = 400   # lines per page of a note read whole; fewer when they are long
 MAX_LINES = 200    # observation lines read for one answer
 RETRY_WAITS = (0.5, 1, 2, 4)   # the index follows a write within about 5 seconds
+SETTLE = 7   # seconds; the server looks for edited files at least every 5
 
 STATES = {
     "current": "One recorded line holds.",
@@ -121,23 +122,6 @@ def title_in(text, whole, name):
         if heading:
             return heading
     return name if whole else None
-
-
-def plain_rows(rows):
-    """The lines of a note, by number, outside its frontmatter and code fences (contract 4.1)."""
-    fence, front = None, rows.get(1, "").lstrip("\ufeff").rstrip() == "---" and any(
-        row.rstrip() in ("---", "...") for at, row in rows.items() if at > 1)
-    for at, row in rows.items():
-        if front:
-            front = at == 1 or row.rstrip() not in ("---", "...")
-            continue
-        found = re.match(r"\s*(`{3,}(?=[^`]*$)|~{3,})(.*)", row)
-        if fence is None and not found:
-            yield row
-        elif fence is None:
-            fence = found[1]
-        elif found and found[1].startswith(fence) and not found[2].strip():
-            fence = None
 
 
 def said(obs):
@@ -241,6 +225,8 @@ class Line:
         self.quote = quote
         self.key = key_of(obs["loc"])
         self.source_notes = []
+        # The links leave out a citation of a line (`#^`) that its file does not hold.
+        self.cites_line = bool(re.search(r"src:\[\[[^\[\]]*#\^", quote))
         out = {"supersedes": [], "contradicts": [], "endorses": []}
         into = {"supersedes": [], "contradicts": [], "endorses": []}
         self.about_by_text = False   # another line than an observation replaces or contradicts it
@@ -276,7 +262,7 @@ class Line:
             {key_of(x) for x in self.replaced_by} == {key_of(x) for x in into["supersedes"]}
             and {(p["type"], p["line_id"]) for p in obs["pointers"] if p["resolved"]}
             == {(name, x["line_id"]) for name, ends in out.items() for x in ends}
-            and any(x["resolved"] for x in obs["sources"]) == bool(self.source_notes))
+            and (self.cites_line or any(x["resolved"] for x in obs["sources"]) == bool(self.source_notes)))
 
     def started(self, on):
         return self.start is not None and self.start <= on
@@ -458,20 +444,9 @@ class Reader:
         for o in list(self.told.values()) + whole:
             for pointer in o["pointers"]:
                 same_id = by_id.get((o["loc"]["vault"], pointer["line_id"]), [])
-                for line in same_id:
-                    if key_of(o["loc"]) in map(key_of, line.into[pointer["type"]]):
-                        continue
-                    if pointer["resolved"]:
+                for line in same_id if pointer["resolved"] else []:
+                    if key_of(o["loc"]) not in map(key_of, line.into[pointer["type"]]):
                         self.line(o["loc"])   # its own links say whether another note's line is meant
-                    elif self.has_name(line.obs["loc"], pointer["target"]):
-                        raise Moved(line.key)   # the server knows titles as they were indexed
-                    elif self.has_name(line.obs["loc"], pointer["target"]) is None:
-                        self.full = True
-        for name, note in self.notes.items():   # a plain line can be too new to be among the links
-            for row in plain_rows(note[0]) if note else []:
-                found = re.match(r"\s*- (?:supersed(?:es|ed)|contradicts) \[\[([^\[\]]*?)#\^([0-9a-f]+)", row)
-                for line in by_id.get((name.split(":")[0], found[2]), []) if found else []:
-                    self.full |= self.has_name(line.obs["loc"], found[1]) is not False
         for line in self.lines.values():
             for key, by in line.told_by:
                 if key in self.lines and by != {k: self.lines[key].obs["author"][k] for k in by}:
@@ -769,11 +744,9 @@ class Answer:
         return "unknown", "leads_only" if self.leads else "no_evidence"
 
     def sources(self, line):
-        """Each citation, with the file it names when the links confirm it. They leave out a
-        citation of a line (`#^`) that its file does not hold."""
-        of_lines = {x.strip() for x in re.findall(r"src:\[\[([^\[\]]*?)#\^", line.quote)}
+        """Each citation, with the file it names when the links confirm it."""
         for source in line.obs["sources"]:
-            resolved = source["resolved"] and line.source_notes and source["target"].strip() not in of_lines
+            resolved = source["resolved"] and line.source_notes and not line.cites_line
             note = self.reader.named(source["target"], line.source_notes) if resolved else None
             yield {"target": source["target"], "at": source.get("at"), "resolved": source["resolved"],
                    "file": note and {k: note[k] for k in ("vault", "note", "checksum")}}
@@ -859,9 +832,7 @@ def _answer(client, query, on, project, vault):
                 title = reader.written_title(loc)
                 if title is None or uncased(title + project):
                     return False
-                if title.lower() != project.strip().lower() or (
-                        # in another case it counts only if no note has it exactly
-                        title != project.strip() and not reader.knows(loc["vault"], title) <= set(map(note_of, locs))):
+                if title.lower() != project.strip().lower():
                     raise Moved(note_of(loc))
         return True
 
@@ -886,13 +857,18 @@ def _answer(client, query, on, project, vault):
     return answer.result()
 
 
-def current_answer(client, query, on, project=None, vault=None, waits=RETRY_WAITS):
+def current_answer(client, query, on, project=None, vault=None, waits=RETRY_WAITS, settle=0):
     """The answer to `query` on the day `on` (YYYY-MM-DD), as a dict (README.md).
 
     `project` is a note's title or path. One answer takes many calls, and another writer can
     change a note between any two of them. So the answer is worked out twice from the start,
     and given only if both times agree. If not, or if two calls do not fit together, all is
     asked again after each of `waits` seconds; then `Moved` is raised.
+
+    The server reads the notes as they are, and knows titles, words and links as it last
+    indexed them. Right after an edit the two can differ, both times alike. With `settle`
+    seconds between the two, longer than the index takes, an edit made before the question is
+    in the index for the second.
     """
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", on):
         raise ValueError("on must be a day, YYYY-MM-DD: %r" % on)
@@ -900,6 +876,7 @@ def current_answer(client, query, on, project=None, vault=None, waits=RETRY_WAIT
     for wait in (*waits, None):
         try:
             answer = _answer(client, query, on, project, vault)
+            time.sleep(settle)
             if _answer(client, query, on, project, vault) == answer:
                 return answer
             raise Moved("the answer")
@@ -986,6 +963,9 @@ def main():
     parser.add_argument("--vault", help="answer from this vault only, such as team/harbor")
     parser.add_argument("--on", default=datetime.date.today().isoformat(),
                         help="the day to answer for, YYYY-MM-DD; default today")
+    parser.add_argument("--settle", type=float, default=SETTLE, metavar="SECONDS",
+                        help="wait this long before checking the answer, so that edits made until now are "
+                             "indexed; default %(default)s, 0 if no note was changed just now")
     parser.add_argument("--json", action="store_true", help="print the answer as JSON")
     parser.add_argument("--root", help="the Exograph root to ask")
     parser.add_argument("--as", dest="as_", metavar="IDENTITY", help="as `exograph serve --as`")
@@ -996,19 +976,19 @@ def main():
                         help="ask the recorded example responses instead of a server")
     args = parser.parse_args()
 
-    def ask(client):
-        return current_answer(client, args.query, args.on, args.project, args.vault)
+    def ask(client, settle):
+        return current_answer(client, args.query, args.on, args.project, args.vault, settle=settle)
 
     try:
         if args.replay:
             here = os.path.dirname(os.path.abspath(__file__))
-            answer = ask(Replay(os.path.join(here, "responses.json")))
+            answer = ask(Replay(os.path.join(here, "responses.json")), 0)
         elif not args.root or not args.binary:
             parser.error("give --root and an exograph binary, or --replay")
         else:
             who = (["--as", args.as_] if args.as_ else []) + [x for f in args.for_ for x in ("--for", f)]
             with Session(args.binary, args.root, who) as session:
-                answer = ask(session)
+                answer = ask(session, args.settle)
     except (LookupError, ToolError, ValueError) as error:
         sys.exit("current_answer: %s" % error)
     except Moved as error:

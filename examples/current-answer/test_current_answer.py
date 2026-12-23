@@ -7,9 +7,11 @@ record.py --check compares the recording with a binary.
 """
 
 import hashlib
+import io
 import json
 import os
 import re
+import sys
 import unittest
 
 import baseline
@@ -533,18 +535,43 @@ class Trust(unittest.TestCase):
         answer = ca.Answer.__new__(ca.Answer)
         answer.reader = ca.Reader(One())
         self.assertEqual([x["file"] and x["file"]["note"] for x in answer.sources(ca.Line(line, quote, [edge]))],
-                         [None, "sources/Radio.md"])
+                         [None, None])
+
+    def test_a_line_that_cites_only_a_line_its_file_does_not_hold_is_given(self):
+        """The citation is resolved, and the links do not have it."""
+        line = {**self.any_line(), "sources": [{"target": "Radio", "resolved": True}]}
+        for quote, fits in (("- [fact] x src:[[Radio#^0123456789ab]]", True), ("- [fact] x src:[[Radio#^dock#^0123456789ab]]", True),
+                            ("- [fact] x src:[[Radio]]", False)):
+            made = ca.Line({**line, "pointers": [], "superseded_by": []}, quote, [])
+            self.assertEqual((made.edges_agree, made.cites_line), (fits, fits))
+
+    def test_the_command_waits_for_the_index_unless_told_not_to(self):
+        slept, real = [], (ca.Session, ca.time.sleep, sys.argv, sys.stdout)
+
+        class Session(Replay):
+            def __init__(self, *_):
+                super().__init__(RESPONSES)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                pass
+        ca.Session, ca.time.sleep = Session, slept.append
+        try:
+            for more in ([], ["--settle", "0"]):
+                sys.argv = ["current_answer.py", self.case["query"], "--on", self.case["on"], "--root", "x", "--binary", "x", *more]
+                sys.stdout = io.StringIO()
+                ca.main()
+                self.assertIn("CURRENT", sys.stdout.getvalue())
+        finally:
+            ca.Session, ca.time.sleep, sys.argv, sys.stdout = real
+        self.assertEqual(slept, [7, 0])
 
     def any_line(self):
         found = Replay(RESPONSES).call("search", {
             "query": self.case["query"], "scope": ["notes"], "limit": ca.PAGE, "verbosity": "detailed"})[1]["hits"]
         return next(x for x in found if "line" in x)["line"]
-
-    def test_plain_rows_are_outside_frontmatter_and_fences(self):
-        for rows, want in ((["---", "a", "---", "b"], ["b"]), (["---", "a"], ["---", "a"]), (["a", "---", "b"], ["a", "---", "b"]),
-                           (["a", "```md", "b", "~~~", "``", "````", "c"], ["a", "c"]), (["~~~", "a", "~~~ x", "b", " ~~~ ", "c"], ["c"]),
-                           (["```a`", "b"], ["```a`", "b"]), (["````", "```", "a", "````", "b"], ["b"]), (["```", "a"], [])):
-            self.assertEqual(list(ca.plain_rows(dict(enumerate(rows, 1)))), want, rows)
 
     def test_a_note_cut_short_is_cut_short_for_each_reader(self):
         class Cut:
@@ -574,28 +601,6 @@ class Trust(unittest.TestCase):
                      else CASES["same-line-in-two-notes"], Changed(change))
         self.assert_incomplete(answer)
         self.assertNotIn("projects", answer)
-
-    def test_a_project_known_by_another_case_of_its_title_must_be_the_only_one(self):
-        def change(tool, args, body):   # the notes were `Launch` and `launch`, and the first is `LAUNCH` by now
-            if tool == "read" and args.get("max_lines") == 100:
-                body["text"] = body["text"].replace("title: Launch", "title: LAUNCH")
-
-        class Renamed:
-            def call(self, tool, args):
-                if args.get("note") == "LAUNCH":
-                    here = {**Replay(RESPONSES).call(tool, {**args, "note": "Launch"})[1]["loc"]}
-                    here.pop("lines")
-                    if not alone:
-                        return False, {"error": {"code": "ambiguous", "message": "", "candidates": [
-                            here, {**here, "note": "other.md"}]}}
-                    return True, {"loc": here}
-                return Changed(change).call(tool, args)
-        case = CASES["same-name-chosen"]
-        alone = True
-        self.assertEqual(ask(case, Renamed(), waits=())["state"], ask(case)["state"])
-        alone = False
-        with self.assertRaises(ca.Moved):
-            ask(case, Renamed(), waits=())
 
     def test_a_note_that_got_shorter_is_asked_for_again(self):
         def shorter(tool, args, body):

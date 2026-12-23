@@ -98,7 +98,14 @@ class Model:
         return {"from": line.start, **({"to": end} if end else {})}
 
     def call(self, tool, args):
-        return True, getattr(self, tool)(args)
+        found = self.named(args["note"]) if "note" in args else [""]
+        if len(found) != 1:
+            return False, {"error": {"code": "ambiguous" if found else "not_found", "message": "", "candidates": [
+                {"vault": "org", "note": note, "checksum": self.checksums[note]} for note in found]}}
+        ok, body = True, getattr(self, tool)(args)
+        if tool == "read" and args.get("max_lines") == 100 and self.titles[body["loc"]["note"]] != body["loc"]["note"][:-3]:
+            body["text"] = "# %s\n" % self.titles[body["loc"]["note"]]   # the heading, which `notes` leaves out
+        return ok, body
 
     def search(self, args):
         """Every line that holds a word, of the notes that hold them all; if there is none, the
@@ -131,14 +138,24 @@ class Model:
             return {"hits": partial, "more": False, "vaults": ["org"], "match": "partial", "words": len(words)}
         return {"hits": hits, "more": False, "vaults": ["org"]}
 
+    def named(self, name):
+        """The notes with this path, or else with this title, with case ignored if none has it."""
+        return ([x for x in (name, name + ".md") if x in self.notes]
+                or [x for x, title in self.titles.items() if title == name]
+                or [x for x, title in self.titles.items() if title.lower() == name.lower()])
+
     def read(self, args):
-        note = args["note"][0] + ".md"   # by path or by title
-        first, last = args.get("lines") or [1, 400]
-        rows = list(enumerate(self.notes[note], 1))[first - 1:last]
-        return {"loc": {"vault": "org", "note": note, "checksum": self.checksums[note],
-                        "lines": [first, first + len(rows) - 1]}, "truncated": False,
-                "text": "".join(line.text + self.ending for _, line in rows),
-                "lines": [self.observation(at, line) for at, line in rows]}
+        """At most `max_lines` of the `lines` asked for. The titles are not in the text."""
+        note = self.named(args["note"])[0]
+        rows = list(enumerate(self.notes[note], 1))
+        first, last = args.get("lines") or [1, len(rows)]
+        last = min(last, len(rows))
+        cut = min(last, first + args.get("max_lines", 400) - 1)
+        text = "".join(line.text + self.ending for _, line in rows[first - 1:cut])
+        return {"loc": {"vault": "org", "note": note, "checksum": self.checksums[note], "lines": [first, cut]},
+                "text": text, "truncated": cut < last, **({"next": [cut + 1, last]} if cut < last else {}),
+                **({"lines": [self.observation(at, line) for at, line in rows[first - 1:cut]]}
+                   if args.get("verbosity") == "detailed" else {})}
 
     def observation(self, at, line):
         points = POINTS.get(line.category)
@@ -575,20 +592,8 @@ class Properties(unittest.TestCase):
         class Behind(Model):
             titles, asked = {"n.md": "same", "m.md": "same", "o.md": "o"}, 0
 
-            def call(self, tool, args):
-                if args.get("note") == "same":
-                    return False, {"error": {"code": "ambiguous", "message": "", "candidates": [
-                        {"vault": "org", "note": note, "checksum": self.checksums[note]} for note in ("n.md", "m.md")]}}
-                return super().call(tool, args)
-
             def into(self, line, category):
                 return []
-
-            def read(self, args):
-                body = super().read(args)
-                if args.get("max_lines") == 100:
-                    body["text"] = "# %s\n" % self.titles[body["loc"]["note"]]
-                return body
 
             def links(self, args):
                 if args["line_id"] == noon.id:
@@ -606,27 +611,13 @@ class Properties(unittest.TestCase):
             ca.current_answer(Written(model, None, 10 ** 6), "apple ferry", ON, waits=())
         self.assertGreater(model.asked, 0)
 
-    def test_a_replacement_not_yet_known_is_not_missed_for_its_target_or_place(self):
-        """It names the note by a title that is too new, or only the whole note of another
-        project of the same name shows it."""
+    def test_a_replacement_that_only_another_project_shows_is_not_missed(self):
+        """Only the whole note of another project of the same name shows it."""
         class Behind(Model):
             def into(self, line, category):
                 return []
 
-            def call(self, tool, args):
-                if args.get("note") == "same" and tool == "read":
-                    return False, {"error": {"code": "ambiguous", "message": "", "candidates": [
-                        {"vault": "org", "note": note, "checksum": self.checksums[note]} for note in ("n.md", "m.md")]}}
-                return super().call(tool, args)
-
-            def read(self, args):
-                body = super().read(args)
-                for line in body["lines"]:
-                    for pointer in line["pointers"]:
-                        pointer.update(target=target, resolved=resolved)
-                if args.get("max_lines") == 100:
-                    body["text"] = "# %s\n" % (self.titles if resolved else {"n.md": "New" + target.strip("OtherNew")})[body["loc"]["note"]]
-                return body
+            titles = {"n.md": "same", "m.md": "same"}
 
             def links(self, args):
                 if args["line_id"] == noon.id:
@@ -634,42 +625,39 @@ class Properties(unittest.TestCase):
                 return {**super().links(args), "edges": []}
         nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
         ten = Line("fact", "apple ten", "stated", "ai", "2026-12-01", None, [], note="m.md")
-        same, both = {"n.md": "same", "m.md": "same"}, {"n.md": "n", "m.md": "m"}
-        for target, resolved, note, lines, titles in (
-                ("New", False, "n.md", [nine], both), ("Other", False, "n.md", [nine], both),
-                ("\u00a0", False, "n.md", [nine], both),   # the title is one that cannot be read
-                ("n", True, "m.md", [nine, ten], same), ("m", True, "n.md", [ten, nine], same)):
+        for note, lines in (("m.md", [nine, ten]), ("n.md", [ten, nine])):
             noon = Line("supersedes", "pear", "stated", "ai", "2026-12-02", None, [lines[0]], note=note)
-            model = Behind([*lines, noon])
-            model.titles = titles
-            client = Written(model, None, 10 ** 6)
-            if target == "Other":   # no name of the note, so the pointer means another
-                self.assertEqual(ca.current_answer(client, "apple", ON, waits=())["state"], "current")
-            elif target == "\u00a0":
-                self.assertEqual(ca.current_answer(client, "apple", ON, waits=())["reason"], "incomplete")
-            else:
-                with self.assertRaises(ca.Moved):
-                    ca.current_answer(client, "apple", ON, waits=())
+            self.assertEqual(ca.current_answer(Behind(lines), "apple", ON, waits=())["reason"], "same_name")
+            with self.assertRaises(ca.Moved):
+                ca.current_answer(Written(Behind([*lines, noon]), None, 10 ** 6), "apple", ON, waits=())
 
-    def test_a_plain_line_not_yet_among_the_links_leaves_the_matter_open(self):
-        nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
-        for form, state in (("- contradicts [[n#^%s]]", "unknown"), ("- supersedes [[n.md#^%s]]", "unknown"),
-                            ("- part_of [[n#^%s]]", "current"), ("- contradicts [[m#^%s]]", "current"),
-                            ("```\n- contradicts [[n#^%s]]\n```", "current")):
-            plain = Line("fact", "", "stated", "ai", "2026-12-01", None, [])
-            plain.text = form % nine.id
+    def test_an_edit_before_the_question_is_in_the_answer_once_it_has_settled(self):
+        """Whatever the server tells wrongly until then, both parts of the first time included."""
+        class Indexing:
+            def __init__(self, stale, now):
+                self.model, self.now = stale, now
 
-            class Added(Model):
-                def read(self, args):
-                    body = super().read(args)
-                    if "lines" not in args and "verbosity" in args:   # the whole note
-                        body["text"] += "\n" + plain.text
-                        body["loc"]["checksum"] = self.checksums["n.md"]
-                    return body
-            model = Added([nine])
-            text = model.read({"vault": "org", "note": "n.md", "verbosity": "detailed"})["text"]
-            model.checksums["n.md"] = "sha256:" + hashlib.sha256(text.encode()).hexdigest()
-            self.assertEqual(ca.current_answer(model, "apple", ON, waits=())["state"], state, form)
+            def call(self, tool, args):
+                return self.model.call(tool, args)
+
+            def sleep(self, seconds):
+                slept.append(seconds)
+                if seconds == 7:
+                    self.model = self.now
+        wrong, sleep = 0, ca.time.sleep
+        for _ in range(VAULTS // 10):
+            lines = random_vault(self.rng)
+            stale, now, slept = lines[:-1], Model(lines), []
+            client = Indexing(Model(stale), now)
+            ca.time.sleep = client.sleep
+            try:
+                answer = ca.current_answer(client, "apple", ON, waits=(0,), settle=7)
+            finally:
+                ca.time.sleep = sleep
+            self.assertEqual(answer, ask(lines))
+            wrong += answer != ask(stale)
+            self.assertEqual(slept[0], 7)
+        self.assertGreater(wrong, VAULTS // 100)
 
     def test_a_relation_of_a_plain_line_leaves_the_matter_open(self):
         nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])

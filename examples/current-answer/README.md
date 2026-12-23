@@ -67,6 +67,10 @@ The client calls `search`, `read` and `links` as they are. It never writes.
    it all a second time: another writer can change a note between two calls, so an answer is
    given only if both times agree. If not, ask again, then stop with an error. This covers one
    change while the question is asked, not every series of them (see Limits).
+7. Leave 7 seconds between the two times. The server looks for edited files at least every 5,
+   and until then it knows the old words, titles and links of an edited note. So an edit made
+   before the question is in the index for the second time. If no note was changed just now,
+   `--settle 0` saves the wait.
 
 A dated search alone is not enough. It finds nothing for `support rota`, because the
 replacement uses other words. For `dogs office` it still gives a replaced line, because
@@ -83,8 +87,8 @@ that line carries its own later `@effective` end date.
   the line objected to leaves the objection open, since the client cannot tell whether the
   new line answers it.
 - It answers from the notes the server has indexed. `exograph status` counts those it skipped,
-  such as notes that are too large, and a line in one of them is not seen. Nor is a line added
-  since a note was indexed, unless the note is among those the client reads.
+  such as notes that are too large, and a line in one of them is not seen. Nor may an
+  edit be that is not indexed yet: with `--settle 0`, or if indexing takes longer than the wait.
 - A line must hold at least one of the words itself: one that matches only by its note's title
   is not found, and disputes nothing.
 - The search finds a word inside a longer one only in a note that also has a word beginning
@@ -102,7 +106,8 @@ that line carries its own later `@effective` end date.
   Other YAML, a code fence above that heading, or a title that the first 100 lines do not
   settle gives `unknown`.
 - It names the file of a citation only when just one of the files that the line's links lead
-  to has that name, and `read` finds it by the name too. It does not look for the place in it. Sources have no fixed format, so a
+  to has that name, `read` finds it by the name too, and no citation of that line is of a line
+  (`#^`). It does not look for the place in it. Sources have no fixed format, so a
   message such as `m5`, a page or a date is given as the line has it and marked as not checked.
 - An endorsement or objection without a date of its own (`(2026-12-02)` at its end, or
   `@effective`) has no day from which it holds. Such an endorsement confirms nothing, and such
