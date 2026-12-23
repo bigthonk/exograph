@@ -91,6 +91,15 @@ pub trait ToolSource: Send + Sync + 'static {
         None
     }
 
+    /// Asks the remote at `url` about `names`, each a ref as `exograph.toml` writes
+    /// one (`HEAD`, `main`, `refs/tags/v1`): `exograph repo add` warns about a remote
+    /// that does not answer and a ref that is not there. It asks as the next sync will
+    /// fetch. `None` (the default) for a source that asks no remote; `Some(Err(why))`
+    /// when the remote did not answer.
+    fn remote_refs(&self, _url: &str, _names: &[&str]) -> Option<Result<RemoteRefs, String>> {
+        None
+    }
+
     /// `exograph serve` (stdio or HTTP) starts on `root_dir`, before it opens its first
     /// session: a source that indexes takes the indexer lease here when no other
     /// process holds it, so that the sessions it opens next report the role, and keeps
@@ -118,6 +127,16 @@ pub trait ToolSource: Send + Sync + 'static {
     /// on, and what was written is committed. The server's log says so to the operator
     /// (`exo_mcp`'s `Hosted::shutdown`), so a source that writes must do it.
     fn stop_hosting(&self) {}
+}
+
+/// What a remote said of the refs it was asked about ([`ToolSource::remote_refs`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RemoteRefs {
+    /// For each name asked about, in order: whether the remote has a ref it names, by
+    /// the rule a sync resolves a configured ref with.
+    pub has: Vec<bool>,
+    /// The branch the remote's `HEAD` names, in full (`refs/heads/main`), when it says.
+    pub default_branch: Option<String>,
 }
 
 /// What a [`ToolSource::sync`] that ran gives back.

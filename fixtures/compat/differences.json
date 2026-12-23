@@ -83,6 +83,10 @@
   },
   "exo_cli/18": {
    "kind": "deliberate",
+   "what": "exograph repo add, remove and list, which the original has since #503, after legacy-rust-final. The tag rejects repo as unknown, and --ref and --id as unknown options where the original now says that they do not apply to the command. The help fixture holds its usage lines. Against the original on main: a remote is asked as the next sync fetches from it and not by git ls-remote, so the reason after 'does not answer' is this program's own; a ref, given with --ref or the default HEAD, is there only when a sync would fetch it, where the original takes any ref that ends with /<name> (and, for the branch a checkout is on, the full name alone, which parts from this rule only when the origin has no branch <name> and has a branch, a tag or another ref under refs/ or refs/remotes/ literally named refs/heads/<name>); a build that can start no program refuses a path and a file:// URL of this machine, and asks a remote over http and https only, and the skeleton asks none. exo_cli's repo_tests.rs and exograph/tests/repo_command.rs check the command, the second with three servers running while the file changes (exo_cli/19)."
+  },
+  "exo_cli/19": {
+   "kind": "deliberate",
    "what": "A running server follows the [[repo]] list of exograph.toml, as the original does since its PR 339, which is after legacy-rust-final: a changed list is in force before the next call. While the file cannot be used the last good list stays in force: a stdio session says why in status.server.config_error, and an HTTP server answers each request with 503, as it did before. The tag serves the list it started with.",
    "not_recorded": "No scenario changes exograph.toml under a running server. exograph/tests/follow.rs does, against the program."
   },
@@ -90,6 +94,10 @@
    "kind": "deliberate",
    "what": "A [[repo]] table with the right keys and types that is refused for its id or its refs is named by an id its owner wrote or by its place in the file, and that message quotes neither its URL nor an id made from it, which can hold a secret. An id the owner wrote is shown as written when it is usable, also where it is an scp-like URL. A message that begins `exograph.toml: TOML parse error` still shows the line it is about, as in the original: a fault of syntax, or a key or a value that the tables do not take. exograph.toml is opened without waiting, and only a regular file is read. The original does both since #339, after legacy-rust-final.",
    "not_recorded": "No fixture has a [[repo]] table that is refused, or a pipe in place of the file. exo_config's reference cases hold the eleven messages as the original built from main gives them, and its unit tests hold what that original says of three documents the TOML layer refuses and of an scp-like URL written as the id; its tests/read.rs has the pipe, and so has the case config-is-a-pipe of //rt/crates/exograph:exograph_rt_vs_rust for both programs Bazel builds."
+  },
+  "exo_config/9": {
+   "kind": "deliberate",
+   "what": "The comment that init writes above the [[repo]] tables names exograph repo add, as the original's does since #503, where the tag says to add a [[repo]] table by hand. Every fixture that shows an exograph.toml made by init is marked."
   },
   "exo_mcp/1": {
    "kind": "deliberate",

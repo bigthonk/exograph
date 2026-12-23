@@ -303,6 +303,46 @@ fn run<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Write>(
             };
             Ok(if ok { EXIT_OK } else { EXIT_FAILED })
         }
+        Command::RepoAdd {
+            root,
+            source,
+            refs,
+            id,
+        } => {
+            let root = open_root(&root)?;
+            let cwd = match std::env::current_dir() {
+                Ok(cwd) => cwd,
+                Err(e) => return Err(Error::io("find the current directory".to_string(), e).into()),
+            };
+            let added = crate::repo::add_repo(
+                &root,
+                &source,
+                &refs,
+                id.as_deref(),
+                &cwd,
+                &platform.tools,
+                &mut platform.runner,
+            )?;
+            for note in &added.notes {
+                print_err(err, &format!("exograph: {note}\n"));
+            }
+            print_json(out, &crate::repo::repo_json(&added.repo))?;
+            print_err(err, &format!("exograph: {}\n", crate::repo::ADDED));
+            Ok(EXIT_OK)
+        }
+        Command::RepoRemove { root, id } => {
+            let root = open_root(&root)?;
+            print_json(
+                out,
+                &crate::repo::repo_json(&crate::repo::remove_repo(&root, &id)?),
+            )?;
+            Ok(EXIT_OK)
+        }
+        Command::RepoList { root } => {
+            let root = open_root(&root)?;
+            print_json(out, &crate::repo::list_json(&root.config))?;
+            Ok(EXIT_OK)
+        }
         Command::Call { root, who, tool, args } => {
             let args = match exo_json::parse(&args) {
                 Ok(args) => args,

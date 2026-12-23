@@ -1573,6 +1573,19 @@
        "# refs = [\"HEAD\"]",
        ""
       ]
+     },
+     "differs": {
+      "why": "exo_config/9",
+      "lines": [
+       [
+        "# Code to index. Add a [[repo]] table for each repository; a running server",
+        "# Code to index. `exograph repo add` adds a repository; a running server"
+       ],
+       [
+        "# fetches them, or run `exograph sync`. Private repositories need the same",
+        "# fetches it, or run `exograph sync`. Private repositories need the same"
+       ]
+      ]
      }
     }
    ]

@@ -1060,6 +1060,125 @@ fn tiny_listing(main: exo_git::Oid, feature: exo_git::Oid, default: &str) -> cra
     }
 }
 
+/// `exograph repo add` asks a remote about refs as the config writes them: one question
+/// with every prefix such a name may stand for, and each name is there when a ref of
+/// the answer is one that it names.
+#[test]
+fn a_remote_is_asked_about_refs_as_the_config_writes_them() {
+    let (main, feature) = (
+        exo_git::Oid::from_hex(&"1a".repeat(20)).unwrap(),
+        exo_git::Oid::from_hex(&"2b".repeat(20)).unwrap(),
+    );
+    // The branch of `HEAD` in full, as both listers give it (`ref: refs/heads/main` of
+    // `git ls-remote --symref`, `symref-target:` of `ls-refs`): `repo add` compares it
+    // with `refs/heads/<the branch of the checkout>`.
+    let mut listing = tiny_listing(main, feature, "refs/heads/main");
+    listing.refs.push(("refs/tags/v1".to_string(), main));
+    // A branch under another: `nope` does not name it, though it ends with `/nope`
+    // (a pattern of `git ls-remote`, which the reference asks with, would match it).
+    listing
+        .refs
+        .push(("refs/heads/a/nope".to_string(), feature));
+    let mut remote = FakeRemote {
+        answer: Ok(Some(listing)),
+        asked: Vec::new(),
+    };
+    let names = [
+        "HEAD",
+        "refs/heads/feature",
+        "feature",
+        "v1",
+        "heads/main",
+        "nope",
+        "refs/heads/fea",
+        "main/x",
+    ];
+    let answer =
+        crate::remote::asked(&mut remote, "https://example.test/acme/tiny.git", &names).unwrap();
+    assert_eq!(
+        answer,
+        Some(exo_cli::RemoteRefs {
+            has: vec![true, true, true, true, true, false, false, false],
+            default_branch: Some("refs/heads/main".to_string()),
+        })
+    );
+    assert_eq!(remote.asked.len(), 1);
+    let (url, prefixes) = &remote.asked[0];
+    assert_eq!(url, "https://example.test/acme/tiny.git");
+    // `HEAD` is always listed, so it is no prefix; a full name is asked as it is, and
+    // a short one under each place git looks for it. None twice.
+    assert!(!prefixes.iter().any(|p| p == "HEAD"), "{prefixes:?}");
+    for wanted in [
+        "refs/heads/feature",
+        "refs/tags/feature",
+        "refs/feature",
+        "refs/remotes/feature",
+        "refs/heads/heads/main",
+        "refs/tags/v1",
+        "refs/heads/nope",
+    ] {
+        assert_eq!(
+            prefixes.iter().filter(|p| *p == wanted).count(),
+            1,
+            "{wanted} in {prefixes:?}"
+        );
+    }
+    // No name: no prefix is sent (a remote then lists every ref), and the answer is the
+    // default branch alone. `repo add` always names a ref.
+    let mut remote = FakeRemote {
+        answer: Ok(Some(tiny_listing(main, feature, "refs/heads/trunk"))),
+        asked: Vec::new(),
+    };
+    assert_eq!(
+        crate::remote::asked(&mut remote, "u", &[]),
+        Ok(Some(exo_cli::RemoteRefs {
+            has: Vec::new(),
+            default_branch: Some("refs/heads/trunk".to_string()),
+        }))
+    );
+    assert_eq!(remote.asked, [("u".to_string(), Vec::new())]);
+    // A remote that cannot be asked here, and one that fails, come back as they are.
+    let mut remote = FakeRemote {
+        answer: Ok(None),
+        asked: Vec::new(),
+    };
+    assert_eq!(crate::remote::asked(&mut remote, "u", &names), Ok(None));
+    let mut remote = FakeRemote {
+        answer: Err("no route".to_string()),
+        asked: Vec::new(),
+    };
+    assert_eq!(
+        crate::remote::asked(&mut remote, "u", &names),
+        Err("no route".to_string())
+    );
+}
+
+/// A source without the system's git asks over http and https in process. Of any other
+/// URL it says that it cannot ask, and `repo add` prints that as the reason.
+#[test]
+fn a_source_without_git_says_which_remotes_it_cannot_ask() {
+    use exo_cli::ToolSource;
+    let source = crate::Source::new();
+    for url in [
+        "ssh://git@example.test/acme/pay.git",
+        "git@example.test:acme/pay.git",
+        "/srv/code",
+        "file:///srv/code",
+    ] {
+        assert_eq!(
+            source.remote_refs(url, &["HEAD"]),
+            Some(Err(
+                "this build of exograph asks a remote over http and https only".to_string()
+            )),
+            "{url}"
+        );
+    }
+    assert_eq!(
+        crate::NO_TRANSPORT,
+        "this build of exograph asks a remote over http and https only"
+    );
+}
+
 fn status_of(root: &TestRoot, args: &str) -> Value {
     let mut tools = Tools::new();
     call(&mut tools, root, "status", args).unwrap()

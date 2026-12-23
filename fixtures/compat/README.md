@@ -65,6 +65,17 @@ sentence with `root_default`. All other lines, their order and the exit code sti
 have to match. The original added the demo after the reference tag (#365).
 The rewrite carries it too (#469).
 
+Two more keys say what the rewrite does by what it changes in what is recorded, where
+`rewrite` would repeat a whole file tree. `lines` holds pairs of a recorded line and
+the line the rewrite has in its place, wherever that line stands in the place.
+`after` holds pairs of a recorded line and the lines the rewrite prints after it. A
+line that a pair names has to be recorded there, and everything else still has to
+match. A place that shows a second difference names it in `also`, a list of ids; it
+counts as a mark of each. The original added `exograph repo` after the reference tag
+(#503), and the rewrite carries it too (#352): `--help` has its lines `after` those of
+`sync` (`exo_cli/18`), and the comment that `init` writes above the `[[repo]]` tables
+differs in two `lines` wherever a fixture shows a new `exograph.toml` (`exo_config/9`).
+
 The rewrite has to do exactly what a mark says. When it comes to do what the original
 does, the test fails until the mark is taken away; anything else that differs is a
 regression. When a server is marked as not starting, the requests to it are not compared.
@@ -110,8 +121,10 @@ cargo run --release -p exo_compat -- mark --why exo_tools/1 --binary target/rele
 
 takes away the marks `exo_tools/1` where nothing differs any more (`--only <text>` keeps
 it to the places whose description has that text). It also marks what still differs, so
-read the diff: a new mark needs a reason that is written down. When no mark of a gap is
-left, take it out of `differences.json` and the NOTES.md.
+read the diff: a new mark needs a reason that is written down. A mark it writes again
+keeps its `also`; whether the place still shows that second difference is for the
+reader of the diff to check. When no mark of a gap is left, take it out of
+`differences.json` and the NOTES.md.
 
 ## Format
 

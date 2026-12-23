@@ -46,6 +46,10 @@ impl Runner for Programs {
     fn browser_opener(&self) -> Option<BrowserOpener> {
         Some(open_browser)
     }
+
+    fn git(&mut self, dir: Option<&Path>, args: &[&str]) -> std::result::Result<Vec<u8>, String> {
+        git::local_git(dir, args)
+    }
 }
 
 fn open_browser(page: &Path) -> std::io::Result<()> {
