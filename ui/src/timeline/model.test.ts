@@ -24,7 +24,7 @@ import {
   readCompare,
   recording,
   recordingText,
-  replacesElsewhere,
+  replaces,
   span,
   stampedBy,
   stampText,
@@ -77,19 +77,37 @@ describe('changes of a note', () => {
     expect(unnamedChanges(sides)).toBe(0);
   });
 
-  it('knows a line that replaces a line of another note', () => {
+  it('reads what a line says it replaces from its own pointers', () => {
     const late = sides.find((s) => s.line.loc.line_id === HARBOR_LINES.late);
     if (!late) throw new Error('the fixture has no late line');
-    // The line it replaces is here.
-    expect(replacesElsewhere(late.line, sides)).toEqual([]);
-    // The same pointer, with the replaced line in a note that was not read.
+    const self = { path: 'decisions/harbor-refunds.md', title: 'Harbor refunds' };
+    const none = { here: 0, unread: 0, elsewhere: [], unresolved: 0 };
+    // Its pointer names this note, by title, and the line is among those read.
+    expect(replaces(late.line, sides, self)).toEqual({ ...none, here: 1 });
+    // The same pointer when that line was not read: unread, and not another note.
     const others = sides.filter((s) => s.line.loc.line_id !== HARBOR_LINES.first);
-    expect(replacesElsewhere(late.line, others)).toEqual(['Harbor refunds']);
+    expect(replaces(late.line, others, self)).toEqual({ ...none, unread: 1 });
+    // By path, with or without .md.
+    for (const target of ['decisions/harbor-refunds.md', 'decisions/harbor-refunds']) {
+      const byPath = {
+        ...late.line,
+        pointers: late.line.pointers.map((p) => ({ ...p, target })),
+      };
+      expect(replaces(byPath, sides, self)).toEqual({ ...none, here: 1 });
+    }
+    // A pointer that names another note is elsewhere, whatever ids this note holds.
+    const away = {
+      ...late.line,
+      pointers: late.line.pointers.map((p) => ({ ...p, target: 'Harbor limits' })),
+    };
+    expect(replaces(away, sides, self)).toEqual({ ...none, elsewhere: ['Harbor limits'] });
     const unresolved = {
       ...late.line,
       pointers: late.line.pointers.map((p) => ({ ...p, resolved: false })),
     };
-    expect(replacesElsewhere(unresolved, others)).toEqual([]);
+    expect(replaces(unresolved, others, self)).toEqual({ ...none, unresolved: 1 });
+    // A line with no supersedes pointer replaces nothing.
+    expect(replaces(first, sides, self)).toEqual(none);
   });
 });
 
@@ -164,7 +182,7 @@ describe('days', () => {
   });
 });
 
-describe('a line’s stamp, against when it took effect', () => {
+describe('a line’s stamp, against the start of its range', () => {
   it('calls the late correction backdated by 22 days', () => {
     expect(recording(late)).toEqual({
       kind: 'late',
@@ -174,10 +192,10 @@ describe('a line’s stamp, against when it took effect', () => {
     });
     expect(recording(first)).toEqual({ kind: 'same', written: '2026-02-02' });
     expect(recordingText('replacement', late)).toBe(
-      'The replacement took effect on 2026-02-16 and is stamped 2026-03-10, 22 days later.',
+      'The replacement applies from 2026-02-16 and is stamped 2026-03-10, 22 days later.',
     );
     expect(recordingText('earlier line', first)).toBe(
-      'The earlier line is stamped 2026-02-02, the day it took effect.',
+      'The earlier line is stamped 2026-02-02, the day its range starts.',
     );
   });
 
@@ -185,8 +203,17 @@ describe('a line’s stamp, against when it took effect', () => {
     const ahead = { written: '2026-02-10', valid: { from: '2026-02-11' } };
     expect(recording(ahead)).toMatchObject({ kind: 'ahead', days: 1 });
     expect(recordingText('replacement', ahead)).toBe(
-      'The replacement is stamped 2026-02-10, 1 day before it took effect on 2026-02-11.',
+      'The replacement is stamped 2026-02-10, 1 day before its range starts, on 2026-02-11.',
     );
+    // A start that is still to come is not said to have happened.
+    const planned = { written: '2026-12-20', valid: { from: '2027-01-01' } };
+    expect(recordingText('replacement', planned)).toBe(
+      'The replacement is stamped 2026-12-20, 12 days before its range starts, on 2027-01-01.',
+    );
+    expect(effectText(planned, null, '2026-12-23')).toBe('Not yet in effect now');
+    for (const line of [late, first, planned, undated, unstamped]) {
+      expect(recordingText('replacement', line)).not.toMatch(/took effect/);
+    }
   });
 
   it('never fills a missing stamp or a missing effective date from another date', () => {
@@ -199,7 +226,7 @@ describe('a line’s stamp, against when it took effect', () => {
     expect(unstamped.date).toBe('2026-02-02');
     expect(recording(unstamped)).toEqual({ kind: 'unknown' });
     expect(recordingText('replacement', unstamped)).toBe(
-      'The replacement took effect on 2026-02-02. It has no stamp, so when it was written down is unknown.',
+      'The replacement applies from 2026-02-02. It has no stamp, so when it was written down is unknown.',
     );
     expect(recordingText('replacement', {})).toBe(
       'The replacement has no effective date and no stamp: when it applied and when it was written down are both unknown.',
@@ -212,7 +239,7 @@ describe('a line’s stamp, against when it took effect', () => {
     });
     expect(
       recordingText('replacement', { written: '2026-03-10', valid: { from: '2026-02' } }),
-    ).toBe('The replacement took effect on 2026-02 and is stamped 2026-03-10, which is later.');
+    ).toBe('The replacement applies from 2026-02 and is stamped 2026-03-10, which is later.');
     expect(recording({ written: '2026', valid: { from: '2027-01-05' } }).kind).toBe('ahead');
     // A start written as a month stands for its first day, as it does for the day shown:
     // a stamp later in that month is after it.
@@ -220,7 +247,7 @@ describe('a line’s stamp, against when it took effect', () => {
     expect(effectOn(month, '2026-02-10')).toBe('applies');
     expect(recording(month)).toEqual({ kind: 'late', written: '2026-02-16', from: '2026-02' });
     expect(recordingText('replacement', month)).toBe(
-      'The replacement took effect on 2026-02 and is stamped 2026-02-16, which is later.',
+      'The replacement applies from 2026-02 and is stamped 2026-02-16, which is later.',
     );
     expect(hindsight('2026-02-10', [{ role: 'replacement', line: month }])).toMatch(
       /whose stamp is 2026-02-16, 6 days later\.$/,
@@ -232,7 +259,7 @@ describe('a line’s stamp, against when it took effect', () => {
     });
     expect(
       recordingText('replacement', { written: '2026-02', valid: { from: '2026-02-16' } }),
-    ).toBe('The replacement took effect on 2026-02-16 and is stamped 2026-02.');
+    ).toBe('The replacement applies from 2026-02-16 and is stamped 2026-02.');
   });
 
   it('holds a stamp against no start when the line never applied', () => {
@@ -441,6 +468,9 @@ describe('changed words', () => {
     expect(long.marked).toBe(false);
     expect(long.before).toEqual([{ text: of(301), changed: false }]);
     expect(long.after).toEqual([{ text: 'short', changed: false }]);
+    // Marks of punctuation are compared, and are not words: 151 sentences of one word fit.
+    const yes = changedWords(Array.from({ length: 151 }, () => 'Yes.').join(' '), 'Yes. No.');
+    expect(yes.marked).toBe(true);
     // Words are counted, not the spaces between them.
     const fits = changedWords(of(300), `${of(299)} other`);
     expect(fits.marked).toBe(true);

@@ -65,7 +65,7 @@ import {
   readCompare,
   recording,
   recordingText,
-  replacesElsewhere,
+  replaces,
   stampText,
   unmarked,
   unnamedChanges,
@@ -81,6 +81,11 @@ const QUOTE_LINES = 40;
 const PANEL_ID = 'timeline-comparison';
 const TOGGLE_ID = 'timeline-compare-toggle';
 
+/** Whether the focused element is gone: the document then holds the focus itself. */
+function focusLost() {
+  return document.activeElement === null || document.activeElement === document.body;
+}
+
 function sameLine(a: NoteLoc, b: NoteLoc) {
   return a.vault === b.vault && a.note === b.note && a.line_id === b.line_id;
 }
@@ -94,6 +99,13 @@ export function CompareToggle() {
   const why = useId();
   const selected = at.vault !== null && at.note !== null;
   const open = selected && at.compare !== null;
+  // When the comparison goes and takes the focus with it, as on the browser's Back, the
+  // focus returns to the button that opens it (design/second-mind/SELECTION.md, section 3).
+  const was = useRef(open);
+  useEffect(() => {
+    if (was.current && !open && focusLost()) document.getElementById(TOGGLE_ID)?.focus();
+    was.current = open;
+  }, [open]);
   return (
     <>
       <Button
@@ -169,26 +181,41 @@ function useCovered() {
 
 /** The note each citation's name stands for: its path, or null when asking failed. */
 type Paths = ReadonlyMap<string, string | null>;
+const NO_PATHS: Paths = new Map();
 
 /**
  * The note each of `names` stands for, from the server: a `read` of a name answers with
  * the path of the note it names. Only that says which citation an open source belongs
- * to; a title rebuilt from a source's first lines does not. Asked while a source is
- * open, once for each name.
+ * to; a title rebuilt from a source's first lines does not. The answers are held for one
+ * `scope`, a note as it was read, and only while a source is open: what a name stands
+ * for can change with the vault, so nothing is carried to another note or another visit.
  */
-function usePaths(vault: string, names: readonly string[], wanted: boolean) {
+function usePaths(vault: string, scope: string, names: readonly string[], wanted: boolean) {
   const api = useApi();
-  const [paths, setPaths] = useState<Paths>(new Map());
+  const [held, setHeld] = useState({ scope, paths: NO_PATHS });
   const [round, setRound] = useState(0);
-  const asked = useRef(new Set<string>());
+  const asked = useRef({ scope, names: new Set<string>() });
   const key = names.join('\n');
   useEffect(() => {
+    if (!wanted || asked.current.scope !== scope) {
+      asked.current = { scope, names: new Set() };
+      setHeld((was) =>
+        was.scope === scope && was.paths.size === 0 ? was : { scope, paths: NO_PATHS },
+      );
+    }
     if (!wanted || key === '') return;
+    const mine = asked.current;
     for (const name of key.split('\n')) {
-      if (asked.current.has(name)) continue;
-      asked.current.add(name);
+      if (mine.names.has(name)) continue;
+      mine.names.add(name);
       const put = (path: string | null) => {
-        setPaths((known) => new Map(known).set(name, path));
+        setHeld((was) => {
+          // An answer for a scope that is over is dropped, and a failure never takes the
+          // place of a path the server gave in the meantime.
+          if (asked.current !== mine || was.scope !== scope) return was;
+          if (path === null && typeof was.paths.get(name) === 'string') return was;
+          return { scope, paths: new Map(was.paths).set(name, path) };
+        });
       };
       api.call('read', { vault, note: name, max_lines: 1 }).then(
         ({ loc }) => {
@@ -199,26 +226,32 @@ function usePaths(vault: string, names: readonly string[], wanted: boolean) {
         },
       );
     }
-  }, [api, vault, key, wanted, round]);
-  /** What the server answered for a name asked elsewhere. */
-  const learn = useCallback((name: string, path: string) => {
-    asked.current.add(name);
-    setPaths((known) => (known.get(name) === path ? known : new Map(known).set(name, path)));
-  }, []);
+  }, [api, vault, scope, key, wanted, round]);
+  /** What the server answered for a name asked elsewhere, in this scope. */
+  const learn = useCallback(
+    (name: string, path: string) => {
+      if (asked.current.scope === scope) asked.current.names.add(name);
+      setHeld((was) => ({
+        scope,
+        paths: new Map(was.scope === scope ? was.paths : NO_PATHS).set(name, path),
+      }));
+    },
+    [scope],
+  );
   /** Asks again for the names that failed. */
   const retry = useCallback(() => {
-    setPaths((known) => {
-      const kept = new Map(known);
-      for (const [name, path] of known) {
+    setHeld((was) => {
+      const kept = new Map(was.paths);
+      for (const [name, path] of was.paths) {
         if (path !== null) continue;
         kept.delete(name);
-        asked.current.delete(name);
+        asked.current.names.delete(name);
       }
-      return kept;
+      return { scope: was.scope, paths: kept };
     });
     setRound((n) => n + 1);
   }, []);
-  return { paths, learn, retry };
+  return { paths: held.scope === scope ? held.paths : NO_PATHS, learn, retry };
 }
 
 interface Quote {
@@ -243,6 +276,8 @@ interface Quote {
 function useQuote(
   vault: string | null,
   source: string | null,
+  /** Whether a citation on show has `source` as its name: only then is it rewritten. */
+  named: boolean,
   paths: Paths,
   onPath: (asked: string, path: string) => void,
 ) {
@@ -257,9 +292,11 @@ function useQuote(
       ? read.data
       : undefined;
   const path = mine ? loc?.note : undefined;
+  // A source that no citation on show names leaves the address as it is until the next
+  // action (design/second-mind/SELECTION.md, section 1).
   useEffect(() => {
-    if (path !== undefined && source !== null && path !== source) onPath(source, path);
-  }, [path, source, onPath]);
+    if (named && path !== undefined && source !== null && path !== source) onPath(source, path);
+  }, [named, path, source, onPath]);
   const title = useMemo(
     () => (mine && path !== undefined ? noteTitle(textByLine(mine), path) : undefined),
     [mine, path],
@@ -369,14 +406,14 @@ function StampFact({ side }: { side: Side }) {
     case 'stamped':
       return <span className="tabular-nums">{fact.written}</span>;
     case 'same':
-      return <span className="tabular-nums">{fact.written}, the day it took effect</span>;
+      return <span className="tabular-nums">{fact.written}, the day its range starts</span>;
     case 'ahead':
       return (
         <span className="tabular-nums">
           {fact.written},{' '}
           {fact.days === undefined
-            ? 'before it took effect'
-            : `${dayCount(fact.days)} before it took effect`}
+            ? 'before its range starts'
+            : `${dayCount(fact.days)} before its range starts`}
         </span>
       );
     case 'late':
@@ -385,8 +422,8 @@ function StampFact({ side }: { side: Side }) {
           <span className="tabular-nums">
             {fact.written},{' '}
             {fact.days === undefined
-              ? 'after it took effect'
-              : `${dayCount(fact.days)} after it took effect`}
+              ? 'after its range starts'
+              : `${dayCount(fact.days)} after its range starts`}
           </span>
           <span className="rounded-sm border border-warning bg-warning-soft px-2 text-sm font-medium text-warning">
             Backdated
@@ -644,7 +681,13 @@ function OpenComparison({
     return [...new Set(targets.filter((s) => s.resolved).map((s) => s.target))];
   }, [change, after, alone]);
   const unasked = names.filter((name) => name !== at.source);
-  const { paths, learn, retry } = usePaths(vault, unasked, at.source !== null);
+  const checksum = data && 'checksum' in data.loc ? data.loc.checksum : '';
+  const { paths, learn, retry } = usePaths(
+    vault,
+    `${note}\n${checksum}`,
+    unasked,
+    at.source !== null,
+  );
   const onPath = useCallback(
     (asked: string, path: string) => {
       learn(asked, path);
@@ -652,7 +695,13 @@ function OpenComparison({
     },
     [learn, set],
   );
-  const quote = useQuote(vault, at.source, paths, onPath);
+  const quote = useQuote(
+    vault,
+    at.source,
+    at.source !== null && names.includes(at.source),
+    paths,
+    onPath,
+  );
   const cited = names.some((name) => cites(name, quote));
   // Not yet known whether a citation names the open source, or it could not be asked.
   const finding = at.source !== null && !cited && unasked.some((name) => !paths.has(name));
@@ -672,7 +721,9 @@ function OpenComparison({
 
   const stated = asOf === null ? null : (resolved ?? asOf);
   const day = stated === null ? null : (asOfDay(stated) ?? stated.slice(0, 10));
-  const today = currentDay(lines.map((l) => l.line.written));
+  // Today as the server stamps it, from every line on show: a replacement read from
+  // another note counts as the note's own lines do.
+  const today = currentDay([...lines.map((l) => l.line.written), after?.line.written]);
   const title = data ? noteTitle(textByLine(data), note) : null;
   const heading = useId();
   const { ref, room } = useCovered();
@@ -715,6 +766,24 @@ function OpenComparison({
       document.removeEventListener('keydown', onKey);
     };
   }, [overlayOpen, openSource, set, ref]);
+
+  // When the open source goes and takes the focus with it, as on the browser's Back, the
+  // focus returns to its citation (design/second-mind/SELECTION.md, section 3).
+  const lastOpen = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (openSource) {
+      const open = [
+        ...(ref.current?.querySelectorAll<HTMLElement>(
+          'button[data-source][aria-expanded="true"]',
+        ) ?? []),
+      ];
+      lastOpen.current = open.find((button) => button === opener.current) ?? open[0] ?? null;
+      return;
+    }
+    const to = lastOpen.current;
+    lastOpen.current = null;
+    if (to && focusLost()) (to.isConnected ? to : top.current)?.focus();
+  });
 
   const shared = { day, today, asOf, viewer: session.caller.actor, quote, onSource };
   const part = data?.truncated ? 'the part of this note that was read' : 'this note';
@@ -808,7 +877,12 @@ function OpenComparison({
     );
   } else {
     const unnamed = unnamedChanges(lines);
-    const elsewhere = alone ? replacesElsewhere(alone.line, lines) : [];
+    // What the selected line's own pointers say it replaces, when its details are whole.
+    const says =
+      alone && !alone.line.cut
+        ? replaces(alone.line, lines, { path: note, title: title ?? note })
+        : null;
+    const pointers = says ? says.here + says.unread + says.elsewhere.length + says.unresolved : 0;
     let none: string;
     if (stale) {
       none =
@@ -817,12 +891,15 @@ function OpenComparison({
       none = `The selected line is not among the lines read from ${part}, so nothing is said here about what replaced it.`;
     } else if (alone?.line.cut) {
       none =
-        'The server cut some details of the selected line, so whether a line replaced it is not known here.';
+        'The server cut some details of the selected line, so whether a line replaced it, and what it replaces, are not known here.';
     } else if (alone && (alone.line.superseded_by?.length ?? 0) > 0) {
       none =
         'The selected line is marked as replaced, but its replacement cannot be named here, so there is no pair to show.';
     } else if (alone) {
-      none = `Nothing has replaced the selected line, and it replaces no line of ${part}.`;
+      none =
+        pointers === 0
+          ? 'Nothing has replaced the selected line, and it names no line that it replaces.'
+          : 'Nothing has replaced the selected line.';
     } else if (unnamed > 0) {
       none = `${unnamed === 1 ? 'A line' : `${String(unnamed)} lines`} of ${part} ${unnamed === 1 ? 'is' : 'are'} marked as replaced, but the replacement cannot be named here, so there is no pair to show.`;
     } else if (lines.some((l) => l.line.cut)) {
@@ -833,10 +910,27 @@ function OpenComparison({
     body = (
       <>
         <p className="text-md text-fg">{none}</p>
-        {elsewhere.length > 0 ? (
+        {says && says.here > 0 ? (
           <p className="text-md text-fg">
-            It replaces a line of {elsewhere.map((name) => `“${name}”`).join(' and ')}, which is not
-            this note: select that note to see the two side by side.
+            It names a line of this note as the one it replaces, but that line is not marked as
+            replaced by it in what was read, so there is no pair to show.
+          </p>
+        ) : null}
+        {says && says.unread > 0 ? (
+          <p className="text-md text-fg">
+            It names a line of this note as the one it replaces, and that line is not among the
+            lines read.
+          </p>
+        ) : null}
+        {says && says.elsewhere.length > 0 ? (
+          <p className="text-md text-fg">
+            It replaces a line of {says.elsewhere.map((name) => `“${name}”`).join(' and ')}, which
+            is not this note: select that note to see the two side by side.
+          </p>
+        ) : null}
+        {says && says.unresolved > 0 ? (
+          <p className="text-md text-fg">
+            It names a line to replace that the server could not find.
           </p>
         ) : null}
         {changes.length > 0 ? (

@@ -45,8 +45,9 @@ applied, and no start is claimed for it. A stamp that is a month or a year is he
 a day only when the whole of it is before or after that day; otherwise the sheet says that
 it does not tell.
 
-Words are marked on lines of up to 300 words whose text was read; otherwise both lines are
-shown whole and the sheet says that nothing is marked.
+Words are marked on lines of up to 300 words whose text was read (marks of punctuation are
+compared and not counted); otherwise both lines are shown whole and the sheet says that
+nothing is marked.
 
 A selected line that is part of no change is shown alone, with the same rows.
 
@@ -75,7 +76,9 @@ what could have been known is specified, not built, in
   as cited, and replaced by the path once `read` has answered, in the same history entry.
   Which citation holds the open source is asked of the server, with a `read` of one line for
   each name cited on the sides shown: a title rebuilt from a source's first lines is not
-  taken for it. A source that neither side cites is not shown.
+  taken for it. The answers are kept for the note as it was read, and only while a source
+  is open. A source that neither side cites is not shown, and its name stays in the address
+  as written.
 - The comparison's own writes set these two parameters and leave every other one as it is.
   A change of day goes through the scrubber, which writes the address as the Atlas does on
   any of its own actions (`src/atlas/url.ts`), keeping the parameters the Atlas reads.
@@ -83,13 +86,16 @@ what could have been known is specified, not built, in
   is dropped; with no note selected the comparison is closed.
 - Opened from the scrubber's button, the sheet takes the focus at its heading. Escape closes
   the open source, then the comparison, before the Atlas lets go of the line. Focus returns
-  to the citation the source was opened from, and then to the button.
+  to the citation the source was opened from, and then to the button, also when the
+  browser's Back closes them.
 
 ## Limits
 
 - The before side is a line of the selected note. A replacement in another note of the same
   vault is read from there. A line that replaces a line of another note is not paired from
-  its own note: the sheet names that note, where the pair is shown.
+  its own note: the sheet names that note, where the pair is shown. What a selected line
+  replaces is read from its own `supersedes` pointers, and a line of this note that was not
+  read, or that lost its details, is said to be so.
 - A line marked as replaced by a line the server gives no id is said to be replaced, with
   no pair to show.
 - A note longer than one `read` (2,000 lines) is compared over what was read, and the sheet

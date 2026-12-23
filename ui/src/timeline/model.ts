@@ -46,16 +46,48 @@ export function unnamedChanges(lines: readonly Side[]): number {
     .length;
 }
 
+/** A note as a pointer may name it: by its path or by its title. */
+export interface NoteName {
+  path: string;
+  title: string;
+}
+
+/** What a line's own `supersedes` pointers say it replaces, against the lines read. */
+export interface Replaces {
+  /** Lines of this note that were read. */
+  here: number;
+  /** Lines of this note that are not among the lines read. */
+  unread: number;
+  /** Other notes it replaces a line of, as the pointers name them. */
+  elsewhere: string[];
+  /** Pointers the server could not resolve. */
+  unresolved: number;
+}
+
+const bare = (name: string) =>
+  name
+    .trim()
+    .replace(/^\.?\//, '')
+    .replace(/\.md$/i, '')
+    .toLowerCase();
+
 /**
- * The notes a line says it replaces a line of, when that line is not among `lines`: the
- * pair is then shown from that note, where the replaced line is.
+ * What a line says it replaces. A pointer names its note by title or by path: one that
+ * names another note is elsewhere whatever ids this note holds, and one that names this
+ * note and a line that was not read is unread, not elsewhere.
  */
-export function replacesElsewhere(line: ObsLine, lines: readonly Side[]): string[] {
-  const here = new Set(lines.map((side) => side.line.loc.line_id));
-  const notes = line.pointers
-    .filter((p) => p.type === 'supersedes' && p.resolved && !here.has(p.line_id))
-    .map((p) => p.target);
-  return [...new Set(notes)];
+export function replaces(line: ObsLine, lines: readonly Side[], self: NoteName): Replaces {
+  const read = new Set(lines.map((side) => side.line.loc.line_id));
+  const out: Replaces = { here: 0, unread: 0, elsewhere: [], unresolved: 0 };
+  for (const p of line.pointers) {
+    if (p.type !== 'supersedes') continue;
+    if (!p.resolved) out.unresolved += 1;
+    else if (bare(p.target) !== bare(self.path) && bare(p.target) !== bare(self.title)) {
+      if (!out.elsewhere.includes(p.target)) out.elsewhere.push(p.target);
+    } else if (read.has(p.line_id)) out.here += 1;
+    else out.unread += 1;
+  }
+  return out;
 }
 
 // ---- the address ----
@@ -264,37 +296,41 @@ export function stampedBy(line: Pick<ObsLine, 'written'>, day: string): Stamped 
 /** Which side of the pair a sentence is about. */
 type Role = 'earlier line' | 'replacement';
 
-/** "The replacement took effect on … and is stamped …, 22 days later." */
+/**
+ * "The replacement applies from … and is stamped …, 22 days later." The start is given as
+ * the start of a range, not as something that has happened: it can be a day to come.
+ */
 export function recordingText(role: Role, line: Dates): string {
   const the = `The ${role}`;
   const { valid } = line;
   const fact = recording(line);
   const gap = (days: number | undefined, word: string) =>
     days === undefined ? `, which is ${word}` : `, ${dayCount(days)} ${word}`;
+  const never = neverApplied(valid);
   const start = !valid
     ? null
-    : neverApplied(valid)
+    : never
       ? `${the} never applied: it would start on ${valid.from}, and its range ends on ${valid.to ?? ''}.`
-      : `${the} took effect on ${valid.from}`;
+      : `${the} applies from ${valid.from}`;
   switch (fact.kind) {
     case 'late':
-      return `${the} took effect on ${fact.from} and is stamped ${fact.written}${gap(fact.days, 'later')}.`;
+      return `${the} applies from ${fact.from} and is stamped ${fact.written}${gap(fact.days, 'later')}.`;
     case 'ahead':
-      return `${the} is stamped ${fact.written}${gap(fact.days, 'before')} it took effect on ${fact.from}.`;
+      return `${the} is stamped ${fact.written}${gap(fact.days, 'before')} its range starts, on ${fact.from}.`;
     case 'same':
-      return `${the} is stamped ${fact.written}, the day it took effect.`;
+      return `${the} is stamped ${fact.written}, the day its range starts.`;
     case 'stamped':
       if (start === null) {
         return `${the} is stamped ${fact.written}. It has no effective date, so nothing says from when it applies.`;
       }
-      return valid && neverApplied(valid)
+      return never
         ? `${start} It is stamped ${fact.written}.`
         : `${start} and is stamped ${fact.written}.`;
     case 'unknown':
       if (start === null) {
         return `${the} has no effective date and no stamp: when it applied and when it was written down are both unknown.`;
       }
-      return valid && neverApplied(valid)
+      return never
         ? `${start} It has no stamp, so when it was written down is unknown.`
         : `${start}. It has no stamp, so when it was written down is unknown.`;
   }
@@ -451,7 +487,9 @@ export function changedWords(
   const a = tokens(before);
   const b = tokens(after);
   const [wordsA, wordsB] = [words(a), words(b)];
-  if (wordsA.length > DIFF_WORDS || wordsB.length > DIFF_WORDS) return unmarked(before, after);
+  // The limit is in words: a mark of punctuation is compared, and not counted.
+  const count = (all: readonly string[]) => all.filter((t) => /[\p{L}\p{N}]/u.test(t)).length;
+  if (count(wordsA) > DIFF_WORDS || count(wordsB) > DIFF_WORDS) return unmarked(before, after);
   const [keptA, keptB] = align(wordsA, wordsB);
   return { before: mark(a, keptA), after: mark(b, keptB), marked: true };
 }
