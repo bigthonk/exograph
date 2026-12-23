@@ -1,12 +1,13 @@
 // The comparison's part of the atlas's address: `compare` holds both sides of the pair,
-// and `source` the source whose text is open. Both are written with the rest of the
-// address as the atlas writes it (src/atlas/url.ts), so the vault, the folder, the note,
-// the line and the day stay as they are, and Back or a reload shows the same comparison.
+// and `source` the source whose text is open. Only these two are written: every other
+// parameter stays as it is, the ones the atlas does not read too
+// (design/second-mind/SELECTION.md, section 1), so the vault, the folder, the note, the
+// line and the day are kept, and Back or a reload shows the same comparison.
 
 import { useCallback, useMemo } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 
-import { atlasSearch, readAtlasLocation, type AtlasLocation } from '../atlas/url';
+import { readAtlasLocation, type AtlasLocation } from '../atlas/url';
 
 export interface ComparisonAddress {
   /** What the address selects and compares. */
@@ -24,11 +25,17 @@ export function useComparisonAddress(): ComparisonAddress {
   const at = useMemo(() => readAtlasLocation(new URLSearchParams(search)), [search]);
   const set = useCallback<ComparisonAddress['set']>(
     (patch, how = 'push') => {
-      const next = atlasSearch({ ...at, ...patch });
-      if (next === atlasSearch(at)) return;
-      void navigate({ pathname, search: next }, { replace: how === 'replace' });
+      const next = new URLSearchParams(search);
+      for (const key of ['compare', 'source'] as const) {
+        const value = patch[key];
+        if (value === undefined) continue;
+        if (value === null) next.delete(key);
+        else next.set(key, value);
+      }
+      if (next.toString() === new URLSearchParams(search).toString()) return;
+      void navigate({ pathname, search: next.toString() }, { replace: how === 'replace' });
     },
-    [at, navigate, pathname],
+    [search, navigate, pathname],
   );
   return { at, set };
 }

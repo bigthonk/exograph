@@ -1,11 +1,13 @@
 // The scrubber's comparison view (#417): one change of the selected note as a before
 // and after pair, each side with its words, its author, its evidence and its three
-// dates kept apart: when it applies, when it was said, and when its stamp says it was
-// written down. The scrubber's day says which side applies then, and whether that side
-// had been written by then. The pair and the open source live in the address
+// dates kept apart: when it applies, when it was said, and the day of its stamp. The
+// scrubber's day says which side applies then, and whether that side's stamp is of that
+// day or before. A stamp is shown as a stamp: it is what the line says about when it was
+// written down, not proof of it. The pair and the open source live in the address
 // (address.ts); the day is the scrubber's own, read and set through its props.
 
 import {
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -45,7 +47,7 @@ import {
   rawLine,
   textByLine,
 } from '../provenance';
-import { currentText, locatorText } from '../provenance/plain';
+import { locatorText } from '../provenance/plain';
 import { useComparisonAddress } from './address';
 import {
   COMPARE_OPEN,
@@ -57,11 +59,13 @@ import {
   effectText,
   hindsight,
   isDay,
+  neverApplied,
   pickChange,
+  rangeText,
   readCompare,
   recording,
   recordingText,
-  writtenText,
+  stampText,
   type Side,
   type WordPart,
 } from './model';
@@ -129,7 +133,7 @@ export interface ComparisonProps {
 export function ComparisonPanel(props: ComparisonProps) {
   const { at } = useComparisonAddress();
   if (at.compare === null || at.vault === null || at.note === null) return null;
-  return <OpenComparison {...props} vault={at.vault} note={at.note} />;
+  return <OpenComparison key={at.vault} {...props} vault={at.vault} note={at.note} />;
 }
 
 /**
@@ -169,14 +173,22 @@ interface Quote {
   /** The note the answer is of. */
   path: string | undefined;
   title: string | undefined;
+  /** The paths the server gave for the names citations were opened by, this visit. */
+  paths: ReadonlyMap<string, string>;
 }
 
 /**
  * The text of the source the address names. A citation names its source by title or by
  * path; the answer says which note that is, and the address then holds its path
- * (design/second-mind/SELECTION.md, section 1), in the same history entry.
+ * (design/second-mind/SELECTION.md, section 1), in the same history entry. `onPath`
+ * hears the name asked for and the path answered.
  */
-function useQuote(vault: string | null, source: string | null, onPath: (path: string) => void) {
+function useQuote(
+  vault: string | null,
+  source: string | null,
+  paths: ReadonlyMap<string, string>,
+  onPath: (asked: string, path: string) => void,
+) {
   const read = useToolQuery(
     'read',
     vault !== null && source !== null ? { vault, note: source, max_lines: QUOTE_LINES } : null,
@@ -189,21 +201,28 @@ function useQuote(vault: string | null, source: string | null, onPath: (path: st
       : undefined;
   const path = mine ? loc?.note : undefined;
   useEffect(() => {
-    if (path !== undefined && source !== null && path !== source) onPath(path);
+    if (path !== undefined && source !== null && path !== source) onPath(source, path);
   }, [path, source, onPath]);
   const title = useMemo(
     () => (mine && path !== undefined ? noteTitle(textByLine(mine), path) : undefined),
     [mine, path],
   );
-  const quote: Quote = { source, read, data: mine, path, title };
+  const quote: Quote = { source, read, data: mine, path, title, paths };
   return quote;
 }
 
-/** Whether a citation names the open source: by the name in the address, its path or its title. */
+/**
+ * Whether a citation names the open source: by the name in the address, by the path
+ * the server gave for the citation's name, or by the title the source's beginning
+ * gives. A source that no citation shown is known to name is still shown, under the
+ * pair (`OpenSource`), so its text and a failure to read it are never out of sight.
+ */
 function cites(target: string, quote: Quote): boolean {
-  const { source, path, title } = quote;
+  const { source, path, title, paths } = quote;
   if (source === null) return false;
   if (target === source || barePath(target) === barePath(source)) return true;
+  const known = paths.get(target);
+  if (known !== undefined) return known === source || known === path;
   if (path !== undefined && barePath(target) === barePath(path)) return true;
   return title !== undefined && title.toLowerCase() === target.trim().toLowerCase();
 }
@@ -288,11 +307,11 @@ function Unknown({ children }: { children: ReactNode }) {
   return <span className="text-fg-muted italic">{children}</span>;
 }
 
-function WrittenFact({ side }: { side: Side }) {
+function StampFact({ side }: { side: Side }) {
   const fact = recording(side.line);
   switch (fact.kind) {
     case 'unknown':
-      return <Unknown>Unknown: the line has no stamp</Unknown>;
+      return <Unknown>None: when the line was written down is unknown</Unknown>;
     case 'stamped':
       return <span className="tabular-nums">{fact.written}</span>;
     case 'same':
@@ -300,14 +319,20 @@ function WrittenFact({ side }: { side: Side }) {
     case 'ahead':
       return (
         <span className="tabular-nums">
-          {fact.written}, {dayCount(fact.days)} before it took effect
+          {fact.written},{' '}
+          {fact.days === undefined
+            ? 'before it took effect'
+            : `${dayCount(fact.days)} before it took effect`}
         </span>
       );
     case 'late':
       return (
         <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span className="tabular-nums">
-            {fact.written}, {dayCount(fact.days)} after it took effect
+            {fact.written},{' '}
+            {fact.days === undefined
+              ? 'after it took effect'
+              : `${dayCount(fact.days)} after it took effect`}
           </span>
           <span className="rounded-sm border border-warning bg-warning-soft px-2 text-sm font-medium text-warning">
             Backdated
@@ -329,9 +354,9 @@ interface SideProps {
   today: string;
   asOf: string | null;
   viewer: string;
-  startOf: (loc: NoteLoc) => string | undefined;
   quote: Quote;
-  onSource: (target: string | null) => void;
+  /** Opens the source a citation names, or closes it with null; `from` is the citation. */
+  onSource: (target: string | null, from: HTMLElement) => void;
 }
 
 function SideCard({
@@ -343,7 +368,6 @@ function SideCard({
   today,
   asOf,
   viewer,
-  startOf,
   quote,
   onSource,
 }: SideProps) {
@@ -352,6 +376,7 @@ function SideCard({
   const effective = raw === undefined ? undefined : parseLine(raw).effective;
   const nothing =
     line.sources.length === 0 && line.anchors.length === 0 && line.unsourced === undefined;
+  const replaced = (line.superseded_by?.length ?? 0) > 0;
   return (
     <article
       aria-labelledby={heading}
@@ -373,7 +398,7 @@ function SideCard({
         <Fact term="Applies">
           {line.valid ? (
             <span className="tabular-nums">
-              {currentText(line, { raw, startOf })}
+              {rangeText(line.valid, replaced)}
               {raw === undefined || effective
                 ? ''
                 : ' (counted from the day it was said: it names no effective date)'}
@@ -389,19 +414,25 @@ function SideCard({
             <Unknown>Unknown: no date on the line</Unknown>
           )}
         </Fact>
-        <Fact term="Written down">
-          <WrittenFact side={side} />
+        <Fact term="Stamp">
+          <StampFact side={side} />
         </Fact>
         <Fact term={day === null ? 'Now' : `On ${day}`}>
           <span className="flex flex-col">
             <span>{effectText(line, day, today)}</span>
-            {day === null ? null : <span>{writtenText(line, day)}</span>}
+            {day === null ? null : <span>{stampText(line, day)}</span>}
           </span>
         </Fact>
       </Facts>
       <div className="flex flex-col gap-2">
         <h5 className="text-xs text-fg-subtle uppercase">Evidence</h5>
-        {nothing ? <p className="text-fg-muted">This line cites no source and no code.</p> : null}
+        {line.cut ? (
+          <p className="text-fg-muted">
+            The server cut some details of this line, so what it cites may not all be listed.
+          </p>
+        ) : nothing ? (
+          <p className="text-fg-muted">This line cites no source and no code.</p>
+        ) : null}
         {line.sources.length > 0 ? (
           <ul className="flex flex-col gap-2" aria-label={`Sources of the ${role}`}>
             {line.sources.map((source, i) => {
@@ -415,8 +446,8 @@ function SideCard({
                       aria-expanded={open}
                       data-source={source.target}
                       className={`min-h-6 text-left ${LINK}`}
-                      onClick={() => {
-                        onSource(open ? null : source.target);
+                      onClick={(event) => {
+                        onSource(open ? null : source.target, event.currentTarget);
                       }}
                     >
                       {source.target}
@@ -476,12 +507,17 @@ function SideCard({
 
 // ---- the panel ----
 
-/** Days the pair itself names, to move the scrubber to: none later than today. */
+/**
+ * Days the pair itself names, to move the scrubber to: none later than today, and no
+ * start of a line that never applied.
+ */
 function jumps(before: Side, after: Side | undefined, today: string) {
+  const start = (side: Side | undefined) =>
+    side && !neverApplied(side.line.valid) ? side.line.valid?.from : undefined;
   const named: Array<[string | undefined, string]> = [
-    [before.line.valid?.from, 'the earlier line took effect'],
-    [after?.line.valid?.from, 'the replacement took effect'],
-    [after?.line.written, 'the replacement was written down'],
+    [start(before), 'start of the earlier line'],
+    [start(after), 'start of the replacement'],
+    [after?.line.written, 'stamp of the replacement'],
   ];
   const days = new Map<string, string[]>();
   for (const [day, what] of named) {
@@ -492,7 +528,23 @@ function jumps(before: Side, after: Side | undefined, today: string) {
 }
 
 const CAVEAT =
-  'These dates are read from the lines as the vault holds them today. A stamp is the day a line says it was written down, and a line without one is given no date from anywhere else. This is not the note as it stood on an earlier day: a line edited or removed since does not appear.';
+  'These dates are read from the lines as the vault holds them today. A stamp is the day a line says it was written down: it does not prove when the vault first held the line, and a line without one is given no date from anywhere else. This is not the note as it stood on an earlier day: a line edited or removed since does not appear.';
+
+/** The open source when no citation shown is known to name it: its text, or why not. */
+function OpenSource({ quote, vault, asOf }: { quote: Quote; vault: string; asOf: string | null }) {
+  const heading = useId();
+  return (
+    <section
+      aria-labelledby={heading}
+      className="flex flex-col gap-2 rounded-md border border-line bg-surface p-3"
+    >
+      <h4 id={heading} className="text-xs text-fg-subtle uppercase">
+        Open source
+      </h4>
+      <QuoteText quote={quote} vault={vault} at={undefined} asOf={asOf} />
+    </section>
+  );
+}
 
 function OpenComparison({
   asOf,
@@ -516,15 +568,6 @@ function OpenComparison({
     () => (data ? (data.lines ?? []).map((line) => ({ line, raw: rawLine(data, line) })) : []),
     [data],
   );
-  const startOf = useMemo(() => {
-    const starts = new Map<string, string>();
-    for (const { line } of lines) {
-      if (line.loc.line_id && line.valid)
-        starts.set(`${line.loc.note}\n${line.loc.line_id}`, line.valid.from);
-    }
-    return (loc: NoteLoc) =>
-      loc.vault === vault ? starts.get(`${loc.note}\n${loc.line_id ?? ''}`) : undefined;
-  }, [lines, vault]);
   const changes = useMemo(() => changesOf(lines), [lines]);
   const index = pickChange(changes, readCompare(at.compare), at.line);
   const change = changes[index];
@@ -549,15 +592,22 @@ function OpenComparison({
     return answer && line ? { line, raw: rawLine(answer, line) } : undefined;
   }, [here, change, elsewhere.loading, elsewhere.data]);
 
-  const setPath = useMemo(
-    () => (path: string) => {
+  // The path the server gave for each name a citation was opened by, so the citation
+  // still counts as open once the address holds the path.
+  const [paths, setPaths] = useState<ReadonlyMap<string, string>>(new Map());
+  const onPath = useCallback(
+    (asked: string, path: string) => {
+      setPaths((known) => (known.get(asked) === path ? known : new Map(known).set(asked, path)));
       set({ source: path }, 'replace');
     },
     [set],
   );
-  const quote = useQuote(vault, at.source, setPath);
+  const quote = useQuote(vault, at.source, paths, onPath);
+  // The citation a source was opened from, to give the focus back to.
+  const opener = useRef<HTMLElement | null>(null);
   // Opening a source names both sides too, so the address alone restores what is shown.
-  const onSource = (target: string | null) => {
+  const onSource = (target: string | null, from: HTMLElement) => {
+    opener.current = target === null ? null : from;
     set({ compare: change ? compareValue(change) : at.compare, source: target });
   };
 
@@ -579,9 +629,11 @@ function OpenComparison({
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       event.preventDefault();
       if (openSource) {
-        const opened = ref.current?.querySelector<HTMLElement>(
-          'button[data-source][aria-expanded="true"]',
-        );
+        const from = opener.current?.isConnected ? opener.current : null;
+        const opened =
+          from ??
+          ref.current?.querySelector<HTMLElement>('button[data-source][aria-expanded="true"]');
+        opener.current = null;
         set({ source: null });
         opened?.focus();
       } else {
@@ -595,7 +647,13 @@ function OpenComparison({
     };
   }, [overlayOpen, openSource, set, ref]);
 
-  const shared = { day, today, asOf, viewer: session.caller.actor, startOf, quote, onSource };
+  const shared = { day, today, asOf, viewer: session.caller.actor, quote, onSource };
+  // Whether a citation on show holds the open source; if none does, it is shown below.
+  const shown = [change?.before, change ? after : alone].flatMap(
+    (side) => side?.line.sources ?? [],
+  );
+  const cited = shown.some((source) => source.resolved && cites(source.target, quote));
+  const part = data?.truncated ? 'the part of this note that was read' : 'this note';
   let body: ReactNode;
   if (read.error && !read.loading) {
     body = <ServerError error={read.error} onRetry={read.reload} />;
@@ -632,7 +690,7 @@ function OpenComparison({
               }}
             >
               <span className="whitespace-nowrap tabular-nums">{jump}</span>{' '}
-              <span className="font-normal text-fg-muted">when {what.join(' and ')}</span>
+              <span className="font-normal text-fg-muted">{what.join(' and ')}</span>
             </Button>
           ))}
         </div>
@@ -679,8 +737,8 @@ function OpenComparison({
       <>
         <p className="text-md text-fg">
           {changes.length === 0
-            ? 'No line of this note has been replaced, so there is no before and after to compare.'
-            : 'Nothing has replaced the selected line, and it replaces no line of this note.'}
+            ? `No line of ${part} has been replaced, so there is no before and after to compare.`
+            : `Nothing has replaced the selected line, and it replaces no line of ${part}.`}
         </p>
         {changes.length > 0 ? (
           <p>
@@ -763,6 +821,9 @@ function OpenComparison({
         </Button>
       </div>
       {body}
+      {data && at.source !== null && !cited ? (
+        <OpenSource quote={quote} vault={vault} asOf={asOf} />
+      ) : null}
       {data?.truncated ? (
         <p className="text-fg-muted">
           This note is longer than one read, so only its beginning was compared: a change further

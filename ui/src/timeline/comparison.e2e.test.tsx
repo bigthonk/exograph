@@ -11,7 +11,8 @@ import { beforeEach, expect, it } from 'vitest';
 import type { ReadResult } from '../api/generated';
 import { quietCanvas, renderApp } from '../atlas/test-helpers';
 import { HARBOR_LINES, HARBOR_NOTE, HARBOR_READ } from './harbor';
-import { SHIPPING_NOTE, harborClient, without } from './test-helpers';
+import { ApiError } from '../api/client';
+import { QUAY_VAULT, SHIPPING_NOTE, harborClient, without } from './test-helpers';
 
 beforeEach(quietCanvas);
 
@@ -59,13 +60,13 @@ it('shows a backdated correction as a pair, with its effect and its write date a
 
   // On the day shown: 80 applies by its dates, and had not been written.
   expect(after.getByText('Applies on 2026-02-20')).toBeVisible();
-  expect(after.getByText('Not yet written on 2026-02-20')).toBeVisible();
+  expect(after.getByText('Stamped after 2026-02-20')).toBeVisible();
   expect(before.getByText('No longer in effect on 2026-02-20')).toBeVisible();
-  expect(before.getByText('Written by 2026-02-20')).toBeVisible();
+  expect(before.getByText('Stamped on or before 2026-02-20')).toBeVisible();
   const panel = await comparison();
   expect(
     panel.getByText(
-      'The replacement took effect on 2026-02-16 and was written down on 2026-03-10, 22 days later.',
+      'The replacement took effect on 2026-02-16 and is stamped 2026-03-10, 22 days later.',
     ),
   ).toBeVisible();
   expect(
@@ -87,6 +88,16 @@ it('keeps both sides and the selected vault and folder when a quote is opened', 
     await after.findByText(/from Monday the 16th the Harbor refund limit is 80 euros/),
   ).toBeVisible();
   expect(after.getByText('Harbor call 2026-02-13 · message 1')).toBeVisible();
+  // The source is read in the selected vault, and so is everything else: another vault
+  // holds a source at the same path, with other words.
+  expect(client.asked).toContainEqual({
+    vault: 'team/harbor',
+    note: 'Harbor call 2026-02-13',
+    max_lines: 40,
+  });
+  expect(client.asked.map((read) => read.vault)).not.toContain(QUAY_VAULT);
+  expect(new Set(client.asked.map((read) => read.vault))).toEqual(new Set(['team/harbor']));
+  expect(screen.queryByText(/Quay refund limit/)).toBeNull();
   // Both sides stay, and the address names them, the vault, the folder and the day.
   expect((await side(/^Before/)).getByText('50', { selector: 'mark' })).toBeVisible();
   await waitFor(() => {
@@ -132,20 +143,16 @@ it('moves the scrubber to the days the pair names, and keeps the comparison', as
   const router = renderApp(harborClient(), `/atlas?${NOTE}&compare=${PAIR}&as_of=2026-02-20`);
   const panel = await comparison();
   const days = within(await panel.findByRole('group', { name: 'View the map as of' }));
-  await user.click(
-    days.getByRole('button', { name: '2026-03-10 when the replacement was written down' }),
-  );
+  await user.click(days.getByRole('button', { name: '2026-03-10 stamp of the replacement' }));
   await waitFor(() => {
     expect(address(router)).toMatchObject({ compare: PAIR, as_of: '2026-03-10' });
   });
   const after = await side(/^After/);
-  expect(await after.findByText('Written by 2026-03-10')).toBeVisible();
+  expect(await after.findByText('Stamped on or before 2026-03-10')).toBeVisible();
   expect(screen.queryByText(/not what had been written by then/)).toBeNull();
   expect(await screen.findByTestId('atlas-as-of')).toHaveTextContent('2026-03-10');
   // The day before the change took effect: the earlier line applies, and was written.
-  await user.click(
-    days.getByRole('button', { name: '2026-02-02 when the earlier line took effect' }),
-  );
+  await user.click(days.getByRole('button', { name: '2026-02-02 start of the earlier line' }));
   const before = await side(/^Before/);
   expect(await before.findByText('Applies on 2026-02-02')).toBeVisible();
   expect((await side(/^After/)).getByText('Not yet in effect on 2026-02-02')).toBeVisible();
@@ -165,7 +172,7 @@ it('leaves an unknown date unknown', async () => {
   );
   const panel = await comparison();
   const courier = within(await panel.findByRole('article', { name: 'The selected line' }));
-  expect(courier.getByText('Unknown: the line has no stamp')).toBeVisible();
+  expect(courier.getByText('None: when the line was written down is unknown')).toBeVisible();
   expect(courier.getByText('No stamp: unknown whether written by 2026-02-20')).toBeVisible();
   expect(courier.getByText('Applies on 2026-02-20')).toBeVisible();
   expect(
@@ -211,12 +218,12 @@ it('says what is unknown about a replacement with no stamp or no dates', async (
     ),
   ).toBeVisible();
   let after = await side(/^After/);
-  expect(after.getByText('Unknown: the line has no stamp')).toBeVisible();
+  expect(after.getByText('None: when the line was written down is unknown')).toBeVisible();
   expect(after.getByText('No stamp: unknown whether written by 2026-02-20')).toBeVisible();
   expect(screen.queryByText('Backdated')).toBeNull();
   expect(screen.queryByText(/not what had been written by then/)).toBeNull();
   // No button offers a day nobody recorded.
-  expect(screen.queryByRole('button', { name: /was written down/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: /stamp/ })).toBeNull();
   first.dispose();
   document.body.replaceChildren();
 
@@ -227,7 +234,7 @@ it('says what is unknown about a replacement with no stamp or no dates', async (
   panel = await comparison();
   expect(
     await panel.findByText(
-      'The replacement was written down on 2026-03-10. It has no effective date, so nothing says from when it applies.',
+      'The replacement is stamped 2026-03-10. It has no effective date, so nothing says from when it applies.',
     ),
   ).toBeVisible();
   after = await side(/^After/);
@@ -322,6 +329,22 @@ it('keeps the comparison and drops the pair when another note is selected, and c
     expect(screen.queryByRole('region', { name: /^Before and after/ })).toBeNull();
   });
   expect(screen.getByRole('button', { name: 'Compare' })).toHaveAttribute('aria-disabled', 'true');
+});
+
+it('lets go of a source in the address with the note it was opened on, compared or not', async () => {
+  const user = userEvent.setup();
+  const router = renderApp(harborClient(), `/atlas?${NOTE}&source=${encodeURIComponent(CALL)}`);
+  await screen.findByRole('button', { name: 'Compare' });
+  await screen.findByRole('tree', { name: 'Vaults you can read' });
+  screen.getByRole('button', { name: 'Zoom in' }).focus();
+  await user.keyboard(']');
+  await waitFor(() => {
+    expect(address(router)).toEqual({
+      vault: 'team/harbor',
+      folder: 'decisions',
+      note: SHIPPING_NOTE,
+    });
+  });
 });
 
 it('compares only a selected note', async () => {
@@ -438,12 +461,27 @@ it('reads a replacement that is in another note of the vault', async () => {
     lines: [moved],
   };
   const client = harborClient(here, { [LIMITS]: there });
-  renderApp(client, `/atlas?${NOTE}&compare=open&as_of=2026-02-20`);
+  const router = renderApp(client, `/atlas?${NOTE}&compare=open&as_of=2026-02-20`);
   const after = await side(/^After/);
   expect(await after.findByText('80', { selector: 'mark' })).toBeVisible();
   expect(after.getByText('Backdated')).toBeVisible();
-  expect(after.getByText('Not yet written on 2026-02-20')).toBeVisible();
-  expect(client.reads).toContain(LIMITS);
+  expect(after.getByText('Stamped after 2026-02-20')).toBeVisible();
+  // Its own span of its own note, in the same vault.
+  expect(client.asked).toContainEqual({
+    vault: 'team/harbor',
+    note: LIMITS,
+    verbosity: 'detailed',
+    lines: [3, 3],
+  });
+  // The address names the other note with the pair, so it reads back to this change.
+  const user = userEvent.setup();
+  await user.click(after.getByRole('button', { name: 'Harbor call 2026-02-13' }));
+  await waitFor(() => {
+    expect(address(router)['compare']).toBe(
+      `${HARBOR_LINES.first}..${HARBOR_LINES.late}@${LIMITS}`,
+    );
+  });
+  expect((await side(/^After/)).getByText('Backdated')).toBeVisible();
 });
 
 it('says so when the replacement cannot be read, and keeps the earlier line', async () => {
@@ -463,4 +501,194 @@ it('says so when the replacement cannot be read, and keeps the earlier line', as
   // Nothing is said about a line that was not read.
   expect(screen.queryByText(/The replacement took effect/)).toBeNull();
   expect(screen.queryByText('Backdated')).toBeNull();
+});
+
+/** The decision note with its first line changed. */
+function withFirst(change: (line: NonNullable<ReadResult['lines']>[number]) => object): ReadResult {
+  return {
+    ...HARBOR_READ,
+    lines: (HARBOR_READ.lines ?? []).map((line) =>
+      line.loc.line_id === HARBOR_LINES.first ? { ...line, ...change(line) } : line,
+    ),
+  };
+}
+
+it('keeps a quote open whose title its beginning does not give', async () => {
+  const user = userEvent.setup();
+  // The source the citation's title resolves to has no title in what one read shows.
+  const NOTES = 'sources/notes-17.md';
+  const untitled: ReadResult = {
+    loc: { vault: 'team/harbor', note: NOTES, checksum: `sha256:${'7'.repeat(64)}` },
+    text: 'm1 Alice: eighty from the 16th, as agreed.\n',
+    truncated: true,
+  };
+  const client = () =>
+    harborClient(HARBOR_READ, { 'Harbor call 2026-02-13': untitled, [NOTES]: untitled });
+  const router = renderApp(client(), `/atlas?${NOTE}&compare=open&as_of=2026-02-20`);
+  const after = await side(/^After/);
+  const citation = after.getByRole('button', { name: 'Harbor call 2026-02-13' });
+  await user.click(citation);
+  await waitFor(() => {
+    expect(address(router)['source']).toBe(NOTES);
+  });
+  // The address now holds the path, and the citation it was opened from still holds the quote.
+  expect(await after.findByText(/eighty from the 16th, as agreed/)).toBeVisible();
+  expect(citation).toHaveAttribute('aria-expanded', 'true');
+  expect(after.getByText(/The cited passage may come later/)).toBeVisible();
+  // It stays so on another day of the same visit.
+  await user.click(screen.getByRole('button', { name: '2026-02-02 start of the earlier line' }));
+  await waitFor(() => {
+    expect(address(router)).toMatchObject({ as_of: '2026-02-02', source: NOTES });
+  });
+  expect(await after.findByText(/eighty from the 16th, as agreed/)).toBeVisible();
+  expect(citation).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.queryByRole('region', { name: 'Open source' })).toBeNull();
+});
+
+it('shows an open source that no citation is known to name, from the address alone', async () => {
+  const user = userEvent.setup();
+  const NOTES = 'sources/notes-17.md';
+  const untitled: ReadResult = {
+    loc: { vault: 'team/harbor', note: NOTES, checksum: `sha256:${'7'.repeat(64)}` },
+    text: 'm1 Alice: eighty from the 16th, as agreed.\n',
+    truncated: true,
+  };
+  const router = renderApp(
+    harborClient(HARBOR_READ, { [NOTES]: untitled }),
+    `/atlas?${NOTE}&compare=${PAIR}&source=${encodeURIComponent(NOTES)}`,
+  );
+  const open = within(await screen.findByRole('region', { name: 'Open source' }));
+  expect(await open.findByText(/eighty from the 16th, as agreed/)).toBeVisible();
+  expect((await side(/^Before/)).getByText('50', { selector: 'mark' })).toBeVisible();
+  // Escape closes it first, as any open source.
+  await user.keyboard('{Escape}');
+  await waitFor(() => {
+    expect(address(router)['source']).toBeUndefined();
+  });
+  expect(address(router)['compare']).toBe(PAIR);
+  expect(screen.queryByRole('region', { name: 'Open source' })).toBeNull();
+});
+
+it('shows why an open source could not be read, and offers to try again', async () => {
+  const user = userEvent.setup();
+  // The citation names the source by its title; the address holds its path.
+  const client = harborClient(HARBOR_READ, {
+    [CALL]: new ApiError(503, 'not_indexed', 'the index is being rebuilt'),
+  });
+  const router = renderApp(
+    client,
+    `/atlas?${NOTE}&compare=${PAIR}&source=${encodeURIComponent(CALL)}`,
+  );
+  const open = within(await screen.findByRole('region', { name: 'Open source' }));
+  expect(await open.findByRole('alert')).toBeVisible();
+  expect(open.getByRole('button', { name: /again|Retry/i })).toBeVisible();
+  // Both sides are still there, and Escape closes the source that is seen to be open.
+  expect((await side(/^After/)).getByText('80', { selector: 'mark' })).toBeVisible();
+  await user.keyboard('{Escape}');
+  await waitFor(() => {
+    expect(address(router)['source']).toBeUndefined();
+  });
+  expect(address(router)['compare']).toBe(PAIR);
+});
+
+it('writes only its own two parameters: the rest of the address stays', async () => {
+  const user = userEvent.setup();
+  const router = renderApp(
+    harborClient(),
+    `/atlas?${NOTE}&decision=${HARBOR_LINES.first}&live=1&extra=keep`,
+  );
+  const kept = { decision: HARBOR_LINES.first, live: '1', extra: 'keep', folder: 'decisions' };
+  await user.click(await screen.findByRole('button', { name: 'Compare' }));
+  await waitFor(() => {
+    expect(address(router)).toMatchObject({ ...kept, compare: 'open' });
+  });
+  await user.click((await side(/^After/)).getByRole('button', { name: 'Harbor call 2026-02-13' }));
+  await waitFor(() => {
+    expect(address(router)).toMatchObject({ ...kept, compare: PAIR, source: CALL });
+  });
+  await user.click((await comparison()).getByRole('button', { name: 'Close' }));
+  await waitFor(() => {
+    expect(address(router)).toEqual({
+      vault: 'team/harbor',
+      note: HARBOR_NOTE,
+      ...kept,
+    });
+  });
+});
+
+it('gives the focus back to the citation a source was opened from', async () => {
+  const user = userEvent.setup();
+  // Both sides cite the call, so both citations are open together.
+  const both = withFirst((line) => ({
+    sources: [...line.sources, { target: 'Harbor call 2026-02-13', at: 'm3', resolved: true }],
+  }));
+  const router = renderApp(harborClient(both), `/atlas?${NOTE}&compare=open`);
+  const mine = (await side(/^After/)).getByRole('button', { name: 'Harbor call 2026-02-13' });
+  const other = (await side(/^Before/)).getByRole('button', { name: 'Harbor call 2026-02-13' });
+  mine.focus();
+  await user.keyboard('{Enter}');
+  await waitFor(() => {
+    expect(address(router)['source']).toBe(CALL);
+  });
+  await waitFor(() => {
+    expect(other).toHaveAttribute('aria-expanded', 'true');
+  });
+  await user.keyboard('{Escape}');
+  await waitFor(() => {
+    expect(address(router)['source']).toBeUndefined();
+  });
+  expect(mine).toHaveFocus();
+  expect(other).not.toHaveFocus();
+});
+
+it('claims no start for a line that never applied', async () => {
+  // The earlier line would have started in March; its replacement applies from 16 February.
+  const never = withFirst(() => ({
+    valid: { from: '2026-03-01', to: '2026-02-16' },
+    written: '2026-03-10',
+  }));
+  renderApp(harborClient(never), `/atlas?${NOTE}&compare=open&as_of=2026-03-05`);
+  const before = await side(/^Before/);
+  expect(
+    before.getByText(/never: it would start on 2026-03-01, and its range ends on 2026-02-16/),
+  ).toBeVisible();
+  expect(before.getByText('Never applied: its range holds no day')).toBeVisible();
+  expect(before.queryByText('Backdated')).toBeNull();
+  expect(before.queryByText(/after it took effect/)).toBeNull();
+  expect(screen.queryByRole('button', { name: /2026-03-01/ })).toBeNull();
+});
+
+it('shows the range the server gave, and holds the day against the same range', async () => {
+  // An explicit end after the replacement's start: both lines apply on 20 February.
+  const overlap = withFirst(() => ({ valid: { from: '2026-02-02', to: '2026-04-01' } }));
+  renderApp(harborClient(overlap), `/atlas?${NOTE}&compare=open&as_of=2026-02-20`);
+  const before = await side(/^Before/);
+  expect(before.getByText(/2026-02-02 until 2026-04-01/)).toBeVisible();
+  expect(before.getByText('Applies on 2026-02-20')).toBeVisible();
+  expect(before.queryByText(/until 2026-02-16/)).toBeNull();
+});
+
+it('says what was not read: a note cut short, and a line whose details were cut', async () => {
+  const short: ReadResult = {
+    ...HARBOR_READ,
+    truncated: true,
+    lines: (HARBOR_READ.lines ?? [])
+      .filter((line) => line.loc.line_id !== HARBOR_LINES.late)
+      .map((line) => ({ ...without(line, 'superseded_by'), cut: true as const, sources: [] })),
+  };
+  const router = renderApp(
+    harborClient(short),
+    `/atlas?${NOTE}&compare=open&line=${HARBOR_LINES.first}`,
+  );
+  const panel = await comparison();
+  // Nothing is claimed about the lines that were not read.
+  expect(
+    await panel.findByText(
+      'No line of the part of this note that was read has been replaced, so there is no before and after to compare.',
+    ),
+  ).toBeVisible();
+  expect(panel.getByText(/only its beginning was compared/)).toBeVisible();
+  expect(panel.getByText(/The server cut some details of this line/)).toBeVisible();
+  expect(panel.queryByText('This line cites no source and no code.')).toBeNull();
+  expect(address(router)['compare']).toBe('open');
 });

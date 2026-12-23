@@ -10,7 +10,10 @@ export interface AtlasLocation {
   folder: string | null;
   note: string | null;
   line: string | null;
-  /** The comparison open in the scrubber: `open`, or `<before line id>..<after line id>`. */
+  /**
+   * The comparison open in the scrubber: `open`, or `<before line id>..<after line id>`,
+   * with `@<note>` after it when the replacement is in another note.
+   */
   compare: string | null;
   /** The source open in the comparison, as `read` names it in the note's vault. */
   source: string | null;

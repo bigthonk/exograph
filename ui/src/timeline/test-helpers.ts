@@ -79,41 +79,61 @@ const WORLD: FixtureWorld = {
 export interface HarborClient extends GraphClient {
   /** Each `read` asked for, by the note it named. */
   reads: string[];
+  /** Each `read` asked for, whole. */
+  asked: ReadArgs[];
+}
+
+/** A vault the session cannot read, which holds a source at the path of Harbor's call. */
+export const QUAY_VAULT = 'team/quay';
+const QUAY_CALL: ReadResult = {
+  loc: { vault: QUAY_VAULT, note: pathOf(HARBOR_CALL), checksum: `sha256:${'6'.repeat(64)}` },
+  text: '# Quay call\n\nm1 Bo: the Quay refund limit stays at 20 euros.\n',
+  truncated: false,
+};
+
+function missing(vault: string, asked: string) {
+  return new ApiError(
+    404,
+    'not_found',
+    `no note in vault ${vault} has the path or the title "${asked}"`,
+  );
 }
 
 /**
  * A signed-in client over the Harbor vault; `note` answers the decision note's `read`,
- * and `others` the `read` of further notes, by path.
+ * and `others` the `read` of further names, by path or by title: an answer, or the error
+ * the call fails with. A `read` answers for the vault it names, and only Harbor's notes
+ * are in Harbor: one that names no vault, or another, gets what the server would give.
  */
 export function harborClient(
   note: ReadResult = HARBOR_READ,
-  others: Readonly<Record<string, ReadResult>> = {},
+  others: Readonly<Record<string, ReadResult | Error>> = {},
 ): HarborClient {
   const client = graphClient({ world: WORLD, session: HARBOR_SESSION });
   const reads: string[] = [];
+  const asked: ReadArgs[] = [];
   return {
     ...client,
     reads,
+    asked,
     call: ((tool: ToolName, args: unknown) => {
       if (tool === 'links') return Promise.resolve({ more: false, edges: [] });
       if (tool !== 'read') return Promise.reject(new Error(`no answer for ${tool}`));
-      const asked = (args as ReadArgs).note ?? '';
-      reads.push(asked);
-      if (asked === HARBOR_NOTE) return Promise.resolve(note);
-      if (asked === SHIPPING_NOTE) return Promise.resolve(SHIPPING_READ);
-      const other = others[asked];
-      if (other) return Promise.resolve(other);
+      const read = args as ReadArgs;
+      const name = read.note ?? '';
+      reads.push(name);
+      asked.push(read);
+      if (read.vault === QUAY_VAULT && name === pathOf(HARBOR_CALL)) {
+        return Promise.resolve(QUAY_CALL);
+      }
+      if (read.vault !== HARBOR_VAULT) return Promise.reject(missing(read.vault ?? '', name));
+      const other = others[name];
+      if (other) return other instanceof Error ? Promise.reject(other) : Promise.resolve(other);
+      if (name === HARBOR_NOTE) return Promise.resolve(note);
+      if (name === SHIPPING_NOTE) return Promise.resolve(SHIPPING_READ);
       // A source answers to its path and to its title, as the server resolves both.
-      const source = SOURCES.find((s) => s.title === asked || pathOf(s.read) === asked);
-      return source
-        ? Promise.resolve(source.read)
-        : Promise.reject(
-            new ApiError(
-              404,
-              'not_found',
-              `no note in vault ${HARBOR_VAULT} has the path or the title "${asked}"`,
-            ),
-          );
+      const source = SOURCES.find((s) => s.title === name || pathOf(s.read) === name);
+      return source ? Promise.resolve(source.read) : Promise.reject(missing(HARBOR_VAULT, name));
     }) as GraphClient['call'],
   };
 }

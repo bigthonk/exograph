@@ -2,8 +2,9 @@
 // after pair, what each side's dates say, and what follows on the day the scrubber
 // shows. A line has three dates (eval/time_axes): the day it was said, the range in
 // which it applies, and the day its stamp says it was written. Nothing here fills one
-// from another, and nothing reconstructs what a note said on an earlier day
-// (docs/decisions/2026-12-23-knowledge-at-time.md).
+// from another. A stamp is reported as a stamp: it is what the line says, which does not
+// prove when the vault first held the line, and nothing reconstructs what a note said on
+// an earlier day (docs/decisions/2026-12-23-knowledge-at-time.md).
 
 import type { NoteLoc, ObsLine } from '../api/generated';
 import { textParts } from '../provenance';
@@ -44,43 +45,55 @@ export const COMPARE_OPEN = 'open';
 export interface Compared {
   before: string;
   after: string;
+  /** The replacement's note, when it is not the note of the line it replaces. */
+  note?: string;
 }
 
-/** `compare=<before line id>..<after line id>`: both sides, or null when it names none. */
+/**
+ * `compare=<before line id>..<after line id>`, with `@<note>` after it when the
+ * replacement is in another note: a line id is unique only within its note. Null when
+ * it names no pair.
+ */
 export function readCompare(value: string | null): Compared | null {
-  const ids = /^([^.\s]+)\.\.([^.\s]+)$/.exec(value ?? '');
-  return ids?.[1] && ids[2] ? { before: ids[1], after: ids[2] } : null;
+  const ids = /^([^.\s@]+)\.\.([^.\s@]+)(?:@(.+))?$/.exec(value ?? '');
+  if (!ids?.[1] || !ids[2]) return null;
+  return { before: ids[1], after: ids[2], ...(ids[3] ? { note: ids[3] } : {}) };
 }
 
 /** The value of `compare` for a change: both of its sides. */
 export function compareValue(change: Change | null): string {
   const before = change?.before.line.loc.line_id;
   const after = change?.after.line_id;
-  return before && after ? `${before}..${after}` : COMPARE_OPEN;
+  if (!change || !before || !after) return COMPARE_OPEN;
+  const elsewhere = change.after.note !== change.before.line.loc.note;
+  return `${before}..${after}${elsewhere ? `@${change.after.note}` : ''}`;
 }
 
 /**
  * Which change to show: the pair the address names; else the first change of the
- * selected line, as the line replaced or as the replacement; with no line selected, the
- * note's first. -1 when there is none: the note records no change, or none of the
- * selected line.
+ * selected line, as the line replaced or as the replacement in the same note; with no
+ * line selected, the note's first. -1 when there is none: the note records no change, or
+ * none of the selected line.
  */
 export function pickChange(
   changes: readonly Change[],
   compared: Compared | null,
   line: string | null,
 ): number {
-  const before = (change: Change) => change.before.line.loc.line_id;
+  const before = (change: Change) => change.before.line.loc;
   if (compared) {
     const exact = changes.findIndex(
-      (c) => before(c) === compared.before && c.after.line_id === compared.after,
+      (c) =>
+        before(c).line_id === compared.before &&
+        c.after.line_id === compared.after &&
+        c.after.note === (compared.note ?? before(c).note),
     );
     if (exact >= 0) return exact;
   }
   if (line !== null) {
-    const replaced = changes.findIndex((c) => before(c) === line);
+    const replaced = changes.findIndex((c) => before(c).line_id === line);
     if (replaced >= 0) return replaced;
-    return changes.findIndex((c) => c.after.line_id === line);
+    return changes.findIndex((c) => c.after.line_id === line && c.after.note === before(c).note);
   }
   return changes.length > 0 ? 0 : -1;
 }
@@ -96,6 +109,23 @@ export function isDay(text: string | undefined): text is string {
   return !Number.isNaN(at.getTime()) && at.toISOString().slice(0, 10) === text;
 }
 
+/**
+ * The first and the last day a date covers. A note writes a date as a day, a month or a
+ * year, and a month or a year does not say which of its days is meant. Undefined when
+ * `text` is none of the three.
+ */
+export function span(date: string | undefined): { first: string; last: string } | undefined {
+  // Not narrowed by `isDay`: what is not a day is still a string.
+  const text: string = date ?? '';
+  if (DAY.test(text)) return isDay(text) ? { first: text, last: text } : undefined;
+  const m = /^(\d{4})(?:-(\d{2}))?$/.exec(text);
+  if (!m?.[1]) return undefined;
+  const month = m[2] === undefined ? undefined : Number(m[2]);
+  if (month !== undefined && (month < 1 || month > 12)) return undefined;
+  const last = new Date(Date.UTC(Number(m[1]), month ?? 12, 0)).toISOString().slice(0, 10);
+  return { first: `${m[1]}-${m[2] ?? '01'}-01`, last };
+}
+
 /** Whole days from `from` to `to`; undefined unless both are days. */
 export function daysBetween(from: string | undefined, to: string | undefined): number | undefined {
   if (!isDay(from) || !isDay(to)) return undefined;
@@ -109,49 +139,90 @@ export function dayCount(days: number): string {
 
 // ---- what a line's dates say ----
 
+type Dates = Pick<ObsLine, 'written' | 'valid'>;
+
 /**
- * When a line was written down, against when it took effect. `late` is a backdated
- * line: its stamp is after its effective start. `unknown` has no stamp, and `stamped`
- * a stamp but no effective start to hold it against (or a date that is not a day).
+ * Whether a range holds no day: it ends on or before its start, as when a line that
+ * would start later is replaced from an earlier day. Such a line never applied.
+ */
+export function neverApplied(valid: ObsLine['valid']): boolean {
+  if (valid?.to === undefined) return false;
+  return (span(valid.to)?.first ?? valid.to) <= (span(valid.from)?.first ?? valid.from);
+}
+
+/**
+ * A line's effective range in words, as the server gives it and as `effectOn` reads it;
+ * `replaced` says that a line replaces it. Null with no range.
+ */
+export function rangeText(valid: ObsLine['valid'], replaced = false): string | null {
+  if (!valid) return null;
+  const { from, to } = valid;
+  if (neverApplied(valid))
+    return `never: it would start on ${from}, and its range ends on ${to ?? ''}`;
+  if (to !== undefined) return `${from} until ${to}`;
+  return replaced
+    ? `from ${from}, with no end on record, though a line replaces it`
+    : `from ${from}, with no end`;
+}
+
+/**
+ * A line's stamp against the start of its effective range. `late` is a backdated line:
+ * its stamp is after its start. `days` is there when both are days; a month or a year
+ * can still be before or after. `unknown` has no stamp, and `stamped` a stamp with no
+ * start to hold it against: no range, a range that never applied, or two dates of
+ * which neither is wholly before the other.
  */
 export type Recording =
   | { kind: 'unknown' }
   | { kind: 'stamped'; written: string }
   | { kind: 'same'; written: string }
-  | { kind: 'late'; written: string; from: string; days: number }
-  | { kind: 'ahead'; written: string; from: string; days: number };
+  | { kind: 'late'; written: string; from: string; days?: number }
+  | { kind: 'ahead'; written: string; from: string; days?: number };
 
-export function recording(line: Pick<ObsLine, 'written' | 'valid'>): Recording {
-  const { written } = line;
+export function recording(line: Dates): Recording {
+  const { written, valid } = line;
   if (written === undefined) return { kind: 'unknown' };
-  const from = line.valid?.from;
+  const stamp = span(written);
+  const start = span(valid?.from);
+  if (!valid || !stamp || !start || neverApplied(valid)) return { kind: 'stamped', written };
+  const { from } = valid;
   const days = daysBetween(from, written);
-  if (from === undefined || days === undefined) return { kind: 'stamped', written };
   if (days === 0) return { kind: 'same', written };
-  return days > 0
-    ? { kind: 'late', written, from, days }
-    : { kind: 'ahead', written, from, days: -days };
+  const count = days === undefined ? {} : { days: Math.abs(days) };
+  if (stamp.first > start.last) return { kind: 'late', written, from, ...count };
+  if (stamp.last < start.first) return { kind: 'ahead', written, from, ...count };
+  return { kind: 'stamped', written };
 }
 
 /**
  * How a line stands on a day by its effective range alone, from inclusive and to
  * exclusive, as the atlas reads `as_of`. `undated` has no range: nothing places it.
+ * `never` has a range that holds no day.
  */
-export type Effect = 'applies' | 'not-yet' | 'ended' | 'undated';
+export type Effect = 'applies' | 'not-yet' | 'ended' | 'never' | 'undated';
 
 export function effectOn(line: Pick<ObsLine, 'valid'>, day: string): Effect {
-  if (!line.valid) return 'undated';
-  if (day < line.valid.from) return 'not-yet';
-  if (line.valid.to !== undefined && day >= line.valid.to) return 'ended';
+  const { valid } = line;
+  if (!valid) return 'undated';
+  if (neverApplied(valid)) return 'never';
+  if (day < (span(valid.from)?.first ?? valid.from)) return 'not-yet';
+  if (valid.to !== undefined && day >= (span(valid.to)?.first ?? valid.to)) return 'ended';
   return 'applies';
 }
 
-/** Whether a line's stamp says it had been written by a day; `unknown` with no stamp. */
-export type Written = 'by' | 'after' | 'unknown';
+/**
+ * Where a line's stamp falls against a day: on or before it, or after it. `unknown` has
+ * no stamp; `unclear` a stamp that does not say, as a month does for a day within it.
+ * A stamp is what the line says, not proof of when the vault first held the line.
+ */
+export type Stamped = 'by' | 'after' | 'unclear' | 'unknown';
 
-export function writtenBy(line: Pick<ObsLine, 'written'>, day: string): Written {
-  if (!isDay(line.written)) return 'unknown';
-  return line.written <= day ? 'by' : 'after';
+export function stampedBy(line: Pick<ObsLine, 'written'>, day: string): Stamped {
+  if (line.written === undefined) return 'unknown';
+  const stamp = span(line.written);
+  if (!stamp) return 'unclear';
+  if (stamp.last <= day) return 'by';
+  return stamp.first > day ? 'after' : 'unclear';
 }
 
 // ---- the sentences ----
@@ -159,57 +230,71 @@ export function writtenBy(line: Pick<ObsLine, 'written'>, day: string): Written 
 /** Which side of the pair a sentence is about. */
 type Role = 'earlier line' | 'replacement';
 
-/** "The replacement took effect on … and was written down on …, 22 days later." */
-export function recordingText(role: Role, line: Pick<ObsLine, 'written' | 'valid'>): string {
+/** "The replacement took effect on … and is stamped …, 22 days later." */
+export function recordingText(role: Role, line: Dates): string {
   const the = `The ${role}`;
-  const from = line.valid?.from;
+  const { valid } = line;
   const fact = recording(line);
+  const gap = (days: number | undefined, word: string) =>
+    days === undefined ? `, which is ${word}` : `, ${dayCount(days)} ${word}`;
+  const start = !valid
+    ? null
+    : neverApplied(valid)
+      ? `${the} never applied: it would start on ${valid.from}, and its range ends on ${valid.to ?? ''}.`
+      : `${the} took effect on ${valid.from}`;
   switch (fact.kind) {
     case 'late':
-      return `${the} took effect on ${fact.from} and was written down on ${fact.written}, ${dayCount(fact.days)} later.`;
+      return `${the} took effect on ${fact.from} and is stamped ${fact.written}${gap(fact.days, 'later')}.`;
     case 'ahead':
-      return `${the} was written down on ${fact.written}, ${dayCount(fact.days)} before it took effect on ${fact.from}.`;
+      return `${the} is stamped ${fact.written}${gap(fact.days, 'before')} it took effect on ${fact.from}.`;
     case 'same':
-      return `${the} was written down on ${fact.written}, the day it took effect.`;
+      return `${the} is stamped ${fact.written}, the day it took effect.`;
     case 'stamped':
-      return from === undefined
-        ? `${the} was written down on ${fact.written}. It has no effective date, so nothing says from when it applies.`
-        : `${the} took effect on ${from} and was written down on ${fact.written}.`;
+      if (start === null) {
+        return `${the} is stamped ${fact.written}. It has no effective date, so nothing says from when it applies.`;
+      }
+      return valid && neverApplied(valid)
+        ? `${start} It is stamped ${fact.written}.`
+        : `${start} and is stamped ${fact.written}.`;
     case 'unknown':
-      return from === undefined
-        ? `${the} has no effective date and no stamp: when it applied and when it was written down are both unknown.`
-        : `${the} took effect on ${from}. It has no stamp, so when it was written down is unknown.`;
+      if (start === null) {
+        return `${the} has no effective date and no stamp: when it applied and when it was written down are both unknown.`;
+      }
+      return valid && neverApplied(valid)
+        ? `${start} It has no stamp, so when it was written down is unknown.`
+        : `${start}. It has no stamp, so when it was written down is unknown.`;
   }
 }
 
 /**
- * What the scrubber's day does not show: a line that applies on it by its dates,
- * though its stamp says it was written later; and what the stamps of the other sides
- * say for that day, since that is the nearest the lines come to what was on record.
- * Null when no side is in that case.
+ * What the scrubber's day does not show: a line that applies on it by its dates, though
+ * its stamp is later; and where the stamps of the other sides fall, since a stamp is the
+ * nearest a line comes to saying when it was written. Null when no side is in that case.
  */
 export function hindsight(
   day: string,
-  sides: ReadonlyArray<{ role: Role; line: Pick<ObsLine, 'written' | 'valid'> }>,
+  sides: ReadonlyArray<{ role: Role; line: Dates }>,
 ): string | null {
   const isLate = ({ line }: (typeof sides)[number]) =>
-    effectOn(line, day) === 'applies' && writtenBy(line, day) === 'after';
+    effectOn(line, day) === 'applies' && stampedBy(line, day) === 'after';
   const late = sides.filter(isLate);
   if (late.length === 0) return null;
   const which = late
     .map(({ role, line }) => {
       const days = daysBetween(day, line.written);
-      return `the ${role}, whose stamp is ${line.written ?? ''}${days === undefined ? '' : `, ${dayCount(days)} later`}`;
+      return `the ${role}, whose stamp is ${line.written ?? ''}${days === undefined ? ', which is later' : `, ${dayCount(days)} later`}`;
     })
     .join(', and ');
   const others = sides
     .filter((side) => !isLate(side))
     .map(({ role, line }) => {
-      switch (writtenBy(line, day)) {
+      switch (stampedBy(line, day)) {
         case 'by':
           return ` The ${role} carries a stamp of that day or before, ${line.written ?? ''}.`;
         case 'after':
-          return ` The ${role} was written down later too, on ${line.written ?? ''}.`;
+          return ` The ${role} carries a later stamp too, ${line.written ?? ''}.`;
+        case 'unclear':
+          return ` The stamp of the ${role}, ${line.written ?? ''}, does not say whether it is before or after that day.`;
         case 'unknown':
           return ` The ${role} has no stamp, so nothing says whether it had been written by then.`;
       }
@@ -227,6 +312,8 @@ export function effectText(line: Pick<ObsLine, 'valid'>, day: string | null, tod
       return `Not yet in effect ${on}`;
     case 'ended':
       return `No longer in effect ${on}`;
+    case 'never':
+      return 'Never applied: its range holds no day';
     case 'undated':
       return day === null
         ? 'No effective date: nothing says when it applies'
@@ -234,13 +321,15 @@ export function effectText(line: Pick<ObsLine, 'valid'>, day: string | null, tod
   }
 }
 
-/** Whether a side had been written by the scrubber's day, as far as its stamp says. */
-export function writtenText(line: Pick<ObsLine, 'written'>, day: string): string {
-  switch (writtenBy(line, day)) {
+/** Where a side's stamp falls against the scrubber's day. It says what the stamp says. */
+export function stampText(line: Pick<ObsLine, 'written'>, day: string): string {
+  switch (stampedBy(line, day)) {
     case 'by':
-      return `Written by ${day}`;
+      return `Stamped on or before ${day}`;
     case 'after':
-      return `Not yet written on ${day}`;
+      return `Stamped after ${day}`;
+    case 'unclear':
+      return `Its stamp, ${line.written ?? ''}, does not say whether before or after ${day}`;
     case 'unknown':
       return `No stamp: unknown whether written by ${day}`;
   }
@@ -263,10 +352,13 @@ function tokens(text: string): string[] {
   );
 }
 
-/** Marks the words of `own` that the longest common run of words with `other` leaves out. */
-function mark(own: readonly string[], other: readonly string[]): WordPart[] {
-  const a = own.filter((t) => t.trim() !== '');
-  const b = other.filter((t) => t.trim() !== '');
+const words = (all: readonly string[]) => all.filter((t) => t.trim() !== '');
+
+/**
+ * One longest common run of words of `a` and `b`: the places in each that it keeps. Both
+ * sides are marked from the same run, so what is left unmarked is the same words on both.
+ */
+function align(a: readonly string[], b: readonly string[]): [Set<number>, Set<number>] {
   // lcs[i][j]: the longest common subsequence of a[i..] and b[j..].
   const lcs = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
   for (let i = a.length - 1; i >= 0; i--) {
@@ -278,22 +370,30 @@ function mark(own: readonly string[], other: readonly string[]): WordPart[] {
           : Math.max(lcs[i + 1]?.[j] ?? 0, row[j + 1] ?? 0);
     }
   }
-  const kept = new Set<number>();
+  const keptA = new Set<number>();
+  const keptB = new Set<number>();
   for (let i = 0, j = 0; i < a.length && j < b.length;) {
     if (a[i] === b[j]) {
-      kept.add(i);
+      keptA.add(i);
+      keptB.add(j);
       i += 1;
       j += 1;
     } else if ((lcs[i + 1]?.[j] ?? 0) >= (lcs[i]?.[j + 1] ?? 0)) i += 1;
     else j += 1;
   }
+  return [keptA, keptB];
+}
+
+/** `own` in parts, marked where its words are not among the `kept`. */
+function mark(own: readonly string[], kept: ReadonlySet<number>): WordPart[] {
+  const count = words(own).length;
   const parts: WordPart[] = [];
   let word = 0;
   for (const text of own) {
     const space = text.trim() === '';
     // A space between two changed words is part of the change, so one mark covers them.
     const changed = space
-      ? word > 0 && word < a.length && !kept.has(word - 1) && !kept.has(word)
+      ? word > 0 && word < count && !kept.has(word - 1) && !kept.has(word)
       : !kept.has(word);
     if (!space) word += 1;
     const last = parts.at(-1);
@@ -319,7 +419,8 @@ export function changedWords(
       after: [{ text: after, changed: false }],
     };
   }
-  return { before: mark(a, b), after: mark(b, a) };
+  const [keptA, keptB] = align(words(a), words(b));
+  return { before: mark(a, keptA), after: mark(b, keptB) };
 }
 
 // ---- sources ----

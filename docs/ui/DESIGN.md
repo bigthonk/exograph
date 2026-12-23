@@ -677,16 +677,17 @@ come from `ticks` on the graph answer.
 **Compare** (#417), in the scrubber, opens the selected note's changes as a
 sheet over the map: a line and the line that replaced it, side by side, each
 with its author, its evidence and three dates kept apart: when it applies
-(`valid`), when it was said (`date`) and when its stamp says it was written
-down (`written`). A date that is missing is said to be unknown. On the
-scrubber's day each side says whether it applies and whether it had been
-written by then, and a line that applies on a day before its stamp is called
-out: the view shows what is now recorded as applying then, not what had been
-written. The pair is `compare=<before line id>..<after line id>` in the
-address (`open` until a pair is named), and `source` names the cited source
-whose text is open, so Back and a reload restore both. The sheet reads today's
-lines and claims nothing about what a note said on an earlier day
-(`ui/src/timeline/README.md`).
+(`valid`), when it was said (`date`) and the day of its stamp (`written`). A
+date that is missing is said to be unknown. On the scrubber's day each side
+says whether it applies and whether its stamp is of that day or before, and a
+line that applies on a day before its stamp is called out: the view shows what
+is now recorded as applying then, not what had been written. A stamp is shown
+as a stamp, never as proof of when a line was written. The pair is
+`compare=<before line id>..<after line id>` in the address (`open` until a pair
+is named, and `@<note>` after it for a replacement in another note), and
+`source` names the cited source whose text is open, so Back and a reload
+restore both. The sheet reads today's lines and claims nothing about what a
+note said on an earlier day (`ui/src/timeline/README.md`).
 
 **Loading the graph**
 
