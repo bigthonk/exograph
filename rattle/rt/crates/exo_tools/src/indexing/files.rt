@@ -10,7 +10,9 @@ use exo_git_rt::Oid;
 use crate::shared::err::{Result, io};
 use crate::shared::store::{RepoState, index_dir, repo_dir, state_magic};
 
-/// Writes a file whole: a temporary file beside it (`<name>.tmp`), renamed into place.
+/// Writes a file whole: a temporary file beside it (`<name>.<process id>.tmp`), renamed
+/// into place. The name is this process's own, because after `rm -rf index/` two
+/// processes can write the same file at once (`Lease::still_held`).
 #[unconfined]
 #[partial]
 pub fn write_replacing(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -22,7 +24,7 @@ pub fn write_replacing(path: &Path, bytes: &[u8]) -> Result<()> {
         None => {}
     }
     let mut tmp = path.as_os_str().to_os_string();
-    tmp.push(".tmp");
+    tmp.push(format!(".{}.tmp", std::process::id()).as_str());
     let tmp = PathBuf::from(tmp);
     match std::fs::write(&tmp, bytes) {
         Ok(()) => {}

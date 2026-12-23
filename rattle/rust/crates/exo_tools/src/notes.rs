@@ -2,8 +2,8 @@
 //! it was built from, ready to be bound into a `Snapshot` for one call.
 //!
 //! `sync` writes the index (`exo_notes::codec`) and a stamp of the vault files it was
-//! built from. A session uses that index while the stamp still describes the files;
-//! when the files changed since (a `note_append`, an edit by hand) it builds the
+//! built from. A session uses that index while the stamp still describes the files and
+//! names that index; when the files changed since (a `note_append`, an edit by hand) it builds the
 //! index again in memory from the files as they are, and never writes it.
 
 use std::path::{Path, PathBuf};
@@ -73,6 +73,22 @@ pub fn vault_stamp(root_dir: &Path) -> String {
         out.push('\n');
     }
     out
+}
+
+/// What `vault/stamp` holds: the stamp of the files an index was built from, then which
+/// index that is, by length and SHA-256. The two files are written one after the other,
+/// and after `rm -rf index/` two processes can write them at once
+/// (`Lease::still_held`), so a stamp alone does not say which index lies beside it.
+pub fn stored_stamp(files: &str, index: &[u8]) -> String {
+    format!("{files}index {} {}\n", index.len(), exo_hash::sha256_hex(index))
+}
+
+/// The length of the index that `stored` was written for, when it was built from the
+/// files that `files` describes.
+pub fn stored_len(stored: &str, files: &str) -> Option<u64> {
+    let index = stored.strip_prefix(files)?.strip_prefix("index ")?;
+    let (len, _) = index.split_once(' ')?;
+    len.parse().ok()
 }
 
 /// What reading the vaults gave.
@@ -157,19 +173,19 @@ impl NotesState {
         if self.index.is_some() && self.stamp.as_deref() == Some(now.as_str()) {
             return Ok(());
         }
-        // The index sync wrote, when it still describes these files.
-        let stored = match std::fs::read_to_string(store::vault_stamp_path(root_dir)) {
-            Ok(text) => text == now,
-            Err(_) => false,
-        };
-        if stored {
+        // The index sync wrote, when it still describes these files and is the one its
+        // stamp was written for.
+        let stored = std::fs::read_to_string(store::vault_stamp_path(root_dir)).unwrap_or_default();
+        if stored_len(&stored, &now).is_some() {
             if let Ok(bytes) = std::fs::read(store::vault_index_path(root_dir)) {
-                if let Ok(index) = exo_notes::codec::decode(&bytes) {
-                    self.docs = read_docs(root_dir, config)?;
-                    self.index = Some(index);
-                    self.stamp = Some(now);
-                    self.from_disk = true;
-                    return Ok(());
+                if stored == stored_stamp(&now, &bytes) {
+                    if let Ok(index) = exo_notes::codec::decode(&bytes) {
+                        self.docs = read_docs(root_dir, config)?;
+                        self.index = Some(index);
+                        self.stamp = Some(now);
+                        self.from_disk = true;
+                        return Ok(());
+                    }
                 }
             }
         }

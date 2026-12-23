@@ -615,7 +615,9 @@ paths aside):
   **`a_failing_repository_is_counted_and_not_polled`**,
   **`servers_of_both_builds_hand_the_lease_over`**: the indexer's ticks, each line it
   logs, its waits, a repository that keeps failing, and servers of both builds taking
-  over from each other and from a second start.
+  over from each other and from a second start. The first also puts an older index, and
+  one of the same length, beside the stamp of the current one: neither side uses it, and
+  the next tick writes the right one again.
 - **`a_session_runs_on_the_config_a_call_is_handed`**,
   **`a_sync_runs_on_the_config_it_is_handed`**, **`a_server_runs_on_the_config_it_is_handed`**:
   `exograph.toml` changed after the config was read, once to another repository and once

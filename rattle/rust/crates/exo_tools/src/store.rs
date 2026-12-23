@@ -114,7 +114,9 @@ pub fn now_unix() -> i64 {
     }
 }
 
-/// Writes `bytes` to `path` through a temporary file beside it and a rename.
+/// Writes `bytes` to `path` through a temporary file beside it and a rename. The
+/// temporary name is this process's own (`<name>.<process id>.tmp`): after
+/// `rm -rf index/` two processes can write the same file at once (`Lease::still_held`).
 pub fn write_replacing(path: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(dir) = path.parent() {
         if let Err(e) = std::fs::create_dir_all(dir) {
@@ -122,7 +124,7 @@ pub fn write_replacing(path: &Path, bytes: &[u8]) -> Result<()> {
         }
     }
     let mut tmp = path.as_os_str().to_os_string();
-    tmp.push(".tmp");
+    tmp.push(format!(".{}.tmp", std::process::id()));
     let tmp = PathBuf::from(tmp);
     if let Err(e) = std::fs::write(&tmp, bytes) {
         return Err(io(&format!("write {}", tmp.display()), &e));

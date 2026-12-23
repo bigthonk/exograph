@@ -470,16 +470,22 @@ impl<L: Lister> Indexer<L> {
     }
 
     /// Indexes the vaults when their files are not the ones the stored index was
-    /// built from.
+    /// built from, or that index is not the one its stamp was written for. Only its
+    /// length is compared here, on every tick; a session compares its digest too.
     #[unconfined]
     #[partial]
     fn check_vault(&mut self) {
-        let current = match std::fs::read_to_string(store::vault_stamp_path(&self.root_dir)) {
-            Ok(stamp) => {
-                stamp == crate::shared::notes::vault_stamp(&self.root_dir)
-                    && store::vault_index_path(&self.root_dir).is_file()
-            }
-            Err(_) => false,
+        let stored = match std::fs::read_to_string(store::vault_stamp_path(&self.root_dir)) {
+            Ok(text) => text,
+            Err(_) => String::new(),
+        };
+        let files = crate::shared::notes::vault_stamp(&self.root_dir);
+        let current = match crate::shared::notes::stored_len(stored.as_str(), files.as_str()) {
+            Some(len) => match std::fs::metadata(store::vault_index_path(&self.root_dir)) {
+                Ok(index) => index.is_file() && index.len() == len,
+                Err(_) => false,
+            },
+            None => false,
         };
         if current {
             return;

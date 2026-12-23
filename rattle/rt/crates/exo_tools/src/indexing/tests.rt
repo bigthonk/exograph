@@ -978,11 +978,38 @@ fn the_indexer_syncs_follows_its_mirrors_and_the_vault_and_takes_the_lease_back(
     indexer.set_lister(FakeRemote { answer: Ok(None), asked: Vec::new() });
 
     // A new note: the stored notes index follows at the next tick.
+    let older = std::fs::read(store::vault_index_path(&f.dir)).unwrap();
     std::fs::write(f.dir.join("vaults/person/alex/notes/second.md"), "# Second\n\n- [fact] Another. #stated\n").unwrap();
     indexer.tick(&background);
     let stamp = std::fs::read_to_string(store::vault_stamp_path(&f.dir)).unwrap();
-    assert_eq!(stamp, crate::shared::notes::vault_stamp(&f.dir));
-    assert_eq!(stamp, exo_tools::notes::vault_stamp(&f.dir));
+    let index = std::fs::read(store::vault_index_path(&f.dir)).unwrap();
+    let files = crate::shared::notes::vault_stamp(&f.dir);
+    assert_eq!(files, exo_tools::notes::vault_stamp(&f.dir));
+    assert_eq!(stamp, crate::shared::notes::stored_stamp(&files, &index));
+    assert_eq!(stamp, exo_tools::notes::stored_stamp(&files, &index));
+
+    // An older index beside that stamp, as a process that lost the lease with `index/` can
+    // leave it: no session uses it, and the next tick writes the right one again.
+    let from_disk = || {
+        let mut ours = crate::shared::notes::NotesState::new();
+        assert!(ours.refresh(&f.dir, &f.rt_config).is_ok());
+        let mut theirs = exo_tools::notes::NotesState::new();
+        theirs.refresh(&f.dir, &f.config).unwrap();
+        (ours.from_disk, theirs.from_disk)
+    };
+    assert_eq!(from_disk(), (true, true));
+    std::fs::write(store::vault_index_path(&f.dir), &older).unwrap();
+    assert_eq!(from_disk(), (false, false));
+    indexer.tick(&background);
+    assert_eq!(std::fs::read(store::vault_index_path(&f.dir)).unwrap(), index);
+    assert_eq!(from_disk(), (true, true));
+    // The same length, and not the index the stamp names.
+    let mut other = index.clone();
+    let middle = other.len() / 2;
+    other[middle] = other[middle] ^ 1;
+    std::fs::write(store::vault_index_path(&f.dir), &other).unwrap();
+    assert_eq!(from_disk(), (false, false));
+    std::fs::write(store::vault_index_path(&f.dir), &index).unwrap();
 
     // `index/` deleted: the lease is taken again on a new lock file, and everything is
     // indexed again.
