@@ -290,11 +290,13 @@ fn the_first_prompt_names_exograph() {
     let (_, rest) = readme.split_once("### Your first prompt\n").unwrap();
     let mut quotation = rest
         .lines()
-        .take_while(|l| !l.starts_with('#'))
+        .take_while(|l| !l.trim_start().starts_with('#'))
         .skip_while(|l| !l.starts_with('>'));
     let prompt = quotation.next().unwrap().strip_prefix("> ").unwrap();
     assert_eq!(quotation.next(), Some(""), "the prompt is one line");
     assert!(prompt.starts_with("Remember in Exograph: "), "{prompt}");
+    // Plain words, so that the page's quotation, which is compared with it, has no markup.
+    assert!(!prompt.contains(['<', '&']), "{prompt}");
 
     let html = page();
     let (_, after_init) = html
