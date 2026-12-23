@@ -197,6 +197,7 @@ main {
 .surface {
   flex: 1;
   min-height: 0;
+  overflow: auto;
 }
 
 /* Badges: a word in every one. */
@@ -336,6 +337,9 @@ marker.depends {
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 4;
+}
+.card .was {
+  -webkit-line-clamp: 2;
 }
 .card[data-kind='source'],
 .card[data-kind='gone'] {

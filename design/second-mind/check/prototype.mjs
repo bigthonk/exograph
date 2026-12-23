@@ -326,6 +326,12 @@ for (const view of ['map', 'list']) {
       await panel(page).getByRole('button', { name: FRIDAY }).last().click();
       await correct(page, 'The launch is Saturday.', 'Launch plan');
       await page.getByLabel('View as of').selectOption('2026-12-16');
+      // With Saturday still open in the panel, the graph's card is Thursday's source.
+      await page
+        .locator('.graph')
+        .getByRole('button', { name: /Launch plan/ })
+        .click();
+      await panel(page).getByText('Cited by “The launch is Thursday.”').waitFor();
       await page.getByRole('button', { name: 'Overview' }).click();
       await surface(page).getByRole('button', { name: FRIDAY }).last().click();
       await page
@@ -399,6 +405,22 @@ for (const view of ['map', 'list']) {
         .click();
       await clear('the line beside it');
       await still(page, `${view}-beside`);
+      const atLength = (n) =>
+        `It is settled, take ${n}. ${'It took a long while. '.repeat(20)}`.trim();
+      await correct(page, atLength(1), 'Release check');
+      await clear('the line beside it, corrected at length');
+      await still(page, `${view}-long`);
+      await page.setViewportSize({ width: 1440, height: 640 });
+      await page.waitForTimeout(100);
+      await clear('a lower window');
+      await still(page, `${view}-low`);
+      await page
+        .locator('.graph')
+        .getByRole('button', { name: /Release check/ })
+        .last()
+        .click();
+      assert.equal(await level(page), 'source');
+      await page.setViewportSize(WIDE);
       await page.getByRole('button', { name: 'Overview' }).click();
       await surface(page)
         .getByRole('button', { name: /starter plan/ })
@@ -416,7 +438,33 @@ for (const view of ['map', 'list']) {
       await surface(page)
         .getByRole('button', { name: /costs £6/ })
         .waitFor();
+      await surface(page)
+        .getByRole('button', { name: /Weekly returning/ })
+        .click();
+      await panel(page)
+        .getByRole('button', { name: /Weekly returning/ })
+        .click();
+      for (const n of [1, 2]) await correct(page, atLength(n), 'Launch plan');
+      await page.getByRole('button', { name: 'Overview' }).click();
+      await clear('the overview of long decisions');
+      await surface(page)
+        .getByRole('button', { name: /take 2/ })
+        .waitFor();
+      await surface(page).getByRole('button', { name: FRIDAY }).waitFor();
     }),
+  );
+
+  check(`${view}: phone: the drawer says that a day was refused`, () =>
+    visit(
+      view,
+      '?note=projects%2Flaunch.md&line=fdc49d371ac7&as_of=2026-02-30',
+      { viewport: PHONE },
+      async (page) => {
+        await panel(page).getByText('“2026-02-30” is not a date.').waitFor();
+        await panel(page).getByRole('button', { name: 'Back to the decision' }).click();
+        assert.equal(await page.locator('main .notices').count(), 1);
+      },
+    ),
   );
 
   check(`${view}: a source keeps the warning of a line that is still to start`, () =>

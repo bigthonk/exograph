@@ -78,8 +78,9 @@ sentence, what was that page for?", and which they would open tomorrow, and why.
 
 1. T4 wrong for two or more first views of a design: fix how it shows an unconfirmed line,
    and test again before choosing it.
-2. T1 to T3 unaided for fewer than four of five first views: the design does not answer
-   the question of this issue. Do not choose it as it is.
+2. Count the first views in which one person did all three of T1, T2 and T3 unaided. Fewer
+   than four of five: the design does not answer the question of this issue. Do not choose
+   it as it is.
 3. Both pass: choose the one with more unaided tasks over T1 to T7, if it leads by five or
    more of the 35. Otherwise take the list as the entry and the map as its second view,
    since they share a selection, and look at the preferences.

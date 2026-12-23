@@ -232,12 +232,14 @@ function choose(item, where) {
     // A source is open for a line that cites it: the open one, else the one that holds now.
     const cites = (/** @type {ObsLine} */ l) =>
       l.sources.some((c) => memory.sourcePath(memory.vault, c.target) === id);
+    // The graph draws the day shown. The panel can hold a line that is still to start.
+    const starts = (/** @type {ObsLine} */ l) => standingOf(l, day(), memory.lines) !== 'later';
     const own = shown.decision?.lines ?? [];
     const line =
-      shown.line && cites(shown.line)
+      shown.line && cites(shown.line) && (where === panel || starts(shown.line))
         ? shown.line
         : (shown.decision && currentOf(shown.decision, day(), memory.lines).find(cites)) ||
-          own.filter((l) => cites(l) && standingOf(l, day(), memory.lines) !== 'later').pop();
+          own.filter((l) => cites(l) && starts(l)).pop();
     if (!line) return;
     const at = s.line === idOf(line) ? s : step(s, toLine(line));
     move(step(at, { type: 'source', source: id }), 'source');
@@ -457,6 +459,9 @@ function draw(travel) {
   for (const el of [main, ...document.querySelectorAll('.bar, .skip')]) {
     /** @type {HTMLElement} */ (el).inert = over;
   }
+  // What the page has to say goes where it can be read.
+  if (over) panel.prepend(notice);
+  else main.insertBefore(notice, surface);
   if (over) {
     panel.setAttribute('role', 'dialog');
     panel.setAttribute('aria-modal', 'true');

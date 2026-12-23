@@ -33,13 +33,18 @@ export class GraphView {
     this.scene = { nodes: [], edges: [], focus: [] };
     this.moving = 0;
     this.list.addEventListener('keydown', (event) => this.arrows(event));
-    // The width decides the layout, so it is laid out again when the width changes.
-    let width = 0;
+    /** The size it was last laid out for. */
+    this.size = '';
+    /** @type {Map<string, number>} The height of each card, by key. */
+    this.heights = new Map();
+    // Its size decides the layout, so it is laid out again when that changes.
     new ResizeObserver(() => {
-      if (this.el.clientWidth === width) return;
-      width = this.el.clientWidth;
-      this.layout(false);
+      if (this.measure() !== this.size) this.layout(false);
     }).observe(this.el);
+  }
+
+  measure() {
+    return `${this.el.clientWidth} by ${this.el.clientHeight}`;
   }
 
   /** @param {Scene} scene @param {boolean} move Whether the camera may travel. */
@@ -106,10 +111,22 @@ export class GraphView {
     this.el.classList.toggle('plane', wide);
     if (!wide) {
       this.camera = null;
+      this.el.style.removeProperty('min-height');
       this.stack();
+      this.size = this.measure();
       return;
     }
+    this.el.style.removeProperty('height');
+    this.el.style.removeProperty('min-height');
+    this.scene.nodes.forEach((n, i) => {
+      const li = /** @type {HTMLElement} */ (this.list.children[i]);
+      li.hidden = false;
+      this.heights.set(n.key, /** @type {HTMLElement} */ (li.lastElementChild).offsetHeight);
+    });
     const to = this.fit(width, this.el.clientHeight);
+    // Taller than its place, it scrolls there.
+    if (to.need > this.el.clientHeight) this.el.style.minHeight = `${to.need}px`;
+    this.size = this.measure();
     const from = this.camera;
     const ms = move && from ? duration('--duration-slow') : 0;
     if (!from || ms === 0) {
@@ -141,9 +158,52 @@ export class GraphView {
     const k = Math.min(
       1.35,
       (width - CARD - 24) / Math.max(1, right - left),
-      (height - 150) / Math.max(1, bottom - top),
+      // A low surface scrolls before the gaps between columns close: lines run there.
+      Math.max(0.9, (height - 150) / Math.max(1, bottom - top)),
     );
-    return { x: (left + right) / 2, y: (top + bottom) / 2, k };
+    const at = this.arrange(k);
+    const half = (/** @type {Node} */ n) => (this.heights.get(n.key) ?? 0) / 2;
+    const first = Math.min(...framed.map((n) => (at.get(n.key) ?? 0) - half(n)));
+    const last = Math.max(...framed.map((n) => (at.get(n.key) ?? 0) + half(n)));
+    return { x: (left + right) / 2, y: (first + last) / 2 / k, k, need: last - first + 48 };
+  }
+
+  /**
+   * How far down each card's middle is, in pixels from the plane's origin. A card keeps its
+   * place unless a tall one in its column needs room. Then those above the open decision's
+   * row move up, and those below it down, so the row itself stays straight.
+   *
+   * @param {number} k
+   */
+  arrange(k) {
+    const { nodes, focus } = this.scene;
+    const main = nodes.find((n) => n.key.startsWith('main:') && focus.includes(n.key));
+    /** @type {Map<string, number>} */
+    const at = new Map();
+    for (const column of Map.groupBy(nodes, (n) => n.x).values()) {
+      const sorted = column.toSorted((a, b) => a.y - b.y);
+      const row = main?.y ?? sorted.reduce((sum, n) => sum + n.y, 0) / sorted.length;
+      const off = sorted.map((n) => Math.abs(n.y - row));
+      const anchor = off.indexOf(Math.min(...off));
+      for (const [from, step] of [
+        [anchor, 1],
+        [anchor, -1],
+      ]) {
+        for (let i = from ?? 0; sorted[i]; i += step ?? 1) {
+          const n = /** @type {Node} */ (sorted[i]);
+          const before = i === from ? undefined : sorted[i - (step ?? 1)];
+          let y = n.y * k;
+          if (before) {
+            const room =
+              ((this.heights.get(n.key) ?? 0) + (this.heights.get(before.key) ?? 0)) / 2 + 12;
+            const next = at.get(before.key) ?? 0;
+            y = step === 1 ? Math.max(y, next + room) : Math.min(y, next - room);
+          }
+          at.set(n.key, y);
+        }
+      }
+    }
+    return at;
   }
 
   /** @param {{ x: number, y: number, k: number }} camera */
@@ -151,7 +211,7 @@ export class GraphView {
     this.camera = camera;
     const width = this.el.clientWidth;
     const height = this.el.clientHeight;
-    this.el.style.removeProperty('height');
+    const at = this.arrange(camera.k);
     /** @type {Map<string, Box>} */
     const boxes = new Map();
     this.scene.nodes.forEach((n, i) => {
@@ -159,7 +219,7 @@ export class GraphView {
       li.hidden = false;
       const card = /** @type {HTMLElement} */ (li.lastElementChild);
       const x = (n.x - camera.x) * camera.k + width / 2;
-      const y = (n.y - camera.y) * camera.k + height / 2;
+      const y = (at.get(n.key) ?? 0) - camera.y * camera.k + height / 2;
       const h2 = card.offsetHeight / 2;
       li.style.transform = `translate(${x - CARD / 2}px, ${y - h2}px)`;
       // A card that is not whole inside the surface is out of view, for every reader.
@@ -203,6 +263,22 @@ export class GraphView {
     const shapes = [svg('defs', {}, marker('replaced'), marker('depends'))];
     /** @type {HTMLElement[]} */
     const words = [];
+    /** @type {{ x: number, y: number }[]} */
+    const taken = [];
+    // A word on a line, moved up when another word is there.
+    const write = (
+      /** @type {import('./scene.mjs').Edge} */ e,
+      /** @type {number} */ x,
+      /** @type {number} */ y,
+    ) => {
+      let top = y;
+      while (taken.some((t) => Math.abs(t.x - x) < 80 && Math.abs(t.y - top) < 18)) top -= 18;
+      taken.push({ x, y: top });
+      const word = h('span', { class: `edge-word ${e.kind}` }, e.label);
+      word.style.left = `${x}px`;
+      word.style.top = `${top}px`;
+      words.push(word);
+    };
     if (camera && this.land) {
       const xs = this.scene.nodes.map((n) => n.x);
       const ys = this.scene.nodes.map((n) => n.y);
@@ -216,42 +292,39 @@ export class GraphView {
       const a = boxes.get(e.from);
       const b = boxes.get(e.to);
       if (!a || !b || (!camera && e.kind !== 'replaced')) continue;
-      const between = [...boxes.values()].filter(
-        (c) => c.x === a.x && c.x === b.x && (c.y - a.y) * (c.y - b.y) < 0,
-      );
-      if (between.length > 0) {
-        // Another card stands on the straight way down: go round it on the right.
-        const right = Math.max(...between.map((c) => c.x + c.w)) + 24;
-        const [x1, x2, middle] = [a.x + a.w + 4, b.x + b.w + 8, (a.y + b.y) / 2];
-        const d = `M${x1} ${a.y}C${right} ${a.y} ${right} ${a.y} ${right} ${middle}S${right} ${b.y} ${x2} ${b.y}`;
-        shapes.push(svg('path', { class: `edge ${e.kind}`, d }));
-        const word = h('span', { class: `edge-word ${e.kind}` }, e.label);
-        word.style.left = `${right}px`;
-        word.style.top = `${b.y - (b.y - a.y) * 0.2}px`;
-        words.push(word);
+      const ends = e.kind === 'replaced' || e.kind === 'depends';
+      /** @type {Record<string, string>} */
+      const tip = ends ? { 'marker-end': `url(#arrow-${e.kind})` } : {};
+      const [p, q] = [border(a, b, 4), border(b, a, 8)];
+      const others = [...boxes.values()].filter((c) => c !== a && c !== b);
+      if (others.some((c) => crosses(p, q, c))) {
+        // Another card is in the way: down the gap beside the column, and in from there.
+        const side = b.x < a.x ? -1 : 1;
+        const gap = a.x + side * (a.w + 24);
+        const facing = b.x === a.x ? side : -side;
+        const x1 = a.x + side * (a.w + 4);
+        const x2 = b.x + facing * (b.w + 8);
+        // Off the middle of a card in the next column, where the straight lines arrive.
+        const y2 = b.x === a.x ? b.y : b.y + Math.sign(a.y - b.y) * b.h * 0.5;
+        const turn = Math.sign(y2 - a.y) * Math.min(20, Math.abs(y2 - a.y) / 2);
+        const d = `M${x1} ${a.y}Q${gap} ${a.y} ${gap} ${a.y + turn}V${y2 - turn}Q${gap} ${y2} ${x2} ${y2}`;
+        shapes.push(svg('path', { class: `edge ${e.kind}`, d, ...tip }));
+        if (this.scene.focus.length === 0) continue;
+        write(e, gap, y2 - (y2 - a.y) * 0.2);
         continue;
       }
-      const [p, q] = [border(a, b, 4), border(b, a, 8)];
       shapes.push(
-        svg('line', {
-          class: `edge ${e.kind}`,
-          x1: p.x,
-          y1: p.y,
-          x2: q.x,
-          y2: q.y,
-          ...(e.kind === 'replaced' || e.kind === 'depends'
-            ? { 'marker-end': `url(#arrow-${e.kind})` }
-            : {}),
-        }),
+        svg('line', { class: `edge ${e.kind}`, x1: p.x, y1: p.y, x2: q.x, y2: q.y, ...tip }),
       );
       // Beside the line where there is no room on it.
       const flat = Math.abs(p.y - q.y) < 12;
       const tight = !flat && Math.abs(p.x - q.x) > 0 && Math.abs(p.x - q.x) < 110;
       if (this.scene.focus.length === 0) continue;
-      const word = h('span', { class: `edge-word ${e.kind}` }, e.label);
-      word.style.left = `${(p.x + q.x) / 2 + (flat ? 0 : camera ? 0 : 48)}px`;
-      word.style.top = `${(p.y + q.y) / 2 - (flat ? 12 : tight ? 20 : 0)}px`;
-      words.push(word);
+      write(
+        e,
+        (p.x + q.x) / 2 + (flat ? 0 : camera ? 0 : 48),
+        (p.y + q.y) / 2 - (flat ? 12 : tight ? 20 : 0),
+      );
     }
     this.edges.replaceChildren(...shapes);
     this.words.replaceChildren(...words);
@@ -259,6 +332,16 @@ export class GraphView {
 }
 
 /** @typedef {{ x: number, y: number, w: number, h: number }} Box The centre and half sizes. */
+
+/** Whether the line from `p` to `q` goes through a card. @param {{ x: number, y: number }} p @param {{ x: number, y: number }} q @param {Box} box */
+function crosses(p, q, box) {
+  const steps = Math.ceil(Math.hypot(q.x - p.x, q.y - p.y) / 3);
+  for (let i = 0; i <= steps; i++) {
+    const [x, y] = [p.x + ((q.x - p.x) * i) / steps, p.y + ((q.y - p.y) * i) / steps];
+    if (Math.abs(x - box.x) < box.w + 2 && Math.abs(y - box.y) < box.h + 2) return true;
+  }
+  return false;
+}
 
 /** Where the line from the middle of `a` to the middle of `b` leaves `a`. @param {Box} a @param {Box} b @param {number} gap */
 function border(a, b, gap) {
