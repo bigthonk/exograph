@@ -1,13 +1,22 @@
 // The signed-in frame (design spec, section 4): the skip link, the sidebar of views (a
-// tab bar below 768px), the top bar, the current view, and the two overlays the frame
-// owns: the command palette and the keyboard map.
+// tab bar below 768px), the top bar, the current view, and the overlays the frame owns:
+// the command palette, the keyboard map and quick capture.
 
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 
 import { BUILTIN_COMMANDS } from '../command/builtins';
 import { CommandPalette } from '../command/CommandPalette';
 import type { Command, CommandContext } from '../command/types';
+import { Button } from '../components/Button';
 import { CAPTURE_COMMANDS, CaptureHost, requestCapture } from '../compose/capture';
 import { onCaptureRequest } from '../compose/capture-request';
 import { Kbd } from '../components/Kbd';
@@ -217,6 +226,58 @@ function AddMemory() {
   );
 }
 
+/**
+ * In quick capture's place while its code loads, so that the inert frame always has a way
+ * out in front of it. Shown once the wait is noticeable. The shell returns the focus.
+ */
+function CaptureLoading({ onCancel }: { onCancel: () => void }) {
+  const panel = useRef<HTMLDivElement>(null);
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    panel.current?.focus();
+    const timer = window.setTimeout(() => {
+      setSlow(true);
+    }, 300);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, []);
+  return (
+    <div className="fixed inset-0 z-40 flex items-start justify-center px-4 pt-[12vh]">
+      <div
+        ref={panel}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Opening quick capture"
+        tabIndex={-1}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') onCancel();
+          if (event.key === 'Tab') {
+            // Cancel is its one control.
+            event.preventDefault();
+            panel.current?.querySelector('button')?.focus();
+          }
+        }}
+        className={
+          slow
+            ? 'flex w-full max-w-[640px] flex-col gap-4 rounded-lg border border-line bg-surface p-6 shadow-lg'
+            : ''
+        }
+      >
+        {slow ? (
+          <>
+            <p className="text-md text-fg">Opening quick capture…</p>
+            <LoadingState label="Loading" />
+            <Button className="self-end" onClick={onCancel}>
+              Cancel
+            </Button>
+          </>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 function useStoredSwitch(key: string): [boolean, (on: boolean) => void] {
   const [on, setOn] = useState(() => readStored(key, ['on', 'off'], 'on') === 'on');
   const set = useCallback(
@@ -273,15 +334,25 @@ export function Shell() {
   // the frame hears that it opened. From the palette, it is what the palette opened over.
   const captureOpener = useRef<Element | null>(null);
   const captureOpenRef = useRef(false);
+  const [captureLoaded, setCaptureLoaded] = useState(false);
+  // A new key drops the request that was waiting for the code.
+  const [captureKey, setCaptureKey] = useState(0);
+  const captureBox = useRef<HTMLDivElement>(null);
   useEffect(
     () =>
       onCaptureRequest(() => {
+        const loaded = () => {
+          setCaptureLoaded(true);
+        };
+        // The same code CaptureHost loads. A failure is CaptureHost's to report.
+        import('../compose/QuickCapture').then(loaded, loaded);
         if (captureOpenRef.current) return;
         captureOpener.current = overlayOpenRef.current ? opener.current : document.activeElement;
       }),
     [],
   );
-  useEffect(() => {
+  // As the frame turns live again, not after: the next key may already need the focus.
+  useLayoutEffect(() => {
     const closed = captureOpenRef.current && !captureOpen;
     captureOpenRef.current = captureOpen;
     // Not when something else took focus as it closed, as a view it led to does.
@@ -290,6 +361,12 @@ export function Shell() {
       back.focus();
     }
   }, [captureOpen]);
+  useEffect(() => {
+    // Quick capture moved on under the palette or the map, so the control to return to is
+    // gone: the focus goes to its dialog, which is still open.
+    if (!captureOpen || frameOverlayOpen || document.activeElement !== document.body) return;
+    captureBox.current?.querySelector<HTMLElement>('[role="dialog"]')?.focus();
+  }, [captureOpen, frameOverlayOpen]);
 
   const togglePalette = useCallback(() => {
     rememberOpener();
@@ -433,10 +510,17 @@ export function Shell() {
         <LiveHost />
       </div>
       {/* The palette can open over quick capture too, which keeps its draft. */}
-      <div inert={frameOverlayOpen}>
+      <div ref={captureBox} inert={frameOverlayOpen}>
         <KeyboardContext.Provider value={captureKeyboard}>
-          <CaptureHost />
+          <CaptureHost key={captureKey} />
         </KeyboardContext.Provider>
+        {captureOpen && !captureLoaded ? (
+          <CaptureLoading
+            onCancel={() => {
+              setCaptureKey((key) => key + 1);
+            }}
+          />
+        ) : null}
       </div>
       <CommandPalette
         open={paletteOpen}

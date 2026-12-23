@@ -135,6 +135,12 @@ async function escapeTo(page: Page, control: Locator) {
   await expect(control).toBeFocused();
 }
 
+/** Presses `key` and expects the focus still in the open dialog. */
+async function staysInDialog(page: Page, key: string) {
+  await page.keyboard.press(key);
+  await expect(page.locator('[role="dialog"]:focus-within'), `${key} stays inside`).toHaveCount(1);
+}
+
 test('quick capture holds the keyboard while it loads and while it is open, and gives it back', async ({
   page,
 }) => {
@@ -154,7 +160,14 @@ test('quick capture holds the keyboard while it loads and while it is open, and 
     const asked = page.waitForRequest(/QuickCapture-.*\.js$/);
     await page.keyboard.press('Enter');
     await asked;
-    await page.keyboard.press('Tab');
+    // However long it takes, there is a way out.
+    const opening = page.getByRole('dialog', { name: 'Opening quick capture' });
+    await expect(opening.getByRole('button', { name: 'Cancel' })).toBeVisible();
+    await expectAccessible(page, 'quick capture while it loads');
+    await escapeTo(page, add);
+    await page.keyboard.press('Enter');
+    await expect(opening).toBeFocused();
+    for (const key of ['Tab', 'Tab', 'Shift+Tab', 'Shift+Tab']) await staysInDialog(page, key);
     arrive();
     const dialog = page.getByRole('dialog', { name: 'Add a memory' });
     await expect(dialog.getByLabel('What should be remembered?')).toBeFocused();
@@ -176,6 +189,7 @@ test('quick capture holds the keyboard while it loads and while it is open, and 
     await add.click();
     await addLaunchDate(page);
     await page.getByRole('button', { name: 'Done' }).click();
+    await expect(add).toBeFocused();
     await page.keyboard.press('ControlOrMeta+k');
     await page.keyboard.type('Correct a memory');
     await page.keyboard.press('Enter');
@@ -186,20 +200,34 @@ test('quick capture holds the keyboard while it loads and while it is open, and 
       .getByRole('list', { name: 'Memories' })
       .getByRole('button', { name: /The launch is on Thursday/ });
     await expect(line).toBeVisible();
-    await page.route('**/api/read**', () => new Promise<void>(() => {}));
+    let answer = () => {};
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    await page.route('**/api/read**', async (route) => {
+      await answered;
+      await route.continue();
+    });
     await line.focus();
     await page.keyboard.press('Enter');
     await expect(line).toHaveCount(0);
-    for (const key of ['Shift+Tab', 'Shift+Tab', 'Tab', 'Tab', 'Tab']) {
+    for (const key of ['Shift+Tab', 'Shift+Tab', 'Tab']) {
       await page.keyboard.press(key);
-      expect(
-        await page.evaluate(() => {
-          const at = document.activeElement;
-          return at === document.body || at?.closest('[role="dialog"]') !== null;
-        }),
-        `${key} stays out of the page behind`,
-      ).toBe(true);
+      // The browser's own controls may have it, never the page.
+      await expect(page.locator('[inert] :focus')).toHaveCount(0);
     }
+    await correct.getByRole('button', { name: 'Cancel' }).focus();
+    await staysInDialog(page, 'Tab');
+
+    // The line arrives while the palette is open over it: closing the palette leads to it.
+    await page.keyboard.press('ControlOrMeta+k');
+    await expect(page.getByRole('combobox')).toBeFocused();
+    answer();
+    await expect(correct.getByLabel('What should it say instead?')).toBeAttached();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(1);
+    await expect(correct).toBeFocused();
+    await escapeTo(page, add);
   });
 });
 
@@ -221,6 +249,11 @@ test('quick capture: Cancel writes nothing, and a stale edit keeps the draft bes
 
     await page.keyboard.press('Enter');
     await addLaunchDate(page);
+    const link = page.getByRole('link', { name: 'Open this memory' });
+    const first = new URL((await link.getAttribute('href')) ?? '', ui.origin).searchParams.get(
+      'line',
+    );
+    expect(first).toBeTruthy();
     await page.getByRole('button', { name: 'Correct it' }).click();
     const correct = page.getByRole('dialog', { name: 'Correct a memory' });
     const text = correct.getByLabel('What should it say instead?');
@@ -265,6 +298,8 @@ test('quick capture: Cancel writes nothing, and a stale edit keeps the draft bes
     const after = observations(root);
     expect(after.slice(0, 2)).toEqual(stale);
     expect(after).toHaveLength(3);
-    expect(after[2]).toContain('[supersedes] The launch is on Friday');
+    expect(after[2]).toContain(
+      `[supersedes] The launch is on Friday, replacing [[Launch date#^${first}]]`,
+    );
   });
 });
