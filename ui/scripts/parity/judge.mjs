@@ -28,6 +28,7 @@ export const PROBLEMS = {
   'dirty-checkout': 'the checkout has uncommitted changes, or changed during the run',
   'unknown-target': 'the target is not in ui/e2e/parity.json',
   'unknown-mode': 'a journey in ui/e2e/parity.json has a mode that does not exist',
+  'bad-omission': 'an omission covers neither a suite nor checks that ui/e2e/parity.json lists',
   'omission-over': 'an omission is over, remove it',
   'list-unreadable': 'the suite does not say which tests it holds',
   'not-in-matrix': 'tests of the suite that ui/e2e/parity.json lacks',
@@ -271,9 +272,9 @@ export function judge(matrix, target, lists, outcomes, others = []) {
   const omissions = matrix.omissions.filter((o) => o.targets.includes(target));
   /** @param {Omission} o @param {{ how: string, name: string }} item */
   const names = (o, { how, name }) =>
-    typeof o.journeys === 'string'
-      ? (o.journeys === 'process') === (how === 'process')
-      : o.journeys.includes(name);
+    Array.isArray(o.journeys)
+      ? o.journeys.includes(name)
+      : o.journeys === (how === 'process' ? 'process' : 'browser');
 
   /** @type {Item[]} */
   const items = [];
@@ -319,8 +320,15 @@ export function judge(matrix, target, lists, outcomes, others = []) {
     const more = [...new Set([...(list ?? []), ...ran])].filter((k) => !known.has(k)).length;
     if (more > 0) problems.push({ code: 'not-in-matrix', of: `${suite}, ${more}` });
   }
-  for (const omission of omissions) {
-    if (items.filter((i) => names(omission, i)).every((i) => i.status === 'passed')) {
+  const listed = new Set(items.map((i) => i.name));
+  for (const omission of matrix.omissions) {
+    const { journeys, why } = omission;
+    const covers = Array.isArray(journeys)
+      ? journeys.length > 0 && journeys.every((name) => listed.has(name))
+      : ['browser', 'process'].includes(journeys);
+    if (!covers) problems.push({ code: 'bad-omission', of: why });
+    else if (!omissions.includes(omission)) continue;
+    else if (items.filter((i) => names(omission, i)).every((i) => i.status === 'passed')) {
       problems.push({ code: 'omission-over', of: omission.why });
     }
   }

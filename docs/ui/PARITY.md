@@ -17,12 +17,15 @@ npm run parity -- --original                        # the original, built here f
 
 | Option | Does |
 |---|---|
-| `--revision <commit>` | The commit the binary must be built from. Default: `HEAD` of the checkout |
+| `--revision <commit>` | The commit the binary must be built from. Default: `HEAD` of the checkout. Its UI still has to be the one this checkout builds |
 | `--accept-omissions` | Exits 0 although journeys recorded as omitted did not pass |
 | `--record` | Also writes the report to `docs/ui/parity/<target>.md`, to commit |
 
-Each run has a folder of its own, `target/ui-parity/original-*/` or `rewrite-*/`, with `report.md` and the
-same in `report.json`.
+Each run has a folder of its own, `target/ui-parity/original-*/` or `rewrite-*/`. A run
+that gets as far as the journeys leaves `report.md` there, and the same in `report.json`.
+One that ends before them (no such binary, another commit, a build that fails) prints why
+and leaves no report. Every run starts by building `ui/dist`, so do not start two at the
+same moment in one checkout.
 
 A report is made to be committed, so it holds no text of a program or a browser: only the
 names and texts of the matrix, how each check ended, counts, commits, the target, and
@@ -68,13 +71,14 @@ The runner exits 0 only when every journey passed. It fails, and says why, when:
 
 - there is no program at the path, it does not start here, or it names no commit or
   another one than asked for;
-- the page is not built in or does not draw, or an asset it names is missing or not of its
-  kind;
+- the UI is not built in, or a file of it is missing, differs from what this checkout
+  builds, or is served as another kind;
 - a journey failed, was skipped or did not run;
 - a journey was omitted, unless `--accept-omissions` is given;
 - a suite does not say which tests it holds: all its checks fail, and the others still run;
 - the matrix is out of date: it lacks a test that a suite holds, names one that none holds
-  or a `mode` other than `local` or `hosted`, or has an omission that is over;
+  or a `mode` other than `local` or `hosted`, or has an omission that is over or covers
+  nothing it lists;
 - the checkout has uncommitted changes or changed during the run, or Playwright ended in a way no journey explains.
 
 ## The matrix
@@ -95,7 +99,7 @@ The runner exits 0 only when every journey passed. It fails, and says why, when:
 Every journey runs twice, unless its line in the matrix names one `mode`: those to the
 Setup page, which connects a local root only. `local` is `exograph ui`, one person's own server. `hosted` is
 `exograph serve --http --ui`, one server where each person is signed in with their own
-credential. Each mode is checked first to serve the page and its assets; a mode that does
+credential. Each mode is checked first to serve every file of the UI as built; a mode that does
 not leaves the other's journeys to run. A new journey in `ui/e2e/` needs its line in the
 matrix: `npm test` compares it with Playwright's own list. The runner compares both lists.
 

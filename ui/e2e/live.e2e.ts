@@ -266,10 +266,7 @@ test.describe('live agent activity', () => {
     }
   });
 
-  test('the atlas fires live: the Live firing toggle, l, lights the notes an agent touches', async ({
-    page,
-    world,
-  }) => {
+  test('the atlas fires live: l turns the Live firing toggle on', async ({ page, world }) => {
     await open(page, world.alice, '/atlas');
     const toggle = page.getByRole('button', { name: 'Live firing', exact: true });
     needs(

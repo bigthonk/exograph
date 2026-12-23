@@ -224,6 +224,22 @@ describe('the verdict', () => {
     expect(codes(judge(known, target, lists, outcomes))).toEqual([]);
   });
 
+  it('reports an omission that is malformed or names no check, and excuses nothing by it', () => {
+    const outcomes = allPass();
+    outcomes.delete(`hosted ${key}`);
+    for (const journeys of [key, 'Browser', '', [], ['ui/e2e/a.e2e.ts: nobody wrote it']]) {
+      const bad = /** @type {never} */ (journeys);
+      const known = { ...matrix, omissions: [omit(bad)] };
+      const verdict = judge(known, target, lists, outcomes);
+      expect(verdict.omitted).toEqual([]);
+      expect(verdict.failed).toHaveLength(1);
+      expect(codes(verdict)).toEqual(['bad-omission']);
+      // One of another target is as wrong.
+      const apart = { ...known, omissions: [{ ...omit(bad), targets: ['another'] }] };
+      expect(codes(judge(apart, target, lists, allPass()))).toEqual(['bad-omission']);
+    }
+  });
+
   it('never passes a run in which nothing passed, whatever is omitted', () => {
     const none = judge({ ...matrix, omissions: blanket }, target, lists, new Map());
     expect(none.failed).toEqual([]);

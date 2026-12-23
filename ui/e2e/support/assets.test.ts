@@ -1,95 +1,103 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { type Server, createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
 
-import { expectBuiltUi, filesOf } from './assets.ts';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
 
-const ORIGIN = 'http://127.0.0.1:1';
-const PAGE = `<script src="/app.js"></script><link rel=stylesheet href=/app.css>
-  <link rel='icon' href='./icon.svg'>`;
+import { builtFiles, expectBuiltUi } from './assets.ts';
 
-const TYPE: Record<string, string> = {
-  css: 'text/css; charset=utf-8',
-  js: 'Text/JavaScript; charset=utf-8',
-  png: 'image/png',
-  svg: 'image/svg+xml',
+const dist = mkdtempSync(join(tmpdir(), 'exograph-dist-'));
+mkdirSync(join(dist, 'assets'));
+const BUILD: Record<string, [string, string]> = {
+  '/index.html': ['<script src="/assets/app.js"></script>', 'text/html; charset=utf-8'],
+  '/assets/app.js': ['run()', 'Text/JavaScript; charset=utf-8'],
+  '/assets/app.js.map': ['{}', 'application/json'],
+  '/assets/print.css': ['p {}', 'text/css; charset=utf-8'],
+  '/large.PNG': ['png', 'image/png'],
 };
+for (const [path, [body]] of Object.entries(BUILD)) writeFileSync(join(dist, path), body);
+// What the build leaves beside the files it embeds.
+for (const name of ['embed.rs', 'index.html.gz', '.hidden']) writeFileSync(join(dist, name), 'x');
+
+type Answer = { status?: number; type?: string | null; body?: string; location?: string };
+const PAGE = "script-src 'self'";
+let server: Server | undefined;
 
 /**
- * A server that has `files`, and answers any other path with the page, as the UI's does,
- * of the type `html` or of none.
+ * A server of the build, compressed for who takes it, with another answer to the paths of
+ * `changed`; to `gzip <path>` or `identity <path>` in that encoding alone.
  */
-function serve(
-  files: string[],
-  page = PAGE,
-  policy = "script-src 'self'",
-  html: string | null = 'Text/HTML',
-) {
-  vi.stubGlobal('fetch', (url: string) => {
-    const { pathname } = new URL(url);
-    const found = files.includes(pathname);
-    const type = found ? TYPE[pathname.split('.').at(-1) ?? ''] : html;
-    // Bytes: a Response gives text a type of its own.
-    return Promise.resolve(
-      new Response(new TextEncoder().encode(found ? 'body' : page), {
-        headers: {
-          ...(type ? { 'content-type': type } : {}),
-          'content-security-policy': policy,
-        },
-      }),
-    );
+async function serve(changed: Record<string, Answer> = {}, policy = PAGE): Promise<string> {
+  const started = createServer((request, response) => {
+    const path = request.url === '/' ? '/index.html' : (request.url ?? '');
+    const encoding = String(request.headers['accept-encoding']);
+    const [body = 'not found', type = 'text/plain'] = BUILD[path] ?? [];
+    const other = changed[path] ?? changed[`${encoding} ${path}`] ?? {};
+    const sent = other.type === undefined ? type : other.type;
+    response.writeHead(other.status ?? 200, {
+      ...(sent === null ? {} : { 'content-type': sent }),
+      ...(other.location === undefined ? {} : { location: other.location }),
+      ...(encoding === 'gzip' && { 'content-encoding': 'gzip' }),
+      'content-security-policy': policy,
+    });
+    const bytes = other.body ?? body;
+    response.end(encoding === 'gzip' ? gzipSync(bytes) : bytes);
   });
+  server = started;
+  await new Promise<void>((done) => started.listen(0, '127.0.0.1', done));
+  return `http://127.0.0.1:${String((started.address() as AddressInfo).port)}`;
 }
 
 describe('the built UI', () => {
   afterEach(() => {
-    vi.unstubAllGlobals();
+    server?.closeAllConnections();
+    server?.close();
+  });
+  afterAll(() => {
+    rmSync(dist, { recursive: true, force: true });
   });
 
-  it('names files in any quoting, relative or not', () => {
-    expect(filesOf(PAGE, `${ORIGIN}/`)).toEqual([
-      `${ORIGIN}/app.js`,
-      `${ORIGIN}/app.css`,
-      `${ORIGIN}/icon.svg`,
-    ]);
+  it('is the files that a binary embeds', () => {
+    expect([...builtFiles(dist).keys()].sort()).toEqual(Object.keys(BUILD).sort());
   });
 
-  it('names every image of a srcset, and follows no redirect', async () => {
-    const html = `${PAGE}<img srcset="/a.png 1x, /b.png 2x">`;
-    expect(filesOf(html, `${ORIGIN}/`).slice(3)).toEqual([`${ORIGIN}/a.png`, `${ORIGIN}/b.png`]);
-    serve(['/app.js', '/app.css', '/icon.svg', '/a.png'], html);
-    await expect(expectBuiltUi(ORIGIN)).rejects.toThrow('own page: /b.png');
-    serve(['/app.js', '/app.css', '/icon.svg'], `${PAGE}<img srcset=/c.png>`);
-    await expect(expectBuiltUi(ORIGIN)).rejects.toThrow('own page: /c.png');
-    const redirects: unknown[] = [];
-    const answer = globalThis.fetch as (url: string) => Promise<Response>;
-    vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
-      redirects.push(init?.redirect);
-      return answer(url);
-    });
-    await expect(expectBuiltUi(ORIGIN)).rejects.toThrow();
-    expect(new Set(redirects)).toEqual(new Set(['error']));
+  it('is whole when each of them is served as it was built', async () => {
+    await expect(expectBuiltUi(await serve(), dist)).resolves.toBeUndefined();
   });
 
-  it('is whole only when each of them is served', async () => {
-    serve(['/app.js', '/app.css', '/icon.svg']);
-    await expect(expectBuiltUi(ORIGIN)).resolves.toEqual([`${ORIGIN}/icon.svg`]);
-    for (const [missing, files] of [
-      ['/icon.svg', ['/app.js', '/app.css']],
-      ['/app.css', ['/app.js', '/icon.svg']],
-      ['/app.js', ['/app.css', '/icon.svg']],
-    ] as const) {
-      serve([...files]);
-      await expect(expectBuiltUi(ORIGIN)).rejects.toThrow(`own page: ${missing}`);
-      for (const type of [null, 'text/plain', 'application/octet-stream']) {
-        serve([...files], PAGE, "script-src 'self'", type);
-        await expect(expectBuiltUi(ORIGIN)).rejects.toThrow(`own page: ${missing}`);
-      }
+  it.each(Object.keys(BUILD))('is not whole without %s', async (path) => {
+    const type = BUILD[path]?.[1] ?? '';
+    const answers: Record<string, Answer>[] = [
+      { [path]: { status: 404 } },
+      { [path]: { status: 302, location: '/index.html' } },
+      // Of the right type, as a server that goes by the name in the request would say.
+      { [path]: { body: 'Not found', type } },
+      { [path]: { body: '', type } },
+      { [`gzip ${path}`]: { body: 'Not found', type } },
+      { [`identity ${path}`]: { body: 'Not found', type } },
+      { [path]: { type: 'application/octet-stream' } },
+      { [path]: { type: null } },
+    ];
+    for (const answer of answers) {
+      const origin = await serve(answer);
+      await expect(expectBuiltUi(origin, dist), JSON.stringify(answer)).rejects.toThrow();
+      server?.closeAllConnections();
+      server?.close();
     }
   });
 
-  it('is not the page of a build without it, nor one with files from elsewhere', async () => {
-    serve([], '<p>UI not built</p>', "default-src 'none'");
-    await expect(expectBuiltUi(ORIGIN)).rejects.toThrow('does not have the UI built in');
-    serve(['/app.js', '/app.css', '/icon.svg'], `${PAGE}<img src="https://example.test/a.png">`);
-    await expect(expectBuiltUi(ORIGIN)).rejects.toThrow('a file of https://example.test');
+  it('is not the page of a program without it', async () => {
+    const origin = await serve({ '/index.html': { body: 'UI not built' } }, "default-src 'none'");
+    await expect(expectBuiltUi(origin, dist)).rejects.toThrow('does not have the UI built in');
+  });
+
+  it('has no file of a kind that has no known type', async () => {
+    writeFileSync(join(dist, 'odd.bin'), 'x');
+    const origin = await serve();
+    await expect(expectBuiltUi(origin, dist)).rejects.toThrow('no type is known');
+    rmSync(join(dist, 'odd.bin'));
   });
 });

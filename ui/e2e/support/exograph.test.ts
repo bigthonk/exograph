@@ -2,9 +2,9 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { setMode, startUis } from './exograph.ts';
+import { run, setMode, startUis } from './exograph.ts';
 
 // An `exograph` that serves nothing and issues a credential to alice alone.
 const FAKE = `#!/bin/sh
@@ -18,7 +18,10 @@ esac
 `;
 
 describe('the hosted server', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'exograph-fake-'));
+  let dir = '';
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'exograph-fake-'));
+  });
   afterEach(() => {
     vi.unstubAllEnvs();
     setMode('local');
@@ -35,5 +38,12 @@ describe('the hosted server', () => {
     const pid = Number(readFileSync(join(dir, 'pid'), 'utf8'));
     expect(pid).toBeGreaterThan(0);
     expect(() => process.kill(pid, 0)).toThrow('ESRCH');
+  });
+
+  it('does not wait for a command that hangs and ignores SIGTERM', { timeout: 20_000 }, () => {
+    writeFileSync(join(dir, 'exograph'), "#!/bin/sh\ntrap '' TERM\nexec sleep 60\n");
+    chmodSync(join(dir, 'exograph'), 0o755);
+    vi.stubEnv('EXOGRAPH_BIN', join(dir, 'exograph'));
+    expect(() => run(['credential', 'issue'], 500)).toThrow('ETIMEDOUT');
   });
 });

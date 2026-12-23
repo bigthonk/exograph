@@ -149,13 +149,27 @@ function cargoBuilt(args, env = {}) {
     .filter((m) => m.reason === 'compiler-artifact' && m.executable);
 }
 
+/**
+ * Builds ui/dist: what the original embeds, and what a binary has to serve
+ * (ui/e2e/mode.setup.ts). The same sources give the same bytes.
+ */
+function buildUi() {
+  console.error('parity: building the UI');
+  try {
+    execFileSync('npm', ['run', 'build'], { cwd: UI, stdio: ['ignore', raw, raw] });
+  } catch (error) {
+    keep('building the UI', error);
+    fail(`the UI does not build: ${shown(RAW)}`);
+  }
+}
+
 /** The original, built from HEAD here: the path cargo says it wrote. */
 function buildOriginal() {
   // It carries no commit of its own: it is known by being built from a clean checkout.
   if (!harnessClean) fail('--original needs a checkout without uncommitted changes');
+  buildUi();
   console.error('parity: building the original');
   try {
-    execFileSync('npm', ['run', 'build'], { cwd: UI, stdio: ['ignore', raw, raw] });
     const args = ['build', '--release', '--locked', '--features', 'ui', '--bin', 'exograph'];
     const built = cargoBuilt(args, BUILD).find((m) => m.target.name === 'exograph');
     if (built) return String(built.executable);
@@ -218,6 +232,7 @@ if (started.status !== 0) {
     `the binary (${triple}) does not start on this machine (${process.platform} ${process.arch}): ${shown(RAW)}`,
   );
 }
+if (opts.binary !== undefined) buildUi();
 
 // The scenarios are built in this run's folder. The binary under test goes to them as a
 // launcher that notes its start, and cargo's own binary, which a test may run instead,
@@ -252,6 +267,8 @@ function buildScenarios() {
 /** How long a list of tests, and a scenario, may take: one that hangs must not stop the run. */
 const LIST = { timeout: 120_000, killSignal: /** @type {const} */ ('SIGKILL') };
 const SCENARIO = { ...LIST, timeout: 600_000 };
+/** The journeys take minutes, and each has a time limit of its own. */
+const JOURNEYS = { ...LIST, timeout: 3_600_000 };
 
 /** Runs a program to its end and keeps what it said. @param {string} what @param {string} program @param {string[]} args @param {import('node:child_process').SpawnSyncOptions} options */
 function finish(what, program, args, options) {
@@ -297,6 +314,7 @@ let browser = null;
 if (listedJourneys(browserList) !== null) {
   console.error('parity: the browser journeys, local and hosted; this takes minutes');
   const { status } = spawnSync(process.execPath, playwright, {
+    ...JOURNEYS,
     cwd: UI,
     stdio: ['ignore', raw, raw],
     env,

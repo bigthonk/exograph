@@ -44,12 +44,14 @@ process.once('exit', () => {
 /** How long a server may take to start or answer: the suite runs many processes. */
 const START = 60_000;
 
-/** Runs `exograph <args>` to its end and returns its standard output. */
-export function run(args: string[]): string {
+/** Runs `exograph <args>` to its end, within `timeout` ms, and returns its standard output. */
+export function run(args: string[], timeout = START * 2): string {
   return execFileSync(binary(), args, {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
-    timeout: START * 2,
+    timeout,
+    // One that ignores SIGTERM would hold up the whole run.
+    killSignal: 'SIGKILL',
   });
 }
 

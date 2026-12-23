@@ -167,7 +167,7 @@
     },
     {
       "file": "live.e2e.ts",
-      "title": "live agent activity › the atlas fires live: the Live firing toggle, l, lights the notes an agent touches",
+      "title": "live agent activity › the atlas fires live: l turns the Live firing toggle on",
       "areas": ["keyboard"]
     },
     {
@@ -372,7 +372,7 @@
   "missing": [
     {
       "area": "live activity",
-      "what": "A note that an agent touches lights up on the atlas: the journey to Live firing only turns it on.",
+      "what": "A note that an agent touches lights up on the atlas. The journey to Live firing only turns it on.",
       "checked_by": "`ui/src/atlas/live/pulse.test.ts` and `useLiveFiring.test.ts`"
     },
     {

@@ -101,7 +101,7 @@ test.describe('the single binary', () => {
     const scripts: Array<{ name: string; bytes: Promise<number>; encoding: string }> = [];
     page.on('response', (response) => {
       const url = new URL(response.url());
-      if (!url.pathname.endsWith('.js')) return;
+      if (!/^text\/javascript\b/i.test(response.headers()['content-type'] ?? '')) return;
       scripts.push({
         name: url.pathname.split('/').pop() ?? '',
         encoding: response.headers()['content-encoding'] ?? 'identity',
