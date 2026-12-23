@@ -3,6 +3,10 @@
 //! ([`crate::tools::status::remote`]). A port of the rest of the twin's `remote.rs`.
 //! Only the lease holder writes it.
 //!
+//! The file says itself which URL it is of
+//! ([`crate::tools::status::remote::url_mark`]): both writers put the mark in the
+//! record they write, so the answers and the URL they are of are replaced together.
+//!
 //! Two writers, as in the reference:
 //!
 //! - [`record_sync`], after each repository of a sync (`exograph sync` or a pass of the
@@ -20,12 +24,13 @@ use std::path::Path;
 use exo_config_rt::{Config, RepoConfig};
 use exo_git_rt::{Oid, Repo};
 
+use crate::indexing::background::Background;
 use crate::indexing::files::{Lease, write_replacing};
 use crate::indexing::report::RepoSync;
 use crate::indexing::sync::Fetcher;
 use crate::shared::err::Result;
 use crate::shared::store::{self, Head};
-use crate::tools::status::remote::{RemoteRef, RemoteState, encode, read};
+use crate::tools::status::remote::{RemoteRef, RemoteState, encode, moved, read};
 
 /// The first line of a message, as Rust's `str::lines` splits it: without its `\n` or
 /// `\r\n`.
@@ -124,15 +129,29 @@ pub fn write(root_dir: &Path, repo_id: &str, state: &RemoteState) -> Result<()> 
 /// A sync that was to fetch, but found a URL this build cannot fetch from and indexed
 /// the mirror as it is (`unfetched`), also clears a failure: it did all this build can
 /// do, where the reference's git would have fetched. It says nothing of the remote.
-pub fn after_sync(before: &RemoteState, done: &RepoSync, heads: &[Head], now: i64) -> RemoteState {
+///
+/// `asked_at` is when the remote answered the fetch, which is what a fetch that worked
+/// was checked at (the reference's `asked_at`); `now`, when the sync ended, stands in
+/// for it when the caller does not say, and is when a failure was seen.
+pub fn after_sync(
+    before: &RemoteState,
+    done: &RepoSync,
+    heads: &[Head],
+    asked_at: Option<i64>,
+    now: i64,
+) -> RemoteState {
     let mut state = before.clone();
     match &done.error {
         Some(message) => fail(&mut state, now, message.as_str()),
         None => {
             if done.fetched {
                 state.error = None;
+                let checked_at = match asked_at {
+                    Some(at) => at,
+                    None => now,
+                };
                 for head in heads.iter() {
-                    saw(&mut state, head.ref_name.as_str(), head.commit, head.commit, now);
+                    saw(&mut state, head.ref_name.as_str(), head.commit, head.commit, checked_at);
                 }
             } else if done.unfetched.is_some() {
                 state.error = None;
@@ -147,15 +166,31 @@ pub fn after_sync(before: &RemoteState, done: &RepoSync, heads: &[Head], now: i6
 /// `sync_catalog` records it: a failure is kept (since when, and the message); a fetch
 /// that worked clears it and sets every indexed head's remote to the indexed commit,
 /// checked now. Entries of refs the index no longer holds go. Best effort.
+///
+/// `url` is the URL the sync was of. When the record is of another, or says none, the
+/// refs it held are dropped first ([`RemoteState::of_url`]): this remote has not been
+/// asked for them. A failure is kept across a change of URL, as the reference keeps
+/// it, until a fetch works, a sync indexes the mirror of a URL this build cannot fetch
+/// from ([`after_sync`]), or a remote answers a poll. The file that replaces the
+/// record says the URL in the same write.
+///
+/// Best effort: the heads are on disk when this is called, and when the write of the
+/// record fails the old record stays, still under the old URL, beside the new heads.
+/// `status` shows none of its refs while the config has another URL (a failure in it
+/// is the repository's and still counts); should the config go back to the old URL
+/// before a record is written, it shows what that remote was last seen at beside
+/// these heads, and the repository as behind where the two differ (the twin's
+/// NOTES.md, "Which URL").
 #[unconfined]
 #[partial]
-pub fn record_sync(root_dir: &Path, done: &RepoSync, now: i64) {
+pub fn record_sync(root_dir: &Path, url: &str, done: &RepoSync, asked_at: Option<i64>, now: i64) {
     let before = read(root_dir, done.repo_id.as_str());
+    let known = before.of_url(url);
     let heads = match store::read_state(root_dir, done.repo_id.as_str()) {
         Some(indexed) => indexed.heads,
         None => Vec::new(),
     };
-    let state = after_sync(&before, done, heads.as_slice(), now);
+    let state = after_sync(&known, done, heads.as_slice(), asked_at, now);
     // A message is one line, so two states are the same when their files are.
     if encode(&state) != encode(&before) {
         let _ = write(root_dir, done.repo_id.as_str(), &state);
@@ -305,9 +340,23 @@ pub struct Polled {
 /// A repository is also behind when its mirror's tracked refs are not the indexed
 /// heads (another program fetched it), which is all that can be checked for a
 /// repository whose remote this build cannot ask.
+///
+/// `stopping` is the server whose indexer asks, when one does: a remote that could not
+/// be asked once that server was told to stop is not recorded, and no other is asked.
+/// The twin learns the same from its lister's fetcher (`Fetcher::stopped`), which a
+/// server ties to itself; the native fetcher has no stop state, so the caller hands
+/// in who to ask. As in the twin, a lister with no fetcher has nothing a stop could
+/// have cancelled, and its failures are recorded whoever stops.
 #[unconfined]
 #[partial]
-pub fn poll<L: Lister>(root_dir: &Path, config: &Config, _lease: &Lease, skip: &[String], lister: &mut L) -> Polled {
+pub fn poll<L: Lister>(
+    root_dir: &Path,
+    config: &Config,
+    _lease: &Lease,
+    skip: &[String],
+    lister: &mut L,
+    stopping: Option<&Background>,
+) -> Polled {
     let mut polled = Polled { behind: Vec::new(), failed: Vec::new() };
     for repo in config.repos.iter() {
         if holds(skip, repo.id.as_str()) {
@@ -318,7 +367,19 @@ pub fn poll<L: Lister>(root_dir: &Path, config: &Config, _lease: &Lease, skip: &
             Ok(true) => polled.behind.push(repo.id.clone()),
             Ok(false) => {}
             Err(message) => {
-                let mut state = read(root_dir, repo.id.as_str());
+                // A listing that failed while the server stops says nothing about this
+                // or the remaining remotes.
+                let stopped = match stopping {
+                    Some(background) => lister.fetcher().is_some() && background.stopped(),
+                    None => false,
+                };
+                if stopped {
+                    break;
+                }
+                // The record as it is now, and of it only what is of the URL that was
+                // asked: it was read before the remote was, and is not trusted to be
+                // the same record still.
+                let mut state = read(root_dir, repo.id.as_str()).of_url(repo.url.as_str());
                 fail(&mut state, now, message.as_str());
                 let _ = write(root_dir, repo.id.as_str(), &state);
                 polled.failed.push((repo.id.clone(), message));
@@ -470,6 +531,10 @@ fn poll_one<L: Lister>(
         // Never indexed, or an index of another version: a sync builds it.
         None => return Ok(true),
     };
+    if moved(root_dir, repo) {
+        // Indexed from another URL: the sync of this one is still to come.
+        return Ok(true);
+    }
     let mut mirror = match Repo::open(&mirror_path) {
         Ok(mirror) => mirror,
         Err(e) => return Err(format!("git: {e}")),
@@ -490,7 +555,9 @@ fn poll_one<L: Lister>(
         None => return Ok(behind),
     };
 
-    let mut state = read(root_dir, repo.id.as_str());
+    // Read after the remote answered, and kept only where it is of the URL that was
+    // asked.
+    let mut state = read(root_dir, repo.id.as_str()).of_url(repo.url.as_str());
     if record_listing(&mut state, &tracked, indexed.heads.as_slice(), &listing, now) {
         behind = true;
     }
@@ -512,7 +579,8 @@ fn poll_one<L: Lister>(
     state.error = None;
     keep_heads(&mut state, indexed.heads.as_slice());
     match write(root_dir, repo.id.as_str(), &state) {
-        Ok(()) => Ok(behind),
-        Err(e) => Err(e.message),
+        Ok(()) => {}
+        Err(e) => return Err(e.message),
     }
+    Ok(behind)
 }

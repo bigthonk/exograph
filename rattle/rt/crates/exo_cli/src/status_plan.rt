@@ -194,6 +194,8 @@ pub struct ServerFacts {
     pub vaults: Vec<String>,
     /// The vaults the caller may write to, default first.
     pub write_vaults: Vec<String>,
+    /// Why the `exograph.toml` on disk is not in force; left out when it is.
+    pub config_error: Option<String>,
 }
 
 /// The author a session's writes would get (contract 7.6).
@@ -315,6 +317,9 @@ pub fn status_json(server: &ServerFacts, repos: &[RepoRefs], selected: &[String]
     }
     about.insert("vaults", strings(&server.vaults));
     about.insert("write_vaults", strings(&server.write_vaults));
+    if let Some(why) = &server.config_error {
+        about.insert("config_error", text(why));
+    }
 
     let mut totals = Map::new();
     totals.insert("repos", Value::from(ids.len()));

@@ -94,6 +94,9 @@ pub struct Ctx<'a> {
     pub root_state: &'a exo_write::store::RootState,
     /// In hosted mode, what the server commits; `None` when it commits nothing.
     pub pending: Option<&'a commits::Pending>,
+    /// Why the `exograph.toml` on disk is not in force, when the server goes on with
+    /// the last good one and the session may say so.
+    pub config_error: Option<&'a str>,
 }
 
 impl<'a> Ctx<'a> {
@@ -200,6 +203,8 @@ pub struct Tools {
     /// The background work of the server this session belongs to; `None` for a
     /// one-shot command, which is a reader.
     background: Option<Arc<indexer::Background>>,
+    /// What the next call reports as `server.config_error` ([`Tools::refused_config`]).
+    config_error: Option<String>,
 }
 
 fn session_id() -> String {
@@ -238,7 +243,20 @@ impl Tools {
             root_state: Arc::new(exo_write::store::RootState::new()),
             pending: None,
             background: None,
+            config_error: None,
         }
+    }
+
+    /// How many repositories this session has open.
+    #[cfg(test)]
+    pub(crate) fn open_repos(&self) -> usize {
+        self.views.open_repos()
+    }
+
+    /// Says why the `exograph.toml` on disk is not in force, for the calls from now
+    /// on: `status` reports it as `server.config_error`. `None` when it is in force.
+    pub fn refused_config(&mut self, why: Option<&str>) {
+        self.config_error = why.map(str::to_string);
     }
 
     /// The tools of a session of a server whose background work is `background`.
@@ -288,6 +306,8 @@ impl Tools {
     ) -> Option<ToolResult> {
         let call = Call { tool: name, args, given };
         let role = self.role();
+        // A repository the config stopped listing is closed: its files may be deleted.
+        self.views.keep_listed(config);
         let mut ctx = Ctx {
             root_dir,
             config,
@@ -303,6 +323,7 @@ impl Tools {
             writes: &mut self.writes,
             root_state: &self.root_state,
             pending: self.pending.as_deref(),
+            config_error: self.config_error.as_deref(),
         };
         // Only the UI router invokes these jobs. They share the session's caller,
         // reads and writer, but they are not announced or dispatched as MCP tools.
@@ -354,6 +375,7 @@ impl exo_cli::ToolSet for Tools {
             Some(client) => client.harness(),
             None => None,
         };
+        self.refused_config(session.config_error);
         self.run(name, args, context.given, caller, client, session.root_dir, session.config)
     }
 
@@ -402,9 +424,9 @@ impl exo_cli::ToolSource for Source {
     }
 
     /// Takes the indexer lease when it is free and starts the indexer thread
-    /// ([`indexer::start`]).
-    fn start_serving(&self, root_dir: &Path, config: &Config) {
-        let started = indexer::start_with(root_dir, config, sync::Fetcher::with_git(self.git));
+    /// ([`indexer::start`]), which follows `follow` as the server's sessions do.
+    fn start_serving(&self, root_dir: &Path, config: &Config, follow: &Arc<exo_cli::Follow>) {
+        let started = indexer::start_with(root_dir, config, sync::Fetcher::with_git(self.git), follow.clone());
         if let Some(earlier) = self.replace(Some(started)) {
             earlier.stop(indexer::SHUTDOWN_GRACE);
         }

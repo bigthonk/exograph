@@ -22,6 +22,7 @@ use exo_json::{Map, Value};
 use exo_mcp::{CallContext, Catalog, ToolError, ToolResult, Tools};
 
 use crate::fit;
+use crate::follow::Follow;
 use crate::status;
 
 /// What a [`ToolSet`] is told about the session a call belongs to.
@@ -29,8 +30,13 @@ use crate::status;
 pub struct SessionInfo<'a> {
     /// The root, absolute.
     pub root_dir: &'a Path,
-    /// `exograph.toml` as it was when the session opened.
+    /// `exograph.toml` as it was when the session opened, with the `[[repo]]` list
+    /// that is in force now ([`crate::follow`]).
     pub config: &'a Config,
+    /// Why the `exograph.toml` on disk is not in force, when the server goes on with the
+    /// last good one and this session may say so: what `status` reports as
+    /// `server.config_error`.
+    pub config_error: Option<&'a str>,
 }
 
 /// The tools of one session, behind the seam. One value serves one session and may
@@ -100,7 +106,11 @@ pub trait ToolSource: Send + Sync + 'static {
     /// the index current in the background from then on. Nothing for a source that does
     /// not index (the default). [`ToolSource::stop_serving`] follows when the server
     /// ends. `exograph call` calls neither: a one-shot command never indexes.
-    fn start_serving(&self, _root_dir: &Path, _config: &Config) {}
+    ///
+    /// `follow` is the `[[repo]]` list of this server process, which its sessions follow
+    /// too: the background work reads `exograph.toml` through it, so that all of them
+    /// take one list.
+    fn start_serving(&self, _root_dir: &Path, _config: &Config, _follow: &Arc<Follow>) {}
 
     /// The server that [`ToolSource::start_serving`] started is over: background work
     /// stops (a pass under way gets a moment to finish) and the lease is given back.
@@ -245,12 +255,15 @@ pub struct SessionTools<S: ToolSet> {
     open: Result<(Config, S), String>,
     via: Option<&'static str>,
     slots: Option<Arc<crate::api::CallSlots>>,
+    /// The `[[repo]]` list of the server this session belongs to, and whether the
+    /// session says why a file on disk is not in force. `None` for a one-shot command.
+    follow: Option<(Arc<Follow>, bool)>,
 }
 
 impl<S: ToolSet> SessionTools<S> {
     /// A session over `root_dir` with `config` already read.
     pub fn new(catalog: Arc<Catalog>, root_dir: &Path, config: Config, set: S) -> SessionTools<S> {
-        SessionTools { catalog, root_dir: root_dir.to_path_buf(), roots: root_texts(root_dir), via: None, slots: None, open: Ok((config, set)) }
+        SessionTools { catalog, root_dir: root_dir.to_path_buf(), roots: root_texts(root_dir), via: None, slots: None, follow: None, open: Ok((config, set)) }
     }
 
     /// A session of a root whose config could not be read: every call is answered
@@ -261,12 +274,21 @@ impl<S: ToolSet> SessionTools<S> {
             root_dir: root_dir.to_path_buf(),
             roots: root_texts(root_dir),
             open: Err(why.to_string()),
-            via: None, slots: None,
+            via: None, slots: None, follow: None,
         }
     }
 
     pub(crate) fn via(mut self, transport: &'static str) -> Self {
         self.via = Some(transport);
+        self
+    }
+
+    /// The same session, following the `[[repo]]` list of its server: each call runs on
+    /// the list in force then. With `report`, `status` says why a file on disk is not
+    /// in force (`server.config_error`). A hosted server does not: it refuses requests
+    /// while the file is bad, so a call that runs was let in under a good one.
+    pub fn following(mut self, follow: Arc<Follow>, report: bool) -> Self {
+        self.follow = Some((follow, report));
         self
     }
 
@@ -325,7 +347,16 @@ impl<S: ToolSet> SessionTools<S> {
             Ok((config, set)) => (config, set),
             Err(why) => return Err(ToolError::new("internal", why)),
         };
-        let session = SessionInfo { root_dir: &self.root_dir, config };
+        // Before each call, as the reference's `Ctx::follow_repos`: the list in force
+        // now, whatever this session knew before.
+        let mut config_error: Option<String> = None;
+        if let Some((follow, report)) = &self.follow {
+            let looked = follow.refresh(&mut config.repos);
+            if *report {
+                config_error = looked.refused;
+            }
+        }
+        let session = SessionInfo { root_dir: &self.root_dir, config, config_error: config_error.as_deref() };
         if let Some(outcome) = set.call(name, args, caller, context, &session) {
             return outcome;
         }
@@ -336,7 +367,7 @@ impl<S: ToolSet> SessionTools<S> {
             Some(client) => client.harness(),
             None => None,
         };
-        let who = status::Session { role: set.role(), caller, client: client.as_deref() };
+        let who = status::Session { role: set.role(), caller, client: client.as_deref(), config_error: session.config_error };
         status::run(config, &who, args)
     }
 }

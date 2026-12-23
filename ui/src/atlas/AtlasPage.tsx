@@ -54,6 +54,7 @@ import {
 import { liveBackendServed } from '../live/source';
 import { COMPARE_OPEN } from '../timeline';
 import { isTraceStepState } from './live/pulse';
+import { useMemoryRefresh } from '../live/useMemoryRefresh';
 import { useLiveFiring } from './live/useLiveFiring';
 import { AsOfBanner, Scrubber } from './Scrubber';
 import { folderRowId, noteRowId, pathTo, treeRows, vaultRowId, type TreeRow } from './tree';
@@ -660,6 +661,15 @@ function LiveAtlas({ restored }: { restored: Restored | null }) {
   );
   const replacedData = replacedLinks.loading ? undefined : replacedLinks.data;
   const evidenceData = evidenceLinks.loading ? undefined : evidenceLinks.data;
+  // A write made elsewhere while the map is open (an assistant's, say): the map, the
+  // selected note's lines and its links are read again, each staying until its answer.
+  // The welcome page of an empty memory is this page too, so the first note ends it.
+  useMemoryRefresh(() => {
+    void store.refresh();
+    read.refresh();
+    replacedLinks.refresh();
+    evidenceLinks.refresh();
+  });
   const supersedes = useMemo(
     () =>
       selected ? supersedesAt(scene, selected.key, replacedData?.edges ?? [], selectedLine) : null,

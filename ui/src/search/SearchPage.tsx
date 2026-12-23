@@ -12,6 +12,7 @@ import { SearchIcon } from '../components/icons';
 import { Page } from '../components/Page';
 import { ServerError } from '../components/RetryLater';
 import { EmptyState, LoadingState } from '../components/states';
+import { useMemoryRefresh } from '../live/useMemoryRefresh';
 import { CodeReader } from './CodeReader';
 import { HitRow } from './HitRow';
 import {
@@ -48,7 +49,20 @@ export default function SearchPage() {
   const searching = hasSearch(state) && state.q.trim().length > 0;
   const search = useFacetedSearch(searching ? state : null);
   const hits = search.hits;
+  // A write made elsewhere while the results are open: the search is run again and the
+  // hits stay until its answer. The field and what is typed in it are not touched.
+  useMemoryRefresh(search.refresh);
   const selected = Math.min(cursor, Math.max(hits.length - 1, 0));
+  // That answer may put a hit above the selected one: the selection stays on its hit,
+  // so Enter opens what the person chose. A hit that is gone leaves the place selected.
+  const [seenHits, setSeenHits] = useState({ hits, refreshes: search.refreshes });
+  if (seenHits.hits !== hits || seenHits.refreshes !== search.refreshes) {
+    setSeenHits({ hits, refreshes: search.refreshes });
+    if (seenHits.refreshes !== search.refreshes) {
+      const at = sameHit(seenHits.hits, Math.min(cursor, seenHits.hits.length - 1), hits);
+      if (at >= 0 && at !== cursor) setCursor(at);
+    }
+  }
 
   if (params.toString() !== seenParams) {
     setSeenParams(params.toString());
@@ -312,6 +326,38 @@ function draftBase(state: SearchState): SearchState {
     vault: state.vault.filter((vault) => /\s/.test(vault)),
     cat: state.cat.filter((cat) => /\s/.test(cat)),
   };
+}
+
+/**
+ * What a hit is a hit of, the same before and after its note or file changed: a line by
+ * its id, code by its file and symbol or lines, a commit by its id.
+ */
+function hitPlace(hit: Hit): string {
+  const loc = hit.loc;
+  if (isNoteLoc(loc)) {
+    return JSON.stringify(['note', loc.vault, loc.note, loc.line_id ?? loc.lines ?? null]);
+  }
+  if ('path' in loc) {
+    return JSON.stringify(['code', loc.repo, loc.path, loc.symbol ?? loc.lines ?? null]);
+  }
+  return JSON.stringify(['commit', loc.repo, loc.commit]);
+}
+
+/**
+ * Where the hit at `index` of `before` is in `after`, or -1 if it is gone. Several hits
+ * can share a place (two in one symbol): the one whose location is unchanged, or else
+ * the one that comes as far down among the hits of that place.
+ */
+function sameHit(before: readonly Hit[], index: number, after: readonly Hit[]): number {
+  const was = before[index];
+  if (!was) return -1;
+  const place = hitPlace(was);
+  const there = after.flatMap((hit, at) => (hitPlace(hit) === place ? [at] : []));
+  const exact = JSON.stringify(was.loc);
+  const unchanged = there.filter((at) => JSON.stringify(after[at]?.loc) === exact);
+  if (unchanged.length === 1) return unchanged[0] ?? -1;
+  const nth = before.slice(0, index).filter((hit) => hitPlace(hit) === place).length;
+  return there[Math.min(nth, there.length - 1)] ?? -1;
 }
 
 function hitKey(hit: Hit, index: number): string {

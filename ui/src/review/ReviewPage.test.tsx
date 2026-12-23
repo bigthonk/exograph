@@ -26,6 +26,7 @@ import {
   VAULT,
 } from '../provenance/testing';
 import { SESSION_REFRESH_MS } from '../compose/useComposer';
+import { publishMemoryChange } from '../live/changes';
 import ReviewPage, { INDEX_POLL_MS, INDEX_WAIT_MS } from './ReviewPage';
 
 const RAW = NOTE_TEXT.split('\n');
@@ -706,5 +707,219 @@ describe('the inbox states', () => {
     await waitFor(() => {
       expect(items()).toHaveLength(2);
     });
+  });
+});
+
+describe('the inbox left open while the memory is written to elsewhere', () => {
+  it('reads the queue and its counts again, with the items shown kept meanwhile', async () => {
+    let queue = [DEFECT, DRIFT];
+    const { api } = renderInbox({ api: inboxApi(() => review(queue)) });
+    await screen.findByRole('list', { name: 'Review inbox' });
+    expect(items()).toHaveLength(2);
+    const loading = vi.fn();
+    const observer = new MutationObserver(() => {
+      if (screen.queryByRole('status')?.textContent.includes('Loading')) loading();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    const asked = api.calls.filter((c) => c.tool === 'review').length;
+
+    // An assistant's new inference joins the queue.
+    queue = [DEFECT, DRIFT, INFERENCE];
+    act(() => {
+      publishMemoryChange('write');
+    });
+    await waitFor(
+      () => {
+        expect(items()).toHaveLength(3);
+      },
+      { timeout: 3000 },
+    );
+    observer.disconnect();
+    expect(loading).not.toHaveBeenCalled();
+    // The list, a page of it (two items were shown), and each kind's count.
+    const again = api.calls.filter((c) => c.tool === 'review').slice(asked);
+    expect(again.map((c) => c.args)).toEqual(
+      expect.arrayContaining([
+        { limit: 50 },
+        { kind: 'defect', limit: 1 },
+        { kind: 'drift', limit: 1 },
+        { kind: 'inference', limit: 1 },
+      ]),
+    );
+  });
+
+  it('reads nothing under an open composer, and once when it closes', async () => {
+    let queue = [DEFECT, DRIFT];
+    const { user, api } = renderInbox({ api: inboxApi(() => review(queue)) });
+    await screen.findByRole('list', { name: 'Review inbox' });
+    await user.click(within(items()[0] ?? document.body).getByRole('button', { name: 'Dismiss' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Dismiss line 0f1e2d3c4b5a' });
+    await user.click(within(dialog).getByRole('radio', { name: 'Unsourced' }));
+    const where = within(dialog).getByLabelText('Where the owner stated it');
+    await user.type(where, 'support review');
+    const asked = api.calls.filter((c) => c.tool === 'review').length;
+
+    queue = [DEFECT, DRIFT, INFERENCE];
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1400));
+    });
+    expect(api.calls.filter((c) => c.tool === 'review')).toHaveLength(asked);
+    expect(items()).toHaveLength(2);
+    expect(where).toHaveValue('support review');
+
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => {
+      expect(items()).toHaveLength(3);
+    });
+  });
+
+  it('leaves the counts on their way to finish when the next reading comes', async () => {
+    let release: (() => void) | undefined;
+    let slow = false;
+    const api = fakeApi((route, args) => {
+      const query = args as Record<string, unknown>;
+      if (route !== 'review') return new Error(`unexpected ${route}`);
+      if (query['limit'] === 1 && query['kind']) {
+        const answer = review([], { total: 1 });
+        if (!slow || query['kind'] !== 'defect') return answer;
+        return new Promise((resolve) => {
+          release = () => {
+            resolve(answer);
+          };
+        });
+      }
+      return review(ALL);
+    });
+    renderInbox({ api });
+    await screen.findByRole('list', { name: 'Review inbox' });
+    const countsAsked = () =>
+      api.calls.filter((c) => c.tool === 'review' && (c.args as { kind?: string }).kind).length;
+    await waitFor(() => {
+      expect(countsAsked()).toBe(3);
+    });
+    slow = true;
+    act(() => {
+      publishMemoryChange('write');
+    });
+    await waitFor(
+      () => {
+        expect(release).toBeDefined();
+      },
+      { timeout: 3000 },
+    );
+    expect(countsAsked()).toBe(6);
+    // The reading two seconds after the write finds the defect count still on its way.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 2300));
+    });
+    expect(countsAsked()).toBe(6);
+    slow = false;
+    act(() => {
+      release?.();
+    });
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await waitFor(
+      () => {
+        expect(countsAsked()).toBe(9);
+      },
+      { timeout: 3000 },
+    );
+  });
+
+  it('calls off a reading on its way when a composer opens, and reads when it closes', async () => {
+    let queue = [DEFECT, DRIFT];
+    let release: (() => void) | undefined;
+    let wait = false;
+    const slow = (query: Record<string, unknown>): Review | Error => {
+      // The quiet reading of the list waits.
+      if (!wait || query['limit'] !== 50 || release) return review(queue);
+      return new Promise<Review>((resolve) => {
+        release = () => {
+          resolve(review(queue));
+        };
+      }) as unknown as Review;
+    };
+    const { user } = renderInbox({ api: inboxApi(slow) });
+    await screen.findByRole('list', { name: 'Review inbox' });
+    queue = [DEFECT, DRIFT, INFERENCE];
+    wait = true;
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await waitFor(
+      () => {
+        expect(release).toBeDefined();
+      },
+      { timeout: 3000 },
+    );
+    await user.click(within(items()[0] ?? document.body).getByRole('button', { name: 'Dismiss' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Dismiss line 0f1e2d3c4b5a' });
+    await act(async () => {
+      release?.();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    // The answer is not put under the composer.
+    expect(items()).toHaveLength(2);
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(
+      () => {
+        expect(items()).toHaveLength(3);
+      },
+      { timeout: 3000 },
+    );
+  });
+
+  it('rests the readings for the time a refused count asks for', async () => {
+    let refuse = false;
+    const api = fakeApi((route, args) => {
+      const query = args as Record<string, unknown>;
+      if (route !== 'review') return new Error(`unexpected ${route}`);
+      if (query['limit'] === 1 && query['kind']) {
+        if (refuse && query['kind'] === 'drift') {
+          return new ApiError(429, 'refused', 'Later.', undefined, undefined, 2);
+        }
+        return review([], { total: 1 });
+      }
+      return review(ALL);
+    });
+    renderInbox({ api });
+    await screen.findByRole('list', { name: 'Review inbox' });
+    const asked = () => api.calls.filter((c) => c.tool === 'review').length;
+    await waitFor(() => {
+      expect(asked()).toBe(4);
+    });
+    // The list and two counts come back; the count of drift is refused.
+    refuse = true;
+    // The rest runs from the refusal, a quarter of a second or more after this.
+    const from = Date.now();
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await waitFor(
+      () => {
+        expect(asked()).toBe(8);
+      },
+      { timeout: 3000 },
+    );
+    refuse = false;
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1300));
+    });
+    expect(asked()).toBe(8);
+    await waitFor(
+      () => {
+        expect(asked()).toBe(12);
+      },
+      { timeout: 3000 },
+    );
+    expect(Date.now() - from).toBeGreaterThanOrEqual(2000);
   });
 });

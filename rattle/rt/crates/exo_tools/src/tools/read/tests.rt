@@ -348,6 +348,7 @@ impl Sessions<'_> {
                 caller: self.native_caller.as_ref(),
                 client: None,
                 role: "reader",
+                config_error: None,
             };
             let rt_args = rt_map(&validated);
             let rt_given = rt_map(&args);

@@ -220,7 +220,7 @@ fn root() -> std::path::PathBuf {
         ("example.test/other/stale", vec![seen("refs/heads/trunk", 4, 800, None)], None),
     ];
     for (id, refs, error) in remotes {
-        exo_tools::remote::write(&dir, id, &exo_tools::remote::RemoteState { refs, error }).unwrap();
+        exo_tools::remote::write(&dir, id, &exo_tools::remote::RemoteState { refs, error, source: None }).unwrap();
     }
     dir
 }
@@ -269,10 +269,26 @@ fn harness(from_client: bool) -> Option<String> {
 #[unconfined]
 #[partial]
 fn round(dir: &std::path::Path, config: &exo_config::Config, native_config: &exo_config_rt::Config) -> ([bool; 6], Vec<String>) {
+    let (reached, vaults, _) = round_refused(dir, config, native_config, None);
+    (reached, vaults)
+}
+
+/// [`round`] of sessions that were told why the config on disk is not in force
+/// (`refused`); also returns every native answer, one after the other.
+#[unconfined]
+#[partial]
+fn round_refused(
+    dir: &std::path::Path,
+    config: &exo_config::Config,
+    native_config: &exo_config_rt::Config,
+    refused: Option<&str>,
+) -> ([bool; 6], Vec<String>, String) {
     let catalog = exo_mcp::Catalog::contract().unwrap();
     let source = crate::Source::new();
     let mut ours = exo_cli_rt::ToolSource::open(&source, dir, native_config);
     let mut twin_tools = exo_tools::Tools::new();
+    twin_tools.refused_config(refused);
+    let mut answers = String::new();
     let twin_callers = [
         exo_access::Caller::local(exo_access::Chain::parse("person:alex").unwrap()),
         exo_access::Caller::local(exo_access::Chain::parse("person:blake").unwrap()),
@@ -291,7 +307,7 @@ fn round(dir: &std::path::Path, config: &exo_config::Config, native_config: &exo
             credential: Some("cred-1".to_string()),
         },
     ];
-    let session = exo_cli_rt::SessionInfo { root_dir: dir, config: native_config };
+    let session = exo_cli_rt::SessionInfo { root_dir: dir, config: native_config, config_error: refused };
     let id = exo_mcp_rt::RequestId::Number(1);
     let client = exo_mcp_rt::ClientInfo { name: "test-client".to_string(), version: "1.2".to_string() };
     let mut reached = [false; 6];
@@ -329,6 +345,8 @@ fn round(dir: &std::path::Path, config: &exo_config::Config, native_config: &exo
                 eprintln!("{text} {which:?}\nnative {native}\ntwin   {before}");
             }
             assert!(native == before || native == after, "{text} {which:?}\nnative {native}\ntwin {before}");
+            answers.push_str(&native);
+            answers.push('\n');
             for (k, mark) in MARKS.iter().enumerate() {
                 if native.contains(mark) {
                     reached[k] = true;
@@ -345,7 +363,7 @@ fn round(dir: &std::path::Path, config: &exo_config::Config, native_config: &exo
             }
         }
     }
-    (reached, vaults)
+    (reached, vaults, answers)
 }
 
 #[test]
@@ -384,5 +402,129 @@ fn status_answers_as_the_twin_on_an_indexed_root() {
     let (stored, stored_vaults) = round(&dir, &config, &native_config);
     assert_eq!(stored, [true; 6]);
     assert_eq!(stored_vaults, vaults);
+
+    // A session that was told why the config on disk is not in force says so in
+    // `server`, as the twin's does.
+    let why = "config: exograph.toml: TOML parse error at line 3, column 1";
+    let told = format!("\"config_error\":\"{why}\"");
+    let (_, _, plain) = round_refused(&dir, &config, &native_config, None);
+    assert!(!plain.contains("config_error"));
+    let (refused, _, said) = round_refused(&dir, &config, &native_config, Some(why));
+    assert_eq!(refused, [true; 6]);
+    // Every answer says it; the errors (a pattern that matches nothing) do not.
+    let answered = said.lines().filter(|line| !line.starts_with("error ")).count();
+    assert!(answered >= 30 && said.matches(&told).count() == answered, "{answered} {said}");
+    assert!(said.lines().any(|line| line.starts_with("error ")));
+
+    // The URL a remote file is of: while the config has another for the id, nothing the
+    // remote before was seen at is shown and the repository is behind; a failure that
+    // is recorded stays. Here the record of
+    // `fails` is of another URL, that of `even` of its own, and that of `stale` says
+    // none, as one that an earlier build wrote.
+    let failing = r#""lag_seconds":null,"ref":"refs/heads/main","repo":"example.test/acme/fails""#;
+    let checked = r#""lag_seconds":0,"ref":"refs/heads/main","repo":"example.test/acme/even""#;
+    assert!(!plain.contains(failing) && plain.contains(checked), "{plain}");
+    let elsewhere = "https://example.test/elsewhere/fails.git";
+    let own = "https://example.test/acme/even.git";
+    for url in [elsewhere, own, "", "https://user:secret@example.test/acme/even.git"] {
+        assert_eq!(super::remote::url_mark(url), exo_tools::remote::url_mark(url));
+    }
+    let mark = super::remote::url_mark(elsewhere);
+    assert!(mark.len() == 64 && !mark.contains("example"));
+    let of = |id: &str, source: Option<String>| {
+        let mut state = exo_tools::remote::read(&dir, id);
+        assert!(!state.refs.is_empty(), "{id}");
+        state.source = source;
+        exo_tools::remote::write(&dir, id, &state).unwrap();
+    };
+    of("example.test/acme/fails", Some(mark.clone()));
+    of("example.test/acme/even", Some(super::remote::url_mark(own)));
+    of("example.test/other/stale", None);
+    for id in ["example.test/acme/fails", "example.test/acme/even", "example.test/other/stale", "example.test/acme/absent"] {
+        let native = native_config.repo(id).unwrap();
+        let twin = config.repo(id).unwrap();
+        let ours = super::remote::read(&dir, id);
+        let theirs = exo_tools::remote::read(&dir, id);
+        assert_eq!(super::remote::encode(&ours), exo_tools::remote::encode(&theirs), "{id}");
+        assert_eq!(ours.source, theirs.source, "{id}");
+        assert_eq!(ours.is_of_another(native.url.as_str()), theirs.is_of_another(&twin.url), "{id}");
+        assert_eq!(super::remote::moved(&dir, native), exo_tools::remote::moved(&dir, twin), "{id}");
+        assert_eq!(super::remote::moved(&dir, native), id == "example.test/acme/fails", "{id}");
+        // Against any other URL the two say the same, a record without a mark never.
+        for url in [elsewhere, own, ""] {
+            assert_eq!(ours.is_of_another(url), theirs.is_of_another(url), "{id} {url}");
+            if ours.source.is_none() {
+                assert!(!ours.is_of_another(url), "{id} {url}");
+            }
+        }
+    }
+    // The URL is in the record itself, which is replaced whole: no file beside it.
+    assert!(!crate::shared::store::repo_dir(&dir, "example.test/acme/fails").join("source").exists());
+    // What is no whole mark makes the file no file, for both.
+    let record = |source: &str| format!("exo_tools remote 1\nsource {source}\nend\n");
+    let stale = crate::shared::store::repo_dir(&dir, "example.test/other/stale").join("remote");
+    let kept = std::fs::read_to_string(&stale).unwrap();
+    for (source, whole) in [
+        (mark.clone(), true),
+        (String::new(), false),
+        (mark[1..].to_string(), false),
+        (format!("{mark}0"), false),
+        (format!("{}g", &mark[..63]), false),
+        (mark.to_uppercase(), mark.to_uppercase() == mark),
+        (format!("{mark} "), false),
+    ] {
+        std::fs::write(&stale, record(&source)).unwrap();
+        let ours = super::remote::read(&dir, "example.test/other/stale");
+        let theirs = exo_tools::remote::read(&dir, "example.test/other/stale");
+        assert_eq!(ours.source, theirs.source, "{source:?}");
+        assert_eq!(ours.source.is_some(), whole, "{source:?}");
+        assert_eq!(super::remote::is_mark(&source), whole, "{source:?}");
+    }
+    std::fs::write(&stale, kept).unwrap();
+    let (moved, _, shown) = round_refused(&dir, &config, &native_config, None);
+    assert_eq!(moved, [true; 6]);
+    // What the remote of `fails` was seen at is not shown any more. Its failure stays,
+    // as in the twin: the lag of its ref is still the time since then, and no `null`.
+    let seen_at = r#""checked_at":"1970-01-01T00:10:00Z""#;
+    assert!(plain.contains(seen_at) && !shown.contains(seen_at), "{shown}");
+    assert!(!shown.contains(failing) && shown.contains(checked), "{shown}");
+    assert!(shown != plain);
+    // Without the failure the same record leaves the ref with no lag at all.
+    let mut calm = exo_tools::remote::read(&dir, "example.test/acme/fails");
+    let failure = calm.error.take();
+    assert!(failure.is_some());
+    exo_tools::remote::write(&dir, "example.test/acme/fails", &calm).unwrap();
+    let (unfailing, _, quiet) = round_refused(&dir, &config, &native_config, None);
+    assert_eq!(unfailing, [true; 6]);
+    assert!(quiet.contains(failing) && !quiet.contains(seen_at), "{quiet}");
+    calm.error = failure;
+    exo_tools::remote::write(&dir, "example.test/acme/fails", &calm).unwrap();
+
+    // A failure of the index says in its message that the config is not in force.
+    let note = format!("the config is not in force: {why}");
+    for (code, message) in [
+        ("not_indexed", "repository x has not been indexed yet"),
+        ("internal", "internal: read the vaults: Io"),
+        ("not_found", "no such repository: x"),
+        ("invalid_argument", ""),
+    ] {
+        let ours = super::with_note(exo_mcp_rt::ToolError::new(code, message), &note);
+        let theirs = exo_tools::status::with_note(exo_mcp::ToolError::new(code, message), &note);
+        assert_eq!(outcome_text(&Some(Err(twin_error(&ours)))), outcome_text(&Some(Err(theirs))));
+        let noted = code == "not_indexed" || code == "internal";
+        assert_eq!(ours.message, if noted { format!("{message}; {note}") } else { message.to_string() });
+    }
+    // And a `status` that really fails says it, as the twin's does. This build's
+    // `status` reads what it can and counts the rest, so it takes a root that cannot
+    // be resolved to make it fail: one with no name.
+    let nowhere = std::path::Path::new("");
+    let (_, _, failed) = round_refused(nowhere, &config, &native_config, None);
+    let (_, _, noted) = round_refused(nowhere, &config, &native_config, Some(why));
+    assert!(failed.lines().all(|line| line.starts_with("error ")), "{failed}");
+    let internal = failed.lines().filter(|line| line.contains("internal: open the root: ")).count();
+    assert!(internal >= 20, "{failed}");
+    assert!(!failed.contains("not in force"), "{failed}");
+    assert_eq!(noted.matches(&format!("; {note}")).count(), internal, "{noted}");
+    assert_eq!(noted.lines().count(), failed.lines().count());
     let _ = std::fs::remove_dir_all(&dir);
 }

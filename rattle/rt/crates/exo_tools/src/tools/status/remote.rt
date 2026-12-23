@@ -6,10 +6,20 @@
 //! Only the holder of the indexer lease writes the file (`record_sync` and `poll` in
 //! [`crate::indexing::remote`]); `status` reads it. [`encode`] is the format they write.
 //!
-//! All of it is total but [`read`], which reads the file.
+//! The file also says which URL all of it is of, as the SHA-256 of the URL as the
+//! config writes it ([`url_mark`]). It is one record, replaced whole, so a reader never
+//! has one remote's answers under another's URL. While the config has another URL for
+//! the id than the record's, the repository was not synced since the change: what the
+//! record saw of the refs is of the remote before, and `status` shows none of that and
+//! counts the repository as behind ([`RemoteState::is_of_another`]). A failure the
+//! record holds is the repository's whichever URL it was, and `status` still shows
+//! since when.
+//!
+//! All of it is total but [`read`] and [`moved`], which read the file.
 
 use std::path::{Path, PathBuf};
 
+use exo_config_rt::RepoConfig;
 use exo_git_rt::Oid;
 
 /// What the remote of one indexed ref was last seen at.
@@ -33,16 +43,54 @@ pub struct RemoteState {
     /// The last clone, fetch, remote check or index pass failed: when the first
     /// failure of the run of failures was seen, and the latest message (one line).
     pub error: Option<(i64, String)>,
+    /// Which URL all of this is of: [`url_mark`] of the URL the last sync or check was
+    /// of. `None` when nothing recorded one: no sync ran yet, or a build that did not
+    /// write it ran the last one.
+    pub source: Option<String>,
 }
 
 impl Default for RemoteState {
     #[total]
     fn default() -> RemoteState {
-        RemoteState { refs: Vec::new(), error: None }
+        RemoteState { refs: Vec::new(), error: None, source: None }
     }
 }
 
 impl RemoteState {
+    /// What a record tells a writer that asked the remote at `url`: all of it when it
+    /// says that URL. When it says another, or none (an earlier build wrote it, of
+    /// whichever URL the config had then), what it saw of the refs is not of this
+    /// remote and goes, as the reference clears `remote_head`, `checked_at` and
+    /// `behind_since` of a repository whose URL changed. The failure stays: it is the
+    /// repository's (the reference's `sync_error:<repository>` row), and a change of
+    /// the URL does not end it. What ends it is one of three things, wherever the
+    /// record is from: a fetch that worked, a remote that answered a poll, and a sync
+    /// that indexed the mirror of a URL this build cannot fetch from
+    /// (`indexing::remote::record_sync`). Marked with `url` either way.
+    pub fn of_url(&self, url: &str) -> RemoteState {
+        let mark = url_mark(url);
+        let same = match &self.source {
+            Some(recorded) => recorded.as_str() == mark.as_str(),
+            None => false,
+        };
+        let mut out = self.clone();
+        if !same {
+            out.refs = Vec::new();
+        }
+        out.source = Some(mark);
+        out
+    }
+
+    /// True when this is of another URL than `url`, the one the config has for the
+    /// repository now (the reference's `moved_repos`): what it says is then of the
+    /// remote before. False when no URL was recorded.
+    pub fn is_of_another(&self, url: &str) -> bool {
+        match &self.source {
+            Some(recorded) => recorded.as_str() != url_mark(url).as_str(),
+            None => false,
+        }
+    }
+
     pub fn find(&self, ref_name: &str) -> Option<&RemoteRef> {
         for r in &self.refs {
             if r.ref_name.as_str() == ref_name {
@@ -59,6 +107,9 @@ const MAGIC: &str = "exo_tools remote 1";
 pub fn encode(state: &RemoteState) -> String {
     let mut out = String::from(MAGIC);
     out.push('\n');
+    if let Some(mark) = &state.source {
+        out.push_str(&format!("source {}\n", mark));
+    }
     if let Some((since, message)) = &state.error {
         out.push_str(&format!("error {} {}\n", since, message));
     }
@@ -115,7 +166,12 @@ pub fn decode(text: &str) -> Option<RemoteState> {
             continue;
         }
         let (word, rest) = line.split_once(' ')?;
-        if word == "error" {
+        if word == "source" {
+            if state.source.is_some() || !is_mark(rest) {
+                return None;
+            }
+            state.source = Some(String::from(rest));
+        } else if word == "error" {
             if state.error.is_some() {
                 return None;
             }
@@ -137,21 +193,56 @@ pub fn decode(text: &str) -> Option<RemoteState> {
     if ended { Some(state) } else { None }
 }
 
-/// The twin's `store::repo_dir(root_dir, repo_id).join("remote")`: the repository id's
+/// The twin's `store::repo_dir(root_dir, repo_id).join(name)`: the repository id's
 /// segments under `<root>/index/rattle-v1/repos`, or a name no file has when the id
 /// has an empty, dot or backslashed segment.
-fn path(root_dir: &Path, repo_id: &str) -> PathBuf {
+fn file(root_dir: &Path, repo_id: &str, name: &str) -> PathBuf {
     let base = root_dir.join("index").join("rattle-v1").join("repos");
     let mut out = base.clone();
     let mut any = false;
     for segment in repo_id.split('/') {
         if segment.is_empty() || segment == "." || segment == ".." || segment.contains('\\') {
-            return base.join("\0invalid").join("remote");
+            return base.join("\0invalid").join(name);
         }
         out.push(segment);
         any = true;
     }
-    if any { out.join("remote") } else { base.join("\0invalid").join("remote") }
+    if any { out.join(name) } else { base.join("\0invalid").join(name) }
+}
+
+/// The remote file of a repository.
+fn path(root_dir: &Path, repo_id: &str) -> PathBuf {
+    file(root_dir, repo_id, "remote")
+}
+
+/// What the remote file holds for `url`: the SHA-256 of the URL as the config writes
+/// it, in hex. A URL can hold a password, and the file only has to tell one URL from
+/// another.
+pub fn url_mark(url: &str) -> String {
+    exo_hash_rt::sha256_hex_prefix(url.as_bytes(), 64)
+}
+
+/// Whether `text` is a mark as [`url_mark`] writes one: 64 digits of lower-case hex.
+pub fn is_mark(text: &str) -> bool {
+    if text.len() != 64 {
+        return false;
+    }
+    for byte in text.bytes() {
+        let digit = byte >= b'0' && byte <= b'9';
+        let letter = byte >= b'a' && byte <= b'f';
+        if !digit && !letter {
+            return false;
+        }
+    }
+    true
+}
+
+/// True when the remote file of `repo` is of another URL than the config has for it
+/// now ([`RemoteState::is_of_another`]).
+#[unconfined]
+#[partial]
+pub fn moved(root_dir: &Path, repo: &RepoConfig) -> bool {
+    read(root_dir, repo.id.as_str()).is_of_another(repo.url.as_str())
 }
 
 /// The remote file of a repository; empty when there is none or it cannot be read

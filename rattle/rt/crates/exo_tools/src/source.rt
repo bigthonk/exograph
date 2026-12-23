@@ -105,6 +105,7 @@ impl exo_cli_rt::ToolSet for Set {
             caller,
             client,
             role,
+            config_error: session.config_error,
         };
         let call = tools::Call { tool: name, args, given: context.given };
         tools::run(&mut self.state, given, &call)
@@ -148,11 +149,11 @@ impl exo_cli_rt::ToolSource for Source {
     }
 
     /// Takes the indexer lease when it is free and starts the indexer thread
-    /// ([`background::start`]).
+    /// ([`background::start`]), which follows `follow` as the server's sessions do.
     #[unconfined]
     #[partial]
-    fn start_serving(&self, root_dir: &Path, config: &exo_config_rt::Config) {
-        let started = background::start(root_dir, config);
+    fn start_serving(&self, root_dir: &Path, config: &exo_config_rt::Config, follow: &Arc<exo_cli_rt::Follow>) {
+        let started = background::start(root_dir, config, follow);
         if let Some(earlier) = self.replace(Some(started)) {
             earlier.stop(SHUTDOWN_GRACE);
         }

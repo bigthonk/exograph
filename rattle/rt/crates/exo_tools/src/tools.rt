@@ -118,6 +118,9 @@ pub struct Ctx<'a> {
     pub notes: &'a mut NotesState,
     pub drift: &'a mut DriftCache,
     pub root_state: &'a exo_write_rt::store::RootState,
+    /// Why the `exograph.toml` on disk is not in force, when the server goes on with
+    /// the last good one and the session may say so.
+    pub config_error: Option<&'a str>,
 }
 
 impl<'a> Ctx<'a> {
@@ -191,6 +194,9 @@ pub struct Given<'a> {
     pub caller: Option<&'a exo_access_rt::Caller>,
     pub client: Option<String>,
     pub role: &'static str,
+    /// Why the `exograph.toml` on disk is not in force, when the server goes on with
+    /// the last good one and the session may say so.
+    pub config_error: Option<&'a str>,
 }
 
 /// Runs one validated call: the tool, then the sort and the cut, then the read set,
@@ -199,6 +205,8 @@ pub struct Given<'a> {
 #[unconfined]
 #[partial]
 pub fn run(state: &mut State, given: Given<'_>, call: &Call<'_>) -> Option<Result<Value, ToolError>> {
+    // A repository the config stopped listing is closed: its files may be deleted.
+    state.views.keep_listed(given.config);
     let result = {
         let mut ctx = Ctx {
             root_dir: given.root_dir,
@@ -214,6 +222,7 @@ pub fn run(state: &mut State, given: Given<'_>, call: &Call<'_>) -> Option<Resul
             notes: &mut state.notes,
             drift: &mut state.drift,
             root_state: &state.root_state,
+            config_error: given.config_error,
         };
         match call.tool {
             "status" => status::run(&mut ctx, call),

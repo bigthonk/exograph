@@ -1156,7 +1156,7 @@ fn the_source_answers_through_the_native_seam_as_the_twin() {
             credential: Some("cred-1".to_string()),
         },
     ];
-    let session = exo_cli_rt::SessionInfo { root_dir: &dir, config: &native_config };
+    let session = exo_cli_rt::SessionInfo { root_dir: &dir, config: &native_config, config_error: None };
     let id = exo_mcp_rt::RequestId::Number(1);
     let mut compared = 0usize;
     for (tool, args) in corpus() {
@@ -1447,7 +1447,7 @@ fn a_session_carries_its_writes_and_reads_as_the_twin() {
     let mut twin_tools = exo_tools::Tools::new();
     let twin_caller = exo_access::Caller::local(exo_access::Chain::parse("person:alex").unwrap());
     let native_caller = exo_access_rt::Caller::local(exo_access_rt::Chain::parse("person:alex").ok().unwrap());
-    let session = exo_cli_rt::SessionInfo { root_dir: &native_dir, config: &native_config };
+    let session = exo_cli_rt::SessionInfo { root_dir: &native_dir, config: &native_config, config_error: None };
     let id = exo_mcp_rt::RequestId::Number(1);
     let mut report = String::new();
     let mut shapes: Vec<(String, String)> = Vec::new();

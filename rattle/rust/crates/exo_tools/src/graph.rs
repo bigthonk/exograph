@@ -649,6 +649,7 @@ pub(crate) fn test_ctx<'a>(
         writes: &mut tools.writes,
         root_state: &tools.root_state,
         pending: tools.pending.as_deref(),
+        config_error: None,
     }
 }
 

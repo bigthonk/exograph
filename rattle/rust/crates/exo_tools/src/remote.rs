@@ -3,6 +3,16 @@
 //! `sync_error:<repository>` rows, in one file per repository,
 //! `<index dir>/repos/<repo id>/remote`. Only the lease holder writes it.
 //!
+//! The file also says which URL all of it is of (the reference's `url` column of
+//! `repo`), as the SHA-256 of the URL as the config writes it ([`url_mark`]): a URL can
+//! hold a password, and the file only has to tell one URL from another. It is one
+//! record, replaced whole, so a reader never has one remote's answers under another's
+//! URL. While the config has another URL for the id than the record's, the repository
+//! was not synced since the change: what the record saw of the refs is of the remote
+//! before, and `status` shows none of that and counts the repository as behind
+//! ([`RemoteState::is_of_another`]). A failure the record holds is the repository's
+//! whichever URL it was, and `status` still shows since when.
+//!
 //! Two writers, as in the reference:
 //!
 //! - [`record_sync`], after each repository of a sync (`exograph sync` or a pass of the
@@ -41,9 +51,42 @@ pub struct RemoteState {
     /// The last clone, fetch, remote check or index pass failed: when the first
     /// failure of the run of failures was seen, and the latest message (one line).
     pub error: Option<(i64, String)>,
+    /// Which URL all of this is of: [`url_mark`] of the URL the last sync or check was
+    /// of. `None` when nothing recorded one: no sync ran yet, or a build that did not
+    /// write it ran the last one.
+    pub source: Option<String>,
 }
 
 impl RemoteState {
+    /// What a record tells a writer that asked the remote at `url`: all of it when it
+    /// says that URL. When it says another, or none (an earlier build wrote it, of
+    /// whichever URL the config had then), what it saw of the refs is not of this
+    /// remote and goes, as the reference clears `remote_head`, `checked_at` and
+    /// `behind_since` of a repository whose URL changed. The failure stays: it is the
+    /// repository's (the reference's `sync_error:<repository>` row), and a change of
+    /// the URL does not end it. What ends it is one of three things, wherever the
+    /// record is from: a fetch that worked, a remote that answered a poll, and a sync
+    /// that indexed the mirror of a URL this build cannot fetch from
+    /// ([`record_sync`]). Marked with `url` either way.
+    pub fn of_url(mut self, url: &str) -> RemoteState {
+        let mark = url_mark(url);
+        if self.source.as_deref() != Some(mark.as_str()) {
+            self.refs = Vec::new();
+        }
+        self.source = Some(mark);
+        self
+    }
+
+    /// True when this is of another URL than `url`, the one the config has for the
+    /// repository now (the reference's `moved_repos`): what it says is then of the
+    /// remote before. False when no URL was recorded.
+    pub fn is_of_another(&self, url: &str) -> bool {
+        match &self.source {
+            Some(recorded) => *recorded != url_mark(url),
+            None => false,
+        }
+    }
+
     pub fn find(&self, ref_name: &str) -> Option<&RemoteRef> {
         for r in &self.refs {
             if r.ref_name == ref_name {
@@ -124,6 +167,9 @@ const MAGIC: &str = "exo_tools remote 1";
 pub fn encode(state: &RemoteState) -> String {
     let mut out = String::from(MAGIC);
     out.push('\n');
+    if let Some(mark) = &state.source {
+        out.push_str(&format!("source {mark}\n"));
+    }
     if let Some((since, message)) = &state.error {
         out.push_str(&format!("error {since} {message}\n"));
     }
@@ -159,6 +205,12 @@ pub fn decode(text: &str) -> Option<RemoteState> {
         }
         let (word, rest) = line.split_once(' ')?;
         match word {
+            "source" => {
+                if state.source.is_some() || !is_mark(rest) {
+                    return None;
+                }
+                state.source = Some(rest.to_string());
+            }
             "error" => {
                 if state.error.is_some() {
                     return None;
@@ -217,6 +269,35 @@ pub fn write(root_dir: &Path, repo_id: &str, state: &RemoteState) -> crate::err:
     store::write_replacing(&path(root_dir, repo_id), encode(state).as_bytes())
 }
 
+// ---------------------------------------------------------------------------
+// Which URL the remote file is of
+// ---------------------------------------------------------------------------
+
+/// What the remote file holds for `url`: the SHA-256 of the URL as the config writes
+/// it, in hex.
+pub fn url_mark(url: &str) -> String {
+    exo_hash::sha256_hex_prefix(url.as_bytes(), 64)
+}
+
+/// Whether `text` is a mark as [`url_mark`] writes one: 64 digits of lower-case hex.
+fn is_mark(text: &str) -> bool {
+    if text.len() != 64 {
+        return false;
+    }
+    for byte in text.bytes() {
+        if !(byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) {
+            return false;
+        }
+    }
+    true
+}
+
+/// True when the remote file of `repo` is of another URL than the config has for it
+/// now ([`RemoteState::is_of_another`]).
+pub fn moved(root_dir: &Path, repo: &RepoConfig) -> bool {
+    read(root_dir, &repo.id).is_of_another(&repo.url)
+}
+
 /// What one repository's sync tells about its remote, recorded as the reference's
 /// `sync_catalog` records it: a failure is kept (since when, and the message); a fetch
 /// that worked clears it and sets every indexed head's remote to the indexed commit,
@@ -225,9 +306,27 @@ pub fn write(root_dir: &Path, repo_id: &str, state: &RemoteState) -> crate::err:
 /// A sync that was to fetch, but found a URL this build cannot fetch from and indexed
 /// the mirror as it is (`unfetched`), also clears a failure: it did all this build can
 /// do, where the reference's git would have fetched. It says nothing of the remote.
-pub fn record_sync(root_dir: &Path, done: &RepoSync, now: i64) {
-    let mut state = read(root_dir, &done.repo_id);
-    let before = state.clone();
+///
+/// `url` is the URL the sync was of. When the record is of another, or says none, the
+/// refs it held are dropped first ([`RemoteState::of_url`]): this remote has not been
+/// asked for them. A failure is kept across a change of URL, as the reference keeps
+/// it, until one of the two syncs above ends it or a remote answers a poll. The file
+/// that replaces the record says the URL in the same write.
+///
+/// Best effort: the heads are on disk when this is called, and when the write of the
+/// record fails the old record stays, still under the old URL, beside the new heads.
+/// `status` shows none of its refs while the config has another URL (a failure in it
+/// is the repository's and still counts); should the config go back to the old URL
+/// before a record is written, it shows what that remote was last seen at beside
+/// these heads, and the repository as behind where the two differ (NOTES.md, "Which
+/// URL").
+///
+/// `asked_at` is when the remote answered the fetch, which is what a fetch that worked
+/// was checked at (the reference's `asked_at`); `now`, when the sync ended, stands in
+/// for it when the caller does not say, and is when a failure was seen.
+pub fn record_sync(root_dir: &Path, url: &str, done: &RepoSync, asked_at: Option<i64>, now: i64) {
+    let before = read(root_dir, &done.repo_id);
+    let mut state = before.clone().of_url(url);
     let heads = match store::read_state(root_dir, &done.repo_id) {
         Some(indexed) => indexed.heads,
         None => Vec::new(),
@@ -237,8 +336,12 @@ pub fn record_sync(root_dir: &Path, done: &RepoSync, now: i64) {
         None => {
             if done.fetched {
                 state.error = None;
+                let checked_at = match asked_at {
+                    Some(at) => at,
+                    None => now,
+                };
                 for head in &heads {
-                    state.saw(&head.ref_name, head.commit, head.commit, now);
+                    state.saw(&head.ref_name, head.commit, head.commit, checked_at);
                 }
             } else if done.unfetched.is_some() {
                 state.error = None;
@@ -453,7 +556,10 @@ pub fn poll<L: Lister>(root_dir: &Path, config: &Config, _lease: &Lease, skip: &
                 if lister.fetcher().is_some_and(|f| f.stopped()) {
                     break;
                 }
-                let mut state = read(root_dir, &repo.id);
+                // The record as it is now, and of it only what is of the URL that was
+                // asked: it was read before the remote was, and is not trusted to be
+                // the same record still.
+                let mut state = read(root_dir, &repo.id).of_url(&repo.url);
                 state.fail(now, &message);
                 let _ = write(root_dir, &repo.id, &state);
                 polled.failed.push((repo.id.clone(), message));
@@ -479,6 +585,10 @@ fn poll_one<L: Lister>(
         // Never indexed, or an index of another version: a sync builds it.
         None => return Ok(true),
     };
+    if moved(root_dir, repo) {
+        // Indexed from another URL: the sync of this one is still to come.
+        return Ok(true);
+    }
     let mut mirror = match Repo::open(&mirror_path) {
         Ok(mirror) => mirror,
         Err(e) => return Err(format!("git: {e}")),
@@ -546,7 +656,9 @@ fn poll_one<L: Lister>(
         None => return Ok(behind),
     };
 
-    let mut state = read(root_dir, &repo.id);
+    // Read after the remote answered, and kept only where it is of the URL that was
+    // asked.
+    let mut state = read(root_dir, &repo.id).of_url(&repo.url);
     for (name, _) in &tracked {
         let mut seen: Option<Oid> = None;
         for (listed, commit) in &listing.refs {
@@ -628,6 +740,7 @@ mod tests {
                 },
             ],
             error: Some((30, "git: HTTP 503: unavailable".into())),
+            source: Some(url_mark("https://example.test/acme/tiny.git")),
         }
     }
 
@@ -637,10 +750,17 @@ mod tests {
         let text = encode(&state);
         assert_eq!(decode(&text), Some(state.clone()));
         assert_eq!(decode(&encode(&RemoteState::default())), Some(RemoteState::default()));
-        // Every proper prefix is refused: a file cut short is no file.
-        for cut in 0..text.len() {
-            if text.is_char_boundary(cut) {
-                assert_eq!(decode(&text[..cut]), None, "{cut}");
+        // A file of a build that recorded no URL is read as before.
+        let unmarked = RemoteState { source: None, ..state.clone() };
+        let plain = encode(&unmarked);
+        assert!(!plain.contains("source"));
+        assert_eq!(decode(&plain), Some(unmarked));
+        // Every proper prefix is refused: a file cut short is no file. Of both.
+        for text in [&text, &plain] {
+            for cut in 0..text.len() {
+                if text.is_char_boundary(cut) {
+                    assert_eq!(decode(&text[..cut]), None, "{cut}");
+                }
             }
         }
         for bad in [
@@ -653,6 +773,11 @@ mod tests {
             "exo_tools remote 1\nerror 1 a\nerror 2 b\nend\n",
             "exo_tools remote 1\nerror x a\nend\n",
             "exo_tools remote 1\nwhat 1\nend\n",
+            "exo_tools remote 1\nsource 0101\nend\n",
+            "exo_tools remote 1\nsource\nend\n",
+            &format!("exo_tools remote 1\nsource {}\nend\n", "A".repeat(64)),
+            &format!("exo_tools remote 1\nsource {}\nend\n", "a".repeat(65)),
+            &format!("exo_tools remote 1\nsource {m}\nsource {m}\nend\n", m = "a".repeat(64)),
             "exo_tools remote 1\nend\nmore\n",
         ] {
             assert_eq!(decode(bad), None, "{bad:?}");

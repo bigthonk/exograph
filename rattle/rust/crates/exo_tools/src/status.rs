@@ -18,8 +18,16 @@
 //! remote check or index pass failed: its `lag_seconds` is then at least the time since
 //! that failure was first seen. At `detailed`, an entry whose remote was checked also
 //! says what the remote was at (`remote`) and when (`checked_at`).
+//! So is one whose URL changed in the config and that was not synced since
+//! ([`crate::remote::moved`]): what the remote file says the refs were at is of the remote
+//! before, and none of that is shown. A failure it records stays in force, as the
+//! reference keeps a repository's failure apart from what its refs were seen at.
+//!
+//! `server.config_error` says why the `exograph.toml` on disk is not in force, when the
+//! server goes on with the last good one (issue #329).
 
 use exo_json::{ObjectBuilder, Value};
+use exo_mcp::ToolError;
 use exo_notes::gate::Gate;
 
 use crate::Ctx;
@@ -29,7 +37,33 @@ use crate::store::{self, find_head};
 use exo_history::when::format_rfc3339;
 
 pub fn run(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
-    let who = exo_cli::status::Session { role: ctx.role, caller: ctx.caller, client: ctx.client.as_deref() };
+    match answer(ctx, call) {
+        Ok(answer) => Ok(answer),
+        // There is no `config_error` in a failure of the index, so its message says
+        // that the config on disk is not in force.
+        Err(e) => match ctx.config_error {
+            Some(refused) => Err(with_note(e, &format!("the config is not in force: {refused}"))),
+            None => Err(e),
+        },
+    }
+}
+
+/// A failure of the index (`not_indexed`, `internal`) with `note` after its message.
+/// Any other error as it is.
+pub fn with_note(e: ToolError, note: &str) -> ToolError {
+    if e.code != "not_indexed" && e.code != "internal" {
+        return e;
+    }
+    ToolError { code: e.code, message: format!("{}; {note}", e.message), extra: e.extra }
+}
+
+fn answer(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
+    let who = exo_cli::status::Session {
+        role: ctx.role,
+        caller: ctx.caller,
+        client: ctx.client.as_deref(),
+        config_error: ctx.config_error,
+    };
     let base = exo_cli::status::run(ctx.config, &who, call.args)?;
     let patterns = call.strings("repo");
     let selected = crate::support::expand_repos(ctx.config, patterns.as_deref())?;
@@ -51,18 +85,34 @@ pub fn run(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
             None => continue,
         };
         let is_selected = selected.iter().any(|s| s == id);
+        // The record of the remote is read before the heads, as the reference reads
+        // its catalog before a repository's heads: a sync writes the heads first and
+        // the record after, so a record read first is never of a sync later than the
+        // heads it is shown with.
+        let recorded = crate::remote::read(ctx.root_dir, id);
         let state = store::read_state(ctx.root_dir, id);
         let (heads, counts) = match &state {
             Some(state) => (state.heads.as_slice(), Some(state.counts)),
             None => (&[][..], None),
         };
-        let remote = crate::remote::read(ctx.root_dir, id);
+        // Indexed from another URL than the config has now: what is known of the remote
+        // is of the one before, and the one it has now has not been asked yet.
+        // The record says itself which URL it is of, so both come from one read.
+        let moved = recorded.is_of_another(&configured.url);
+        // Its failure stays, as the reference keeps a repository's failure apart from
+        // what its refs were seen at: that the remote could not be asked since then is
+        // true of the repository, whichever URL it was.
+        let remote = if moved {
+            crate::remote::RemoteState { error: recorded.error, ..Default::default() }
+        } else {
+            recorded
+        };
         let failing_since = match &remote.error {
             Some((since, _)) => Some(*since),
             None => None,
         };
         let mut entries: Vec<Value> = Vec::new();
-        let mut repo_behind = failing_since.is_some();
+        let mut repo_behind = failing_since.is_some() || moved;
         for (position, head) in heads.iter().enumerate() {
             let seen = remote.find(&head.ref_name);
             let mut lag = crate::remote::lag_seconds(&head.commit, seen, now);

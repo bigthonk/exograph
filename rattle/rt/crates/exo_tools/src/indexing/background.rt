@@ -132,13 +132,14 @@ impl Drop for Background {
     fn drop(&mut self);
 }
 
-/// Takes the lease for `root_dir` if it is free and starts the indexer thread. The
+/// Takes the lease for `root_dir` if it is free and starts the indexer thread, which
+/// follows the `[[repo]]` list the server's sessions follow too (`follow`). The
 /// returned value says whether this process is the indexer and stops the thread. A
 /// lease that cannot be asked for (an `index/` that cannot be created) is logged and
 /// asked for again at every tick, and the process serves as a reader meanwhile.
 #[unconfined]
 #[partial]
-pub fn start(root_dir: &Path, config: &exo_config_rt::Config) -> Arc<Background> {
+pub fn start(root_dir: &Path, config: &exo_config_rt::Config, follow: &Arc<exo_cli_rt::Follow>) -> Arc<Background> {
     let background = Arc::new(Background::new());
     let own = match copy_config(config) {
         Ok(own) => own,
@@ -156,8 +157,11 @@ pub fn start(root_dir: &Path, config: &exo_config_rt::Config) -> Arc<Background>
             None
         }
     };
-    background.set_indexer(lease.is_some());
-    let mut indexer = Indexer::new(root_dir, own, lease, Fetcher::new(), log_stderr);
+    let mut indexer = Indexer::new(root_dir, own, lease, follow.clone(), Fetcher::new(), log_stderr);
+    // The process is the indexer from the start when its list is the file's, which it
+    // is unless the config changes or goes bad at this moment. Else the first tick
+    // asks again.
+    indexer.confirm_lease(&background);
     let shared = background.clone();
     let thread = std::thread::Builder::new()
         .name("exograph-indexer".to_string())

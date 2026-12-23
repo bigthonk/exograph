@@ -248,6 +248,16 @@ impl Server {
         false
     }
 
+    /// Whether this process indexes the root (`indexer`) or reads what another does.
+    fn role(&mut self) -> String {
+        let status = self.call("status", "{}");
+        status["server"]["role"].as_str().unwrap().to_string()
+    }
+
+    fn running(&mut self) -> bool {
+        self.child.try_wait().unwrap().is_none()
+    }
+
     /// Waits until the server lists the repository as indexed and finds its code, which
     /// must happen within one poll.
     fn serves(&mut self, id: &str, name: &str) {
@@ -273,18 +283,31 @@ fn text(path: &Path) -> &str {
     path.to_str().unwrap()
 }
 
-/// One command adds a local checkout, `list` shows it, the same command again says that
-/// it is there, and `remove` takes it out again.
-///
-/// In the original's test three servers run all the while, and each serves the checkout
-/// within one poll without a restart. Here the server is started after each change: this
-/// program reads `exograph.toml` when it starts.
+/// The acceptance scenario of issue #329, as the original's test of the same name has
+/// it: several servers run on a root, one command adds a local checkout, and within one
+/// `poll_seconds` every one of them lists it and finds its code. `list` shows it, the
+/// same command again says that it is there, `sync` beside the servers says that it has
+/// nothing to do, and `remove` takes it out of every session at its next call. None is
+/// restarted.
 #[test]
-fn one_command_adds_a_checkout_that_a_server_then_serves() {
+fn one_command_adds_a_checkout_to_every_running_server() {
     let machine = Machine::new("add");
-    let checkout = machine.repo("work/quokka", "render_quokka");
     let before = machine.config();
+    let mut servers: Vec<Server> = (0..3).map(|_| machine.serve()).collect();
+    let roles: Vec<String> = servers.iter_mut().map(Server::role).collect();
+    assert_eq!(
+        roles.iter().filter(|role| *role == "indexer").count(),
+        1,
+        "{roles:?}"
+    );
+    assert_eq!(
+        roles.iter().filter(|role| *role == "reader").count(),
+        2,
+        "{roles:?}"
+    );
 
+    let checkout = machine.repo("work/quokka", "render_quokka");
+    let added_at = Instant::now();
     let (added, said) = machine.json(&["repo", "add", "."], Some(&checkout));
     let id = added["id"].as_str().unwrap().to_string();
     assert!(id.ends_with("/work/quokka"), "{added}");
@@ -310,10 +333,12 @@ fn one_command_adds_a_checkout_that_a_server_then_serves() {
             checkout.display()
         )
     );
-
-    let mut server = machine.serve();
-    server.serves(&id, "render_quokka");
-    drop(server);
+    for server in &mut servers {
+        server.serves(&id, "render_quokka");
+    }
+    let took = added_at.elapsed();
+    println!("served by all three after {took:?}");
+    assert!(took < POLL, "{took:?}");
 
     // The same command again says that it is there.
     let said = machine.refused(&["repo", "add", "."], Some(&checkout));
@@ -324,19 +349,33 @@ fn one_command_adds_a_checkout_that_a_server_then_serves() {
         std::slice::from_ref(&added)
     );
 
+    // `sync` has nothing to do beside a server, and says so.
+    let said = machine.refused(&["sync"], None);
+    assert!(
+        said.contains("within seconds") && said.contains("every 90 seconds"),
+        "{said}"
+    );
+    assert!(said.contains("`status`"), "{said}");
+
     // Removed: the file is as `init` left it but for the empty line that stood before
-    // the table, and a server lists nothing.
+    // the table, and the repository is gone from every session at its next call.
     let (removed, _) = machine.json(&["repo", "remove", &id], None);
     assert_eq!(removed, added);
     assert_eq!(machine.config(), format!("{before}\n"));
-    let mut server = machine.serve();
-    let status = server.call("status", r#"{"verbosity":"detailed"}"#);
-    assert_eq!(status["repos"].as_array().unwrap(), []);
-    // As the original's servers answer after the removal: a search that finds nothing.
-    let found = server.call("search", r#"{"query":"render_quokka"}"#);
-    assert_eq!(found["hits"].as_array().unwrap(), []);
+    for server in &mut servers {
+        let status = server.call("status", r#"{"verbosity":"detailed"}"#);
+        assert_eq!(status["repos"].as_array().unwrap(), []);
+        let found = server.call("search", r#"{"query":"render_quokka"}"#);
+        assert_eq!(found["hits"].as_array().unwrap(), []);
+    }
     let (list, _) = machine.json(&["repo", "list"], None);
     assert_eq!(list["repos"].as_array().unwrap(), []);
+
+    // All the time it was the same three processes, in the same roles.
+    for (server, role) in servers.iter_mut().zip(roles) {
+        assert!(server.running());
+        assert_eq!(server.role(), role);
+    }
 }
 
 /// What this program says of a remote that does not answer, where the original repeats

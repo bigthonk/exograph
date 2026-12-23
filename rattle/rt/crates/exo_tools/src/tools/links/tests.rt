@@ -548,6 +548,7 @@ impl Pair {
             caller: self.native_caller.as_ref(),
             client: None,
             role: "reader",
+            config_error: None,
         };
         let rt_args = rt_map(full);
         let rt_given = rt_map(args);

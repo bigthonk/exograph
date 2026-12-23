@@ -1226,7 +1226,7 @@ impl ToolSource for HookSource {
         HookSet { indexer: running }
     }
 
-    fn start_serving(&self, _root_dir: &Path, _config: &exo_config::Config) {
+    fn start_serving(&self, _root_dir: &Path, _config: &exo_config::Config, _follow: &Arc<crate::Follow>) {
         self.note("start");
     }
 

@@ -484,7 +484,8 @@ fn the_role_and_the_serving_hooks_are_handed_on() {
         exo_cli_rt::ToolSet::role(&exo_cli_rt::ToolSource::open(source, root, config))
     };
     let before = ours_role(&ours);
-    exo_cli_rt::ToolSource::start_serving(&ours, root, config);
+    let follow = std::sync::Arc::new(exo_cli_rt::Follow::new(root, config));
+    exo_cli_rt::ToolSource::start_serving(&ours, root, config, &follow);
     let during = ours_role(&ours);
     exo_cli_rt::ToolSource::stop_serving(&ours);
     let native_roles = [before, during, ours_role(&ours)];
@@ -495,7 +496,8 @@ fn the_role_and_the_serving_hooks_are_handed_on() {
     let twin_role =
         |source: &exo_tools::Source| exo_cli::ToolSet::role(&exo_cli::ToolSource::open(source, root, config));
     let before = twin_role(&twin);
-    exo_cli::ToolSource::start_serving(&twin, root, config);
+    let follow = std::sync::Arc::new(exo_cli::Follow::new(root, config));
+    exo_cli::ToolSource::start_serving(&twin, root, config, &follow);
     let during = twin_role(&twin);
     exo_cli::ToolSource::stop_serving(&twin);
     let twin_roles = [before, during, twin_role(&twin)];
