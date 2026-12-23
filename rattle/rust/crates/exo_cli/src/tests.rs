@@ -648,7 +648,7 @@ fn a_server_in_a_json_config_is_compared_and_left() {
     }
 
     // Claude Code refuses the name itself; its own file says what is there.
-    let mut claude = |env: &Env| {
+    let claude = |env: &Env| {
         let mut runner = Script { ran: Vec::new(), answers: vec![refused("MCP server exograph already exists in user config\n")] };
         clients::register(Client::ClaudeCode, &launch, env, &mut runner)
     };
