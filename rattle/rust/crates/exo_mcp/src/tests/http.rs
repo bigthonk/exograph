@@ -619,6 +619,49 @@ fn a_server_that_is_stopping() {
     assert!(fixture.hosted.wait_idle(Duration::from_millis(10)));
 }
 
+/// A stop waits for a call until its answer has been written, which is when the
+/// transport drops the stream, and a request it did not count is not served.
+#[test]
+fn a_stop_waits_for_the_answers_and_lets_no_request_in_behind_it() {
+    let fixture = fixture();
+    let session = fixture.open();
+    let auth = fixture.auth();
+    let headers = [("Authorization", auth.as_str()), ACCEPT, JSON, ("Mcp-Session-Id", session.as_str())];
+    let body = br#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"status","arguments":{}}}"#;
+    let admitted = || {
+        let bytes = request_bytes("POST", "/mcp", &headers, body);
+        let (request, _) = exo_http::parse::parse_request(&bytes, Limits::standard(), usize::MAX).unwrap().unwrap();
+        match fixture.hosted.admit(&request.head, peer()) {
+            Admission::Accept { ticket, .. } => (ticket, request),
+            Admission::Reject(response) => panic!("{}", response.status),
+        }
+    };
+    let (ticket, request) = admitted();
+    let Body::Events(mut call) = fixture.hosted.handle(ticket, request, peer()).body else { panic!() };
+    let (late, late_request) = admitted();
+
+    let hosted = fixture.hosted.clone();
+    let server = exo_http::Server::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let stopper = server.stopper();
+    let stopping = std::thread::spawn(move || hosted.shutdown(&stopper));
+    let line = "waiting up to 35 seconds for 1 running tool call(s) to finish".to_string();
+    while !fixture.logged().contains(&line) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // Admitted before the stop, and handled after it began.
+    let refused = fixture.hosted.handle(late, late_request, peer());
+    assert_eq!(refused.status, 503);
+    assert!(matches!(refused.body, Body::Full(bytes) if bytes == b"the server is stopping"));
+
+    assert!(matches!(call.next(Duration::ZERO), Next::Event(_)), "the priming event");
+    assert!(matches!(call.next(Duration::ZERO), Next::Event(_)), "the call runs during the stop");
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(!stopping.is_finished(), "the answer is not written yet");
+    assert_eq!(call.next(Duration::ZERO), Next::End);
+    drop(call);
+    assert!(stopping.join().unwrap());
+}
+
 // ---------------------------------------------------------------------------
 // Over loopback
 // ---------------------------------------------------------------------------

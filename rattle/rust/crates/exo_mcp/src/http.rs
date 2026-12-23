@@ -33,6 +33,9 @@ pub const EXCHANGE_PATH: &str = "/credential/exchange";
 /// The reconnection time every event stream announces, in milliseconds.
 pub const RETRY_MS: u64 = 3000;
 
+/// What a request gets, with status 503, once the server is stopping.
+const STOPPING: &str = "the server is stopping";
+
 /// What the transport needs from the server around it. One value serves every
 /// connection, from many threads.
 pub trait Host: Send + Sync + 'static {
@@ -175,31 +178,44 @@ struct Entry<T> {
     live: Arc<Live<T>>,
 }
 
-/// Calls in flight on the whole server, for a stop that waits for them.
+/// Requests in flight on the whole server, for a stop that waits for them.
 #[derive(Default)]
 struct Gate {
-    calls: Mutex<usize>,
+    passing: Mutex<Passing>,
     idle: Condvar,
 }
 
-/// One call in flight; gives its place back when dropped.
+#[derive(Default)]
+struct Passing {
+    in_flight: usize,
+    /// Set when the server stops: no request is counted, or served, after it. It is
+    /// under the lock of the count, so none slips in behind a stop that saw 0.
+    closed: bool,
+}
+
+/// One request in flight, until its answer is written; gives its place back when
+/// dropped.
 struct InFlight {
     gate: Arc<Gate>,
 }
 
 impl InFlight {
-    fn new(gate: &Arc<Gate>) -> InFlight {
-        let mut calls = lock(&gate.calls);
-        *calls = calls.saturating_add(1);
-        InFlight { gate: gate.clone() }
+    /// `None` once the server is stopping.
+    fn enter(gate: &Arc<Gate>) -> Option<InFlight> {
+        let mut passing = lock(&gate.passing);
+        if passing.closed {
+            return None;
+        }
+        passing.in_flight = passing.in_flight.saturating_add(1);
+        Some(InFlight { gate: gate.clone() })
     }
 }
 
 impl Drop for InFlight {
     fn drop(&mut self) {
-        let mut calls = lock(&self.gate.calls);
-        *calls = calls.saturating_sub(1);
-        if *calls == 0 {
+        let mut passing = lock(&self.gate.passing);
+        passing.in_flight = passing.in_flight.saturating_sub(1);
+        if passing.in_flight == 0 {
             self.gate.idle.notify_all();
         }
     }
@@ -212,7 +228,6 @@ struct Call<T> {
     caller: Caller,
     /// The stream's number in its session.
     number: u64,
-    _in_flight: InFlight,
 }
 
 impl<T> Drop for Call<T> {
@@ -234,6 +249,9 @@ enum Kind<T> {
 /// The event stream of one response.
 pub struct Stream<T: Tools> {
     kind: Kind<T>,
+    /// The request the stream answers. The transport drops a stream when it has written
+    /// its end, so a stopping server waits for the answer to be written too.
+    _in_flight: Option<InFlight>,
 }
 
 fn priming(id: &str) -> Event {
@@ -242,7 +260,12 @@ fn priming(id: &str) -> Event {
 
 fn fixed<T: Tools>(mut events: Vec<Event>) -> Stream<T> {
     events.reverse();
-    Stream { kind: Kind::Fixed(events) }
+    Stream { kind: Kind::Fixed(events), _in_flight: None }
+}
+
+/// The standing `GET` stream. It is no request in flight: a stop ends it.
+fn standing<T: Tools>(priming: Option<Event>, live: Arc<Live<T>>) -> Stream<T> {
+    Stream { kind: Kind::Standing { priming, live }, _in_flight: None }
 }
 
 impl<T: Tools> EventStream for Stream<T> {
@@ -573,6 +596,7 @@ impl<H: Host> Hosted<H> {
     /// From now on every request is answered `503`, and standing streams end.
     pub fn begin_stop(&self) {
         self.stopping.store(true, Ordering::SeqCst);
+        lock(&self.gate.passing).closed = true;
         for entry in lock(&self.sessions).iter() {
             entry.live.close();
         }
@@ -581,17 +605,17 @@ impl<H: Host> Hosted<H> {
     /// Waits until no call is in flight, at most `grace`. True when none is left.
     pub fn wait_idle(&self, grace: Duration) -> bool {
         let started = Instant::now();
-        let mut calls = lock(&self.gate.calls);
+        let mut passing = lock(&self.gate.passing);
         loop {
-            if *calls == 0 {
+            if passing.in_flight == 0 {
                 return true;
             }
             let left = grace.saturating_sub(started.elapsed());
             if left.is_zero() {
                 return false;
             }
-            calls = match self.gate.idle.wait_timeout(calls, left) {
-                Ok((calls, _)) => calls,
+            passing = match self.gate.idle.wait_timeout(passing, left) {
+                Ok((passing, _)) => passing,
                 Err(poisoned) => poisoned.into_inner().0,
             };
         }
@@ -601,6 +625,13 @@ impl<H: Host> Hosted<H> {
     /// for [`CALLS_GRACE`], then end the accept loop. True when every call finished.
     pub fn shutdown(&self, stopper: &exo_http::Stopper) -> bool {
         self.begin_stop();
+        let running = lock(&self.gate.passing).in_flight;
+        if running > 0 {
+            self.host.log(&format!(
+                "waiting up to {} seconds for {running} running tool call(s) to finish",
+                CALLS_GRACE.as_secs()
+            ));
+        }
         let finished = self.wait_idle(CALLS_GRACE);
         stopper.stop();
         finished
@@ -746,11 +777,11 @@ impl<H: Host> Hosted<H> {
             return Err(checks::session_id_required());
         };
         let Some(last) = head.headers.get_str(checks::LAST_EVENT_ID_HEADER) else {
-            return Ok(Response::events(Stream { kind: Kind::Standing { priming: Some(priming("0")), live } }));
+            return Ok(Response::events(standing(Some(priming("0")), live)));
         };
         match parse_event_id(last) {
             // The standing stream again; it has sent nothing but its first event.
-            Some((_, None)) => Ok(Response::events(Stream { kind: Kind::Standing { priming: None, live } })),
+            Some((_, None)) => Ok(Response::events(standing(None, live))),
             // A request's stream: what it sent from event `index` on, as rmcp replays
             // it (which includes the event the client names), if it is still kept.
             Some((index, Some(number))) => {
@@ -830,14 +861,18 @@ impl<H: Host> Hosted<H> {
             }
         };
         let caller = ticket.credential.caller();
-        let _in_flight = InFlight::new(&self.gate);
+        // A stop that began since `admit` waits for the requests counted before it and
+        // for no other, so this one is not served.
+        let Some(in_flight) = InFlight::enter(&self.gate) else {
+            return Ok(Response::text(503, STOPPING));
+        };
         let per_request = checks::has_per_request_version(Some(&message));
         if !checks::is_legacy_request(Some(&message), head)? {
             checks::validate_version_header(head, per_request)?;
             checks::validate_standard_headers(head, &message)?;
             checks::validate_request_meta_version(head, &message)?;
             return match message {
-                Incoming::Request(request) => Ok(self.direct(request, head, &caller)),
+                Incoming::Request(request) => Ok(self.direct(request, head, &caller, in_flight)),
                 Incoming::Notification(_) => Ok(Response::new(202)),
                 Incoming::Response { .. } | Incoming::Error { .. } => Err(Answer::Rpc {
                     status: 400,
@@ -869,10 +904,9 @@ impl<H: Host> Hosted<H> {
                     message,
                     caller,
                     number,
-                    _in_flight: InFlight::new(&self.gate),
                 };
                 let kind = Kind::Call { priming: Some(priming(&format!("0/{number}"))), call: Some(call) };
-                return Ok(Response::events(Stream { kind }));
+                return Ok(Response::events(Stream { kind, _in_flight: Some(in_flight) }));
             }
             let mut work = lock(&live.work);
             let state = work.state.clone();
@@ -892,7 +926,7 @@ impl<H: Host> Hosted<H> {
             let Incoming::Request(request) = message else {
                 return Err(checks::session_id_required());
             };
-            return Ok(self.direct(request, head, &caller));
+            return Ok(self.direct(request, head, &caller, in_flight));
         }
         let message = Incoming::Request(request);
         checks::validate_standard_headers(head, &message)?;
@@ -945,7 +979,7 @@ impl<H: Host> Hosted<H> {
 
     /// Serves one request that stands alone (protocol 2026-07-28, or
     /// `server/discover`): no session is made or kept.
-    fn direct(&self, request: Request, head: &Head, caller: &Caller) -> Answered<H> {
+    fn direct(&self, request: Request, head: &Head, caller: &Caller, in_flight: InFlight) -> Answered<H> {
         let malformed = !session::missing_meta(&request.meta).is_empty();
         let version = match checks::version_header(head) {
             Some(version) => version,
@@ -961,7 +995,9 @@ impl<H: Host> Hosted<H> {
         if status != 200 {
             return Response::json(status, first.to_json().into_bytes());
         }
-        Response::events(fixed(vec![Event::data(&first.to_json())]))
+        let mut stream = fixed(vec![Event::data(&first.to_json())]);
+        stream._in_flight = Some(in_flight);
+        Response::events(stream)
     }
 
     /// `POST /credential/exchange`, its limiter already passed.
@@ -1044,7 +1080,7 @@ impl<H: Host> exo_http::Handler for Hosted<H> {
     /// path, and for `/mcp` everything that can be said from the head.
     fn admit(&self, head: &Head, peer: SocketAddr) -> Admission<Ticket, Stream<H::Tools>> {
         if self.stopping.load(Ordering::SeqCst) {
-            return Admission::Reject(Response::text(503, "the server is stopping"));
+            return Admission::Reject(Response::text(503, STOPPING));
         }
         let started = Instant::now();
         let now = self.host.now();

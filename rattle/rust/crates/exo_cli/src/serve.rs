@@ -144,6 +144,14 @@ impl Log for StderrLog {
 /// `std::signal::Signals`, which must be made before any thread starts. So the value
 /// is made by `main` and handed in. See NOTES.md, "Signals".
 pub trait Shutdown: Send + 'static {
+    /// Starts to listen, before the server starts any work a stop must clean up: what
+    /// asks from now on is told by [`Shutdown::wait`] instead of ending the process. An
+    /// HTTP server calls it once; no other command does, so that a signal ends them on
+    /// the spot. Nothing to do by default.
+    fn listen(&mut self) -> Result<()> {
+        Ok(())
+    }
+
     /// Blocks until the server should stop, and gives the name of what asked, such as
     /// `SIGTERM`. `None` when nothing will ever ask: the server then runs until the
     /// process is killed.
@@ -430,7 +438,9 @@ pub fn serve_http<S: ToolSource, L: Log, D: Shutdown>(
     log: L,
     shutdown: D,
 ) -> Result<()> {
+    let mut shutdown = shutdown;
     let server = HttpServer::bind(root_dir, config, addr, allow_remote, allowed, source, log)?;
+    shutdown.listen()?;
     server.run(shutdown);
     Ok(())
 }

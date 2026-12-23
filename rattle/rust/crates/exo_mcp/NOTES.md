@@ -304,7 +304,10 @@ Event streams carry `content-type: text/event-stream`, `cache-control: no-cache`
 whenever sessions are looked at). A session belongs to the credential that opened it.
 
 Stopping (`Hosted::shutdown`): new requests get the `503`; standing streams end;
-requests in flight are waited for up to 35 s (`CALLS_GRACE`); then `Stopper::stop`.
+requests in flight are waited for up to 35 s (`CALLS_GRACE`), after the reference's line
+`waiting up to 35 seconds for N running tool call(s) to finish`; then `Stopper::stop`. A
+request is in flight until its answer is written, and one that got past the first check
+just before the stop but was not counted yet gets the `503` too.
 
 ## Agreement with the reference
 
