@@ -46,7 +46,7 @@ The 12 unconfined fns are the IO edges. `repo.rt` has `size`, `read`, `index_com
 `update_repo` and `index_repo`, which open and read git objects. `store.rt` has `new`,
 `place`, `disk_usage`, `load` and `save`, which read and write files, and the two that
 `save` makes a directory and a record with, `create_private_dir_all` and
-`write_private`: the cache is part of a root's index, so its directories are 0700 and
+`new_private_file`: the cache is part of a root's index, so its directories are 0700 and
 its records 0600, whatever the umask (`docs/CONTRACT.md`, section 1), as the twin's are. The traits
 `BlobSource` and `RecordCache` declare their methods without `#[unconfined]`, so the
 generic `update` is total over them; an impl that does IO (`RepoSource`, `CacheDir`)

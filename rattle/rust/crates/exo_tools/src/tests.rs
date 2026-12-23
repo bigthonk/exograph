@@ -227,11 +227,21 @@ fn the_index_is_its_owners_alone_whatever_the_umask() {
 
     // A head that moved: its text runs are copied to the new head's directory, and
     // the files beside them are replaced.
+    let runs: Vec<(std::ffi::OsString, Vec<u8>)> = std::fs::read_dir(&text)
+        .unwrap()
+        .map(|entry| entry.unwrap())
+        .filter(|entry| entry.path().extension().is_some_and(|e| e == "run"))
+        .map(|entry| (entry.file_name(), std::fs::read(entry.path()).unwrap()))
+        .collect();
+    assert!(!runs.is_empty());
     let next = move_main(&mut root);
     let before = owners_modes(&root);
     let moved = sync(&root.dir, &config, &SyncOptions { repo: Some(TINY.to_string()), fetch: false }).unwrap();
     assert_eq!(moved.repos[0].refs[0].new_head, next);
     assert!(store::text_dir(&refs, &next).join("CURRENT").is_file());
+    for (name, bytes) in &runs {
+        assert_eq!(&std::fs::read(store::text_dir(&refs, &next).join(name)).unwrap(), bytes, "{name:?}");
+    }
     assert!(private("a moved head") >= first);
 
     // What the owner made is as it was: the vault, its note, the mirror and the root.
@@ -296,28 +306,77 @@ fn an_index_of_an_earlier_build_is_closed_and_nothing_is_opened_further() {
     assert_same_modes(&owners, &owners_modes(&root));
 
     // Only what the group and the others had is taken: a directory that its owner
-    // cannot write stays so, a closed one is not touched, and a link is not followed.
-    let dir = testkit::temp_dir("closing");
-    for (given, kept) in [(0o755, 0o700), (0o711, 0o700), (0o570, 0o500), (0o500, 0o500), (0o700, 0o700), (0o1777, 0o700)] {
-        chmod(&dir, given);
-        store::close_to_others(&dir);
-        assert_eq!(mode_of(&dir), kept, "{given:o}");
+    // cannot write stays so, and a bit above the nine stays.
+    let old = testkit::temp_dir("closing");
+    let (index, own) = (old.join("index"), store::index_dir(&old));
+    std::fs::create_dir_all(&own).unwrap();
+    for (given, kept) in [(0o755, 0o700), (0o711, 0o700), (0o570, 0o500), (0o1777, 0o1700)] {
+        chmod(&own, given);
+        chmod(&index, given);
+        store::close_earlier_index(&old);
+        assert_eq!((mode_of(&index), mode_of(&own)), (kept, kept), "{given:o}");
     }
-    chmod(&dir, 0o755);
-    let link = testkit::temp_dir("closing-link").join("index");
-    std::os::unix::fs::symlink(&dir, &link).unwrap();
-    store::close_to_others(&link);
-    assert_eq!(mode_of(&dir), 0o755);
+    // An `index/` whose directory of this build is closed is the owner's to choose.
+    for (given, inner) in [(0o755, 0o700), (0o750, 0o700), (0o711, 0o500), (0o1777, 0o700)] {
+        chmod(&own, inner);
+        chmod(&index, given);
+        store::close_earlier_index(&old);
+        assert_eq!((mode_of(&index), mode_of(&own)), (given, inner), "{given:o}");
+    }
+    // Nothing is changed through a link, be it `index` or the directory in it, and a
+    // lease taken through one changes nothing either.
+    chmod(&own, 0o755);
+    chmod(&index, 0o755);
+    let linked = testkit::temp_dir("closing-link");
+    std::os::unix::fs::symlink(&index, linked.join("index")).unwrap();
+    let inner = testkit::temp_dir("closing-inner");
+    std::fs::create_dir(inner.join("index")).unwrap();
+    chmod(&inner.join("index"), 0o755);
+    std::os::unix::fs::symlink(&own, store::index_dir(&inner)).unwrap();
+    store::close_earlier_index(&linked);
+    store::close_earlier_index(&inner);
+    drop(store::Lease::try_acquire(&linked).unwrap().unwrap());
+    drop(store::Lease::try_acquire(&inner).unwrap().unwrap());
+    assert_eq!((mode_of(&index), mode_of(&own), mode_of(&inner.join("index"))), (0o755, 0o755, 0o755));
+    assert_eq!(mode_of(&store::lease_path(&old)), 0o600);
 
-    // An `index/` with nothing of this build in it: the lease closes it and makes its own.
+    // An `index/` that the owner made, with nothing of this build in it, keeps its
+    // mode, on the first lease and on the ones after it.
     let bare = testkit::temp_dir("bare");
     std::fs::create_dir(bare.join("index")).unwrap();
-    chmod(&bare.join("index"), 0o755);
-    let lease = store::Lease::try_acquire(&bare).unwrap().unwrap();
-    assert_eq!(mode_of(&bare.join("index")), 0o700);
-    assert_eq!(mode_of(&store::index_dir(&bare)), 0o700);
-    assert_eq!(mode_of(&store::lease_path(&bare)), 0o600);
-    drop(lease);
+    chmod(&bare.join("index"), 0o750);
+    for _ in 0..2 {
+        let lease = store::Lease::try_acquire(&bare).unwrap().unwrap();
+        assert_eq!(mode_of(&bare.join("index")), 0o750);
+        assert_eq!(mode_of(&store::index_dir(&bare)), 0o700);
+        assert_eq!(mode_of(&store::lease_path(&bare)), 0o600);
+        drop(lease);
+    }
+}
+
+/// A copy in the index is its owner's alone whatever the mode of what it copies, and
+/// takes the place of nothing: not of a file that is there, and not of a link's target.
+#[test]
+fn a_copy_is_private_and_replaces_nothing() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = testkit::temp_dir("copy");
+    let (from, to) = (dir.join("from"), dir.join("to"));
+    std::fs::write(&from, b"a run").unwrap();
+    std::fs::set_permissions(&from, std::fs::Permissions::from_mode(0o644)).unwrap();
+    store::copy_private(&from, &to).unwrap();
+    assert_eq!(std::fs::read(&to).unwrap(), b"a run");
+    assert_eq!((mode_of(&to), mode_of(&from)), (0o600, 0o644));
+
+    std::fs::write(&from, b"another run").unwrap();
+    assert_eq!(store::copy_private(&from, &to).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read(&to).unwrap(), b"a run");
+    let (owners, link) = (dir.join("owners"), dir.join("link"));
+    std::fs::write(&owners, b"the owner's").unwrap();
+    std::os::unix::fs::symlink(&owners, &link).unwrap();
+    assert_eq!(store::copy_private(&from, &link).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read(&owners).unwrap(), b"the owner's");
+    assert!(store::copy_private(&dir.join("none"), &dir.join("new")).is_err());
+    assert!(!dir.join("new").exists());
 }
 
 #[test]

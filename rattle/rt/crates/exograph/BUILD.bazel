@@ -94,16 +94,25 @@ _CASES = [
 _STEP = ('  env -i HOME="$T/s/home" USER=dan PATH="$T/s/empty" "$T/s/x/exograph" ' +
          '>>"$T/$1.out" 2>>"$T/$1.err" </dev/null %s; echo $? >>"$T/$1.codes"')
 
+# After the steps of this case, the report lists the kinds and modes found under the
+# index of each program. The script runs under umask 022, and the index is open to its
+# owner only all the same (docs/CONTRACT.md, section 1): directories 0700, files 0600.
+_MODES_CASE = "sync"
+_MODES = '  echo "modes: $1: $(find r/index -printf "%y%m\\n" | sort -u | tr "\\n" " " | sed "s/ $//")" >>"$REPORT"'
+_EXPECTED_MODES = "modes: rt: d700 f600\nmodes: rust: d700 f600\n"
+
 # One shell function a case: `case_N rt|rust BINARY` runs its steps.
 _CASE_LINES = [
     line
     for i, case in enumerate(_CASES)
-    for line in ["case_%d() {" % i, '  start "$1" "$2"'] + [_STEP % step for step in case[1]] + ['  cd "$T"', "}"]
+    for line in ["case_%d() {" % i, '  start "$1" "$2"'] + [_STEP % step for step in case[1]] +
+                ([_MODES] if case[0] == _MODES_CASE else []) + ['  cd "$T"', "}"]
 ]
 
 _SCRIPT = "\n".join([
     # A genrule's bash stops at the first failing command; here most steps fail on purpose.
     "set +e -u",
+    "umask 022",
     "T=$(mktemp -d)",
     "start() {",
     '  rm -rf "$T/s"; mkdir -p "$T/s/x" "$T/s/home" "$T/s/work" "$T/s/empty"',
@@ -162,7 +171,8 @@ _EXPECTED_DIFF = {
 }
 
 _EXPECTED = "".join([
-    "%s: %s: exit %s\n%s" % (
+    "%s%s: %s: exit %s\n%s" % (
+        _EXPECTED_MODES if name == _MODES_CASE else "",
         "different" if delta else "same",
         name,
         " ".join([str(code) for code in codes]),

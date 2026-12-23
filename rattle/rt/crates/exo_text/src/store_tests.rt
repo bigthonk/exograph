@@ -219,6 +219,12 @@ fn a_directory_of_runs() {
     assert!(runs.stack().unwrap().is_empty());
     runs.merge().unwrap();
 
+    // What a run that was stopped left under the temporary names, open to all.
+    use std::os::unix::fs::PermissionsExt as _;
+    for name in ["CURRENT.tmp".to_string(), format!("{}.tmp", run_file_name(0))] {
+        std::fs::write(dir.join(&name), b"half").unwrap();
+        std::fs::set_permissions(dir.join(&name), std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
     let mut a = RunBuilder::new(5);
     a.post(b"x", 1);
     a.post(b"y", 1);
@@ -229,8 +235,9 @@ fn a_directory_of_runs() {
     b.remove(1);
     runs.push(&b.data()).unwrap();
     assert_eq!(runs.run_count(), 2);
-    // The runs and `CURRENT` are their owner's alone (0600), whatever the umask.
-    use std::os::unix::fs::PermissionsExt as _;
+    // The runs and `CURRENT` are their owner's alone (0600), whatever the umask and
+    // whatever was left under the temporary names; nothing else is there.
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
     for entry in std::fs::read_dir(&dir).unwrap() {
         let path = entry.unwrap().path();
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o7777;

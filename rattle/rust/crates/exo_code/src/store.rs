@@ -91,17 +91,16 @@ fn create_private_dir_all(dir: &Path) -> std::io::Result<()> {
     builder.create(dir)
 }
 
-/// Writes `bytes` to a new file at `path` that only its owner can read and write
-/// (0600 on Unix). What a run that was stopped left there is removed first, so the
-/// file is this call's own (`O_EXCL`): it never keeps an older mode, and is never
-/// opened through a link.
-fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+/// A new file at `path` that only its owner can read and write (0600 on Unix). What
+/// a run that was stopped left there is removed first, so the file is this call's own
+/// (`O_EXCL`): it never keeps an older mode, and is never opened through a link.
+fn new_private_file(path: &Path) -> std::io::Result<fs::File> {
     let _ = fs::remove_file(path);
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(path)?.write_all(bytes)
+    options.open(path)
 }
 
 impl RecordCache for CacheDir {
@@ -137,15 +136,21 @@ impl RecordCache for CacheDir {
         let mut temporary = file.clone().into_os_string();
         temporary.push(".tmp");
         let temporary = PathBuf::from(temporary);
-        let done = create_private_dir_all(&dir).is_ok()
-            && write_private(&temporary, &bytes).is_ok()
-            && fs::rename(&temporary, &file).is_ok();
+        let mut done = false;
+        if create_private_dir_all(&dir).is_ok() {
+            if let Ok(mut made) = new_private_file(&temporary) {
+                // The temporary file is this call's from here on: renamed, or removed.
+                done = made.write_all(&bytes).is_ok() && fs::rename(&temporary, &file).is_ok();
+                if !done {
+                    let _ = fs::remove_file(&temporary);
+                }
+            }
+        }
         if done {
             self.written += 1;
             self.bytes_written += bytes.len() as u64;
         } else {
             self.write_errors += 1;
-            let _ = fs::remove_file(&temporary);
         }
     }
 }

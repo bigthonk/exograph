@@ -122,6 +122,7 @@ pub fn now_unix() -> i64 {
 /// open to their owner only (0700), and so is the file (0600), whatever the umask
 /// (`docs/CONTRACT.md`, section 1).
 pub fn write_replacing(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write as _;
     if let Some(dir) = path.parent() {
         if let Err(e) = exo_write::fsio::create_private_dir_all(dir) {
             return Err(io(&format!("create {}", dir.display()), &e));
@@ -130,7 +131,12 @@ pub fn write_replacing(path: &Path, bytes: &[u8]) -> Result<()> {
     let mut tmp = path.as_os_str().to_os_string();
     tmp.push(format!(".{}.tmp", std::process::id()));
     let tmp = PathBuf::from(tmp);
-    if let Err(e) = write_private(&tmp, bytes) {
+    let mut file = match new_private_file(&tmp) {
+        Ok(file) => file,
+        // Nothing of this call's is there to remove.
+        Err(e) => return Err(io(&format!("write {}", tmp.display()), &e)),
+    };
+    if let Err(e) = file.write_all(bytes) {
         // What was written of it would stay: the next process has another name.
         let _ = std::fs::remove_file(&tmp);
         return Err(io(&format!("write {}", tmp.display()), &e));
@@ -151,34 +157,58 @@ fn new_private_file(path: &Path) -> std::io::Result<std::fs::File> {
     exo_write::fsio::new_private_file(path)
 }
 
-fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write as _;
-    new_private_file(path)?.write_all(bytes)
-}
-
 /// Copies the file `from` to a new file `to` that only its owner can read and write
-/// (0600), whatever the mode of `from`.
+/// (0600), whatever the mode of `from`. What is at `to` already is left as it is, and
+/// the copy fails.
 pub fn copy_private(from: &Path, to: &Path) -> std::io::Result<()> {
     let mut source = std::fs::File::open(from)?;
-    let mut file = new_private_file(to)?;
+    let mut file = exo_write::fsio::new_private_file(to)?;
     std::io::copy(&mut source, &mut file)?;
     Ok(())
 }
 
-/// Takes from the directory `dir` what it grants to its group and to everyone else,
-/// if it grants them anything: an index that an earlier build made under an ordinary
-/// umask (0755) is closed to its owner. Nothing is ever added. A link is left as it
-/// is, and so is a directory the system will not let this process change, which is
-/// another user's.
-pub(crate) fn close_to_others(dir: &Path) {
+/// The permission bits of `path` when it is a directory, and not a link to one.
+fn own_dir_mode(path: &Path) -> Option<u32> {
     use std::os::unix::fs::PermissionsExt as _;
-    let meta = match std::fs::symlink_metadata(dir) {
-        Ok(meta) => meta,
-        Err(_) => return,
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.is_dir() {
+                Some(meta.permissions().mode() & 0o7777)
+            } else {
+                None
+            }
+        }
+        Err(_) => None,
+    }
+}
+
+/// Closes the index of an earlier build, which left its modes to the umask (0755 under
+/// 022): `index/` and `index/rattle-v1/` lose what they grant to their group and to
+/// everyone else. No other bit changes, and none is ever added.
+///
+/// An index is an earlier build's when both are directories, neither is a link, and
+/// `index/rattle-v1/` grants something to the group or to the others: this build makes
+/// it 0700, so only an earlier one left it so. Any other `index/` is taken as the
+/// owner's or the reference's and keeps its mode (`docs/CONTRACT.md`, section 1), with
+/// this build's directory closed inside it. Nothing is changed through a link. The
+/// system lets only the owner and root change a mode; a change it refuses is not an
+/// error, since what is written below is private either way.
+pub(crate) fn close_earlier_index(root_dir: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let index = root_dir.join("index");
+    let own = index_dir(root_dir);
+    let (index_mode, own_mode) = match (own_dir_mode(&index), own_dir_mode(&own)) {
+        (Some(index_mode), Some(own_mode)) => (index_mode, own_mode),
+        _ => return,
     };
-    let mode = meta.permissions().mode() & 0o7777;
-    if meta.is_dir() && mode & 0o077 != 0 {
-        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode & 0o700));
+    if own_mode & 0o077 == 0 {
+        return;
+    }
+    // `index/` first: were it refused half way, the next process would try again.
+    for (dir, mode) in [(&index, index_mode), (&own, own_mode)] {
+        if mode & 0o077 != 0 {
+            let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode & 0o7700));
+        }
     }
 }
 
@@ -206,15 +236,14 @@ impl Lease {
     /// Takes the lease without waiting. `Ok(None)` when another process holds it.
     pub fn try_acquire(root_dir: &Path) -> Result<Option<Lease>> {
         use std::os::unix::fs::OpenOptionsExt as _;
+        // Whoever writes the index asks for the lease first, so an index of an earlier
+        // build is closed here. What is below the two directories cannot be reached
+        // through them, and is private once rewritten.
+        close_earlier_index(root_dir);
         let dir = index_dir(root_dir);
         if let Err(e) = exo_write::fsio::create_private_dir_all(&dir) {
             return Err(io(&format!("create {}", dir.display()), &e));
         }
-        // Whoever writes the index asks for the lease first, so an index of an earlier
-        // build is closed here: `index/` and this build's directory in it. What is
-        // below them cannot be reached through them, and is private once rewritten.
-        close_to_others(&root_dir.join("index"));
-        close_to_others(&dir);
         let path = lease_path(root_dir);
         let file = match std::fs::OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).open(&path) {
             Ok(file) => file,

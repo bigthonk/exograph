@@ -65,9 +65,10 @@ keyed by the whole id.
 
 **Modes.** The cache is part of a root's index, which is open to the server's user
 only (`docs/CONTRACT.md`, section 1): `CacheDir::save` makes its directories 0700 and
-its records 0600, whatever the umask. A record is written under `<name>.tmp` with
-`O_EXCL`, after what a stopped run left there is removed, so it never takes an older
-file's mode. Directories that exist are left as they are. The two calls that set a
+its records 0600, and no umask makes them wider. A record is written under
+`<name>.tmp` with `O_EXCL`, after what a stopped run left there is removed, so it never
+takes an older file's mode; `save` removes that file afterwards only when it made it.
+Directories that exist are left as they are. The two calls that set a
 mode are under `cfg(unix)`, as the reference's are, so the crate compiles where there
 are no modes; Rattle's dialect takes `unix` as true.
 
