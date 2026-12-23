@@ -1,0 +1,16 @@
+# An invented organisation for examples/capture. Alice and Bob share the team's vault;
+# Carol is in no team. Nothing here is real.
+schema       = 2
+organisation = "larkspur"
+
+[people.alice]
+teams = ["juniper"]
+
+[people.bob]
+teams = ["juniper"]
+
+[people.carol]
+
+[agents.alice-assistant]
+kind  = "ai"
+owner = "person:alice"

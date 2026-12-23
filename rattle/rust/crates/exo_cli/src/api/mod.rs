@@ -1,9 +1,13 @@
 //! Brain Inspector on the existing HTTP transport. Only pages and /api permit a
 //! same-origin browser. Hosted MCP and credential requests stay with Hosted.
 mod assets;
+#[cfg(test)]
+mod fixture;
 pub(crate) mod local;
 mod routes;
 mod session;
+#[cfg(test)]
+mod tests;
 
 pub(crate) use session::{CallSlots, Sessions};
 
