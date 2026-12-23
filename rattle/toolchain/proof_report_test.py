@@ -1018,7 +1018,8 @@ class CompleteRuns(Module):
         os.symlink("one", os.path.join(self.module, "rt", "crates", "zcopy"))
         self.assertEqual(self.git(self.repo, "status", "--porcelain"), "")
         found = proof_report.files_under(self.module, "rt/crates")
-        self.assertEqual([path for path in found if "copy" in path], ["rt/crates/copy", "rt/crates/copy/BUILD.bazel", "rt/crates/copy/src/lib.rt", "rt/crates/zcopy"])
+        both = [name + part for name in ("rt/crates/copy", "rt/crates/zcopy") for part in ("", "/BUILD.bazel", "/src/lib.rt")]
+        self.assertEqual([path for path in found if "copy" in path], both)
         # A link that cannot be looked at leaves a hole, and a list with a hole is none.
         real_lstat = os.lstat
 
@@ -1044,8 +1045,34 @@ class CompleteRuns(Module):
         self.assertEqual(proof_report.files_under(self.module, "rt/none"), [])
         code, said = self.run_tool()
         self.assertEqual(code, 4, said)
-        self.assertEqual(self.report()["source"]["exograph"]["inputs_not_in_git"],
-                         ["//:rt/crates/copy", "//:rt/crates/copy/BUILD.bazel", "//:rt/crates/copy/src/lib.rt", "//:rt/crates/zcopy"])
+        self.assertEqual(self.report()["source"]["exograph"]["inputs_not_in_git"], ["//:" + path for path in both])
+
+    def test_a_folder_that_is_another_folder_under_a_second_name_is_walked_too(self):
+        # No link: a mount of `one` over `two`, say. Both are ordinary folders that are
+        # one folder to the system, and git sees nothing. The rules check reads each
+        # under its own name, and a file that only one of the names has in git is found.
+        base = os.path.join(self.module, "rt", "crates")
+        self.write(os.path.join(base, "two", "BUILD.bazel"), "")
+        self.write(os.path.join(base, "two", "NOTES.md"), "")
+        real_stat = os.stat
+
+        def same(path, **how):
+            seen = real_stat(path, **how)
+            if str(path) == os.path.join(base, "two"):
+                first = real_stat(os.path.join(base, "one"))
+                return os.stat_result((seen.st_mode, first.st_ino, first.st_dev, *tuple(seen)[3:10]))
+            return seen
+
+        with mock.patch.object(os, "stat", same):
+            found = proof_report.files_under(self.module, "rt/crates")
+        self.assertIn("rt/crates/one/BUILD.bazel", found)
+        self.assertEqual([path for path in found if "/two/" in path], ["rt/crates/two/BUILD.bazel", "rt/crates/two/NOTES.md"])
+        # A folder inside itself ends the walk there, and the link that makes it is listed.
+        os.symlink("..", os.path.join(base, "two", "back"))
+        found = proof_report.files_under(self.module, "rt/crates")
+        self.assertEqual([path for path in found if "/two/" in path], ["rt/crates/two/BUILD.bazel", "rt/crates/two/NOTES.md", "rt/crates/two/back"])
+        with mock.patch.object(proof_report, "WALK_LIMIT", 2):
+            self.assertIsNone(proof_report.files_under(self.module, "rt/crates"))
 
     def test_a_folder_that_cannot_be_read_leaves_the_inputs_unknown(self):
         locked = os.path.join(self.module, "rt", "crates", "one", "locked")
@@ -1307,6 +1334,32 @@ class CompleteRuns(Module):
         code, said = self.run_tool()
         self.assertEqual(code, 1, said)
         self.assertEqual(self.report()["rules_check"]["problems"], ["one: sets proved = False"])
+
+    def test_a_signal_right_after_the_rules_check_has_ended_keeps_its_failure(self):
+        self.write(os.path.join(self.module, "rt", "check.py"), "import sys\nprint('one: sets proved = False', file=sys.stderr)\nprint('2 native crates, 1 problems')\nsys.exit(1)\n")
+        self.git(self.repo, "commit", "-q", "-am", "break")
+        self.command()
+        args = argparse.Namespace(module=self.module, out=self.out, bazel=shlex.quote(self.fake), bazel_flags="", mode="proved", exclude=[], patterns=[])
+        runner = proof_report.Runner()
+        before = {number: signal.getsignal(number) for number in proof_report.SIGNALS}
+        self.addCleanup(lambda: [signal.signal(number, handler) for number, handler in before.items()])
+        runner.install()
+        real_call, checks = runner.call, []
+
+        def call(argv, *more, **how):
+            result = real_call(argv, *more, **how)
+            if argv[-1].endswith("check.py"):
+                checks.append(result[0])
+                os.kill(os.getpid(), signal.SIGTERM)
+            return result
+
+        runner.call = call
+        with mock.patch.dict(os.environ, FAKE_BAZEL=self.scenario_file), contextlib.redirect_stderr(io.StringIO()):
+            report = proof_report.run(args, runner)
+        self.assertEqual(checks, [1])
+        self.assertEqual(report["state"], "interrupted")
+        self.assertEqual((report["rules_check"]["ran"], report["rules_check"]["exit"], report["rules_check"]["problems"]), (True, 1, ["one: sets proved = False"]))
+        self.assertEqual(report["build"]["ran"], False)
 
     def test_what_a_failed_query_still_listed_is_kept(self):
         # With --keep_going a query prints the packages it could load and exits non-zero.
@@ -1710,8 +1763,6 @@ class CheckerRuns(Module):
         self.assertEqual((report["state"], report["verdict"]["result"]), ("interrupted", "incomplete"))
         self.assertEqual(self.target("//rt/crates/one:one_rt")["checks"], {"//rt/crates/one:one_rt.dev": "failed", "//rt/crates/one:one_rt.tests.dev": "not run"})
         self.assertIn("1 check failed: //rt/crates/one:one_rt.dev", report["verdict"]["reasons"])
-        # And the same of the rules check, which is one command too.
-        self.assertFalse(runner.cut)
 
     def test_a_crate_with_proving_off_has_no_checker(self):
         self.rules = crate("rt/crates/one", "one_rt", proved=False, test_proved=False) + crate("rust/crates/two", "two")
@@ -1785,6 +1836,47 @@ class CheckerRuns(Module):
         self.assertEqual(self.target("//rt/crates/one:one_rt")["checks"], {"//rt/crates/one:one_rt.dev": "not run", "//rt/crates/one:one_rt.tests.dev": "passed"})
         self.assertIsNone(self.report()["build"]["options"])
         self.assertIsNone(self.report()["source"]["rattle"]["confirmed_by_build"])
+
+
+class Running(unittest.TestCase):
+    """The runner on its own: one command, and a signal while it runs."""
+
+    def run_one(self, kill):
+        runner = proof_report.Runner()
+        before = {number: signal.getsignal(number) for number in proof_report.SIGNALS}
+        self.addCleanup(lambda: [signal.signal(number, handler) for number, handler in before.items()])
+        runner.install()
+        with tempfile.TemporaryDirectory() as folder:
+            mark = os.path.join(folder, "started")
+            # Exits 1 by itself, a moment after the signal that it never gets.
+            child = f"import os, sys, time\nopen({mark!r}, 'w').close()\nwhile os.path.exists({mark!r}):\n    time.sleep(0.02)\nsys.exit(1)\n"
+            real_communicate = subprocess.Popen.communicate
+
+            def communicate(process, *more, **how):
+                while not os.path.exists(mark):
+                    time.sleep(0.02)
+                os.kill(os.getpid(), signal.SIGTERM)
+                os.remove(mark)
+                return real_communicate(process, *more, **how)
+
+            with mock.patch.object(subprocess.Popen, "communicate", communicate), mock.patch.object(os, "killpg", kill), contextlib.redirect_stderr(io.StringIO()):
+                code = runner.call([sys.executable, "-c", child], folder)[0]
+        return runner, code
+
+    def test_a_command_that_could_not_be_told_to_stop_keeps_its_result(self):
+        def refused(*_):
+            raise PermissionError(1, "Operation not permitted")
+
+        runner, code = self.run_one(refused)
+        self.assertEqual((code, runner.interrupted, runner.cut), (1, True, False))
+        # After the interruption nothing else starts.
+        self.assertEqual(runner.call([sys.executable, "-c", "pass"], os.getcwd()), (None, "", ""))
+
+    def test_a_command_that_was_told_to_stop_has_no_result(self):
+        told = []
+        runner, code = self.run_one(lambda group, number: told.append(number))
+        self.assertEqual((told, runner.interrupted, runner.cut), ([signal.SIGINT], True, True))
+        self.assertEqual(code, 1)
 
 
 class Judging(Module):
@@ -1988,7 +2080,8 @@ class Citing(Module):
         at = "//rt/crates/app:app_test"
         own = {"proved": True, "proves_on_build": True, "axioms": [], "processor": None, "unproved": [], "sliced": False, "needs_type_depth": -1}
         off = dict(own, proved=False)
-        conditional = {k: v for k, v in own.items() if k != "proves_on_build"}
+        # The macro makes a conditional program only with foreign axioms.
+        conditional = {**{k: v for k, v in own.items() if k != "proves_on_build"}, "axioms": ["app::ffi::*"]}
         for proved in (True, False):
             with self.subTest(proved=proved):
                 foreign = [rule(at, "_crate_test", None, "app_test", harness=at + "_harness", io_harness=at + "_io_harness")]
@@ -2370,7 +2463,7 @@ class ThisRepository(unittest.TestCase):
             f"exograph {cut['source']['exograph']['revision']}, rattle {cut['source']['rattle']['revision']}",
             *(f"{label}: {proof_report.evidence(cut, by_label[label])}" for label in labels),
         ])
-        self.assertEqual([proof_report.evidence(cut, by_label[label]) for label in labels], ["proved", "not run"])
+        self.assertEqual([(by_label[label]["role"], proof_report.evidence(cut, by_label[label])) for label in labels], [("crate", "proved"), ("crate", "not run")])
         self.assertEqual(proof_report.render_citations(proof_report.cite(cut, labels)).splitlines(), lines)
 
 

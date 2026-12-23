@@ -61,7 +61,7 @@ after each:
    Rattle. These, the files at the module's root that Bazel reads by itself
    (`MODULE.bazel`, `.bazelrc`, `.bazelversion`, `.bazelignore`), and what only the rules
    check reads (`rt/check.py` itself, and every file and every link to a folder under
-   `rt/crates`, links followed) are compared with the files that git tracks. git is asked without replacement objects
+   `rt/crates`, links followed, a folder under every name that leads to it) are compared with the files that git tracks. git is asked without replacement objects
    (`git replace`), so a commit's name stands for that commit's own contents.
 5. It runs `bazel test` on the patterns with `--build_event_json_file`, and reads each
    target's outcome from the events Bazel wrote. With `--mode checker` it runs
@@ -119,7 +119,7 @@ Each entry of `targets`:
 | `left_out` | Why it was not requested: `outside the requested targets`, or `tagged manual, which a wildcard skips` |
 | `planned` | `false` for a target that Bazel built though the plan lacks it. Absent otherwise |
 | `proving` | For a crate or harness, from the rule's attributes: `proved`; `unproved_modules`, the modules its theorem leaves out (`unproved`); `unproved_test_modules`, those that only its tests have (`unproved_tests`); `proves_on_build`; `axioms`, what its proofs may assume (a logical axiom such as `Prim.Axiom.lem`, or the contracts of foreign code); `processor`, empty unless the theorem holds only for one processor (`x86-64-v4+...`); `sliced`, true for a crate whose own theorem only says that its types check, because a program's verdict proves what it reaches of it; and `needs_type_depth`, -1 unless the theorem is proved from one `max_type_depth` up. For a program with foreign code these are also those of the crate it is made of (`NAME.crate`), whose proof it is. Null when an attribute could not be read (one that a `select()` sets has no value in a query), or the crate's `NAME.tests` is not in the plan |
-| `harnesses` | For a `rattle_test`: the labels of its harness and its IO harness, which have to be two `_binary` targets of the report with the role `harness`. Absent for a test of another rule, which has none |
+| `harnesses` | For a `rattle_test`: the labels of its harness and its IO harness. For the test to count as run on proved harnesses they have to be two `_binary` targets of the report with the role `harness`. The harnesses of a test with foreign code are `_conditional_binary` or `_hosted_binary` programs: they are harnesses by role, and such a test never counts as run on fully proved harnesses. Absent for a test of another rule, which has none |
 | `harness_proving` | For a `rattle_test`: whether the rules of all its harnesses have proving fully on (`proved`, `proves_on_build`, no module left out, no axiom, no processor, not sliced, no type depth). This is a setting, like `proving`. Whether the harnesses were built is the `build` of their own entries |
 | `build` | `built`, `failed` or `not run` |
 | `build_detail` | Why, when Bazel said: the failure, or the reason it dropped the target |
