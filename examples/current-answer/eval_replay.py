@@ -26,6 +26,7 @@ from fixtures import seed  # noqa: E402
 
 READER = {"current": ("agent:reader", "person:alex"), "disagreement": ("agent:reader", "person:dee")}
 DISAGREEMENT_DAY = "2026-11-04"
+FERRIES = ["Alder", "Birch", "Cedar", "Drift", "Elm"]
 LISTS = ("current", "previous", "upcoming", "unconfirmed", "undated")
 
 
@@ -85,6 +86,7 @@ def ask_current(session):
             check(label + " replaced", sorted((place[old], place[x["id"]]) for x in receipts for old in x["replaces"]),
                   sorted((old, new) for old, by in case["superseded_by"].items() for new in by))
             asked += 1
+    check("dated questions asked", asked, 14)
     return asked
 
 
@@ -136,6 +138,7 @@ def ask_disagreement(session, key, root):
                                          if x["note"].startswith("sources/")), sorted(source_lines(root, ferry)))
         check(ferry + " reviews", [x for x in answer["leads"] if not x["note"].startswith("sources/")],
               [review["loc"] for review in want["reviews"]])
+    check("ferries asked about", sorted(key), FERRIES)
     return len(key)
 
 

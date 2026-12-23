@@ -543,20 +543,71 @@ class Trust(unittest.TestCase):
 
     def test_every_vault_is_asked_for_a_project_that_one_vault_has_twice(self):
         """The server stops at the first vault that has two notes of the name."""
-        case = next(x for x in CASES.values() if x.get("project") and not x.get("vault")
-                    and x["expect"]["reason"] == "same_name")
-        whole = ask(case)
-
-        class First:
+        class Three:
             def call(self, tool, args):
-                ok, body = Replay(RESPONSES).call(tool, args)
-                if not ok and "candidates" in body["error"]:
-                    del body["error"]["candidates"][1:]
-                return ok, body
-        self.assertEqual(ask(case, First()), whole)
-        self.assertGreater(len(whole["projects"]), 1)
+                if tool == "search":
+                    return True, {"hits": [], "more": False, "vaults": ["org", "team"]}
+                two = [at("org", "a/Launch.md"), at("org", "b/Launch.md")]
+                if args["note"] == "Launch" and args.get("vault") != "team":
+                    return False, {"error": {"code": "ambiguous", "message": "", "candidates": two}, **more}
+                loc = at("team", "c/Launch.md") if args["note"] == "Launch" else at(args["vault"], args["note"], live)
+                return True, {"loc": {**loc, "lines": [1, 1]}, "truncated": False, "text": "# Launch\n"}
 
-    def test_a_list_of_notes_that_may_be_shortened_is_not_taken_for_all(self):
+        def at(vault, note, checksum="x"):
+            return {"vault": vault, "note": note, "checksum": checksum}
+        more, live = {}, "x"
+        answer = ca.current_answer(Three(), "launch", "2026-12-10", "Launch", waits=(), settle=0)
+        self.assertEqual([x["note"] for x in answer["projects"]], ["a/Launch.md", "b/Launch.md", "c/Launch.md"])
+        more = {"cut": True}
+        self.assert_incomplete(ca.current_answer(Three(), "launch", "2026-12-10", "Launch", waits=(), settle=0))
+        more, live = {}, "y"   # the candidates are given as they were indexed
+        with self.assertRaises(ca.Moved):
+            ca.current_answer(Three(), "launch", "2026-12-10", "Launch", waits=(), settle=0)
+
+    def test_the_places_of_an_ambiguous_answer_are_compared_with_what_is_read(self):
+        """They have the checksums of the index, and a read by path or title those of the files."""
+        class Two:
+            def call(self, tool, args):
+                if tool == "search":
+                    return True, {"hits": [], "more": False, "vaults": ["org", "team"]}
+                if "vault" not in args:
+                    return False, {"error": {"code": "ambiguous", "message": "", "candidates": [at("org", "x"), at("team", "x")]}}
+                if short and args["note"] == "Launch":
+                    return False, {"error": {"code": "ambiguous", "message": "", "candidates": [at(args["vault"], "x")]}, "cut": True}
+                return True, {"loc": {**at(args["vault"], live), "lines": [1, 1]}, "truncated": False, "text": "# Launch\n"}
+
+        def at(vault, checksum):
+            return {"vault": vault, "note": "Launch.md", "checksum": checksum}
+        live, short = "x", False
+        answer = ca.current_answer(Two(), "launch", "2026-12-10", "Launch", waits=(), settle=0)
+        self.assertEqual(len(answer["projects"]), 2)
+        short = True
+        self.assert_incomplete(ca.current_answer(Two(), "launch", "2026-12-10", "Launch", waits=(), settle=0))
+        live, short = "y", False
+        with self.assertRaises(ca.Moved):
+            ca.current_answer(Two(), "launch", "2026-12-10", "Launch", waits=(), settle=0)
+
+    def test_only_a_file_in_sources_counts_as_a_source(self):
+        case = CASES["two-sources"]
+        for note, want in (("sources/a.md", True), ("policies/a.md", False)):
+            named = ca.Reader.named
+            ca.Reader.named = lambda *_: {"vault": "org", "note": note, "checksum": "x"}
+            try:
+                receipt = ask(case)["current"][0]
+            finally:
+                ca.Reader.named = named
+            self.assertEqual((receipt["has_source"], receipt["sources"][0]["file"]["note"]), (want, note))
+
+    def test_the_title_of_another_note_than_asked_for_is_not_taken(self):
+        class Trims:
+            def call(self, tool, args):
+                note = {"Radio": "b.md"}.get(args["note"], args["note"].strip())
+                return True, {"loc": {"vault": "org", "note": note, "checksum": note, "lines": [1, 1]}, "truncated": False,
+                              "text": "# %s\n" % {"a.md": "Dispatch", "b.md": "Radio"}[note]}
+        locs = [{"vault": "org", "note": note, "checksum": note} for note in (" a.md", "b.md")]
+        self.assertIsNone(ca.Reader(Trims()).named("Radio", locs))
+
+    def test_more_notes_of_a_name_than_the_limit_are_not_read(self):
         class Many:
             def call(self, tool, args):
                 return False, {"error": {"code": "ambiguous", "message": "", "candidates": [
@@ -576,7 +627,8 @@ class Trust(unittest.TestCase):
         line = {**self.any_line(), "sources": [{"target": "Radio", "resolved": True}]}
         for quote, fits in (("- [fact] x src:[[Radio#^0123456789ab]]", True), ("- [fact] x src:[[Radio#^dock#^0123456789ab]]", True),
                             ("- [fact] x src:[[Radio]]", False), ("- [fact] nosrc:[[A#^0123456789ab]] src:[[Radio]]", False),
-                            ("- [fact] x src:[[Radio|#^0123456789ab]]", False)):
+                            ("- [fact] x src:[[Radio|#^0123456789ab]]", False),
+                            ("- [fact] x src:[[draft#^unfinished src:[[Radio]]", False), ("- [fact] x src:[[A#^0123456789ab|b]]", True)):
             made = ca.Line({**line, "pointers": [], "superseded_by": []}, quote, [])
             self.assertEqual((made.edges_agree, made.cites_line), (fits, fits))
 

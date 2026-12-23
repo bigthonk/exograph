@@ -35,7 +35,7 @@ with its exact text, vault, file, line number, note checksum, author and dates. 
 written more than once in a note is listed once, with every line number, and the exact text
 at each in `--json`. The end date
 is the line's own or that of a confirmed replacement; one nobody confirmed is named as such.
-The evidence is a cited source with its file, code, or a plain `NO SOURCE` or
+The evidence is a cited source with its file (`has_source` counts only files in `sources/`), code, or a plain `NO SOURCE` or
 `SOURCE NOT FOUND`. Lines that start later are listed as upcoming, and inferences that nobody
 endorsed as unconfirmed, unless one opens a dispute.
 
@@ -95,7 +95,8 @@ that line carries its own later `@effective` end date.
   is not found, and disputes nothing.
 - The search finds a word inside a longer one only in a note that also has a word beginning
   with it, accents aside: `apple` finds `pineapple` only beside an `apple` or `ápple`. Its index
-  also keeps a few letters apart that it otherwise takes for one, such as the ligatures `ﬅ` and `ﬆ`.
+  also keeps the ligatures `ﬅ` and `ﬆ` apart, which it otherwise takes for one, so a question
+  with one of them is `unknown`.
 - The tools give no snapshot of a vault. If a note that the answer never names changes back
   and forth in step with the calls, both times can agree on an answer that never held.
 - When the server's end date for a line is also the first day of a replacement that does not
@@ -117,7 +118,8 @@ that line carries its own later `@effective` end date.
   an objection makes the answer `unknown`. A replacement without a date of its own starts on the
   day it was written.
 - A line that is no observation, such as `- contradicts [[Note#^id]]`, has no author or
-  provenance. If one contradicts or replaces a line that bears on the answer, that is `unknown`.
+  provenance. If one contradicts or replaces a line that bears on the answer, that is `unknown`,
+  even as an example in a code fence of a note that the client reads whole.
 - A line whose words are edited by hand gets a new id, so older lines that point at it no
   longer do.
 - `--on` defaults to today on this machine, as the dates `exograph serve` stamps do.

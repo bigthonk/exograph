@@ -26,7 +26,7 @@ PAGE = 50          # hits per page: detailed hits of long lines stay under the a
 MAX_PAGES = 20     # pages read of one search
 NOTE_LINES = 400   # lines per page of a note read whole; fewer when they are long
 MAX_LINES = 200    # observation lines read for one answer
-MAX_SAME = 50      # notes of one name; a much longer list of them comes shortened
+MAX_SAME = 50      # notes of one name
 RETRY_WAITS = (0.5, 1, 2, 4)   # the index follows a write within about 5 seconds
 SETTLE = 7   # seconds; the server looks for edited files at least every 5
 
@@ -227,7 +227,7 @@ class Line:
         self.key = key_of(obs["loc"])
         self.source_notes = []
         # The links leave out a citation of a line (`#^`) that its file does not hold.
-        self.cites_line = bool(re.search(r"(?<!\w)src:\[\[[^\[\]|]*#\^", quote))
+        self.cites_line = bool(re.search(r"(?<!\w)src:\[\[[^\[\]|]*#\^[0-9a-f]{12}\s*(?:\||\]\])", quote))
         out = {"supersedes": [], "contradicts": [], "endorses": []}
         into = {"supersedes": [], "contradicts": [], "endorses": []}
         self.about_by_text = False   # another line than an observation replaces or contradicts it
@@ -448,6 +448,10 @@ class Reader:
                 for line in same_id if pointer["resolved"] else []:
                     if key_of(o["loc"]) not in map(key_of, line.into[pointer["type"]]):
                         self.line(o["loc"])   # its own links say whether another note's line is meant
+        for name, note in self.notes.items():   # a plain line can be too new to be among the links
+            for row in note[0].values() if note else []:
+                found = re.match(r"\s*- (?:supersed(?:es|ed)|contradicts) \[\[[^\[\]]*#\^([0-9a-f]{12})", row)
+                self.full |= bool(found) and (name.split(":")[0], found[1]) in by_id
         for line in self.lines.values():
             for key, by in line.told_by:
                 if key in self.lines and by != {k: self.lines[key].obs["author"][k] for k in by}:
@@ -513,6 +517,9 @@ class Reader:
         """The title as the first lines of the note give it, or None if they do not settle it."""
         if note_of(loc) not in self.written_titles:
             body = self.known("read", {"vault": loc["vault"], "note": loc["note"], "max_lines": 100})
+            if note_of(body["loc"]) != note_of(loc):   # as for a path that starts with a space
+                self.written_titles[note_of(loc)] = None
+                return None
             stem = loc["note"].rsplit("/", 1)[-1].removesuffix(".md")
             self.written_titles[note_of(loc)] = (
                 None if body.get("cut") else title_in(body["text"], not body["truncated"], stem))
@@ -557,6 +564,8 @@ class Answer:
             hits = [h for h in hits if note_of(h["loc"]) == note]
             dated = [h for h in dated if note_of(h["loc"]) == note]
         words = words_of(query)
+        if any(c in query for c in "\ufb05\ufb06"):   # one letter to the search, and two to its index
+            reader.full = True
         self.leads = [h for h in hits if not reader.matches(h, words)]
         dated = [h for h in dated if reader.matches(h, words)]
         self.seeds = reader.read_all(each_once([h["loc"] for h in hits if h not in self.leads]
@@ -768,7 +777,7 @@ class Answer:
             "written": obs.get("written"), "from": line.start, "to": self.last(line),
             "sources": sources,
             "anchors": anchors, "unsourced": obs.get("unsourced"),
-            "has_source": (any(s["file"] for s in sources)
+            "has_source": (any(s["file"] and s["file"]["note"].startswith("sources/") for s in sources)
                            or any(a["drift"] in ("none", "changed") for a in anchors)),
             "replaces": [key_of(x) for x in line.replaces],
             "replaced_by": [key_of(x) for x in line.replaced_by],
@@ -840,21 +849,28 @@ def _answer(client, query, on, project, vault):
         return True
 
     def candidates(error):
-        """Every note that `project` names. Without a vault, an `ambiguous` answer stops at the
-        first vault with two of them."""
+        """Every note that `project` names, and whether those are surely all. Without a vault, an
+        `ambiguous` answer stops at the first vault with two of them."""
+        def told(error):
+            for loc in error.body["error"]["candidates"]:   # as they were indexed
+                reader.same(loc)
+            # a long list comes shortened, which `cut` says of an answer
+            return error.body["error"]["candidates"], '"cut": true' not in json.dumps(error.body)
+        locs, whole = told(error)
         if vault:
-            return error.body["error"]["candidates"]
+            return locs, whole
         reader.search(query, {}, on)
-        locs = []
+        locs, whole = [], whole and not reader.full
         for name in reader.vaults or []:
             try:
                 locs.append(reader.call("read", {"note": project, "max_lines": 1, "vault": name})["loc"])
             except ToolError as each_error:
                 if each_error.code == "ambiguous":
-                    locs += each_error.body["error"]["candidates"]
+                    more, all_told = told(each_error)
+                    locs, whole = locs + more, whole and all_told
                 elif each_error.code != "not_found":
                     raise
-        return locs
+        return locs, whole
 
     if project:
         target = {"note": project, "max_lines": 1, **({"vault": vault} if vault else {})}
@@ -862,8 +878,8 @@ def _answer(client, query, on, project, vault):
             loc = reader.call("read", target)["loc"]
         except ToolError as error:
             if error.code == "ambiguous":
-                locs = candidates(error)
-                if len(locs) > MAX_SAME or not still(locs):
+                locs, whole = candidates(error)
+                if not whole or len(locs) > MAX_SAME or not still(locs):
                     return unknown("incomplete", on, leads=locs)
                 return each(locs)
             if error.code == "not_found":
@@ -994,7 +1010,7 @@ def main():
                         help="the day to answer for, YYYY-MM-DD; default today")
     parser.add_argument("--settle", type=seconds, default=SETTLE, metavar="SECONDS",
                         help="wait this long before checking the answer, so that edits made until now are "
-                             "indexed; default %(default)s, 0 if no note was changed just now")
+                             "normally indexed; default %(default)s, 0 if no note was changed just now")
     parser.add_argument("--json", action="store_true", help="print the answer as JSON")
     parser.add_argument("--root", help="the Exograph root to ask")
     parser.add_argument("--as", dest="as_", metavar="IDENTITY", help="as `exograph serve --as`")

@@ -563,11 +563,14 @@ class Properties(unittest.TestCase):
     def test_the_server_is_asked_in_the_words_of_the_query(self):
         """Its index does not know every pair of letters that its own comparison takes as one."""
         class Named(Model):
-            titles = {"n.md": "\ufb05op", "m.md": "m"}
+            titles, asked = {"n.md": "\ufb05op", "m.md": "m"}, set()
+
+            def search(self, args):
+                self.asked.add(args["query"])
+                return super().search(args)
         nine = Line("fact", "apple nine", "stated", "ai", "2026-12-01", None, [])
-        ten = Line("fact", "apple \ufb05op ten", "stated", "ai", "2026-12-02", None, [])
-        answer = ca.current_answer(Named([nine, ten]), "apple \ufb05op", ON, waits=(), settle=0)
-        self.assertEqual((answer["state"], len(answer["current"])), ("disputed", 2))
+        ca.current_answer(Named([nine]), "apple \ufb05op", ON, waits=(), settle=0)
+        self.assertEqual(Named.asked, {"apple \ufb05op", "\ufb05op"})
 
     def test_a_replacement_not_yet_among_the_links_is_not_missed(self):
         """The server reads files as they are, and links as they were indexed."""
@@ -635,48 +638,45 @@ class Properties(unittest.TestCase):
             with self.assertRaises(ca.Moved):
                 ca.current_answer(Written(Behind([*lines, noon]), None, 10 ** 6), "apple", ON, waits=(), settle=0)
 
-    def test_letters_the_index_keeps_apart_can_hide_a_rival(self):
-        """A limit that the README names: the two notes hold the same word to the comparison."""
+    def test_letters_the_index_keeps_apart_do_not_hide_a_rival(self):
+        """The two notes hold the same word to the comparison, so the question stays open."""
         nine = Line("fact", "\ufb05op nine", "stated", "ai", "2026-12-01", None, [])
         ten = Line("fact", "\ufb06op ten", "stated", "ai", "2026-12-02", None, [], note="m.md")
         self.assertEqual(ca.fold("\ufb05"), ca.fold("\ufb06"))
-        self.assertEqual(ask([nine, ten], "\ufb05op")["state"], "current")
+        for query in ("\ufb05op", "\ufb06op"):
+            self.assertEqual(ask([nine, ten], query)["reason"], "incomplete")
 
     def test_an_edit_not_yet_indexed_can_be_missed(self):
-        """A limit that the README names, for no tool says that the links are older than the text."""
+        """A limit that the README names, for no tool says that the links are older than the text.
+        A plain objection in a note that is read whole is seen all the same."""
         nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
-        plain = Line("fact", "", "stated", "ai", "2026-12-01", None, [])
-        plain.text = "- contradicts [[n#^%s]]" % nine.id
+        for note, takes, state in (("n.md", 5, "unknown"), ("n.md", 9, "unknown"), ("m.md", 5, "unknown"), ("m.md", 9, "current")):
+            plain = Line("fact", "", "stated", "ai", "2026-12-01", None, [], note=note)
+            plain.text = "- contradicts [[n#^%s]]" % nine.id
 
-        class Behind(Model):
-            indexed = False
+            class Behind(Model):
+                indexed = False
 
-            def observation(self, at, line):
-                return None if line is plain else super().observation(at, line)
+                def observation(self, at, line):
+                    return None if line is plain else super().observation(at, line)
 
-            def read(self, args):
-                body = super().read(args)
-                return {**body, **({"lines": [x for x in body["lines"] if x]} if "lines" in body else {})}
+                def read(self, args):
+                    body = super().read(args)
+                    return {**body, **({"lines": [x for x in body["lines"] if x]} if "lines" in body else {})}
 
-            def links(self, args):
-                body = super().links(args)
-                if self.indexed:
-                    end = {k: v for k, v in self.loc(plain).items() if k != "line_id"}
-                    body["edges"].append({"name": "contradicts", "from": end, "to": self.loc(nine)})
-                return body
+                def links(self, args):
+                    body = super().links(args)
+                    if self.indexed:
+                        end = {k: v for k, v in self.loc(plain).items() if k != "line_id"}
+                        body["edges"].append({"name": "contradicts", "from": end, "to": self.loc(nine)})
+                    return body
 
-            def sleep(self, seconds):
-                self.indexed = seconds >= takes
-        sleep = ca.time.sleep
-        for takes, state in ((5, "unknown"), (9, "current")):
-            model = Behind([nine, plain])
+                def sleep(self, seconds):
+                    self.indexed = self.indexed or seconds >= takes
+            sleep, model = ca.time.sleep, Behind([nine, plain])
             ca.time.sleep = model.sleep
             try:
-                if state == "current":
-                    self.assertEqual(ca.current_answer(model, "apple", ON, waits=())["state"], state)
-                else:
-                    with self.assertRaises(ca.Moved):
-                        ca.current_answer(model, "apple", ON, waits=())
+                self.assertEqual(ca.current_answer(model, "apple", ON, waits=(0,))["state"], state)
             finally:
                 ca.time.sleep = sleep
 
