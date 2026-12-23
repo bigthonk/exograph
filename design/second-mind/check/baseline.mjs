@@ -30,15 +30,18 @@ const QUESTIONS = [
   ['What does the source say?', [[/Nobody gave a reason in this meeting/]]],
 ];
 
-/** The visible text of each block of the page, without that of the blocks inside it. */
+/** The visible text of each block of the page: that of its own, not of blocks inside it. */
 const blocks = () => {
-  const all = [...document.querySelectorAll('li, [role=option], article, section, aside, pre')];
-  const shown = all.filter((el) => el.checkVisibility());
-  return shown.map((el) =>
-    shown
-      .filter((inner) => inner !== el && el.contains(inner))
-      .reduce((text, inner) => text.replace(inner.innerText, ''), el.innerText),
-  );
+  const kinds = 'li, [role=option], article, section, aside, pre';
+  const texts = new Map();
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) {
+    const parent = walk.currentNode.parentElement;
+    const block = parent?.closest(kinds);
+    if (!block || !parent.checkVisibility()) continue;
+    texts.set(block, `${texts.get(block) ?? ''} ${walk.currentNode.data}`);
+  }
+  return [...texts.values()].map((text) => text.replace(/\s+/g, ' '));
 };
 
 const root = tempRoot('second-mind-baseline');

@@ -34,6 +34,9 @@ const startOf = (line) => line.valid?.from ?? '';
 /** @param {Pick<NoteLoc, 'vault' | 'note' | 'line_id'>} loc */
 const keyOf = (loc) => JSON.stringify([loc.vault, loc.note, loc.line_id]);
 
+/** Whether two answers hold the same line. @param {ObsLine} a @param {ObsLine} b */
+export const sameLine = (a, b) => keyOf(a.loc) === keyOf(b.loc);
+
 /**
  * The decisions among `lines`, which are whole notes in file order: every set of lines
  * joined by `superseded_by` that began from a line of the category `decision`. What
@@ -69,7 +72,10 @@ export function decisionsOf(lines) {
         }
       }
     }
-    const inFile = lines.filter((l) => group.includes(l));
+    // By note path, then file order, so the order the notes were loaded in does not show.
+    const inFile = lines
+      .filter((l) => group.includes(l))
+      .sort((a, b) => (a.loc.note < b.loc.note ? -1 : a.loc.note > b.loc.note ? 1 : 0));
     // Kahn's order. There is no cycle to meet: a line's id is a hash of its text, which
     // holds the ids of the lines it replaces.
     /** @type {ObsLine[]} */
@@ -135,7 +141,7 @@ export function supportOf(line, day, lines, title) {
   const endorsed = lines.some(
     (other) =>
       other.author.kind === 'human' &&
-      startOf(other) <= day &&
+      standingOf(other, day, lines) === 'current' &&
       other.loc.vault === line.loc.vault &&
       other.pointers.some(
         (p) =>

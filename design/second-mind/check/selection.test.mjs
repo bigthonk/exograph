@@ -173,11 +173,18 @@ test('only a person’s endorsement of that line in that note confirms an infere
     );
   /** @param {ObsLine} extra @param {string} [day] */
   const support = (extra, day = NOW) => supportOf(reason, day, [...lines, extra], 'Launch');
-  assert.equal(support(endorsement(thursday, 'Launch')), 'confirmed');
-  assert.equal(support(endorsement(thursday, NOTE)), 'confirmed');
+  assert.equal(support(endorsement(friday, 'Launch')), 'confirmed');
+  assert.equal(support(endorsement(friday, NOTE)), 'confirmed');
   assert.equal(support(endorsement(reason, 'Launch')), 'unconfirmed');
-  assert.equal(support(endorsement(thursday, 'Another note')), 'unconfirmed');
-  const late = like(endorsement(thursday, 'Launch'), { valid: { from: '2026-12-20' } });
+  assert.equal(support(endorsement(friday, 'Another note')), 'unconfirmed');
+  const ended = like(endorsement(friday, 'Launch'), {
+    valid: { from: '2026-12-14', to: '2026-12-16' },
+  });
+  assert.equal(support(ended, '2026-12-15'), 'confirmed');
+  assert.equal(support(ended), 'unconfirmed');
+  // Thursday's own endorsement was replaced with it.
+  assert.equal(support(endorsement(thursday, 'Launch')), 'unconfirmed');
+  const late = like(endorsement(friday, 'Launch'), { valid: { from: '2026-12-20' } });
   assert.equal(support(late, '2026-12-19'), 'unconfirmed');
   assert.equal(support(late, '2026-12-20'), 'confirmed');
 });
@@ -214,6 +221,32 @@ test('down to a source and back up again visits every level once', () => {
 test('another line chosen while a source is open is a move across, not up', () => {
   const across = step(atSource, choose(thursday, decision.id));
   assert.deepEqual(focusFor(atSource, across), { to: 'panel', when: 'covering' });
+});
+
+test('choosing the line again while its source is open is not the way back', () => {
+  assert.deepEqual(focusFor(atSource, atFriday, 'line'), { to: 'panel', when: 'covering' });
+  assert.equal(focusFor(atSource, atFriday, 'up').to, 'item');
+});
+
+test('two decisions in two notes made one: the order the notes load in does not matter', () => {
+  const b = like(thursday, { loc: { ...thursday.loc, note: 'a.md' } }, 'b'.repeat(12));
+  const one = decisionsOf([thursday, b, friday]);
+  const two = decisionsOf([b, friday, thursday]);
+  assert.deepEqual(one, two);
+  assert.equal(one[0]?.id, 'b'.repeat(12));
+});
+
+test('the lines and the decisions may come from separate copies of an answer', () => {
+  const copy = { ...data, decisions: decisionsOf(structuredClone(lines)) };
+  assert.equal(show({ ...atFriday, decision: null }, copy).selection.decision, decision.id);
+});
+
+test('a line kept until the index catches up joins its decision', () => {
+  const old = like(before.thursday, { superseded_by: [friday.loc] });
+  const all = [old, before.reason, friday];
+  const [d] = decisionsOf(all);
+  assert.ok(d);
+  assert.deepEqual(currentOf(d, NOW, all), [friday]);
 });
 
 test('after a correction the new line is chosen and its heading takes focus', () => {

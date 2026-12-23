@@ -3,7 +3,7 @@
 // part of it the loaded data can show, what each action does to it, and where focus goes.
 // Pure functions, no DOM. Both prototypes change the selection through this file alone.
 
-import { idOf } from './decisions.mjs';
+import { idOf, sameLine } from './decisions.mjs';
 
 /**
  * @import { ObsLine } from '../../../ui/src/api/generated.ts'
@@ -141,7 +141,9 @@ export function show(s, data) {
   const inNote = data.decisions.filter((d) =>
     d.lines.some((l) => l.loc.vault === at.vault && l.loc.note === at.note),
   );
-  const named = inNote.find((d) => s.decision !== null && d.firsts.includes(s.decision));
+  // The same id in two notes: the decision that began in the note of the address.
+  const naming = inNote.filter((d) => s.decision !== null && d.firsts.includes(s.decision));
+  const named = naming.find((d) => d.note === at.note) ?? naming[0];
   const line =
     data.lines.find(
       (l) => l.loc.vault === at.vault && l.loc.note === at.note && idOf(l) === s.line,
@@ -149,7 +151,7 @@ export function show(s, data) {
   // A line's own decision; else the one named, for a line beside it; else the only one the
   // note holds, so an address with just `note` opens on it.
   const decision =
-    data.decisions.find((d) => line !== null && d.lines.includes(line)) ??
+    data.decisions.find((d) => line !== null && d.lines.some((l) => sameLine(l, line))) ??
     named ??
     (inNote.length === 1 ? (inNote[0] ?? null) : null);
   const cited = line?.sources.some(
@@ -240,7 +242,9 @@ function isAbove(from, to) {
  */
 export function focusFor(from, to, action) {
   if (action === 'corrected') return { to: 'panel', when: 'always' };
-  if (isAbove(from, to)) {
+  // Choosing something is never the way back, even when it closes what was open below it.
+  const chose = action && ['note', 'decision', 'line', 'source'].includes(action);
+  if (!chose && isAbove(from, to)) {
     const level = levelOf(to);
     if (level === 'line') return { to: 'item', level: 'source', id: from.source ?? '' };
     if (level !== 'overview') return { to: 'item', level: 'line', id: from.line ?? '' };
@@ -249,8 +253,7 @@ export function focusFor(from, to, action) {
       : { to: 'item', level: 'note', id: from.note ?? '' };
   }
   if (sameSelection(from, { ...to, asOf: from.asOf })) {
-    const again = action && ['note', 'decision', 'line', 'source'].includes(action);
-    return again ? { to: 'panel', when: 'always' } : { to: 'stay' };
+    return chose ? { to: 'panel', when: 'always' } : { to: 'stay' };
   }
   return levelOf(to) === 'overview' ? { to: 'stay' } : { to: 'panel', when: 'covering' };
 }

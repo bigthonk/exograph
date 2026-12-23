@@ -53,7 +53,9 @@ addressed from either note. Load the notes that a line's `superseded_by` and its
 
 What replaced what gives the order of the lines. The dates do not: a correction can carry
 an earlier date than the line it replaces. A line that replaces two decisions makes them
-one, and the id of either opens it. If an address names a line and a decision that is not
+one, and the id of either opens it; its own id is the first by note path, then by place in
+the note. Should two notes hold a line with the same id, the decision that began in the
+address's note is meant. If an address names a line and a decision that is not
 the line's, the line's own decision is shown.
 
 Load a note's lines whole and work out the chosen day from them. `read` takes no `as_of`
@@ -69,7 +71,7 @@ is `as_of`, or today's date:
 | replaced | A line that replaces it had started by the day. Until that line's note is loaded, the end the server gives this line stands in for its start |
 | not yet | Starts after the day |
 | ended | Past its own end, with nothing in its place |
-| unconfirmed | `#inferred` or `#hunch`, with no endorsement by a person that holds on the day. An endorsement counts when it names this line's id and this line's note: an id is unique only within a note |
+| unconfirmed | `#inferred` or `#hunch`, with no endorsement by a person that holds on the day. An endorsement counts when it names this line's id and this line's note: an id is unique only within a note. It can be in another note: ask `links` with `direction: "in"` for the line, as the Inspector does |
 | beside the decision | Another line of the same note. The page says "Also in this note" and never "because": nothing in the data says that the line explains the decision |
 
 Two lines can both be current, when both replace the same one and neither replaces the
@@ -94,8 +96,9 @@ other. Show both.
 - Choosing what is already chosen changes nothing and moves focus to the panel's heading:
   the short way in for the keyboard when the panel stands beside the surface.
 - Until the index catches up, a line just written is not in the answer of `read`. The view
-  keeps it among its loaded lines from the answer of `note_append` (`docs/ui/DESIGN.md`,
-  section 8.4), so the selection finds it.
+  keeps it among its loaded lines from the answer of `note_append`, and adds it to
+  `superseded_by` of the line it replaces, as the server will (`docs/ui/DESIGN.md`, section
+  8.4). The selection and the decision then hold it at once.
 - Going up from a source or a line does not move the map or scroll the list.
 - If the item that should take focus is gone, focus goes to the heading of the surface.
 
