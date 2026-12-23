@@ -176,6 +176,38 @@ class Inventory(unittest.TestCase):
             finally:
                 root.chmod(mode)
 
+    def test_nested_permissions_against_loader(self):
+        root = self.base / "root"
+        target = root / "vaults/person/alex/sources/notes"
+        source = self.base / "permissions"
+        (source / "private").mkdir(parents=True)
+        (source / "private/hidden.md").touch()
+        (source / "locked.md").touch()
+        (source / "ok.md").touch()
+        shutil.copytree(source, target)
+        (root / "exograph.toml").write_text(
+            'schema = 2\norganisation = "alex"\n[people.alex]\n', encoding="utf-8"
+        )
+        for tree in (source, target):
+            for name in ("private", "locked.md"):
+                path = tree / name
+                self.addCleanup(path.chmod, path.stat().st_mode)
+                path.chmod(0)
+                if os.access(path, os.R_OK):
+                    self.skipTest("user can read mode 000 paths")
+        plan = json.loads(subprocess.check_output([IMPORT / "plan", source, self.vault, "notes"]))
+        self.assertEqual({i["source"]: i["reason"] for i in plan["ignored"]},
+                         {"private": "unreadable", "locked.md": "unreadable"})
+        subprocess.run([BINARY, "sync", "--root", root, "--no-fetch"],
+                       check=True, stdout=subprocess.DEVNULL)
+        db = sqlite3.connect(root / "index/catalog-v1.sqlite")
+        try:
+            indexed = [row[0] for row in db.execute("SELECT path FROM note")]
+            self.assertEqual(indexed, ["sources/notes/ok.md"])
+            self.assertEqual(indexed, [f["destination"] for f in plan["files"]])
+        finally:
+            db.close()
+
     def test_invalid_roots_and_names(self):
         link = self.base / "linked"
         link.symlink_to(self.vault, target_is_directory=True)

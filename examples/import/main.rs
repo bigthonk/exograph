@@ -116,6 +116,7 @@ fn scan_with<I: Iterator<Item = io::Result<fs::DirEntry>>>(
                 continue;
             }
         };
+        let mut listed = false;
         for entry in entries {
             let Ok(entry) = entry else {
                 // No name is available. Keep readable siblings but mark the
@@ -128,6 +129,7 @@ fn scan_with<I: Iterator<Item = io::Result<fs::DirEntry>>>(
                 tree.insert(parent, Entry::Skipped("unreadable_entry"));
                 continue;
             };
+            listed = true;
             let path = dir.join(entry.file_name());
             let Some(rel) = path.to_str() else {
                 ignored.push(Ignored {
@@ -143,6 +145,11 @@ fn scan_with<I: Iterator<Item = io::Result<fs::DirEntry>>>(
             if descend {
                 pending.push(path);
             }
+        }
+        if dir.as_os_str().is_empty() && !listed && tree.contains_key(".") {
+            return Err(io::Error::other(
+                "cannot list any entries of the supplied root",
+            ));
         }
     }
     Ok((tree, ignored))
@@ -181,11 +188,12 @@ fn destination_status(
     root: &Path,
     vault: &Tree,
 ) -> (&'static str, Option<String>) {
-    if vault.contains_key(".") {
-        return ("blocked", Some("incomplete vault listing".into()));
-    }
+    // A partial listing cannot prove absence. Keep walking known entries so
+    // that it doesn't hide the kind and path of a more specific obstruction.
+    let mut incomplete = vault.contains_key(".");
     for prefix in prefixes(path) {
         match vault.get(prefix) {
+            None if incomplete => break,
             // An absent spelling may still resolve on the destination filesystem.
             // Check one component at a time, never descending through an alias.
             None => match root.join(prefix).symlink_metadata() {
@@ -199,13 +207,33 @@ fn destination_status(
                 Err(_) => return ("blocked", Some(format!("cannot check {prefix}"))),
             },
             Some(Entry::Directory) if prefix != path => {}
+            Some(Entry::Skipped("unreadable_entry")) if prefix != path => incomplete = true,
             Some(item @ (Entry::Note(_) | Entry::Skipped("oversize"))) if prefix == path => {
+                if incomplete {
+                    break;
+                }
                 return (compare(item, note), None);
             }
-            Some(_) => return ("blocked", Some(format!("incompatible entry at {prefix}"))),
+            Some(item) => {
+                let kind = match item {
+                    Entry::Directory => "directory",
+                    Entry::Note(_) => "note",
+                    Entry::Skipped("unreadable_entry") => "directory with incomplete listing",
+                    Entry::Skipped(reason) => reason,
+                };
+                let mut why = format!("incompatible entry at {prefix} ({kind})");
+                if incomplete {
+                    why.push_str(" in an incomplete vault listing");
+                }
+                return ("blocked", Some(why));
+            }
         }
     }
-    ("copy", None)
+    if incomplete {
+        ("blocked", Some("incomplete vault listing".into()))
+    } else {
+        ("copy", None)
+    }
 }
 
 fn classify(path: &str, note: &Note, root: &Path, vault: &Tree, spellings: &Spellings) -> Decision {
@@ -225,10 +253,10 @@ fn classify(path: &str, note: &Note, root: &Path, vault: &Tree, spellings: &Spel
             break;
         }
     }
-    let existing = vault
-        .get(path)
-        .map(|entry| compare(entry, note))
-        .filter(|&value| value != status);
+    let existing = match status {
+        "blocked" | "case_collision" => vault.get(path).map(|entry| compare(entry, note)),
+        _ => None,
+    };
     Decision {
         status,
         reason,
@@ -353,11 +381,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn empty_root_differs_from_all_listing_entries_failing() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(scan(dir.path()).unwrap().0.is_empty());
+        let result = scan_with(dir.path(), |_| {
+            Ok(std::iter::once(Err(io::Error::other(
+                "no entries readable",
+            ))))
+        });
+        assert!(result.is_err());
+    }
+
+    #[test]
     fn unreadable_entry_keeps_siblings_and_blocks_a_partial_vault() {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(dir.path().join("sources/notes")).unwrap();
         let path = "sources/notes/ok.md";
         fs::write(dir.path().join(path), b"").unwrap();
+        fs::create_dir(dir.path().join("sources/notes/folder.md")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("ok.md", dir.path().join("sources/notes/link.md")).unwrap();
         let (tree, _) = scan_with(dir.path(), |path| {
             Ok(
                 std::iter::once(Err(io::Error::other("listing interrupted")))
@@ -380,6 +423,20 @@ mod tests {
         let decision = classify(path, &changed, dir.path(), &tree, &Spellings::new());
         assert_eq!(decision.status, "blocked");
         assert_eq!(decision.existing, Some("changed"));
+        for (leaf, kind) in [
+            ("folder.md", "directory"),
+            #[cfg(unix)]
+            ("link.md", "symlink"),
+        ] {
+            let path = format!("sources/notes/{leaf}");
+            let decision = classify(&path, note, dir.path(), &tree, &Spellings::new());
+            assert_eq!(decision.status, "blocked");
+            assert_eq!(decision.existing, Some("blocked"));
+            let reason = decision.reason.unwrap();
+            assert!(
+                reason.contains(kind) && reason.contains(&path) && reason.contains("incomplete")
+            );
+        }
     }
 
     #[test]
