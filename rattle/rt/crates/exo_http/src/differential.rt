@@ -549,6 +549,24 @@ fn same_event(event: Option<&str>, data: Option<&str>, id: Option<&str>, retry: 
         },
         &mut theirs,
     );
+    // Named Inspector events lead with the id. Pin its native position
+    // immediately before retry/the blank line, then compare the entire frame.
+    if let (Some(_), Some(id)) = (event, id) {
+        if !id.contains('\r') && !id.contains('\n') && !id.contains('\0') {
+            let field = format!("id: {id}\n");
+            let end = match retry {
+                Some(ms) => format!("retry: {ms}\n\n"),
+                None => "\n".to_string(),
+            };
+            let body = ours.strip_suffix(end.as_bytes()).unwrap()
+                .strip_suffix(field.as_bytes()).unwrap();
+            let mut expected = field.into_bytes();
+            expected.extend_from_slice(body);
+            expected.extend_from_slice(end.as_bytes());
+            assert_eq!(expected, theirs);
+            return;
+        }
+    }
     assert!(ours == theirs);
 }
 

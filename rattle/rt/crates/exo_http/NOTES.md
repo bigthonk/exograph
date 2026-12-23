@@ -311,7 +311,9 @@ the ways its header lists, and looser in these, which the differential tests pin
 
 - The Inspector in the Rust dialect sends SSE keepalives as comments. Native
   events have no comment field. `same_event` sets the twin's comment to
-  `None` and compares all encoded bytes for every native event.
+  `None`. For a named event with a valid ID it requires the native ID
+  after the data and the Inspector ID first. It compares every byte,
+  including the retry line, line endings and the terminating blank line.
 - `expects_continue` (`expects_100`) is the twin's rule, narrower than RFC 9110 section
   10.1.1 on lists: it compares the whole value of the first `Expect` field with
   `100-continue`, so `100-continue, foo` and a later `Expect` field are not read as

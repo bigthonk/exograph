@@ -143,8 +143,16 @@ fn session_caps_match_the_rust_twin() {
             let twin_caps = exo_mcp::limits::SessionCaps { total, per_line };
             for mine in 0..7 {
                 for all in 0..7 {
-                    let ours = crate::limits::no_room(mine, all, ours_caps)
-                        .map(|room| (room.status(), room.message()));
+                    let ours = crate::limits::no_room(mine, all, ours_caps).map(|room| {
+                        // The twin shares this cap with the Inspector's write sessions.
+                        let native = room.message();
+                        assert!(native.contains(" MCP sessions open,"));
+                        let shared = native.replace(
+                            " MCP sessions open,",
+                            " sessions open (MCP sessions and the web UI's write sessions together),",
+                        );
+                        (room.status(), shared)
+                    });
                     let twin = exo_mcp::limits::no_room(mine, all, twin_caps)
                         .map(|room| (room.status(), room.message()));
                     assert_eq!(ours, twin, "{mine} {all} {total} {per_line}");

@@ -63,6 +63,9 @@ answered by `post::answer_direct`. Each of the three takes the one answer
 
 ## API differences from the twin
 
+- Native HTTP serves MCP alone. The dialect twin shares its session cap
+  with Inspector writers. The comparison checks the exact extra phrase in
+  the refusal, along with the limit, status and remaining message.
 - `Request.params`, `Request.meta`, `Notification.params` and `Notification.meta` are
   `exo_json_rt::Map`s, and `RequestId::from_value`, `session::meta_version`,
   `missing_meta`, `capabilities_ok` and `client_info` read `exo_json_rt` values. That
