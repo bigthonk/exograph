@@ -79,9 +79,18 @@ impl Snapshot {
         })
     }
 
-    pub(super) fn consume_oldest(&mut self, n: usize) -> bool {
+    /// Save only the unused offsets between batches. Slow subscribers do not
+    /// pin a file descriptor or keep a deleted log alive.
+    pub(super) fn remaining(mut self, n: usize) -> Option<Replay> {
         self.offsets.truncate(self.offsets.len().saturating_sub(n));
-        !self.offsets.is_empty()
+        if self.offsets.is_empty() {
+            None
+        } else {
+            Some(Replay {
+                head: self.head,
+                offsets: self.offsets,
+            })
+        }
     }
 
     fn empty() -> io::Result<Self> {
@@ -172,12 +181,34 @@ pub(super) fn newest(root: &Path) -> io::Result<Option<Cursor>> {
     Ok(open(root)?.map(|(head, _)| head))
 }
 
+pub(super) struct Replay {
+    head: Cursor,
+    offsets: Vec<(u64, usize)>,
+}
+
 pub(super) fn read(root: &Path, known: Option<&Cursor>) -> io::Result<Option<Snapshot>> {
+    resume(root, known, None)
+}
+
+pub(super) fn resume(
+    root: &Path,
+    known: Option<&Cursor>,
+    cached: Option<Replay>,
+) -> io::Result<Option<Snapshot>> {
     let Some((head, file)) = open(root)? else {
         return Ok(None);
     };
     if known == Some(&head) {
         return Ok(None);
+    }
+    if let Some(replay) = cached {
+        if replay.head == head {
+            return Ok(Some(Snapshot {
+                head,
+                file: Some(file),
+                offsets: replay.offsets,
+            }));
+        }
     }
     let mut reader = BufReader::new(file);
     let mut offset = HEADER as u64;

@@ -178,7 +178,7 @@ pub struct Stream {
     cursor: Option<Cursor>,
     // Resume at the last delivered item (or the original position) if reach changes.
     delivered: Option<Cursor>,
-    snapshot: Option<store::Snapshot>,
+    snapshot: Option<store::Replay>,
     pending: VecDeque<Pending>,
 }
 
@@ -255,18 +255,12 @@ impl Stream {
             return Ok(());
         }
         self.recheck()?;
-        // Consume offsets once per replay, instead of rescanning the entire
-        // log for every bounded batch. A new epoch invalidates the snapshot.
-        let mut file = match self.snapshot.take() {
-            Some(file) if newest.as_ref().is_some_and(|n| n.epoch == file.head.epoch) => file,
-            _ => {
-                let Some(file) =
-                    store::read(&self.root, self.cursor.as_ref()).map_err(read_error)?
-                else {
-                    return Ok(());
-                };
-                file
-            }
+        // Consume offsets once per snapshot, instead of rescanning the entire
+        // log for every bounded batch. A new head invalidates the offsets.
+        let Some(mut file) = store::resume(&self.root, self.cursor.as_ref(), self.snapshot.take())
+            .map_err(read_error)?
+        else {
+            return Ok(());
         };
         let head = file.head.clone();
         let (mut last, mut resume) = match &self.cursor {
@@ -302,9 +296,7 @@ impl Stream {
                 break;
             }
         }
-        if file.consume_oldest(visited) {
-            self.snapshot = Some(file);
-        }
+        self.snapshot = file.remaining(visited);
         if count == 0 && head.seq > last {
             if resume {
                 self.pending
