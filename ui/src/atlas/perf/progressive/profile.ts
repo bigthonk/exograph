@@ -46,20 +46,31 @@ export const ZOOMS: ReadonlyArray<readonly [zoom: number, label: string]> = [
   [1.21, 'glyphs'],
 ];
 
-/** A stage is repeated until it has run this long, so a fast one is not lost in the clock's steps. */
+/** A stage is repeated until its runs have taken this long, so a fast one is not lost in the clock's steps. */
 const MIN_MS = 40;
 const MAX_RUNS = 500;
 
-function time(work: () => number): { ms: number; runs: number; out: number } {
+/**
+ * The mean time of `work` over its runs. Only `work` is on the clock: `after` runs off
+ * it after each run. A frame that is painted but not read back leaves its drawing with
+ * the browser, which does it when enough has piled up; `after` makes it draw at once,
+ * so no run pays for the drawing of the runs before it.
+ */
+function time(
+  work: () => number,
+  after: () => void = () => undefined,
+): { ms: number; runs: number; out: number } {
   // Once unmeasured: the first call pays for compiling the code.
   let out = work();
-  const from = performance.now();
+  after();
   let runs = 0;
   let spent = 0;
   while (runs < MAX_RUNS && (runs === 0 || spent < MIN_MS)) {
+    const from = performance.now();
     out = work();
+    spent += performance.now() - from;
+    after();
     runs += 1;
-    spent = performance.now() - from;
   }
   return { ms: spent / runs, runs, out };
 }
@@ -146,8 +157,12 @@ export function runProfile(
     const held = new Set(folders.flatMap((f) => f.notes.map((note) => note.path)));
     const edges = input.edges.filter((e) => held.has(e.from.note));
     const loaded = { id: input.vault, folders, sources: input.sources, edges };
-    const record = (stage: string, work: () => number) => {
-      times.push({ stage, notes, ...time(work) });
+    const record = (stage: string, work: () => number, after?: () => void) => {
+      times.push({ stage, notes, ...time(work, after) });
+    };
+    // Makes the browser finish what was painted.
+    const flush = () => {
+      ctx.getImageData(0, 0, 1, 1);
     };
 
     record(
@@ -212,8 +227,10 @@ export function runProfile(
             asOf: null,
           }).discs.length,
       );
-      record(`frame planned and painted at ${String(zoom)} (${label})`, () =>
-        paint(ctx, scene, camera, viewport, palette, input.vault, counts, false),
+      record(
+        `frame planned and painted at ${String(zoom)} (${label})`,
+        () => paint(ctx, scene, camera, viewport, palette, input.vault, counts, false),
+        flush,
       );
       record(`frame planned, painted and drawn by the browser at ${String(zoom)} (${label})`, () =>
         paint(ctx, scene, camera, viewport, palette, input.vault, counts, true),

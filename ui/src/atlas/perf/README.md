@@ -60,6 +60,16 @@ the page is the production build it embeds, and the browser is headless Chromium
 - A timing that ends when the map **settles** ends with the first frame the Atlas drew
   at or after the last thing the step brought: an answer of `/api/graph`, or a change of
   the count of notes the page holds. Times are from the navigation, or from the input.
+- A **scope switch** ends with the first frame that drew what the switch handed to the
+  map (the engine's probe counts the updates each frame has drawn) and that came after
+  the last answer. The camera's flight to the vault goes on after that frame.
+- The **revision** in the report is that of the checkout the benchmark ran from. The
+  binary names its version, not its revision, so the report also gives its digest and
+  build time, and says whether the page it serves is the checkout's own `ui/dist`. Build
+  both from the commit you mean to measure.
+- A page load has `--samples` cold and `--warm` warm samples. A few measures are taken
+  once in a run (a first focus, the first page after a write, when an open page shows a
+  write); the report says which.
 
 | Scenario     | What it does                                                                                                                           |
 | ------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
@@ -96,7 +106,8 @@ untouched, and changes three things around them:
   shown; a vault that keeps changing keeps what it has and says its notes may be out of
   date. The page looks for changes on a timer, with one request while nothing has
   changed and a vault of more than one page is held, and merges what it finds into what
-  is shown.
+  is shown. After a `429` or `503` it leaves the server alone for as long as the answer
+  asked.
 - **Stable layout** (`stable-layout.ts`). A note's place comes from its own path and its
   folder's capacity, not from its rank, so pages arriving and notes being written move
   no note that is drawn. A reload gives one arrangement for one set of notes.
@@ -122,8 +133,10 @@ Its limits, which a production change would have to settle:
 - A folder that outgrows its capacity (a quarter to three quarters more than its notes)
   is laid out again, and with it the island; a new top folder does the same.
 - It keeps the memory cap, so it truncates as production does, and says so.
-- Its way to learn that something changed is a kept cursor asked again, which costs the
-  server a page. A revision of each vault in the overview would say the same for less.
+- Its way to learn that something changed is the oldest cursor it keeps, asked again,
+  which costs the server a page. A vault that fits one page leaves no cursor: it is
+  listed again on every look unless a newer cursor of another vault vouches for it. A
+  revision of each vault in the overview would say the same for less.
 - It has no filters, time scrubber, note panel or tree; its list stands in for the tree.
 
 ## What a production change would take
@@ -153,8 +166,10 @@ The report's bottleneck section gives the numbers. In the order they matter:
 One machine, with other work running on it; the report states the load. The browser
 draws in software and the server is on the loopback interface, so drawing is slower and
 the network faster than a person's laptop would have them. The root's shape is one of
-many a year of memory could have: few large vaults, short notes. Compare runs made on
-the same machine, and read the ratios between sizes before the absolute figures.
+many a year of memory could have: few large vaults, short notes. It has no code anchors,
+no repositories and no superseded lines, so the server's drift checks and the map's
+reefs and time scrubber cost nothing here; a root with them will be slower. Compare runs
+made on the same machine, and read the ratios between sizes before the absolute figures.
 
 `atlas-perf.mjs` is the older frame measurement against a stand-in server with invented
 notes; it also takes screenshots of the Atlas, and is kept for that.

@@ -13,11 +13,13 @@
 //
 // Looking for changes costs one request while nothing has changed: the overview only
 // counts notes, so a line added to a note would go unseen by it. Instead the loader
-// keeps a cursor of a listing it has shown and asks with it again; the server refuses a
-// cursor once any readable note has changed, and only then are the vaults held listed
-// again. A vault revision in the overview would say the same for less (README.md).
+// keeps the cursor of each listing it has shown and asks again with the oldest; the
+// server refuses a cursor once any readable note has changed. While it still answers,
+// only a vault listed before that cursor was issued is listed again (it may have
+// changed in between); once it is refused, every vault held is. A vault revision in the
+// overview would say the same for less (README.md).
 
-import { ApiError } from '../../../api/client';
+import { ApiError, MAX_RETRY_AFTER } from '../../../api/client';
 import { MAX_IN_FLIGHT, MEMORY_CAP, type GraphSource } from '../../data';
 import type { Graph, GraphEdge, GraphFolder, GraphNote, GraphQuery } from '../../types';
 import type { FolderCount } from './stable-layout';
@@ -142,8 +144,18 @@ export class ProgressiveStore {
   private readonly listings = new Map<string, number>();
   /** Vaults by last use, most recent last, for making room. */
   private readonly recent: string[] = [];
-  /** A cursor of each held vault's last whole listing, when it had more than one page. */
-  private readonly probes = new Map<string, string>();
+  /**
+   * When each held vault's last whole listing was made, on this store's own clock: when
+   * its first page was asked for, and, if that page gave a cursor, the cursor and when
+   * it arrived.
+   */
+  private readonly listed = new Map<string, { asked: number; cursor?: string; issued?: number }>();
+  /** Counts the store's requests and answers, to order them. */
+  private clock = 0;
+  /** Until when the server asked not to be asked again (`Retry-After` of a 429 or 503). */
+  private holdUntil = 0;
+  /** A look for changes is under way. */
+  private looking = false;
   private readonly cap: number;
   private inFlight = 0;
   /** Requests waiting for one in flight to end, oldest first. */
@@ -180,7 +192,7 @@ export class ProgressiveStore {
       if (state.status === 'loading') {
         vaults.delete(id);
         this.shown.delete(id);
-        this.probes.delete(id);
+        this.listed.delete(id);
       } else if (state.refreshing) {
         vaults.set(id, { ...state, refreshing: false });
       }
@@ -208,6 +220,17 @@ export class ProgressiveStore {
     }
     try {
       return await this.source.graph(query, { signal });
+    } catch (error) {
+      if (
+        error instanceof ApiError &&
+        (error.status === 429 || error.status === 503) &&
+        error.retryAfter !== undefined
+      ) {
+        // As the production store does: the server said when to ask again.
+        const wait = Math.min(error.retryAfter, MAX_RETRY_AFTER) * 1000;
+        this.holdUntil = Math.max(this.holdUntil, Date.now() + wait);
+      }
+      throw error;
     } finally {
       this.release();
     }
@@ -268,48 +291,72 @@ export class ProgressiveStore {
   }
 
   /**
-   * Looks for changes: when a readable note has changed since the vaults held were
-   * listed (or always, with `all`), reads the overview again and lists each of them
-   * again behind the notes shown. A vault whose last listing failed is listed again
-   * either way.
+   * Looks for changes, and lists again behind the notes shown each held vault that may
+   * have changed: all of them with `all`, or when a readable note has changed since the
+   * oldest listing that left a cursor; otherwise those listed before it, and any whose
+   * last listing failed.
    */
   async refresh(all = false): Promise<void> {
+    // Not while the server asked to be left alone, and not twice at once: a look that
+    // takes longer than the timer's step is not followed by another on its heels.
+    if (this.looking || Date.now() < this.holdUntil) return;
+    this.looking = true;
+    try {
+      await this.look(all);
+    } finally {
+      this.looking = false;
+    }
+  }
+
+  private async look(all: boolean): Promise<void> {
     const held = () =>
       [...this.snapshot.vaults]
         .filter(([, state]) => state.status !== 'loading' && !state.refreshing)
         .map(([id]) => id);
-    if (all || (await this.changed(held()))) {
+    const since = all ? null : await this.unchangedSince(held());
+    if (since === null) {
       if (!(await this.load())) return;
       await Promise.all(held().map((id) => this.list(id)));
       return;
     }
-    const failed = held().filter((id) => {
+    // The server answers again and nothing has changed: a failed look's error is over.
+    if (this.snapshot.error) this.set({ error: null });
+    const again = held().filter((id) => {
       const state = this.snapshot.vaults.get(id);
-      return state?.status === 'error' || state?.stale === true;
+      const made = this.listed.get(id);
+      // A listing is as old as its cursor, or with no cursor as its question.
+      const from = made?.issued ?? made?.asked;
+      return (
+        from === undefined || from < since || state?.status === 'error' || state?.stale === true
+      );
     });
-    await Promise.all(failed.map((id) => this.list(id)));
+    await Promise.all(again.map((id) => this.list(id)));
   }
 
   /**
-   * Whether any readable note may have changed since these vaults were listed. One
-   * request: a kept cursor asked again, which the server answers only while nothing has
-   * changed. Without one (every vault held fits a page, or none is held) it says yes,
-   * and listing them again costs a request each.
+   * The moment since which no readable note has changed, on the store's clock, or null
+   * when something has or it cannot be known. One request: the oldest cursor kept is
+   * asked again, and the server answers it only while nothing has changed since it was
+   * issued. A listing whose first page was asked for after that moment is still good.
    */
-  private async changed(ids: readonly string[]): Promise<boolean> {
+  private async unchangedSince(ids: readonly string[]): Promise<number | null> {
+    let oldest: { id: string; cursor: string; issued: number } | null = null;
     for (const id of ids) {
-      const cursor = this.probes.get(id);
-      if (cursor === undefined) continue;
-      try {
-        await this.ask({ vault: id, cursor });
-        return false;
-      } catch (error) {
-        if (isAbort(error)) return false;
-        // Refused as expired: something changed. Any other failure: the listing will say.
-        return true;
+      const made = this.listed.get(id);
+      if (made?.cursor === undefined || made.issued === undefined) continue;
+      if (!oldest || made.issued < oldest.issued) {
+        oldest = { id, cursor: made.cursor, issued: made.issued };
       }
     }
-    return true;
+    // No cursor: every vault held fits a page (or none is held), and is listed again.
+    if (!oldest) return null;
+    try {
+      await this.ask({ vault: oldest.id, cursor: oldest.cursor });
+      return oldest.issued;
+    } catch (error) {
+      // Refused as expired: something changed. Any other failure: the listings will say.
+      return isAbort(error) ? oldest.issued : null;
+    }
   }
 
   private touch(id: string) {
@@ -337,7 +384,7 @@ export class ProgressiveStore {
       held -= state.loaded;
       vaults.delete(other);
       this.shown.delete(other);
-      this.probes.delete(other);
+      this.listed.delete(other);
       // Its listing, if still running, stops here: its pages are dropped.
       this.listings.set(other, (this.listings.get(other) ?? 0) + 1);
       this.recent.splice(this.recent.indexOf(other), 1);
@@ -379,8 +426,9 @@ export class ProgressiveStore {
     };
     this.put(id, state);
     let cursor: string | undefined;
-    // The cursor the first page gave, kept when the listing gets through.
-    let second: string | undefined;
+    // When this pass's first page was asked for, and the cursor it gave: kept when the
+    // pass gets through, to ask later whether anything has changed since.
+    let made: { asked: number; cursor?: string; issued?: number } = { asked: 0 };
     let pages = 0;
     let restarts = 0;
     let cut = false;
@@ -389,19 +437,20 @@ export class ProgressiveStore {
       for (;;) {
         const query: GraphQuery = { vault: id };
         if (cursor !== undefined) query.cursor = cursor;
+        else made = { asked: (this.clock += 1) };
         let page: Graph;
         try {
           page = await this.ask(query);
         } catch (error) {
           if (toApiError(error).code !== 'cursor_expired') throw error;
           if (stale()) return;
-          restarts += 1;
-          if (restarts > (hadNotes ? REFRESH_RESTARTS : MAX_RESTARTS)) {
+          if (restarts >= (hadNotes ? REFRESH_RESTARTS : MAX_RESTARTS)) {
             // The vault keeps changing: settle for the notes shown, and say so.
             state = { ...state, status: 'ready', refreshing: false, stale: true, restarts };
             this.put(id, state);
             return;
           }
+          restarts += 1;
           pass = new Shown();
           cursor = undefined;
           pages = 0;
@@ -412,7 +461,9 @@ export class ProgressiveStore {
           continue;
         }
         if (stale()) return;
-        if (cursor === undefined) second = page.cursor;
+        if (cursor === undefined && page.cursor !== undefined) {
+          made = { ...made, cursor: page.cursor, issued: (this.clock += 1) };
+        }
         pages += 1;
         const vault = page.vaults.find((v) => v.id === id);
         if (page.cut) cut = true;
@@ -426,8 +477,7 @@ export class ProgressiveStore {
         if (done) {
           shown = pass;
           this.shown.set(id, shown);
-          if (second === undefined) this.probes.delete(id);
-          else this.probes.set(id, second);
+          this.listed.set(id, made);
         }
         state = {
           ...state,

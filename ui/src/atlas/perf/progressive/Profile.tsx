@@ -112,7 +112,7 @@ export function Profile({ api, vault }: { api: Pick<ApiClient, 'get'>; vault: st
         canvas.height = VIEWPORT.height;
         const ctx = canvas.getContext('2d', { willReadFrequently: false });
         if (!ctx) throw new Error('This browser gave no 2D canvas.');
-        // What the page holds, half of it, and the whole vault (what no cap would cost).
+        // Half of what the page holds, all of it, and every note listed (up to MOST_NOTES).
         const sizes = [
           ...new Set([MEMORY_CAP / 2, MEMORY_CAP, notes].map((s) => Math.min(s, notes))),
         ];

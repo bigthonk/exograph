@@ -180,7 +180,7 @@ describe('the progressive loader', () => {
       stale: true,
       loaded: 50,
       total: 120,
-      restarts: MAX_RESTARTS + 1,
+      restarts: MAX_RESTARTS,
       error: null,
     });
     // One first page and one refused second page for the listing and each restart.
@@ -200,7 +200,7 @@ describe('the progressive loader', () => {
       status: 'ready',
       stale: true,
       loaded: 120,
-      restarts: REFRESH_RESTARTS + 1,
+      restarts: REFRESH_RESTARTS,
     });
     expect(source.queries.slice(from).filter((q) => q.vault === A)).toHaveLength(
       (REFRESH_RESTARTS + 1) * 2,
@@ -262,6 +262,73 @@ describe('the progressive loader', () => {
     expect(new Set(source.queries.slice(from).map((q) => q.vault))).toEqual(
       new Set([undefined, A, B]),
     );
+  });
+
+  it('sees a write made between two listings, whichever vault was listed last', async () => {
+    const source = world({ [A]: 120, [B]: 40 });
+    // The small vault is listed, then written to, then the large one is listed: its
+    // cursor is newer than the write.
+    const { store } = await open(source, B);
+    source.write(B, [...(source.vaults.get(B) ?? []), 'decisions/aaa-new.md']);
+    store.focus(A);
+    await settled(store, A);
+    expect(paths(store.getSnapshot().vaults.get(B))).not.toContain('decisions/aaa-new.md');
+    let from = source.queries.length;
+    await store.refresh();
+    // Nothing changed since the cursor of A, so A stays; B was listed before it.
+    expect(source.queries.slice(from)).toEqual([{ vault: A, cursor: '1:1' }, { vault: B }]);
+    expect(paths(await settled(store, B))).toContain('decisions/aaa-new.md');
+    // B is now listed after the cursor: the next look asks one question.
+    from = source.queries.length;
+    await store.refresh();
+    expect(source.queries.slice(from)).toEqual([{ vault: A, cursor: '1:1' }]);
+  });
+
+  it('asks with the oldest cursor it keeps', async () => {
+    const source = world({ [A]: 120, [B]: 120 });
+    const { store } = await open(source, A);
+    source.write('org', ['decisions/elsewhere.md']);
+    store.focus(B);
+    await settled(store, B);
+    const from = source.queries.length;
+    await store.refresh();
+    // The cursor of A is from before the write: it is refused, and both are listed again.
+    expect(source.queries.slice(from, from + 2)).toEqual([{ vault: A, cursor: '0:1' }, {}]);
+    expect(new Set(source.queries.slice(from + 2).map((q) => q.vault))).toEqual(new Set([A, B]));
+  });
+
+  it('leaves the server alone for as long as a busy answer asked', async () => {
+    const source = world({ [A]: 120 });
+    const { store } = await open(source, A);
+    const now = vi.spyOn(Date, 'now');
+    now.mockReturnValue(1_000_000);
+    source.before = () => {
+      throw new ApiError(503, 'internal', 'Busy.', undefined, undefined, 30);
+    };
+    await store.refresh();
+    expect(store.getSnapshot().error?.status).toBe(503);
+    // The notes shown stay shown.
+    expect(store.getSnapshot().vaults.get(A)?.loaded).toBe(120);
+    source.before = () => undefined;
+    const from = source.queries.length;
+    // Twenty-nine seconds later the timer's look asks nothing.
+    now.mockReturnValue(1_029_000);
+    await store.refresh();
+    expect(source.queries.slice(from)).toEqual([]);
+    now.mockReturnValue(1_030_000);
+    await store.refresh();
+    expect(source.queries.slice(from)).toEqual([{ vault: A, cursor: '0:1' }]);
+    expect(store.getSnapshot().error).toBeNull();
+    expect((await settled(store, A)).status).toBe('ready');
+  });
+
+  it('does not look for changes twice at once', async () => {
+    const source = world({ [A]: 120 });
+    const { store } = await open(source, A);
+    source.delayMs = 5;
+    const from = source.queries.length;
+    await Promise.all([store.refresh(), store.refresh(), store.refresh()]);
+    expect(source.queries.slice(from)).toEqual([{ vault: A, cursor: '0:1' }]);
   });
 
   it('lists a small vault again each time, having no cursor to ask with', async () => {

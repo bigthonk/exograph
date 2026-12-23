@@ -24,7 +24,8 @@
 // Nothing here is part of the build or the tests.
 
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { cpus, freemem, loadavg, totalmem, release, platform, arch } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
@@ -170,6 +171,9 @@ function gather(page) {
       .filter((e) => e.name.includes('/api/graph'));
     const firstHeld = bench.held.find((h) => h.held > 0);
     const lastHeld = bench.held[bench.held.length - 1];
+    // The answers the note's panel waited for: those that had arrived when it showed.
+    const panelSeen = bench.marks.panel?.seen ?? null;
+    const waited = panelSeen === null ? [] : graph.filter((e) => e.responseEnd <= panelSeen);
     // The prototype's listing ended: whole, or kept as far as it got, or refused.
     const ended = ['ready', 'stale', 'error'];
     const ready = [...bench.states].reverse().find((s) => ended.includes(s.state));
@@ -189,6 +193,11 @@ function gather(page) {
       bytes: graph.reduce((sum, e) => sum + e.transferSize, 0),
       // From each request leaving to its answer having arrived, summed: the server's part.
       answerMs: graph.reduce((sum, e) => sum + (e.responseEnd - e.requestStart), 0),
+      requestsBeforePanel: panelSeen === null ? null : waited.length,
+      answerMsBeforePanel:
+        panelSeen === null
+          ? null
+          : waited.reduce((sum, e) => sum + (e.responseEnd - e.requestStart), 0),
       lastResponse: graph.length ? Math.max(...graph.map((e) => e.responseEnd)) : null,
       heap: performance.memory?.usedJSHeapSize ?? null,
       restarts: root ? Number(root.getAttribute('data-progressive-restarts')) : null,
@@ -293,6 +302,13 @@ async function load(tab, url, mark = 'text') {
 
 const pick = (samples, key) =>
   summarize(samples.map((s) => s[key]).filter((v) => typeof v === 'number'));
+/** From one moment of a load to a later one, sample by sample. */
+const span = (samples, from, to) =>
+  summarize(
+    samples
+      .filter((s) => typeof s[from] === 'number' && typeof s[to] === 'number')
+      .map((s) => s[to] - s[from]),
+  );
 
 // ---- scenarios ----
 
@@ -340,11 +356,16 @@ async function scenarioLink(env) {
     text: pick(samples, 'text'),
     panel: pick(samples, 'panel'),
     drawn: pick(samples, 'panelDrawn'),
+    // From the vaults being named as text to the frame that first drew the vault's notes.
+    drawnAfterText: span(samples, 'text', 'panelDrawn'),
     // With the note framed, the map also lists the other vaults in view.
     settled: pick(samples, 'allNotes'),
+    // What the panel waited for, and everything the load asked for until it settled.
+    answersBeforePanel: pick(samples, 'answerMsBeforePanel'),
+    requestsBeforePanel: pick(samples, 'requestsBeforePanel'),
     answers: pick(samples, 'answerMs'),
-    requests: samples[0]?.requests ?? 0,
-    bytes: samples[0]?.bytes ?? 0,
+    requests: pick(samples, 'requests'),
+    bytes: pick(samples, 'bytes'),
   });
   const result = {
     note: first,
@@ -382,35 +403,60 @@ async function scenarioLink(env) {
   return result;
 }
 
-/** Focuses a vault's row in the tree and times the map settling on it. */
+/**
+ * Focuses a vault's row in the tree and times the map settling on it: from the input to
+ * the end of the first frame that drew what the switch handed to the map (the engine
+ * counts the updates each frame has drawn), and that came after the last answer and the
+ * last change of the notes held.
+ */
 async function focusVault(tab, vault) {
   const row = tab.page.locator(`[role="treeitem"][aria-level="1"][aria-label^="${vault}, "]`);
   const before = await tab.page.evaluate(() => ({
     inputs: window.__bench.inputs.length,
     graph: performance.getEntriesByType('resource').length,
+    updates: window.__exographAtlasPerf.updates.length,
   }));
   await row.focus();
   await quiet(tab.page, tab.net, 350);
   await tab.page.waitForTimeout(100);
-  return tab.page.evaluate((from) => {
-    const bench = window.__bench;
-    const perf = window.__exographAtlasPerf;
-    const start = bench.inputs[from.inputs];
-    if (start === undefined) return null;
-    const graph = performance
-      .getEntriesByType('resource')
-      .slice(from.graph)
-      .filter((e) => e.name.includes('/api/graph'));
-    const held = bench.held.filter((h) => h.at >= start);
-    // The last thing the switch brought: an answer, or a change of the notes held.
-    const last = Math.max(start, ...graph.map((e) => e.responseEnd), ...held.map((h) => h.at));
-    const end = perf.ends.find((e) => e >= last);
-    return {
-      ms: end === undefined ? null : end - start,
-      requests: graph.length,
-      held: bench.held[bench.held.length - 1]?.held ?? 0,
-    };
-  }, before);
+  return tab.page.evaluate(
+    ([from, id]) => {
+      const bench = window.__bench;
+      const perf = window.__exographAtlasPerf;
+      const start = bench.inputs[from.inputs];
+      if (start === undefined) return null;
+      const graph = performance
+        .getEntriesByType('resource')
+        .slice(from.graph)
+        .filter((e) => e.name.includes('/api/graph'));
+      const held = bench.held.filter((h) => h.at >= start);
+      // The last thing the switch brought: an answer, or a change of the notes held.
+      const last = Math.max(start, ...graph.map((e) => e.responseEnd), ...held.map((h) => h.at));
+      // The first frame that drew an update made after the input, at or after `last`.
+      let end = null;
+      for (let i = 0; i < perf.ends.length; i++) {
+        if (perf.drawn[i] > from.updates && perf.ends[i] >= last) {
+          end = perf.ends[i];
+          break;
+        }
+      }
+      // What the tree says of the vault now: its row's name holds its counts.
+      const label =
+        [...document.querySelectorAll('[role="treeitem"][aria-level="1"]')]
+          .map((item) => item.getAttribute('aria-label') ?? '')
+          .find((name) => name.startsWith(`${id}, `)) ?? null;
+      return {
+        ms: end === null ? null : end - start,
+        // Whether the page handed the map anything new at all.
+        updates: perf.updates.length - from.updates,
+        requests: graph.length,
+        heldByPage: bench.held[bench.held.length - 1]?.held ?? 0,
+        focused: new URL(location.href).searchParams.get('vault'),
+        row: label,
+      };
+    },
+    [before, vault],
+  );
 }
 
 async function scenarioSwitch(env) {
@@ -423,19 +469,35 @@ async function scenarioSwitch(env) {
   for (let round = 0; round < rounds; round++) {
     for (const vault of [BIG, OTHER]) {
       const step = await focusVault(tab, vault);
-      if (!step || step.ms === null) throw new Error(`focusing ${vault} drew no frame`);
+      if (!step || step.ms === null) {
+        throw new Error(
+          `focusing ${vault} drew no frame of its own (${String(step?.updates ?? 0)} updates)`,
+        );
+      }
+      if (step.focused !== vault) {
+        throw new Error(`focusing ${vault} left the page on ${String(step.focused)}`);
+      }
       (round === 0 ? first : repeat).push({ vault, ...step });
       last = step;
     }
   }
   const result = {
     rounds,
-    first: first.map((s) => ({ vault: s.vault, ms: s.ms, requests: s.requests, held: s.held })),
+    first: first.map((s) => ({
+      vault: s.vault,
+      ms: s.ms,
+      requests: s.requests,
+      heldByPage: s.heldByPage,
+      row: s.row,
+    })),
     repeat: {
       ms: summarize(repeat.map((s) => s.ms)),
       requests: summarize(repeat.map((s) => s.requests)),
     },
-    heldAfter: last?.held ?? 0,
+    // What the tree says of each vault at the end: a vault the cap left no room for
+    // has no notes drawn, and a switch to it shows its island only.
+    rows: Object.fromEntries(repeat.slice(-2).map((s) => [s.vault, s.row])),
+    heldAfter: last?.heldByPage ?? 0,
     truncation: await truncation(tab.page),
   };
   await tab.context.close();
@@ -591,21 +653,30 @@ async function listVault(ui, vault) {
 
 /**
  * How far the notes drawn before a write are from where they were, once the write is
- * drawn: in the production layout after the reload that shows it, and in the prototype
- * both in the page that was open (it remembers its seats) and after a reload.
+ * drawn. Computed here from the two listings with each page's own layout code: the
+ * production layout after the reload that shows the write, and the prototype's after a
+ * reload (a page that starts with no memory of its seats). The prototype's open page is
+ * measured in the page itself (`openPrototype`).
  */
 function compareLayouts(before, after) {
   const listing = (listed) => placement.mergePages(BIG, listed.pages);
-  const memory = new Map();
-  const open = placement.stablePlaces(before.overview, listing(before), memory);
   return {
     production: displacement(
       placement.productionPlaces(before.overview, listing(before)),
       placement.productionPlaces(after.overview, listing(after)),
     ),
-    prototype: displacement(open, placement.stablePlaces(after.overview, listing(after), memory)),
-    prototypeReloaded: displacement(open, placement.stablePlaces(after.overview, listing(after))),
+    prototypeReloaded: displacement(
+      placement.stablePlaces(before.overview, listing(before)),
+      placement.stablePlaces(after.overview, listing(after)),
+    ),
   };
+}
+
+/** Where the open prototype page has drawn each note, as its own scene says. */
+async function placesOf(page) {
+  const places = await page.evaluate(() => window.__exographProgressive?.places() ?? null);
+  if (!places) throw new Error('the prototype page gave no places');
+  return new Map(places.map(([key, x, y, r]) => [key, { x, y, r }]));
 }
 
 /**
@@ -672,6 +743,7 @@ async function scenarioWrite(env) {
     // The page that was open all along: does it show the write without being asked?
     await tab.page.waitForTimeout(Math.max(0, 3000 - (Date.now() - wrote)));
     const shownAfter = await truncation(tab.page);
+    const lookedAfterMs = Date.now() - wrote;
     const reload = await load(tab, null, 'panel');
     const shownReloaded = await truncation(tab.page);
     // A note that sorts last in the vault's last folder.
@@ -695,7 +767,9 @@ async function scenarioWrite(env) {
       },
       openPage: {
         vaultBefore: row(shownBefore),
-        vaultAfter3s: row(shownAfter),
+        vaultLater: row(shownAfter),
+        // How long after the write the open page was read.
+        laterMs: lookedAfterMs,
         vaultAfterReload: row(shownReloaded),
         shownWithoutReload: row(shownAfter) !== row(shownBefore),
         reloadPanelMs: reload.panel,
@@ -723,7 +797,9 @@ async function scenarioWrite(env) {
         { timeout: WAIT },
       );
       await quiet(page.page, page.net);
+      // Like the first write: a note that sorts first in its folder, the vault's first.
       const args = plan.newNoteArgs(BIG, 2);
+      const placedBefore = await placesOf(page.page);
       await agent.call('note_append', args);
       const from = Date.now();
       await page.page.waitForFunction(
@@ -731,7 +807,20 @@ async function scenarioWrite(env) {
         [BIG, args.note],
         { timeout: WAIT, polling: 'raf' },
       );
-      result.prototype = { pollSeconds: 2, shownAfterMs: Date.now() - from };
+      const shownAfterMs = Date.now() - from;
+      // The listing behind the notes shown may still be replacing them.
+      await page.page.waitForFunction(
+        () => window.__bench?.states[window.__bench.states.length - 1]?.state === 'ready',
+        null,
+        { timeout: WAIT },
+      );
+      await quiet(page.page, page.net);
+      result.prototype = {
+        pollSeconds: 2,
+        shownAfterMs,
+        // Read from the open page: where its notes were before the write and are now.
+        moved: displacement(placedBefore, await placesOf(page.page)),
+      };
       await page.context.close();
       await recovery(env.ui, steadyPage.p50);
     }
@@ -969,9 +1058,11 @@ async function scenarioPrototype(env) {
   const report = (samples) => ({
     text: pick(samples, 'text'),
     firstNotes: pick(samples, 'firstNotes'),
+    // From the vaults being named as text to the frame that first drew notes.
+    drawnAfterText: span(samples, 'text', 'firstNotes'),
     allNotes: pick(samples, 'ready'),
     answers: pick(samples, 'answerMs'),
-    requests: samples[0]?.requests ?? 0,
+    requests: pick(samples, 'requests'),
   });
   const status = await tab.page.locator('[role="status"]').first().innerText();
   const rows = await tab.page.evaluate(() => {
@@ -988,6 +1079,7 @@ async function scenarioPrototype(env) {
 
 // ---- the run ----
 
+/** The checkout the benchmark ran from. The binary is whatever `--binary` named. */
 function revision() {
   const git = (args) => execFileSync('git', args, { cwd: REPO, encoding: 'utf8' }).trim();
   return {
@@ -997,12 +1089,31 @@ function revision() {
   };
 }
 
+/**
+ * What can be said of the binary: it names its version but not its revision, so the
+ * results carry its digest, when it was built, and whether the page it serves is the
+ * checkout's own build of the UI (`ui/dist`, by the name of its entry script, which
+ * holds a hash of its content).
+ */
+async function binaryIdentity(origin) {
+  const entry = (html) => /assets\/index-[\w-]+\.js/.exec(html)?.[0] ?? null;
+  const built = join(REPO, 'ui', 'dist', 'index.html');
+  const served = entry(await (await fetch(`${origin}/`)).text());
+  return {
+    version: run(binary, ['--version']).trim(),
+    sha256: createHash('sha256').update(readFileSync(binary)).digest('hex'),
+    built: statSync(binary).mtime.toISOString(),
+    servesCheckoutUi:
+      served !== null && existsSync(built) ? served === entry(readFileSync(built, 'utf8')) : null,
+  };
+}
+
 const browser = await chromium.launch({ headless: !flag('--headed') });
 const results = {
   schema: 1,
   date: new Date().toISOString(),
   revision: revision(),
-  binary: run(binary, ['--version']).trim(),
+  binary: null,
   browser: `Chromium ${browser.version()}${flag('--headed') ? '' : ' (headless)'}`,
   machine: {
     cpu: cpus()[0]?.model ?? 'unknown',
@@ -1026,8 +1137,14 @@ const results = {
   sizes: [],
 };
 
+async function save() {
+  mkdirSync(dirname(out), { recursive: true });
+  // As `npm run lint` wants a file under ui/.
+  writeFileSync(out, await format(JSON.stringify(results), { parser: 'json', printWidth: 100 }));
+}
+
 let proto = null;
-if (only.some((name) => ['profile', 'prototype', 'concurrent'].includes(name))) {
+if (only.some((name) => ['profile', 'prototype', 'write', 'concurrent'].includes(name))) {
   log('building the prototype page');
   const dir = join(REPO, 'target', 'atlas-perf', 'prototype');
   proto = await servePrototype(dir, await buildPrototype(dir));
@@ -1051,6 +1168,7 @@ for (const notes of sizes) {
     },
   };
   proto?.use(env.ui.origin);
+  results.binary ??= await binaryIdentity(env.ui.origin);
   const scenarios = {};
   const runners = {
     open: scenarioOpen,
@@ -1065,12 +1183,10 @@ for (const notes of sizes) {
   try {
     for (const name of SCENARIOS) {
       if (!only.includes(name)) continue;
-      // The page of the link scenario stays open for the scenarios that follow it.
-      if (name === 'frames' && !env.linkTab) {
-        if (!only.includes('link')) await scenarioLink(env);
-      }
       const from = Date.now();
       try {
+        // The frames are measured on the page the link scenario leaves open.
+        if (name === 'frames' && !env.linkTab) await scenarioLink(env);
         scenarios[name] = await runners[name](env);
         log(`${notes}: ${name} in ${((Date.now() - from) / 1000).toFixed(1)} s`);
       } catch (error) {
@@ -1097,13 +1213,12 @@ for (const notes of sizes) {
     });
     seeded.remove();
   }
+  // After each size: a later one that fails takes nothing with it.
+  await save();
 }
 
 await browser.close();
 await proto?.close();
 await modules.close();
-mkdirSync(dirname(out), { recursive: true });
-// As `npm run lint` wants a file under ui/.
-writeFileSync(out, await format(JSON.stringify(results), { parser: 'json', printWidth: 100 }));
 log(`results in ${out}; write-report.mjs turns them into RESULTS.md`);
 process.exit(failed ? 1 : 0);

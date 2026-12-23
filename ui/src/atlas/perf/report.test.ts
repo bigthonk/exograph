@@ -47,10 +47,13 @@ function size(notes: number, scale: number, patch: Partial<Scenarios> = {}): Siz
     text: t(400, 450),
     panel: t(500, 600),
     drawn: t(490, 590),
+    drawnAfterText: t(90, 140),
     settled: t(700, 800),
+    answersBeforePanel: t(110, 130),
+    requestsBeforePanel: stat(4, 4),
     answers: t(200, 250),
-    requests: 5,
-    bytes: 800_000,
+    requests: stat(8, 8),
+    bytes: stat(800_000, 800_000),
   };
   return {
     notes,
@@ -68,16 +71,33 @@ function size(notes: number, scale: number, patch: Partial<Scenarios> = {}): Siz
         note: 'decisions/note-000000.md',
         held: 1000,
         cold: link,
-        warm: link,
+        // A warm load that asked for one request fewer in most samples.
+        warm: { ...link, requests: stat(7, 8) },
         truncation: shown(1000),
       },
       switch: {
         rounds: 3,
         first: [
-          { vault: 'team/platform', ms: 150 * scale, requests: 3, held: 600 },
-          { vault: 'team/payments', ms: 60 * scale, requests: 1, held: 800 },
+          {
+            vault: 'team/platform',
+            ms: 150 * scale,
+            requests: 3,
+            heldByPage: 600,
+            row: 'team/platform, 600 notes',
+          },
+          {
+            vault: 'team/payments',
+            ms: 60 * scale,
+            requests: 1,
+            heldByPage: 800,
+            row: 'team/payments, 200 notes',
+          },
         ],
         repeat: { ms: stat(2, 3), requests: stat(0, 0) },
+        rows: {
+          'team/platform': 'team/platform, 600 notes',
+          'team/payments': 'team/payments, 200 notes',
+        },
         truncation: shown(800),
       },
       frames: {
@@ -104,7 +124,8 @@ function size(notes: number, scale: number, patch: Partial<Scenarios> = {}): Siz
         },
         openPage: {
           vaultBefore: 'team/platform, 600 notes',
-          vaultAfter3s: 'team/platform, 600 notes',
+          vaultLater: 'team/platform, 600 notes',
+          laterMs: 4210,
           vaultAfterReload: 'team/platform, 601 notes',
           shownWithoutReload: false,
           reloadPanelMs: 580,
@@ -112,10 +133,9 @@ function size(notes: number, scale: number, patch: Partial<Scenarios> = {}): Siz
         moved: {
           sortsFirst: {
             production: { ...still, moved: 104, p95: 215, max: 387 },
-            prototype: still,
             prototypeReloaded: { ...still, moved: 5, max: 224 },
           },
-          sortsLast: { production: still, prototype: still, prototypeReloaded: still },
+          sortsLast: { production: still, prototypeReloaded: still },
         },
         pageByPage: {
           production: {
@@ -126,7 +146,7 @@ function size(notes: number, scale: number, patch: Partial<Scenarios> = {}): Siz
           },
           prototype: { steps: 2, notes: 600, movedAtLeastOnce: 0, worstStep: still },
         },
-        prototype: { pollSeconds: 2, shownAfterMs: 1300 },
+        prototype: { pollSeconds: 2, shownAfterMs: 1300, moved: still },
       },
       concurrent: {
         clients: 3,
@@ -192,16 +212,18 @@ function size(notes: number, scale: number, patch: Partial<Scenarios> = {}): Siz
         cold: {
           text: t(130, 140),
           firstNotes: t(200, 210),
+          drawnAfterText: t(70, 80),
           allNotes: t(330, 360),
           answers: t(150, 160),
-          requests: 5,
+          requests: stat(4, 4),
         },
         warm: {
           text: t(90, 95),
           firstNotes: t(120, 130),
+          drawnAfterText: t(30, 40),
           allNotes: t(240, 250),
           answers: t(140, 150),
-          requests: 5,
+          requests: stat(4, 4),
         },
         status: 'team/platform: 600 of 600 notes shown.',
         rows: { listed: 615, inDocument: 41 },
@@ -216,7 +238,12 @@ function results(sizes: SizeResult[], commit = 'a'.repeat(40)): Results {
     schema: 1,
     date: '2026-12-23T08:00:00.000Z',
     revision: { commit, dirty: false },
-    binary: 'exograph 0.1.0',
+    binary: {
+      version: 'exograph 0.1.0',
+      sha256: '0123456789abcdef'.repeat(4),
+      built: '2026-12-23T07:00:00.000Z',
+      servesCheckoutUi: true,
+    },
     browser: 'Chromium 161 (headless)',
     machine: {
       cpu: 'Test CPU',
@@ -252,8 +279,22 @@ describe('the report', () => {
 
   it('states the revision, the machine and its load, and how many samples each timing has', () => {
     const text = renderReport(results([size(1000, 1)]));
-    expect(text).toContain(`- Revision: \`${'a'.repeat(40)}\``);
+    expect(text).toContain(
+      `- Revision of the checkout the benchmark ran from: \`${'a'.repeat(40)}\`\n`,
+    );
     expect(text).not.toContain('uncommitted');
+    expect(text).toContain(
+      "- Server: `exograph 0.1.0`, the binary the run was given (sha256 `0123456789abcdef`, built 2026-12-23T07:00:00.000Z); it serves this checkout's build of the UI. The binary does not name the revision it was built from.\n",
+    );
+    expect(text).toContain(
+      '- Roots: 1,000 notes. The opt-in root of 100,000 notes (`--with-100k`) was not part of this run\n',
+    );
+    expect(renderReport(results([size(1000, 1), size(100_000, 1)]))).toContain(
+      '- Roots: 1,000 notes, 100,000 notes\n',
+    );
+    const other = results([size(1000, 1)]);
+    if (other.binary) other.binary.servesCheckoutUi = false;
+    expect(renderReport(other)).toContain("the page it serves is NOT this checkout's build");
     expect(text).toContain('- Machine: Test CPU, 8 cores, 32 GB memory, linux 6 x64');
     expect(text).toContain('Load average when the run began: 1.3, 1.0, 0.5');
     expect(text).toContain('5 cold samples');
@@ -269,18 +310,29 @@ describe('the report', () => {
     expect(text).toContain('| 1,000 | warm | 340 / 350 | 380 / 390 | 370 / 380 |');
     expect(text).toContain('| 10,000 | cold | 2,280 / 2,400 | 2,520 / 2,640 | 2,460 / 2,580 |');
     expect(text).toContain(
-      '| 1,000 | cold | 400 / 450 | 500 / 600 | 700 / 800 | 200 / 250 | 5 | 781 KiB | 1,000 |',
+      '| 1,000 | cold | 400 / 450 | 500 / 600 | 110 / 130 (4) | 700 / 800 | 8 | 781 KiB | 1,000 |',
+    );
+    expect(text).toContain(
+      '| 1,000 | warm | 400 / 450 | 500 / 600 | 110 / 130 (4) | 700 / 800 | 7 (7 to 8) | 781 KiB | 1,000 |',
     );
     expect(text).toContain(
       '| 1,000 | 4,000 | team/platform, 600 | 1,048 | 557 KiB | 2.0 MiB | 40 ms | 90 ms |',
     );
-    expect(text).toContain('| 1,000 | 150 (3 requests) | 60 (1 request) | 2.0 / 3.0 | 5 | 0 |');
+    expect(text).toContain(
+      '| 1,000 | 150 (3 requests) | 60 (1 request) | 2.0 / 3.0 | 5 | 0 | 800 |',
+    );
+    expect(text).toContain('- 1,000 notes, `team/payments`: "team/payments, 200 notes"\n');
     expect(text).toContain(
       '| 1,000 | with the writer | production | 15 | 9 complete, 6 restarted | 780 / 1,000 | 1,100 / 1,400 | 8 / 11 |',
     );
     expect(text).toContain(
-      '| 1,000 | sorts first in its folder | 104 of 600 (p95 215, most 387 px) | 0 of 600 (p95 0.0, most 0.0 px) | 5 of 600 (p95 0.0, most 224 px) |',
+      '| 1,000 | with the writer | prototype, one page alone | 5 | 5 restarted | first notes 220 / 270 | 620 / 750 | started again 1 / 1 times |',
     );
+    expect(text).toContain(
+      '| 1,000 | sorts first in its folder | 104 of 600 (p95 215, most 387 px) | 5 of 600 (p95 0.0, most 224 px) |',
+    );
+    // The open prototype page's own figures end the write's row.
+    expect(text).toContain('| no | 580 | 1,300 ms | 0 of 600 (p95 0.0, most 0.0 px) |');
     expect(text).toContain(
       '| 1,000 | production | 3 | 399 of 600 | 396 of 600 (p95 0.0, most 0.0 px) |',
     );
@@ -288,7 +340,7 @@ describe('the report', () => {
       '| frame planned, painted and drawn by the browser at 0.7 (titles and edges) | 69 (590 drawn) |',
     );
     expect(text).toContain(
-      '| 1,000 | cold | 130 / 140 | 200 / 210 | 330 / 360 | 500 / 600 | 5 | 600 | 41 of 615 |',
+      '| 1,000 | cold | 130 / 140 | 200 / 210 | 330 / 360 | 70 / 80 | 90 / 140 | 4 | 600 | 41 of 615 |',
     );
     for (const heading of [
       '## Regressions',
@@ -369,6 +421,13 @@ describe('the report', () => {
     expect(found.map((r) => r.text)).toContain(
       'one page of a listing: p95 258 ms, 6.0 times the 43 ms at 1,000 notes.',
     );
+    // Measured once in a run: no percentile is named.
+    expect(found.map((r) => r.text)).toContain(
+      'first focus of the largest vault (measured once): 900 ms, 6.0 times the 150 ms at 1,000 notes.',
+    );
+    expect(found.map((r) => r.text)).toContain(
+      'first page of a listing after a write (measured once): 432 ms, 6.0 times the 72 ms at 1,000 notes.',
+    );
     // Six times ten milliseconds is not a hundred more: too small to count.
     expect(found.some((r) => r.text.startsWith('one write by an assistant'))).toBe(false);
     // The frame interval did not change with the size.
@@ -430,7 +489,7 @@ describe('the report', () => {
           outcomes: { stale: 5 },
           firstNotes: null,
           ready: null,
-          restarts: stat(9, 9),
+          restarts: stat(8, 8),
           held: 200,
         },
       },
@@ -440,13 +499,13 @@ describe('the report', () => {
     });
     const lines = truncations(results([size(1000, 1), capped]));
     expect(lines).toEqual([
-      '- 1,000 notes, one new write: three seconds later the open page still read "team/platform, 600 notes"; after a reload it read "team/platform, 601 notes". The page does not look for changes.',
+      '- 1,000 notes, one new write: 4.2 seconds later the open page still read "team/platform, 600 notes"; after a reload it read "team/platform, 601 notes". The page does not look for changes.',
       '- 10,000 notes, a note\'s link open: the page holds 2,000 of 10,000 notes, and 6 folders of the focused vault are named in the tree as not loaded. It says: "2000 notes loaded" "team/platform has 6,000 notes; 2,000 are drawn."',
       "- 10,000 notes: a link to `services/note-000001.md`, past the first 2,000 notes of its vault by path, opened no note panel. The page held 2,000 notes and the note was not among them; nothing on the page says the link's note is missing.",
       '- 10,000 notes, after switching scope to a second vault with the first still in view: "team/payments has 2,000 notes; 0 are drawn. Pick a folder."',
-      '- 10,000 notes, one new write: three seconds later the open page still read "team/platform, 600 notes"; after a reload it read "team/platform, 601 notes". The page does not look for changes.',
+      '- 10,000 notes, one new write: 4.2 seconds later the open page still read "team/platform, 600 notes"; after a reload it read "team/platform, 601 notes". The page does not look for changes.',
       "- 10,000 notes, pages reloading while an assistant writes every 400 ms: 15 of 15 loads ended without the vault's listing (200 notes held; The server refused this).",
-      '- 10,000 notes, the prototype under the same writes: 5 of 5 loads gave up listing after 9 restarts and kept the 200 notes they had, marked as possibly out of date.',
+      '- 10,000 notes, the prototype under the same stream of writes: 5 of 5 loads stopped listing after starting again 8 times and kept the 200 notes they had, marked as possibly out of date.',
       '- 10,000 notes, the prototype on the same vault says: "team/platform: 2,000 of 6,000 notes shown. The map keeps at most 2,000 notes."',
     ]);
     expect(renderReport(results([size(1000, 1), capped]))).toContain(lines[2]);
@@ -458,8 +517,12 @@ describe('the report', () => {
     expect(lines[0]).toContain(
       '35 ms a page and 25 ms for the overview at 1,000 notes; 210 ms a page and 150 ms for the overview at 10,000 notes',
     );
-    expect(lines[1]).toContain('200 of 500 ms (40%) over 5 requests at 1,000 notes');
-    expect(lines[2]).toContain('200 ms against 500 ms at 1,000 notes');
+    // The overview checks no cursor: the cursor's digest is not named as the cost.
+    expect(lines[0]).toContain('The overview checks no cursor and costs as much as a page');
+    expect(lines[0]).not.toContain('index_heads');
+    // Only what the panel waited for, and both pages from the same moment.
+    expect(lines[1]).toContain('110 of 500 ms (22%) over 4 requests at 1,000 notes');
+    expect(lines[2]).toContain('70 ms against 90 ms at 1,000 notes');
     expect(lines[3]).toContain(
       'the first page after a write took 72 ms against 35 ms before, and answers were as quick as before 2,400 ms after the write',
     );
@@ -467,7 +530,7 @@ describe('the report', () => {
       'at 1,000 notes 9 complete, 6 restarted of 15 loads (without the writer: 15 complete)',
     );
     expect(lines[5]).toContain(
-      'one new note moved 104 of 600 drawn notes in the production layout (0 in the open prototype, 5 after its reload), and drawing page by page would have moved 399 of 600 (prototype: 0)',
+      "one new note moved 104 of 600 drawn notes in the production layout (0 of 600 in the open prototype page, 5 in the prototype's layout after a reload), and drawing page by page would have moved 399 of 600 (prototype: 0)",
     );
     expect(lines[6]).toContain(
       "with 590 of 600 held notes in view on a 1,000-note root, 1.4 ms on the engine's clock and 69 ms once the browser has drawn it",
@@ -479,6 +542,23 @@ describe('the report', () => {
         ]),
       ),
     ).toEqual([]);
+  });
+
+  it('says so when a written note is past the cap, instead of comparing nothing', () => {
+    const base = size(10_000, 6).scenarios.write;
+    const none = { ...still, added: 0 };
+    const capped = size(10_000, 6, {
+      write: {
+        ...base,
+        moved: {
+          sortsFirst: { production: still, prototypeReloaded: still },
+          sortsLast: { production: none, prototypeReloaded: none },
+        },
+      },
+    });
+    expect(renderReport(results([capped]))).toContain(
+      '| 10,000 | sorts last in the vault | not drawn: the note is past the cap | not drawn: the note is past the cap |',
+    );
   });
 
   it('names the scenarios that did not finish, and leaves their tables out', () => {
@@ -500,7 +580,9 @@ describe('the report', () => {
     const found = measures(size(1000, 1).scenarios);
     expect(found.get('Atlas opened cold: fit view drawn')).toBe(430);
     expect(found.get('frame interval while moving, discs')).toBe(16.8);
-    expect(found.size).toBe(15);
+    expect(found.get('first focus of the largest vault (measured once)')).toBe(150);
+    expect(found.get('first page of a listing after a write (measured once)')).toBe(72);
+    expect(found.size).toBe(18);
     expect(measures({}).size).toBe(0);
     expect(summarize([1, 2, 3])?.p95).toBe(3);
   });

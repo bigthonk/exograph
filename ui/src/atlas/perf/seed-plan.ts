@@ -4,7 +4,7 @@
 // root. A root is named by its count of derived notes; the same count always gives the
 // same files. Nothing here is real data.
 //
-// Pure: seed.mjs writes what this plans, and the tests read the plan without a disk.
+// Pure: harness.mjs writes what this plans, and the tests read the plan without a disk.
 
 /** The person the benchmark's pages are signed in as. */
 export const PERSON = 'person:ada';

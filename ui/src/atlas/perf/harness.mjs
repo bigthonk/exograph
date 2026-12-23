@@ -15,7 +15,7 @@ import {
 } from 'node:fs';
 import { createServer, request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
-import { dirname, extname, join, normalize, resolve } from 'node:path';
+import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
@@ -282,11 +282,27 @@ export async function buildPrototype(outDir) {
   const { build } = await import('vite');
   const { default: react } = await import('@vitejs/plugin-react');
   const { default: tailwindcss } = await import('@tailwindcss/vite');
+  // Vite's development server (loadModules) sets NODE_ENV to development, and a build
+  // in the same process would then bundle React's development build. The page is
+  // measured against the production build of the app, so it is built as one.
+  const before = process.env.NODE_ENV;
+  process.env.NODE_ENV = 'production';
+  try {
+    await buildFor(build, [react(), tailwindcss()], outDir);
+  } finally {
+    if (before === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = before;
+  }
+  return join(outDir, 'src', 'atlas', 'perf', 'progressive', 'index.html');
+}
+
+async function buildFor(build, plugins, outDir) {
   await build({
     root: UI,
     configFile: false,
+    mode: 'production',
     logLevel: 'warn',
-    plugins: [react(), tailwindcss()],
+    plugins,
     build: {
       outDir,
       emptyOutDir: true,
@@ -298,7 +314,6 @@ export async function buildPrototype(outDir) {
       rollupOptions: { input: join(here, 'progressive', 'index.html') },
     },
   });
-  return join(outDir, 'src', 'atlas', 'perf', 'progressive', 'index.html');
 }
 
 /**
@@ -337,7 +352,8 @@ export async function servePrototype(outDir, page) {
     response.setHeader('Content-Security-Policy', CSP);
     response.setHeader('Referrer-Policy', 'no-referrer');
     let path = normalize(join(outDir, url.pathname));
-    if (!path.startsWith(outDir) || !existsSync(path) || statSync(path).isDirectory()) path = page;
+    const inside = path.startsWith(outDir.endsWith(sep) ? outDir : outDir + sep);
+    if (!inside || !existsSync(path) || statSync(path).isDirectory()) path = page;
     response.setHeader('Content-Type', TYPES[extname(path)] ?? 'application/octet-stream');
     createReadStream(path).pipe(response);
   });

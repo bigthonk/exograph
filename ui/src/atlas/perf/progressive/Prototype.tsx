@@ -38,8 +38,11 @@ const LANDED_MS = 250;
 
 declare global {
   interface Window {
-    /** With `?perf`: whether the map's scene holds a note, for the benchmark. */
-    __exographProgressive?: { has: (vault: string, note: string) => boolean };
+    /** With `?perf`, for the benchmark: whether the map's scene holds a note, and where each note is. */
+    __exographProgressive?: {
+      has: (vault: string, note: string) => boolean;
+      places: () => Array<[key: string, x: number, y: number, r: number]>;
+    };
   }
 }
 
@@ -169,6 +172,7 @@ export function Prototype({ api, readable, initialVault, pollSeconds }: Prototyp
     if (!new URLSearchParams(window.location.search).has('perf')) return;
     window.__exographProgressive = {
       has: (vault, note) => scene.notes.has(noteKey(vault, note)),
+      places: () => [...scene.notes.values()].map((n) => [n.key, n.x, n.y, n.r]),
     };
   }, [scene]);
 
