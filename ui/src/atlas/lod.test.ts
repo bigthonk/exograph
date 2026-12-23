@@ -263,8 +263,10 @@ describe('level of detail', () => {
     // No jump where the two rules meet.
     expect(keptInside(4, 100, 400)).toBe(54);
     expect(keptInside(3, 100, 400)).toBe(53);
-    // Wider than the canvas: it stays centred on its island.
+    // Too wide to keep 4px of sea on both sides: it stays centred on its island.
     expect(keptInside(20, 500, 400)).toBe(20);
+    expect(keptInside(20, 393, 400)).toBe(20);
+    expect(keptInside(20, 392, 400)).toBe(200);
   });
 
   it('names a vault at the side of the canvas in full', () => {

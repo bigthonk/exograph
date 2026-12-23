@@ -631,10 +631,11 @@ it. If two vault names would overlap, the later one in vault-id order is
 hidden until zoom or hover, and its accessible tree item still carries
 the name. The hovered vault's name comes before every other, and then the
 focused vault's (the one under the middle of the canvas when none is
-chosen): a name either would overlap is the one hidden. A name is moved in
-from the side of the canvas so that it is not cut there, as far as it can
-go and still lie over the centre of its island; a name wider than the
-canvas stays centred on its island. Folder names hide before vault names.
+chosen): a name that would overlap either of them is hidden. A name is
+moved in from the side of the canvas so that it is not cut there, as far
+as it can go and still lie over the centre of its island; a name too wide
+to keep 4px of sea on both sides stays centred on its island. Folder names
+hide before vault names.
 
 Pan and zoom:
 

@@ -99,7 +99,7 @@ const EDGE = 4;
 /**
  * Where a name centred on `anchor` goes so that the side of the canvas does not cut it:
  * moved inwards, but never off the point it names, so it leaves the canvas with its
- * island. A name wider than the canvas stays where it is.
+ * island. A name too wide to keep the sea on both sides stays where it is.
  */
 export function keptInside(anchor: number, width: number, viewportWidth: number): number {
   const half = width / 2;

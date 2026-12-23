@@ -148,9 +148,10 @@ test.describe('one note across the views', () => {
 /**
  * What is wrong with how the tab bar shows that it goes on: a side past which a tab is out
  * of sight is marked and fades, no other side is, and the current tab is clear of the fade.
+ * After a scroll by hand the current tab may be anywhere: `current: false` leaves it out.
  */
-function tabBarProblems(tabs: Locator): Promise<string[]> {
-  return tabs.evaluate((bar) => {
+function tabBarProblems(tabs: Locator, { current: held = true } = {}): Promise<string[]> {
+  return tabs.evaluate((bar, held) => {
     const FADE = 24;
     const CLEAR = 32;
     const box = bar.getBoundingClientRect();
@@ -168,6 +169,8 @@ function tabBarProblems(tabs: Locator): Promise<string[]> {
     }
     // The fade is a mask over the bar itself, so it stays put while the tabs scroll: whole
     // up to the last 24px before a marked side, and from there to nothing at the side.
+    // The text is Chromium's, of the gradient Tailwind 4.3 writes: a change of either may
+    // need this line changed with no fault in the bar.
     const mask = getComputedStyle(bar).maskImage;
     if ((mask !== 'none') !== (marked !== '')) problems.push(`marked "${marked}", mask ${mask}`);
     for (const side of ['left', 'right']) {
@@ -178,10 +181,10 @@ function tabBarProblems(tabs: Locator): Promise<string[]> {
         problems.push(`the ${side} side: marked "${marked}", mask ${mask}`);
       }
     }
-    // Brought into sight, the current tab stops 32px short of a side that goes on.
+    // Brought into sight, the current tab stops at least 32px short of a side that goes on.
     const current = bar.querySelector('[aria-current="page"]')?.getBoundingClientRect();
     if (!current) problems.push('no current tab');
-    else {
+    else if (held) {
       if (marked.includes('left') && current.left < box.left + CLEAR - 1) {
         problems.push(`the current tab starts at ${String(current.left)}, too near the fade`);
       }
@@ -190,7 +193,7 @@ function tabBarProblems(tabs: Locator): Promise<string[]> {
       }
     }
     return problems;
-  });
+  }, held);
 }
 
 /** An address with no space to break at, as a drift reason names it. */
@@ -231,6 +234,15 @@ test.describe('on a narrow display', () => {
       // The first tab has nothing before it, the last nothing after it.
       const side = title === 'Atlas' ? /^right$/ : title === 'Setup' ? /^left$/ : /left|right/;
       await expect(tabs).toHaveAttribute('data-more', side);
+      if (title === 'Review') {
+        // Brought in from the right, after Atlas: it stops 32px short of that side, no more.
+        const gap = await tab.evaluate(
+          (link) =>
+            (link.parentElement?.getBoundingClientRect().right ?? 0) -
+            link.getBoundingClientRect().right,
+        );
+        expect(Math.abs(gap - 32), `Review stops ${String(gap)}px short`).toBeLessThanOrEqual(1);
+      }
       const spill = await page.evaluate(
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
       );
@@ -335,19 +347,24 @@ test.describe('on a narrow display', () => {
       () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
     );
     await expect(tabs).toHaveAttribute('data-more', 'right');
+    // The mark and the mask both follow; the current tab is wherever the hand left it.
+    const follows = () => expect.poll(() => tabBarProblems(tabs, { current: false })).toEqual([]);
     await tabs.evaluate((bar) => {
       bar.scrollLeft = bar.scrollWidth;
     });
     await expect(tabs).toHaveAttribute('data-more', 'left');
+    await follows();
     await tabs.evaluate((bar) => {
       bar.scrollLeft = 120;
     });
     await expect(tabs).toHaveAttribute('data-more', 'left right');
+    await follows();
     // Only the bar's own padding scrolled away: every tab is still whole.
     await tabs.evaluate((bar) => {
       bar.scrollLeft = 6;
     });
     await expect(tabs).toHaveAttribute('data-more', 'right');
+    await follows();
   });
 
   test('a drift reason with a long code:// address wraps inside its card', async ({ page }) => {
