@@ -32,6 +32,7 @@
 mod api;
 pub mod args;
 pub mod clients;
+mod demo;
 mod events;
 pub mod fit;
 pub mod init;

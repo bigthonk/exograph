@@ -465,7 +465,9 @@ tests check it.
   twin's `ui` flag to be false. In-process tests substitute the native usage
   text only for a complete copy of the twin's usage suffix. The
   [executable comparison](../exograph/NOTES.md#the-binary-against-the-twin)
-  checks the exact two changes to the text.
+  checks both changes, the demo entry and the clarified default root.
+- The scripted `demo` command is part of the distributed Rust rewrite (#469).
+  Native Rattle keeps the underlying tools and has no demo command.
 - `ROOT_ENV` is the string `"EXOGRAPH_ROOT"`, written in `args.rt`, so the parser does
   not call `exo_config`. The twin reads `exo_config::init::ROOT_ENV`, which holds the
   same name.

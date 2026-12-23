@@ -6,8 +6,8 @@
 
 use crate::args::{parse_args, Command, Who};
 
-// Only the dialect twin has the Inspector. The executable comparison pins
-// both exact help hunks. Here the complete usage suffix must be present,
+// Only the dialect twin has the demo and Inspector. The executable comparison
+// pins all four exact help hunks. Here the complete usage suffix must be present,
 // and every byte before it (including usage diagnostics) must still match.
 #[unconfined]
 fn native_usage(bytes: Vec<u8>) -> Vec<u8> {

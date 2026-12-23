@@ -171,12 +171,17 @@ fn mark(binary: &Path, program: Program, group: &str, why: &str, only: &str) {
         let text = |value: Option<&Value>| value.map(exo_json::to_string);
         let found = text(Some(&value));
         // The skeleton does what the rewrite's mark says, where it has none of its own.
-        let like_rewrite = skeleton && kept.iter().any(|m| text(m.get("rewrite")) == found);
+        let original = node.get("expect").unwrap_or(&Value::Null);
+        let matches = |m: &Value| text(Some(&exo_compat::rewrite(original, m))) == found;
+        let like_rewrite = skeleton && kept.iter().any(matches);
         if text(node.get("expect")) == found || like_rewrite {
             if own.is_none() {
                 continue;
             }
             println!("{place}: no longer differs");
+        } else if own.as_ref().is_some_and(matches) {
+            // Preserve a compact help mark when it still describes the change.
+            continue;
         } else {
             let mark = ObjectBuilder::new()
                 .field("why", why)

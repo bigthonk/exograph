@@ -6,7 +6,7 @@ binary `exograph`, is the crate `exograph`. Ported from the reference's `src/mai
 duties `exo_mcp` leaves to the binary (`fit_answer` from `src/mcp/support.rs`,
 `without_root_paths` from `src/mcp/mod.rs`, the serve functions of `src/mcp/server.rs`
 and `src/mcp/http.rs`) and `status` (`src/mcp/tools/status.rs`) for a root that has no
-index. Depends on `exo_access`, `exo_config`, `exo_hash`, `exo_http`, `exo_json`, `exo_mcp` and
+index. Depends on `exo_access`, `exo_config`, `exo_hash`, `exo_http`, `exo_json`, `exo_mcp`, `exo_vault` and
 `exo_write`; not on `exo_notes` or `exo_history`. Std only.
 
 ## State
@@ -21,6 +21,7 @@ library has `const_eval = True` for its `Duration` constant and its test static.
 | Command | Today |
 |---|---|
 | `--help`, `--version`, every usage error | the reference's bytes and exit codes |
+| `demo` | Offline handoff in a private temporary root. A fresh session searches, reads the note and follows its citation. See difference 16. |
 | `init` | as the reference; `claude` and `codex` are started through the `Runner` it is given (see "Starting a program") |
 | `credential issue`, `revoke`, `list` | as the reference, through `exo_access` |
 | `serve` (stdio) | a full MCP session through `exo_mcp`; `status` answered, seven tools refused as not built |
@@ -299,6 +300,13 @@ which the skeleton never is.
     gives the README's first prompt, which names Exograph (`init::FIRST_PROMPT`,
     `tests/first_prompt.rs`), where the reference ends with "ask it to remember
     something": Claude Code took that for its own memory.
+
+16. **The offline demo (#469).** The reference tag predates the command. The
+    demo entry and clarified default root are recorded in `fixtures/compat/usage.json`.
+    The complete program in both builds writes through `note_append`, which
+    initializes the vault with `exo_write::GitSkeleton`. With no Git executable
+    the demo still works, where the later original would fail. The tool-less
+    skeleton reports the missing tool and removes its temporary root.
 
 ## std APIs
 

@@ -36,7 +36,14 @@ nothing was lost.
 - The fixtures can be recorded again from the tag at any time
   (`fixtures/compat/README.md`), also after `src/` is gone.
 - `exograph demo` (#365) came to `src/` after the freeze. The tag stays where it is, so
-  the fixtures do not have the command, and the rewrite does not have it yet. The rewrite
-  needs it before the original is removed (#352).
+  the original help stays in the fixture and its `differs` entry pins both changes.
+  The distributed Rust rewrite carries the demo (#469) in both Cargo and Bazel builds.
+  Native Rattle verifies the underlying tools and omits the scripted walkthrough,
+  which is an introduction for users of the distributed binary. Its binary comparison
+  checks the precise difference in help.
+- Before retiring the original (#352), run `cargo test --locked --release -p exograph
+  --test demo --test site` in `rattle/rust`. These tests exercise the installed command
+  and the website story without the original binary. Keep them with the product when
+  moving the workspace and adjust the paths to the shared fixtures and site.
 - The fixtures hold what the original did, its mistakes included. Making the rewrite do better is
   a deliberate difference, written down in the crate's `NOTES.md`.

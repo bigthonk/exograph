@@ -25,7 +25,7 @@ use crate::tools::{NoTools, SessionInfo, ToolSet, ToolSource};
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
 /// A new empty directory.
-fn temp_dir(what: &str) -> PathBuf {
+pub(crate) fn temp_dir(what: &str) -> PathBuf {
     let n = NEXT.fetch_add(1, Ordering::SeqCst);
     let dir = std::env::temp_dir().join(format!("exo_cli-{}-{n}-{what}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -79,6 +79,10 @@ fn commands_parse_as_the_reference_parses_them() {
         (vec!["--version"], Command::Version),
         (vec!["-V"], Command::Version),
         (vec!["--help"], Command::Help),
+        (vec!["demo", "-h"], Command::Help),
+        (vec!["demo"], Command::Demo { same_client: false, without_correction: false, json: false }),
+        (vec!["demo", "--json", "--without-correction", "--same-client"],
+            Command::Demo { same_client: true, without_correction: true, json: true }),
         (vec!["-h"], Command::Help),
         (vec!["help"], Command::Help),
         (vec!["sync", "--help"], Command::Help),
@@ -175,6 +179,7 @@ fn commands_parse_as_the_reference_parses_them() {
 fn usage_errors_have_the_reference_text() {
     let cases: Vec<(Vec<&str>, &str)> = vec![
         (vec![], "no command given"),
+        (vec!["demo", "--root", "real"], "unexpected demo argument \"--root\""),
         (vec!["index"], "unknown command \"index\""),
         (vec!["credential"], "`credential` needs issue, revoke or list"),
         (vec!["credential", "mint"], "unknown credential command \"mint\""),
@@ -295,8 +300,8 @@ fn help_and_version() {
     // The usage text names every command and ends with a line end.
     assert!(USAGE.starts_with("exograph: an MCP-first, code-aware memory engine\n\nUsage:\n"));
     assert!(USAGE.ends_with("--agent <name> means --as agent:<name>.\n"));
-    assert_eq!(USAGE.lines().count(), 56);
-    assert_eq!(USAGE.len(), 3939);
+    assert_eq!(USAGE.lines().count(), 59);
+    assert_eq!(USAGE.len(), 4178);
 }
 
 #[test]

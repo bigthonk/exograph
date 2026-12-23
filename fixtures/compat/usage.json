@@ -67,6 +67,15 @@
        "--agent <name> means --as agent:<name>.",
        ""
       ]
+     },
+     "differs": {
+      "why": "exo_cli/16",
+      "root_default": "Commands with --root default to $EXOGRAPH_ROOT, or ~/exograph when that is unset.",
+      "after_usage": [
+       "  exograph demo [--same-client] [--without-correction] [--json]",
+       "      Replay a launch decision offline with simulated clients in a temporary root.",
+       "      Use a new session of the same client, omit the correction or print the JSON replay."
+      ]
      }
     },
     {"run":["-h"],"expect":{"exit":0,"stdout":["{usage}",""]}},

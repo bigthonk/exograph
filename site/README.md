@@ -20,7 +20,8 @@ Then open <http://127.0.0.1:8000/>.
 
 ## Checks
 
-`cargo test --test site` checks the page without a network or a browser:
+From `rattle/rust`, run `cargo test --locked -p exograph --test site` to check
+the page without a network or a browser.
 
 - the lines it prints are the ones the program writes for the demo's story
   (`demo/memory/replay-v1.json`), with Claude Code in place of Scout, Cursor in place of
@@ -35,7 +36,8 @@ Then open <http://127.0.0.1:8000/>.
 
 - **The address.** `https://bigthonk.github.io/exograph/` is assumed, not decided: link
   previews and the canonical link need a full address. If the site goes elsewhere, change
-  it in `index.html` and in `BASE` in `tests/site.rs`.
+  it in `index.html` and in `BASE` in `rattle/rust/crates/exograph/tests/site.rs`
+  and `tests/site.rs` while the original is still present.
 - **The social card.** `social/card.svg` is the source. After an edit, render it with
   Chrome (its text uses Inter when installed, else the system's font):
   `chrome --headless --hide-scrollbars --window-size=1200,630 --screenshot=site/social/card.png "file://$PWD/site/social/card.svg"`
