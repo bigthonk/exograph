@@ -28,7 +28,7 @@ class Line:
         self.start, self.end, self.targets, self.words = start, end, targets, words
         span = "@effective[%s,%s) " % (start, end) if end else ""
         if stale:
-            span = "@effective[2026-12-01,2026-12-02) " + (span or "@effective:%s " % start) + "not @effective: this "
+            span = "@effective[2026-12-01,2026-12-02) " + (span or "@effective:%s " % start) + "not @effective: this, @effective:20261207 or @effective:2026-13 "
         points = "".join(" [[N#^%s]]" % t.id for t in targets)
         self.text = "- [%s] %s%s%s #%s (by:%s %s)%s" % (
             category, span, words, points, provenance, kind, start, " (%s)" % start if dated else "")
@@ -195,8 +195,8 @@ class Properties(unittest.TestCase):
             yield lines, answer, alone
 
     def only(self, line, lines):
-        """True when no other line holds the words of `line`."""
-        return not any(line.words in x.text for x in lines if x is not line)
+        """True when no other line holds all the words of `line`."""
+        return not any(all(word in x.text for word in line.words.split()) for x in lines if x is not line)
 
     def test_an_inference_can_keep_an_answer_back_and_never_give_one(self):
         kept = held_back = 0
@@ -289,9 +289,10 @@ class Properties(unittest.TestCase):
             self.assertEqual((answer["state"], {x["id"].split("^")[1] for x in answer["current"]}),
                              ("disputed", {first.id, withdrawn.id}))
         nine = line("fact", "apple", "inferred", 1)   # objected to, then replaced; the objection is not
-        doubt = line("contradiction", "apple", "inferred", 2, nine)
-        noon = line("supersedes", "apple", "stated", 3, nine)
-        self.assertEqual(ask([nine, doubt, noon])["reason"], "open_objection")
+        doubt = line("contradiction", "pear", "inferred", 2, nine)
+        noon = line("supersedes", "fig", "stated", 3, nine)
+        for words, reason in (("apple", "open_objection"), ("fig", "open_objection"), ("pear", "indirect")):
+            self.assertEqual(ask([nine, doubt, noon], words)["reason"], reason)
         seen = line("endorsed", "plum", "stated", 2, first)   # a line that the matches do not lead to
         other = line("fact", "pear", "stated", 2)
         joint = line("supersedes", "pear", "stated", 3, seen, other)

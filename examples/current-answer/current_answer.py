@@ -50,8 +50,9 @@ REASONS = {
     "incomplete": "not everything could be read and checked; a narrower question may do",
 }
 
-# An @effective token, with the end date it gives, if any.
-EFFECTIVE = re.compile(r"@effective(?::DATE|\[\s*DATE\s*,\s*(DATE)?\s*\))".replace("DATE", r"\d{4}(?:-\d\d){0,2}"))
+# An @effective token as the server reads it: a day alone, or a first day and perhaps an end.
+EFFECTIVE = re.compile(r"@effective(?::(DATE)\b|\[(DATE),[ \t]*(DATE)?\))".replace(
+    "DATE", r"[0-9]{4}(?:-[0-9]{2}(?:-[0-9]{2})?)?"))
 
 
 class Moved(Exception):
@@ -68,6 +69,19 @@ class ToolError(Exception):
 def first_day(date):
     """`2026` and `2026-12` start on their first day (contract 4.2)."""
     return (date + "-01-01")[:10] if len(date) == 4 else (date + "-01")[:10]
+
+
+def is_date(date):
+    try:
+        return bool(datetime.date.fromisoformat(first_day(date)))
+    except ValueError:
+        return False
+
+
+def said(obs):
+    """What the server says of a line, not in the line itself, wherever it is written."""
+    return (obs["author"], obs.get("valid"), obs.get("superseded_by"), obs["pointers"], obs["sources"],
+            [(a["anchor"], a["drift"]) for a in obs["anchors"]])
 
 
 def key_of(loc):
@@ -141,8 +155,8 @@ class Line:
         if self.start is None and obs["pointers"] and obs.get("written"):
             self.start = first_day(obs["written"])
         self.end = valid.get("to")
-        spans = EFFECTIVE.findall(quote)
-        self.end_written = bool(spans and spans[-1])   # the last one counts (contract 4.2)
+        spans = [span for span in EFFECTIVE.findall(quote) if all(map(is_date, filter(None, span)))]
+        self.end_written = bool(spans and spans[-1][2])   # the last one counts (contract 4.2)
         # The line and its links tell the same story twice; both must be whole. (Links name
         # each target once, however often the line does.)
         self.edges_agree = (
@@ -306,12 +320,11 @@ class Reader:
                 self.same(o["loc"])
                 line = self.lines.get(key_of(o["loc"]))
                 if (line_id(rows.get(at, "")) != o["loc"]["line_id"]
-                        or line and any(o.get(k) != line.obs.get(k) for k in ("valid", "superseded_by"))):
+                        or line and said(o) != said(line.obs)):
                     raise Moved(key_of(o["loc"]))
         for key, line in self.lines.items():
             note = self.notes.get(note_of(line.obs["loc"]))
-            at = line.obs["loc"]["lines"][0]
-            if note and (note[1].get(at) != line.obs or note[0].get(at) != line.quote):
+            if note and note[0].get(line.obs["loc"]["lines"][0]) != line.quote:
                 raise Moved(key)
         for (key, at), loc in self.seen.items():
             note = self.notes.get(note_of(loc))

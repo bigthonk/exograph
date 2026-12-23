@@ -309,10 +309,13 @@ class Trust(unittest.TestCase):
             before, _, after = body["text"].rpartition("- [supersedes]")
             body["text"] = before + "  - [supersedes]" + after
 
+        def another_author(body):   # the root's configuration changed
+            daily(body)[1]["author"] = {**daily(body)[1]["author"], "kind": "ai"}
+
         def drift(body):   # a repository moves apart from the note
-            daily(body)[0]["anchors"] = [{"anchor": "code://a", "drift": "gone"}]
+            daily(body)[1]["anchors"] = [{"anchor": "code://a", "drift": "gone"}]
         for change in (without_a_place, another_place, a_place_without_it, no_replacement,
-                       one_replacement, moved, one_line_moved, no_marker, another_indent, drift):
+                       one_replacement, moved, one_line_moved, no_marker, another_indent, drift, another_author):
             with self.subTest(change.__name__):
                 self.assert_whole_note_refused(change)
 
