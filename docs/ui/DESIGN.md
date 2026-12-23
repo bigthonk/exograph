@@ -677,7 +677,7 @@ come from `ticks` on the graph answer.
 **Compare** (#417), in the scrubber, opens the selected note's changes as a
 sheet over the map: a line and the line that replaced it, side by side, each
 with its author, its evidence and three dates kept apart: when it applies
-(`valid`), when it was said (`date`) and the day of its stamp (`written`). A
+(`valid`), when it was said (`date`) and the date of its stamp (`written`). A
 date that is missing is said to be unknown. On the scrubber's day each side
 says whether it applies and whether its stamp is of that day or before, and a
 line that applies on a day before its stamp is called out: the view shows what

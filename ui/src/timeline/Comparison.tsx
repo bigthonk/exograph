@@ -18,8 +18,9 @@ import {
 } from 'react';
 import { Link } from 'react-router';
 
+import type { ApiError } from '../api/client';
 import type { NoteLoc, ReadResult } from '../api/generated';
-import { useToolQuery, type ToolQuery } from '../api/hooks';
+import { useToolQuery } from '../api/hooks';
 import { useApi, useReadySession } from '../app/session-context';
 import { asOfDay } from '../atlas/day';
 import { decisionText } from '../atlas/decisionText';
@@ -74,6 +75,8 @@ import {
   type WordPart,
 } from './model';
 
+/** A file name that is no note's title, to see whether a note's text gives one. */
+const NO_TITLE = '\u0000untitled';
 /** The most lines one `read` gives (its schema's `max_lines` maximum), as the atlas asks. */
 const READ_MAX_LINES = 2000;
 /** How much of a cited source is shown under its citation. */
@@ -196,10 +199,15 @@ function usePaths(vault: string, scope: string, names: readonly string[], wanted
   const [held, setHeld] = useState({ scope, paths: NO_PATHS });
   const [round, setRound] = useState(0);
   const asked = useRef({ scope, names: new Set<string>() });
+  // The order the answers were asked for in, by name: an answer asked for before one that
+  // has already come for the same name is out of date, and is dropped.
+  const clock = useRef(0);
+  const newest = useRef(new Map<string, number>());
   const key = names.join('\n');
   useEffect(() => {
     if (!wanted || asked.current.scope !== scope) {
       asked.current = { scope, names: new Set() };
+      newest.current = new Map();
       setHeld((was) =>
         was.scope === scope && was.paths.size === 0 ? was : { scope, paths: NO_PATHS },
       );
@@ -209,7 +217,11 @@ function usePaths(vault: string, scope: string, names: readonly string[], wanted
     for (const name of key.split('\n')) {
       if (mine.names.has(name)) continue;
       mine.names.add(name);
+      clock.current += 1;
+      const turn = clock.current;
       const put = (path: string | null) => {
+        if ((newest.current.get(name) ?? 0) > turn) return;
+        if (path !== null) newest.current.set(name, turn);
         setHeld((was) => {
           // An answer for a scope that is over is dropped, and a failure never takes the
           // place of a path the server gave in the meantime.
@@ -232,6 +244,8 @@ function usePaths(vault: string, scope: string, names: readonly string[], wanted
   const learn = useCallback(
     (name: string, path: string) => {
       if (asked.current.scope === scope) asked.current.names.add(name);
+      clock.current += 1;
+      newest.current.set(name, clock.current);
       setHeld((was) => ({
         scope,
         paths: new Map(was.scope === scope ? was.paths : NO_PATHS).set(name, path),
@@ -255,12 +269,22 @@ function usePaths(vault: string, scope: string, names: readonly string[], wanted
   return { paths: held.scope === scope ? held.paths : NO_PATHS, learn, retry };
 }
 
+/** An answer to the read of a source, with the name it was asked by. */
+interface Answer {
+  asked: string;
+  data?: ReadResult;
+  error?: ApiError | Error;
+}
+
 interface Quote {
   /** What the address names: a path, or a title as a line cites it. */
   source: string | null;
-  read: ToolQuery<ReadResult>;
-  /** The answer for `source`, and never for the source shown before it. */
+  /** The source's text, of this opening: never what an earlier opening was answered. */
   data: ReadResult | undefined;
+  /** Why the read of `source` failed. */
+  error: ApiError | Error | undefined;
+  loading: boolean;
+  reload: () => void;
   /** The note the answer is of. */
   path: string | undefined;
   /** The source's title, for show: its first lines may not hold it. */
@@ -268,11 +292,20 @@ interface Quote {
   paths: Paths;
 }
 
+function pathOf(read: ReadResult | undefined, vault: string | null): string | undefined {
+  return read && 'note' in read.loc && read.loc.vault === vault ? read.loc.note : undefined;
+}
+
 /**
  * The text of the source the address names. A citation names its source by title or by
  * path; the answer says which note that is, and the address then holds its path
  * (design/second-mind/SELECTION.md, section 1), in the same history entry. `onPath`
  * hears the name asked for and the path answered.
+ *
+ * An answer is kept only while the address names the same source, by the name it was
+ * asked by or by the path it gave: once the address names another source, or none, it is
+ * let go, so a later opening of the same name is never shown what an earlier one got.
+ * What a name stands for can change with the vault.
  */
 function useQuote(
   vault: string | null,
@@ -282,34 +315,60 @@ function useQuote(
   paths: Paths,
   onPath: (asked: string, path: string) => void,
 ) {
-  const read = useToolQuery(
-    'read',
-    vault !== null && source !== null ? { vault, note: source, max_lines: QUOTE_LINES } : null,
-  );
-  // Each time a source is opened it is read anew: the answer of an earlier opening is not
-  // taken for it, as the name may stand for another note by now.
-  const closed = source === null;
-  const { reload } = read;
+  const api = useApi();
+  const [got, setGot] = useState<Answer | null>(null);
+  const [round, setRound] = useState(0);
+  const keeps = (answer: Answer | null): answer is Answer =>
+    answer !== null &&
+    source !== null &&
+    (answer.asked === source || pathOf(answer.data, vault) === source);
+  // Let go at once, while rendering, so that no later render can take it up again.
+  if (got !== null && !keeps(got)) setGot(null);
   useEffect(() => {
-    if (closed) reload();
-  }, [closed, reload]);
-  const loc = read.data && 'note' in read.data.loc ? read.data.loc : undefined;
-  // While the same note is read again under its path, its text stays.
-  const mine =
-    loc !== undefined && loc.vault === vault && (!read.loading || loc.note === source)
-      ? read.data
-      : undefined;
-  const path = mine ? loc?.note : undefined;
+    if (vault === null || source === null) return;
+    const controller = new AbortController();
+    api
+      .call('read', { vault, note: source, max_lines: QUOTE_LINES }, { signal: controller.signal })
+      .then(
+        (data) => {
+          if (!controller.signal.aborted) setGot({ asked: source, data });
+        },
+        (error: unknown) => {
+          if (!controller.signal.aborted) setGot({ asked: source, error: error as ApiError });
+        },
+      );
+    return () => {
+      controller.abort();
+    };
+  }, [api, vault, source, round]);
+  const reload = useCallback(() => {
+    setRound((n) => n + 1);
+  }, []);
+
+  // What is held counts only for the source the address names now.
+  const mine = keeps(got) ? got : null;
+  const settled = mine !== null && mine.asked === source;
+  const data = pathOf(mine?.data, vault) === undefined ? undefined : mine?.data;
+  const path = pathOf(data, vault);
   // A source that no citation on show names leaves the address as it is until the next
   // action (design/second-mind/SELECTION.md, section 1).
   useEffect(() => {
     if (named && path !== undefined && source !== null && path !== source) onPath(source, path);
   }, [named, path, source, onPath]);
   const title = useMemo(
-    () => (mine && path !== undefined ? noteTitle(textByLine(mine), path) : undefined),
-    [mine, path],
+    () => (data && path !== undefined ? noteTitle(textByLine(data), path) : undefined),
+    [data, path],
   );
-  const quote: Quote = { source, read, data: mine, path, title, paths };
+  const quote: Quote = {
+    source,
+    data,
+    error: settled ? mine.error : undefined,
+    loading: source !== null && !settled,
+    reload,
+    path,
+    title,
+    paths,
+  };
   return quote;
 }
 
@@ -324,6 +383,80 @@ function cites(target: string, quote: Quote): boolean {
   if (target === source) return true;
   const known = paths.get(target);
   return typeof known === 'string' && (known === source || known === path);
+}
+
+/** A replacement read from its own note: the line, or why it is not there. */
+interface Fetched {
+  side?: Side;
+  error?: ApiError | Error;
+}
+const NONE_FETCHED: ReadonlyMap<string, Fetched> = new Map();
+
+function locKey(loc: NoteLoc) {
+  return `${loc.note}\n${loc.line_id ?? ''}`;
+}
+
+/**
+ * The replacements that are in other notes of the vault, each read from its own span of
+ * its note. All of a note's are read when the comparison opens, and not one by one as
+ * they are shown, so that what the sheet says of the note (its changes, and the server's
+ * day its stamps give) does not depend on which change was looked at first. Held for one
+ * `scope`, the note as it was read.
+ */
+function useElsewhere(vault: string, scope: string, locs: readonly NoteLoc[]) {
+  const api = useApi();
+  const [held, setHeld] = useState({ scope, got: NONE_FETCHED });
+  const [round, setRound] = useState(0);
+  const asked = useRef({ scope, keys: new Set<string>() });
+  const wanted = JSON.stringify(locs.map((l) => [l.note, l.line_id ?? '', l.lines ?? null]));
+  useEffect(() => {
+    if (asked.current.scope !== scope) {
+      asked.current = { scope, keys: new Set() };
+      setHeld((was) => (was.scope === scope ? was : { scope, got: NONE_FETCHED }));
+    }
+    const mine = asked.current;
+    for (const [note, id, span] of JSON.parse(wanted) as [
+      string,
+      string,
+      [number, number] | null,
+    ][]) {
+      const key = `${note}\n${id}`;
+      if (mine.keys.has(key)) continue;
+      mine.keys.add(key);
+      const put = (fetched: Fetched) => {
+        setHeld((was) =>
+          asked.current !== mine || was.scope !== scope
+            ? was
+            : { scope, got: new Map(was.got).set(key, fetched) },
+        );
+      };
+      api
+        .call('read', { vault, note, verbosity: 'detailed', ...(span ? { lines: span } : {}) })
+        .then(
+          (answer) => {
+            const line = answer.lines?.find(
+              (l) => l.loc.vault === vault && l.loc.note === note && l.loc.line_id === id,
+            );
+            put(line ? { side: { line, raw: rawLine(answer, line) } } : {});
+          },
+          (error: unknown) => {
+            put({ error: error as ApiError });
+          },
+        );
+    }
+  }, [api, vault, scope, wanted, round]);
+  /** Reads one of them again. */
+  const retry = useCallback((loc: NoteLoc) => {
+    const key = locKey(loc);
+    asked.current.keys.delete(key);
+    setHeld((was) => {
+      const got = new Map(was.got);
+      got.delete(key);
+      return { scope: was.scope, got };
+    });
+    setRound((n) => n + 1);
+  }, []);
+  return { got: held.scope === scope ? held.got : NONE_FETCHED, retry };
 }
 
 /** A source's words, without its frontmatter. */
@@ -347,10 +480,10 @@ function QuoteText({
   at: string | undefined;
   asOf: string | null;
 }) {
-  const { read, data, path, title } = quote;
+  const { data, path, title } = quote;
   if (!data) {
-    return read.error && !read.loading ? (
-      <ServerError error={read.error} onRetry={read.reload} />
+    return quote.error ? (
+      <ServerError error={quote.error} onRetry={quote.reload} />
     ) : (
       <p role="status" className="text-fg-muted">
         Reading the source…
@@ -508,7 +641,7 @@ function SideCard({
               {rangeText(line.valid, replaced)}
               {raw === undefined || effective
                 ? ''
-                : ' (counted from the day it was said: it names no effective date)'}
+                : ' (counted from the date it was said: it names no effective date)'}
             </span>
           ) : (
             <Unknown>Unknown: the line has no effective date and no date it was said</Unknown>
@@ -660,34 +793,39 @@ function OpenComparison({
     [data],
   );
   const changes = useMemo(() => changesOf(lines), [lines]);
-  const index = pickChange(changes, readCompare(at.compare), at.line, decision);
-  const change = changes[index];
-
-  // The replacement, from this read when it holds it; else its own span of its note.
-  const here = change ? lines.find((l) => sameLine(l.line.loc, change.after)) : undefined;
-  const elsewhere = useToolQuery(
-    'read',
-    change && !here && data
-      ? {
-          vault: change.after.vault,
-          note: change.after.note,
-          verbosity: 'detailed',
-          ...(change.after.lines ? { lines: change.after.lines } : {}),
-        }
-      : null,
-  );
-  const after = useMemo<Side | undefined>(() => {
-    if (here || !change) return here;
-    const answer = elsewhere.loading ? undefined : elsewhere.data;
-    const line = answer?.lines?.find((l) => sameLine(l.loc, change.after));
-    return answer && line ? { line, raw: rawLine(answer, line) } : undefined;
-  }, [here, change, elsewhere.loading, elsewhere.data]);
-
   const compared = readCompare(at.compare);
+  // The line in view: the selected one, else the first line of the decision in view
+  // (the selection contract's `decision`, which the atlas itself does not read).
+  const focus = at.line ?? decision;
+  const index = pickChange(changes, compared, focus);
+  const change = changes[index];
+  const checksum = data && 'checksum' in data.loc ? data.loc.checksum : '';
+  const scope = `${note}\n${checksum}`;
+
+  // Replacements that are in other notes, read from there: all of the note's at once.
+  const away = useMemo(
+    () =>
+      changes.map((c) => c.after).filter((loc) => !lines.some((l) => sameLine(l.line.loc, loc))),
+    [changes, lines],
+  );
+  const elsewhere = useElsewhere(vault, scope, away);
+  const here = change ? lines.find((l) => sameLine(l.line.loc, change.after)) : undefined;
+  const fetched = change && !here ? elsewhere.got.get(locKey(change.after)) : undefined;
+  const after = here ?? fetched?.side;
+
   // A pair the address names that is not among the changes: said, not replaced by another.
   const stale = data !== undefined && compared !== null && !change;
-  const selected = at.line === null ? undefined : lines.find((l) => l.line.loc.line_id === at.line);
+  const selected = focus === null ? undefined : lines.find((l) => l.line.loc.line_id === focus);
   const alone = change || stale ? undefined : selected;
+
+  // A pair chosen by the decision in view is named in the address, in the same history
+  // entry: a change of day goes through the atlas, which keeps `compare` and not
+  // `decision`, and the pair on show must not change with the day.
+  const byDecision = at.line === null && decision !== null && at.compare === COMPARE_OPEN;
+  const pair = change && byDecision ? compareValue(change) : null;
+  useEffect(() => {
+    if (pair !== null) set({ compare: pair }, 'replace');
+  }, [pair, set]);
 
   // Which note each citation on show names, asked of the server while a source is open:
   // that alone says which citation holds the open source.
@@ -697,13 +835,7 @@ function OpenComparison({
     return [...new Set(targets.filter((s) => s.resolved).map((s) => s.target))];
   }, [change, after, alone]);
   const unasked = names.filter((name) => name !== at.source);
-  const checksum = data && 'checksum' in data.loc ? data.loc.checksum : '';
-  const { paths, learn, retry } = usePaths(
-    vault,
-    `${note}\n${checksum}`,
-    unasked,
-    at.source !== null,
-  );
+  const { paths, learn, retry } = usePaths(vault, scope, unasked, at.source !== null);
   const onPath = useCallback(
     (asked: string, path: string) => {
       learn(asked, path);
@@ -737,18 +869,19 @@ function OpenComparison({
 
   const stated = asOf === null ? null : (resolved ?? asOf);
   const day = stated === null ? null : (asOfDay(stated) ?? stated.slice(0, 10));
-  // Today as the server stamps it, from every line seen of this note's comparison: a
-  // replacement read from another note counts as the note's own lines do, and what one
-  // change showed of the server's day still holds for the next.
-  const counted = currentDay([...lines.map((l) => l.line.written), after?.line.written]);
-  const [seen, setSeen] = useState({ note, day: counted });
-  if (seen.note !== note || counted > seen.day) setSeen({ note, day: counted });
-  const today = seen.note === note && seen.day > counted ? seen.day : counted;
+  // Today as the server stamps it, from the note's lines and from every replacement of
+  // its lines that is in another note: the same for each of the note's changes.
+  const today = currentDay([
+    ...lines.map((l) => l.line.written),
+    ...[...elsewhere.got.values()].map((f) => f.side?.line.written),
+  ]);
   const title = data ? noteTitle(textByLine(data), note) : null;
   // A note read in part, with no title in that part, is named by its file: that is not
-  // known to be its title, which may come further down.
-  const fileName = (note.split('/').pop() ?? note).replace(/\.md$/i, '');
-  const sureTitle = title !== null && !(data?.truncated && title === fileName) ? title : undefined;
+  // known to be its title, which may come further down. Whether the part read holds a
+  // title is asked of the same rule, with a file name that no title is.
+  const untitled =
+    data?.truncated === true && noteTitle(textByLine(data), `${NO_TITLE}.md`) === NO_TITLE;
+  const sureTitle = title !== null && !untitled ? title : undefined;
   const heading = useId();
   const { ref, room } = useCovered();
 
@@ -801,7 +934,11 @@ function OpenComparison({
           'button[data-source][aria-expanded="true"]',
         ) ?? []),
       ];
-      lastOpen.current = open.find((button) => button === opener.current) ?? open[0] ?? null;
+      const now = open.find((button) => button === opener.current) ?? open[0] ?? null;
+      // Another source took its place, as on Back between two, and the focus went with
+      // the one that closed.
+      if (now && lastOpen.current && now !== lastOpen.current && focusLost()) now.focus();
+      lastOpen.current = now;
       return;
     }
     const to = lastOpen.current;
@@ -880,9 +1017,14 @@ function OpenComparison({
           ) : (
             <div className="flex flex-col gap-2 rounded-md border border-line bg-surface p-3">
               <h4 className="text-xs text-fg-subtle uppercase">After · the replacement</h4>
-              {elsewhere.error && !elsewhere.loading ? (
-                <ServerError error={elsewhere.error} onRetry={elsewhere.reload} />
-              ) : elsewhere.loading ? (
+              {fetched?.error ? (
+                <ServerError
+                  error={fetched.error}
+                  onRetry={() => {
+                    elsewhere.retry(change.after);
+                  }}
+                />
+              ) : !fetched ? (
                 <p role="status" className="text-fg-muted">
                   Reading the replacement…
                 </p>
@@ -913,7 +1055,7 @@ function OpenComparison({
     if (stale) {
       none =
         'The pair this address names is not among the changes read from this note: one of its lines may have been edited or removed since.';
-    } else if (at.line !== null && !selected) {
+    } else if (focus !== null && !selected) {
       none = `The selected line is not among the lines read from ${part}, so nothing is said here about what replaced it.`;
     } else if (alone?.line.cut) {
       none =

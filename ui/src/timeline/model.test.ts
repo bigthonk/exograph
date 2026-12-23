@@ -174,39 +174,10 @@ describe('the address', () => {
     // A pair the note no longer holds is not another pair: nothing is shown under its name.
     expect(pickChange(changes, { before: 'gone', after: 'gone' }, HARBOR_LINES.late)).toBe(-1);
     expect(pickChange(changes, { ...pair, note: 'decisions/west.md' }, null)).toBe(-1);
+    // A line in view that is part of no change shows no other change in its place.
     expect(pickChange(changes, null, HARBOR_LINES.unstamped)).toBe(-1);
     expect(pickChange(changes, null, null)).toBe(0);
     expect(pickChange([], pair, null)).toBe(-1);
-  });
-
-  it('starts from the decision in view, after the pair and the selected line', () => {
-    const [harbor] = changes;
-    if (!harbor) throw new Error('the fixture has no change');
-    // A second decision of the same note, corrected once, after the first.
-    const second: Side = {
-      raw: undefined,
-      line: {
-        ...harbor.before.line,
-        loc: { ...harbor.before.line.loc, line_id: 'bbbbbbbbbbbb' },
-        superseded_by: [{ ...harbor.after, line_id: 'cccccccccccc' }],
-      },
-    };
-    const two = changesOf([harbor.before, second]);
-    expect(two).toHaveLength(2);
-    expect(pickChange(two, null, null)).toBe(0);
-    expect(pickChange(two, null, null, 'bbbbbbbbbbbb')).toBe(1);
-    // A decision that has no change of its own leaves the note's first.
-    expect(pickChange(two, null, null, 'gone')).toBe(0);
-    // The selected line and a named pair come first.
-    expect(pickChange(two, null, HARBOR_LINES.first, 'bbbbbbbbbbbb')).toBe(0);
-    expect(
-      pickChange(
-        two,
-        { before: HARBOR_LINES.first, after: HARBOR_LINES.late },
-        null,
-        'bbbbbbbbbbbb',
-      ),
-    ).toBe(0);
   });
 });
 

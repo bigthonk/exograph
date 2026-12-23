@@ -1131,8 +1131,9 @@ it('writes only its own two parameters: the rest of the address stays', async ()
   );
   const kept = { decision: HARBOR_LINES.first, live: '1', extra: 'keep', folder: 'decisions' };
   await user.click(await screen.findByRole('button', { name: 'Compare' }));
+  // The decision in view is the refund limit's: its pair is named at once.
   await waitFor(() => {
-    expect(address(router)).toMatchObject({ ...kept, compare: 'open' });
+    expect(address(router)).toMatchObject({ ...kept, compare: PAIR });
   });
   await user.click((await side(/^After/)).getByRole('button', { name: 'Harbor call 2026-02-13' }));
   await waitFor(() => {
@@ -1319,14 +1320,47 @@ it('starts from the decision the address has in view', async () => {
   await user.click(await screen.findByRole('button', { name: 'Compare' }));
   const panel = await comparison();
   expect(await panel.findByText('Change 2 of 2')).toBeVisible();
-  // Opening a source names the pair of that decision.
-  await user.click((await side(/^After/)).getByRole('button', { name: 'Harbor call 2026-02-13' }));
+  // Its pair is named in the address, in the same history entry.
   await waitFor(() => {
     expect(address(router)).toMatchObject({
       decision: 'bbbbbbbbbbbb',
       compare: 'bbbbbbbbbbbb..cccccccccccc',
     });
   });
+  // A change of day goes through the atlas, which lets go of `decision`: the pair stays.
+  await user.click(screen.getByRole('button', { name: /^2026-03-01 / }));
+  await waitFor(() => {
+    expect(address(router)).toMatchObject({
+      as_of: '2026-03-01',
+      compare: 'bbbbbbbbbbbb..cccccccccccc',
+    });
+  });
+  expect(panel.getByText('Change 2 of 2')).toBeVisible();
+  // Back leaves the comparison in one step: naming the pair added no entry.
+  await router.navigate(-1);
+  await waitFor(() => {
+    expect(address(router)['as_of']).toBeUndefined();
+  });
+  await router.navigate(-1);
+  await waitFor(() => {
+    expect(screen.queryByRole('region', { name: /^Before and after/ })).toBeNull();
+  });
+});
+
+it('shows a decision in view that has no change alone, and no other decision in its place', async () => {
+  // The courier's decision was never replaced; the note's other decision was.
+  renderApp(harborClient(), `/atlas?${NOTE}&decision=${HARBOR_LINES.unstamped}&compare=open`);
+  const panel = await comparison();
+  const line = within(await panel.findByRole('article', { name: /selected line/i }));
+  expect(line.getByText('The Harbor courier is Swift')).toBeVisible();
+  expect(
+    panel.getByText(
+      'Nothing has replaced the selected line, and it names no line that it replaces.',
+    ),
+  ).toBeVisible();
+  expect(screen.queryByRole('article', { name: /^Before/ })).toBeNull();
+  // The note's other change is offered, not shown.
+  expect(panel.getByRole('button', { name: 'Show the change this note records' })).toBeVisible();
 });
 
 it('gives the heading the focus when the button that showed a change goes with it', async () => {
@@ -1387,6 +1421,50 @@ it('keeps what one change showed of the server’s day for the next change', asy
   expect((await side(/^After/)).getByText('Applies now')).toBeVisible();
 });
 
+it('counts the same today for a change whichever change was opened first', async () => {
+  const now = new Date();
+  const two = (n: number) => String(n).padStart(2, '0');
+  const at = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  const tomorrow = `${String(at.getFullYear())}-${two(at.getMonth() + 1)}-${two(at.getDate())}`;
+  const LIMITS = 'decisions/harbor-limits.md';
+  const moved = {
+    ...lateLine(),
+    loc: { ...lateLine().loc, note: LIMITS, lines: [3, 3] as [number, number] },
+    valid: { from: tomorrow },
+    written: tomorrow,
+  };
+  const local = { ...without(lateLine(), 'written'), valid: { from: tomorrow } };
+  const here: ReadResult = {
+    ...HARBOR_READ,
+    lines: (HARBOR_READ.lines ?? []).map((line) =>
+      line.loc.line_id === HARBOR_LINES.first
+        ? {
+            ...line,
+            valid: { from: '2026-02-02', to: tomorrow },
+            superseded_by: [moved.loc, local.loc],
+          }
+        : line.loc.line_id === HARBOR_LINES.late
+          ? local
+          : line,
+    ),
+  };
+  const there: ReadResult = {
+    loc: { vault: 'team/harbor', note: LIMITS, checksum: moved.loc.checksum, lines: [3, 3] },
+    text: '- [supersedes] The Harbor refund limit is 80 euros #stated (by:alice) src:[[Harbor call 2026-02-13]]\n',
+    truncated: false,
+    lines: [moved],
+  };
+  // The local pair, opened by its name and from nothing else: the other change's
+  // replacement, in another note, is read too, and gives the same server day.
+  const client = harborClient(here, { [LIMITS]: there });
+  renderApp(client, `/atlas?${NOTE}&compare=${PAIR}`);
+  const panel = await comparison();
+  expect(await panel.findByText('Change 2 of 2')).toBeVisible();
+  expect(await (await side(/^After/)).findByText('Applies now')).toBeVisible();
+  expect((await side(/^Before/)).getByText('No longer in effect now')).toBeVisible();
+  expect(client.reads).toContain(LIMITS);
+});
+
 it('does not take a file name for the title of a note read in part', async () => {
   // The note's title is further down than one read goes; a pointer names it by that title.
   const late = lateLine();
@@ -1404,4 +1482,101 @@ it('does not take a file name for the title of a note read in part', async () =>
     ),
   ).toBeVisible();
   expect(panel.queryByText(/which is not this note/)).toBeNull();
+});
+
+it('takes an explicit title for the title, also when it is the file name', async () => {
+  // Read in part, with a first heading that is the file's own name: the title is known,
+  // so a pointer by another name is another note.
+  const late = lateLine();
+  const partial: ReadResult = {
+    ...HARBOR_READ,
+    text: '# harbor-refunds\n\nAn opening line.\n',
+    truncated: true,
+    lines: [{ ...late, pointers: late.pointers.map((p) => ({ ...p, target: 'Harbor limits' })) }],
+  };
+  renderApp(harborClient(partial), `/atlas?${NOTE}&compare=open&line=${HARBOR_LINES.late}`);
+  const panel = await comparison();
+  expect(
+    await panel.findByText(/It replaces a line of “Harbor limits”, which is not this note/),
+  ).toBeVisible();
+  expect(panel.queryByText(/does not give its title/)).toBeNull();
+});
+
+it('keeps the newer answer for a name when an older lookup of it comes back late', async () => {
+  const user = userEvent.setup();
+  // The one-line lookup of the sync is slow, and answers with the path it stood for when
+  // it was asked. Meanwhile the name is given to another note, and opened.
+  const OLD = 'sources/meetings/harbor-sync-2026-02-02.md';
+  const NEW = 'sources/meetings/harbor-sync-new.md';
+  const renamed: ReadResult = {
+    loc: { vault: 'team/harbor', note: NEW, checksum: `sha256:${'a'.repeat(64)}` },
+    text: '# Harbor sync 2026-02-02\n\nm1 Bo: the corrected sync says 55 euros.\n',
+    truncated: false,
+  };
+  let release: (answer: ReadResult) => void = () => undefined;
+  const slow = new Promise<ReadResult>((resolve) => {
+    release = resolve;
+  });
+  const answers: Record<string, ReadResult | Error> = {};
+  const client = harborClient(HARBOR_READ, answers);
+  const call = client.call.bind(client);
+  let held = true;
+  client.call = ((tool: string, args: { note?: string; max_lines?: number }, ...rest: unknown[]) =>
+    held && tool === 'read' && args.note === 'Harbor sync 2026-02-02' && args.max_lines === 1
+      ? slow
+      : (call as (...all: unknown[]) => unknown)(tool, args, ...rest)) as typeof client.call;
+  const router = renderApp(client, `/atlas?${NOTE}&compare=open`);
+  await user.click((await side(/^After/)).getByRole('button', { name: 'Harbor call 2026-02-13' }));
+  await waitFor(() => {
+    expect(address(router)['source']).toBe(CALL);
+  });
+  held = false;
+  answers['Harbor sync 2026-02-02'] = renamed;
+  answers[NEW] = renamed;
+  const sync = (await side(/^Before/)).getByRole('button', { name: 'Harbor sync 2026-02-02' });
+  await user.click(sync);
+  expect(
+    await (await side(/^Before/)).findByText(/the corrected sync says 55 euros/),
+  ).toBeVisible();
+  await waitFor(() => {
+    expect(address(router)['source']).toBe(NEW);
+  });
+  // The old lookup answers now, with the old path.
+  release({
+    loc: { vault: 'team/harbor', note: OLD, checksum: `sha256:${'b'.repeat(64)}`, lines: [1, 1] },
+    text: '---\n',
+    truncated: true,
+  });
+  await new Promise((done) => setTimeout(done, 20));
+  expect(sync).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByText(/the corrected sync says 55 euros/)).toBeVisible();
+});
+
+it('gives the focus to the citation that Back reopened, when the other quote went with it', async () => {
+  const user = userEvent.setup();
+  const router = renderApp(harborClient(), `/atlas?${NOTE}&compare=open`);
+  const call = (await side(/^After/)).getByRole('button', { name: 'Harbor call 2026-02-13' });
+  const sync = (await side(/^Before/)).getByRole('button', { name: 'Harbor sync 2026-02-02' });
+  await user.click(call);
+  await waitFor(() => {
+    expect(address(router)['source']).toBe(CALL);
+  });
+  await user.click(sync);
+  const inside = await (
+    await side(/^Before/)
+  ).findByRole('link', {
+    name: 'Open the full source in the Inspector',
+  });
+  await waitFor(() => {
+    expect(address(router)['source']).toBe('sources/meetings/harbor-sync-2026-02-02.md');
+  });
+  inside.focus();
+  // Back: the sync's quote goes, with the focused link, and the call's is open again.
+  await router.navigate(-1);
+  await waitFor(() => {
+    expect(call).toHaveAttribute('aria-expanded', 'true');
+  });
+  await waitFor(() => {
+    expect(call).toHaveFocus();
+  });
 });

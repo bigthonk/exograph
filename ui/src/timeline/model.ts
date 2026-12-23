@@ -137,15 +137,15 @@ export function compareValue(change: Change | null): string {
 /**
  * Which change to show. A pair the address names is that pair or nothing: -1 when it is
  * not among the changes, so that another change is never shown under its name. With no
- * pair named: the first change of the selected line, as the line replaced or as the
- * replacement in the same note; with no line selected, the first change of the decision
- * in view (the id of its first line), else the note's first. -1 when there is none.
+ * pair named: the first change of the line in view (the selected line, else the first
+ * line of the decision in view), as the line replaced or as the replacement in the same
+ * note; with no line in view, the note's first. -1 when there is none: a line in view
+ * that is part of no change is shown alone, and no other change in its place.
  */
 export function pickChange(
   changes: readonly Change[],
   compared: Compared | null,
   line: string | null,
-  decision: string | null = null,
 ): number {
   const before = (change: Change) => change.before.line.loc;
   if (compared) {
@@ -161,9 +161,6 @@ export function pickChange(
     if (replaced >= 0) return replaced;
     return changes.findIndex((c) => c.after.line_id === line && c.after.note === before(c).note);
   }
-  const ofDecision =
-    decision === null ? -1 : changes.findIndex((c) => before(c).line_id === decision);
-  if (ofDecision >= 0) return ofDecision;
   return changes.length > 0 ? 0 : -1;
 }
 
@@ -491,7 +488,7 @@ function mark(own: readonly string[], kept: ReadonlySet<number>): WordPart[] {
 /** The most words of a line the word comparison runs on; a longer one is shown unmarked. */
 export const DIFF_WORDS = 300;
 /**
- * The most words and marks of punctuation together: the comparison's work grows with the
+ * The most words and runs of punctuation together: the comparison's work grows with the
  * product of both lines' counts, whatever they are made of.
  */
 export const DIFF_TOKENS = 2 * DIFF_WORDS;

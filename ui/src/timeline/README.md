@@ -46,7 +46,7 @@ a day only when the whole of it is before or after that day; otherwise the sheet
 it does not tell.
 
 Words are marked on lines of up to 300 words whose text was read (marks of punctuation are
-compared and not counted as words, up to 600 words and marks together); otherwise both
+compared and not counted as words, up to 600 words and runs of punctuation together); otherwise both
 lines are shown whole and the sheet says that nothing is marked.
 
 A selected line that is part of no change is shown alone, with the same rows.
@@ -66,10 +66,13 @@ what could have been known is specified, not built, in
 
 `/atlas?vault=…&folder=…&note=…&line=…&compare=<before id>..<after id>&source=<path>&as_of=…`
 
-- `compare` is `open` until an action names a pair: the sheet then shows the change of the
+- `compare` is `open` until a pair is named: the sheet then shows the change of the
   selected line, else of the decision in view (the selection contract's `decision`, the id
-  of its first line), else the note's first. Opening a source, stepping to another change
-  and choosing the note's change write both line ids. A replacement in another note
+  of its first line), else the note's first. A line or a decision in view that is part of
+  no change is shown alone. Opening a source, stepping to another change and choosing the
+  note's change write both line ids. A pair chosen by the decision in view is written at
+  once, in the same history entry, since the Atlas does not keep `decision` when the day
+  changes. A replacement in another note
   is written as `<before id>..<after id>@<its note>`, since a line id is unique only within
   a note. A pair that is not among the note's changes is said to be missing: no other
   change is shown under its name.
@@ -94,7 +97,9 @@ what could have been known is specified, not built, in
 ## Limits
 
 - The before side is a line of the selected note. A replacement in another note of the same
-  vault is read from there, and its card says which note that is. A line that replaces a line of another note is not paired from
+  vault is read from there, and its card says which note that is. All such replacements of
+  the note are read when the comparison opens, so that today, as the server's stamps give
+  it, is the same for each of the note's changes. A line that replaces a line of another note is not paired from
   its own note: the sheet names that note, where the pair is shown. What a selected line
   replaces is read from its own `supersedes` pointers, and a line of this note that was not
   read, or that lost its details, is said to be so. When the note was read in part and
