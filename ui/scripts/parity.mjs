@@ -98,7 +98,7 @@ const TAKEN = ['.cargo', 'src', 'tests', 'ui', 'eval', 'examples'];
 const LEFT = [
   /^ui\/(node_modules|dist|coverage)\//,
   // Finder's, but in ui/public, which the build copies, and in a fixture.
-  /^(\.cargo|src|tests|eval|examples|ui(\/(src|e2e|scripts))?)\/\.DS_Store$/,
+  /^(\.cargo|src|tests|eval|examples|ui|ui\/(src|e2e|scripts)(\/.*)?)\/\.DS_Store$/,
   // Beside a script, and not in the folders below it, of which some are fixtures.
   /^(eval|examples|tests)\/([^/]+\/)?__pycache__\//,
 ];

@@ -279,6 +279,7 @@
     {
       "file": "saved-views.e2e.ts",
       "title": "a shared Atlas reference reopens only what this reader may see",
+      "mode": "hosted",
       "areas": ["graph", "access", "accessibility"]
     },
     {

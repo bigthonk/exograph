@@ -99,12 +99,13 @@ test.describe('live agent activity', () => {
       for (let i = 0; i < 3; i++) {
         const marker = `stdiomarker${i}x${Date.now()}`;
         await watchDrawer(page, [marker]);
-        await agent.call('search', { query: marker, scope: ['notes'] });
-        const answered = Date.now();
+        const answer = await agent.call('search', { query: marker, scope: ['notes'] });
+        const at = Date.now();
+        expect(answered(answer), JSON.stringify(answer)).toBe(true);
         const seen = await seenAt(page, marker);
         const finished = await finishedAt((r, q) => world.alice.get(r, q), marker);
-        timings.push(`answer→drawer ${seen - answered} ms, finish→drawer ${seen - finished} ms`);
-        expect(seen - answered).toBeLessThan(BUDGET_MS);
+        timings.push(`answer→drawer ${seen - at} ms, finish→drawer ${seen - finished} ms`);
+        expect(seen - at).toBeLessThan(BUDGET_MS);
         expect(seen - finished).toBeLessThan(BUDGET_MS);
       }
     } finally {
@@ -130,12 +131,13 @@ test.describe('live agent activity', () => {
       for (let i = 0; i < 3; i++) {
         const marker = `httpmarker${i}x${Date.now()}`;
         await watchDrawer(page, [marker]);
-        await agent.call('search', { query: marker, scope: ['notes'] });
-        const answered = Date.now();
+        const answer = await agent.call('search', { query: marker, scope: ['notes'] });
+        const at = Date.now();
+        expect(answered(answer), JSON.stringify(answer)).toBe(true);
         const seen = await seenAt(page, marker);
         const finished = await finishedAt((r, q) => world.alice.get(r, q), marker);
-        timings.push(`answer→drawer ${seen - answered} ms, finish→drawer ${seen - finished} ms`);
-        expect(seen - answered).toBeLessThan(BUDGET_MS);
+        timings.push(`answer→drawer ${seen - at} ms, finish→drawer ${seen - finished} ms`);
+        expect(seen - at).toBeLessThan(BUDGET_MS);
         expect(seen - finished).toBeLessThan(BUDGET_MS);
       }
     } finally {

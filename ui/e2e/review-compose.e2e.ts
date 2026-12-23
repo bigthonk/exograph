@@ -310,6 +310,8 @@ test.describe('human writes from the browser', () => {
         text: draft,
         evidence: unsourced('on-call handover, 2026-12-21'),
       });
+      // It was that line: it leaves the queue.
+      await expect(card(page, DEFECT.line)).toHaveCount(0, { timeout: 20_000 });
       await expectWriteSession(desk.alice, sessions, '/api/review/correct');
     },
   );

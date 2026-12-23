@@ -582,6 +582,10 @@ fn over_every_api_route_a_vault_bob_cannot_read_answers_as_one_that_does_not_exi
     for (h, m) in about_hidden.iter().zip(&about_missing) {
         assert_eq!(masked(h, hidden), masked(m, missing));
     }
+    // The last two ask for the graph of the vault itself.
+    for (status, answer) in &about_hidden[about_hidden.len() - 2..] {
+        assert_eq!(*status, 404, "{answer}");
+    }
     assert_eq!(vault_files(&root), files, "no refused write left anything");
 
     // Questions that name no vault: nothing of alice's comes back.

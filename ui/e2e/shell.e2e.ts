@@ -20,7 +20,7 @@ test.describe('the single binary', () => {
     await expect(page.getByRole('heading', { level: 1, name: 'Atlas' })).toBeVisible();
     await expect(page.getByRole('tree', { name: 'Vaults you can read' })).toBeVisible();
     // Visit every view, so each lazily loaded chunk is fetched too.
-    for (const name of ['Search', 'Inspector', 'Activity', 'Review', 'Status']) {
+    for (const name of ['Search', 'Inspector', 'Activity', 'Review', 'Status', 'Setup']) {
       await page.getByRole('navigation', { name: 'Views' }).getByRole('link', { name }).click();
       await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
     }
