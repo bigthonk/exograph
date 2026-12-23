@@ -1318,6 +1318,7 @@ fn the_shell_messages_are_the_twins() {
             assert!(not_listed(a, b) == format!("{a} has no [people.{b}]"));
             assert!(crate::clients::command_failed(a, b) == format!("`{a} mcp add` failed: {b}"));
             assert!(crate::clients::refused_at(a, b) == format!("{a}: {b}"));
+            assert!(crate::clients::other_server(a, b) == format!("{a}\n      To replace it, {b}, then run the same `exograph init` again."));
             assert!(http_serving_line(a, "reader", b) == format!("serving {a} as reader over HTTP at http://{b}/mcp"));
             for c in ["", "no such agent"] {
                 assert!(may_not_act(a, b, c) == format!(
@@ -1393,6 +1394,36 @@ fn differential_client_registration_matches_the_twin() {
     let bad = clients::command_outcome("codex", &clients::RunOutput { success: false, stdout: Vec::new(), stderr: vec![0xff, b'x'] }, "w");
     let twin_bad = exo_cli::clients::command_outcome("codex", &exo_cli::clients::RunOutput { success: false, stdout: Vec::new(), stderr: vec![0xff, b'x'] }, "w");
     assert!(format!("{bad:?}") == format!("{twin_bad:?}") && format!("{bad:?}").contains('\u{fffd}'));
+    // What a client has already: the same server, others, and entries that are none.
+    let ours = clients::Launch::serve(std::path::Path::new("/opt/exograph"), std::path::Path::new("/r"), "codex", "dan");
+    let theirs = exo_cli::clients::Launch::serve(std::path::Path::new("/opt/exograph"), std::path::Path::new("/r"), "codex", "dan");
+    let same = "{\"command\": \"/opt/exograph\", \"args\": [\"serve\", \"--root\", \"/r\", \"--as\", \"agent:codex\", \"--for\", \"person:dan\"], \"env\": {\"A\": \"b\"}}";
+    let (mut known, mut others) = (0, 0);
+    for entry in [
+        same, "{\"command\": \"/opt/exograph\"}", "{\"command\": \"/a b\", \"args\": [\"it's\", \"\"]}", "{\"command\": \"/x\", \"args\": [1]}",
+        "{\"command\": \"/x\", \"args\": {}}", "{\"command\": 1, \"url\": \"https://h/mcp\"}", "{\"url\": 2}", "{}", "null", "[]", "{",
+    ] {
+        for enabled in ["true", "false", "null"] {
+            let codex = format!("{{\"enabled\": {enabled}, \"transport\": {entry}}}");
+            let a = clients::codex_outcome(&clients::RunOutput { success: true, stdout: codex.as_bytes().to_vec(), stderr: Vec::new() }, &ours);
+            let b = exo_cli::clients::codex_outcome(&exo_cli::clients::RunOutput { success: true, stdout: codex.as_bytes().to_vec(), stderr: Vec::new() }, &theirs);
+            assert!(format!("{a:?}") == format!("{b:?}"));
+            match a {
+                clients::Outcome::AlreadyThere(_) => known += 1,
+                _ => others += 1,
+            }
+        }
+        for doc in [format!("{{\"mcpServers\": {{\"exograph\": {entry}}}}}"), format!("{{\"mcpServers\": {{\"other\": {entry}}}}}"), entry.to_string()] {
+            let a = clients::existing_outcome("w".to_string(), clients::server_entry(&doc).as_ref(), &ours, "do it");
+            let b = exo_cli::clients::existing_outcome("w".to_string(), exo_cli::clients::server_entry(&doc).as_ref(), &theirs, "do it");
+            assert!(format!("{a:?}") == format!("{b:?}"));
+        }
+    }
+    assert!(known == 2 && others == 31);
+    // `init` ends with the twin's first prompt.
+    let row = crate::init_plan::ClientRow { client: Client::Codex, outcome: clients::Outcome::AlreadyThere("w".to_string()), by_hand: String::new() };
+    let end = crate::init_plan::report(false, "/r", "dan", true, &[row], "x", 0).text;
+    assert!(end.ends_with(format!("\n  {}\n", exo_cli::init::FIRST_PROMPT).as_str()));
     let pairs = [
         (Client::ClaudeCode, exo_cli::Client::ClaudeCode),
         (Client::ClaudeDesktop, exo_cli::Client::ClaudeDesktop),

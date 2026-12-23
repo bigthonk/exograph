@@ -328,7 +328,7 @@ fn a_directory_that_is_no_root_is_answered_with_how_to_make_one() {
 /// An environment with a home of its own, no `PATH`, and the login name `dan`.
 fn init_env(home: &Path) -> InitEnv {
     InitEnv {
-        clients: Some(Env { home: home.to_path_buf(), path: None }),
+        clients: Some(Env { home: home.to_path_buf(), path: None, claude_dir: None }),
         exe: PathBuf::from("/opt/bin/exograph"),
         cwd: home.to_path_buf(),
         login: Some("dan".to_string()),
@@ -485,7 +485,7 @@ fn init_registers_with_the_clients_of_a_home_of_its_own() {
     std::fs::write(home.join(".cursor/mcp.json"), "{\"z\": 1, \"mcpServers\": {\"other\": {\"command\": \"q\"}}}\n").unwrap();
     let root = home.join("root");
     let env = InitEnv {
-        clients: Some(Env { home: home.clone(), path: Some(bin.clone().into_os_string()) }),
+        clients: Some(Env { home: home.clone(), path: Some(bin.clone().into_os_string()), claude_dir: None }),
         exe: PathBuf::from("/opt/bin/exograph"),
         cwd: home.clone(),
         login: Some("dan".to_string()),
@@ -497,7 +497,7 @@ fn init_registers_with_the_clients_of_a_home_of_its_own() {
     assert_eq!(
         report.text,
         format!(
-            "Made a root at {shown}, with you as person:dan.\n\nClients:\n  Claude Code     registered (user scope)\n  Claude Desktop  not installed\n  Cursor          registered ({})\n  Codex           not installed\n\nRestart a client to load the server, then ask it to remember something.\n",
+            "Made a root at {shown}, with you as person:dan.\n\nClients:\n  Claude Code     registered (user scope)\n  Claude Desktop  not installed\n  Cursor          registered ({})\n  Codex           not installed\n\nRestart a client to load the server, then tell it something, naming Exograph:\n  Remember in Exograph: Kestrel launches on Thursday 2027-06-03.\n",
             cursor.display()
         )
     );
@@ -525,7 +525,7 @@ fn init_registers_with_the_clients_of_a_home_of_its_own() {
     assert_eq!(
         report.text,
         format!(
-            "Using the root at {shown} as person:dan; its exograph.toml is unchanged.\n\nClients:\n  Cursor          already has a server named exograph, left as it is ({})\n  Codex           not found on this machine\n  Claude Code     not registered: could not run {}: this build of exograph cannot start another program\n      To add it by hand, have it run: /opt/bin/exograph serve --root {shown} --as agent:claude-code --for person:dan\n\nRestart a client to load the server, then ask it to remember something.\n",
+            "Using the root at {shown} as person:dan; its exograph.toml is unchanged.\n\nClients:\n  Cursor          already registered ({})\n  Codex           not found on this machine\n  Claude Code     not registered: could not run {}: this build of exograph cannot start another program\n      To add it by hand, have it run: /opt/bin/exograph serve --root {shown} --as agent:claude-code --for person:dan\n\nRestart a client to load the server, then tell it something, naming Exograph:\n  Remember in Exograph: Kestrel launches on Thursday 2027-06-03.\n",
             cursor.display(),
             bin.join("claude").display()
         )
@@ -552,6 +552,139 @@ fn what_a_clients_command_says_decides_the_outcome() {
         clients::command_outcome("codex", &said(false, "ignored", " no such subcommand \n"), "x"),
         Outcome::Failed("`codex mcp add` failed: no such subcommand".into())
     );
+}
+
+/// Answers each run with the next of `answers`, and records the arguments.
+struct Script {
+    ran: Vec<Vec<OsString>>,
+    answers: Vec<RunOutput>,
+}
+
+impl Runner for Script {
+    fn run(&mut self, _program: &Path, args: &[OsString]) -> Result<RunOutput, String> {
+        self.ran.push(args.to_vec());
+        Ok(self.answers.remove(0))
+    }
+}
+
+/// What `codex mcp get exograph --json` of 0.179.0 prints, cut to what differs.
+fn codex_entry(enabled: bool, transport: &str) -> RunOutput {
+    let doc = format!("{{\"name\": \"exograph\", \"enabled\": {enabled}, \"transport\": {transport}}}\n");
+    RunOutput { success: true, stdout: doc.into_bytes(), stderr: b"WARNING: something\n".to_vec() }
+}
+
+fn refused(words: &str) -> RunOutput {
+    RunOutput { success: false, stdout: Vec::new(), stderr: words.as_bytes().to_vec() }
+}
+
+#[test]
+fn codex_is_asked_before_it_is_told() {
+    let home = temp_dir("codex");
+    std::fs::write(home.join("codex"), "").unwrap();
+    let env = Env { home: home.clone(), path: Some(home.clone().into_os_string()), claude_dir: None };
+    let launch = Launch::serve(Path::new("/opt/exograph"), Path::new("/r"), "codex", "dan");
+    let get = vec!["mcp", "get", "exograph", "--json"];
+    let at = || "~/.codex/config.toml".to_string();
+    let run = |answers: Vec<RunOutput>| {
+        let mut runner = Script { ran: Vec::new(), answers };
+        let outcome = clients::register(Client::Codex, &launch, &env, &mut runner);
+        assert_eq!(runner.ran[0], get);
+        (outcome, runner.ran.len())
+    };
+    let other = |what: &str| {
+        let text = format!("{what}\n      To replace it, run `codex mcp remove exograph`, then run the same `exograph init` again.");
+        (Outcome::Different(at(), text), 1)
+    };
+
+    // None there: it is added.
+    let added = RunOutput { success: true, ..RunOutput::default() };
+    assert_eq!(run(vec![refused("WARNING: x\nError: No MCP server named 'exograph' found.\n"), added]), (Outcome::Registered(at()), 2));
+    // The same server, also with an environment of its own.
+    let same = r#"{"type": "stdio", "command": "/opt/exograph", "args": ["serve", "--root", "/r", "--as", "agent:codex", "--for", "person:dan"], "env": {"A": "b"}}"#;
+    assert_eq!(run(vec![codex_entry(true, same)]), (Outcome::AlreadyThere(at()), 1));
+    // Any other is left, and said without its environment.
+    assert_eq!(
+        run(vec![codex_entry(false, same)]),
+        other("It is turned off. It runs: /opt/exograph serve --root /r --as agent:codex --for person:dan")
+    );
+    assert_eq!(
+        run(vec![codex_entry(true, r#"{"type": "stdio", "command": "/old", "args": ["serve", "--root", "/a b"], "env": {"A": "secret"}}"#)]),
+        other("It runs: /old serve --root '/a b'")
+    );
+    assert_eq!(run(vec![codex_entry(true, r#"{"type": "streamable_http", "url": "https://h/mcp"}"#)]), other("It connects to: https://h/mcp"));
+    assert_eq!(run(vec![codex_entry(true, r#"{"command": "/old", "args": [1]}"#)]), other("What it runs could not be read."));
+    let odd = RunOutput { success: true, stdout: b"exograph\n  enabled: true\n".to_vec(), stderr: Vec::new() };
+    assert_eq!(run(vec![odd]), other("What it runs could not be read."));
+    // An answer that says neither adds nothing.
+    assert_eq!(
+        run(vec![refused("error: unrecognized subcommand 'get'")]),
+        (Outcome::Failed("`codex mcp get` failed: error: unrecognized subcommand 'get'".into()), 1)
+    );
+}
+
+#[test]
+fn a_server_in_a_json_config_is_compared_and_left() {
+    let home = temp_dir("others");
+    std::fs::write(home.join("claude"), "").unwrap();
+    std::fs::create_dir_all(home.join(".cursor")).unwrap();
+    let mut env = Env { home: home.clone(), path: Some(home.clone().into_os_string()), claude_dir: None };
+    let launch = Launch::serve(Path::new("/opt/exograph"), Path::new("/r"), "cursor", "dan");
+    let same = "{\"mcpServers\": {\"exograph\": {\"command\": \"/opt/exograph\", \"args\": [\"serve\", \"--root\", \"/r\", \"--as\", \"agent:cursor\", \"--for\", \"person:dan\"]}}}";
+    let old = "{\"mcpServers\": {\"exograph\": {\"command\": \"/old\"}}}";
+    let cursor = home.join(".cursor/mcp.json");
+    let shown = cursor.display().to_string();
+    let in_file = |what: &str| {
+        let text = format!("{what}\n      To replace it, remove `exograph` from `mcpServers` in that file, then run the same `exograph init` again.");
+        Outcome::Different(shown.clone(), text)
+    };
+    for (text, expected) in [
+        (same, Outcome::AlreadyThere(shown.clone())),
+        (old, in_file("It runs: /old")),
+        ("{\"mcpServers\": {\"exograph\": {}}}", in_file("What it runs could not be read.")),
+    ] {
+        std::fs::write(&cursor, text).unwrap();
+        assert_eq!(clients::register(Client::Cursor, &launch, &env, &mut NoRunner), expected);
+        assert_eq!(std::fs::read_to_string(&cursor).unwrap(), text);
+    }
+
+    // Claude Code refuses the name itself; its own file says what is there.
+    let mut claude = |env: &Env| {
+        let mut runner = Script { ran: Vec::new(), answers: vec![refused("MCP server exograph already exists in user config\n")] };
+        clients::register(Client::ClaudeCode, &launch, env, &mut runner)
+    };
+    let at_user = |what: &str| {
+        let text = format!("{what}\n      To replace it, run `claude mcp remove --scope user exograph`, then run the same `exograph init` again.");
+        Outcome::Different("user scope".to_string(), text)
+    };
+    assert_eq!(claude(&env), at_user("What it runs could not be read."));
+    std::fs::write(home.join(".claude.json"), old).unwrap();
+    assert_eq!(claude(&env), at_user("It runs: /old"));
+    let dir = home.join("elsewhere");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(".claude.json"), same).unwrap();
+    env.claude_dir = Some(dir);
+    assert_eq!(claude(&env), Outcome::AlreadyThere("user scope".into()));
+}
+
+#[test]
+fn a_client_with_another_server_is_not_told_to_restart() {
+    let home = temp_dir("only-other");
+    std::fs::create_dir_all(home.join(".cursor")).unwrap();
+    std::fs::write(home.join(".cursor/mcp.json"), "{\"mcpServers\": {\"exograph\": {\"command\": \"/old\"}}}").unwrap();
+    let env = InitEnv {
+        clients: Some(Env { home: home.clone(), path: None, claude_dir: None }),
+        exe: PathBuf::from("/opt/bin/exograph"),
+        cwd: home.clone(),
+        login: Some("dan".to_string()),
+    };
+    let report = init(&options(&home.join("root")), &env, &mut NoRunner).unwrap();
+    let line = format!(
+        "  Cursor          already has another server named exograph, left as it is ({})\n      It runs: /old\n      To replace it, remove",
+        home.join(".cursor/mcp.json").display()
+    );
+    assert!(report.text.contains(&line), "{}", report.text);
+    assert!(report.text.contains("\nNo client was registered. "), "{}", report.text);
+    assert!(!report.failed);
 }
 
 #[test]

@@ -1,6 +1,6 @@
 //! `exograph init`: makes a root, then registers it with the MCP clients on this
 //! machine. A port of `init` in the reference's `src/main.rs`; the text it prints is
-//! the reference's.
+//! the reference's but for difference 15 in NOTES.md.
 //!
 //! Everything the command reads from the process (the home directory, `PATH`, the
 //! login name, the working directory, the path of this program) comes in through
@@ -13,6 +13,11 @@ use exo_config::Config;
 use exo_config::init::NewRoot;
 
 use crate::clients::{self, Client, Env, Launch, Outcome, Runner};
+
+/// The first thing to tell a client, as the repository's README has it
+/// (`tests/first_prompt.rs`). It names Exograph: asked only to "remember", Claude Code
+/// used its own built-in memory.
+pub const FIRST_PROMPT: &str = "Remember in Exograph: Kestrel launches on Thursday 2027-06-03.";
 
 /// What `init` was asked for: the flags.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -252,7 +257,10 @@ pub fn init<R: Runner>(options: &InitOptions, env: &InitEnv, runner: &mut R) -> 
             }
             Outcome::AlreadyThere(at) => {
                 registered += 1;
-                format!("already has a server named exograph, left as it is ({at})")
+                format!("already registered ({at})")
+            }
+            Outcome::Different(at, other) => {
+                format!("already has another server named exograph, left as it is ({at})\n      {other}")
             }
             Outcome::NotFound => {
                 if named {
@@ -270,7 +278,7 @@ pub fn init<R: Runner>(options: &InitOptions, env: &InitEnv, runner: &mut R) -> 
         out.push_str(&format!("  {:<15} {line}\n", client.label()));
     }
     if registered > 0 {
-        out.push_str("\nRestart a client to load the server, then ask it to remember something.\n");
+        out.push_str(&format!("\nRestart a client to load the server, then tell it something, naming Exograph:\n  {FIRST_PROMPT}\n"));
     } else {
         let mut agents = String::new();
         for client in Client::ALL {

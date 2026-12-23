@@ -6,7 +6,7 @@
 //! Each binary is copied to the same path inside a sandbox and run there in turn with
 //! the same arguments, an empty environment, a home of its own and nothing on `PATH`.
 //! What is compared: standard output, standard error, the exit code, and every file
-//! under the sandbox afterwards.
+//! under the sandbox afterwards. `init`'s texts differ on purpose (`with_difference_15`).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -108,6 +108,31 @@ fn play(binary: &Path, sandbox: &Path, scenario: &Scenario<'_>) -> String {
     log
 }
 
+/// What the reference printed, with difference 15 of NOTES.md put in: what `init` says of
+/// a client that has a server named `exograph`, and the first prompt.
+fn with_difference_15(log: String, name: &str, sandbox: &str) -> String {
+    let there = "already has a server named exograph, left as it is (";
+    let old_end = "Restart a client to load the server, then ask it to remember something.\n";
+    if name == "cursor: there already" {
+        // Its entry is `{}`, which is not the server `init` would register.
+        assert!(log.contains(there) && log.contains(old_end), "{log}");
+        return log
+            .replace(there, "already has another server named exograph, left as it is (")
+            .replace(
+                "mcp.json)\n",
+                "mcp.json)\n      What it runs could not be read.\n      To replace it, remove `exograph` from `mcpServers` in that file, then run the same `exograph init` again.\n",
+            )
+            .replace(
+                old_end,
+                &format!("No client was registered. A client connects by running this, with its own agent\n(claude-code, claude-desktop, cursor, codex) after --as:\n  {sandbox}/x/exograph serve --root {sandbox}/work/r --as agent:claude-code --for person:dan\n"),
+            );
+    }
+    log.replace(there, "already registered (").replace(
+        old_end,
+        &format!("Restart a client to load the server, then tell it something, naming Exograph:\n  {}\n", exo_cli::init::FIRST_PROMPT),
+    )
+}
+
 /// Plays every scenario with both binaries; the number that were compared.
 fn compare(group: &str, scenarios: &[Scenario<'_>]) -> usize {
     let Some(reference) = reference() else {
@@ -119,7 +144,7 @@ fn compare(group: &str, scenarios: &[Scenario<'_>]) -> usize {
         std::fs::canonicalize(&sandbox).unwrap()
     };
     for scenario in scenarios {
-        let expected = play(&reference, &sandbox, scenario);
+        let expected = with_difference_15(play(&reference, &sandbox, scenario), scenario.name, &sandbox.display().to_string());
         let found = play(&ours(), &sandbox, scenario);
         assert_eq!(found, expected, "{}", scenario.name);
     }

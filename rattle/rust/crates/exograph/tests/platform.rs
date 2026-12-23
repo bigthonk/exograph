@@ -95,7 +95,7 @@ fn client_line(report: &str, label: &str) -> String {
 fn init_registers_claude_code_and_codex_with_their_own_commands() {
     let sandbox = Sandbox::new("init");
     sandbox.install("claude", "echo Added");
-    sandbox.install("codex", "echo Added");
+    sandbox.install("codex", CODEX);
     let ran = sandbox.run(&["init", "--root", "r"]);
     let report = text(&ran.stdout);
     assert_eq!(ran.status.code(), Some(0), "{report}{}", text(&ran.stderr));
@@ -110,16 +110,46 @@ fn init_registers_claude_code_and_codex_with_their_own_commands() {
     assert_eq!(claude, format!("mcp\nadd\n--scope\nuser\nexograph\n--\n{}", launch("claude-code")));
     let codex = std::fs::read_to_string(sandbox.path("codex.args")).unwrap();
     assert_eq!(codex, format!("mcp\nadd\nexograph\n--\n{}", launch("codex")));
+}
 
-    // Again, on the root that is there now: a client that says so has the server already.
+/// What Codex 0.179.0 does, with its entry in `~/entry.json`: `get` prints it or says
+/// there is none, and `add` replaces it without asking.
+const CODEX: &str = r#"
+case "$2" in
+  get) cat "$HOME/entry.json" 2>/dev/null || { echo "Error: No MCP server named 'exograph' found." >&2; exit 1; } ;;
+  add) shift 4; command=$1; shift; args=$(printf ',"%s"' "$@")
+       printf '{"enabled": true, "transport": {"command": "%s", "args": [%s]}}\n' "$command" "${args#,}" > "$HOME/entry.json" ;;
+esac"#;
+
+#[test]
+fn init_leaves_another_server_and_knows_its_own() {
+    let sandbox = Sandbox::new("init-again");
+    sandbox.install("codex", CODEX);
+    let old = "{\"enabled\": true, \"transport\": {\"command\": \"/old\", \"args\": [\"serve\"], \"env\": {\"A\": \"secret\"}}}\n";
+    std::fs::write(sandbox.path("home/entry.json"), old).unwrap();
+    // Claude Code's own `mcp add` refuses a name that is taken.
     sandbox.install("claude", "echo 'MCP server exograph already exists in user config' >&2; exit 1");
-    sandbox.install("codex", "echo 'Error: exograph Already Exists'; exit 1");
+    std::fs::write(sandbox.path("home/.claude.json"), "{\"mcpServers\": {\"exograph\": {\"command\": \"/old\", \"args\": [\"serve\"]}}}").unwrap();
+
     let ran = sandbox.run(&["init", "--root", "r"]);
     let report = text(&ran.stdout);
     assert_eq!(ran.status.code(), Some(0), "{report}{}", text(&ran.stderr));
-    let there = "already has a server named exograph, left as it is";
-    assert_eq!(client_line(&report, "Claude Code"), format!("{there} (user scope)"));
-    assert_eq!(client_line(&report, "Codex"), format!("{there} (~/.codex/config.toml)"));
+    let other = |label: &str, at: &str, remove: &str| {
+        format!("  {label:<15} already has another server named exograph, left as it is ({at})\n      It runs: /old serve\n      To replace it, run `{remove}`, then run the same `exograph init` again.\n")
+    };
+    assert!(report.contains(&other("Claude Code", "user scope", "claude mcp remove --scope user exograph")), "{report}");
+    assert!(report.contains(&other("Codex", "~/.codex/config.toml", "codex mcp remove exograph")), "{report}");
+    assert!(!report.contains("secret"), "{report}");
+    assert_eq!(std::fs::read_to_string(sandbox.path("home/entry.json")).unwrap(), old);
+
+    // Taken out as the report says, then registered, then known.
+    std::fs::remove_file(sandbox.path("home/entry.json")).unwrap();
+    for said in ["registered (~/.codex/config.toml)", "already registered (~/.codex/config.toml)"] {
+        let ran = sandbox.run(&["init", "--root", "r", "--client", "codex"]);
+        let report = text(&ran.stdout);
+        assert_eq!(ran.status.code(), Some(0), "{report}{}", text(&ran.stderr));
+        assert_eq!(client_line(&report, "Codex"), said);
+    }
 }
 
 /// The program's own path reaches the client's command byte for byte.

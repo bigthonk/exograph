@@ -167,6 +167,7 @@ pub fn outcome_fails(outcome: &Outcome, named: bool) -> bool
     match outcome {
         Outcome::Registered(_) => false,
         Outcome::AlreadyThere(_) => false,
+        Outcome::Different(_, _) => false,
         Outcome::NotFound => named,
         Outcome::Failed(_) => true,
     }
@@ -229,9 +230,18 @@ fn outcome_text(named: bool, by_hand: &str, outcome: &Outcome) -> String
             return out;
         }
         Outcome::AlreadyThere(at) => {
-            let mut out = String::from("already has a server named exograph, left as it is (");
+            let mut out = String::from("already registered (");
             out.push_str(at);
             out.push(')');
+            return out;
+        }
+        Outcome::Different(at, other) => {
+            let mut out = String::from("already has another server named exograph, left as it is (");
+            out.push_str(at);
+            out.push(')');
+            out.push('\n');
+            out.push_str("      ");
+            out.push_str(other);
             return out;
         }
         Outcome::NotFound => {
@@ -291,7 +301,7 @@ fn rows_text(rows: &[ClientRow], named: bool) -> String
     out
 }
 
-/// Whether the client has the server after `init`.
+/// Whether the client has this root's server after `init`.
 #[total]
 fn has_server(outcome: &Outcome) -> bool
     ensures { result ≡ specs.has_server outcome.now }
@@ -299,6 +309,7 @@ fn has_server(outcome: &Outcome) -> bool
     match outcome {
         Outcome::Registered(_) => true,
         Outcome::AlreadyThere(_) => true,
+        Outcome::Different(_, _) => false,
         Outcome::NotFound => false,
         Outcome::Failed(_) => false,
     }
@@ -371,7 +382,9 @@ fn report_end(any_server: bool, connect: &str) -> String
     if any_server {
         let mut out = String::new();
         out.push('\n');
-        out.push_str("Restart a client to load the server, then ask it to remember something.");
+        out.push_str("Restart a client to load the server, then tell it something, naming Exograph:");
+        out.push('\n');
+        out.push_str("  Remember in Exograph: Kestrel launches on Thursday 2027-06-03.");
         out.push('\n');
         return out;
     }
