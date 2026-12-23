@@ -171,6 +171,14 @@ def write(session, chain, vault, note, text, category="decision"):
     return session.call("note_append", **args)
 
 
+def names(place, answer):
+    """The known lines that are anywhere in an answer about a vault's note. One that belongs
+    elsewhere goes by both places, and so is no key of LINES."""
+    text = json.dumps(answer)
+    return {name if known[3:5] == place else "%s, at %s in %s" % (name, place[1], place[0])
+            for name, known in LINES.items() if known[5] in text}
+
+
 def seen(session):
     """What a caller finds by one search of all it may read, what it finds by asking for each
     note by its vault and path, and the vaults the search names. Whatever is wrong with an
@@ -180,12 +188,6 @@ def seen(session):
         raise RuntimeError("the search was not complete")
     places = {known[3:5] for known in LINES.values()}
 
-    def names(place, answer):
-        """The lines that are anywhere in an answer about a place, the errors included."""
-        text = json.dumps(answer)
-        return {name if known[3:5] == place else "%s, at %s in %s" % (name, place[1], place[0])
-                for name, known in LINES.items() if known[5] in text}
-
     by_search, by_read = set(), set()
     hits = {(hit["loc"]["vault"], hit["loc"]["note"]) for hit in found["hits"]}
     for hit in found["hits"]:
@@ -194,26 +196,28 @@ def seen(session):
     for vault, note in hits - {LINES[name][3:5] for name in by_search if name in LINES}:
         by_search.add("%s in %s" % (note, vault))
     for vault, note in places:
-        ok, body = session.call("read", vault=vault, note=note)
+        ok, body = session.call("read", vault=vault, note=note, verbosity="detailed")
         lines = names((vault, note), body)
-        by_read |= lines
-        if ok and (not lines or body["loc"]["vault"] != vault or body["vaults"] != [vault]):
-            by_read.add("%s in %s" % (note, vault))
-        elif not ok:        # as for a vault that is not there
-            nobody = vault.split("/")[0] + "/nobody"
-            other = session.call("read", vault=nobody, note=note)[1]
-            if body["error"]["code"] != "not_found" or json.dumps(body).replace(vault, nobody) != json.dumps(other):
-                by_read.add("%s in %s (%s)" % (note, vault, body["error"]["message"]))
+        if ok:
+            by_read |= lines
+            if not lines or body["loc"]["vault"] != vault or body["vaults"] != [vault]:
+                by_read.add("%s in %s" % (note, vault))
+            continue
+        # Refused: as for a vault that is not there, and with nobody's line in it.
+        nobody = vault.split("/")[0] + "/nobody"
+        other = session.call("read", vault=nobody, note=note, verbosity="detailed")[1]
+        if lines or body["error"]["code"] != "not_found" or json.loads(json.dumps(body).replace(vault, nobody)) != other:
+            by_read.add("%s in %s (%s)" % (note, vault, body["error"]["message"]))
     return by_search, by_read, set(found["vaults"])
 
 
 def line(session, name="the decision"):
     """A line as a caller reads it, with its author's whole record. None when it is not where
-    it should be."""
+    it should be, or when the answer has a line that belongs elsewhere."""
     _, _, _, vault, note, text = LINES[name]
     body = session.must("read", vault=vault, note=note, verbosity="detailed")
     here = [l for l in body["lines"] if text in body["text"].splitlines()[l["loc"]["lines"][0] - 1]]
-    return here[0] if len(here) == 1 else None
+    return here[0] if len(here) == 1 and names((vault, note), body) <= set(LINES) else None
 
 
 def author(chain):
@@ -360,7 +364,7 @@ def run(binary, root, say=print):
     with Session(binary, root, BOB) as s:
         shared = line(s)
     if not shared:
-        return problems + ["the decision is not in the team's note, so the rest was not run"]
+        return problems + ["the decision is not in the team's note, or not as it should be: the rest was not run"]
     check("the decision's author", shared["author"], author(ALICES))
     with Session(binary, root, ALICES) as s:
         configure(root, "3-alice-left.toml")
@@ -389,7 +393,7 @@ def run(binary, root, say=print):
         old, new = line(s), line(s, "bob's replacement")
         check_seen(BOT, seen(s), BOT_READS | {"bob's replacement"}, REACH[BOT][2])
     if not old or not new:
-        return problems + ["the decision or its replacement is gone"]
+        return problems + ["the decision or its replacement does not read as it should"]
     check("the replaced decision's author", old["author"], author(ALICES))
     check("the replaced decision's line", old["loc"]["line_id"], shared["loc"]["line_id"])
     check("what replaces it", [l["line_id"] for l in old.get("superseded_by") or []], [new["loc"]["line_id"]])

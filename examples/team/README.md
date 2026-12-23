@@ -93,9 +93,11 @@ Three things to take from the output:
 - **What was shared stays, and stays Alice's.** After she leaves, the decision reads back
   with the same line id, author id, agent, person and owner, and no file in any vault has
   changed. When Bob later replaces it, the old line is still there under her name.
-- **The team's agent sees what the person it works for sees**, private notes included. To
-  keep it to the team's and the organisation's notes when it works for someone, give it
-  `ceiling = ["org", "team"]`. Working as itself, it still reads its own vault.
+- **The team's agent sees what the person it works for sees**, private notes included. With
+  `ceiling = ["org", "team"]` in its table it reaches only the organisation's vault and
+  those of *all* that person's teams when it works for someone. A write without a `vault`
+  is then refused, so it must name one, such as `"vault": "team/platform"`. Working as
+  itself, it is not narrowed and still has its own vault.
 
 ## Do it on your own memory
 
@@ -169,7 +171,7 @@ was, and any refusal must read the same as for a vault that does not exist. Auth
 python3 examples/team/run_test.py     # about a minute, on a busy machine
 ```
 
-It breaks the example in thirteen ways and expects the run to name each one. It also checks
+It breaks the example in fifteen ways and expects the run to name each one. It also checks
 the output above, the edits above on a root that `init` made, the server that is still
 running, and the other ways to leave.
 CI does not run either script.

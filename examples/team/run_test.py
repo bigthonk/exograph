@@ -118,6 +118,27 @@ class Broken(Root):
         self.assertIn("person:bob: the refusal for person/alice and for a vault that is not there", found)
         self.assertIn("person:bob: files changed by the write to person/alice: got ['person/alice/notes/refused.md']", found)
 
+    def test_a_detailed_read_that_quotes_a_private_line(self):
+        real = example.line
+
+        def line(session, *name):
+            call = Session.call
+
+            def quoting(s, tool, **args):
+                ok, body = call(s, tool, **args)
+                return ok, dict(body, text=body["text"] + LINES["alice's own"][5]) if ok else body
+            with mock.patch.object(Session, "call", quoting):
+                return real(session, *name)
+        with mock.patch.object(example, "line", line):
+            self.assertIn("the decision is not in the team's note, or not as it should be", self.problems())
+
+    def test_an_error_that_quotes_the_callers_own_line(self):
+        def leak(tool, args, ok, body):
+            if tool == "read" and args["note"] == "notes/reminder.md":
+                return False, {"error": {"code": "not_found", "message": LINES["the bot for bob"][5]}}
+            return ok, body
+        self.assertRegex(self.leaky(leak), "person:bob: what it reads: got .*notes/reminder.md in person/bob [(]Remind Bob")
+
     def test_a_server_that_quotes_a_private_line(self):
         hers = LINES["alice's own"][5]
 
@@ -187,6 +208,10 @@ class Works(Root):
             self.assertTrue(self.config(lambda t: t + 'ceiling = ["org", "team"]\n'))
             self.assertEqual(self.sees(BOT_FOR_ALICE), team)
             self.assertEqual(self.sees(BOT), BOT_READS)
+            with Session(BINARY, self.root, BOT_FOR_ALICE) as s:
+                ok, body = example.write(s, BOT_FOR_ALICE, None, "notes/new.md", "Written for her")
+                self.assertEqual((ok, body["error"]["code"]), (False, "refused"))
+                self.assertTrue(example.write(s, BOT_FOR_ALICE, "team/platform", "notes/new.md", "Written for all")[0])
 
     def test_a_running_server_keeps_what_it_started_with(self):
         self.config()
