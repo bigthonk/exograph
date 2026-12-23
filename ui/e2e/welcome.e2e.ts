@@ -6,7 +6,15 @@ import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 
 import { vaultDigest } from './support/disk.ts';
-import { removeRoot, run, startUi, sync, tempRoot, type UiServer } from './support/exograph.ts';
+import {
+  identityTrust,
+  removeRoot,
+  run,
+  startUi,
+  sync,
+  tempRoot,
+  type UiServer,
+} from './support/exograph.ts';
 import { expect, expectAccessible, open, recordApi, test } from './support/test.ts';
 import { CONFIG } from './support/vaults.ts';
 
@@ -88,16 +96,18 @@ test('first run by keyboard, reset leaves real vaults alone, existing memory ope
     await trySample(page);
     expect(vaultDigest(root)).toEqual(before);
 
+    // A shared server's page sends the person to its administrator, not to their files.
+    const hosted = identityTrust() === 'credential';
     await page.keyboard.press('Tab');
     await page.keyboard.press('Enter');
     await expect(page.getByRole('dialog', { name: 'Connect a client' })).toContainText(
-      '--client cursor',
+      hosted ? 'Ask the server administrator' : '--client cursor',
     );
     await page.keyboard.press('Escape');
     await page.keyboard.press('Tab');
     await page.keyboard.press('Enter');
     await expect(page.getByRole('dialog', { name: 'Bring notes' })).toContainText(
-      'vaults/person/alice/sources/',
+      hosted ? 'Ask the root owner' : 'vaults/person/alice/sources/',
     );
     await page.keyboard.press('Escape');
     await page.keyboard.press('Tab');
