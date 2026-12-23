@@ -75,16 +75,24 @@ def nearest_problems(question):
         for n in question["nearest"] if (n["before"], n["after"]) == want]
 
 
-def search_problems(body, want, superseded_by):
-    """What is wrong with the hits of one search. `want` is the line ids expected, and
-    `superseded_by` the ids each line's `superseded_by` should hold."""
+def search_problems(body, want, superseded_by, valid):
+    """What is wrong with the hits of one search. `want` is the line ids expected;
+    `superseded_by` and `valid` say what each line should have there. Only a `detailed` hit
+    has its `valid`."""
     problems = []
-    got = {h["loc"].get("line_id"): sorted(l["line_id"] for l in h.get("superseded_by") or [])
-           for h in body["hits"]}
-    if sorted(got, key=str) != sorted(want):
-        problems.append("expected the lines %r, got %r" % (sorted(want), sorted(got, key=str)))
-    problems += ["line %s: superseded_by is %r, expected %r" % (i, got[i], superseded_by[i])
-                 for i in want if i in got and got[i] != superseded_by[i]]
+    got = sorted((h["loc"].get("line_id") for h in body["hits"]), key=str)
+    if got != sorted(want):
+        problems.append("expected the lines %r, got %r" % (sorted(want), got))
+    for h in body["hits"]:
+        i = h["loc"].get("line_id")
+        if i not in want:
+            continue
+        by = sorted(l["line_id"] for l in h.get("superseded_by") or [])
+        if by != superseded_by[i]:
+            problems.append("line %s: superseded_by is %r, expected %r" % (i, by, superseded_by[i]))
+        if "line" in h and h["line"].get("valid") != valid[i]:
+            problems.append("line %s: valid is %s, expected %s" % (
+                i, json.dumps(h["line"].get("valid")), json.dumps(valid[i])))
     # An empty answer is "no results" only when the whole question was put to the notes.
     problems += ["the answer has %r" % k for k in ("skipped", "unindexed", "partial", "match", "cut") if k in body]
     if body["more"]:
@@ -111,6 +119,7 @@ class Asker:
         self.late = late
         self.superseded_by = {ids[k]: sorted(ids[b] for b in l[state]["superseded_by"])
                               for k, l in case["lines"].items() if l[state]}
+        self.valid = {ids[k]: l[state]["valid"] for k, l in case["lines"].items() if l[state]}
 
     def search(self, call, keys):
         """The problems of one search, asked at both verbosities."""
@@ -118,8 +127,10 @@ class Asker:
         for verbosity in ("concise", "detailed"):
             args = dict(call, mode="literal", scope=["notes"], vault=[self.case["vault"]], verbosity=verbosity)
             ok, body, _ = self.server.call("search", args)
-            found = (search_problems(body, [self.ids[k] for k in keys], self.superseded_by)
+            found = (search_problems(body, [self.ids[k] for k in keys], self.superseded_by, self.valid)
                      if ok else ["refused: %s" % json.dumps(body)])
+            if ok and verbosity == "detailed" and not all("line" in h for h in body["hits"]):
+                found.append("a detailed hit has no `line`")
             problems += ["%s %s: %s" % (json.dumps(call, sort_keys=True), verbosity, p) for p in found]
         return problems
 
@@ -135,10 +146,11 @@ class Asker:
         ok, body, _ = self.server.call("read", dict(target, verbosity="detailed"))
         if not ok:
             return ["read: %s" % json.dumps(body)]
+        listed = sorted(l["loc"]["line_id"] for l in body["lines"])
         got = {l["loc"]["line_id"]: l for l in body["lines"]}
         here = {k: l for k, l in self.case["lines"].items() if l[self.state]}
-        if sorted(got) != sorted(self.ids[k] for k in here):
-            return ["read: the lines are %r" % sorted(got)]
+        if listed != sorted(self.ids[k] for k in here):
+            return ["read: the lines are %r" % listed]
         for k, want in here.items():
             want = dict(want, **(self.late if k == "late" else {}))
             problems += ["read: line %r: %s" % (k, p)
@@ -183,6 +195,10 @@ def ask(binary, root, case, state, late=()):
 
 # ---- the correction as the server writes it ----
 
+def without_stamp(line):
+    return expected.STAMP.sub("(by)", line)
+
+
 def write_correction(binary, root, case):
     """Writes the correction with `note_append`. Returns the day on its stamp with the id of
     its write, and problems: the stamp must be today, whatever dates the caller gave, and the
@@ -203,12 +219,16 @@ def write_correction(binary, root, case):
         if not ok:
             raise RuntimeError("the correction was not written: %s" % json.dumps(body))
     finally:
-        server.close()
+        code = server.close()
         timer.cancel()
     ended = datetime.datetime.now(datetime.timezone.utc)
     days.add(str(datetime.date.today()))
 
     problems, line = [], note_lines(root, case)[-1]
+    if code != 0:
+        problems.append("note_append: the server exited with status %r" % code)
+    if without_stamp(line) != without_stamp(case["correction"]["line"]):
+        problems.append("note_append: the line is not the committed correction: %s" % line)
     stamp = expected.first(expected.STAMP, line)
     if stamp not in days:
         problems.append("note_append: the stamp is %r, not today: %s" % (stamp, line))

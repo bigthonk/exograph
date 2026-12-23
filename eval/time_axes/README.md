@@ -44,12 +44,16 @@ The same questions before and after the correction. `case.json` has the exact ca
 | Which limit applied on 14 February, after the call and before the change? | `as_of` | 50 | 50 |
 | Which limit applied on 20 February? | `as_of` | 50 | **80** |
 | What had been said about the limit by 14 February? | `until` | 50 | 50 and 80 |
+| What has been said about the limit since 10 February? | `since` | no results | 80 |
+| What is on record about the boxes for 5 February? (the stamp's day) | `since`, `until` | the supplier | the supplier |
+| What was on record about the boxes by 4 February? | `until` | no results | no results |
+| Who supplies the boxes, whatever the date? | no date | the supplier | the supplier |
 | Who supplied the boxes on 20 February? (the line has no date) | `as_of` | no results | no results |
 | On 20 February, which limit did the notes give for that day? | **unsupported** | 50 | 50 |
 | What was written about the limit since 1 March? | **unsupported** | nothing | 80 |
 
-For the two unsupported questions, the table gives the right answers, which no call returns.
-The nearest calls look right until the correction arrives:
+For the two unsupported questions, the table gives the right answers. No call asks either
+question, and the nearest ones answer another:
 
 - `as_of: 2026-02-20` then gives 80, which nobody had written by that day.
 - `until: 2026-02-20` then gives both lines, because the call was on the 13th.
@@ -65,7 +69,7 @@ that means the case is out of date.
 |---|---|
 | `hits: []` and no `skipped` | No results: no matching line is valid on that day. It does not say that nothing was recorded. The supplier's line exists, but has neither an effective range nor an observation date, so no `as_of` finds it |
 | `hits: []` with `skipped: [{scope: notes, filter: as_of}]` | Not asked: `as_of` was a ref or a commit, which says nothing about a note |
-| `invalid_argument` on `as_of` | Not supported: `read` of a note with `as_of`. The server keeps no earlier versions of a note |
+| `invalid_argument` on `as_of` | Not supported: `read` of a note with `as_of`. No tool serves an earlier version of a note |
 | Hits, for a question about write time | **No warning.** The call answered a question about effective dates. The client has to say that the other one is unsupported |
 
 ## A historical answer can point at a later line
@@ -73,7 +77,7 @@ that means the case is out of date.
 After the correction, `as_of: 2026-02-10` still gives the 50 euro line, but now with
 `superseded_by` naming the line written on 10 March, and `valid.to` of 16 February. `as_of`
 chooses lines by their range as the vault stands now. It does not hide what was learned
-since. The run checks the pointer at both verbosities.
+since. The run checks the pointer at both verbosities, and `valid.to` at `detailed`.
 
 ## Dated examples for the timeline and the briefing
 
@@ -106,6 +110,6 @@ the write log must hold the time, and every answer must be the same.
 
 The February and March stamps are typed into the fixture, since a server only stamps today.
 Not covered: partial dates, several corrections of one line, a correction that starts before
-the line it replaces, and the web UI's own routes.
+the line it replaces, a correction with no date of its own, and the web UI's own routes.
 
 `contract-wording.md` proposes wording for the next contract review.

@@ -65,13 +65,14 @@ class TheCase(unittest.TestCase):
 
 class TheRunner(unittest.TestCase):
     BY = {IDS["first"]: [IDS["late"]], IDS["late"]: []}
+    VALID = {IDS[k]: CASE["lines"][k]["after"]["valid"] for k in ("first", "late")}
 
     def body(self, **changes):
         first = {"loc": {"line_id": IDS["first"]}, "superseded_by": [{"line_id": IDS["late"]}]}
         return dict({"hits": [first], "more": False}, **changes)
 
     def problems(self, body, want=("first",)):
-        return run.search_problems(body, [IDS[k] for k in want], self.BY)
+        return run.search_problems(body, [IDS[k] for k in want], self.BY, self.VALID)
 
     def test_the_right_answer_has_no_problem(self):
         self.assertEqual(self.problems(self.body()), [])
@@ -82,6 +83,19 @@ class TheRunner(unittest.TestCase):
         self.assertTrue(self.problems(self.body(), ()))
         self.assertTrue(self.problems(self.body(), ("late",)))
         self.assertTrue(self.problems(self.body(more=True)))
+        self.assertTrue(self.problems(self.body(hits=self.body()["hits"] * 2)))
+
+    def test_a_wrong_range_in_a_detailed_hit_is_noticed(self):
+        hit = dict(self.body()["hits"][0], line={"valid": CASE["lines"]["first"]["after"]["valid"]})
+        self.assertEqual(self.problems(self.body(hits=[hit])), [])
+        hit["line"] = {"valid": {"from": "2026-02-02"}}
+        self.assertTrue(self.problems(self.body(hits=[hit])))
+
+    def test_only_the_stamp_may_differ_in_a_line_the_server_wrote(self):
+        line = CASE["correction"]["line"]
+        self.assertEqual(run.without_stamp(line), run.without_stamp(
+            line.replace("(by:alice 2026-03-10)", "(by:alice@4c525927 2026-12-23)")))
+        self.assertNotEqual(run.without_stamp(line), run.without_stamp(line.replace(" @m1", "")))
 
     def test_a_missing_later_pointer_is_noticed(self):
         self.assertTrue(self.problems(self.body(hits=[{"loc": {"line_id": IDS["first"]}}])))
