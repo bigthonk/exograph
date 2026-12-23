@@ -787,13 +787,14 @@ describe('npm run parity', () => {
     rmSync(join(repo, 'ui', 'public', 'extra.svg'));
     writeFileSync(
       join(repo, '.git', 'info', 'exclude'),
-      'extra.svg\nvite.config.js\nscratch*/\ndist/\nnode_modules/\n__pycache__/\n/target\n',
+      'extra.svg\nvite.config.js\nscratch*/\n.DS_Store\ndist/\nnode_modules/\n__pycache__/\n/target\n',
     );
     for (const name of [
       join('ui', 'public', 'extra.svg'),
       join('ui', 'vite.config.js'),
       join('examples', 'resume', 'fixture', 'scratch-a', 'note.md'),
       join('ui', 'public', '__pycache__', 'icons.pyc'),
+      join('ui', 'public', '.DS_Store'),
       join('examples', 'resume', 'fixture', '__pycache__', 'a.pyc'),
     ]) {
       mkdirSync(dirname(join(repo, name)), { recursive: true });
@@ -812,6 +813,7 @@ describe('npm run parity', () => {
       mkdirSync(join(repo, left), { recursive: true });
       writeFileSync(join(repo, left, 'x'), 'x');
     }
+    writeFileSync(join(repo, 'ui', '.DS_Store'), 'x');
     const built = spawnSync(process.execPath, args, { encoding: 'utf8', env });
     expect(built.stderr).toContain('the UI does not build');
     // Git says nothing of a change to a file that is marked so.

@@ -606,7 +606,11 @@ fn over_every_api_route_a_vault_bob_cannot_read_answers_as_one_that_does_not_exi
     let (_, graph) = server.get(&alice, "graph", "");
     assert!(graph.to_string().contains("team/platform"), "{graph}");
     let (_, found) = server.api(&alice, "search", &json!({"query": "kestrelquill"}));
-    assert!(found.to_string().contains("person/alice"), "{found}");
+    let hits = found["hits"].as_array().expect("hits");
+    assert!(
+        hits.iter().any(|hit| hit["loc"]["vault"] == "person/alice"),
+        "{found}"
+    );
 }
 
 // ---------------------------------------------------------------------------

@@ -118,7 +118,7 @@ function unasked(body: unknown, args: object): string {
 
 /** Walks every view as a person would, typing alice's words into the palette. */
 async function walkEveryView(page: Page) {
-  for (const name of ['Atlas', 'Search', 'Inspector', 'Activity', 'Review', 'Status']) {
+  for (const name of ['Atlas', 'Search', 'Inspector', 'Activity', 'Review', 'Status', 'Setup']) {
     await page.getByRole('navigation', { name: 'Views' }).getByRole('link', { name }).click();
     await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
     await page.waitForTimeout(600);
@@ -212,7 +212,7 @@ test.describe('a person who cannot read a vault sees nothing of it', () => {
     // Alice finds by the same two searches what only she may read.
     for (const [call, note] of [
       [calls[0], /^person\/alice vendor-shortlist\.md$/],
-      [calls[1], /^team\/platform /],
+      [calls[1], /^team\/platform .+\.md$/],
     ] as const) {
       const { body } = await world.alice.api(...(call ?? ['', {}]));
       expect(found(body), JSON.stringify(call)).toContainEqual(expect.stringMatching(note));
@@ -220,7 +220,7 @@ test.describe('a person who cannot read a vault sees nothing of it', () => {
     // A vault bob cannot read answers as a vault that does not exist.
     const hidden = await world.bob.get('graph', { vault: 'person/alice' });
     const none = await world.bob.get('graph', { vault: 'person/nobody' });
-    expect(hidden.status).toBe(none.status);
+    expect([hidden.status, none.status]).toEqual([404, 404]);
     expect(JSON.stringify(hidden.body).replaceAll('person/alice', 'X')).toBe(
       JSON.stringify(none.body).replaceAll('person/nobody', 'X'),
     );
