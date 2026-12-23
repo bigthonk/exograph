@@ -72,6 +72,10 @@ is left as it is, so it may point at another memory: to connect it to this one, 
 server in the client and run `init` again. Running `init` again only registers
 clients: it never rewrites `exograph.toml`. `exograph init --help` lists the options.
 
+What an assistant should do with the memory when a task starts and ends is one page of
+instructions for any client, with steps for registering by hand:
+[examples/memory-workflow](../examples/memory-workflow/README.md).
+
 **Which memory a command uses:** the folder given with `--root`, else the one
 `EXOGRAPH_ROOT` names, else `~/exograph`. If yours is in another folder, give the same
 `--root` to every command in this guide, `init` and `ui` included.

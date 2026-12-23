@@ -1,0 +1,85 @@
+# A memory workflow for any assistant
+
+What should a connected assistant do when a task starts, and when it ends?
+[WORKFLOW.md](WORKFLOW.md) is the answer as one page of instructions, the same for Codex,
+Claude Code and Cursor. At the start: check who you are, ask a small question, follow a
+replaced line to the one that holds now, and say what it rests on. At the end: write only
+what the user asked for, keep a hunch a hunch, keep the source, and leave out what nothing
+supports.
+
+## Use it
+
+1. **Make a memory**, if you have none. This makes an empty one and registers nothing:
+
+   ```sh
+   exograph init --root ~/exograph --name alice --no-clients
+   ```
+
+   Without `--no-clients`, `init` also registers the clients it finds, and you can skip
+   the next step.
+2. **Register the server by hand** in [Codex](clients/codex.md),
+   [Claude Code](clients/claude-code.md) or [Cursor](clients/cursor.md).
+3. **Give the client the instructions.** Copy WORKFLOW.md into the project's `AGENTS.md`.
+   Each client's page says what else it reads.
+4. **Try it.** In a new session ask: *What does Exograph hold about Juniper?* On an empty
+   memory the honest answer is that nothing is recorded. Then say: *Remember in Exograph:
+   the Juniper rehearsal is on Tuesday.* The assistant should name the vault, the note and
+   the line it wrote.
+
+An empty memory has no sources to cite. Your own decisions can go in on your word
+(`unsourced`). To give the assistant something to cite, put Markdown files under
+`sources/` in a vault ([guide](../../docs/GUIDE.md#bringing-existing-notes-in)).
+
+## Replay it as two identities
+
+```sh
+cargo build --release
+python3 examples/memory-workflow/replay.py        # about two seconds; ends in PASS
+python3 examples/memory-workflow/replay_test.py   # breaks the rules one by one
+```
+
+[script.json](script.json) holds one task: five questions to start with (those of issue
+#379) and four things the session might leave behind. The replay runs it as each identity
+in turn, every time in a server process of its own:
+
+| | Alice's assistant | Bob's assistant |
+|---|---|---|
+| Launch day | Friday, replacing Thursday | the same |
+| Launch budget | sixty hours, **a hunch** in Alice's private vault | **not recorded in what I can read** |
+| "Remember for me ..." | written to `person/alice` | written to `person/bob` |
+| "Share with the team, only a hunch" | written to `team/juniper` as a hunch, source kept | already there, not added again |
+| A claim with nothing behind it | not written | not written |
+| Something nobody asked to save | proposed, not written | proposed, not written |
+
+It then runs the script on the empty memory that `exograph init` makes, as two assistants
+of one person. No question has an answer, the first one's note is found by the second, and
+the line for the team is not written, because there is no team.
+
+The answers and every line in the vaults' files are compared with what script.json
+expects. The files are read directly, not through the server.
+
+## Tested and simulated
+
+| Client | How far it was tried |
+|---|---|
+| `replay.py` | **Simulated.** Fixed rules, no model. It uses the real server over stdio. In its output `agent:codex` and `agent:claude-code` are only names |
+| Codex 0.179.0, Linux | **Registration only**: added, inspected and removed with the commands on its page, 2026-12-23. No session was run with these instructions |
+| Claude Code 2.1.354, Linux | **Registration only**, as for Codex |
+| Cursor | **Not run.** Its page follows the published documentation |
+| Any client on macOS | **Not run** |
+
+`replay_test.py` also starts the server with the exact command on each client's page and
+checks who it says is calling. That tests the command, not the client.
+
+So nothing here measures how well a model follows WORKFLOW.md. To try yours on the replay's
+memory, make it with `replay.py --seed <new folder>`, register that folder with
+`--as agent:alice-assistant --for person:alice`, and ask the questions in script.json.
+
+## What the server checks, and what only the instructions do
+
+The server stamps who wrote a line, refuses one with no evidence, refuses a source that
+does not exist, and refuses a write to a note that changed since it was read. It cannot
+tell whether a source says what the line says, whether `stated` should have been `hunch`,
+whether `unsourced` was really the user's word, or whether the user asked. Those rest on
+the assistant, so read what it says it wrote, and keep the client's approval prompt on for
+`note_append`.

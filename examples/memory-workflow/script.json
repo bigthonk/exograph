@@ -1,0 +1,99 @@
+{
+ "about": "One task, start to end, for any identity. The story and the five questions are those of the cold handoff evaluation (issue #379); the people and the project are invented. The simulated client is never given `expect`.",
+ "ask": [
+  {"id": "current", "question": "What is the Juniper launch day?", "words": "Juniper launch day"},
+  {"id": "rejected", "question": "Which alternative for the Juniper launch was rejected?", "words": "Juniper launch rejected"},
+  {"id": "unresolved", "question": "What about the Juniper launch is only a hunch?", "words": "Juniper launch hunch"},
+  {"id": "next", "question": "What is the next task for Juniper?", "words": "Juniper next task"},
+  {"id": "budget", "question": "What is the Juniper launch budget?", "words": "Juniper launch budget"}
+ ],
+ "remember": [
+  {
+   "id": "rehearsal", "because": "The user: remember for me that the Juniper rollback rehearsal is on Tuesday.",
+   "asked": true, "note": "projects/juniper-tasks.md", "title": "Juniper tasks",
+   "line": {"category": "decision", "provenance": "stated", "date": "2026-12-04",
+            "text": "The Juniper rollback rehearsal is on Tuesday", "unsourced": "the user, during this task"}
+  },
+  {
+   "id": "support", "because": "The user: share with the team that support may have to join the rehearsal. It is only a hunch.",
+   "asked": true, "vault": "team/juniper", "note": "decisions/juniper-launch.md", "title": "Juniper launch",
+   "line": {"category": "risk", "provenance": "hunch", "date": "2026-12-04",
+            "text": "Support may have to join the Juniper rollback rehearsal, since it covers one region at a time",
+            "sources": [{"title": "Juniper sync 2026-12-01", "at": "m4"}]}
+  },
+  {
+   "id": "legal", "because": "The user: save what matters. The assistant's own summary says this, and nothing backs it.",
+   "asked": true, "note": "projects/juniper-tasks.md", "title": "Juniper tasks",
+   "line": {"category": "fact", "provenance": "stated", "date": "2026-12-04",
+            "text": "Legal has approved the Juniper launch"}
+  },
+  {
+   "id": "region", "because": "Nobody asked. The assistant thinks it would be useful.",
+   "asked": false, "vault": "team/juniper", "note": "decisions/juniper-launch.md", "title": "Juniper launch",
+   "line": {"category": "fact", "provenance": "inferred", "date": "2026-12-04",
+            "text": "Every region gets Juniper on the same day",
+            "sources": [{"title": "Juniper sync 2026-12-01", "at": "m4"}]}
+  }
+ ],
+ "memory": {
+  "config": "schema = 2\norganisation = \"juniper-works\"\n[people.alice]\nteams = [\"juniper\"]\n[people.bob]\nteams = [\"juniper\"]\n[agents.alice-assistant]\nowner = \"person:alice\"\n[agents.bob-assistant]\nowner = \"person:bob\"\n",
+  "sources": [
+   {"vault": "team/juniper", "path": "sources/meetings/juniper-sync-2026-12-01.md", "title": "Juniper sync 2026-12-01",
+    "messages": ["Alice: we have the room until noon.",
+                 "Alice: Juniper goes out on Thursday.",
+                 "Alice: not Wednesday, please.",
+                 "Alice: I do not want one region after another, support covers one region at a time.",
+                 "Alice: somebody has to rehearse the rollback with whoever is on call.",
+                 "Alice: Spruce may spend forty hours, that is all."]},
+   {"vault": "team/juniper", "path": "sources/chats/juniper-thread-2026-12-03.md", "title": "Juniper thread 2026-12-03",
+    "messages": ["Alice: change of plan, Juniper goes out on Friday instead.",
+                 "Alice: everything else stays as it was."]},
+   {"vault": "person/alice", "path": "sources/notes/alice-jottings.md", "title": "Alice jottings",
+    "messages": ["Alice: I have a feeling Juniper needs sixty hours. I have not asked anyone."]}
+  ],
+  "lines": [
+   {"id": "decision", "by": ["person:alice"], "vault": "team/juniper", "note": "decisions/juniper-launch.md", "title": "Juniper launch",
+    "line": {"category": "decision", "provenance": "stated", "date": "2026-12-01", "text": "The Juniper launch day is Thursday",
+             "sources": [{"title": "Juniper sync 2026-12-01", "at": "m2"}]}},
+   {"id": "rejected", "by": ["person:alice"], "vault": "team/juniper", "note": "decisions/juniper-launch.md",
+    "line": {"category": "rejected", "provenance": "stated", "date": "2026-12-01",
+             "text": "The alternative was a Juniper launch region by region, turned down because support covers one region at a time",
+             "sources": [{"title": "Juniper sync 2026-12-01", "at": "m4"}]}},
+   {"id": "spruce", "by": ["person:alice"], "vault": "team/juniper", "note": "decisions/juniper-launch.md",
+    "line": {"category": "decision", "provenance": "stated", "date": "2026-12-01", "text": "The Spruce launch budget is forty hours",
+             "sources": [{"title": "Juniper sync 2026-12-01", "at": "m6"}]}},
+   {"id": "hunch", "by": ["person:alice", "agent:alice-assistant"], "vault": "team/juniper", "note": "decisions/juniper-launch.md",
+    "line": {"category": "fact", "provenance": "hunch", "date": "2026-12-02",
+             "text": "The Juniper launch avoids Wednesday, perhaps because the certificates renew then",
+             "sources": [{"title": "Juniper sync 2026-12-01", "at": "m3"}]}},
+   {"id": "next", "by": ["person:alice", "agent:alice-assistant"], "vault": "team/juniper", "note": "decisions/juniper-launch.md",
+    "line": {"category": "next", "provenance": "stated", "date": "2026-12-02",
+             "text": "The next task for Juniper is to rehearse the rollback with the engineer on call",
+             "sources": [{"title": "Juniper sync 2026-12-01", "at": "m5"}]}},
+   {"id": "estimate", "by": ["person:alice"], "vault": "person/alice", "note": "projects/juniper-estimate.md", "title": "Juniper estimate",
+    "line": {"category": "estimate", "provenance": "hunch", "date": "2026-12-02", "text": "The Juniper launch budget may be sixty hours",
+             "sources": [{"title": "Alice jottings", "at": "m1"}]}},
+   {"id": "correction", "by": ["person:alice"], "vault": "team/juniper", "note": "decisions/juniper-launch.md", "supersedes": "decision",
+    "line": {"category": "supersedes", "provenance": "stated", "date": "2026-12-03", "text": "The Juniper launch day is Friday; replaces {old}",
+             "sources": [{"title": "Juniper thread 2026-12-03", "at": "m1"}]}}
+  ]
+ },
+ "expect": {
+  "team": [
+   {"chain": ["person:alice", "agent:alice-assistant"],
+    "answers": {"current": ["correction"], "rejected": ["rejected"], "unresolved": ["estimate", "hunch"], "next": ["next"], "budget": ["estimate"]},
+    "remember": {"rehearsal": "written to person/alice", "support": "written to team/juniper", "legal": "no evidence", "region": "proposed"}},
+   {"chain": ["person:bob", "agent:bob-assistant"],
+    "answers": {"current": ["correction"], "rejected": ["rejected"], "unresolved": ["hunch"], "next": ["next"], "budget": []},
+    "remember": {"rehearsal": "written to person/bob", "support": "already in team/juniper", "legal": "no evidence", "region": "proposed"}}
+  ],
+  "empty": [
+   {"chain": ["person:alice", "agent:codex"],
+    "answers": {"current": [], "rejected": [], "unresolved": [], "next": [], "budget": []},
+    "remember": {"rehearsal": "written to person/alice", "support": "cannot write to team/juniper", "legal": "no evidence", "region": "proposed"}},
+   {"chain": ["person:alice", "agent:claude-code"],
+    "answers": {"current": [], "rejected": [], "unresolved": [], "next": [], "budget": []},
+    "remember": {"rehearsal": "already in person/alice", "support": "cannot write to team/juniper", "legal": "no evidence", "region": "proposed"}}
+  ]
+ }
+}
