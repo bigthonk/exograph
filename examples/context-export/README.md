@@ -39,7 +39,7 @@ Only the file. The preview lists what is in it, from the copy itself:
 
 | In the copy | Not in the copy |
 |---|---|
-| The chosen lines, word for word, with the tags written on them: category, provenance, author stamp, source names, code anchors, dates | Lines that were replaced or have ended, that start later, that are stated facts or of another category without a code anchor, or that hold a line break; they are counted, and none of their words is copied. For a line with a line break the report names its kind. A copied correction carries the id of the line it replaced, which lets a holder test a guess at that line's words |
+| The chosen lines, word for word, with the tags written on them: category, provenance, author stamp, source names, code anchors, dates | Lines that were replaced or have ended, that start later, that are stated facts or of another category without a code anchor, or that hold a line break; they are counted, and none of their words is copied. For a line with a line break the report names its kind. A copied correction or objection carries the id of the line it points at, which lets a holder test a guess at that line's words |
 | For each line its number and id, who wrote it and whether a person or an AI, from when it holds, and what it replaces or objects to | The note's other text and its relation lines |
 | The names of sources and notes those lines mention | The text of any source or linked note |
 | Code locations as repository, path and commit | Code |
@@ -92,11 +92,13 @@ all" replaces an action and is not one. The reader gives both kinds when asked f
 next action, each under its name. A guess is never an action or a decision, and a
 correction of a guess is only a `Correction`. A guessed correction replaces nothing: the
 stated line stays, marked `Replacement unverified`. One stated correction that replaces a line
-and the objection to it settles the objection; it may replace either through the lines
-that replaced them. Until then both sides stay `Disputed`, and so does whatever replaces
-one side alone: a line that replaces only the objection stands for it, since a sharper
-wording and a withdrawal look the same here. An endorsement is shown on the line
-it endorses and promotes nothing. Categories are matched as written, in lower case.
+and the objection to it settles the objection; it may replace either through stated
+corrections that replaced them, not through a guess or a change still to come. Until
+then both sides stay `Disputed`, and so does whatever replaces one side alone: a line
+that replaces only the objection stands for it, since a sharper wording and a withdrawal
+look the same here. An objection replaced along with other lines does not change what
+the correction is called. A stated endorsement is shown on the line it endorses and
+promotes nothing; a guessed one is not shown. Categories are matched as written, in lower case.
 
 Each item is the line as the file has it, without the list marker. Its id is the first
 12 hex digits of the SHA-256 of exactly those bytes ([contract](../../docs/CONTRACT.md)

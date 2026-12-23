@@ -122,7 +122,8 @@ class Line:
         valid = obs.get("valid") or {}
         self.dated = valid.get("from") is not None
         # A line about another line starts, without a date of its own, on the day it was
-        # written: that is the day the server ends the line it replaces (contract 4.2, 4.4).
+        # written. The contract does not say so; a server ends the line such a correction
+        # replaces on that day, which access_change.py checks.
         self.start = valid.get("from") or (obs.get("written") if obs["pointers"] else None)
         self.end = valid.get("to")
         # `@effective[from,to)` on the line itself: it ends then whatever replaces it.
@@ -238,22 +239,24 @@ class Selection:
             else:
                 kept.append(line)
         # One rule for disputes. A line's successors are the lines that replace it and the
-        # lines that replace those. An objection is settled by a stated line in force that
-        # succeeds both the objection and the line objected to: a correction replaced them
-        # together, at whatever remove. Until then every line that holds and is, or succeeds,
-        # either of the two is disputed. Nothing here reads the words, so a line that replaces
-        # the objection alone cannot be told from a sharper wording of it. The whole note is
-        # looked at, also when the objection is outside the thread or over the budget.
+        # lines that replace those. An objection is settled when a line succeeds both the
+        # objection and the line objected to, each step of the way a stated line in force: a
+        # correction replaced them together, at whatever remove. A guess or a change still to
+        # come replaces nothing, so it joins nothing. Until then every line that holds and
+        # is, or succeeds by any step, either of the two is disputed. Nothing here reads the
+        # words, so a line that replaces the objection alone cannot be told from a sharper
+        # wording of it. The whole note is looked at, also when the objection is outside the
+        # thread or over the budget.
         newer = {}                             # line number -> the lines that replace it
         for line in note.lines:
             for old in self.replaces(line):
                 newer.setdefault(old.number, []).append(line)
 
-        def succeeding(lines):
+        def succeeding(lines, in_force=False):
             seen, todo = {line.number for line in lines}, list(lines)
             while todo:
                 for line in newer.get(todo.pop().number, ()):
-                    if line.number not in seen:
+                    if line.number not in seen and (self.settles(line) or not in_force):
                         seen.add(line.number)
                         todo.append(line)
             return seen
@@ -262,11 +265,11 @@ class Selection:
         self.objected = {}                     # line number -> lines that hold an objection to it
         self.inherited = {}                    # line number -> the same, to a line it succeeds
         self.stands = {}                       # line number -> ids objected to by an objection it succeeds
-        self.endorsed = {}                     # line id -> lines that hold and endorse it
+        self.endorsed = {}                     # line id -> stated lines that hold and endorse it
         for line in note.lines:
             if line.number in live:
                 for p in line.obs["pointers"]:
-                    if p["type"] == "endorses":
+                    if p["type"] == "endorses" and line.obs["provenance"] == "stated":
                         self.endorsed.setdefault(p["line_id"], set()).add(line.number)
             targets = sorted({p["line_id"] for p in line.obs["pointers"] if p["type"] == "contradicts"})
             if not targets and line.obs["category"] != "contradiction":
@@ -274,9 +277,10 @@ class Selection:
             voices = succeeding([line])
             held = voices & live
             for target in targets or [None]:
-                heirs = succeeding(note.by_id.get(target, []))
-                if not held or any(self.settles(note.at[number]) for number in voices & heirs):
+                aimed = note.by_id.get(target, [])
+                if not held or succeeding([line], True) & succeeding(aimed, True):
                     continue
+                heirs = succeeding(aimed)
                 for number in held - {line.number}:
                     self.stands.setdefault(number, set()).add(target)
                 for number in heirs & live:
@@ -538,7 +542,7 @@ class Export:
                "  - %d line%s of %s, word for word, with the tags written on %s"
                % (len(lines), "" if len(lines) == 1 else "s", note.path,
                   "it" if len(lines) == 1 else "them"),
-               "  - who wrote them, and when: %s" % ", ".join(writers)]
+               "  - who wrote them: %s" % ", ".join(writers)]
         if mentions:
             out.append("  - the names of sources and notes those lines mention, and no text from them: %s"
                        % ", ".join(m + (" (not found by this caller)" if m in missing else "")

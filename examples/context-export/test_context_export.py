@@ -446,6 +446,39 @@ class TheNextAction(unittest.TestCase):
             self.assertEqual([item["line"] for item in reader.answer(parsed, "Decision")["items"]],
                              [] if held else [guess])
 
+    def test_a_dispute_is_not_settled_through_a_line_that_replaces_nothing(self):
+        # One stated line in force replaces the objection, and reaches the decision only
+        # through a change still to come or a guess (or the other way round). On the day it
+        # has replaced one side alone.
+        decision, objection, link, last = (line(words)["line"] for words in (
+            "Counts sync when the tablet", "The boat's network drops", "spare tablet is kept",
+            "Raise the retry limit"))
+
+        def through(side, other, provenance, start):
+            def change(body):
+                if body.get("lines"):
+                    replace(body, "spare tablet is kept", side)
+                    observation(body, "spare tablet is kept").update(provenance=provenance, valid={"from": start})
+                    observation(body, side)["valid"]["to"] = start
+                    observation(body, "Raise the retry limit").update(provenance="stated", valid={"from": "2026-11-21"})
+                    replace(body, "Raise the retry limit", "spare tablet is kept", other)
+            return Changed(change)
+        sides = ("Counts sync when the tablet", "The boat's network drops")
+        for side, other in (sides, sides[::-1]):
+            for provenance, start in (("stated", "2027-01-11"), ("inferred", "2026-11-20")):
+                with self.subTest(side=side, provenance=provenance):
+                    parsed = reader.parse(copy(client=through(side, other, provenance, start)).text)
+                    disputed = [item["line"] for item in reader.answer(parsed, "Disputed")["items"]]
+                    # The side behind the link still holds, and the last line stands for the other.
+                    self.assertIn(decision if side == sides[0] else objection, disputed)
+                    self.assertIn(last, disputed)
+                    self.assertEqual(reader.answer(parsed, "Decision")["items"], [])
+                    self.assertEqual(reader.answer(parsed, "Correction")["items"], [])
+        # The same chain with a stated link in force settles it.
+        parsed = reader.parse(copy(client=through(sides[0], sides[1], "stated", "2026-11-20")).text)
+        self.assertEqual(reader.answer(parsed, "Disputed")["items"], [])
+        self.assertEqual([item["line"] for item in reader.answer(parsed, "Decision")["items"]], [last])
+
     def test_a_reworded_objection_is_settled_with_the_decision(self):
         # The objection is replaced alone, and its replacement then together with the decision.
         def both(body):
@@ -530,6 +563,14 @@ class TheNextAction(unittest.TestCase):
         self.assertIn("endorsed at L%d" % line("spare tablet is kept")["line"], found[0]["cite"])
         self.assertIn("1 of another kind,", made.text)
         self.assertNotIn("endorsed`", made.text)
+
+        def guessed(body):                               # nobody stated this endorsement
+            if body.get("lines"):
+                endorse(body)
+                observation(body, "spare tablet is kept")["provenance"] = "inferred"
+        found = read(copy(client=Changed(guessed)), "Unconfirmed")["items"]
+        self.assertEqual([item["line"] for item in found][:1], [guess["line"]])
+        self.assertNotIn("endorsed", " ".join(found[0]["cite"]))
         self.assertNotIn(guess["line_id"], [item["line_id"] for item in read(made)["items"]])
 
     def test_a_correction_that_points_nowhere_needs_review(self):
