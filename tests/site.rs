@@ -127,60 +127,55 @@ fn call(home: &Path, who: &[&str], tool: &str, args: &serde_json::Value) -> serd
     serde_json::from_str(&answer).unwrap()
 }
 
-/// The story on the page, played through the program. The lines printed on the page are the
+/// The story on the page, the one the browser demo tells (`demo/memory/replay-v1.json`),
+/// played through the program with Claude Code as the writer and Cursor as the reader. The lines printed on the page are the
 /// lines in the note, and the second client gets what the page says it gets.
 #[test]
 fn the_page_shows_what_the_program_writes() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();
-    let note = "projects/launch.md";
+    let story: serde_json::Value =
+        serde_json::from_str(&read("demo/memory/replay-v1.json")).unwrap();
+    let note = story["note"].as_str().unwrap();
     let said = exograph(home, &["init", "--name", "alice", "--no-clients"]);
     assert!(said.contains(" serve --root "), "{said}");
     // Again, as a reader who already has a memory adds another client.
     let again = exograph(home, &["init", "--no-clients"]);
     assert!(again.contains(" serve --root "), "{again}");
 
+    let vault = home.join("exograph/vaults/person/alice");
+    let source = vault.join(story["source"]["note"].as_str().unwrap());
+    std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+    std::fs::write(source, story["source"]["text"].as_str().unwrap()).unwrap();
+    exograph(home, &["sync", "--no-fetch"]);
+
     let mut before: Option<String> = None;
-    let mut ids = Vec::new();
-    let steps = [
-        (
-            ALICE,
-            "decision",
-            "stated",
-            "The launch is Thursday",
-            "said at planning",
-        ),
-        (
-            CLAUDE_CODE,
-            "reason",
-            "inferred",
-            "The launch may depend on the accessibility review",
-            "a guess from the plan",
-        ),
-        (
-            ALICE,
-            "supersedes",
-            "stated",
-            "The launch is Friday",
-            "said at planning",
-        ),
-    ];
-    for (who, category, provenance, text, unsourced) in steps {
-        let text = if category == "supersedes" {
-            format!("{text}; replaces [[Launch#^{}]]", ids[0])
+    let mut ids: Vec<String> = Vec::new();
+    for event in story["events"].as_array().unwrap() {
+        let who = match event["actor"].as_str().unwrap() {
+            "person:alice" => ALICE,
+            _ => CLAUDE_CODE,
+        };
+        let mut line = serde_json::json!({
+            "category": event["category"], "provenance": event["provenance"],
+        });
+        for key in ["unsourced", "sources"] {
+            if !event[key].is_null() {
+                line[key] = event[key].clone();
+            }
+        }
+        let text = event["text"].as_str().unwrap().trim_end_matches('.');
+        line["text"] = if event["supersedes"].is_null() {
+            text.into()
         } else {
-            text.to_string()
+            assert_eq!(event["supersedes"], "launch-1");
+            format!("{text}; replaces [[Launch#^{}]]", ids[0]).into()
         };
         let mut args = serde_json::json!({
-            "vault": "person/alice",
-            "note": note,
-            "observations": [{
-                "category": category, "text": text,
-                "provenance": provenance, "unsourced": unsourced,
-            }],
+            "vault": story["vault"], "note": note, "observations": [line],
         });
         match before {
-            None => args["title"] = "Launch".into(),
+            None => args["title"] = story["title"].clone(),
             Some(sum) => args["expected_checksum"] = sum.into(),
         }
         let wrote = call(home, who, "note_append", &args);
@@ -189,8 +184,7 @@ fn the_page_shows_what_the_program_writes() {
         exograph(home, &["sync", "--no-fetch"]);
     }
 
-    let path = home.join("exograph/vaults/person/alice").join(note);
-    let written = std::fs::read_to_string(path).unwrap();
+    let written = std::fs::read_to_string(vault.join(note)).unwrap();
     let lines: Vec<String> = written
         .lines()
         .filter(|l| l.starts_with("- ["))

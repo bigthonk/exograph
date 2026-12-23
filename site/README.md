@@ -22,7 +22,8 @@ Then open <http://127.0.0.1:8000/>.
 
 `cargo test --test site` checks the page without a network or a browser:
 
-- the lines it prints are the ones the program writes, and the second client finds what
+- the lines it prints are the ones the program writes for the story the demo tells
+  (`demo/memory/replay-v1.json`), and the second client finds what
   the page says it finds;
 - the clients and commands it offers exist;
 - every link to a section, a file here or a file in the repository leads somewhere;
