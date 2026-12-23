@@ -494,8 +494,8 @@ impl GiveUp {
     }
 }
 
-/// From now on, once `work` is given up, this thread starts no git subprocess, and
-/// [`keep`] keeps nothing. Unlike [`cancel_when`] this kills none that is running: a git
+/// From now on, once `work` is given up, this thread starts no git subprocess, except to
+/// read git's own configuration, and [`keep`] keeps nothing. Unlike [`cancel_when`] this kills none that is running: a git
 /// that is killed while it writes a mirror leaves its lock files, and the server that
 /// goes on would find them at every later fetch.
 pub(crate) fn give_up_when(work: Arc<GiveUp>) {

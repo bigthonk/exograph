@@ -1562,7 +1562,13 @@ impl Indexer {
     fn first_sync(&mut self, lease: &Lease) {
         self.last_poll = Some(Instant::now());
         let root = self.root.clone();
-        let repos: Vec<&RepoConfig> = root.config.repos.iter().collect();
+        // One that failed before is left to [`Indexer::start_retry`], as in a poll.
+        let repos: Vec<&RepoConfig> = root
+            .config
+            .repos
+            .iter()
+            .filter(|repo| !self.failing.contains_key(&repo.id))
+            .collect();
         if self.sync(lease, &repos) {
             self.caught_up();
             self.synced = true;
@@ -2801,15 +2807,21 @@ mod tests {
         let done = retry_of_two(&indexer.given_up);
         assert!(done.error.is_some());
         assert_eq!(refs("x/two"), 0);
-        // One that was past its fetch gets as far as the commit, and not beyond.
+        // One that was past its fetch does not touch the shard, not even to replace one
+        // made under other settings, as opening it for writing does.
+        let one_entry = indexer.root.config.repo("x/one").unwrap().clone();
+        let mut other = t.root.clone();
+        other.config.max_text_bytes += 1;
         std::thread::scope(|scope| {
             scope.spawn(|| {
                 crate::git::give_up_when(indexer.given_up.clone());
-                let e = sync_repo(&t.root, &lease, &entry, false).unwrap_err();
-                assert!(e.to_string().contains("the sync was given up"), "{e}");
+                for (root, entry) in [(&t.root, &entry), (&other, &one_entry)] {
+                    let e = sync_repo(root, &lease, entry, false).unwrap_err();
+                    assert!(e.to_string().contains("the sync was given up"), "{e}");
+                }
             });
         });
-        assert_eq!(refs("x/two"), 0);
+        assert_eq!((refs("x/one"), refs("x/two")), (2, 0));
 
         // It is listed again, with a URL that does not answer, before the retry's end
         // is seen.
@@ -2883,8 +2895,12 @@ mod tests {
         assert_eq!(refs("x/two"), 1, "indexed in the same tick");
         std::fs::remove_dir(&catalog).unwrap();
         std::fs::rename(&aside, &catalog).unwrap();
+        // The full pass leaves out a repository that is backing off.
+        let later = Instant::now() + Duration::from_secs(3600);
+        indexer.failing.insert("x/one".into(), (3, later));
         write(format!("{head}{more}"));
         indexer.tick();
+        assert_eq!(indexer.failing.remove("x/one"), Some((3, later)));
         assert!(indexer.synced && indexer.failing.is_empty());
         assert_eq!(refs("x/two"), 0);
 

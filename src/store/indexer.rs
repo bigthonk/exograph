@@ -280,9 +280,13 @@ fn sync_repo_once(root: &Root, lease: &Lease, repo: &RepoConfig, fetch: bool) ->
         }
     }
 
-    // Opening deletes a shard that was made under other settings.
-    lease.check()?;
-    let mut shard = Shard::open_rw(root, &repo.id, mirror.object_format())?;
+    // Opening replaces a shard that was made under other settings, so it too is not for
+    // a pass that lost its lease or was given up.
+    let mut shard = crate::git::keep(|| {
+        lease.check()?;
+        Shard::open_rw(root, &repo.id, mirror.object_format())
+    })
+    .ok_or_else(|| Error::internal("the sync was given up"))??;
     let outcome = index_into(root, lease, &mirror, &targets, &mut shard.conn, &mut report);
     if outcome.is_err() {
         release_after_failure(shard, lease);
