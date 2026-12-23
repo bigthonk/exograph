@@ -3,7 +3,7 @@
 // and with its technical details last. SPEC.md, section 2, is the prose.
 
 import { currentOf, idOf, standingOf, startOf } from '../lib/decisions.mjs';
-import { dayOf } from '../lib/memory.mjs';
+import { dayOf, pointerTo } from '../lib/memory.mjs';
 import { h } from './dom.mjs';
 import { dateWords, madeBy, nameOf, stateOf, whoShort } from './words.mjs';
 
@@ -31,7 +31,15 @@ import { dateWords, madeBy, nameOf, stateOf, whoShort } from './words.mjs';
  */
 
 /** The longest line the server takes (docs/ui/DESIGN.md, section 8.4). */
-export const LONGEST = 2000;
+const LONGEST = 2000;
+
+/**
+ * How far a draft is over the limit, which counts the pointer at the line it replaces.
+ *
+ * @param {Memory} memory @param {ObsLine} old @param {string} words
+ */
+export const excess = (memory, old, words) =>
+  words.length + pointerTo(memory.title(old.loc.note), idOf(old)).length - LONGEST;
 
 /** The words as the line will hold them. @param {Draft} draft */
 export const asWritten = (draft) => draft.text.trim().replace(/\s+/g, ' ');
@@ -317,7 +325,7 @@ function sourceView(c, path) {
 function composer(c, draft, action) {
   const form = h('form', { class: 'composer', novalidate: true });
   const error = draft.error;
-  const size = asWritten(draft).length;
+  const over = c.shown.line ? excess(c.memory, c.shown.line, asWritten(draft)) : 0;
   const text = h(
     'textarea',
     {
@@ -356,8 +364,8 @@ function composer(c, draft, action) {
       ? h(
           'p',
           { class: 'error', role: 'alert', id: 'draft-error' },
-          error === 'text' && size > LONGEST
-            ? `Shorten it to ${LONGEST.toLocaleString('en')} characters. It has ${size.toLocaleString('en')}.`
+          error === 'text' && over > 0
+            ? `Shorten it by ${over.toLocaleString('en')} ${over === 1 ? 'character' : 'characters'}.`
             : error === 'text'
               ? 'Write what holds now. It has to differ from this line.'
               : 'Choose a source, or say that you state it yourself.',

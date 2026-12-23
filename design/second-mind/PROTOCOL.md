@@ -77,7 +77,9 @@ misled by the page, however quick they were.
 Give each task one of four scores:
 
 - **unaided**: right, with nothing said by you.
-- **aided**: right after one prompt, "What would you try next?". There is no second prompt.
+- **aided**: right after one prompt, "What would you try next?". Give it at half the time
+  limit when there is no answer yet, or at once when they say they are stuck. Never give it
+  sooner, or twice.
 - **wrong**: the last answer is not right, however sure of it they are, prompted or not. Write
   down their words, and whether they were sure. For T4 "probably the review" is wrong. "It
   does not say, the AI thinks it was the review" is right.

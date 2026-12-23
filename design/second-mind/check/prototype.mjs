@@ -31,6 +31,8 @@ const WIDE = { width: 1440, height: 900 };
 const PHONE = { width: 390, height: 844 };
 const FRIDAY = /The launch is Friday/;
 const THURSDAY = /The launch is Thursday/;
+/** What the text of a line that replaces one in Launch ends with. */
+const POINTER = ' [[Launch#^000000000000]]'.length;
 
 const browser = await chromium.launch();
 
@@ -535,15 +537,42 @@ for (const view of ['map', 'list']) {
       await surface(page).getByRole('button', { name: THURSDAY }).last().click();
       await panel(page).getByRole('button', { name: THURSDAY }).last().click();
       await panel(page).getByRole('button', { name: 'Correct' }).click();
-      await page.locator('#draft-text').fill('a'.repeat(2001));
+      await page.locator('#draft-text').fill('a'.repeat(2000 - POINTER + 1));
       await page.locator('#draft-source').selectOption({ label: 'Release check' });
       await panel(page).getByRole('button', { name: 'Append' }).click();
-      await panel(page).getByText('Shorten it to 2,000 characters. It has 2,001.').waitFor();
+      await panel(page).getByText('Shorten it by 1 character.').waitFor();
       assert.equal(await focused(page), 'draft-text');
       // Counted as the line will hold it, with single spaces.
-      await page.locator('#draft-text').fill(`${'a'.repeat(1998)}   b`);
+      await page.locator('#draft-text').fill(`${'a'.repeat(2000 - POINTER - 2)}   b`);
       await panel(page).getByRole('button', { name: 'Append' }).click();
       await panel(page).getByText('Replaces', { exact: true }).waitFor();
+      // One word that long stays inside the panel, and the way back to it is in sight.
+      const fits = () =>
+        page.evaluate(() => {
+          const p = document.querySelector('.panel');
+          return p.scrollWidth <= p.clientWidth;
+        });
+      const inSight = () =>
+        page.evaluate(() => {
+          const [f, p] = [document.activeElement, document.querySelector('.panel')].map((el) =>
+            el.getBoundingClientRect(),
+          );
+          return f.top >= p.top && f.bottom <= p.bottom;
+        });
+      for (const viewport of [WIDE, PHONE]) {
+        await page.setViewportSize(viewport);
+        assert.ok(await fits(), 'the line fits');
+        await panel(page)
+          .getByRole('button', { name: /Release check/ })
+          .click();
+        assert.ok(await fits(), 'the source fits');
+        await page.evaluate(() => document.querySelector('.panel').scrollTo(0, 0));
+        await panel(page)
+          .getByRole('button', { name: /Back to the line/ })
+          .click();
+        assert.equal(await focused(page), 'source:sources/release-check.md');
+        assert.ok(await inSight(), 'the item that takes focus is in sight');
+      }
     }),
   );
 

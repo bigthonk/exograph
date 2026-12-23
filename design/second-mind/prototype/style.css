@@ -402,6 +402,7 @@ marker.depends {
 
 /* The panel. */
 .panel {
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   gap: 12px;

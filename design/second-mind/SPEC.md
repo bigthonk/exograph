@@ -60,7 +60,8 @@ language first, technical details last and closed.
 - A source that is gone keeps its title: "This source is not available".
 - Correct opens the draft inside the panel. It needs words that differ from the line, and a
   source or the person's own word. An error moves focus to its field. Text typed and
-  cancelled is kept until the page is left. More than 2,000 characters are refused.
+  cancelled is kept until the page is left. More than 2,000 characters are refused,
+  counting the pointer at the line that is replaced.
 
 ## 3. Empty and in between
 

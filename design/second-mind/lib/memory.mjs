@@ -40,6 +40,9 @@ export function wordsOf(raw) {
     .trim();
 }
 
+/** What the text of a replacement ends with. @param {string} title @param {string} id */
+export const pointerTo = (title, id) => ` [[${title}#^${id}]]`;
+
 /**
  * The line `note_append` would write for a correction (contract 4.2), without its marker.
  *
@@ -51,7 +54,7 @@ export function lineText(c, title, stamp) {
   const evidence =
     c.source === null ? '(unsourced - owner fiat, said in this prototype)' : `src:[[${c.source}]]`;
   const words = c.text.trim();
-  return `[supersedes] ${words} [[${title}#^${c.replaces}]] #stated (by:${stamp} ${c.day}) ${evidence} (${c.day})`;
+  return `[supersedes] ${words}${pointerTo(title, c.replaces)} #stated (by:${stamp} ${c.day}) ${evidence} (${c.day})`;
 }
 
 /** The date to show for a line. @param {ObsLine} line */

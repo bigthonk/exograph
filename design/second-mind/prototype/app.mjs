@@ -16,7 +16,7 @@ import {
 } from '../lib/selection.mjs';
 import { h, keyed } from './dom.mjs';
 import { GraphView, duration } from './graph.mjs';
-import { LONGEST, SAID, asWritten, panelContent } from './panel.mjs';
+import { SAID, asWritten, excess, panelContent } from './panel.mjs';
 import { sceneOf } from './scene.mjs';
 import { dateWords, stateOf, whoShort } from './words.mjs';
 
@@ -404,7 +404,8 @@ function place(focus) {
     const last = used.get(item);
     const el = found.find((e) => last?.contains(e)) ?? found[0] ?? title;
     /** @type {HTMLElement} */ (el).focus({ preventScroll: el !== title && !narrow.matches });
-    if (narrow.matches) el.scrollIntoView({ block: 'nearest' });
+    // The map and the list stay where they were. The panel was drawn again, from its top.
+    if (narrow.matches || panel.contains(el)) el.scrollIntoView({ block: 'nearest' });
   }
 }
 
@@ -601,7 +602,7 @@ async function append() {
   if (!old || !draft) return;
   const text = asWritten(draft);
   draft.error =
-    text === '' || text === memory.words(old) || text.length > LONGEST
+    text === '' || text === memory.words(old) || excess(memory, old, text) > 0
       ? 'text'
       : draft.source === ''
         ? 'source'
