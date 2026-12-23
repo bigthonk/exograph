@@ -8,7 +8,8 @@
 //!     │   ├── [fetch] poll_seconds have passed     -> remote::poll, sync each
 //!     │   │                                           repository that is behind
 //!     │   ├── a failing repository is due again    -> sync it
-//!     │   └── the vault's files changed            -> sync_vault
+//!     │   └── the vault's files changed, or the index
+//!     │       is not of its stamp's length         -> sync_vault
 //!     └── without it:       try to take the lease, in case its holder went away
 //! ```
 //!
@@ -446,14 +447,14 @@ impl<L: Lister> Indexer<L> {
     }
 
     /// Indexes the vaults when their files are not the ones the stored index was
-    /// built from.
+    /// built from, or that index is not the one its stamp was written for. Only its
+    /// length is compared here, on every tick; a session compares its digest too.
     fn check_vault(&mut self) {
-        let stored = std::fs::read_to_string(store::vault_stamp_path(&self.root_dir));
-        let current = match stored {
-            Ok(stamp) => {
-                stamp == crate::notes::vault_stamp(&self.root_dir) && store::vault_index_path(&self.root_dir).is_file()
-            }
-            Err(_) => false,
+        let stored = std::fs::read_to_string(store::vault_stamp_path(&self.root_dir)).unwrap_or_default();
+        let index = std::fs::metadata(store::vault_index_path(&self.root_dir));
+        let current = match (crate::notes::stored_len(&stored, &crate::notes::vault_stamp(&self.root_dir)), index) {
+            (Some(len), Ok(index)) => index.is_file() && index.len() == len,
+            _ => false,
         };
         if current {
             return;

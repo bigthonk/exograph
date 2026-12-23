@@ -3,9 +3,10 @@
 //! twin's `notes.rs` over `exo_notes_rt` and `exo_notes_gate_rt`.
 //!
 //! `sync` writes the index (`exo_notes::codec`) and a stamp of the vault files it was
-//! built from. A session uses that index while the stamp still describes the files;
-//! when the files changed since (a `note_append`, an edit by hand) it builds the
-//! index again in memory from the files as they are, and never writes it.
+//! built from. A session uses that index while the stamp still describes the files and
+//! names that index. When the files changed since (a `note_append`, an edit by hand), or
+//! the index is another one, it builds the index again in memory from the files as they
+//! are, and never writes it.
 
 use std::path::{Path, PathBuf};
 
@@ -76,6 +77,28 @@ pub fn vault_stamp(root_dir: &Path) -> String {
         out.push('\n');
     }
     out
+}
+
+/// What `vault/stamp` holds: the stamp of the files an index was built from, then which
+/// index that is, by length and SHA-256. The two files are written one after the other,
+/// and after `rm -rf index/` two processes can write them at once
+/// (`Lease::still_held`), so a stamp alone does not say which index lies beside it.
+pub fn stored_stamp(files: &str, index: &[u8]) -> String {
+    format!("{files}index {} {}\n", index.len(), exo_hash_rt::sha256_hex(index))
+}
+
+/// The length of the index that `stored` was written for, when it was built from the
+/// files that `files` describes and from no more: the digest ends the stamp.
+pub fn stored_len(stored: &str, files: &str) -> Option<u64> {
+    let index = stored.strip_prefix(files)?.strip_prefix("index ")?.strip_suffix('\n')?;
+    let (len, digest) = index.split_once(' ')?;
+    if digest.len() != 64 {
+        return None;
+    }
+    match len.parse::<u64>() {
+        Ok(len) => Some(len),
+        Err(_) => None,
+    }
 }
 
 /// What reading the vaults gave.
@@ -170,7 +193,8 @@ pub struct NotesState {
     index: Option<Vec<u8>>,
     docs: Vec<Document>,
     /// True when `index` is the one `sync` wrote; false when it was built in memory
-    /// because the files changed since, or no sync has run.
+    /// because the files changed since, no sync has run, or the index on disk is not the
+    /// one its stamp names.
     pub from_disk: bool,
 }
 
@@ -197,23 +221,28 @@ impl NotesState {
         if self.index.is_some() && same {
             return Ok(());
         }
-        // The index sync wrote, when it still describes these files.
+        // The index sync wrote, when it still describes these files and is the one its
+        // stamp was written for.
         let stored = match std::fs::read_to_string(store::vault_stamp_path(root_dir)) {
-            Ok(text) => text.as_str() == now.as_str(),
-            Err(_) => false,
+            Ok(text) => text,
+            Err(_) => String::new(),
         };
-        if stored {
+        if stored_len(stored.as_str(), now.as_str()).is_some() {
             match std::fs::read(store::vault_index_path(root_dir)) {
-                Ok(bytes) => match exo_notes_rt::codec::decode(bytes.as_slice()) {
-                    Ok(_) => {
-                        self.docs = read_docs(root_dir, config)?;
-                        self.index = Some(bytes);
-                        self.stamp = Some(now);
-                        self.from_disk = true;
-                        return Ok(());
+                Ok(bytes) => {
+                    if stored.as_str() == stored_stamp(now.as_str(), bytes.as_slice()).as_str() {
+                        match exo_notes_rt::codec::decode(bytes.as_slice()) {
+                            Ok(_) => {
+                                self.docs = read_docs(root_dir, config)?;
+                                self.index = Some(bytes);
+                                self.stamp = Some(now);
+                                self.from_disk = true;
+                                return Ok(());
+                            }
+                            Err(_) => {}
+                        }
                     }
-                    Err(_) => {}
-                },
+                }
                 Err(_) => {}
             }
         }

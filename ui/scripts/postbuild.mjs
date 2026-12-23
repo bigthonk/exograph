@@ -79,8 +79,8 @@ for (const path of [...files(dist)]) {
   const body = readFileSync(path);
   const etag = createHash('sha256').update(body).digest('hex').slice(0, 16);
   /** @param {string} p */
-  const bytes = (p) =>
-    `include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), ${JSON.stringify(`/ui/dist${p}`)}))`;
+  // Relative to embed.rs so both Cargo workspaces can include the same list.
+  const bytes = (p) => `include_bytes!(${JSON.stringify(`.${p}`)})`;
   let gzip = 'None';
   embedded += body.length;
   try {

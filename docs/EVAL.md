@@ -205,6 +205,26 @@ python3 eval/time_axes/run.py
 
 `eval/time_axes/README.md` has the answers and dated examples. CI does not run it.
 
+## Dozens of small repositories
+
+`eval/repo_scale/` asks whether a decision that spans three services is still found, and
+its drift seen, when one of 8, 32 or 100 generated repositories changes, and measures
+index size, sync, search and finding the drift at each size. Only 8 runs unless more are
+asked for, and a size that was not run is named in the report. No model, no network, a few
+seconds for 8 and one to two minutes for all three, more on a slow disk:
+
+```sh
+python3 eval/repo_scale/run.py --sizes 8 32 100
+```
+
+`eval/repo_scale/README.md` has the figures and what they leave out. CI does not run it.
+
+## First use, with people
+
+Nothing above says whether a person gets through setup or comes back the next day.
+`docs/research/first-use/` is the kit for a pilot with ten engineers: task cards, scoring,
+blank sheets and a rule for choosing the top blockers. It has not been run with anyone.
+
 ## Comparison set 2: a generated organisation
 
 `eval/compare/` scores systems with one agent loop (stage 3 in

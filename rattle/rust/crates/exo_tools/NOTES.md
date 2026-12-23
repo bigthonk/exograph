@@ -22,6 +22,8 @@ reference's `src/mcp/tools/*.rs`, `src/mcp/{support,cursor,readset,views}.rs` an
 | the notes of a session | `notes.rs` (`NotesState`) | exo_notes (`codec::decode`, `load_root`, `Snapshot::bind`), exo_write (`Root`, `walk_notes`) |
 | arguments, `resolved`, `When` arguments, paging | `call.rs`, `support.rs` | exo_history (`resolve_when`, `WhenDate`), exo_git (`resolve_rev`, `is_ancestor`, `resolve_ref`) |
 | cursors | `cursor.rs` | exo_hash (SHA-256), exo_json |
+| Brain Inspector reads | `graph.rs`, `review.rs`, `activity.rs` | scoped notes and repository views, cursor paging |
+| Brain Inspector review actions | `triage.rs` | evidence reads and the same checked append path as the tools |
 | the read set | `readset.rs` | exo_vault (`anchor::format_parts`), exo_write (`ReadSet`) |
 | errors of the siblings as contract errors | `err.rs` | every sibling's error type |
 | `status` | `status.rs` | exo_cli `status::run` for `server` and `author`; the state and remote files; `Gate::counts` |
@@ -64,7 +66,7 @@ reference's rule: it does not limit code by caller either.
     repos/<repo id>/refs/<16 hex>/history-<commit>    exo_history::encode (one index per tracked ref)
     repos/<repo id>/refs/<16 hex>/text-<commit>/      exo_text trigram runs
     vault/index                                       exo_notes::codec::encode
-    vault/stamp                                       the vault files the index was built from
+    vault/stamp                                       the vault files the index was built from, and that index's length and SHA-256
 ```
 
 `<16 hex>` starts the SHA-256 of the full ref name. It sits beside the reference's
@@ -75,7 +77,15 @@ served by both programs (the differential harness does exactly that).
 before `state`, which is replaced by rename; old files are swept after. A reader sees a
 repository wholly at its old heads or wholly at its new ones. A reader that loaded the
 old state just before the sweep can find a file gone: it answers `not_indexed` once,
-and the next call re-reads `state`.
+and the next call re-reads `state`. The notes index and its stamp are two files. The
+stamp names its index by digest, and a session that finds another index beside it builds
+the notes index in memory. `rm -rf index/` under a running server takes the lease file
+too, so until the server's next tick it and a new `sync` can both write there; for the
+same reason a temporary name holds the process id (a process killed while writing the
+notes index leaves one such file, until `index/` is deleted). The indexer writes the pair again when the
+lengths differ. It does not read the index on every tick, so another index of the same
+length stays until the vaults are next indexed, and sessions build theirs in memory until
+then.
 
 **Incremental.** A second `sync` with nothing moved reads only refs and `state`
 (7 ms on the test root). When a head moves: contents already in the facts cache are

@@ -48,6 +48,59 @@ pub const AGENT: &str = "test-agent";
 /// more tables appends them and calls [`TestRoot::with_config`].
 pub const CONFIG_HEAD: &str = "schema = 2\norganisation = \"alex\"\n\n[people.alex]\n\n[agents.test-agent]\nowner = \"person:alex\"\n";
 
+#[cfg(test)]
+thread_local! {
+    static BEFORE_LEASE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `then` right before this thread next asks for a lease.
+#[cfg(test)]
+pub(crate) fn before_next_lease(then: impl FnOnce() + 'static) {
+    BEFORE_LEASE.set(Some(Box::new(then)));
+}
+
+#[cfg(test)]
+pub(super) fn about_to_ask() {
+    if let Some(then) = BEFORE_LEASE.take() {
+        then();
+    }
+}
+
+#[cfg(all(test, unix))]
+thread_local! {
+    /// How many calls of `Lease::check` on this thread are left until the lease is lost.
+    static LOSE_IN: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
+/// From now on, the `nth` check of a lease on this thread (1 is the next) finds that the
+/// lock file was replaced, as after `rm -rf index/` and a new holder.
+#[cfg(all(test, unix))]
+pub(crate) fn lose_lease_at(nth: u32) {
+    LOSE_IN.set(Some(nth));
+}
+
+/// Forgets [`lose_lease_at`]; true when the lease was lost by it.
+#[cfg(all(test, unix))]
+pub(crate) fn lease_was_lost() -> bool {
+    LOSE_IN.take() == Some(0)
+}
+
+#[cfg(all(test, unix))]
+pub(super) fn maybe_lose(lock_file: &Path) {
+    match LOSE_IN.get() {
+        None | Some(0) => {}
+        Some(1) => {
+            // Made before the old one goes, so that it is another file for certain.
+            let new = lock_file.with_extension("new");
+            std::fs::write(&new, "").unwrap();
+            std::fs::rename(&new, lock_file).unwrap();
+            LOSE_IN.set(Some(0));
+        }
+        Some(left) => LOSE_IN.set(Some(left - 1)),
+    }
+}
+
 /// Takes the indexer lease of `root`, trying again for a few seconds while it is held.
 /// Panics when it is still held after that.
 ///

@@ -10,8 +10,8 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, Transactio
 
 use crate::error::{Error, Result};
 use crate::git::ObjectFormat;
-use crate::store::Root;
 use crate::store::config::SCHEMA_VERSION;
+use crate::store::{Lease, Root};
 use crate::util::Oid;
 use crate::vault::VaultStats;
 
@@ -61,6 +61,9 @@ pub struct Shard {
     pub conn: Connection,
     pub repo_id: String,
     pub path: PathBuf,
+    /// True when opening it for writing deleted an index with refs in it and made this
+    /// one, which is empty, in its place.
+    pub replaced: bool,
 }
 
 /// An open catalog: the index of the root.
@@ -86,11 +89,12 @@ impl Shard {
             (META_TEXT_INDEX, crate::text::TEXT_INDEX.to_string()),
             (META_MAX_TEXT_BYTES, root.config.max_text_bytes.to_string()),
         ];
-        let conn = open_or_create(&path, SHARD_SQL, &expected)?;
+        let (conn, replaced) = open_or_replace(&path, SHARD_SQL, &expected)?;
         Ok(Shard {
             conn,
             repo_id: repo_id.to_string(),
             path,
+            replaced,
         })
     }
 
@@ -117,6 +121,7 @@ impl Shard {
             conn,
             repo_id: repo_id.to_string(),
             path,
+            replaced: false,
         })
     }
 
@@ -157,16 +162,28 @@ impl Catalog {
 }
 
 fn open_or_create(path: &Path, ddl: &str, expected_meta: &[(&str, String)]) -> Result<Connection> {
+    Ok(open_or_replace(path, ddl, expected_meta)?.0)
+}
+
+/// Opens the index file at `path` for writing, or makes it. True when a shard with refs
+/// in it had to go for it.
+fn open_or_replace(
+    path: &Path,
+    ddl: &str,
+    expected_meta: &[(&str, String)],
+) -> Result<(Connection, bool)> {
     if let Some(dir) = path.parent() {
         crate::util::create_private_dir_all(dir)
             .map_err(|e| Error::io(format!("create {}", dir.display()), e))?;
     }
+    let mut replaced = false;
     if path.exists() {
         match open_writable(path) {
             Ok(conn) => {
                 if meta_matches(&conn, expected_meta) {
-                    return Ok(conn);
+                    return Ok((conn, false));
                 }
+                replaced = has_heads(&conn)?;
             }
             // Damaged, or not a database at all: treated like a missing file.
             Err(e) if e.is_damaged_index() => {}
@@ -198,7 +215,7 @@ fn open_or_create(path: &Path, ddl: &str, expected_meta: &[(&str, String)]) -> R
     });
     let _ = remove_index_file(&creating);
     made?;
-    open_writable(path)
+    Ok((open_writable(path)?, replaced))
 }
 
 /// Makes the database at `path`, a name nothing else uses, with its tables and its
@@ -299,6 +316,17 @@ fn stale_creation(name: &str) -> bool {
 /// The largest write-ahead log SQLite leaves on disk after a checkpoint.
 const JOURNAL_LIMIT_BYTES: u64 = 16 * 1024 * 1024;
 
+/// Whether the index file is a shard that describes a ref. One that is damaged, or has no
+/// such table, does not; when it cannot be told, that is an error.
+fn has_heads(conn: &Connection) -> Result<bool> {
+    let found = conn.query_row("SELECT EXISTS (SELECT 1 FROM head)", [], |r| r.get(0));
+    match found.map_err(Error::from) {
+        Ok(found) => Ok(found),
+        Err(e) if is_no_index(&e) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 fn open_writable(path: &Path) -> Result<Connection> {
     let conn = Connection::open(path)?;
     conn.busy_timeout(std::time::Duration::from_millis(BUSY_TIMEOUT_MS))?;
@@ -358,9 +386,10 @@ fn file_name(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// True when SQLite finds nothing wrong with the file at `path`: `PRAGMA quick_check`.
-/// It reads the whole file, so it is run only after a damaged file was reported.
-pub fn is_sound(path: &Path) -> bool {
+/// Whether SQLite finds the file at `path` damaged: `PRAGMA quick_check`. An error when it
+/// could not look, which says nothing of the file. It reads the whole file, so it is run
+/// only after a damaged file was reported.
+pub fn is_damaged(path: &Path) -> Result<bool> {
     let check = || -> Result<bool> {
         let conn = Connection::open_with_flags(
             path,
@@ -368,9 +397,16 @@ pub fn is_sound(path: &Path) -> bool {
         )?;
         conn.busy_timeout(std::time::Duration::from_millis(BUSY_TIMEOUT_MS))?;
         let verdict: String = conn.query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
-        Ok(verdict == "ok")
+        Ok(verdict != "ok")
     };
-    check().unwrap_or(false)
+    check().or_else(|e| if is_no_index(&e) { Ok(true) } else { Err(e) })
+}
+
+/// Whether the error is about what the file holds, and not about reading it now.
+fn is_no_index(e: &Error) -> bool {
+    e.is_damaged_index()
+        || matches!(e, Error::Sqlite(rusqlite::Error::SqliteFailure(e, _))
+            if e.extended_code == rusqlite::ffi::SQLITE_ERROR)
 }
 
 /// What [`remove_damaged`] deleted.
@@ -391,21 +427,41 @@ impl Removed {
 /// file that SQLite finds damaged, with its `-wal` and `-shm` files: the index is
 /// derived, and a deleted file is built again by the next sync. Only the process that
 /// holds the [`crate::store::Lease`] may call this.
-pub fn remove_damaged(root: &Root) -> Result<Removed> {
+///
+/// A file that cannot be looked at stays. Neither it nor one that cannot be deleted keeps
+/// the others: what went is returned with the last failure.
+pub fn remove_damaged(root: &Root, lease: &Lease) -> (Removed, Result<()>) {
     let mut removed = Removed::default();
     let catalog = root.catalog_path();
-    if catalog.exists() && !is_sound(&catalog) {
-        remove_index_file(&catalog)?;
-        removed.catalog = true;
-    }
+    let mut done = Ok(());
+    let mut remove = |path: &Path| {
+        let there = || {
+            path.try_exists()
+                .map_err(|e| Error::io(format!("look for {}", path.display()), e))
+        };
+        let (mut found, mut deleted) = (false, false);
+        let mut look = || {
+            found = there()?;
+            if found && is_damaged(path)? {
+                lease.check()?;
+                remove_index_file(path)?;
+                deleted = true;
+            }
+            Ok(())
+        };
+        if let Err(e) = look() {
+            done = Err(e);
+        }
+        // It may be gone even so, and only a file beside it is left.
+        deleted || (found && !there().unwrap_or(true))
+    };
+    removed.catalog = remove(&catalog);
     for repo in &root.config.repos {
-        let shard = root.shard_path(&repo.id);
-        if shard.exists() && !is_sound(&shard) {
-            remove_index_file(&shard)?;
+        if remove(&root.shard_path(&repo.id)) {
             removed.shards.push(repo.id.clone());
         }
     }
-    Ok(removed)
+    (removed, done)
 }
 
 /// Deletes the shard of one repository with its `-wal` and `-shm` files.
@@ -447,8 +503,8 @@ fn remove_index_file(path: &Path) -> Result<()> {
 /// Only files named for this binary's schema version are looked at: a shard built for
 /// another version belongs to another binary (contract section 1). The mirror of an
 /// unlisted repository is truth and is not touched. Only the process that holds the
-/// [`crate::store::Lease`] may call this.
-pub fn remove_unlisted_shards(root: &Root) -> Result<u64> {
+/// `lease` may call this, and each file is deleted only while it still does.
+pub fn remove_unlisted_shards(root: &Root, lease: &Lease) -> Result<u64> {
     let suffix = format!("-v{SCHEMA_VERSION}.sqlite");
     let base = root.shards_dir();
     let mut removed = 0;
@@ -473,6 +529,7 @@ pub fn remove_unlisted_shards(root: &Root) -> Result<u64> {
             let name = entry.file_name();
             let name = name.to_string_lossy();
             if name.contains(&format!("{suffix}.creating-")) && stale_creation(&name) {
+                lease.check()?;
                 let _ = std::fs::remove_file(&path);
                 continue;
             }
@@ -485,6 +542,7 @@ pub fn remove_unlisted_shards(root: &Root) -> Result<u64> {
             if let Some(repo_id) = repo_id
                 && root.config.repo(&repo_id).is_none()
             {
+                lease.check()?;
                 remove_index_file(&path)?;
                 removed += 1;
             }
@@ -494,6 +552,7 @@ pub fn remove_unlisted_shards(root: &Root) -> Result<u64> {
     // failure is the check: such a directory stays.
     subdirs.sort();
     for dir in subdirs.iter().rev() {
+        lease.check()?;
         let _ = std::fs::remove_dir(dir);
     }
     Ok(removed)
@@ -636,10 +695,20 @@ pub struct Head {
 /// Every `head` row, in tracked order: the order of `refs` in the config, with the
 /// repository's default ref first. Rows the config no longer lists come last, by name.
 pub fn heads(conn: &Connection) -> Result<Vec<Head>> {
-    let mut stmt = conn
-        .prepare("SELECT ref_id, ref_name, commit_oid, indexed_at FROM head ORDER BY ref_name")?;
+    // One statement, so that the order is that of these rows and not of a commit that
+    // landed between two reads.
+    let mut stmt = conn.prepare(
+        "SELECT ref_id, ref_name, commit_oid, indexed_at,
+                (SELECT value FROM meta WHERE key = ?1)
+         FROM head ORDER BY ref_name",
+    )?;
+    // The same in every row, and not short: taken from the first.
+    let mut tracked: Option<Option<String>> = None;
     let mut rows: Vec<Head> = stmt
-        .query_map([], |r| {
+        .query_map([META_TRACKED_REFS], |r| {
+            if tracked.is_none() {
+                tracked = Some(r.get(4)?);
+            }
             Ok(Head {
                 ref_id: r.get(0)?,
                 ref_name: r.get(1)?,
@@ -648,7 +717,7 @@ pub fn heads(conn: &Connection) -> Result<Vec<Head>> {
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
-    let tracked = meta_get(conn, META_TRACKED_REFS)?.unwrap_or_default();
+    let tracked = tracked.flatten().unwrap_or_default();
     let order: Vec<&str> = tracked.lines().collect();
     rows.sort_by_key(|h| {
         order
@@ -856,7 +925,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("catalog-v1.sqlite");
         std::fs::write(&path, "not a database at all\n".repeat(100)).unwrap();
-        assert!(!is_sound(&path));
+        assert!(is_damaged(&path).unwrap());
         let read = open_read_only(&path).unwrap_err();
         assert_eq!(read.code(), "not_indexed", "{read}");
         assert!(
@@ -867,7 +936,7 @@ mod tests {
         let conn = open_or_create(&path, CATALOG_SQL, &expected).unwrap();
         assert_eq!(meta_get(&conn, META_SCHEMA).unwrap().as_deref(), Some("1"));
         drop(conn);
-        assert!(is_sound(&path));
+        assert!(!is_damaged(&path).unwrap());
     }
 
     fn table_names(conn: &Connection) -> Vec<String> {
@@ -1115,7 +1184,12 @@ mod tests {
         )
         .unwrap();
         let root = Root::open(tmp.path()).unwrap();
-        assert_eq!(remove_unlisted_shards(&root).unwrap(), 0, "no index yet");
+        let lease = crate::store::testkit::wait_for_lease(&root);
+        assert_eq!(
+            remove_unlisted_shards(&root, &lease).unwrap(),
+            0,
+            "no index yet"
+        );
 
         let shards = root.shards_dir();
         let touch = |rel: &str| {
@@ -1142,7 +1216,7 @@ mod tests {
         let other_version = touch("example.test/old/dropped-v2.sqlite");
         let not_a_shard = touch("example.test/acme/notes.txt");
 
-        assert_eq!(remove_unlisted_shards(&root).unwrap(), 2);
+        assert_eq!(remove_unlisted_shards(&root, &lease).unwrap(), 2);
         for path in &gone {
             assert!(!path.exists(), "{}", path.display());
         }
@@ -1158,7 +1232,7 @@ mod tests {
             "a directory left empty is removed with its parents"
         );
         assert!(shards.join("example.test/old").is_dir());
-        assert_eq!(remove_unlisted_shards(&root).unwrap(), 0);
+        assert_eq!(remove_unlisted_shards(&root, &lease).unwrap(), 0);
     }
 
     #[test]

@@ -370,14 +370,20 @@ pub fn tracked_ref_reaching<'v>(
     if let Some(head) = order.iter().find(|h| h.commit == *commit) {
         return Ok(Some(&head.ref_name));
     }
-    let indexed = view
-        .conn
-        .prepare_cached("SELECT 1 FROM commits WHERE oid = ?1")?
-        .query_row([commit], |_| Ok(()))
-        .optional()?
-        .is_some();
-    if indexed {
-        if order.len() == 1 {
+    // Being indexed says something of these heads only while the index has them: a sync may
+    // have put others there since the view was opened. Both are read from one snapshot.
+    let (indexed, now) = {
+        let snapshot = view.conn.unchecked_transaction()?;
+        let indexed = snapshot
+            .prepare_cached("SELECT 1 FROM commits WHERE oid = ?1")?
+            .query_row([commit], |_| Ok(()))
+            .optional()?
+            .is_some();
+        let now = crate::store::heads(&snapshot)?;
+        (indexed && now == view.heads, now)
+    };
+    if indexed || now != view.heads {
+        if indexed && order.len() == 1 {
             return Ok(Some(&preferred.ref_name));
         }
         for head in &order {
@@ -385,6 +391,11 @@ pub fn tracked_ref_reaching<'v>(
                 return Ok(Some(&head.ref_name));
             }
         }
+    }
+    if now != view.heads {
+        // The mirror may have moved a ref that is not tracked any more, so it is not asked.
+        // Until the next call opens a new view, other commits are not found.
+        return Ok(None);
     }
     for head in &order {
         let tip = match view.mirror.resolve_ref(&head.ref_name) {
@@ -950,6 +961,43 @@ mod tests {
     use crate::mcp::types::ResolvedAs;
     use crate::util::Oid;
     use serde_json::json;
+
+    /// A view that was open while a sync put another branch in the place of its own does not
+    /// say that a commit of the new one is on the old one.
+    #[test]
+    fn a_commit_that_came_after_the_view_is_not_on_its_ref() {
+        use crate::store::testkit::TestRoot;
+        let tmp = tempfile::tempdir().unwrap();
+        let mut repo = crate::git::testkit::TestRepo::init(tmp.path().join("upstream"));
+        repo.write("a.txt", "a\n");
+        let first = repo.commit("Add a");
+        repo.write("a.txt", "a, and more\n");
+        repo.commit("Change a");
+        repo.git(&["checkout", "-q", "--orphan", "dev"]);
+        repo.write("d.txt", "d\n");
+        let other = repo.commit("Add d");
+        repo.git(&["checkout", "-q", "main"]);
+        let t = TestRoot::new(tmp.path().join("root"), &[("x/one", &repo)]);
+        let mut root = t.root.clone();
+        let lease = t.lease();
+        crate::store::sync_all(&root, &lease, &Default::default()).unwrap();
+        let view = RepoView::open(&root, "x/one").unwrap();
+        let reaching = |commit| tracked_ref_reaching(&view, view.default_head(), commit).unwrap();
+        assert_eq!(reaching(&first), Some("refs/heads/main"));
+        assert_eq!(reaching(&other), None);
+        // Meanwhile its branch moves to where the new one is not.
+        repo.git(&["checkout", "-q", "--orphan", "else"]);
+        repo.write("e.txt", "e\n");
+        let elsewhere = repo.commit("Add e");
+        repo.git(&["branch", "-f", "main"]);
+        root.config.repos[0].refs = vec!["dev".into()];
+        crate::store::sync_all(&root, &lease, &Default::default()).unwrap();
+        assert!(view.mirror.has_commit(&elsewhere));
+        assert_eq!(reaching(&elsewhere), None);
+        assert_eq!(reaching(&other), None);
+        // Its own are, though the index has them no more.
+        assert_eq!(reaching(&first), Some("refs/heads/main"));
+    }
 
     #[test]
     fn an_answer_under_the_cap_is_left_as_it_is() {
