@@ -92,7 +92,12 @@ try {
   await page.getByLabel('Quote').fill('Outside the sample');
   await consent.check();
   await expect(save).toBeDisabled();
+  await page.getByLabel('Quote').fill('The first bees');
+  await consent.check();
+  await expect(save).toBeEnabled();
   await page.getByLabel('Quote').fill(await opening.innerText());
+  await expect(consent).not.toBeChecked();
+  await expect(save).toBeDisabled();
   await consent.check();
   await save.click();
   await expect(saved).toHaveCount(2);
@@ -107,7 +112,7 @@ try {
   // A retry must still find the earlier entry after another quote has been saved.
   await button('Enter manually').click();
   await page.getByLabel('Source URL').fill(url);
-  await page.getByLabel('Quote').fill(quote);
+  await page.getByLabel('Quote').fill(`  ${quote}\n`);
   await comment.fill('Do not replace the original');
   await consent.check();
   await expect(save).toBeDisabled();
@@ -115,7 +120,9 @@ try {
   await expect(page.locator('#draft')).not.toContainText('sources/browser/3.md');
   await button('Cancel').click();
   await expect(saved).toHaveCount(2);
-  await expect(saved.last()).toContainText('Check <em>morning</em> counts');
+  await expect(saved.last().locator('p')).toHaveText(
+    'Alice · notes/orchard.md — Check <em>morning</em> counts',
+  );
 
   await page.setViewportSize({ width: 360, height: 800 });
   await select(page.locator('#passage p').last());
