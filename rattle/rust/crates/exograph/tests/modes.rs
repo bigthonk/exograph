@@ -73,14 +73,14 @@ fn modes_under(top: &Path) -> Vec<(PathBuf, bool, u32)> {
                 todo.push(entry.unwrap().path());
             }
         }
-        out.push((path, meta.is_dir(), meta.permissions().mode() & 0o7777));
+        out.push((path, meta.is_dir(), meta.permissions().mode() & 0o777));
     }
     out.sort();
     out
 }
 
 fn mode_of(path: &Path) -> u32 {
-    std::fs::symlink_metadata(path).unwrap().permissions().mode() & 0o7777
+    std::fs::symlink_metadata(path).unwrap().permissions().mode() & 0o777
 }
 
 /// Fails unless every directory under `top` is 0700 and every file 0600. The number of
@@ -122,7 +122,7 @@ fn under_umask_022_the_index_is_its_owners_alone() {
 }
 
 #[test]
-fn an_index_made_at_0755_is_closed_and_what_is_written_is_private() {
+fn an_index_made_at_0755_keeps_its_modes_and_what_is_written_is_private() {
     let dir = root("earlier");
     let r = dir.join("r");
     // As a build that left the modes to the umask made it, with the owner's own vault.
@@ -140,14 +140,14 @@ fn an_index_made_at_0755_is_closed_and_what_is_written_is_private() {
 
     commit_more(&dir);
     assert!(exograph(&dir, &["sync", "--root", "r", "--no-fetch"]).contains("\"ok\": true"));
-    assert_eq!(mode_of(&index), 0o700);
-    assert_eq!(mode_of(&index.join("rattle-v1")), 0o700);
-    // What was there is as it was or closer, and what is new is private. The vault's
-    // pair and the repository's state were written again.
+    assert_eq!(mode_of(&index), 0o755);
+    assert_eq!(mode_of(&index.join("rattle-v1")), 0o755);
+    // A directory that was there has the mode it had, a file that or 0600, and what is
+    // new is private. The vault's pair and the repository's state were written again.
     let mut written = 0;
     for (path, is_dir, mode) in modes_under(&index) {
         match before.iter().find(|old| old.0 == path) {
-            Some(old) => assert_eq!(mode & !old.2, 0, "{} went from {:o} to {mode:o}", path.display(), old.2),
+            Some(old) => assert!(mode == old.2 || (!is_dir && mode == 0o600), "{} went from {:o} to {mode:o}", path.display(), old.2),
             None => {
                 assert_eq!(mode, if is_dir { 0o700 } else { 0o600 }, "{} is {mode:o}", path.display());
                 written += 1;

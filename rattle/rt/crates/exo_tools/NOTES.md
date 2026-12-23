@@ -189,13 +189,10 @@ what differs from the reference): every directory made under `index/` is made 07
 and every file 0600, and no umask makes them wider, as `docs/CONTRACT.md` section 1
 and row 88 say. `files.rt` makes them so from the start (`write_replacing`, the
 lease's lock file, `copy_flat_dir` through `copy_private`), over `exo_write_rt`'s
-`create_private_dir_all` and `new_private_file`. `Lease::try_acquire` closes the index
-of an earlier build (`close_earlier_index`): when `index/` and `index/rattle-v1/` are
-directories and the lock file a file, none a link, and both `index/rattle-v1/` and
-the lock file grant something to the group or to the others, each of the two
-directories that the process's user owns (`user_in`) loses those bits and no other.
-Any other `index/` keeps its mode, an owner's own too. The vaults, the mirrors and
-the root are never changed.
+`create_private_dir_all` and `new_private_file`. The mode of nothing that is there
+already is changed: an index made by an earlier, unreleased build keeps its old modes,
+and the files written into it are 0600. With no server running, remove `index/`: it
+is rebuilt private.
 
 ## search
 
@@ -633,20 +630,18 @@ paths aside):
   the one of another length. It leaves the one of the same length, since a tick compares
   no digest: sessions then build theirs in memory until the vaults are next indexed.
 - **`everything_made_under_the_index_is_its_owners_alone`**,
-  **`an_index_of_an_earlier_build_is_closed_and_nothing_is_opened_further`**: the modes
-  of everything under `index/` after a first sync and after a head moved, with the
-  bytes of the copied runs; an index set to 0755 and 0644 with a temporary file left
-  in it, then a sync; `close_earlier_index` on four modes, without an earlier build's
-  lock file, on an `index/` whose own directory is closed, on a directory it can make
-  no file in, and through links; `user_in`; an `index/` the owner made at 0750, bare
-  or with an empty `rattle-v1/`, over two leases; and the owner's vault, mirror and
-  root unchanged. The first checks what the
-  test's own umask gives, as the twin's test of the same name does; the second fails
-  on a build that leaves the modes to the umask whatever it is.
+  **`an_index_of_an_earlier_build_keeps_its_modes_and_what_is_written_is_private`**:
+  the modes of everything under `index/` after a first sync and after a head moved,
+  with the bytes of the copied runs; an index set to 0755 and 0644 with a temporary
+  file left in it, then a sync (the directories keep their modes, what is written is
+  0600, what is made 0700); an `index/` the owner made at 0750; and the owner's vault,
+  mirror and root unchanged. The first checks what the test's own umask gives, as the
+  twin's test of the same name does; the second fails on a build that leaves the
+  modes to the umask whatever it is.
   **`a_copy_is_private_and_replaces_nothing`**: `copy_private` from a 0644 file, onto
   a file that is there and onto a link, and a copy that fails part way. The program
-  itself runs under umask 022 in the `sync` case of
-  `//rt/crates/exograph:exograph_rt_vs_rust`, on a root without a repository.
+  itself runs under umask 022 in the `sync` and `sync-open-index` cases of
+  `//rt/crates/exograph:exograph_rt_vs_rust`, on roots without a repository.
 - **`a_session_runs_on_the_config_a_call_is_handed`**,
   **`a_sync_runs_on_the_config_it_is_handed`**, **`a_server_runs_on_the_config_it_is_handed`**:
   `exograph.toml` changed after the config was read, once to another repository and once

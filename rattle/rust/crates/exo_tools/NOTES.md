@@ -101,42 +101,27 @@ made 0700 and every file 0600, the lock file and the temporary files too, and no
 umask makes them wider. A umask that takes bits from the owner (0200, say) still
 takes them, as it does in the reference. A file is written under its temporary name
 with `O_EXCL`, after what a stopped run left under that name is removed, so it never
-takes the mode of an older file and is never opened through a link. A call whose
-creation fails removes nothing. The copies of a head's text runs are new files
-(`copy_private`, which leaves what is there already, and leaves no part of a copy):
-`fs::copy` would give them the mode of their source. `exo_code` (the facts cache), `exo_text` (the runs and
-`CURRENT`) and `exo_search` (the text directory) do the same for what they make.
+takes the mode of an older file and is never opened through a link. After a creation
+that fails a call cleans nothing up: what is under the name then is not its own. The
+copies of a head's text runs are new files (`copy_private`, which leaves what is
+there already, and leaves no part of a copy): `fs::copy` would give them the mode of
+their source. `exo_code` (the facts cache), `exo_text` (the runs and `CURRENT`) and
+`exo_search` (the text directory) do the same for what they make.
 
-An index that an earlier build made under an ordinary umask (0755 and 0644) is closed
-when a process asks for the lease, which every writer does first
-(`close_earlier_index`): `index/` and `index/rattle-v1/` lose what they grant to the
-group and to everyone else, and no other bit changes. An index is taken as an earlier
-build's when the two are directories, the lease's lock file in them is a file, none
-of the three is a link, and both `index/rattle-v1/` and the lock file grant something
-to the group or to the others. This build makes them 0700 and 0600, and a build takes
-the lease before it writes anything, so only an earlier build left that pair. Each of
-the two directories is closed only if the process's user owns it. The standard
-library does not tell the process's user, so it is read off a file the process makes
-in `index/rattle-v1/` and removes again (`user_in`); where it can make none, nothing
-is closed. What lies below the two is then out of reach, and a file there becomes
-0600 when it is next written. The old lock file keeps its mode: it is empty.
+A directory or a file that is there already keeps its mode until a file is rewritten,
+as section 1 says, and the mode of nothing is ever changed: not the vaults, the
+mirrors, the config or the root, and not an `index/` that exists. Mirrors hold code
+only, and the reference leaves them to the umask too. So an index made by an earlier,
+unreleased build of this rewrite keeps its old modes (0755 and 0644 under umask 022),
+and the files written into it from now on are 0600. With no server running, remove
+`index/`: it is rebuilt private.
 
-Any other `index/` keeps its mode: one the owner made, with or without a `rattle-v1/`
-in it, and the reference's. Three cases are not told apart. An `index/` the owner
-made before an earlier build filled it is closed with that build's directory. An
-earlier build under a umask that left files nothing but directories something (066,
-say) is not recognised; its files are private already. And a root-owned index is the
-only one a server run as root closes. The vaults, the mirrors, the config and the
-root are the owner's, and their modes are never changed. Mirrors hold code only, and
-the reference leaves them to the umask too.
-
-Three things differ from the reference and from row 88. The reference's lock file is
-left to the umask (inside its 0700 `index/`). It leaves an `index/` that exists as it
-is. And the temporary names here are not random: `write_replacing` uses
-`<name>.<process id>.tmp` (above), the facts cache and the text runs `<name>.tmp`.
-They are made with `O_EXCL` in a directory nobody else can enter. The lease keeps two
-writers from one name. Two that both think they hold it (the owner removed `index/`
-under one) shared a `<name>.tmp` before this, and still do: one may fail, remove the
+Two things differ from the reference and from row 88. The reference's lock file is
+left to the umask (inside its 0700 `index/`). And the temporary names here are not
+random: `write_replacing` uses `<name>.<process id>.tmp` (above), the facts cache and
+the text runs `<name>.tmp`. They are made with `O_EXCL`. The lease keeps two writers
+from one name. Two that both think they hold it (the owner removed `index/` under
+one) shared a `<name>.tmp` before this, and still do: one may fail, remove the
 other's temporary file after a failed write, or rename what the other has not
 finished, which the checksums of the cache and of the runs catch. Before, both wrote
 into one file and the one that failed removed it.
@@ -442,24 +427,20 @@ arguments against the merge of scopes (`search`).
 The modes of the index: `everything_made_under_the_index_is_its_owners_alone` (every
 directory and file under `index/` after a first sync and after a head moved, the
 bytes of the copied runs, and the owner's vault, mirror and root unchanged),
-`an_index_of_an_earlier_build_is_closed_and_nothing_is_opened_further` (an index set to
-0755 and 0644 with a temporary file left in it, then a sync; what `close_earlier_index`
-does to four modes, without an earlier build's lock file, to an `index/` whose own
-directory is closed, to a directory it can make no file in, and through links;
-`user_in`; an `index/` the owner made at 0750, bare or with an empty `rattle-v1/` at
-0755, which keeps its modes over two leases), and
-`a_copy_is_private_and_replaces_nothing`. A directory of another user cannot be made
-in a test, so that the two are left when the owner differs is not tested. A test
-cannot set its umask with the standard library alone, so the first checks what the
-process's umask gives: under 022 or 002 it fails on a build that leaves the modes to
-it. The others, and the cases of a looser temporary file left behind in `exo_code`
-and `exo_text`, fail on such a build under any umask. `exograph/tests/modes.rs`
-(cargo only) starts the program from a shell with umask 022, on a root with a
-repository whose head moves. The `sync` case of
-`//rt/crates/exograph:exograph_rt_vs_rust` does so for the two programs Rattle
-builds, on a root without a repository (the rule has no git to make a mirror with):
-the lease and the vault's pair. What a repository adds is made by the four functions
-the unit tests above cover.
+`an_index_of_an_earlier_build_keeps_its_modes_and_what_is_written_is_private` (an
+index set to 0755 and 0644 with a temporary file left in it, then a sync: every
+directory that was there keeps its mode, what is written is 0600 and what is made
+0700; an `index/` the owner made at 0750), and
+`a_copy_is_private_and_replaces_nothing`. A test cannot set its umask with the
+standard library alone, so the first checks what the process's umask gives: under 022
+or 002 it fails on a build that leaves the modes to it. The others, and the cases of
+a looser temporary file left behind in `exo_code` and `exo_text`, fail on such a
+build under any umask. `exograph/tests/modes.rs` (cargo only) starts the program from
+a shell with umask 022, on a new root and on an index made at 0755, each with a
+repository whose head moves. The `sync` and `sync-open-index` cases of
+`//rt/crates/exograph:exograph_rt_vs_rust` do so for the two programs Rattle builds,
+on roots without a repository (the rule has no git to make a mirror with): the lease
+and the vault's pair, in a new `index/` and in one that is there at 0755.
 
 `cargo test -p exo_tools`: unit tests of the pure parts in each module, and
 `src/tests.rs` over whole roots written without the git program (`testkit.rs` writes

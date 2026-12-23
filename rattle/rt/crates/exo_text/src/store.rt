@@ -617,8 +617,8 @@ impl RunDir {
     }
 
     /// Writes `bytes` under `name` by way of a temporary file and a rename. The runs are
-    /// part of a root's index, so the file is open to its owner only (0600), whatever
-    /// the umask (`docs/CONTRACT.md`, section 1). What a run that was stopped left
+    /// part of a root's index, so the file is open to its owner only (0600), however
+    /// open the umask (`docs/CONTRACT.md`, section 1). What a run that was stopped left
     /// under the temporary name is removed first, so the file is this call's own
     /// (`O_EXCL`): it never keeps an older mode, and is never opened through a link.
     #[unconfined]

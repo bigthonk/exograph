@@ -1092,7 +1092,7 @@ fn the_index_directory_follows_commits() {
     // The directories made on the way are their owner's alone (0700), however open the umask.
     use std::os::unix::fs::PermissionsExt as _;
     for made in [&text_dir, &dir.join("deep"), &dir] {
-        assert_eq!(std::fs::metadata(made).unwrap().permissions().mode() & 0o7777, 0o700, "{}", made.display());
+        assert_eq!(std::fs::metadata(made).unwrap().permissions().mode() & 0o777, 0o700, "{}", made.display());
     }
     // Again: nothing to read, nothing written.
     let reads = blobs.reads;

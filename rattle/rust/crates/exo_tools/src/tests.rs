@@ -136,7 +136,8 @@ fn sync_follows_a_moved_ref_and_forgets_a_ref_that_went() {
     assert_eq!(unknown.code, "not_found");
 }
 
-/// Everything at and under `top` with its permission bits, links not followed.
+/// Everything at and under `top` with its nine permission bits, links not followed.
+/// (The bits above them are not looked at: a directory takes one from its parent.)
 fn modes_under(top: &std::path::Path) -> Vec<(std::path::PathBuf, bool, u32)> {
     use std::os::unix::fs::PermissionsExt as _;
     let mut out = Vec::new();
@@ -148,7 +149,7 @@ fn modes_under(top: &std::path::Path) -> Vec<(std::path::PathBuf, bool, u32)> {
                 todo.push(entry.unwrap().path());
             }
         }
-        out.push((path, meta.is_dir(), meta.permissions().mode() & 0o7777));
+        out.push((path, meta.is_dir(), meta.permissions().mode() & 0o777));
     }
     out.sort();
     out
@@ -174,7 +175,7 @@ fn assert_same_modes(before: &[(std::path::PathBuf, bool, u32)], now: &[(std::pa
 
 fn mode_of(path: &std::path::Path) -> u32 {
     use std::os::unix::fs::PermissionsExt as _;
-    std::fs::symlink_metadata(path).unwrap().permissions().mode() & 0o7777
+    std::fs::symlink_metadata(path).unwrap().permissions().mode() & 0o777
 }
 
 /// Moves `main` of the test root to a new commit, so that a sync writes a head's files.
@@ -248,11 +249,12 @@ fn everything_made_under_the_index_is_its_owners_alone() {
     assert_same_modes(&before, &owners_modes(&root));
 }
 
-/// An index that an earlier build made under umask 022 is closed by the next process
-/// that takes the lease, and what that process writes is private. Nothing is ever
-/// opened further, and the owner's files keep their modes.
+/// An index that an earlier build made under umask 022 keeps the modes of its
+/// directories (docs/CONTRACT.md, section 1: what is there keeps its mode until a file
+/// is rewritten), and what is written into it is private. Nothing is opened further,
+/// and the owner's files keep their modes.
 #[test]
-fn an_index_of_an_earlier_build_is_closed_and_nothing_is_opened_further() {
+fn an_index_of_an_earlier_build_keeps_its_modes_and_what_is_written_is_private() {
     use std::os::unix::fs::PermissionsExt as _;
     let chmod = |path: &std::path::Path, mode: u32| std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
     let mut root = testkit::root("earlier");
@@ -274,8 +276,8 @@ fn an_index_of_an_earlier_build_is_closed_and_nothing_is_opened_further() {
     let owners = owners_modes(&root);
 
     assert!(sync(&root.dir, &config, &SyncOptions::default()).unwrap().repos[1].error.is_none());
-    assert_eq!(mode_of(&index), 0o700);
-    assert_eq!(mode_of(&store::index_dir(&root.dir)), 0o700);
+    assert_eq!(mode_of(&index), 0o755);
+    assert_eq!(mode_of(&store::index_dir(&root.dir)), 0o755);
     assert!(!left.exists());
     // What this run wrote is private, the copies of the old head's text runs too.
     let repo = store::repo_dir(&root.dir, TINY);
@@ -296,95 +298,25 @@ fn an_index_of_an_earlier_build_is_closed_and_nothing_is_opened_further() {
     for (path, is_dir, mode) in &runs {
         assert_eq!(*mode, if *is_dir { 0o700 } else { 0o600 }, "{}", path.display());
     }
-    // Everything else is as it was or closer, and what is new is private.
+    // A directory that was there has the mode it had, a file that or 0600, and what
+    // is new is private.
     for (path, is_dir, mode) in modes_under(&index) {
         match before.iter().find(|old| old.0 == path) {
-            Some(old) => assert_eq!(mode & !old.2, 0, "{} went from {:o} to {mode:o}", path.display(), old.2),
+            Some(old) => assert!(mode == old.2 || (!is_dir && mode == 0o600), "{} went from {:o} to {mode:o}", path.display(), old.2),
             None => assert_eq!(mode, if is_dir { 0o700 } else { 0o600 }, "{}", path.display()),
         }
     }
     assert_same_modes(&owners, &owners_modes(&root));
 
-    // Only what the group and the others had is taken, and a bit above the nine stays.
-    let old = testkit::temp_dir("closing");
-    let index = old.join("index");
-    let own = store::index_dir(&old);
-    let lock = store::lease_path(&old);
-    std::fs::create_dir_all(&own).unwrap();
-    std::fs::write(&lock, b"").unwrap();
-    chmod(&lock, 0o644);
-    for (given, kept) in [(0o755, 0o700), (0o711, 0o700), (0o775, 0o700), (0o1777, 0o1700)] {
-        chmod(&own, given);
-        chmod(&index, given);
-        store::close_earlier_index(&old);
-        assert_eq!((mode_of(&index), mode_of(&own)), (kept, kept), "{given:o}");
-    }
-    // A directory the process can make no file in is left: it cannot tell whose it
-    // is. (Root can make one anywhere.)
-    chmod(&own, 0o570);
-    chmod(&index, 0o755);
-    if store::user_in(&own).is_none() {
-        store::close_earlier_index(&old);
-        assert_eq!((mode_of(&index), mode_of(&own)), (0o755, 0o570));
-    }
-    // An `index/` whose directory of this build is closed is the owner's to choose.
-    for (given, inner) in [(0o755, 0o700), (0o750, 0o700), (0o711, 0o500), (0o1777, 0o700)] {
-        chmod(&own, inner);
-        chmod(&index, given);
-        store::close_earlier_index(&old);
-        assert_eq!((mode_of(&index), mode_of(&own)), (given, inner), "{given:o}");
-    }
-    // Without the lock file of an earlier build it is no earlier build's: a lock file
-    // this build made (0600), none at all, and a link in its place.
-    chmod(&own, 0o755);
-    chmod(&index, 0o750);
-    chmod(&lock, 0o600);
-    store::close_earlier_index(&old);
-    std::fs::rename(&lock, old.join("lock")).unwrap();
-    chmod(&old.join("lock"), 0o644);
-    store::close_earlier_index(&old);
-    std::os::unix::fs::symlink(old.join("lock"), &lock).unwrap();
-    store::close_earlier_index(&old);
-    assert_eq!((mode_of(&index), mode_of(&own)), (0o750, 0o755));
-    std::fs::remove_file(&lock).unwrap();
-    std::fs::rename(old.join("lock"), &lock).unwrap();
-    // Nothing is changed through a link, be it `index` or the directory in it, and a
-    // lease taken through one changes nothing either.
-    chmod(&index, 0o755);
-    let linked = testkit::temp_dir("closing-link");
-    std::os::unix::fs::symlink(&index, linked.join("index")).unwrap();
-    let inner = testkit::temp_dir("closing-inner");
-    std::fs::create_dir(inner.join("index")).unwrap();
-    chmod(&inner.join("index"), 0o755);
-    std::os::unix::fs::symlink(&own, store::index_dir(&inner)).unwrap();
-    store::close_earlier_index(&linked);
-    store::close_earlier_index(&inner);
-    drop(store::Lease::try_acquire(&linked).unwrap().unwrap());
-    drop(store::Lease::try_acquire(&inner).unwrap().unwrap());
-    assert_eq!((mode_of(&index), mode_of(&own), mode_of(&inner.join("index"))), (0o755, 0o755, 0o755));
-    // The process's user is read off a file it makes, and the file is gone again.
-    use std::os::unix::fs::MetadataExt as _;
-    assert_eq!(store::user_in(&own), Some(std::fs::metadata(&own).unwrap().uid()));
-    assert_eq!(std::fs::read_dir(&own).unwrap().count(), 1);
-    assert_eq!(store::user_in(&old.join("none")), None);
-
-    // What the owner made keeps its mode, on the first lease and on the ones after
-    // it: an `index/` with nothing in it, and one with an empty `rattle-v1/`.
-    for (name, inner) in [("bare", 0o700), ("bare-inner", 0o755)] {
-        let bare = testkit::temp_dir(name);
-        std::fs::create_dir_all(bare.join("index")).unwrap();
-        if inner != 0o700 {
-            std::fs::create_dir(store::index_dir(&bare)).unwrap();
-            chmod(&store::index_dir(&bare), inner);
-        }
-        chmod(&bare.join("index"), 0o750);
-        for _ in 0..2 {
-            drop(store::Lease::try_acquire(&bare).unwrap().unwrap());
-            assert_eq!(mode_of(&bare.join("index")), 0o750, "{name}");
-            assert_eq!(mode_of(&store::index_dir(&bare)), inner, "{name}");
-            assert_eq!(mode_of(&store::lease_path(&bare)), 0o600, "{name}");
-        }
-    }
+    // An `index/` that the owner made keeps its mode too, and what the lease makes in
+    // it is private.
+    let bare = testkit::temp_dir("bare");
+    std::fs::create_dir(bare.join("index")).unwrap();
+    chmod(&bare.join("index"), 0o750);
+    drop(store::Lease::try_acquire(&bare).unwrap().unwrap());
+    assert_eq!(mode_of(&bare.join("index")), 0o750);
+    assert_eq!(mode_of(&store::index_dir(&bare)), 0o700);
+    assert_eq!(mode_of(&store::lease_path(&bare)), 0o600);
 }
 
 /// A copy in the index is its owner's alone whatever the mode of what it copies, and

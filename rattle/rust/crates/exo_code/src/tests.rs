@@ -1106,7 +1106,7 @@ fn temp_dir(name: &str) -> PathBuf {
 #[cfg(unix)]
 fn mode_of(path: &std::path::Path) -> u32 {
     use std::os::unix::fs::PermissionsExt as _;
-    std::fs::symlink_metadata(path).unwrap().permissions().mode() & 0o7777
+    std::fs::symlink_metadata(path).unwrap().permissions().mode() & 0o777
 }
 
 #[test]

@@ -770,7 +770,7 @@ pub(crate) mod tests {
         for entry in std::fs::read_dir(&dir).unwrap() {
             use std::os::unix::fs::PermissionsExt as _;
             let path = entry.unwrap().path();
-            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o7777;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode, 0o600, "{}", path.display());
         }
         let mut b = RunBuilder::new(5);
@@ -784,7 +784,7 @@ pub(crate) mod tests {
         for entry in std::fs::read_dir(&dir).unwrap() {
             use std::os::unix::fs::PermissionsExt as _;
             let path = entry.unwrap().path();
-            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o7777;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode, 0o600, "{}", path.display());
         }
         assert!(matches!(

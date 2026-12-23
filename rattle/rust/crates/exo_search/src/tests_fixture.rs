@@ -1027,7 +1027,7 @@ fn the_index_directory_follows_commits() {
     #[cfg(unix)]
     for made in [&text_dir, &dir.join("deep"), &dir] {
         use std::os::unix::fs::PermissionsExt as _;
-        assert_eq!(std::fs::metadata(made).unwrap().permissions().mode() & 0o7777, 0o700, "{}", made.display());
+        assert_eq!(std::fs::metadata(made).unwrap().permissions().mode() & 0o777, 0o700, "{}", made.display());
     }
     // Again: nothing to read, nothing written.
     let reads = blobs.reads;
