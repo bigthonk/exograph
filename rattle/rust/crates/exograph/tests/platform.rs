@@ -135,7 +135,7 @@ fn init_leaves_another_server_and_knows_its_own() {
     let report = text(&ran.stdout);
     assert_eq!(ran.status.code(), Some(0), "{report}{}", text(&ran.stderr));
     let other = |label: &str, at: &str, remove: &str| {
-        format!("  {label:<15} already has another server named exograph, left as it is ({at})\n      It runs: /old serve\n      To replace it, run `{remove}`, then run the same `exograph init` again.\n")
+        format!("  {label:<15} already has a server named exograph, left as it is ({at})\n      It runs: /old serve\n      To replace it, run `{remove}`, then run the same `exograph init` again.\n")
     };
     assert!(report.contains(&other("Claude Code", "user scope", "claude mcp remove --scope user exograph")), "{report}");
     assert!(report.contains(&other("Codex", "~/.codex/config.toml", "codex mcp remove exograph")), "{report}");

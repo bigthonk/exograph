@@ -260,7 +260,7 @@ pub fn init<R: Runner>(options: &InitOptions, env: &InitEnv, runner: &mut R) -> 
                 format!("already registered ({at})")
             }
             Outcome::Different(at, other) => {
-                format!("already has another server named exograph, left as it is ({at})\n      {other}")
+                format!("already has a server named exograph, left as it is ({at})\n      {other}")
             }
             Outcome::NotFound => {
                 if named {

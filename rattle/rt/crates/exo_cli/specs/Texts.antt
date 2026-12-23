@@ -88,7 +88,7 @@ abbrev pub outcome_text : Bool → Text → clients-Outcome → Text
 outcome_text _ _ (Registered at) = bytes "registered (" ++ at ++ bytes ")"
 outcome_text _ _ (AlreadyThere at) = bytes "already registered (" ++ at ++ bytes ")"
 outcome_text _ _ (Different at other) =
-    bytes "already has another server named exograph, left as it is (" ++ at ++ bytes ")" ++ nl
+    bytes "already has a server named exograph, left as it is (" ++ at ++ bytes ")" ++ nl
       ++ bytes "      " ++ other
 outcome_text named _ NotFound = cond named (bytes "not found on this machine") (bytes "not installed")
 outcome_text _ by_hand (Failed why) =
@@ -242,6 +242,9 @@ command_failed command said = bytes "`" ++ command ++ bytes " mcp add` failed: "
 
 abbrev pub could_not : Text → Text → Text → Text
 could_not verb what why = bytes "could not " ++ verb ++ bytes " " ++ what ++ bytes ": " ++ why
+
+abbrev pub get_failed : Text → Text
+get_failed said = bytes "`codex mcp get` failed: " ++ said
 
 abbrev pub other_server : Text → Text → Text
 other_server what remove =

@@ -230,7 +230,7 @@ does nothing when `<repository>/target/release/exograph` is absent.
 | Group | Compared | Same |
 |---|---|---|
 | `--help`, `--version`, usage errors, not-a-root, arguments that are not JSON | 53 command lines | 53 |
-| `init`: new roots, existing roots, names, repositories, Cursor and Claude Desktop configs in a temp home | 25 scenarios (30 runs) | 25 |
+| `init`: new roots, existing roots, names, repositories, Cursor and Claude Desktop configs in a temp home | 25 scenarios (30 runs) | 25, but for difference 15 |
 | `call status` and its errors: no caller, chains, `--agent`, `repo` globs, unknown tool, bad arguments, repositories not indexed, a team's agent with a pinned model | 3 scenarios (27 calls) | 3 |
 | `credential` and `serve` refusals | 2 scenarios (10 runs after `init`) | 2 |
 
@@ -290,10 +290,11 @@ the four that differ are differences 1, 3 and 8 below (three `serve` lines and o
     `codex mcp add`, which replaces the entry without asking (seen with Codex 0.179.0).
     Here `codex mcp get exograph --json` is asked first, and only its "No MCP server
     named" leads to `mcp add`; any other failure registers nothing and exits 1. For
-    every client an entry with the same command and arguments is `already registered`.
-    Another one is left as it is, and the report says what it runs (never its
-    environment) and how to replace it, where the reference says only `already has a
-    server named exograph`. A client with another server does not count as registered.
+    every client an entry with the same command and arguments is `already registered`,
+    but for one that is turned off in Codex. Any other is left as it is, and the report
+    says what it runs (never its environment) and how to replace it, where the reference
+    says only `already has a server named exograph`. Such a client does not count as
+    registered.
     Claude Code's own `mcp add` refuses the name; its entry is then read from
     `.claude.json`, in `CLAUDE_CONFIG_DIR` or the home directory. The report ends with
     the README's first prompt, which names Exograph (`init::FIRST_PROMPT`,

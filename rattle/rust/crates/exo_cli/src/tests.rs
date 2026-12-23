@@ -599,6 +599,11 @@ fn codex_is_asked_before_it_is_told() {
     // None there: it is added.
     let added = RunOutput { success: true, ..RunOutput::default() };
     assert_eq!(run(vec![refused("WARNING: x\nError: No MCP server named 'exograph' found.\n"), added]), (Outcome::Registered(at()), 2));
+    // Taken between the two answers.
+    assert_eq!(
+        run(vec![refused("Error: No MCP server named 'exograph' found."), refused("exograph already exists")]),
+        (other("What it runs could not be read.").0, 2)
+    );
     // The same server, also with an environment of its own.
     let same = r#"{"type": "stdio", "command": "/opt/exograph", "args": ["serve", "--root", "/r", "--as", "agent:codex", "--for", "person:dan"], "env": {"A": "b"}}"#;
     assert_eq!(run(vec![codex_entry(true, same)]), (Outcome::AlreadyThere(at()), 1));
@@ -679,7 +684,7 @@ fn a_client_with_another_server_is_not_told_to_restart() {
     };
     let report = init(&options(&home.join("root")), &env, &mut NoRunner).unwrap();
     let line = format!(
-        "  Cursor          already has another server named exograph, left as it is ({})\n      It runs: /old\n      To replace it, remove",
+        "  Cursor          already has a server named exograph, left as it is ({})\n      It runs: /old\n      To replace it, remove",
         home.join(".cursor/mcp.json").display()
     );
     assert!(report.text.contains(&line), "{}", report.text);

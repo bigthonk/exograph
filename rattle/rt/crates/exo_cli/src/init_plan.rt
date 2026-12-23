@@ -236,7 +236,7 @@ fn outcome_text(named: bool, by_hand: &str, outcome: &Outcome) -> String
             return out;
         }
         Outcome::Different(at, other) => {
-            let mut out = String::from("already has another server named exograph, left as it is (");
+            let mut out = String::from("already has a server named exograph, left as it is (");
             out.push_str(at);
             out.push(')');
             out.push('\n');

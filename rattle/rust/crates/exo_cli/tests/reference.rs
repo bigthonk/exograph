@@ -117,7 +117,6 @@ fn with_difference_15(log: String, name: &str, sandbox: &str) -> String {
         // Its entry is `{}`, which is not the server `init` would register.
         assert!(log.contains(there) && log.contains(old_end), "{log}");
         return log
-            .replace(there, "already has another server named exograph, left as it is (")
             .replace(
                 "mcp.json)\n",
                 "mcp.json)\n      What it runs could not be read.\n      To replace it, remove `exograph` from `mcpServers` in that file, then run the same `exograph init` again.\n",

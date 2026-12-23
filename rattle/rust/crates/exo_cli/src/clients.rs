@@ -217,8 +217,8 @@ pub enum Outcome {
     Registered(String),
     /// The client already has this very server; the text says where.
     AlreadyThere(String),
-    /// The client has another server named `exograph`, which was left as it is: where,
-    /// then what it runs and how to replace it.
+    /// The client has a server named `exograph` that is another one, or that could not
+    /// be read, and was left as it is: where, then what it runs and how to replace it.
     Different(String, String),
     /// The client is not installed here.
     NotFound,
@@ -439,7 +439,7 @@ fn entry_launch(entry: &Value) -> Option<Launch> {
 }
 
 /// What an entry runs, or the address it connects to, as a sentence. Its environment
-/// may hold secrets and is not named.
+/// is not named, as it may hold secrets; arguments and an address are printed whole.
 fn entry_text(entry: Option<&Value>) -> String {
     if let Some(entry) = entry {
         if let Some(found) = entry_launch(entry) {
