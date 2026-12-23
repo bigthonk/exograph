@@ -67,8 +67,9 @@ esac
 
 # COPYFILE_DISABLE stops macOS tar from adding ._ metadata files.
 # Written under another name in the same directory, so the rename leaves no half archive.
-part="$out/.$stem.part"
-trap 'rm -rf "$tmp" "$part"' EXIT
+part=$(mktemp "$out/.part.XXXXXX")
+trap 'rm -rf "$tmp"; rm -f "$part"' EXIT
 COPYFILE_DISABLE=1 tar -C "$tmp" -czf "$part" "$stem"
+chmod 644 "$part"
 mv -f "$part" "$out/$stem.tar.gz"
 tar -tzvf "$out/$stem.tar.gz"

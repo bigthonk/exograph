@@ -20,8 +20,8 @@ dir=$(cd "$2" && pwd -P)
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 script="$root/install.sh"
 "$root/packaging/version.sh" --check "$name"
-# By a file and not by the path, which can differ for one directory (a bind mount).
-[ ! -e "$dir/packaging/checksums.sh" ] || {
+# By its files and not by the path, which can differ for one directory (a bind mount).
+{ [ ! -e "$dir/.git" ] && [ ! -e "$dir/packaging/checksums.sh" ]; } || {
     echo "$0: $dir is a checkout, and its install.sh is the one that is copied" >&2
     exit 1
 }
@@ -39,6 +39,8 @@ for archive in *.tar.gz; do
         "exograph-$name-aarch64-unknown-linux-musl.tar.gz" | "exograph-$name-x86_64-unknown-linux-musl.tar.gz") ;;
         *) echo "$0: $dir should have only archives exograph-$name-<target>.tar.gz, not $archive" >&2; exit 1 ;;
     esac
+    # A pipe hides tar's exit status, so a damaged archive is found first.
+    gzip -t "$archive" || { echo "$0: $archive is damaged" >&2; exit 1; }
     # What install.sh and the formula take from it, each a file with something in it.
     for file in exograph THIRD-PARTY-LICENSES.txt LICENSE; do
         size=$(tar -xzOf "$archive" "${archive%.tar.gz}/$file" | wc -c)

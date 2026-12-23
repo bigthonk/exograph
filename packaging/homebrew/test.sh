@@ -21,7 +21,7 @@ tap="exograph-test/run-$$"
 version=$("$here/../version.sh")
 "$here/../version.sh" --check "$name"
 
-export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_ANALYTICS=1
+export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_AUTOREMOVE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_ANALYTICS=1
 have=$(brew list --formula)
 if printf '%s\n' "$have" | grep -qx exograph; then
     echo "$0: exograph is already installed with Homebrew" >&2
