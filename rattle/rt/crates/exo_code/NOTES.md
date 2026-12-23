@@ -39,12 +39,15 @@ Audit of `src/` without `tests.rt` and `differential.rt` (the audit used for iss
 |---|---|---|---|---|---|---|---|
 | lines in the dialect | 1797 of 3695 | 579 of 4387 (`xlink.rt`) | 0 of 4426 | 0 of 4371 | 0 of 4752 | 0 of 4881 | 0 of 5314 |
 | `#[total]` fns | 73 | 146 | 172 | 180 | 189 | 195 | 222 |
-| `#[unconfined]` fns | 41 | 22 | 20 | 10 | 10 | 10 | 10 |
+| `#[unconfined]` fns | 41 | 22 | 20 | 10 | 10 | 10 | 12 |
 | fns with neither `#[total]` nor `#[partial]` | 54 | 0 | 0 | 0 | 0 | 0 | 0 |
 
-The 10 unconfined fns are the IO edges. `repo.rt` has `size`, `read`, `index_commit`,
+The 12 unconfined fns are the IO edges. `repo.rt` has `size`, `read`, `index_commit`,
 `update_repo` and `index_repo`, which open and read git objects. `store.rt` has `new`,
-`place`, `disk_usage`, `load` and `save`, which read and write files. The traits
+`place`, `disk_usage`, `load` and `save`, which read and write files, and the two that
+`save` makes a directory and a record with, `create_private_dir_all` and
+`new_private_file`: the cache is part of a root's index, so its directories are 0700 and
+its records 0600, however open the umask (`docs/CONTRACT.md`, section 1), as the twin's are. The traits
 `BlobSource` and `RecordCache` declare their methods without `#[unconfined]`, so the
 generic `update` is total over them; an impl that does IO (`RepoSource`, `CacheDir`)
 marks its methods `#[unconfined] #[partial]`, and only unconfined callers can pass it.

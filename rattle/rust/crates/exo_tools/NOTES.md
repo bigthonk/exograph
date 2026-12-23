@@ -95,6 +95,38 @@ of a commit (file list and facts) are not stored: a session rebuilds them from t
 and the facts cache on first use of a head (`RepoView::load_code`), with a cache that
 never writes.
 
+**Modes.** The index is open to the server's user only, as the reference's is
+(`docs/CONTRACT.md`, section 1 and row 88): every directory made under `index/` is
+made 0700 and every file 0600, the lock file and the temporary files too, and no
+umask makes them wider. A umask that takes bits from the owner (0200, say) still
+takes them, as it does in the reference. A file is written under its temporary name
+with `O_EXCL`, after what a stopped run left under that name is removed, so it never
+takes the mode of an older file and is never opened through a link. After a creation
+that fails a call cleans nothing up: what is under the name then is not its own. The
+copies of a head's text runs are new files (`copy_private`, which leaves what is
+there already, and removes the file of a copy that fails part way if it can):
+`fs::copy` would give them the mode of their source. `exo_code` (the facts cache), `exo_text` (the runs and `CURRENT`) and
+`exo_search` (the text directory) do the same for what they make.
+
+A directory or a file that is there already keeps its mode until a file is rewritten,
+as section 1 says, and the mode of nothing is ever changed: not the vaults, the
+mirrors, the config or the root, and not an `index/` that exists. Mirrors hold code
+only, and the reference leaves them to the umask too. So an index made by an earlier,
+unreleased build of this rewrite keeps its old modes (0755 and 0644 under umask 022),
+and the files written into it from now on are 0600. With no server running, remove
+`index/`: it is rebuilt private.
+
+Two things differ from the reference and from row 88. The reference's lock file is
+left to the umask (inside its 0700 `index/`). And the temporary names here are not
+random: `write_replacing` uses `<name>.<process id>.tmp` (above), the facts cache and
+the text runs `<name>.tmp`. They are made with `O_EXCL`. The lease keeps two writers
+from one name. Two that both think they hold it (the owner removed `index/` under
+one) shared a `<name>.tmp` before this, and still do: one may fail, remove the
+other's temporary file after a failed write, or rename what the other has not
+finished, which the checksums of the cache and of the runs catch. Before, both wrote
+into one file, and a save to the cache that failed removed it (the writer of the text
+runs removed nothing, as now).
+
 ## Missing and stale indexes (the decisions)
 
 | Situation | Answer | Reference |
@@ -392,6 +424,25 @@ arguments against the merge of scopes (`search`).
    `note_append` raises the write count exactly once per logged write.
 
 ## Tests
+
+The modes of the index: `everything_made_under_the_index_is_its_owners_alone` (every
+directory and file under `index/` after a first sync and after a head moved, the
+bytes of the copied runs, and the owner's vault, mirror and root unchanged),
+`an_index_of_an_earlier_build_keeps_its_modes_and_what_is_written_is_private` (an
+index set to 0755 and 0644 with a temporary file left in it, then a sync: every
+directory that was there keeps its mode, what is written is 0600 and what is made
+0700; an `index/` the owner made at 0750), and
+`a_copy_is_private_and_replaces_nothing`. A test cannot set its umask with the
+standard library alone, so these check what the process's umask gives: under 022 or
+002 they fail on a build that leaves the modes to it, and under 077 they cannot tell
+it from this one. What fails under any umask is a build that writes into a looser
+file that is there or copies its mode: the temporary file left behind (here, and in
+`exo_code` and `exo_text`) and the copy of a 0644 file. `exograph/tests/modes.rs` (cargo only) starts the program from
+a shell with umask 022, on a new root and on an index made at 0755, each with a
+repository whose head moves. The `sync` and `sync-open-index` cases of
+`//rt/crates/exograph:exograph_rt_vs_rust` do so for the two programs Rattle builds,
+on roots without a repository (the rule has no git to make a mirror with): the lease
+and the vault's pair, in a new `index/` and in one that is there at 0755.
 
 `cargo test -p exo_tools`: unit tests of the pure parts in each module, and
 `src/tests.rs` over whole roots written without the git program (`testkit.rs` writes

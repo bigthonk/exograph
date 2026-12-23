@@ -102,6 +102,13 @@ In xs x = (i : ℕ) × HasAt xs i x
 abbrev pub NoteOf : Gate → ℕ → ℕ → Type 0
 NoteOf g id v = (r : NoteRow) × HasAt (parts g).notes id r × (r.vault ≡ v) × Visible g v
 
+-- Select the positions of this vault's rows in the sealed note table. The first
+-- row of the given suffix has id i, even when earlier rows belong to other vaults.
+abbrev pub notes_from : ℕ → ℕ → List NoteRow → List types.gate-VNote
+notes_from _ _ [] = []
+notes_from v i (r ∷ rs) =
+    cond (eqb r.vault v) [ record { id = i } ] [] ++ notes_from v (i + 1) rs
+
 -- A hex digit, and a checksum as `sha256:` and 64 of them.
 abbrev pub hex : ℕ → ℕ
 hex n = cond (ltb n 10) (48 + n) (97 + (n - 10))
