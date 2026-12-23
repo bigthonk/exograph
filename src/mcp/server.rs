@@ -2863,6 +2863,20 @@ mod tests {
             .unwrap();
         indexer.tick();
         assert!(!indexer.synced && !indexer.poll_due());
+        // Unless the config changed too, since the tick before: that does not wait.
+        indexer.synced = true;
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        indexer.retrying = Some(("x/one".into(), done_rx));
+        done_tx
+            .send(RepoSync {
+                repo_id: "x/one".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        indexer.changed.insert("x/two".into());
+        let lease = indexer.lease.clone().unwrap();
+        indexer.collect_retry(&lease);
+        assert!(!indexer.synced && indexer.poll_due());
         std::fs::remove_dir(&catalog).unwrap();
         std::fs::rename(&aside, &catalog).unwrap();
         write(format!("{head}{more}{second}"));

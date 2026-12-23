@@ -591,6 +591,19 @@ impl Lease {
         };
         same_file(&mine, &named)
     }
+
+    /// Fails when the lease is no longer held. Every pass asks right before it commits
+    /// and before it deletes an index file. A file this process opened before `index/`
+    /// was deleted belongs to nobody any more, and one it opened after that is seen
+    /// here: it may be the new holder's.
+    pub(crate) fn check(&self) -> Result<()> {
+        if self.still_held() {
+            return Ok(());
+        }
+        Err(Error::internal(
+            "index/ was deleted during the pass, and the lease with it",
+        ))
+    }
 }
 
 #[cfg(unix)]
