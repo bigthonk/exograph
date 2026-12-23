@@ -513,10 +513,12 @@ passes in, `Source::new().with_vault_git(git)`; cargo's `exograph` passes
      (`remote::forget_place`). The record outlives a move of the root, and `status`
      can only take out the texts the root is known by on the day it answers. A
      record that a build before this one wrote with the place in it loses the place
-     the root has now at the next sync or failed poll. If the root was moved before
-     that, nobody knows the place it left: `status` names it until a later failure
-     replaces the message or the failure ends. The same holds for the first line of
-     a directory name with a line break that such a build recorded. The place is
+     the root has now at the next sync or failed poll. A name of the root in such a
+     record that no text of the root matches any more is known to nobody, and
+     `status` shows it until a later failure replaces the message or the failure
+     ends: the place of a root that was moved before that, a link the root was
+     reached by then and is not now, the first line of a directory name with a line
+     break, to name three. The place is
      taken out by `exo_cli::tools::without_root`, as from every tool's error: each
      text the root is known by in turn, the longest first, so a message in which
      two names of one root overlap is read as that helper reads it

@@ -46,11 +46,13 @@ decision note).
    whole message and then in whatever the record already held, because the record
    outlives a move of the root; what they return and log is the message as it was.
    `status` takes out the texts the root is known by when it answers, for a record that
-   something else wrote. What is left is a record that a build before this one wrote and
-   that no text of the root matches: one with the place in it, in a root that was moved
-   before a sync or a failed poll rewrote that record, and one with the first line of a
-   directory name that held a line break. Nobody knows such a text for the root's, so
-   `status` shows it until a later failure replaces the message or the failure ends.
+   something else wrote. What is left is a record that a build before this one wrote
+   with a name of the root in it that no text of the root matches when `status` answers.
+   Examples are the place of a root that was moved before a sync or a failed poll
+   rewrote the record, a name the root was reached by then and is not reached by now (a
+   link), and the first line of a directory name that held a line break. Nobody knows
+   such a text for the root's, so `status` shows it until a later failure replaces the
+   message or the failure ends.
    The directory is taken out by the helper every tool's error goes through
    (`without_root`: each text the root is known by in turn, the longest first). How
    that helper reads a message in which two names of one root overlap is the same here
