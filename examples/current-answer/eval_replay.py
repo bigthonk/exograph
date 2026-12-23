@@ -79,6 +79,7 @@ def ask_current(session):
             check_lists(label, answer, on, state, reason, want)
             receipts = [x for name in LISTS for x in answer[name]]
             place = {x["id"]: "%(vault)s/%(note)s:%(line)d" % x for x in receipts}
+            check(label + " objections", [x["id"] for x in receipts if x["contradicts"]], [])
             check(label + " replacements", {place[x["id"]]: [place[by] for by in x["replaced_by"]]
                                             for x in receipts if x["replaced_by"]}, case["superseded_by"])
             check(label + " replaced", sorted((place[old], place[x["id"]]) for x in receipts for old in x["replaces"]),

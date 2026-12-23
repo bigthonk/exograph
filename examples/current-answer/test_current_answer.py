@@ -493,10 +493,55 @@ class Trust(unittest.TestCase):
                 return False, {"error": {"code": "ambiguous", "message": "", "candidates": [
                     {**loc, "note": "b.md"}, {**loc, "checksum": now}]}}
         now = "old"
-        self.assertEqual(ca.Reader(Ambiguous()).named("a.md", [loc]), loc)
+        self.assertEqual(ca.Reader(Ambiguous()).knows("org", "a", [loc]), {"org:a.md", "org:b.md"})
         now = "new"
         with self.assertRaises(ca.Moved):
-            ca.Reader(Ambiguous()).named("a.md", [loc])
+            ca.Reader(Ambiguous()).knows("org", "a", [loc])
+
+    def test_a_citation_names_a_file_only_if_no_other_has_the_name(self):
+        class Two:
+            def call(self, tool, args):
+                if args["note"][0] in "./":   # no path or title
+                    return False, {"error": {"code": "not_found", "message": ""}}
+                note = args["note"] if args["note"] in titles else first
+                return True, {"loc": {**at(note), "lines": [1, 1]}, "truncated": False, "text": "# %s\n" % titles[note]}
+
+        def at(note):
+            return {"vault": "org", "note": note, "checksum": "x"}
+        for titles, first, cited in (
+                ({"Radio.md": "Dispatch", "sources/calls.md": "Radio"}, "Radio.md", {"Radio": None, "Radio.md": "Radio.md"}),
+                ({"sources/a.md": "Original", "sources/b.md": "./sources/a.md"}, "sources/a.md",
+                 {"./sources/a.md": "sources/a.md", "/sources/b": "sources/b.md", "a": "sources/a.md", "Original": "sources/a.md",
+                  "Original#x": "sources/a.md", "original": None}),
+                # the server still knows the other by the name
+                ({"sources/a.md": "New", "sources/b.md": "Old"}, "sources/a.md", {"Old": None}),
+                # a title that cannot be read could be any
+                ({"sources/a.md": "New\u00a0", "sources/b.md": "Old"}, "sources/b.md", {"Old": None})):
+            for name, want in cited.items():
+                found = ca.Reader(Two()).named(name, [at(note) for note in titles])
+                self.assertEqual(found and found["note"], want, name)
+
+    def test_a_note_that_got_shorter_is_asked_for_again(self):
+        def shorter(tool, args, body):
+            if tool == "read" and args.get("lines", [1])[0] > 1 and changes:
+                changes.pop()
+                raise ca.ToolError("read", {"error": {"code": "invalid_argument", "message": "lines"}})
+        changes = [1]
+        self.assertEqual(ask(self.case, Changed(shorter), waits=(0,)), ask(self.case))
+        self.assertEqual(changes, [])
+
+    def test_a_title_in_letters_too_new_is_not_compared(self):
+        def change(tool, args, body):
+            if tool == "read" and args.get("lines") == [1, 100]:
+                body["text"] = body["text"].replace("title: ", "title: \u0378")
+        self.assert_incomplete(ask(CASES["same-line-in-two-notes"], Changed(change)))
+        project = {**CASES["same-name-chosen"], "project": "Launch\u0378"}
+
+        class Renamed:
+            def call(self, tool, args):
+                note = args.get("note")
+                return Changed(change).call(tool, {**args, "note": "Launch"} if note == project["project"] else args)
+        self.assert_incomplete(ask(project, Renamed()))
 
     def test_a_place_without_a_marker_is_refused(self):
         def change(tool, args, body):   # the note, its checksum and all that names it agree
@@ -573,7 +618,7 @@ class Trust(unittest.TestCase):
                 (front("title: a\ntitle: b"), None), (front("x:\n\ttitle: a"), "Heading"),
                 ("\ufeff# a\n# b", "b"), ("---\x1c\ntitle: a\n---\n# b", None), ("\ufeff\ufeff---\ntitle: a\n---\n", "a"), (front('"title": a'), None), (front("title : a"), None),
                 (front('title: "a\\x41"'), None), (front("title: 'a"), None), (front("title: 'Sam''s"), None), (front("title:\u00a0a"), None), (front("title: a\u00a0b"), None), (front("title: a\x01b"), None),
-                (front("title: a\r\r"), None), (front("title: ' '"), None),
+                (front("title: a\r\r"), None), (front("title: 'North\\\n  desk'"), None), (front("title: ' '"), None),
                 ("\ufeff---\r\ntitle: a\r\n---\r\n", "a"), ("---\ntitle: a\n...\n", "a"),
                 ("---\ntitle: a\n# b\n", "b"), ("text\n   ## Two  words\n# b", "Two  words"),
                 ("#tag\n#\n# #\n    # code\n# Real", "Real"), ("```\n# in a fence\n```\n# Real", None),
@@ -643,7 +688,7 @@ class Trust(unittest.TestCase):
         case = CASES["words-in-the-title"]
         self.assert_refused("words-in-the-title", change)
 
-    def test_a_source_is_named_only_by_its_exact_path_or_title(self):
+    def test_a_source_is_not_named_by_a_title_in_another_case(self):
         def other_case(tool, args, body):   # `read` finds it by a title in another case
             if tool == "read" and args.get("lines") == [1, 100] and args["note"].startswith("sources/"):
                 body["text"] = body["text"].replace("title: House vote", "title: HOUSE vote")
@@ -679,7 +724,7 @@ class Trust(unittest.TestCase):
                     return True, {"hits": [{"loc": loc}], "more": False, "vaults": ["org"]}
                 return True, {"loc": {**loc, "lines": [1, 1]}, "truncated": False, "text": "# %s\n" % title}
         loc = {"vault": "org", "note": "sources/b.md", "checksum": "x"}
-        for title, name, want in (("A", "A", loc), ("A", "a", None), ("A", "sources/b", loc), ("./a.md", "./a.md", None)):
+        for title, name, want in (("A", "A", loc), ("A", "a", None), ("A", "sources/b", loc), ("A", "b", loc), ("./a.md", "./a.md", None)):
             self.assertEqual(ca.Reader(Titled()).named(name, [loc]), want)
         for title, want in (("\u0130ris", "i\u0307ris"), ("\u017fa", "\u017fa")):
             self.assertEqual(ca.Reader(Titled()).title(loc), want)

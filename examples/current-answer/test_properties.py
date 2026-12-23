@@ -40,7 +40,7 @@ class Line:
         points = "".join(" [[%s#^%s]]" % (t.note[0], t.id) for t in targets)
         self.text = "- [%s] %s%s%s #%s (by:%s %s)%s" % (
             category, span, words, points, provenance, kind, start, " (%s)" % start if dated else "")
-        self.id = ca.line_id(self.text)
+        self.id = hashlib.sha256(self.text.strip().removeprefix("- ").encode()).hexdigest()[:12]   # contract 4.4
 
     @property
     def key(self):   # two notes can hold the same line
@@ -66,13 +66,13 @@ def indexed(word, text):
 
 
 class Model:
-    """The tools over two notes, n.md and m.md, in the vault org. `again` are lines that are
+    """The tools over the notes of `titles`, n.md and m.md, in the vault org. `again` are lines that are
     written a second time, at the end of their note."""
     ending, titles = "\n", {"n.md": "n", "m.md": "m"}
 
     def __init__(self, lines, again=()):
         self.lines = list({line.key: line for line in lines}.values())
-        self.notes = {note: [x for x in self.lines + list(again) if x.note == note] for note in ("m.md", "n.md")}
+        self.notes = {note: [x for x in self.lines + list(again) if x.note == note] for note in sorted(self.titles)}
         self.checksums = {note: "sha256:" + hashlib.sha256("".join(x.text + self.ending for x in rows).encode()).hexdigest()
                           for note, rows in self.notes.items()}
 
@@ -568,6 +568,59 @@ class Properties(unittest.TestCase):
                 ca.current_answer(Written(model, None, 10 ** 6), query, ON, waits=())
             self.assertGreater(model.asked, 0)
             self.assertEqual(ask([nine, noon, prose], query)["current"][0]["id"], noon.key)
+
+    def test_a_replacement_told_of_before_the_answer_is_split_by_project_is_not_forgotten(self):
+        class Behind(Model):
+            titles, asked = {"n.md": "same", "m.md": "same", "o.md": "o"}, 0
+
+            def call(self, tool, args):
+                if args.get("note") == "same":
+                    return False, {"error": {"code": "ambiguous", "message": "", "candidates": [
+                        {"vault": "org", "note": note, "checksum": self.checksums[note]} for note in ("n.md", "m.md")]}}
+                return super().call(tool, args)
+
+            def into(self, line, category):
+                return []
+
+            def read(self, args):
+                body = super().read(args)
+                if args.get("lines") == [1, 100]:
+                    body["text"] = "# %s\n" % self.titles[body["loc"]["note"]]
+                return body
+
+            def links(self, args):
+                if args["line_id"] == noon.id:
+                    self.asked += 1
+                    raise KeyError(args["line_id"])
+                return {**super().links(args), "edges": []}
+        nine = Line("fact", "apple ferry", "stated", "ai", "2026-12-01", None, [])
+        ten = Line("fact", "apple ferry ten", "stated", "ai", "2026-12-01", None, [], note="m.md")
+        noon = Line("supersedes", "apple", "stated", "ai", "2026-12-02", None, [nine], note="o.md")
+        prose = Line("fact", "ferry", "hunch", "ai", "2026-12-30", None, [], note="o.md")
+        model = Behind([nine, ten])
+        self.assertEqual(ca.current_answer(model, "apple ferry", ON, waits=())["reason"], "same_name")
+        model = Behind([nine, ten, noon, prose])
+        with self.assertRaises(ca.Moved):
+            ca.current_answer(Written(model, None, 10 ** 6), "apple ferry", ON, waits=())
+        self.assertGreater(model.asked, 0)
+
+    def test_a_plain_line_not_yet_among_the_links_leaves_the_matter_open(self):
+        nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
+        for name, state in (("contradicts", "unknown"), ("supersedes", "unknown"), ("part_of", "current")):
+            plain = Line("fact", "", "stated", "ai", "2026-12-01", None, [])
+            plain.text = "- %s [[n#^%s]]" % (name, nine.id)
+
+            class Added(Model):
+                def read(self, args):
+                    body = super().read(args)
+                    if "lines" not in args:   # the whole note
+                        body["text"] += "\n" + plain.text
+                        body["loc"]["checksum"] = self.checksums["n.md"]
+                    return body
+            model = Added([nine])
+            text = model.read({"vault": "org", "note": "n.md", "verbosity": "detailed"})["text"]
+            model.checksums["n.md"] = "sha256:" + hashlib.sha256(text.encode()).hexdigest()
+            self.assertEqual(ca.current_answer(model, "apple", ON, waits=())["state"], state, name)
 
     def test_a_relation_of_a_plain_line_leaves_the_matter_open(self):
         nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])

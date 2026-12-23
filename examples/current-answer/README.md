@@ -83,7 +83,10 @@ that line carries its own later `@effective` end date.
   the line objected to leaves the objection open, since the client cannot tell whether the
   new line answers it.
 - It answers from the notes the server has indexed. `exograph status` counts those it skipped,
-  such as notes that are too large, and a line in one of them is not seen.
+  such as notes that are too large, and a line in one of them is not seen. Nor is a line added
+  since a note was indexed, unless the note is among those the client reads.
+- The search finds a word inside a longer one only in a note that also has a word beginning
+  with it: `apple` finds `pineapple` only beside another `apple`.
 - The tools give no snapshot of a vault. If a note that the answer never names changes back
   and forth in step with the calls, both times can agree on an answer that never held.
 - When the server's end date for a line is also the first day of a replacement that does not
@@ -96,8 +99,8 @@ that line carries its own later `@effective` end date.
   a `title:` of plain or quoted text, else the first heading, else the file name.
   Other YAML, a code fence above that heading, or a title that the first 100 lines do not
   settle gives `unknown`.
-- It names the file a line cites only when the citation gives its exact path or title, and
-  does not look for the place in it. Sources have no fixed format, so a
+- It names the file of a citation only when just one of the files that the line's links lead
+  to has that path, title or file name, and does not look for the place in it. Sources have no fixed format, so a
   message such as `m5`, a page or a date is given as the line has it and marked as not checked.
 - An endorsement or objection without a date of its own (`(2026-12-02)` at its end, or
   `@effective`) has no day from which it holds. Such an endorsement confirms nothing, and such
@@ -135,7 +138,7 @@ and the five of [eval/disagreement](../../eval/disagreement/README.md). It check
 text, dates and replacements of each line against the answer keys kept there, and for the
 five its author, provenance, source and objections too. The one endorsement among them is an
 AI's, so the client gives only its place, as a lead.
-`test_properties.py` checks six rules on random vaults of two notes: adding an inference never produces an
+`test_properties.py` checks six rules on random vaults of two notes, asked in whole words: adding an inference never produces an
 answer that was not there, a line that answers alone holds and nothing disputes it, it is
 still the answer when asked for in words only it holds, no other line in effect, endorsements
 aside, leads to a dispute about it when asked for in words only that line holds, writing a
