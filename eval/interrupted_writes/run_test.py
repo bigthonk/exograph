@@ -258,12 +258,21 @@ class Rule(unittest.TestCase):
         self.assertEqual((end, calls[0], set(calls[1])), ("landed", sent, set(SENT)))
 
     def test_a_call_that_the_rule_cannot_settle(self):
-        for sent in (dict(SENT, relations=[]), dict(SENT, observations=SENT["observations"] * 2),
-                     dict(SENT, observations=[dict(SENT["observations"][0], anchors=["x"])])):
+        [one] = SENT["observations"]
+        [source] = one["sources"]
+        for sent in (dict(SENT, relations=[]), {k: v for k, v in SENT.items() if k != "observations"},
+                     *(dict(SENT, observations=x) for x in (
+                         [one, one], [dict(one, anchors=["x"])], [dict(one, category="superseded")],
+                         [{k: v for k, v in one.items() if k != "sources"}], [dict(one, sources=[source, source])],
+                         [dict(one, sources=[dict(source, at="p.4")])]))):
             vault = Vault((["a", "b"], ["w.1", "w.2"]))
-            with self.assertRaises(ValueError):
+            with self.assertRaisesRegex(ValueError, "not a call that this rule"):
                 self.settle(vault, sent=sent)
             self.assertEqual(vault.sent, [])
+
+    def test_a_note_that_is_gone(self):
+        with self.assertRaisesRegex(RuntimeError, "is gone"):
+            self.settle(Vault(None))
 
     def test_it_ends(self):
         self.assertEqual(self.settle(Vault((["a"], ["w.1"]), *[STALE] * 9))[0], ("gave up", None))

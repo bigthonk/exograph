@@ -155,6 +155,16 @@ def observe(client, note):
 
 # ---- the rule for a write that was not answered ----
 
+def plain(request):
+    """Whether the call adds one line, and one of the form that `written` looks for. The server
+    writes others in another way: `superseded` as `[supersedes]`, a page without its `@`."""
+    one, *more = request.get("observations") or [{}]
+    source, *others = one.get("sources") or [{}]
+    return not ("relations" in request or more or others) and set(one) == set(observation("")) and (
+        one["category"] == "decision" and one["text"] == " ".join(one["text"].split()) and set(source) == {"title", "at"}
+        and re.fullmatch("m[0-9]+", source["at"]) is not None)
+
+
 def written(line, observation, actor):
     """The author id in this line of a note, if the line is this observation written by this
     actor, or else None. The day of the write stands in the line too, and may be any."""
@@ -186,10 +196,9 @@ def reconcile(client, request, seen):
     - It has none of these: the write is not in the note now. The call goes again on the new
       checksum.
 
-    This holds for a call with one observation of the form that `written` knows, and no other
-    is taken: a relation, for one, is a line that names no author."""
-    [one], [source] = request["observations"], request["observations"][0]["sources"]
-    if "relations" in request or set(one) != set(observation("")) or set(source) != {"title", "at"}:
+    This is for a call whose line `written` knows, and no other is taken. A relation, for one,
+    is a line that names no author."""
+    if not plain(request):
         raise ValueError("not a call that this rule can settle: %r" % request)
     ok, status = client.call("status", {"verbosity": "detailed"})
     if not ok:

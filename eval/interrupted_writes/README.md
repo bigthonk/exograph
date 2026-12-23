@@ -21,7 +21,8 @@ them for you to look at.
 
 This is for a call with one observation. A relation is a line that names no author, so for a
 call that adds one, look at the text of the note yourself. Before the write, keep two things:
-the call as you send it, and the `write_id`s that a detailed `read` of the note gives.
+the call as you send it, and which lines the note has. A detailed `read` gives each line's
+`write_id`, or for a line without one, take its `line_id`.
 
 An answer that never came says nothing. Read the note again, then:
 
@@ -33,8 +34,8 @@ An answer that never came says nothing. Read the note again, then:
 | changed, and has none of these | your write is not in it now | send the call with the new checksum |
 | is gone, though it was there | it was moved or deleted | ask a person |
 
-- **"New" means a `write_id` that you had not seen before the write.** The words alone prove
-  nothing. The same line may be there from an earlier write, on purpose.
+- **"New" means a line that was not among those you kept.** The words alone prove nothing. The
+  same line may be there from an earlier write, on purpose.
 - **Your author id can change.** It covers the version of your client, so after an upgrade your
   own line has another id: do not write it again, and do not claim it. It also covers the `model`
   that a call names. `status` does not know that one, so work the id out with it (contract 7.5).
@@ -50,7 +51,9 @@ An answer that never came says nothing. Read the note again, then:
 - **A line can lack a `write_id`** for a few seconds, until the indexer has seen it. One that was
   typed or changed by hand never gets one. If it is new, it may be your write, corrected since.
 
-`reconcile` in `run.py` is this rule.
+`reconcile` in `run.py` is this rule. It takes only the plain form of line that this evaluation
+writes, and refuses any other call. To look for your line, know how the server writes it: a
+`superseded` observation is there as `[supersedes]`, for example.
 
 ## What happens
 
