@@ -240,10 +240,20 @@ def wordings(case, exports, upto):
     return out
 
 
+def probed(case):
+    """Every phrase the engineer is asked to look for: those of the facts, and those the
+    stages list with the wordings that hold them."""
+    return sorted({f["phrase"] for f in case["facts"]} | {p for s in case["stages"] for p in s["source_hits"]})
+
+
 def source_hits(root, case, exports, upto):
-    """phrase -> the source files that hold it after stage `upto`, as the case lists them."""
-    return {phrase: sorted(source_file(root, case, exports, at, ref)["target"] for ref, at in listed)
-            for phrase, listed in case["stages"][upto]["source_hits"].items()}
+    """phrase -> the source files that hold it after stage `upto`, for every probed phrase:
+    the files of the wordings whose own words have it. `check_case` holds the lists a stage
+    gives to the same."""
+    made = wordings(case, exports, upto)
+    return {phrase: sorted(source_file(root, case, exports, at, ref)["target"] for ref, at, texts, _ in made
+                           if any(phrase.lower() in t.lower() for t in texts))
+            for phrase in probed(case)}
 
 
 def author_of(who, case):
@@ -301,8 +311,19 @@ def planted(root, case, exports, upto, days):
                 "written": line[len(prefix):len(prefix) + 10], "date": l["date"], "valid": valid,
                 "place": {"vault": vault, "note": note["path"], "lines": [number, number], "text": line,
                           "checksum": checksum},
-                "replaces": replaces, "sources": cited, "anchors": l.get("anchors", [])}       # as the case pins them
+                "replaces": replaces, "sources": cited, "anchors": [pin(case, a) for a in l.get("anchors", [])]}
     return out
+
+
+def pin(case, a):
+    """A pin as an answer cites it: with the code there, and the place it was read from, the
+    case's repository and the file the pin names in it. Neither when it is unresolved."""
+    start = "code://%s/" % case["repository"]
+    if not a["anchor"].startswith(start):
+        raise RuntimeError("%s is not in %s" % (a["anchor"], case["repository"]))
+    place = None if a["lines"] is None else {
+        "repo": case["repository"], "path": a["anchor"][len(start):].partition("#")[0], "lines": a["lines"]}
+    return {"anchor": a["anchor"], "drift": a["drift"], "pinned": a["pinned"], "place": place}
 
 
 def answers(root, case, exports, upto, days):
@@ -356,6 +377,15 @@ def check_case(case, exports):
                     problems.append("%s cites %s, which %s does not have" % (l["key"], ref, stage["export"]))
             if not l["sources"]:
                 problems.append("%s cites nothing" % l["key"])
+            # A line must say what its own source says: a phrase of the line that is in the
+            # forge's own words of an item it cites. A decision rests on an approval and a
+            # merge instead, which `unsupported` checks.
+            if "rests_on" in l:
+                said = [t for ref in l["sources"] for t in (item_of(exports[stage["export"]], ref) or {"texts": []})["texts"]]
+                if l["rests_on"].lower() not in l["text"].lower() or not any(l["rests_on"].lower() in t.lower() for t in said):
+                    problems.append("%s: %r is not both in the line and in a source it cites" % (l["key"], l["rests_on"]))
+            elif l["category"] != "decision":
+                problems.append("%s: no phrase says what it rests on in its source" % l["key"])
             if sorted(a["anchor"] for a in l.get("anchors", [])) != sorted(ANCHOR.findall(l["text"])):
                 problems.append("%s: its anchors are not the ones in its text" % l["key"])
             for a in l.get("anchors", []):
@@ -408,8 +438,8 @@ def check_case(case, exports):
     # A correction must say the corrected thing: something the line that holds now and its
     # source say that what it replaced did not, and something only what it replaced says.
     for kind, fits in (("in the line that holds now and its source, and not in what it replaced",
-                        lambda f: {"line", "source"} <= set(f["in"]) and "replaced" not in f["in"]),
-                       ("only in what was replaced", lambda f: f["in"] == ["replaced"])):
+                        lambda f: {"line", "source"} <= set(f["in"]) and not {"replaced", "replaced_source"} & set(f["in"])),
+                       ("only in what was replaced", lambda f: set(f["in"]) == {"replaced", "replaced_source"})):
         if not any(fits(f) for f in case["facts"]):
             problems.append("no fact is %s, so a correction that repeats the old wording would pass" % kind)
     if len({q["id"] for q in case["questions"]}) != len(case["questions"]):
@@ -457,8 +487,8 @@ def check_case(case, exports):
 
 def said_where(case, exports, keys):
     """The texts of an answer made of the lines `keys`, by where they are in it: the `line`
-    as recorded, the `source` files it cites, the `code` at its pins, and `replaced`, the
-    line it replaced with that line's sources."""
+    as recorded, the `source` files it cites, the `code` at its pins, the line it
+    `replaced`, and that line's sources, `replaced_source`."""
     stages = case["stages"]
     at = {l["key"]: (i, l) for i, stage in enumerate(stages) for l in stage["lines"]}
 
@@ -467,14 +497,15 @@ def said_where(case, exports, keys):
         items = [item_of(exports[stages[i]["export"]], ref) for ref in l["sources"]]
         return [item["file"]("") for item in items if item is not None]
 
-    out = {"line": [], "source": [], "code": [], "replaced": []}
+    out = {"line": [], "source": [], "code": [], "replaced": [], "replaced_source": []}
     for key in keys:
         l = at[key][1]
         out["line"].append(l["text"])
         out["source"] += files(key)
         out["code"] += [a["pinned"] or "" for a in l.get("anchors", [])]
         if "replaces" in l:
-            out["replaced"] += [at[l["replaces"]][1]["text"]] + files(l["replaces"])
+            out["replaced"].append(at[l["replaces"]][1]["text"])
+            out["replaced_source"] += files(l["replaces"])
     return out
 
 

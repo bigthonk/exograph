@@ -61,8 +61,11 @@ REFS = {"start": "refs/heads/main~1", "first": "refs/pull/14/first", "head": "re
 
 
 def git(directory, *args, **kwargs):
+    """Git as it is with no configuration of the person's or the machine's: what it prints
+    must depend on the repository alone."""
+    env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull, GIT_CONFIG_NOSYSTEM="1")
     return subprocess.run(["git", "-C", directory, *args], check=True, stdout=subprocess.PIPE,
-                          stderr=subprocess.PIPE, **kwargs).stdout.decode()
+                          stderr=subprocess.PIPE, env=env, **kwargs).stdout.decode()
 
 
 def load():
@@ -243,7 +246,7 @@ def ask(binary, root, case):
     probes = engineer_process(binary, root, dict(case["reader"], probes={
         "kinds": case["kinds"], "vault": case["vault"], "repository": case["repository"],
         "commits": sorted(case["commits"].values()),
-        "phrases": sorted({f["phrase"] for f in case["facts"]} | {p for s in case["stages"] for p in s["source_hits"]})}))
+        "phrases": expected.probed(case)}))
     return dict(probes, answers=out["answers"], violations=out["violations"] + probes["violations"])
 
 
@@ -344,12 +347,12 @@ def without_sizes(value):
 
 def places(lines, phrase):
     """Where an answer has a phrase: in the `line` that holds now, in a `source` it cites,
-    in the `code` at its pin, or in what it `replaced`, the old line and its sources."""
+    in the `code` at its pin, in the line it `replaced`, or in a `replaced_source`."""
     said = {"line": [l["place"]["text"] for l in lines],
             "source": [s["text"] or "" for l in lines for s in l["sources"]],
             "code": [a["pinned"] or "" for l in lines for a in l["anchors"]],
-            "replaced": [t or "" for l in lines for r in l["replaces"]
-                         for t in [(r["place"] or {}).get("text")] + [s["text"] for s in r["sources"] or []]]}
+            "replaced": [(r["place"] or {}).get("text") or "" for l in lines for r in l["replaces"]],
+            "replaced_source": [s["text"] or "" for l in lines for r in l["replaces"] for s in r["sources"] or []]}
     return [where for where, texts in said.items() if any(phrase.lower() in t.lower() for t in texts)]
 
 
@@ -411,7 +414,9 @@ def score_case(binary, tools, work, case, exports, report):
         found, again, more, same = refresh(tools, case, export, os.path.join(work, "collection-%d-again" % at), vault)
         problems += ["%s, again: %s" % (name, p) for p in found]
         if again or more or same != current:
-            problems.append("%s, again: the second copy added %r" % (name, again + more))
+            found.append("the second copy added %r" % (again + more))
+            problems.append("%s, again: %s" % (name, found[-1]))
+        copied_again = "nothing" if not found else "NOT THE SAME"
         sync(binary, root)
 
         linked.append((stage, current))
@@ -426,6 +431,7 @@ def score_case(binary, tools, work, case, exports, report):
         rewrote = write(binary, root, case, linked)
         if rewrote or note_bytes() != after:
             problems.append("%s, again: the linker wrote %d lines and should have written none" % (name, rewrote))
+            copied_again = "NOT THE SAME"
         twice = link.duplicates(after.decode())
         problems += ["%s: the note holds a line twice: %s" % (name, t[:120]) for t in twice]
 
@@ -435,6 +441,7 @@ def score_case(binary, tools, work, case, exports, report):
         outs.append(out)
         stages.append({
             "export": stage["export"], "new": new, "manifests": len(manifests), "lines_written": wrote,
+            "again": copied_again,
             "questions": [{"id": a["id"], "text": q["text"], "right": not wrong[a["id"]],
                            "lines": [l["place"]["text"] for l in a["lines"]],
                            "cites": [s["target"] for l in a["lines"] for s in l["sources"]],
@@ -483,8 +490,8 @@ def score_case(binary, tools, work, case, exports, report):
 
 def show(result):
     for at, stage in enumerate(result.get("stages", [])):
-        print("reading %d, %s: %d new wordings copied, %d lines recorded; the same again: nothing" % (
-            at + 1, stage["export"], len(stage["new"]), stage["lines_written"]))
+        print("reading %d, %s: %d new wordings copied, %d lines recorded; the same again: %s" % (
+            at + 1, stage["export"], len(stage["new"]), stage["lines_written"], stage["again"]))
         for r in stage["questions"]:
             print("  %-5s %-48s %2d calls %7d bytes" % (
                 "right" if r["right"] else "WRONG", r["text"][:48], r["calls"], r["response_bytes"]))
@@ -498,7 +505,7 @@ def show(result):
             "the same answers" if result["same_after_rebuild"] else "DIFFERENT ANSWERS"))
         for f in result["facts"]:
             git_has = ["the %s of %s" % (where[:-1], c[:12]) for where in ("messages", "diffs") for c in f["git"][where]]
-            print("  %-44s %-28r linked: %-18s git: %s" % (
+            print("  %-44s %-28r linked: %-27s git: %s" % (
                 f["what"], f["phrase"], ", ".join(f["linked"]) or "NOWHERE", ", ".join(git_has) or "nowhere"))
         print("in the mirror: %s" % ", ".join("%s %s" % (n, "yes" if there else "no")
                                                for n, there in result["commits"].items()))

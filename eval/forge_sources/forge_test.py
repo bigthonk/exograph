@@ -110,7 +110,8 @@ class Fixture(unittest.TestCase):
         for export in EXPORTS.values():
             comment, = export["pulls"][0]["review_comments"]
             self.assertEqual(comment["original_commit_id"], self.ids["first"])
-            diff = run.git(self.repo, "diff", self.ids["start"], self.ids["first"], "--", comment["path"])
+            diff = run.git(self.repo, "diff", "--unified=3", "--no-color", "--no-ext-diff",
+                           self.ids["start"], self.ids["first"], "--", comment["path"])
             hunk = diff[diff.index("@@"):]
             self.assertTrue(hunk.startswith(comment["diff_hunk"] + "\n"))
             # The hunk ends on the line the comment is on: count its lines in the new file.
@@ -119,6 +120,22 @@ class Fixture(unittest.TestCase):
             self.assertEqual(comment["original_line"], start + len(new_lines) - 1)
             file = run.git(self.repo, "show", "%s:%s" % (self.ids["first"], comment["path"])).split("\n")
             self.assertEqual(file[comment["original_line"] - 1], new_lines[-1][1:])
+
+    def test_git_answers_the_same_whatever_the_person_configured(self):
+        config = os.path.join(self.work, "gitconfig")
+        with open(config, "w") as f:
+            f.write("[diff]\n\tcontext = 0\n\tnoprefix = true\n[color]\n\tui = always\n[log]\n\tshowSignature = true\n")
+        before = {k: os.environ.get(k) for k in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM")}
+        os.environ.update(GIT_CONFIG_GLOBAL=config, GIT_CONFIG_SYSTEM=config)
+        try:
+            diff = run.git(self.repo, "diff", self.ids["start"], self.ids["first"])
+            self.assertIn("\n@@ -4,7 +4,7 @@ ATTEMPTS = 5\n", diff)
+            self.assertIn("\n--- a/retry.py\n", diff)
+            self.assertEqual(run.in_git(self.repo, "return 30")["diffs"],
+                             sorted(self.ids[n] for n in ("first", "head", "merged")))
+        finally:
+            for k, v in before.items():
+                os.environ.pop(k) if v is None else os.environ.update({k: v})
 
     def test_a_mirror_has_only_what_the_main_branch_reached_at_each_reading(self):
         mirror = os.path.join(self.work, "mirror.git")
@@ -472,9 +489,23 @@ class Key(unittest.TestCase):
         unfit(lambda c: second(c)["lines"][0].update(text=second(c)["lines"][0]["text"].replace(
             "seven and a half minutes", "fifteen minutes")), "fact reason: 'seven and a half minutes' is in ['source']")
         unfit(lambda c: second(c)["lines"][0].update(text=second(c)["lines"][0]["text"].replace(
-            "seven and a half minutes", "fifteen minutes")), "fact edit: 'fifteen minutes' is in ['line', 'replaced']")
+            "seven and a half minutes", "fifteen minutes")), "fact edit: 'fifteen minutes' is in ['line', 'replaced', 'replaced_source']")
         unfit(lambda c: c["facts"][4].update({"in": ["source"]}), "is in ['line', 'source'] of the answer")
+        # Each line must say what its own source says, not what the sources of its neighbours say.
+        def swap(c):
+            once, double = first(c)["lines"][0], first(c)["lines"][1]
+            once["sources"], double["sources"] = double["sources"], once["sources"]
+        unfit(swap, "proposal-once: 'once, after five minutes' is not both in the line and in a source it cites")
+        unfit(swap, "proposal-double: 'Double the wait after each failed webhook' is not both")
+        unfit(lambda c: first(c)["lines"][2].update(text=first(c)["lines"][2]["text"].replace("fifteen", "fifty")),
+              "rejected-first: 'fifteen minutes' is not both in the line and in a source it cites")
+        unfit(lambda c: first(c)["lines"][2].update(text=first(c)["lines"][2]["text"].replace("fifteen", "fifty"),
+                                                    rests_on="fifty minutes"),
+              "rejected-first: 'fifty minutes' is not both in the line and in a source it cites")
+        unfit(lambda c: first(c)["lines"][0].pop("rests_on"), "proposal-once: no phrase says what it rests on")
+        unfit(lambda c: second(c)["lines"][1].update(rests_on="Retry a failed webhook"), "proposal-fixed: 'Retry a failed webhook' is not both")
         unfit(lambda c: c["facts"].pop(5), "no fact is only in what was replaced")
+        unfit(lambda c: c["facts"][5].update({"in": ["replaced_source"]}), "is in ['replaced', 'replaced_source'] of the answer")
         unfit(lambda c: [c["facts"].pop(i) for i in (6, 4, 2)], "no fact is in the line that holds now and its source")
         unfit(lambda c: first(c).update(in_the_mirror=["start", "first"]), "loses one later")
         # A phrase must be listed with exactly the wordings that hold it.
@@ -554,7 +585,7 @@ class Key(unittest.TestCase):
         self.assertEqual(now["place"]["checksum"], "sha256:" + hashlib.sha256(GOLDEN.encode()).hexdigest())
         self.assertIn("fifteen minutes", was["text"])
         self.assertEqual(new["anchors"], [{"anchor": "code://example.test/juniper/webhooks/retry.py#L7@" + CASE["commits"]["first"],
-                                           "drift": "unresolved", "pinned": None, "lines": None}])
+                                           "drift": "unresolved", "pinned": None, "place": None}])
         self.assertEqual(new["place"]["text"], self.note.lines[3])
         self.assertEqual(new["line_id"], hashlib.sha256(self.note.lines[3][2:].encode()).hexdigest()[:12])
         # Open until the correction is recorded; from then on the replaced line has an end.
@@ -566,8 +597,9 @@ class Key(unittest.TestCase):
         self.assertEqual(self.answers(0)["decision"], [])
         decision, = self.answers()["decision"]
         self.assertEqual([s["target"].split("/")[-2] for s in decision["sources"]], ["review-4002", "event-5002"])
-        self.assertEqual([(a["drift"], a["pinned"]) for a in decision["anchors"]],
-                         [("none", "def retry_delay(attempt):\n    return 30\n")])
+        self.assertEqual([(a["drift"], a["pinned"], a["place"]) for a in decision["anchors"]],
+                         [("none", "def retry_delay(attempt):\n    return 30\n",
+                           {"repo": "example.test/juniper/webhooks", "path": "retry.py", "lines": [6, 7]})])
         self.assertEqual([l["category"] for l in self.answers()["proposals"]], ["proposal"] * 3)
         none = {kind: [] for kind in CASE["kinds"]["of"]}
         first, second = (expected.kinds(self.root, CASE, EXPORTS, at, {DAY}) for at in (0, 1))
@@ -726,6 +758,12 @@ class Key(unittest.TestCase):
         self.assertLessEqual(set(CASE["kept_after_the_forge_dropped_it"]), kept)
         found = {phrase: {"sources": paths} for phrase, paths in want.items()}
         self.assertEqual(run.misplaced(want, found), [])
+        # Every phrase the engineer looks for is judged, those of the facts as well.
+        self.assertEqual(sorted(want), expected.probed(CASE))
+        self.assertLess({f["phrase"] for f in CASE["facts"]}, set(want))
+        self.assertEqual(len(want["once, after five minutes"]), 1)
+        self.assertEqual(len(run.misplaced(want, dict(found, **{"once, after five minutes": {"sources": []}}))), 1)
+        self.assertEqual([len(want[p]) for p in ("return 30", "30 * 2 ** (attempt - 1)", "every 30 seconds")], [2, 2, 3])
         # The right number of hits from the wrong file, a lost file and a file found twice.
         for phrase, paths in (("fifteen minutes", [at(second)]), ("Harbour Print", []),
                               ("leave it at that", want["leave it at that"] + [at(first)])):
@@ -749,20 +787,32 @@ class Key(unittest.TestCase):
         for change in (lambda l: l["sources"][0].update(later=["sources/forge/x.md"]),
                        lambda l: l["sources"][0].update(same_time=["sources/forge/x.md"]),
                        lambda l: l["anchors"][0].update(pinned="return 30"),
+                       lambda l: l["anchors"][0].update(place={"repo": "example.test/juniper", "path": "webhooks/retry.py",
+                                                               "lines": [7, 7]}),
                        lambda l: l["replaces"][0]["sources"][0].update(later=[]),
                        lambda l: l["by"].update(actor="person:mara")):
             off = copy.deepcopy(right)
             change(off["lines"][0])
             self.assertTrue(run.score(want["rejected"], off))
+        # Code that came from a repository and a file that only together spell the pin.
+        for field, value in (("repo", "example.test/juniper"), ("path", "webhooks/retry.py"), ("lines", [10, 16])):
+            off = {"lines": copy.deepcopy(want["decision"]), "passed_over": 0}
+            self.assertEqual(run.score(want["decision"], off), [])
+            off["lines"][0]["anchors"][0]["place"][field] = value
+            self.assertTrue(run.score(want["decision"], off), field)
         # Where an answer has a phrase: what was corrected is only in what was replaced.
-        self.assertEqual(run.places(want["rejected"], "fifteen minutes"), ["replaced"])
+        self.assertEqual(run.places(want["rejected"], "fifteen minutes"), ["replaced", "replaced_source"])
         self.assertEqual(run.places(want["rejected"], "seven and a half minutes"), ["line", "source"])
-        self.assertEqual(run.places(want["rejected"], "30 * 2 ** (attempt - 1)"), ["source", "replaced"])
+        self.assertEqual(run.places(want["rejected"], "30 * 2 ** (attempt - 1)"), ["source", "replaced_source"])
         self.assertEqual(run.places(want["decision"], "return 30"), ["code"])
         self.assertEqual(run.places(want["decision"], "tripling"), [])
         repeats = copy.deepcopy(want["rejected"])
         repeats[0]["place"]["text"] = repeats[0]["place"]["text"].replace("seven and a half", "fifteen")
-        self.assertEqual(run.places(repeats, "fifteen minutes"), ["line", "replaced"])
+        self.assertEqual(run.places(repeats, "fifteen minutes"), ["line", "replaced", "replaced_source"])
+        # The line that was replaced and its source are told apart too.
+        misread = copy.deepcopy(want["rejected"])
+        misread[0]["replaces"][0]["place"]["text"] = misread[0]["replaces"][0]["place"]["text"].replace("fifteen", "fifty")
+        self.assertEqual(run.places(misread, "fifteen minutes"), ["replaced_source"])
         self.assertEqual(run.places(repeats, "seven and a half minutes"), ["source"])
         both = {"lines": right["lines"] + copy.deepcopy(want["decision"]), "passed_over": 0}
         self.assertTrue(run.score(want["rejected"], both))
@@ -799,7 +849,8 @@ class Whole(unittest.TestCase):
     def test_code_at_a_pin_comes_from_the_pin(self):
         code = {"loc": self.LOC, "text": "def retry_delay(attempt):\n    return 30\n", "truncated": False}
         self.assertEqual(self.pinned(code, "none"),
-                         {"anchor": self.PIN, "drift": "none", "pinned": code["text"], "lines": [6, 7]})
+                         {"anchor": self.PIN, "drift": "none", "pinned": code["text"],
+                          "place": {"repo": self.LOC["repo"], "path": "retry.py", "lines": [6, 7]}})
         for field, value in (("commit", CASE["commits"]["start"]), ("path", "queue.py"), ("path", None),
                              ("repo", "example.test/juniper/other"), ("repo", "example.test/juniper"),
                              ("symbol", "deliver"), ("symbol", None), ("lines", None), ("lines", [6])):
@@ -808,7 +859,15 @@ class Whole(unittest.TestCase):
         # A pin to a line is read where that line is.
         line = {"anchor": self.PIN.replace("#retry_delay@", "#L7@"), "drift": "none"}
         read = lambda lines: engineer.Engineer(Scripted(dict(code, loc=dict(self.LOC, lines=lines)))).pinned(line)   # noqa: E731
-        self.assertEqual((read([7, 7])["lines"], read([6, 7])["lines"]), ([7, 7], [6, 7]))
+        self.assertEqual((read([7, 7])["place"]["lines"], read([6, 7])["place"]["lines"]), ([7, 7], [6, 7]))
+        # A repository and a file that only together spell the pin are cited as they came,
+        # and the answer key has them apart (`expected.pin`).
+        split = self.pinned(dict(code, loc=dict(self.LOC, repo="example.test/juniper", path="webhooks/retry.py")), "none")
+        self.assertEqual(split["place"], {"repo": "example.test/juniper", "path": "webhooks/retry.py", "lines": [6, 7]})
+        self.assertEqual(expected.pin(CASE, CASE["stages"][1]["lines"][2]["anchors"][0])["place"],
+                         {"repo": "example.test/juniper/webhooks", "path": "retry.py", "lines": [6, 7]})
+        with self.assertRaisesRegex(RuntimeError, "is not in example.test/juniper/webhooks"):
+            expected.pin(CASE, dict(CASE["stages"][1]["lines"][2]["anchors"][0], anchor="code://example.test/other/x.py#L1@" + "0" * 40))
         for lines in ([8, 9], [1, 6], [10, 16]):
             with self.assertRaisesRegex(RuntimeError, "another place"):
                 read(lines)
@@ -819,7 +878,7 @@ class Whole(unittest.TestCase):
     def test_only_a_commit_the_server_says_it_lacks_is_an_unresolved_pin(self):
         gone = {"error": {"code": "not_found", "message": "commit of the anchor is not in the mirror"}}
         self.assertEqual(self.pinned(gone, "unresolved"),
-                         {"anchor": self.PIN, "drift": "unresolved", "pinned": None, "lines": None})
+                         {"anchor": self.PIN, "drift": "unresolved", "pinned": None, "place": None})
         with self.assertRaisesRegex(RuntimeError, "not_found"):
             self.pinned(gone, "none")
         for code in ("internal", "unavailable", "invalid_argument"):

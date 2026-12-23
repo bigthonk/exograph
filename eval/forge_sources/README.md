@@ -111,7 +111,7 @@ not the pull request's text, and no proposal line is ever changed into it.
 |---|---|
 | The same export again | No file added, changed or touched; the linker writes no line |
 | The next export | Only the new wordings are added: 8 files. The 7 from before keep their bytes and time stamps |
-| A phrase from one wording | `search` finds it in exactly the files that hold it, by path, however often its export was copied |
+| A phrase from one wording, and each phrase of the table below | `search` finds it in exactly the files that hold it, by path, however often its export was copied |
 | The note | Holds no line twice, stamps apart |
 
 "New" means that the file of an item would read differently than before. An edited text
@@ -134,11 +134,16 @@ and in every commit message and every diff of the mirror, by the server and by `
 itself. This is judged at each reading, against the commits the mirror has then.
 
 Where in the answer a fact is counts too: in the line that holds now, in a source that
-line cites, in the code at its pin, or only in what the line replaced. The reviewer's
-corrected figure must be in the line that holds now and in its source. The figure she
-corrected must be nowhere but in what was replaced. A correction that cited the edited
-comment and repeated the old figure would fail, and the case is refused before anything
-runs if its own lines say so.
+line cites, in the code at its pin, in the line it replaced, or in that line's source.
+The reviewer's corrected figure must be in the line that holds now and in its source. The
+figure she corrected must be in the replaced line and its source and nowhere else. A
+correction that cited the edited comment and repeated the old figure would fail, and the
+case is refused before anything runs if its own lines say so.
+
+Each line of the case also names a phrase it rests on, which must be in the line and in
+the forge's own words of a source that line cites. Two proposals with their sources
+exchanged, or a first rejection with another figure than its comment, are refused. A
+decision rests on an approval and a merge instead.
 
 The engineer takes no answer that says it is not whole: a search that names a scope it
 skipped, an index it lacks or a scan it stopped, and any answer with something cut from
@@ -154,9 +159,9 @@ the server and `git` for each commit at each reading.
 | What was accepted | every 30 seconds | the line | the message of the merge |
 | The code that was merged | return 30 | the code at the pin | the diff of the merge |
 | The alternative that was turned down | double the wait | the line and its source | nowhere |
-| The code that was turned down | 30 * 2 ** (attempt - 1) | the source, and what was replaced | nowhere |
+| The code that was turned down | 30 * 2 ** (attempt - 1) | the source, and the source of what was replaced | nowhere |
 | Why it was turned down | seven and a half minutes | the line and its source | nowhere |
-| What the reviewer said before correcting it | fifteen minutes | only what was replaced | nowhere |
+| What the reviewer said before correcting it | fifteen minutes | only the replaced line and its source | nowhere |
 | A proposal nobody answered | once, after five minutes | the line and its source | nowhere |
 
 Git gives the outcome, its code and the pull request's number. With the number Ines could open the

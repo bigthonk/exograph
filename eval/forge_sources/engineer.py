@@ -149,7 +149,8 @@ class Engineer(handoff.Reader):
         return self.siblings[vault, note]
 
     def pinned(self, anchor):
-        """The code at a pin and the lines it is on, or None when the server says it finds
+        """The code at a pin and where the server read it (repository, file and lines, which
+        the answer key compares one by one), or None when the server says it finds
         nothing there (`not_found`) for a pin whose drift is unresolved. Any other failure
         is an error. `not_found` alone does not say what is missing: that it is the commit
         is what the probes show, where the server and git are asked for each commit. Code
@@ -161,7 +162,7 @@ class Engineer(handoff.Reader):
         if not ok:
             if anchor["drift"] != "unresolved" or body.get("error", {}).get("code") != "not_found":
                 raise RuntimeError("read of %s, drift %s: %s" % (anchor["anchor"], anchor["drift"], json.dumps(body)))
-            return {"anchor": anchor["anchor"], "drift": anchor["drift"], "pinned": None, "lines": None}
+            return {"anchor": anchor["anchor"], "drift": anchor["drift"], "pinned": None, "place": None}
         loc = body["loc"]
         place, fragment, commit = place_of(anchor["anchor"])
         if not (isinstance(loc.get("repo"), str) and isinstance(loc.get("path"), str)) \
@@ -170,7 +171,8 @@ class Engineer(handoff.Reader):
             raise RuntimeError("read of %s gave the code of another place: %s" % (anchor["anchor"], json.dumps(loc)))
         if body["truncated"] or unfinished(body):
             raise RuntimeError("read of %s did not give the whole of it: %s" % (anchor["anchor"], json.dumps(body)))
-        return {"anchor": anchor["anchor"], "drift": anchor["drift"], "pinned": body["text"], "lines": loc["lines"]}
+        return {"anchor": anchor["anchor"], "drift": anchor["drift"], "pinned": body["text"],
+                "place": {"repo": loc["repo"], "path": loc["path"], "lines": loc["lines"]}}
 
     def cite(self, line):
         loc = line["loc"]
