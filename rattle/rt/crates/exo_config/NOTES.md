@@ -11,7 +11,7 @@ Dependencies: the native `//rt/crates/exo_access:exo_access_rt` and
 use `test_deps` on `//rust/crates/exo_config` and the Rust crates its arguments need.
 
 The crate is 6,999 lines of code (unit tests inside source files counted as code)
-besides the tests in `src/tests.rt` (1,319), the differential tests (963) and the
+besides the tests in `src/tests.rt` (1,319), the differential tests (998) and the
 corpus (1,287). The specs are 832 lines and the proofs 5,552. A later
 split that keeps each piece near a thousand lines is the TOML reader (`lexer`,
 `strings`, `scalar`, `datetime`, `events`, `document`, `value`, `error`) apart from
@@ -242,7 +242,7 @@ the tests theorem. No goal uses `proved = False`.
   (below), and `differential_defaults` checks the three settings tables absent,
   empty and set, in all 27 combinations.
   `empty_settings_tables` in `src/tests.rt` checks the empty tables on their own.
-  `bazel test //rt/crates/exo_config:exo_config_rt_test` passed, 53 tests.
+  `bazel test //rt/crates/exo_config:exo_config_rt_test` passed, 59 tests.
 
 `Value`, `Item`, `Array`, `Entry` and `Table` recur through `BTreeMap`, so they
 have hand-written `Drop`, `Clone`, `Debug` and `Default`, and models in
@@ -386,6 +386,12 @@ dump of the values, including spans and the table flags.
 
 ## Differences from the twin
 
+- There is no `edit` module. The twin's changes an `exograph.toml` that exists, for
+  `exograph repo add` and `remove` (#352), and a native program has no such command
+  (`exo_cli_rt`'s NOTES.md). So the comment that `NewRoot::config_text` writes above
+  the `[[repo]]` tables is the reference tag's, which says to add a table, where the
+  twin's names the command. `differential_new_root_text` requires the two texts to
+  be equal but for those two lines.
 - `Integer::to_natural`, `to_i64`, `to_u64`, `to_i128` and `to_u128` return `None` when
   `radix` is outside 2–36. The twin calls `from_str_radix`, which panics there.
   `Integer`'s fields are public, so a caller can build such a value. A panic

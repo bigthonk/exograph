@@ -961,3 +961,38 @@ fn differential_read()
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The file `init` writes, against the twin's. The twin's comment above the `[[repo]]`
+/// tables names `exograph repo add` (#352), a command only the twin has; here it says
+/// to add a table, as at the reference tag. Everything else is the same text.
+#[test]
+#[partial]
+#[unconfined]
+fn differential_new_root_text()
+    panics_only_if { ⊤ }
+{
+    let here = "# Code to index. Add a [[repo]] table for each repository; a running server\n# fetches them, or run `exograph sync`. Private repositories";
+    let there = "# Code to index. `exograph repo add` adds a repository; a running server\n# fetches it, or run `exograph sync`. Private repositories";
+    let roots: [(&[&str], &[&str]); 3] = [
+        (&[], &[]),
+        (&["claude-code", "cursor"], &["https://github.com/a/b.git"]),
+        (&["codex"], &["/srv/git/\"odd\"", "git@h:x/y.git"]),
+    ];
+    for (agents, repos) in roots {
+        let mut ours = NewRoot { organisation: "acme".to_string(), person: "alice".to_string(), agents: Vec::new(), repos: Vec::new() };
+        let mut theirs = exo_config::NewRoot { organisation: "acme".to_string(), person: "alice".to_string(), agents: Vec::new(), repos: Vec::new() };
+        for agent in agents {
+            ours.agents.push(agent.to_string());
+            theirs.agents.push(agent.to_string());
+        }
+        for repo in repos {
+            ours.repos.push(repo.to_string());
+            theirs.repos.push(repo.to_string());
+        }
+        let ours = ours.config_text().unwrap();
+        let theirs = theirs.config_text().unwrap();
+        assert!(ours.matches(here).count() == 1 && !ours.contains(there));
+        assert!(theirs.matches(there).count() == 1 && !theirs.contains(here));
+        assert!(ours.replacen(here, there, 1) == theirs);
+    }
+}

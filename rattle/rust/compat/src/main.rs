@@ -181,14 +181,17 @@ fn mark(binary: &Path, program: Program, group: &str, why: &str, only: &str) {
             println!("{place}: no longer differs");
         } else if own
             .as_ref()
-            .is_some_and(|m| m.get("after_usage").is_some() && matches(m))
+            .is_some_and(|m| exo_compat::is_compact(m) && matches(m))
         {
-            // Preserve a compact help mark when it still describes the change.
+            // Preserve a compact mark when it still describes the change.
             continue;
         } else {
+            // A second difference that the place shows stays named.
+            let also = own.as_ref().and_then(|m| m.get("also")).cloned();
             let mark = ObjectBuilder::new()
                 .field("why", why)
                 .field_if(skeleton, "only", "skeleton")
+                .field_if(also.is_some(), "also", also.unwrap_or(Value::Null))
                 .field("rewrite", value)
                 .build();
             // The rewrite's mark goes first.

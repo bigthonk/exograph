@@ -131,10 +131,11 @@ what was then `exo_cli_rt`'s `call_set`) failed the `stdio-session` case of `exo
 
 ## The binary against the twin
 
-Only the Rust dialect has the scripted demo (#469) and the Brain Inspector
-(#350). Its help introduces `demo`, adds `[--ui]` to the HTTP command and
-describes hosted and local use. It also clarifies which commands use a
-default root. The test pins all four complete diff hunks, their positions
+Only the Rust dialect has the scripted demo (#469), the Brain Inspector
+(#350) and `exograph repo add`, `remove` and `list` (#352). Its help introduces
+`demo`, adds `[--ui]` to the HTTP command, describes hosted and local use and
+has the three `repo` commands after `sync`. It also clarifies which commands use
+a default root. The test pins all five complete diff hunks, their positions
 and the output stream for each affected case. An extra line, a missing
 option or a changed diagnostic fails the comparison. In-process tests
 translate only the complete usage suffix, keeping all preceding bytes

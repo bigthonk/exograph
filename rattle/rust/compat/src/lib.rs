@@ -236,6 +236,35 @@ impl Program {
     }
 }
 
+/// The differences a mark is about: its `why`, and those of `also` that the same place
+/// shows too.
+pub fn reasons(mark: &Value) -> Vec<&str> {
+    let mut ids = Vec::new();
+    ids.extend(text(mark, "why"));
+    for id in items(mark, "also") {
+        ids.push(id.as_str().expect("the id of a difference"));
+    }
+    ids
+}
+
+/// The ids a mark gives that `differences` (`differences.json`) does not list. A mark
+/// without `why` gives the empty id, which is never listed: a difference that nothing
+/// explains is reported like one that names an unknown reason.
+fn unlisted<'a>(mark: &'a Value, differences: &Value) -> Vec<&'a str> {
+    let mut ids = vec![text(mark, "why").unwrap_or("")];
+    for id in items(mark, "also") {
+        ids.push(id.as_str().expect("the id of a difference"));
+    }
+    ids.retain(|id| differences["differences"].get(id).is_none());
+    ids
+}
+
+/// Whether the mark says what the rewrite does by what it changes in what is recorded
+/// (`after_usage`, `lines`, `after`), and not by a whole `rewrite`.
+pub fn is_compact(mark: &Value) -> bool {
+    COMPACT.iter().any(|key| mark.get(key).is_some())
+}
+
 /// What `differs` holds: one mark, or the rewrite's and then the skeleton's.
 pub fn marks(node: &Value) -> &[Value] {
     match node.get("differs") {
@@ -245,26 +274,82 @@ pub fn marks(node: &Value) -> &[Value] {
     }
 }
 
-/// A mark's complete expected output. The demo came after the freeze. Pin
-/// both changes without duplicating the rest of the recorded help.
+/// The keys of a mark that says what the rewrite does by what it changes in what is
+/// recorded, where `rewrite` would repeat all the rest.
+const COMPACT: [&str; 3] = ["after_usage", "lines", "after"];
+
+/// A mark's complete expected output: its `rewrite`, or what is recorded with the
+/// changes the mark names. The demo came after the freeze: `after_usage` and
+/// `root_default` pin both of its changes to the help. `lines` holds pairs of a
+/// recorded line and the rewrite's line in its place, wherever it stands; `after`
+/// holds pairs of a recorded line and the lines the rewrite prints after it. Every
+/// line a pair names has to be in what is recorded.
 pub fn rewrite<'a>(original: &Value, mark: &'a Value) -> std::borrow::Cow<'a, Value> {
-    let Some(extra) = mark.get("after_usage") else {
+    if !is_compact(mark) {
         return std::borrow::Cow::Borrowed(&mark["rewrite"]);
-    };
+    }
     assert!(mark.get("rewrite").is_none());
     let mut expected = original.clone();
-    let lines = expected.get_mut("stdout").unwrap().as_array_mut().unwrap();
-    assert_eq!(lines[2].as_str(), Some("Usage:"));
-    let root = lines
-        .iter_mut()
-        .find(|line| {
-            line.as_str()
-                .is_some_and(|s| s.starts_with("Without --root "))
-        })
-        .expect("default root in frozen help");
-    *root = mark["root_default"].clone();
-    lines.splice(3..3, extra.as_array().unwrap().iter().cloned());
+    if let Some(extra) = mark.get("after_usage") {
+        let lines = expected.get_mut("stdout").unwrap().as_array_mut().unwrap();
+        assert_eq!(lines[2].as_str(), Some("Usage:"));
+        let root = lines
+            .iter_mut()
+            .find(|line| {
+                line.as_str()
+                    .is_some_and(|s| s.starts_with("Without --root "))
+            })
+            .expect("default root in frozen help");
+        *root = mark["root_default"].clone();
+        lines.splice(3..3, extra.as_array().unwrap().iter().cloned());
+    }
+    for pair in items(mark, "lines") {
+        let (recorded, now) = (&pair[0], &pair[1]);
+        assert!(recorded.is_string() && now.is_string(), "{pair}");
+        assert!(
+            change_lines(&mut expected, recorded, std::slice::from_ref(now), false) > 0,
+            "nothing recorded has the line {recorded}"
+        );
+    }
+    for pair in items(mark, "after") {
+        let recorded = &pair[0];
+        let added = pair[1].as_array().expect("the lines to add");
+        assert!(recorded.is_string() && !added.is_empty(), "{pair}");
+        assert!(
+            change_lines(&mut expected, recorded, added, true) > 0,
+            "nothing recorded has the line {recorded}"
+        );
+    }
     std::borrow::Cow::Owned(expected)
+}
+
+/// Puts `lines` in the place of each `recorded` in a list of `value`, or after it when
+/// it is to `stay`; how many times.
+fn change_lines(value: &mut Value, recorded: &Value, lines: &[Value], stay: bool) -> usize {
+    let mut changed = 0;
+    match value {
+        Value::Array(list) => {
+            let mut n = 0;
+            while n < list.len() {
+                if list[n] == *recorded {
+                    let from = if stay { n + 1 } else { n };
+                    list.splice(from..n + 1, lines.iter().cloned());
+                    n = from + lines.len();
+                    changed += 1;
+                } else {
+                    changed += change_lines(&mut list[n], recorded, lines, stay);
+                    n += 1;
+                }
+            }
+        }
+        Value::Object(map) => {
+            for member in map.values_mut() {
+                changed += change_lines(member, recorded, lines, stay);
+            }
+        }
+        _ => {}
+    }
+    changed
 }
 
 /// Plays every scenario of `group` with `binary` and says where it does something else
@@ -323,8 +408,8 @@ pub fn compare(binary: &Path, program: Program, group: &str) -> Vec<String> {
             continue;
         };
         let why = text(marked, "why").unwrap_or("");
-        if differences["differences"].get(why).is_none() {
-            wrong.push(format!("{}: differences.json has no {why:?}", place()));
+        for id in unlisted(marked, &differences) {
+            wrong.push(format!("{}: differences.json has no {id:?}", place()));
         }
         if first_difference(&node["expect"], found, "").is_none() {
             wrong.push(format!(
@@ -495,6 +580,47 @@ mod tests {
             r#"{"after_usage":["demo","details"]}"#,
         ] {
             assert!(first_difference(&rewrite(&original, &json(wrong)), &expected, "").is_some());
+        }
+    }
+
+    #[test]
+    fn a_mark_changes_the_lines_it_names_and_no_other() {
+        let json = |s| exo_json::parse(s).unwrap();
+        let original =
+            json(r#"{"exit":0,"a/":"","a/f":["one","two","two","three"],"g":"two","h":["two"]}"#);
+        let mark = json(
+            r#"{"why":"a/1","also":["a/2"],"lines":[["two","2"]],"after":[["one",["1a","1b"]]]}"#,
+        );
+        let expected = json(
+            r#"{"exit":0,"a/":"","a/f":["one","1a","1b","2","2","three"],"g":"two","h":["2"]}"#,
+        );
+        assert_eq!(*rewrite(&original, &mark), expected);
+        assert_eq!(reasons(&mark), ["a/1", "a/2"]);
+        // A full mark is taken as it is.
+        let full = json(r#"{"why":"a/1","rewrite":{"exit":1}}"#);
+        assert_eq!(*rewrite(&original, &full), json(r#"{"exit":1}"#));
+        assert_eq!(reasons(&full), ["a/1"]);
+        assert!(is_compact(&mark) && !is_compact(&full));
+        // Each id a mark gives has to be listed, and a mark that gives no `why` is
+        // reported too, whatever else it holds.
+        let listed = json(r#"{"differences":{"a/1":{}}}"#);
+        assert_eq!(unlisted(&full, &listed), [""; 0]);
+        assert_eq!(unlisted(&mark, &listed), ["a/2"]);
+        for nameless in [r#"{"lines":[["two","2"]]}"#, r#"{"rewrite":{"exit":1}}"#] {
+            assert_eq!(unlisted(&json(nameless), &listed), [""], "{nameless}");
+        }
+        let both = json(r#"{"also":["a/1","a/3"],"lines":[["two","2"]]}"#);
+        assert_eq!(unlisted(&both, &listed), ["", "a/3"]);
+        // A line that is not recorded, and a mark that is of both kinds.
+        for wrong in [
+            r#"{"lines":[["four","4"]]}"#,
+            r#"{"after":[["four",["4"]]]}"#,
+            r#"{"after":[["one",[]]]}"#,
+            r#"{"lines":[["two","2"]],"rewrite":{"exit":1}}"#,
+        ] {
+            let mark = json(wrong);
+            let made = std::panic::catch_unwind(|| rewrite(&original, &mark).into_owned());
+            assert!(made.is_err(), "{wrong}");
         }
     }
 
