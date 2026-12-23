@@ -2005,9 +2005,10 @@ fn differential_two_reads_of_a_changed_file_match_the_twin() {
     let late = scripted_look(&ours, &theirs, &mut our_late, &mut their_late, &[Some(&z), Some(&y)]);
     assert_eq!(late, "2 read(s): +[\"c\"] -[\"a\"] not current None list [\"c\"]");
 
-    // The first look of a server knows the list it started with and not the text. So
-    // an edit that is taken back before the second read is not the file in force yet:
-    // it is looked at later, and the next look finds the file the server started with.
+    // A server that could not read the file when it began to follow (this root is not
+    // there) knows the list it started with and not the text. So an edit that is taken
+    // back before the second read is not the file in force yet: it is looked at later,
+    // and the next look finds the file the server started with.
     let ours = crate::Follow::new(root, &native);
     let theirs = exo_cli::Follow::new(root, &config);
     let (mut our_list, mut their_list) = (native.repos.clone(), config.repos.clone());
@@ -2022,6 +2023,50 @@ fn differential_two_reads_of_a_changed_file_match_the_twin() {
     let mut look = |reads: &[Option<&str>]| scripted_look(&ours, &theirs, &mut our_list, &mut their_list, reads);
     assert_eq!(look(&[None]), format!("1 read(s): +[] -[] not current {gone} list [\"a\"]"));
     assert_eq!(look(&[Some(&w), Some(&w)]), "2 read(s): +[\"c\"] -[\"a\"] current None list [\"c\"]");
+    drop(look);
+
+    // A server whose file is there knows the text it started from, in both builds:
+    // `Follow::new` reads it. The edit that is taken back to that text before the
+    // second read is then the file in force again, at the first look as at any later
+    // one, and it ends a refusal.
+    let parent = temp_parent();
+    let real = parent.join("root");
+    std::fs::create_dir_all(&real).unwrap();
+    let path = real.join("exograph.toml");
+    std::fs::write(&path, &started).unwrap();
+    let ours = crate::Follow::new(&real, &native);
+    let theirs = exo_cli::Follow::new(&real, &config);
+    let (mut our_list, mut their_list) = (native.repos.clone(), config.repos.clone());
+    let mut look = |reads: &[Option<&str>]| scripted_look(&ours, &theirs, &mut our_list, &mut their_list, reads);
+    let in_force = "+[] -[] current None list [\"a\"]";
+    assert_eq!(look(&[Some(&x), Some(&started)]), format!("2 read(s): {in_force}"));
+    assert_eq!(look(&[Some(&started)]), format!("1 read(s): {in_force}"));
+    let short = format!("{started}[[repo\n");
+    let refused = look(&[Some(&short), Some(&short)]);
+    assert!(refused.starts_with("2 read(s): +[] -[] not current Some(\"config: exograph.toml: TOML parse error at line "), "{refused}");
+    assert_eq!(look(&[Some(&x), Some(&started)]), format!("2 read(s): {in_force}"));
+    drop(look);
+    // The text is the file's as it was read, not one made from the config: a file that
+    // lists the same repositories at another pace is another text, and is the starting
+    // text of a server that was handed its repositories.
+    std::fs::write(&path, &paced).unwrap();
+    let ours = crate::Follow::new(&real, &native);
+    let theirs = exo_cli::Follow::new(&real, &config);
+    let (mut our_list, mut their_list) = (native.repos.clone(), config.repos.clone());
+    let mut look = |reads: &[Option<&str>]| scripted_look(&ours, &theirs, &mut our_list, &mut their_list, reads);
+    assert_eq!(look(&[Some(&x), Some(&paced)]), format!("2 read(s): {in_force}"));
+    assert_eq!(look(&[Some(&paced)]), format!("1 read(s): {in_force}"));
+    drop(look);
+    // A file that lists other repositories than the server was handed is no starting
+    // text: it is taken as a change, at two reads.
+    std::fs::write(&path, &x).unwrap();
+    let ours = crate::Follow::new(&real, &native);
+    let theirs = exo_cli::Follow::new(&real, &config);
+    let (mut our_list, mut their_list) = (native.repos.clone(), config.repos.clone());
+    let mut look = |reads: &[Option<&str>]| scripted_look(&ours, &theirs, &mut our_list, &mut their_list, reads);
+    assert_eq!(look(&[Some(&x), Some(&x)]), "2 read(s): +[\"b\"] -[] current None list [\"a\", \"b\"]");
+    drop(look);
+    let _ = std::fs::remove_dir_all(&parent);
 }
 
 /// A session's whole config follows the list ([`crate::follow::Follow::refresh_config`]):

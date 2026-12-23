@@ -87,7 +87,9 @@ order.
 
 **Following `exograph.toml`** (`follow.rs`, issue #329, contract row 104; the
 reference's `Root::refresh_repos`). A server makes one `Follow` when it starts and
-hands it to `start_serving` and to every session (`SessionTools::following`). Before
+hands it to `start_serving` and to every session (`SessionTools::following`).
+`Follow::new` reads the file and keeps its text as the one the server started from,
+when that text lists the repositories of the config it was handed. Before
 each tool call a session asks `Follow::refresh`, and the source's indexer asks at each
 of its ticks: the file is read again, and when its text changed, parses, and a second
 read `CONFIG_SETTLE` (50 ms) later finds the same text, its `[[repo]]` list is in force
@@ -408,16 +410,23 @@ which the skeleton never is.
     seam for the tools crate"). The reference does since its PR 339, which is after
     the tag: the tag serves the list it started with until it is restarted, and its
     `status` has no `server.config_error`. Against the reference as it is on `main`
-    one thing differs in this crate: a server is handed the parsed file and not its
-    text, so its first look takes a file that lists the repositories it started with
+    one thing differs in this crate: the reference is handed the text of the file it
+    parsed, and a server here is handed the parsed file and reads the text a moment
+    later (`Follow::new`). It keeps that text as its starting text when it lists the
+    repositories of the config it was handed, and then every look compares texts, the
+    first one too (`a_server_knows_the_text_it_started_from`). When the file changed
+    in that moment to other repositories, or cannot be read, the server knows no
+    text: its first look takes a file that lists the repositories it started with
     for the file it started with at one read, and an edit that is taken back to the
     starting text between the two reads of that first look is looked at once more, a
-    call or a tick later (`the_first_look_knows_the_file_the_server_started_with`;
-    the edit taken back is in the native build's
-    `differential_two_reads_of_a_changed_file_match_the_twin`, which runs both).
-    What differs in the indexer is `exo_tools`' difference 12.
+    call or a tick later (`the_first_look_knows_the_file_the_server_started_with`).
+    Both cases are in the native build's
+    `differential_two_reads_of_a_changed_file_match_the_twin`, which runs both
+    builds. What differs in the indexer is `exo_tools`' difference 12.
     `exograph/tests/follow.rs` runs the reference's scenarios against the program,
-    and `tests/follow_pipe.rs` the one of a config that is a pipe.
+    `exograph/tests/repo_command.rs` changes the file with `exograph repo add` and
+    `remove` under three running servers, and `tests/follow_pipe.rs` has the config
+    that is a pipe.
 
 ## std APIs
 

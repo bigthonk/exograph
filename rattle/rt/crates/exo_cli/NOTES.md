@@ -483,12 +483,22 @@ read, lists that add, change, drop and reorder repositories) and compares what e
 reads of one look, so `differential_two_reads_of_a_changed_file_match_the_twin` hands
 both `refresh_from` the reads themselves (`ConfigText`): a text that changes between
 them, one that is taken back to the file in force, one that goes away, a bad file put
-right, a file that was already refused, and the first look of a server; it compares
-what each look finds, the list it leaves and how many reads it made. `differential_one_line_matches_the_twin` and
+right, a file that was already refused, and the first look of a server, both of one
+that knows the text it started from (`Follow::new` reads the file of a root that is
+there, in both builds, and keeps the text when it lists the repositories of the
+config handed over) and of one that knows only its repositories (a root that is not
+there, or a file with other repositories); it compares what each look finds, the
+list it leaves and how many reads it made. `differential_one_line_matches_the_twin` and
 `differential_repo_changes_match_the_twin` compare the two total parts on their own
 inputs, and `a_followed_config_keeps_everything_but_its_repositories` checks
 `with_repos`. `differential_status_matches_the_twin` has sessions that were told a
-reason.
+reason. In `tests.rt`,
+`an_open_http_session_follows_the_repositories_of_the_config_as_the_twins_does` runs
+this build's `HttpServer` and the twin's, each on a root of its own with no tools,
+through the same calls of a session that is open while the file gains a repository,
+is half a table (503, and the reason in the log) and is the first file again; the
+answers and the logs of the two are the same. A planted `CliHost::open` whose
+sessions do not follow failed it, and nothing else.
 
 ## Differences from the Rust twin
 

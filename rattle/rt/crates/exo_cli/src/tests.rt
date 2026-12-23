@@ -1706,6 +1706,180 @@ fn an_http_session_on_loopback_with_a_credential() {
     }
 }
 
+impl exo_cli::Log for Lines {
+    #[unconfined]
+    fn line(&self, text: &str) {
+        self.0.lock().unwrap().push(text.to_string());
+    }
+}
+
+impl exo_cli::Shutdown for WhenTold {
+    #[unconfined]
+    fn wait(&mut self) -> Option<String> {
+        match self.0.recv() {
+            Ok(()) => Some("SIGTERM".to_string()),
+            Err(_) => None,
+        }
+    }
+}
+
+/// An HTTP server of either build that runs until it is told to stop.
+struct Hosted {
+    root: PathBuf,
+    addr: std::net::SocketAddr,
+    token: String,
+    tell: std::sync::mpsc::Sender<()>,
+    serving: std::thread::JoinHandle<()>,
+    log: Lines,
+}
+
+impl Drop for Hosted {
+    #[unconfined]
+    #[partial]
+    fn drop(&mut self);
+}
+
+/// A server on a root of its own with no repository: this build's, or the twin's.
+#[unconfined]
+fn hosted(native: bool) -> Hosted {
+    let root = new_root(&[]);
+    let opened = open_root(&root).unwrap();
+    let issued = credential::issue(
+        &mut DirStore::new(&opened.dir),
+        &mut OsRandom,
+        &opened.config.org,
+        Chain::parse("person:dan > agent:claude-code").unwrap(),
+        None,
+        crate::serve::now_unix(),
+    )
+    .unwrap();
+    let log = Lines::default();
+    let (tell, told) = std::sync::mpsc::channel();
+    let (addr, serving) = if native {
+        let server = HttpServer::bind(&opened.dir, &opened.config, "127.0.0.1:0", false, &[], NoTools, log.clone()).unwrap();
+        (server.local_addr(), std::thread::spawn(move || server.run(WhenTold(told))))
+    } else {
+        let config = exo_config::Config::load(&opened.dir).unwrap();
+        let server = exo_cli::HttpServer::bind(&opened.dir, &config, "127.0.0.1:0", false, &[], exo_cli::NoTools, log.clone()).unwrap();
+        (server.local_addr(), std::thread::spawn(move || server.run(WhenTold(told))))
+    };
+    Hosted { root: opened.dir.clone(), addr, token: issued.token, tell, serving, log }
+}
+
+impl Hosted {
+    /// A new session: its id.
+    #[unconfined]
+    fn open(&self) -> String {
+        let auth = format!("Bearer {}", self.token);
+        let common = [
+            ("Authorization", auth.as_str()),
+            ("Accept", "application/json, text/event-stream"),
+            ("Content-Type", "application/json"),
+        ];
+        let opened = http(self.addr, "POST", &common, INITIALIZE);
+        assert_eq!(opened.status, 200, "{}\n{}", opened.head, opened.body);
+        let session = opened.header("mcp-session-id").unwrap();
+        let mut with_session = common.to_vec();
+        with_session.push(("Mcp-Session-Id", session.as_str()));
+        assert_eq!(http(self.addr, "POST", &with_session, INITIALIZED).status, 202);
+        session
+    }
+
+    /// A tool call in a session, as it is compared: the status, and the result of the
+    /// call or, when the request was refused, the body as it came.
+    #[unconfined]
+    fn call(&self, session: &str, tool: &str, arguments: &str) -> String {
+        let auth = format!("Bearer {}", self.token);
+        let headers = [
+            ("Authorization", auth.as_str()),
+            ("Accept", "application/json, text/event-stream"),
+            ("Content-Type", "application/json"),
+            ("Mcp-Session-Id", session),
+        ];
+        let reply = http(self.addr, "POST", &headers, &call_line(7, tool, arguments));
+        let shown = self.root.display().to_string();
+        if reply.status != 200 {
+            return format!("{} {}", reply.status, reply.body.trim().replace(&shown, "<root>"));
+        }
+        let message = reply.message();
+        format!("200 {}", exo_json::to_string(message.pointer("/result").unwrap()).replace(&shown, "<root>"))
+    }
+
+    #[unconfined]
+    fn write_config(&self, text: &str) {
+        std::fs::write(self.root.join("exograph.toml"), text).unwrap();
+    }
+}
+
+/// A session of an HTTP server that is open while `exograph.toml` changes follows its
+/// `[[repo]]` list, in this build as in the twin (issue #329; the program is run
+/// through the same scenario by the twin's `exograph/tests/follow.rs`): a repository
+/// that is added is listed by the next call of the session that was open already, a
+/// file that is no config refuses the request with 503 and the reason goes to the log,
+/// and one that is removed is not known to the next call. Each build serves a root of
+/// its own with no tools, so `status` is this crate's; the two answer every step alike.
+#[test]
+#[unconfined]
+fn an_open_http_session_follows_the_repositories_of_the_config_as_the_twins_does() {
+    const WEB: &str = "example.test/acme/web";
+    let named = format!("{{\"repo\":[\"{WEB}\"]}}");
+    let mut said: Vec<Vec<String>> = Vec::new();
+    let mut logs: Vec<Vec<String>> = Vec::new();
+    for native in [true, false] {
+        let server = hosted(native);
+        let base = std::fs::read_to_string(server.root.join("exograph.toml")).unwrap();
+        let added = format!("{base}\n[[repo]]\nurl = \"https://example.test/acme/web.git\"\n");
+        let mut steps: Vec<String> = Vec::new();
+        let early = server.open();
+        steps.push(server.call(&early, "status", "{}"));
+        assert!(steps[0].contains("\"repos\":0"), "{}", steps[0]);
+        steps.push(server.call(&early, "status", &named));
+        assert!(steps[1].contains("\"isError\":true") && steps[1].contains("no such repository: example.test/acme/web"), "{}", steps[1]);
+
+        // A repository more: the session that was open has it at its next call.
+        server.write_config(&added);
+        steps.push(server.call(&early, "status", &named));
+        assert!(steps[2].starts_with("200 ") && steps[2].contains("\"isError\":false") && steps[2].contains(WEB), "{}", steps[2]);
+        let late = server.open();
+        for session in [&early, &late] {
+            let all = server.call(session, "status", "{\"verbosity\":\"detailed\"}");
+            assert!(all.contains("\"repos\":1") && all.contains(WEB) && !all.contains("config_error"), "{all}");
+            steps.push(all);
+        }
+
+        // Half a table: the request is refused, and the reason stays with the server.
+        server.write_config(&format!("{added}[[repo]\n"));
+        let refused = server.call(&early, "status", "{}");
+        assert_eq!(refused, "503 {\"error\":{\"code\":\"internal\",\"message\":\"internal: the server's config cannot be read\"}}");
+        steps.push(refused);
+
+        // The first file again: the session goes on, without the repository.
+        server.write_config(&base);
+        steps.push(server.call(&early, "status", &named));
+        assert_eq!(steps[6], steps[1], "the repository is not known again");
+        steps.push(server.call(&late, "status", "{}"));
+        assert_eq!(steps[7], steps[0]);
+
+        let Hosted { root, addr, token: _, tell, serving, log } = server;
+        tell.send(()).unwrap();
+        serving.join().unwrap();
+        let shown = root.display().to_string();
+        let lines: Vec<String> = log.0.lock().unwrap().iter().map(|line| line.replace(&shown, "<root>").replace(&addr.to_string(), "<addr>")).collect();
+        assert!(
+            lines.iter().any(|line| line.starts_with("cannot read exograph.toml, refusing requests: config: exograph.toml: TOML parse error at line ")),
+            "{lines:?}"
+        );
+        said.push(steps);
+        logs.push(lines);
+        let _ = std::fs::remove_dir_all(root.parent().unwrap());
+    }
+    assert_eq!(said[0].len(), 8);
+    for (at, (ours, theirs)) in said[0].iter().zip(said[1].iter()).enumerate() {
+        assert_eq!(ours, theirs, "step {at}");
+    }
+    assert_eq!(logs[0], logs[1]);
+}
+
 #[test]
 #[unconfined]
 fn what_cannot_be_served_over_http_is_refused_before_anything_is_bound() {

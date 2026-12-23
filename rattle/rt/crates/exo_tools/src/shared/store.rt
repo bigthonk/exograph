@@ -9,7 +9,7 @@
 //!     sync.lock                                 the file the indexer lease locks
 //!     repos/<repo id>/state                     the indexed heads and the counts `status` prints
 //!     repos/<repo id>/blobs                     the ids of the contents at the last sync
-//!     repos/<repo id>/remote                    what the remote was last seen at
+//!     repos/<repo id>/remote                    which URL it is of, and what that remote was last seen at
 //!     repos/<repo id>/facts/                    exo_code's cache: one record per file content
 //!     repos/<repo id>/refs/<16 hex>/graph-<commit>     exo_graph::encode
 //!     repos/<repo id>/refs/<16 hex>/history-<commit>   exo_history::encode

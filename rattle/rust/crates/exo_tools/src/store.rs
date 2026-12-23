@@ -5,8 +5,7 @@
 //! <root>/index/rattle-v1/
 //!     sync.lock                                 the indexer lease (flock)
 //!     repos/<repo id>/state                     the indexed heads and the counts `status` prints
-//!     repos/<repo id>/remote                    what the remote was last seen at, for `lag_seconds`
-//!     repos/<repo id>/source                    which URL the last sync was of (its SHA-256)
+//!     repos/<repo id>/remote                    which URL it is of, and what that remote was last seen at, for `lag_seconds`
 //!     repos/<repo id>/facts/                    exo_code's cache: one record per file content
 //!     repos/<repo id>/refs/<16 hex>/graph-<commit>     exo_graph::encode
 //!     repos/<repo id>/refs/<16 hex>/history-<commit>   exo_history::encode
