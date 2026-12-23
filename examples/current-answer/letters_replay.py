@@ -147,9 +147,9 @@ def check_words(live, some):
             reader = Reader(live)
             ever, that_day = reader.find(word, {"path": "words/%d" % n}, DAY)
             for hits, ats in ((ever, [1, 2, 3]), (that_day, [1, 3])):   # one of them is over by then
-                found = sorted((hit["loc"]["note"], *hit["loc"]["lines"], *re.findall(r"\] (.*?)(?:, over| #stated)", *hit["text"]))
+                found = sorted((hit["loc"]["note"], *hit["loc"]["lines"], *hit["text"], *re.findall(r"\] (.*?)(?:, over| #stated)", *hit["text"]))
                                for hit in hits if "matched" not in hit)
-                want = sorted(("words/%d/%d-%d.md" % (n, n, at), row, row, other)
+                want = sorted(("words/%d/%d-%d.md" % (n, n, at), row, row, rows(other)[row - 1], other)
                               for at, other in enumerate(same) for row in ats)
                 if found != want or reader.full or not all(reader.matches(hit, [word]) for hit in hits):
                     sys.exit("letters_replay: %s among %s: found %s" % (ascii(word), ascii(same), found))

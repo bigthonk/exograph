@@ -56,8 +56,10 @@ class Line:
 
 
 def id_of(text):
-    """Contract 4.4: of the text after the marker, without space at its end."""
-    return hashlib.sha256(text.strip().removeprefix("- ").encode()).hexdigest()[:12]
+    """Contract 4.4: of the text after the marker, without space at its end, which is what Unicode
+    calls white space. Python strips four control characters more."""
+    white = "\t\n\x0b\x0c\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+    return hashlib.sha256(text.strip(white).removeprefix("- ").encode()).hexdigest()[:12]
 
 
 def with_text(line, text):
@@ -138,7 +140,8 @@ class Model:
             raise AssertionError("a query longer than the server takes")
         if args.get("mode") == "regex":
             return self.matching(re.compile(args["query"]), args)
-        words, hits, partial = args["query"].split(), [], []
+        words = re.findall(r"[^\s\x00-\x1f\x7f-\x9f]+", args["query"])   # contract 3.1
+        hits, partial = [], []
         for note, rows in self.notes.items():
             title = self.titles[note]
             everywhere = all(holds(word, title) or any(holds(word, x.text) for x in rows) for word in words)
@@ -412,15 +415,19 @@ class Properties(unittest.TestCase):
         self.assertGreater(seen, VAULTS // 10)
 
     def test_no_line_in_effect_shows_a_dispute_that_the_answer_hides(self):
-        seen = 0
+        seen = beside = 0
         for lines, _, alone in self.answers():
+            truth, counted = Truth(lines), False
             for line in lines if alone else []:
                 if line is not alone and line.start <= ON and line.category != "endorsed" and self.only(line, lines):
+                    beside += truth.holds(line) and not counted   # vaults with another line in effect
+                    counted |= truth.holds(line)
                     ids = [x["id"] for x in ask(lines, line.words)["current"]]
                     if alone.key in ids:
                         seen += 1
                         self.assertEqual(ids, [alone.key], self.vault + "\nasked for\n" + line.text)
         self.assertGreater(seen, VAULTS // 20)
+        self.assertGreater(beside, VAULTS // 20)
 
     def test_a_write_between_two_calls_mixes_nothing(self):
         """The answer is that of the notes before the write or after it, or there is none.
@@ -1328,6 +1335,47 @@ class Properties(unittest.TestCase):
                 reader.check_ends()
             else:
                 self.assertRaises(ca.Moved, reader.check_ends)
+
+    def test_the_model_knows_lines_and_words_as_the_contract_has_them(self):
+        nine = "- [fact] apple ferry #stated"
+        for end, same in ((" ", True), ("\x85", True), ("\u3000", True), ("\x1c", False), ("\x1d", False), ("\x1e", False), ("\x1f", False)):
+            self.assertEqual((id_of(nine + end) == id_of(nine), ca.line_id(nine + end) == ca.line_id(nine)), (same, same))
+        line = Line("fact", "apple ferry", "stated", "ai", "2026-12-01", None, [])
+        for query in ("apple\x01ferry", "\x7fferry\x9f apple", "apple\u3000ferry"):
+            self.assertEqual(ask([line], query)["state"], "current")
+
+    def test_all_answers_list_the_same_replacements_of_a_line(self):
+        """Also of one that is only shown."""
+        nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
+        two = [Line("supersedes", words, "stated", "ai", "2026-12-02", None, [nine], note="m.md") for words in ("pear", "fig")]
+        model = Model([nine, *two])
+        by = [model.loc(each) for each in two]
+        for other, fine in ((by, True), (by[:1], False)):
+            reader = ca.Reader(model)
+            reader.line(by[0])
+            for each in (by, other):
+                told = {**model.read({"note": "n.md"}), "superseded": [{"line": 1, "by": each}]}
+                ca.Reader(type("Told", (), {"call": lambda self, tool, args: (True, told)})(), reader).ask("read", {})
+            if fine:
+                reader.check_ends()
+            else:
+                self.assertRaises(ca.Moved, reader.check_ends)
+
+    def test_each_copy_of_a_line_points_at_what_it_points_at(self):
+        """The second copy is missing from the links and the lists, and is shown only by itself."""
+        nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
+        noon = Line("supersedes", "pear", "stated", "ai", "2026-12-02", None, [nine], note="m.md")
+        one, both = Model([nine, noon]), Model([nine, noon], [noon])
+        for read in ((nine,), (nine, noon)):
+            for model, fine in ((both, True), (one, False)):
+                model.checksums = both.checksums
+                reader = ca.Reader(model)
+                reader.read_all(map(model.loc, read))
+                ca.Reader(both, reader).ask("read", {"note": "m.md", "verbosity": "detailed"})
+                if fine:
+                    reader.check_ends()
+                else:
+                    self.assertRaises(ca.Moved, reader.check_ends)
 
     def test_two_replacements_are_listed_by_note_and_line(self):
         """Also of a line that is only shown, while the two are read."""

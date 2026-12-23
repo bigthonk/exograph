@@ -645,7 +645,7 @@ class Reader:
                     for line in by_id.get((o["loc"]["vault"], pointer["line_id"]), []):
                         if not pointer["resolved"]:   # its name can be too new for the server to know
                             self.full |= self.may_mean(pointer["target"], line.obs["loc"])
-                        elif key_of(o["loc"]) not in map(key_of, line.into[pointer["type"]]):
+                        elif places([o["loc"]])[0] not in places(line.into[pointer["type"]]):
                             self.line(o["loc"])   # its own links say whether another note's line is meant
             known = {key_of(o["loc"]) for o in self.observed.values()}
             for row, loc in rows:   # a plain line can be too new to be among the links
@@ -669,6 +669,10 @@ class Reader:
             if line and said(o) != said(line.obs):
                 raise Moved(line.key)
         self.check_replaced()
+        for o in self.observed.values():   # what a line points at, each copy of it does
+            line, one = self.lines.get(key_of(o["loc"])), places([o["loc"]])[0]
+            if line and any((name, one, other) not in line.edges for name, two, other in line.edges if two[0] == one[0]):
+                raise Moved(line.key)
         for edge in self.links.values():
             name, one, by = edge["name"], key_of(edge["from"]), edge.get("by") or {}
             if name == "src" and one in self.lines and len(each_once(self.lines[one].source_notes + [edge["to"]])) > len(
@@ -698,8 +702,8 @@ class Reader:
                 if [x for x in by if x[0] == line.key] != sorted(
                         {one for name, one, other in line.edges if name == "supersedes" and (one[0], other[0]) == (line.key, key)}):
                     raise Moved(line.key)
-        for key, line in self.lines.items():
-            if any(by != places(line.obs.get("superseded_by")) for by in told.get(key, [])):
+        for key, lists in told.items():   # that of the line itself is among them
+            if len(set(lists)) > 1:
                 raise Moved(key)
         for edge in self.links.values():
             if edge["name"] == "supersedes" and "line_id" in edge["to"]:
