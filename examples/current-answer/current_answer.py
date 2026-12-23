@@ -34,7 +34,7 @@ RETRY_WAITS = (0.5, 1, 2, 4)   # the index follows a write within about 5 second
 SETTLE = 7   # seconds; the server looks for edited files 5 at most after it finished what it did last
 
 STATES = {
-    "current": "One recorded line holds.",
+    "current": "One recorded line that was stated, or endorsed by a human, holds.",
     "disputed": "More than one line holds. Each is shown; none is chosen.",
     "previous": "Nothing holds on this date but for endorsements. Earlier lines are below.",
     "unknown": "No answer can be given from the record.",
@@ -48,7 +48,8 @@ REASONS = {
     "leads_only": "what matches is no answer by itself; it is listed as leads",
     "unconfirmed": "but for endorsements, no line that was stated, or endorsed by a human, holds on that day",
     "unconfirmed_replacement": "a line that counts was replaced only by one that was not stated, or endorsed by a human",
-    "indirect": "the one line that holds does not match, and what ties it to a match is too little to answer by, "
+    "indirect": "one line that was stated, or endorsed by a human, holds, but it does not match, "
+                "and what ties it to a match is too little to answer by, "
                 "such as an objection, an inference, a planned change or an endorsement that is over",
     "undated": "a line that bears on the answer does not say when it holds",
     "not_yet": "but for endorsements, no line that was found holds on that day, and at least one starts later",
@@ -612,7 +613,7 @@ class Reader:
             for pointer in line.obs["pointers"]:   # two notes can hold the same line
                 same_id = [x for x in ends if x["line_id"] == pointer["line_id"]]
                 names = {p["target"] for p in line.obs["pointers"] if p["line_id"] == pointer["line_id"]}
-                if same_id and len(names) > len(same_id) and not self.named(pointer["target"], same_id, pointer["resolved"]):
+                if same_id and len(names) > len(same_id) and not self.named(pointer["target"], same_id):
                     self.full = True
         self.lines[key] = line
         return line
@@ -810,17 +811,15 @@ class Reader:
         """Whether a pointer at a line of this note can mean it by `name`, as the note is now."""
         return self.has_name(loc, name) is not False
 
-    def named(self, name, locs, resolved=False):
+    def named(self, name, locs):
         """The one of the notes `locs` that a link means by `name`, or None if that is not sure.
         Which of path, title and file name goes first is not the same for a citation, a pointer
         and a `read`. So only a name that just one of the notes has, and that `read` finds it
-        by, is sure. A pointer that is `resolved` can have a name that `read` finds nothing by,
-        such as `./n` or the file name of a note in a directory."""
+        by, is sure."""
         if odd(name):   # the server may not trim it as this does
             return None
         having = [loc for loc in locs if self.has_name(loc, name) is not False]
-        known = self.knows(locs[0]["vault"], name, locs) if len(having) == 1 else set()
-        if len(having) == 1 and (note_of(having[0]) in known or resolved and not known):
+        if len(having) == 1 and note_of(having[0]) in self.knows(locs[0]["vault"], name, locs):
             # a title that is not settled could have bytes that are not UTF-8
             return having[0] if self.has_name(having[0], name) or self.whole(having[0]) else None
         return None
@@ -978,9 +977,8 @@ class Answer:
         """Every line that bears on `seeds`, wherever in its history the match was.
 
         From a match, a line goes on to all it points at and all that points at it. So does
-        each line found, but two: a replacement that has not started, found from what it is to
-        replace, does not lead to the other lines it is to replace, nor does an endorsement,
-        found from what it endorses, to the other lines it endorses."""
+        each line found, but these do not lead from one line they point at to the others: a
+        replacement or an objection that has not started or has no start, and an endorsement."""
         out, seen = {}, set()
         todo = [(line, True) for line in seeds]
         while todo:
@@ -1311,7 +1309,7 @@ def show_line(receipt, indent):
 
 def printable(row):
     """Note text can hold terminal escapes and text-direction marks: show, never send, them."""
-    return re.sub("[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]",
+    return re.sub("[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]",
                   lambda found: "\\u%04x" % ord(found.group()), row)
 
 
@@ -1384,9 +1382,9 @@ def main():
             with Session(args.binary, args.root, who) as session:
                 answer = ask(session, args.settle)
     except (LookupError, ToolError, ValueError, OSError, RuntimeError) as error:   # the last two: no server, or it ended
-        sys.exit("current_answer: %s" % error)
+        sys.exit(printable("current_answer: %s" % error))
     except Moved as error:
-        sys.exit("current_answer: %s keeps changing; try again" % error)
+        sys.exit(printable("current_answer: %s keeps changing; try again" % error))
     print(json.dumps(answer, indent=2) if args.json else "\n".join(map(printable, show(answer))))
 
 

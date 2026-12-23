@@ -42,6 +42,9 @@ def wrong(answer, case, document):
     if summary(answer, document) != expected(case["expect"]):
         out.append("got %s" % summary(answer, document))
     names = {place: name for name, place in document["lines"].items()}
+    for part in [answer] + [p["answer"] for p in answer.get("projects", [])]:
+        ids = [receipt["id"] for name in LISTS for receipt in part[name]]
+        out += ["%s is listed more than once" % names[x] for x in sorted(set(ids)) if ids.count(x) > 1]
     for receipt in receipts(answer):
         name = names[receipt["id"]]
         cited = [{"target": x["target"], "at": x["at"],

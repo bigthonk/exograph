@@ -639,24 +639,32 @@ class Properties(unittest.TestCase):
             if category == "supersedes":
                 self.assertEqual(twice["state"], "current")   # what the plan is to replace holds until then
 
-    def test_two_names_of_a_line_that_are_resolved_are_one(self):
-        """The server takes a file name, or `./` before a path, for a note in a pointer and not in a read."""
-        class Named(Model):
-            def observation(self, at, line):
-                out = super().observation(at, line)
-                if len(out["pointers"]) == 2:
-                    for pointer, name in zip(out["pointers"], ("North", self.name)):
-                        pointer.update(target=name, resolved=self.found or name == "North")
-                return out
-        old = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [], note="dir/n.md")
-        plan = Line("supersedes", "pear", "stated", "ai", "2026-12-20", None, [old, old], note="m.md")
-        north = {"dir/n.md": "North", "m.md": "m"}
-        for Named.name, Named.found, Named.titles, state in (
-                ("n", True, north, "current"), ("./dir/n", True, north, "current"),
-                ("n", False, north, "unknown"),                         # it can be another line that is meant
-                ("n", True, {**north, "n.md": "South"}, "unknown")):    # or that of the note that a read finds
-            with self.subTest(name=Named.name, found=Named.found, titles=Named.titles):
-                self.assertEqual(ca.current_answer(Named([old, plan]), "pear", ON, waits=(), settle=0)["state"], state)
+    def test_a_second_name_that_a_read_does_not_take_is_not_trusted(self):
+        """Both names of X are resolved, and the links have one line for them. Is that the only one? The
+        same line may just have been written to n.md, which the server means first by `./n`."""
+        old = Line("fact", "ferry nine", "inferred", "ai", "2026-12-01", None, [], note="dir/n.md")
+        said = Line("fact", "pear ferry", "stated", "ai", "2026-12-01", "2026-12-05", [])   # its note is read whole
+        for category, start in (("endorsed", "2026-12-02"), ("supersedes", "2026-12-20")):
+            held = Line("fact", "ferry nine", "stated", "ai", "2026-12-01", None, [], note="dir/n.md") if category == "supersedes" else old
+            plain = Line(category, "", "stated", "human", start, None, [held], note="m.md")
+            both = with_text(plain, "- [%s] pear ferry [[North#^%s]] [[./n#^%s]] #stated (%s)" % (category, held.id, held.id, start))
+
+            class Named(Model):
+                titles = {"dir/n.md": "North", "m.md": "Review", "n.md": "South"}
+
+                def observation(self, at, line):
+                    out = super().observation(at, line)
+                    names = [{"type": POINTS[category], "target": name, "line_id": held.id, "resolved": True} for name in ("North", "./n")]
+                    return {**out, "pointers": names} if line is both else out
+            copy_of = copy.copy(held)
+            copy_of.note = "n.md"
+            before = Named([said, held, both])                # as the links were indexed
+            before.rows = Named([said, held, both, copy_of]).rows
+            before.checksums = Named([said, held, both, copy_of]).checksums
+            for model in (Named([said, held, both]), before):
+                answer = ca.current_answer(model, "pear ferry", ON, waits=(), settle=0)
+                with self.subTest(category=category, late=model is before):
+                    self.assertEqual((answer["state"], answer["reason"], answer["current"]), ("unknown", "incomplete", []))
 
     def test_a_plan_that_never_began_is_no_previous_answer(self):
         """An inferred line replaced it and is over by now, but nobody confirmed that one."""

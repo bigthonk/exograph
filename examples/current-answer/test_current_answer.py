@@ -13,6 +13,7 @@ import os
 import re
 import subprocess
 import sys
+import unicodedata
 import unittest
 import unittest.mock
 
@@ -209,6 +210,9 @@ class Text(unittest.TestCase):
 
     def test_terminal_escapes_are_shown_not_sent(self):
         self.assertEqual(ca.printable("a\x1b[2Jb\u202ec\u00e9"), "a\\u001b[2Jb\\u202ec\u00e9")
+        marks = [c for c in map(chr, range(0x20, sys.maxunicode)) if unicodedata.bidirectional(c) in (
+            "LRE", "RLE", "LRO", "RLO", "PDF", "LRI", "RLI", "FSI", "PDI", "B")] + ["\u061c", "\u200e", "\u200f", "\u2028"]
+        self.assertEqual([c for c in marks if ca.printable(c) == c], [])
 
 
 class Trust(unittest.TestCase):
@@ -705,11 +709,19 @@ class Trust(unittest.TestCase):
             made.append(real([sys.executable, "-c", command[0]], **pipes))
             return made[-1]
         refusal = json.dumps({"id": 1, "error": "no"})
-        for program, why in (("raise SystemExit(3)", "ended"), ("input(); print(%r, flush=True); input()" % refusal, "initialize: no")):
+        for program, why in (("raise SystemExit(3)", "ended"), ("import sys; sys.stdin.readline(); print(%r, flush=True); sys.stdin.readline()" % refusal, "initialize: no")):
             with self.subTest(why), unittest.mock.patch("subprocess.Popen", popen), self.assertRaisesRegex(RuntimeError, why):
                 Session(program, "root", [])
             self.assertTrue(made[-1].stdin.closed and made[-1].stdout.closed)
             self.assertIsNotNone(made[-1].returncode)
+
+    def test_a_line_listed_twice_is_a_wrong_answer(self):
+        document, case = load_cases(), CASES["line-written-twice"]
+        answer = ask(case)
+        self.assertEqual(wrong(answer, case, document), [])
+        for name in ("current", "previous"):   # in its own list, and in another
+            again = {**answer, name: answer[name] + answer["current"][:1]}
+            self.assertTrue([x for x in wrong(again, case, document) if x.endswith("is listed more than once")])
 
     def test_recorded_responses_take_no_identity(self):
         real = sys.argv, sys.stderr
@@ -731,12 +743,12 @@ class Trust(unittest.TestCase):
             raise error
         ca.Session = session
         try:
-            for error in (RuntimeError("exograph serve ended (exit code 1)"), FileNotFoundError(2, "No such file", "x"), BrokenPipeError()):
+            for error in (RuntimeError("exograph serve ended (exit code 1)"), FileNotFoundError(2, "No such file", "x"), OSError("\x1b[2J")):
                 for who in ([], ["--as", ""], ["--as", "person:a", "--for", "", "--for", "org"]):
                     sys.argv = ["current_answer.py", self.case["query"], "--root", "x", "--binary", "x", *who]
                     with self.subTest(error=error, who=who), self.assertRaises(SystemExit) as caught:
                         ca.main()
-                    self.assertEqual((given.pop(), caught.exception.code), (who, "current_answer: %s" % error))
+                    self.assertEqual((given.pop(), caught.exception.code), (who, "current_answer: %s" % str(error).replace("\x1b", "\\u001b")))
         finally:
             ca.Session, sys.argv = real
 

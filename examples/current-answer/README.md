@@ -25,10 +25,10 @@ line would hold, not a sentence.
 
 | State | Means |
 |---|---|
-| `current` | One line holds on that day. |
-| `disputed` | More than one line holds: one contradicts another, they match and neither replaces the other, or an objection to an earlier line was never settled. All are shown, and the client picks none. |
+| `current` | One line that was stated, or endorsed by a human, holds on that day. |
+| `disputed` | More than one line holds and the record does not say which goes: one contradicts another, they match and neither replaces the other, an objection to an earlier line was never settled, or only one of the lines in a dispute was replaced. All are shown, and the client picks none. |
 | `previous` | Nothing holds on that day, but something did. A change withdrawn before its first day is listed as `withdrawn`. |
-| `unknown` | The record does not settle it. `reason` says why: nothing matches, no line that was stated or endorsed by a human holds, a line that counts was replaced only by one that is neither, a line starts later, the line that holds does not match and is tied to a match by too little (such as an objection, an inference, a planned change or an endorsement that is over), a line has no date, several projects share the name, or not everything could be read and checked. |
+| `unknown` | The record does not settle it. `reason` says why: nothing matches, no line that was stated or endorsed by a human holds, a line that counts was replaced only by one that is neither, a line starts later, such a line holds but does not match and is tied to a match by too little (such as an objection, an inference, a planned change or an endorsement that is over), a line has no date, several projects share the name, or not everything could be read and checked. |
 
 An endorsement is no answer, so these states do not speak of it. One that confirms a
 line is named with that line.
@@ -57,7 +57,7 @@ The client calls `search`, `read` and `links` as they are. It never writes.
    note holds them all. Those become leads.
 3. Read each line exactly. Follow its pointers both ways, from line to line, until nothing
    new turns up. These do not tie the lines they name to each other: a change or an
-   objection that is still to come, an objection without a date, and an endorsement.
+   objection that is still to come or has no first day, and an endorsement.
 4. Sort by date. A line stops holding on the day a replacement starts, not the day the
    replacement was written. A stated line counts. An inference counts once a human has
    endorsed it: a person, or an author whose `kind` the root gives as `human`. Until then it
@@ -155,7 +155,9 @@ that line carries its own later `@effective` end date.
   even as an example in a code fence, if the client reads it on the way.
 - If a line that the client reads has a pointer that the server did not resolve, at a line that
   bears on the answer and by a name that this line's note has, the answer is `unknown`. The
-  title can be too new for the index. A pointer by any other name is no evidence. A line with
+  title can be too new for the index. So it is if a line points at one line by two names and `read`
+  does not take one of them, such as `./n` or the file name alone of a note in a directory: it cannot
+  be told that no other line is meant. A pointer by any other name is no evidence. A line with
   such a pointer that the client does not come to read, because it holds none of your words and
   no link leads to it, changes nothing.
 - A line whose own dates end before they start, or on the same day, never held. If it bears on
