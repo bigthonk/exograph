@@ -16,7 +16,7 @@ in the product is listed for the owner in [`MANIFEST.md`](MANIFEST.md).
 | [`MANIFEST.md`](MANIFEST.md) | The proposed manifest and receipt, and the decisions they need |
 | [`baseline.py`](baseline.py) | What is open without the prototype, measured with a real binary |
 | [`run.py`](run.py) | The drill: lose the root, recover it, then rehearse each failure |
-| [`recover_test.py`](recover_test.py) | 28 cases that need git and no binary |
+| [`recover_test.py`](recover_test.py) | 30 cases that need git and no binary |
 
 It builds on two evaluations. [`eval/restore`](../../eval/restore/README.md) (#382) showed
 that a full copy of a stopped root restores the uncommitted note, its author and its
@@ -84,9 +84,9 @@ python3 $R restore "$BACKUP" "$DEST" --binary "$EXOGRAPH" --id "$ID"   # 5. for 
    it read: the people and vaults, how much there is to copy, anything that would stop a
    backup, what the provenance check finds, and what is left out.
 2. **`backup`** copies `exograph.toml`, `vaults/` and `mirrors/` into a new folder of mode
-   0700 and writes `manifest.json` beside the copy. It then reads the root a second time
-   and compares it with the manifest. If a file changed in between, it writes no manifest,
-   and a folder without one is not a backup. It prints the backup id, the SHA-256 of the
+   0700 and describes the copy. It then reads the root a second time and compares it with
+   that description. Only if nothing changed in between does it write the description as
+   `manifest.json` beside the copy, and a folder without one is not a backup. It prints the backup id, the SHA-256 of the
    manifest, to write down somewhere else.
 3. **`verify`** reads every file of the backup and compares names, sizes and SHA-256 with
    the manifest. It asks git whether each history is whole, and runs the provenance check
@@ -100,7 +100,8 @@ python3 $R restore "$BACKUP" "$DEST" --binary "$EXOGRAPH" --id "$ID"   # 5. for 
    with its answers.
 5. **`restore`** does the same into a folder that stays. The folder must be new or empty.
    Without `--binary` it restores and compares the files, says `RESTORED, NOT MEASURED`,
-   and leaves no receipt.
+   and leaves no receipt. With it, the program and the place for the receipt are tried
+   before a file is written, so a restore does not end unrecorded.
 
 A measured recovery checks that:
 
@@ -185,7 +186,7 @@ copied as a link and named, and what it points to is not in the backup.
 | | `backup` | `verify` | `rehearse`, or `restore --binary` |
 |---|---|---|---|
 | Prints | `CREATED, NOT VERIFIED` | `ARCHIVE VERIFIED` | `RECOVERY VERIFIED` |
-| Shows | The files were copied, and the root did not change meanwhile | The backup still is what was made, to the byte | A root built from the backup alone answers, offline, with the notes, authors, write ids and evidence of the files |
+| Shows | The files were copied, and the root did not change meanwhile | The backup still is what was made, to the byte | A root built from the backup alone answers, offline: each sampled note with the text of its file, and from the second recovery on with the answers of the first. Lines, write ids, authors from records and evidence links are counted and shown, and compared from the second recovery on. `run.py` compares them with the original root's |
 | Does not show | That the copy can be read back | That a root can be built from it | Anything about writes made after the backup |
 | Leaves | `manifest.json` | nothing | one line in `recoveries.jsonl` |
 
@@ -193,7 +194,7 @@ copied as a link and named, and what it points to is not in the backup.
 names this very manifest by its id:
 
 ```
-Last verified recovery: 2026-12-23T07:51:41Z (restore), 2 measured recoveries in all.
+Last verified recovery: 2026-12-23T08:02:14Z (restore), 2 measured recoveries in all.
   exograph 0.1.0 rebuilt the index offline: 1 mirror, 1 indexed at the commit the manifest has, 0 unreadable notes.
   18 calls as 2 people about the 4 newest of 4 notes: 7 served, 7 of them whole and with the text of the file, 1 refused to a person who does not read the vault.
   15 lines served: 11 with a write id, 11 with an author from a record, and 9 evidence links.
@@ -220,7 +221,7 @@ best copy there is. The loss is in the manifest, and every later step repeats it
 ## The failure rehearsal
 
 `run.py` does each of these on the synthetic root. No root and no destination that
-existed is written to in any of them: the drill compares every byte, mode and time of
+existed is written to in any of them: the drill compares every byte, mode and modification time of
 the folder before and after. Only a backup's own folder gains its receipts.
 
 | Failure | What happens |
@@ -253,6 +254,15 @@ is not a root.
   not the root's, git is told not to compare them, so a committed file is not counted as
   changed. This is tested with stand-ins that refuse every `chmod` or show every file as
   a program, not on such a disk.
+- **Another owner.** Files come back with the owner of whoever restores. A backup disk
+  that keeps owners needs the same user on the new machine, or a `chown`, to be read at
+  all. Git is asked with the folder named outright, so its check of who owns a
+  repository does not get in the way (tried with a copy owned by another user).
+- **The first measured recovery sets the baseline.** It compares note text with the
+  files and counts the rest: a build that served no write id at all would pass, and
+  later recoveries would be compared with that. Read the numbers of the rehearsal.
+- **Notes that are not UTF-8** are served with a mark in place of each bad byte, and are
+  compared in that form. Their bytes are compared in full like every file's.
 - **What is preserved:** bytes, names, permission bits, links and file times. Owners,
   ACLs, extended attributes, hard links and the times of folders are not. On a file
   system that folds case or changes the form of names, the restore fails its comparison

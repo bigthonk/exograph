@@ -80,9 +80,11 @@ elif mode == "list" and tool == "links":
 elif tool == "links":
     answer = dict(edges=[dict(kind="evidence")], more=False)
 else:
-    text = (root / "vaults" / asked["vault"] / asked["note"]).read_text()
+    text = (root / "vaults" / asked["vault"] / asked["note"]).read_bytes().decode(
+        "utf-8", "replace")
     answer = dict(text=text + ("!" if mode == "text" else ""), truncated=mode == "truncated",
-                  lines=[dict(write_id="w", author=dict(origin="record"))])
+                  lines=["a line"] if mode == "lines" else
+                  [dict(write_id="w", author=dict(origin="record"))])
 print(json.dumps(answer))
 '''
 
@@ -515,6 +517,16 @@ class RecoverTest(unittest.TestCase):
         git(mirror, "update-ref", "refs/heads/old", old)
         self.assertNotEqual(subprocess.run(["git", "-C", mirror, "fsck"],
                                            capture_output=True).returncode, 0)
+        # A tree whose modes are written in an old way is a warning, and no damage either.
+        blob = git(mirror, "rev-parse", "HEAD:a.py")
+        padded = subprocess.run(
+            ["git", "-C", mirror, "hash-object", "-t", "tree", "-w", "--stdin", "--literally"],
+            input=b"0100644 a.py\0" + bytes.fromhex(blob), capture_output=True,
+            check=True).stdout.decode().strip()
+        git(mirror, "update-ref", "refs/heads/padded",
+            git(mirror, "commit-tree", padded, "-m", "Padded"))
+        said = subprocess.run(["git", "-C", mirror, "fsck"], capture_output=True, text=True)
+        self.assertIn("zeroPaddedFilemode", said.stderr + said.stdout)
         state = self.made()["git"]["mirrors/example.test/a.git"]
         self.assertEqual((state["whole"], state["refs"]["refs/heads/old"]), (True, old))
         self.assertTrue(recover.verify(self.backup)["ok"])
@@ -655,6 +667,19 @@ class RecoverTest(unittest.TestCase):
         self.assertIn("could not be read back", str(caught.exception))
         self.assertEqual(sorted(path.name for path in third.iterdir()), ["mirrors", "vaults"])
 
+        # Nor is a folder whose reading back was interrupted.
+        fourth = self.work / "fourth"
+
+        def interrupted(top, manifest, modes):
+            if top == fourth:
+                raise KeyboardInterrupt
+            return compare(top, manifest, modes)
+
+        with mock.patch.object(recover, "compare_copy", interrupted):
+            with self.assertRaises(KeyboardInterrupt):
+                recover.restore(self.backup, fourth)
+        self.assertEqual(sorted(path.name for path in fourth.iterdir()), ["mirrors", "vaults"])
+
     # -- a recovery is shown only when it was measured --------------------------------
 
     def test_only_a_measured_recovery_is_shown(self):
@@ -786,12 +811,44 @@ class RecoverTest(unittest.TestCase):
         self.assertIn("RECOVERY NOT VERIFIED", said)
         shape = recover.rehearse(self.backup, self.binary("shape"))
         self.assertIn("it is not the report of a sync", shape["problems"][0])
-        report = recover.rehearse(self.backup, self.work / "no-such-binary")
-        self.assertEqual((report["ok"], report["restored"]["ok"]), (False, True))
-        self.assertIn("gave no report", report["problems"][0])
-        report = recover.rehearse(self.backup, self.binary(), receipts=self.work / "no/such")
-        self.assertFalse(report["ok"])
-        self.assertIn("its receipt could not be written", report["problems"][0])
+        lines = recover.rehearse(self.backup, self.binary("lines"))
+        self.assertIn("answered in another shape", lines["problems"][0])
+        self.assertEqual(recover.status(self.backup)["recoveries"], 2)
+
+    def test_what_a_measured_recovery_needs_is_asked_before_anything_is_written(self):
+        self.made()
+        dest = self.work / "dest"
+        other = self.put("notes.txt", "mine\n", self.work)
+        for options, why in (
+                (dict(binary=self.work / "no-such-binary"), "--version` did not answer"),
+                (dict(binary="no-such-exograph-on-the-path"), "--version` did not answer"),
+                (dict(receipts=self.work / "no/such"), "A receipt could not be written"),
+                (dict(receipts=dest / "recoveries.jsonl"), "must be apart"),
+                (dict(receipts=self.backup / "manifest.json"), "is in the backup"),
+                (dict(receipts=self.work / "upstream"), "is a folder"),
+                (dict(receipts=other), "holds something else than receipts"),
+                (dict(max_notes=0), "--notes must be at least 1")):
+            options = dict(dict(binary=self.binary()), **options)
+            self.assertIn(why, self.refused(recover.restore, self.backup, dest, **options))
+            self.assertFalse(dest.exists(), why)
+        self.assertEqual(other.read_text(), "mine\n")
+        self.assertTrue(recover.verify(self.backup)["ok"])
+        os.chmod(self.backup, 0o500)
+        self.addCleanup(os.chmod, self.backup, 0o700)
+        said = self.refused(recover.restore, self.backup, dest, self.binary())
+        self.assertIn("Name a file for it with --receipts", said)
+        self.assertFalse(dest.exists())
+        # A program is found on the path by its name, as a shell would.
+        with mock.patch.dict(os.environ, PATH=f"{self.work}{os.pathsep}{os.environ['PATH']}"):
+            report = recover.restore(self.backup, dest, self.binary().name,
+                                     receipts=self.work / "receipts.jsonl")
+        self.assertTrue(report["ok"], report)
+
+    def test_a_note_that_is_not_utf8_is_compared_as_it_is_served(self):
+        (self.root / "vaults/org/odd.md").write_bytes(b"# Odd \xff\xfe bytes\n")
+        self.made()
+        report = recover.rehearse(self.backup, self.binary())
+        self.assertEqual((report["ok"], report["measured"]["compared"]), (True, 5), report)
 
     def test_a_receipt_counts_for_its_own_manifest_only(self):
         self.made()

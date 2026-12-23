@@ -324,7 +324,8 @@ def git_state(top, path, uncommitted=False, modes=True):
     # Every object is read. One that is there and whose form git dislikes, as some commits
     # of old public repositories, is no damage: only what is missing or unreadable is.
     lines = [line for line in (fsck.stderr + fsck.stdout).splitlines() if line.strip()]
-    said = [line for line in lines if not FORM.match(line)]
+    said = [line for line in lines
+            if not FORM.match(line) and not line.startswith("warning in ")]
     state = dict(
         head=head.stdout.strip() or None, branch=branch.stdout.strip() or None,
         refs=dict(reversed(line.split(" ", 1)) for line in refs.stdout.splitlines()),
@@ -866,7 +867,8 @@ def measure(binary, root, manifest, max_notes):
                 if read.get("truncated") is False:
                     tally["compared"] += 1
                     with open(join(root, f"vaults/{vault}/{note}"), "rb") as file:
-                        if read.get("text", "").encode("utf-8", "surrogatepass") != file.read():
+                        # Bytes that are not UTF-8 are served as the mark for them.
+                        if read.get("text") != file.read().decode("utf-8", "replace"):
                             problems.append(f"{identity} read other text in {vault}/{note} "
                                             "than the file holds")
     # A note that its reader is not served is one that the index does not hold. Exograph
@@ -958,17 +960,55 @@ def fresh(target, backup):
     outside_roots(target)
 
 
+def ready(binary, backup, target, receipts, max_notes):
+    """Refuse a measured recovery that could not end with a receipt, before a file is
+    written: a restore takes long, and its folder can be used once. Returns the program."""
+    if max_notes < 1:
+        raise Refused("--notes must be at least 1: a recovery that reads no note is not "
+                      "measured. Nothing was written.")
+    binary = os.fspath(binary)
+    program = os.path.abspath(binary) if os.sep in binary else shutil.which(binary)
+    try:
+        version = subprocess.run([program or binary, "--version"], capture_output=True)
+        answered = version.returncode == 0 and bool(version.stdout.strip())
+    except OSError:
+        answered = False
+    if not answered:
+        raise Refused(f"`{binary} --version` did not answer, so no recovery could be "
+                      "measured with it. Nothing was written.")
+    path = Path(os.path.realpath(receipts_file(backup, receipts)))
+    if receipts:
+        outside_roots(path)
+        apart(path, target)
+        if path.is_relative_to(os.path.realpath(backup)) or os.path.isdir(path):
+            raise Refused(f"{receipts} is in the backup or is a folder. Name a file outside "
+                          "the backup for --receipts. Nothing was written.")
+        if os.path.lexists(path) and os.path.getsize(path):
+            with open(path, "rb") as file:
+                first = file.readline(MAX_MANIFEST)
+            try:
+                known = json.loads(first)["format"] == RECEIPT
+            except (ValueError, KeyError, TypeError, RecursionError):
+                known = False
+            if not known:
+                raise Refused(f"{receipts} holds something else than receipts, and is not "
+                              "added to. Nothing was written.")
+    if not (os.access(path, os.W_OK) if os.path.lexists(path)
+            else os.access(path.parent, os.W_OK | os.X_OK)):
+        raise Refused(f"A receipt could not be written to {path}, so a recovery would be "
+                      "measured and not recorded. Name a file for it with --receipts. "
+                      "Nothing was written.")
+    return program
+
+
 def restore(backup, target, binary=None, expect=None, max_notes=25, receipts=None,
             kind="restore"):
     """Rebuild a root in the new or empty folder `target` from a verified backup, and
     compare it with the manifest. With `binary`, measure the recovery too and leave a
     receipt. Returns a report; `ok` says whether the folder is the root that was backed up."""
     backup, target = Path(backup), Path(os.path.abspath(target))
-    if binary and max_notes < 1:
-        raise Refused("--notes must be at least 1: a recovery that reads no note is not "
-                      "measured. Nothing was written.")
-    if receipts:
-        outside_roots(receipts)
+    if binary:
+        binary = ready(binary, backup, target, receipts, max_notes)
     fresh(target, backup)
     manifest, archive = verified(backup, expect)
     ident = archive["id"]
@@ -987,9 +1027,12 @@ def restore(backup, target, binary=None, expect=None, max_notes=25, receipts=Non
                      "folder.") from None
     try:
         restored = compare_copy(target, manifest, modes=True)
-    except OSError as error:
+    except BaseException as error:
+        # Also when it is interrupted: a folder that was not compared is no root.
         with contextlib.suppress(OSError):
             os.unlink(target / CONFIG)
+        if not isinstance(error, OSError):
+            raise
         raise Failed(f"The restored files could not be read back: {error}. {target} is "
                      "not a root: its exograph.toml was taken away again.") from None
     report = dict(ok=restored["ok"], written=True, archive=archive, restored=restored,
@@ -1006,6 +1049,10 @@ def restore(backup, target, binary=None, expect=None, max_notes=25, receipts=Non
             measured, answers, problems = measure(binary, target, manifest, max_notes)
         except Failed as error:
             measured, answers, problems = {}, {}, [str(error).rstrip(".")]
+        except (TypeError, AttributeError, KeyError, ValueError) as error:
+            measured, answers, problems = {}, {}, [
+                "Exograph answered in another shape than this prototype knows "
+                f"({type(error).__name__}: {error})"]
         path = receipts_file(backup, receipts)
         earlier, _ = read_receipts(backup, receipts, ident, len(manifest["files"]))
         first = earlier[0] if earlier else None
@@ -1436,12 +1483,12 @@ def main(argv=None):
         elif args.command == "verify":
             report, show = verify(args.backup, args.id), show_verify
         elif args.command == "rehearse":
-            report = rehearse(args.backup, args.binary.resolve(), args.id, args.notes,
+            report = rehearse(args.backup, args.binary, args.id, args.notes,
                               args.receipts)
             show = show_restore
         elif args.command == "restore":
             report = restore(args.backup, args.destination,
-                             args.binary and args.binary.resolve(), args.id, args.notes,
+                             args.binary, args.id, args.notes,
                              args.receipts)
             show = show_restore
         else:

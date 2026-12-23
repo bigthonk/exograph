@@ -71,15 +71,15 @@ down to four.
 | `skipped` | Sockets, pipes and devices that were found and not copied |
 | `excluded` | Every other name at the top of the root, with the reason. For `credentials`, the number of entries and no name |
 | `cautions` | A shallow or partial clone, links in a vault, or a link where a vault would be: the copy holds what was there, and that may be less than a reader expects. `verify` and `restore` repeat them |
-| `git` | For each git directory in the copy: head, branch, refs, and whether `git fsck` found the history whole: every object there and readable. For a vault, what the working tree holds that no commit does, by kind: `uncommitted`. If git could not say, it is `null` and `unknown` has git's first line. A ref holds the id of what it names, which for an annotated tag is the tag and not its commit |
+| `git` | For each git directory in the copy: head, branch, refs, and whether `git fsck` found the history whole: every object there and readable. For a vault, what the working tree holds that no commit does, by kind: `uncommitted`. If git could not say, it is `null` and `unknown` has git's first line. Where the history is not whole, `error` has git's first line about it, without the folder it was read in. A ref holds the id of what it names, which for an annotated tag is the tag and not its commit |
 | `provenance` | The report of `eval/integrity/check.py` on the copy, without its instructions: verdict, counts for each vault, and what is missing or unexplained |
 
 Rules a reader of the manifest holds it to, before creating anything from it:
 
 - The first part of every path is `exograph.toml`, `vaults` or `mirrors`. No part is
   empty, `.` or `..`. Every path's folder is itself in `dirs`. No path is listed twice.
-- A link is below `vaults/` and is not a folder of vaults. Git is asked only about
-  folders in `dirs`.
+- A link is below `vaults/`, is not a folder of vaults, and is not inside a git
+  directory. Git is asked only about folders in `dirs`.
 - Permission bits are the lower nine. No set-user-id bit is restored.
 - `exograph.toml` is in `files`.
 
@@ -121,12 +121,12 @@ writes this file. A recovery that failed writes no line.
 ```json
 {"format": "exograph-recovery-receipt/0",
  "manifest": "1b057303361fcab352ed65ee6aee39ada1a12d847d680b1dc19caa03e3e73d95",
- "measured": "2026-12-23T07:51:41Z", "kind": "restore", "files": 99,
+ "measured": "2026-12-23T08:02:14Z", "kind": "restore", "files": 99,
  "measured_facts": {"exograph": "exograph 0.1.0", "repos": 1, "heads": 1, "unreadable": 0,
                     "identities": 2, "notes": 4, "notes_in_all": 4, "calls": 18, "reads": 7,
                     "compared": 7, "not_served": 1, "lines": 15, "write_ids": 11, "recorded_authors": 11,
                     "evidence_links": 9},
- "compared_with": "2026-12-23T07:51:40Z", "answers_compared": 18,
+ "compared_with": "2026-12-23T08:02:13Z", "answers_compared": 18,
  "answers": {"person:alice status {}": "<sha256 of the answer>"}}
 ```
 
@@ -167,7 +167,9 @@ None of these is made here. The prototype works without them.
 3. **Where the last verified recovery is shown.** A field in `status` changes a frozen
    answer. The prototype shows it only in its own `status`. The rule it proposes for any
    place: show a time only from a receipt of a measured recovery, name the backup, and
-   say what is newer than it.
+   say what is newer than it. A recovery that failed leaves no receipt, so `status` goes
+   on showing the last one that passed. Whether a failed attempt should be shown beside
+   it is part of this decision.
 4. **Credentials.** The prototype never copies `credentials/` and has no switch for it.
    Losing revocations is safe: a restored root knows no token, so none is accepted. A
    hosted root may still want its credentials back. If so, it should be a separate,
