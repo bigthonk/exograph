@@ -1183,9 +1183,10 @@ names only a month or a year around the window's edge. A replaced line is told
 under its replacement where that is listed. Whether a line still applies is
 what the Inspector says of it (8.3), not its dates alone: the server keeps a
 line's own end when a replacement starts before it, and the day it stopped
-applying is then the start of that replacement, where it was read. A line
-whose replacement starts on a later day still applies: it keeps its own card,
-and the replacement's card says "Will replace". The window starts on the
+applying is then the start of that replacement, where it was read. Where it
+was not read, the card says so, and that the line may still apply. A line
+whose replacement was read and starts on a later day still applies: it keeps
+its own card, and the replacement's card says "Will replace". The window starts on the
 day of the last visit, that day included, because write time is a day. On a
 hosted server, whose day may be behind the browser's, it starts a day earlier;
 a server started with `exograph ui` is taken to share the browser's day.

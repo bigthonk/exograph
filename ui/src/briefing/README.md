@@ -63,16 +63,18 @@ Inspector's (`standing` in `provenance`), so a badge never says otherwise than t
 sentence. Two things the dates do not tell: the server keeps a line's own end
 (`@effective[from, to)`) when a replacement starts before it, and a replacement that gives
 no date replaces the line all the same. The day a line stopped applying is its own end or
-the start of a replacement that was read, whichever came first; where neither is known,
-the card says that no date says from when.
+the start of a replacement that was read, whichever came first. Where neither is known
+the card says why: the replacing line gives no date, or it was not read, and then the
+line may still apply until a day the briefing cannot name.
 
 A replaced line is told under the line that replaces it ("Replaces", and further back
 while the lines of the chain are changes of the window that no longer apply), where that
 line is among the changes. Where it is not (it sits in another folder or vault, in a note
 that was not read, or is old news itself), the replaced line is listed itself, with a
 link to the line the server names: otherwise a project would lose a decision without a
-word. A line that applies today, or will, keeps its own card when a later line is to
-replace it, with a link to that line, whose card says "Will replace".
+word. A line that applies today, or will, keeps its own card when a line that was read
+is to replace it on a later day, with a link to that line, whose card says "Will
+replace".
 
 ## What it reads, and what it leaves out
 

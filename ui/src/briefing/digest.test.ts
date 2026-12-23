@@ -363,7 +363,10 @@ describe('a decision replaced from outside the project', () => {
     expect(told?.replaces.map((o) => [o.line, o.still, o.applies])).toEqual([
       [LINE.desk, false, 'from 2026-03-10 until 2026-03-11'],
     ]);
-    // The same line, with a replacement that was not read: its own end is all there is.
+    // With a replacement that was not read. `withLine` changes the record and not the
+    // text, which has no end of its own, so 1 April is read as the day that replacement
+    // starts: the line applies until then. (With an end of its own, see "says that the
+    // replacing line was not read".)
     const outside = await digestOf(WHOLE, EMPTY, (loaded) =>
       withLine(loaded, DESK, LINE.desk, (l) => ({
         ...l,
@@ -407,7 +410,27 @@ describe('a decision replaced from outside the project', () => {
   });
 
   it('says so when a line is replaced and no date says from when', async () => {
-    // The closing hour again, replaced this time by a line of a note that was not read.
+    // The closing hour on 12 February, before the line that replaces it was written
+    // down: that line was read, gives no date, and is not a change of this window.
+    const digest = buildDigest(
+      await loadProject(harborClient(), WHOLE),
+      { since: '2026-02-01', today: '2026-02-12' },
+      EMPTY,
+    );
+    const item = digest.groups.change.find((i) => i.line === LINE.closesSix);
+    expect(item?.change).toEqual({
+      kind: 'replaced',
+      phase: 'ended',
+      text: 'A line replaces it, and no date says from when. That line is not among the changes listed here. It was written down on 2026-02-05.',
+    });
+    expect(item?.standing?.state).toBe('replaced');
+    expect(item?.replacedBy).toEqual([{ vault: VAULT, note: DESK, line: LINE.closesSeven }]);
+  });
+
+  it('says that the replacing line was not read, when that is why no day is known', async () => {
+    // The closing hour again ("until 1 April"), replaced this time by a line of a note
+    // that was not read. A date may say from when, and until then the line may still
+    // apply: the card says what it does not know.
     const loaded = withLine(
       await loadProject(harborClient(), WHOLE),
       DESK,
@@ -422,9 +445,8 @@ describe('a decision replaced from outside the project', () => {
     expect(item?.change).toEqual({
       kind: 'replaced',
       phase: 'ended',
-      text: 'A line replaces it, and no date says from when. That line is not among the changes listed here. It was written down on 2026-02-05.',
+      text: 'A line replaces it. That line was not read here, so the briefing cannot say from which day; until then this line may still apply. It was written down on 2026-02-05.',
     });
-    expect(item?.standing?.state).toBe('replaced');
     expect(item?.replacedBy).toHaveLength(1);
   });
 

@@ -169,7 +169,13 @@ export const CHANGE_WORDS: Record<ChangeKind, string> = {
  * and `to` are the effective range; a line the window holds by write time alone has
  * `written`.
  */
-export function changeText(kind: ChangeKind, line: Timed, window: Window): string {
+export function changeText(
+  kind: ChangeKind,
+  line: Timed,
+  window: Window,
+  /** For a replaced line with no known end: the line that replaces it was not read. */
+  unread = false,
+): string {
   const written = line.written;
   const { from, to } = line.valid ?? {};
   const noted = written
@@ -204,6 +210,10 @@ export function changeText(kind: ChangeKind, line: Timed, window: Window): strin
       return `It stopped applying on ${to ?? 'a day in this window'}, with no line in its place. ${noted}`;
     case 'replaced':
       // Not "replaced on": the end may be the line's own, with the replacement later.
+      if (to === undefined && unread) {
+        // Not "no date says": a date may well say, in a line this briefing did not read.
+        return `A line replaces it. That line was not read here, so the briefing cannot say from which day; until then this line may still apply. ${noted}`;
+      }
       return to === undefined
         ? `A line replaces it, and no date says from when. That line is not among the changes listed here. ${noted}`
         : `It stopped applying on ${to}, and a line replaces it. That line is not among the changes listed here. ${noted}`;

@@ -197,16 +197,35 @@ export function buildDigest(loaded: Loaded, window: Window, memory: Memory): Dig
    * (`@effective[from, to)`) when a replacement starts before it, and a replacement with
    * no date has no start to compare, yet replaces the line all the same.
    */
+  const phases = new Map<Indexed, Phase>();
   const phaseNow = (entry: Indexed): Phase => {
+    const known = phases.get(entry);
+    if (known) return known;
     const { state } = standing(entry.line, window.today, { raw: entry.raw, startOf });
-    if (state === 'replaced' || state === 'ended') return 'ended';
-    return state === 'later' ? 'scheduled' : 'current';
+    const phase =
+      state === 'replaced' || state === 'ended'
+        ? 'ended'
+        : state === 'later'
+          ? 'scheduled'
+          : 'current';
+    phases.set(entry, phase);
+    return phase;
   };
+
+  /** Whether a line that replaces `line` is outside what was read. */
+  const replacedUnread = (line: ObsLine) =>
+    (line.superseded_by ?? []).some(
+      (by) =>
+        by.vault !== scope.vault ||
+        by.line_id === undefined ||
+        !index.has(lineKey(by.note, by.line_id)),
+    );
 
   /**
    * The line with its range ending on the day it stopped applying, as far as anything
    * read tells: its own end or the start of a replacement that was read, whichever came
-   * first. A line ended by a replacement with no known start has no end day here.
+   * first. A line ended by a replacement with no known start has no end day here: the
+   * replacement gives no date, or it was not read, and then the line may still apply.
    */
   const timed = (entry: Indexed): ObsLine => {
     const { line } = entry;
@@ -355,7 +374,7 @@ export function buildDigest(loaded: Loaded, window: Window, memory: Memory): Dig
         ...item,
         change: {
           kind,
-          text: changeText(kind, at, window),
+          text: changeText(kind, at, window, replacedUnread(line)),
           phase,
         },
       });
