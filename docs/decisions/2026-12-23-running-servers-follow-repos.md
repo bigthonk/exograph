@@ -40,9 +40,10 @@ every one of them was restarted, in apps the user may not want to touch.
 5. **A bad file changes nothing and is reported.** The last good list stays in force.
    `status` carries the reason as `server.config_error`: one line, at most 500 characters,
    without the lines of the file that the TOML parser quotes. The indexer thread also
-   writes a bad file it meets at a tick to standard error. While the file is bad nothing
-   leaves the index: a process that has just taken the lease over may have missed the
-   last good list.
+   writes a bad file it meets at a tick to standard error. While the file is bad
+   the process that indexes goes on, but no other takes over from it: that one may have
+   missed the last good list, and would delete what its own lacks. A server started then
+   does not run at all.
    The field is an addition to the answer of `status`; the tool file `tools-v2.json`, which
    describes arguments, does not change.
 6. **A hosted server still refuses requests while the file is bad.** It checks each caller

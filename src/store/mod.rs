@@ -50,6 +50,8 @@ pub struct Root {
     /// Why the `exograph.toml` on disk is not in force, when it is not, as of this
     /// clone's last [`Root::refresh_repos`].
     config_refused: Option<String>,
+    /// See [`Root::config_is_current`].
+    config_current: bool,
     /// Set by [`Root::for_vault`]: the vault the single-vault paths name instead of
     /// the default one.
     vault: Option<(VaultId, PathBuf)>,
@@ -66,6 +68,9 @@ struct Followed {
     repos: Vec<RepoConfig>,
     /// The file on disk, when it is not that one and cannot be used.
     refused: Option<RefusedConfig>,
+    /// Whether the last look found the file to be that one: neither refused nor in the
+    /// middle of a change.
+    current: bool,
 }
 
 /// An `exograph.toml` that was read after the root was opened and is not used.
@@ -103,8 +108,10 @@ impl Followed {
             if *text == self.text {
                 // The file in force: as it was, or put back after a bad edit.
                 self.refused = None;
+                self.current = true;
                 return;
             }
+            self.current = false;
             if self.refused.as_ref().and_then(|r| r.text.as_ref()) == Some(text) {
                 return;
             }
@@ -113,6 +120,7 @@ impl Followed {
             if again.as_ref().is_ok_and(|now| now != text) {
                 if again.is_ok_and(|now| now == self.text) {
                     self.refused = None;
+                    self.current = true;
                 }
                 return;
             }
@@ -125,11 +133,13 @@ impl Followed {
                     text,
                     repos: config.repos,
                     refused: None,
+                    current: true,
                 };
             }
             Err(e) => {
                 let why = one_line(&crate::mcp::without_root_paths(root, e).to_string());
                 self.refused = Some(RefusedConfig { text, why });
+                self.current = false;
             }
         }
     }
@@ -218,12 +228,14 @@ impl Root {
             text,
             repos: config.repos.clone(),
             refused: None,
+            current: true,
         }));
         Ok(Root {
             dir,
             config,
             followed,
             config_refused: None,
+            config_current: true,
             vault: None,
             writes: Arc::default(),
         })
@@ -252,6 +264,7 @@ impl Root {
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             followed.look(self);
             self.config_refused = followed.refused.as_ref().map(|r| r.why.clone());
+            self.config_current = followed.current;
             if followed.repos == self.config.repos {
                 return RepoChanges::default();
             }
@@ -277,6 +290,13 @@ impl Root {
     /// [`Root::refresh_repos`] found it. `None` when it is.
     pub fn config_refused(&self) -> Option<&str> {
         self.config_refused.as_deref()
+    }
+
+    /// Whether the last [`Root::refresh_repos`] found the list in force to be that of the
+    /// file on disk. False while the file is bad or being changed: another process may
+    /// have seen a newer list then, and index by it.
+    pub fn config_is_current(&self) -> bool {
+        self.config_current
     }
 
     /// Takes the people and agents of `config`, which was read from this root's
@@ -332,6 +352,7 @@ impl Root {
             config: self.config.clone(),
             followed: self.followed.clone(),
             config_refused: self.config_refused.clone(),
+            config_current: self.config_current,
             vault: Some((vault.clone(), dir)),
             writes: self.writes.clone(),
         })
@@ -876,24 +897,30 @@ mod tests {
                     text: None,
                     why: "an earlier one".to_string(),
                 }),
+                current: true,
             };
             let new = format!("{MINIMAL}{}", repo_table("a", "[\"HEAD\"]"));
             let mut reads = vec![second, Ok(new)];
             followed.look_with(&root, || reads.pop().expect("at most two reads"));
             assert!(reads.is_empty(), "both reads were made");
-            (followed.repos.len(), followed.refused.map(|r| r.why))
+            let current = followed.current;
+            (
+                followed.repos.len(),
+                followed.refused.map(|r| r.why),
+                current,
+            )
         };
         let new = format!("{MINIMAL}{}", repo_table("a", "[\"HEAD\"]"));
-        assert_eq!(look(Ok(new.clone())), (1, None));
+        assert_eq!(look(Ok(new.clone())), (1, None, true));
         let still = Some("an earlier one".to_string());
         assert_eq!(
             look(Ok(format!("{new}# more"))),
-            (0, still),
+            (0, still, false),
             "looked at later"
         );
-        assert_eq!(look(Ok(MINIMAL.to_string())), (0, None), "put back");
-        let (repos, why) = look(Err(Error::internal("the file went away")));
-        assert_eq!(repos, 0);
+        assert_eq!(look(Ok(MINIMAL.to_string())), (0, None, true), "put back");
+        let (repos, why, current) = look(Err(Error::internal("the file went away")));
+        assert_eq!((repos, current), (0, false));
         assert!(why.is_some_and(|why| why.contains("the file went away")));
     }
 

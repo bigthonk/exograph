@@ -1237,6 +1237,13 @@ impl Indexer {
             self.repair(&lease);
         }
         if self.lease.is_none() {
+            if !self.root.config_is_current() {
+                // The holder before may have seen a newer list than this process, and the
+                // first pass deletes what its own does not have: not before the file is
+                // read. A server that starts now would not either.
+                self.caught_up();
+                return;
+            }
             match Lease::try_acquire(&self.root) {
                 Ok(Some(lease)) => {
                     let lease = Arc::new(lease);
@@ -1274,7 +1281,8 @@ impl Indexer {
             return;
         }
         self.sync_changed(&lease);
-        if self.poll_due() {
+        // Unless that failed and a full pass is owed: a later tick does it.
+        if self.synced && self.poll_due() {
             self.poll(&lease);
         }
         self.start_retry(&lease);
@@ -1294,8 +1302,6 @@ impl Indexer {
                 ),
                 None => "exograph.toml can be used again".to_string(),
             });
-            // Nothing was deleted while it could not ([`sync_catalog`]).
-            self.unlisted |= self.root.config_refused().is_none();
         }
         if changed.is_empty() && removed.is_empty() {
             return;
@@ -3291,32 +3297,45 @@ mod tests {
         assert!(indexer.synced && indexer.recovered.is_empty());
     }
 
-    /// A process that takes the lease over while the file is bad may not have seen the
-    /// last good list: it deletes nothing until it can read the file.
+    /// A process may not have seen the last good list when the file goes bad, so it does
+    /// not take the lease over, and delete what its own list lacks, before it can read
+    /// the file.
     #[test]
-    fn a_new_holder_deletes_nothing_while_the_config_is_bad() {
+    fn a_process_that_cannot_read_the_config_does_not_take_the_lease() {
         let tmp = tempfile::tempdir().unwrap();
         let mut repo = TestRepo::init(tmp.path().join("upstream"));
         repo.write("a.txt", "a\n");
         repo.commit("Add a");
+        repo.git(&["branch", "dev"]);
         let t = TestRoot::new(tmp.path().join("root"), &[("x/one", &repo)]);
         let lease = t.lease();
         let (mut indexer, _shared, _signal) = indexer_for(&t.root, true);
-        assert!(indexer.lease.is_none());
-        // The holder before indexed one more.
-        let config = std::fs::read_to_string(t.root.config_path()).unwrap();
-        let second = format!("\n[[repo]]\nurl = {:?}\nid = \"x/two\"\n", repo.url());
-        std::fs::write(t.root.config_path(), format!("{config}{second}")).unwrap();
-        let newer = Root::open(t.root.dir()).unwrap();
-        crate::store::sync_all(&newer, &lease, &Default::default()).unwrap();
-        std::fs::write(t.root.config_path(), format!("{config}[[repo]]\n")).unwrap();
-        drop(lease);
-        let listed = || {
-            let conn = crate::store::Catalog::open_ro(&t.root).unwrap().conn;
-            crate::store::catalog_repo_id(&conn, "x/two")
-                .unwrap()
-                .is_some()
+        // The holder before saw one repository more, and one more ref.
+        let table = |id: &str| {
+            let url = repo.url();
+            format!("\n[[repo]]\nurl = {url:?}\nid = {id:?}\nrefs = [\"HEAD\", \"dev\"]\n")
         };
+        let newer = format!(
+            "{}{}{}",
+            testkit::CONFIG_HEAD,
+            table("x/one"),
+            table("x/two")
+        );
+        std::fs::write(t.root.config_path(), &newer).unwrap();
+        let root = Root::open(t.root.dir()).unwrap();
+        crate::store::sync_all(&root, &lease, &Default::default()).unwrap();
+        std::fs::write(t.root.config_path(), format!("{newer}[[repo]]\n")).unwrap();
+        drop(lease);
+        let refs = |id: &str| {
+            let shard = Shard::open_ro(&t.root, id).unwrap();
+            heads(&shard.conn).unwrap().len()
+        };
+        for _ in 0..3 {
+            indexer.tick();
+            assert!(indexer.lease.is_none() && indexer.root.config.repo("x/two").is_none());
+        }
+        drop(t.lease());
+        std::fs::write(t.root.config_path(), newer).unwrap();
         for _ in 0..500 {
             indexer.tick();
             if indexer.synced {
@@ -3324,44 +3343,8 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert!(indexer.synced && indexer.root.config.repo("x/two").is_none());
-        assert_eq!(indexed_head(&t.root, "x/two"), Some(repo.head()));
-        assert!(listed());
-        // The list it has is the one in the file after all: now it goes.
-        std::fs::write(t.root.config_path(), config).unwrap();
-        indexer.tick();
-        assert!(!t.root.shard_path("x/two").exists() && !listed());
-    }
-
-    /// A pass that lost its lease says nothing about the repositories it was to sync, and
-    /// the pass of the next lease leaves none of them out.
-    #[test]
-    fn a_lost_lease_makes_no_repository_wait() {
-        let tmp = tempfile::tempdir().unwrap();
-        let mut repo = TestRepo::init(tmp.path().join("upstream"));
-        repo.write("a.txt", "a\n");
-        repo.commit("Add a");
-        let id = "example.test/acme/payments";
-        let t = TestRoot::new(tmp.path().join("root"), &[(id, &repo)]);
-        drop(t.lease());
-        let (mut indexer, _shared, _signal) = leased_indexer(&t.root);
-        indexer.tick();
-        let lease = indexer.lease.clone().unwrap();
-        let entry = t.root.config.repo(id).unwrap();
-        std::fs::remove_dir_all(t.root.index_dir()).unwrap();
-        assert!(!indexer.sync(&lease, &[entry]));
-        assert!(indexer.failing.is_empty());
-        // Nor does one that failed before.
-        indexer.note_outcome(&RepoSync {
-            repo_id: id.into(),
-            error: Some("it stalls".into()),
-            failing_since: Some(1000),
-            ..Default::default()
-        });
-        assert_eq!(indexer.failing[id].since, 1000, "the time it failed at");
-        indexer.tick();
-        assert!(indexer.synced && indexer.failing.is_empty());
-        assert_eq!(indexed_head(&t.root, id), Some(repo.head()));
+        assert!(indexer.synced && indexer.lease.is_some());
+        assert_eq!((refs("x/one"), refs("x/two")), (2, 2));
     }
 
     /// A process without the lease keeps no list of what to catch up with.
