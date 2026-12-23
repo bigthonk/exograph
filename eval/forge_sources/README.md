@@ -101,7 +101,8 @@ not the pull request's text, and no proposal line is ever changed into it.
   1 rejection, 1 correction and 1 decision.
 - The case itself is checked against the forge before anything runs: a decision must cite
   an approving review of the pull request's head and its merge, and be pinned to the
-  merged commit. A rejection must cite a comment of a review that requested changes.
+  merged commit, all of one pull request. A rejection must cite a comment of a review
+  that requested changes, and be pinned to the commit, file and line that comment is on.
 
 ## A refresh adds no duplicates
 
@@ -126,7 +127,13 @@ all six lines twice, and the same check reports them.
 After the second reading the mirror holds what a clone would, the main branch: the start
 and the squashed merge. Each fact of the rationale is looked for in the engineer's answer,
 and in every commit message and every diff of the mirror, by the server and by `git`
-itself. A search that reports it did not look at everything is an error.
+itself. This is judged at each reading, against the commits the mirror has then.
+
+The engineer takes no answer that says it is not whole: a search that names a scope it
+skipped, an index it lacks or a scan it stopped, and any answer with something cut from
+it, end the run. So does a pin the server cannot show for any other reason than "the
+mirror does not have this commit", and code that comes from another commit or file than
+the pin's.
 
 | Fact | Phrase | In the answer | In Git |
 |---|---|---|---|
@@ -163,10 +170,12 @@ do about it.
 `note_append` returned. It predicts each line's bytes from the case and the contract
 (canonical order 4.2), hashes them into the line id (4.4), and computes the author id
 (7.5). It looks for a cited file by what the export says of the item: the directory of its
-id, a name that starts with the time of its last edit, front matter that gives its
-author, times, review, commit, path and line, a text that ends with the item's own words,
-and none that only another reading had. `forge_test.py` checks that it refuses a file
-with the wrong author, link, commit, line, wording or both wordings.
+id, a name that starts with the time of its last edit, and a content that is, byte for
+byte, the file the key writes out for the item itself. It shares no code with the
+renderer, so the two have to agree on every file. `forge_test.py` checks that they do,
+also for forms the fixture lacks, and that the key refuses a file with the wrong author
+in its front matter or in its text, the wrong link, commit, line or wording, or both
+wordings.
 
 `forge_test.py` also checks that the fixture is consistent: the commit ids in the exports
 are those of the history, the review comment's hunk is the real diff, and what the case

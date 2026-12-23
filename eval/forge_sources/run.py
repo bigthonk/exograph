@@ -306,8 +306,24 @@ def judge(root, mirror, case, exports, at, days, out):
         if out["commits"][commit] != there or has(mirror, commit) != there:
             problems.append("the %s commit %s: the case says the mirror %s it, the server says %r, git says %r" % (
                 name, commit[:12], "has" if there else "lacks", out["commits"][commit], has(mirror, commit)))
+    problems += in_commits(mirror, case, stage, out)
     problems += ["engineer: " + v for v in out["violations"]]
     return problems, wrong
+
+
+def in_commits(mirror, case, stage, out):
+    """Each fact's phrase must be in the messages and diffs of exactly the commits the case
+    names, of those the mirror has at this reading: by the server's search and by git."""
+    problems = []
+    for f in case["facts"]:
+        want = {where: sorted(case["commits"][name] for name in f["git"][where] if name in stage["in_the_mirror"])
+                for where in ("messages", "diffs")}
+        served = {where: out["phrases"][f["phrase"]][where] for where in ("messages", "diffs")}
+        plain = in_git(mirror, f["phrase"])
+        if served != want or plain != want:
+            problems.append("fact %s: %r should be in the commits %r; the server finds %r, git %r" % (
+                f["id"], f["phrase"], want, served, plain))
+    return problems
 
 
 def misplaced(want, phrases):
@@ -318,21 +334,17 @@ def misplaced(want, phrases):
 
 
 def compare_with_git(mirror, case, out):
-    """Each fact of the rationale: is it in the engineer's answer, and in which commits?"""
+    """Each fact of the rationale: is it in the engineer's last answer, and in which commits
+    is it? That the server finds it in those commits and no other is judged at each reading."""
     problems, rows = [], []
     answers = {a["id"]: a for a in out["answers"]}
     for f in case["facts"]:
         answer = json.dumps(answers[f["question"]]["lines"], ensure_ascii=False).lower()
         linked = f["phrase"].lower() in answer
-        want = {where: sorted(case["commits"][name] for name in f["git"][where]) for where in ("messages", "diffs")}
-        served = {where: out["phrases"][f["phrase"]][where] for where in ("messages", "diffs")}
-        plain = in_git(mirror, f["phrase"])
         if not linked:
             problems.append("fact %s: %r is not in the answer to %r" % (f["id"], f["phrase"], f["question"]))
-        if served != want or plain != want:
-            problems.append("fact %s: %r should be in the commits %r; the server finds %r, git %r" % (
-                f["id"], f["phrase"], want, served, plain))
-        rows.append({"id": f["id"], "what": f["what"], "phrase": f["phrase"], "linked": linked, "git": plain})
+        rows.append({"id": f["id"], "what": f["what"], "phrase": f["phrase"], "linked": linked,
+                     "git": in_git(mirror, f["phrase"])})
     return problems, rows
 
 
@@ -479,7 +491,7 @@ def main():
     parser.add_argument("--binary", default=os.path.join(REPO_ROOT, "rattle", "rust", "target", "debug", "exograph"))
     parser.add_argument("--tools", default=os.path.join(REPO_ROOT, "target", "debug", "examples"),
                         help="the directory with the built examples `import` and `import-apply`")
-    parser.add_argument("--out", help="write the report as JSON, with all the engineer was served at each reading")
+    parser.add_argument("--out", help="write the report as JSON, with every call of both engineer processes at each reading")
     parser.add_argument("--keep", help="work in this new directory and leave it there")
     args = parser.parse_args()
     binary, tools = os.path.abspath(args.binary), os.path.abspath(args.tools)

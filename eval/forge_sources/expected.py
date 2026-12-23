@@ -9,8 +9,8 @@ returned. A line's bytes are predicted from the case and the contract's canonica
 (docs/CONTRACT.md 4.2), its id is the hash 4.4 gives, and its author's id the hash 7.5
 gives. The file a line cites is looked for in the vault by what the export says of the
 item: the directory of its number or id, a name that starts with the time of its last
-edit, front matter that says who wrote it, when, where and on which commit, and a text
-that ends with the item's own words and holds none that only another reading had.
+edit, and a content that is, byte for byte, the file this module writes out for the item
+from the export. Only the 12 hex digits at the end of the name are taken as found.
 """
 
 import hashlib
@@ -64,52 +64,101 @@ def threads_of(export, ref):
     return (found[0], kind, url) if found else None
 
 
+def plain_or_quoted(value):
+    """A front matter value: as it is when it is letters, digits and `_ . / -` and starts
+    with a letter or digit, else as one JSON string."""
+    return value if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_./-]*", value) else json.dumps(value, ensure_ascii=False)
+
+
+def when(who, did, written, last):
+    return "%s %s on %s%s." % (who, did, written, " and last edited it on %s" % last if last else "")
+
+
 def item_of(export, ref):
-    """What an export says of one item, restated here and not taken from the renderer:
-    `time`, when it got its wording; `front`, every front matter value its file must have
-    apart from title, type and revision; `end`, the text its file must end with; `texts`,
-    the forge's own words in it. None when the export lacks the item."""
+    """What an export says of one item, or None when it lacks the item:
+
+    - `time`: when the item got its wording, its last edit or else its writing;
+    - `texts`: the forge's own words in it, where a phrase is looked for;
+    - `file`: a function from a revision to the whole text of the item's file.
+
+    The file is restated here from the form README.md describes. It shares no code with
+    `render.py`, so the two have to agree byte for byte for a citation to be right."""
+    forge, repository = export["forge"], export["repository"]
     thread, _, item = ref.partition("/")
-    front = {"forge": export["forge"], "repository": export["repository"]}
     if thread == "commits":
         found = [c for c in export["commits"] if c["sha"] == item]
         if not found:
             return None
         c = found[0]
-        front.update(kind="commit", id=item, by=c["author"], written=c["committed_at"], commit=item,
-                     url="https://%s/%s/commit/%s" % (export["forge"], export["repository"], item))
-        return {"time": c["committed_at"], "front": front, "end": "\n\n" + c["message"], "texts": [c["message"]]}
-    there = threads_of(export, ref)
-    if there is None:
-        return None
-    t, kind, url = there
-    if item == "description":
-        front.update(kind="description", id=str(t["number"]), by=t["user"], written=t["created_at"], url=url)
-        x, end, texts = t, "\n\nTitle: %s\n\n%s\n" % (t["title"], t["body"]), [t["title"], t["body"]]
+        front = [("id", item), ("url", "https://%s/%s/commit/%s" % (forge, repository, item)), ("by", c["author"]),
+                 ("written", c["committed_at"]), ("commit", item)]
+        head = "Commit %s of %s" % (item, repository)
+        lead = "Author: %s, %s\nCommitter: %s, %s\nParents: %s\nFiles: %s" % (
+            c["author"], c["authored_at"], c["committer"], c["committed_at"], ", ".join(c["parents"]) or "none",
+            ", ".join(json.dumps(f, ensure_ascii=False) for f in c["files"]) or "none")
+        kind, time, body, texts = "commit", c["committed_at"], c["message"], [c["message"]]
     else:
-        name, _, ident = item.rpartition("-")
-        found = [x for x in t.get(LISTS[name], []) if x["id"] == int(ident)]
-        if not found:
+        there = threads_of(export, ref)
+        if there is None:
             return None
-        x = found[0]
-        front.update(kind=name.replace("-", "_"), id=ident, by=x.get("user") or x["actor"],
-                     written=x.get("created_at") or x["submitted_at"])
-        if name == "event":
-            front.update(event=x["event"], url="%s#event-%s" % (url, ident))
-            front.update({("commit" if k == "commit_id" else k): x[k] for k in ("commit_id", "before", "after") if k in x})
-            return {"time": x["created_at"], "front": front, "end": "\n", "texts": []}
-        end, texts = "\n\n%s\n" % x["body"], [x["body"]]
-        if name == "comment":
-            front["url"] = "%s#issuecomment-%s" % (url, ident)
-        elif name == "review":
-            front.update(state=x["state"], commit=x["commit_id"], url="%s#pullrequestreview-%s" % (url, ident))
+        t, of, url = there
+        label = "%s %d of %s" % (of, t["number"], repository)
+        if item == "description":
+            kind, x, body, texts = "description", t, t["body"], [t["title"], t["body"] or ""]
+            front = [("id", str(t["number"])), ("url", url), ("by", t["user"]), ("written", t["created_at"]),
+                     ("edited", t["edited_at"])]
+            head = "Description of " + label
+            lead = when(t["user"], "opened this", t["created_at"], t["edited_at"]) + "\n\nTitle: " + t["title"]
+            time = t["edited_at"] or t["created_at"]
         else:
-            front.update(review=str(x["review_id"]), commit=x["original_commit_id"], path=x["path"],
-                         line=str(x["original_line"]), url="%s#discussion_r%s" % (url, ident))
-            end, texts = "\n```diff\n%s\n```\n\n%s\n" % (x["diff_hunk"], x["body"]), [x["body"], x["diff_hunk"]]
-    if x["edited_at"]:
-        front["edited"] = x["edited_at"]
-    return {"time": x["edited_at"] or front["written"], "front": front, "end": end, "texts": texts}
+            name, _, ident = item.rpartition("-")
+            found = [x for x in t.get(LISTS[name], []) if x["id"] == int(ident)]
+            if not found:
+                return None
+            x, kind = found[0], name.replace("-", "_")
+            if name == "event":
+                commits = [(k, x[k]) for k in ("commit_id", "before", "after") if k in x]
+                front = [("id", ident), ("url", "%s#event-%s" % (url, ident)), ("by", x["actor"]),
+                         ("written", x["created_at"]), ("event", x["event"])] + [
+                             ("commit" if k == "commit_id" else k, v) for k, v in commits]
+                head = "Event %s on %s: %s" % (ident, label, x["event"])
+                lead = "\n".join(["%s, %s." % (x["actor"], x["created_at"])] + ["%s: %s" % kv for kv in commits])
+                time, body, texts = x["created_at"], "", []
+            else:
+                written = x["submitted_at"] if name == "review" else x["created_at"]
+                time, body, texts = x["edited_at"] or written, x["body"], [x["body"] or ""]
+                front = [("id", ident), ("url", None), ("by", x["user"]), ("written", written), ("edited", x["edited_at"])]
+                if name == "comment":
+                    front[1] = ("url", "%s#issuecomment-%s" % (url, ident))
+                    head, lead = "Comment %s on %s" % (ident, label), when(x["user"], "wrote this", written, x["edited_at"])
+                elif name == "review":
+                    front[1] = ("url", "%s#pullrequestreview-%s" % (url, ident))
+                    front += [("state", x["state"]), ("commit", x["commit_id"])]
+                    head = "Review %s of %s" % (ident, label)
+                    lead = "%s\n\nState: %s, on commit %s." % (
+                        when(x["user"], "submitted this", written, x["edited_at"]), x["state"], x["commit_id"])
+                else:
+                    front[1] = ("url", "%s#discussion_r%s" % (url, ident))
+                    front += [("review", str(x["review_id"])), ("commit", x["original_commit_id"]), ("path", x["path"]),
+                              ("line", str(x["original_line"]))]
+                    head = "Review comment %s on %s" % (ident, label)
+                    # A fence one backtick longer than the longest run in the hunk, and at least three.
+                    marks = "`" * (max([len(run) for run in re.findall(r"`+", x["diff_hunk"])] + [2]) + 1)
+                    lead = "%s\n\nIt is on line %d of %s at commit %s, the last line of:\n\n%sdiff\n%s\n%s" % (
+                        when(x["user"], "wrote this", written, x["edited_at"]), x["original_line"],
+                        json.dumps(x["path"], ensure_ascii=False), x["original_commit_id"], marks, x["diff_hunk"], marks)
+                    texts.append(x["diff_hunk"])
+    body = body or ""       # a forge gives null for an empty text
+
+    def file(revision):
+        title = "%s %s (%s)" % (repository, ref.replace("/", " ").replace("-", " "), revision)
+        rows = [("title", title), ("type", "source"), ("forge", forge), ("repository", repository), ("kind", kind),
+                ("revision", revision)] + [(k, v) for k, v in front if v is not None]
+        return "---\n%s\n---\n# %s\n\n%s\n\n%s%s" % (
+            "\n".join("%s: %s" % (k, plain_or_quoted(v)) for k, v in rows), head, lead, body,
+            "" if not body or body.endswith("\n") else "\n")
+
+    return {"time": time, "texts": texts, "file": file}
 
 
 def stamp(time):
@@ -120,43 +169,24 @@ def checksum_of(content):
     return "sha256:" + hashlib.sha256(content).hexdigest()
 
 
-def front_matter(text):
-    """The front matter of a file as key -> value. A value is plain, or one JSON string."""
-    if not text.startswith("---\n") or "\n---\n" not in text:
-        return {}
-    out = {}
-    for row in text[4:text.index("\n---\n")].split("\n"):
-        key, _, value = row.partition(": ")
-        out[key] = json.loads(value) if value.startswith('"') else value
-    return out
-
-
-def unlike(text, name, want, others):
-    """Why a file is not the item as an export has it; nothing when it is. `others` are
-    words that only another reading of the item had."""
-    front = front_matter(text)
-    said = {k: v for k, v in front.items() if k not in ("title", "type", "revision")}
-    problems = ["front matter %s is %r, the export says %r" % (k, said.get(k), want["front"].get(k))
-                for k in sorted(set(said) | set(want["front"])) if said.get(k) != want["front"].get(k)]
-    if front.get("type") != "source" or front.get("revision") != name[:-3]:
-        problems.append("it is not a source named by its revision")
-    if not text.endswith(want["end"]):
-        problems.append("it does not end with the item's own words")
-    problems += ["it holds %r, which only another reading had" % w[:60] for w in others if w in text]
-    return problems
+def first_difference(got, want):
+    """Where two texts part, for a message a person can act on."""
+    rows = list(zip(got.split("\n"), want.split("\n")))
+    for number, (a, b) in enumerate(rows, 1):
+        if a != b:
+            return "line %d is %r, the export says %r" % (number, a[:80], b[:80])
+    return "it has %d lines, the export says %d" % (got.count("\n"), want.count("\n"))
 
 
 def source_file(root, case, exports, upto, ref):
     """The citation of the file in the vault that holds an item as the export of stage
     `upto` had it, with the other wordings of the item that are beside it now. Raises
-    unless exactly one file with the time of that wording says what the export says, all
-    of it and nothing another reading had instead."""
+    unless exactly one file with the time of that wording is, byte for byte, the file of
+    the item as the export has it."""
     export = exports[case["stages"][upto]["export"]]
     want = item_of(export, ref)
     if want is None:
         raise RuntimeError("%s is not in %s" % (ref, case["stages"][upto]["export"]))
-    others = [w for other in exports.values() for w in (item_of(other, ref) or {"texts": []})["texts"]
-              if not any(w in mine for mine in want["texts"])]
     place = "sources/%s/%s/%s/%s" % (case["collection"], export["forge"], export["repository"], ref)
     directory = os.path.join(root, "vaults", *case["vault"].split("/"), *place.split("/"))
     names = sorted(os.listdir(directory))
@@ -167,11 +197,10 @@ def source_file(root, case, exports, upto, ref):
             continue
         with open(os.path.join(directory, name), "rb") as f:
             content = f.read()
-        problems = unlike(content.decode(), name, want, others)
-        if problems:
-            why.append("%s: %s" % (name, "; ".join(problems)))
-        else:
+        if content == want["file"](name[:-3]).encode():
             found.append((name, content))
+        else:
+            why.append("%s: %s." % (name, first_difference(content.decode(), want["file"](name[:-3]))))
     if len(found) != 1:
         raise RuntimeError("%s: %d files are the wording of %s as %s has it, expected one. %s" % (
             place, len(found), want["time"], case["stages"][upto]["export"], " ".join(why)))
@@ -182,21 +211,30 @@ def source_file(root, case, exports, upto, ref):
             "place": {"vault": case["vault"], "note": "%s/%s" % (place, name), "checksum": checksum_of(content)}}
 
 
+def items_of(export):
+    """Every item of an export, by its reference."""
+    refs = ["commits/" + c["sha"] for c in export["commits"]]
+    for kind, threads in (("issue", export["issues"]), ("pull", export["pulls"])):
+        for t in threads:
+            name = "%s-%d" % (kind, t["number"])
+            refs.append(name + "/description")
+            refs += ["%s/%s-%d" % (name, item, x["id"]) for item, key in LISTS.items() for x in t.get(key, [])]
+    return refs
+
+
 def wordings(case, exports, upto):
-    """Every wording the readings up to `upto` had: (item, the first reading that had it, its texts)."""
+    """Every file the readings up to `upto` make: (item, the first reading that had it so,
+    its texts, the whole file but for its revision). Two readings give one file when the
+    forge says the same of the item in both, and two when anything in the file differs:
+    its text, or who wrote it, or a review's state."""
     out = []
     for at, stage in enumerate(case["stages"][:upto + 1]):
         export = exports[stage["export"]]
-        refs = ["commits/" + c["sha"] for c in export["commits"]]
-        for kind, threads in (("issue", export["issues"]), ("pull", export["pulls"])):
-            for t in threads:
-                name = "%s-%d" % (kind, t["number"])
-                refs.append(name + "/description")
-                refs += ["%s/%s-%d" % (name, item, x["id"]) for item, key in LISTS.items() for x in t.get(key, [])]
-        for ref in refs:
-            texts = item_of(export, ref)["texts"]
-            if not any(r == ref and t == texts for r, _, t in out):
-                out.append((ref, at, texts))
+        for ref in items_of(export):
+            item = item_of(export, ref)
+            whole = item["file"]("")
+            if not any(r == ref and w == whole for r, _, _, w in out):
+                out.append((ref, at, item["texts"], whole))
     return out
 
 
@@ -329,17 +367,16 @@ def check_case(case, exports):
             problems += ["%s: %s" % (l["key"], p) for p in unsupported(case, exports[stage["export"]], l, every)]
         if not set(stage["in_the_mirror"]) <= set(stages[-1]["in_the_mirror"]) <= set(case["commits"]):
             problems.append("stage %d: the mirror has commits that the case does not name, or loses one later" % (at + 1))
-        held = {(ref, first) for ref, first, _ in wordings(case, exports, at)}
         for phrase, listed in stage["source_hits"].items():
-            want = sorted([ref, first] for ref, first, texts in wordings(case, exports, at)
+            want = sorted([ref, first] for ref, first, texts, _ in wordings(case, exports, at)
                           if any(phrase.lower() in t.lower() for t in texts))
-            if sorted(listed) != want or not {tuple(x) for x in listed} <= held:
+            if sorted(listed) != want:
                 problems.append("stage %d: %r is in the wordings %r, the case lists %r" % (at + 1, phrase, want, listed))
         earlier |= {l["key"] for l in stage["lines"]}
     # Every file the vault keeps after the forge dropped it must be looked for by a phrase.
     final = exports[stages[-1]["export"]]
-    dropped = sorted([ref, first] for ref, first, texts in wordings(case, exports, len(stages) - 1)
-                     if (item_of(final, ref) or {"texts": None})["texts"] != texts)
+    dropped = sorted([ref, first] for ref, first, _, whole in wordings(case, exports, len(stages) - 1)
+                     if ref not in items_of(final) or item_of(final, ref)["file"]("") != whole)
     if sorted(ref for ref, _ in dropped) != sorted(case["kept_after_the_forge_dropped_it"]):
         problems.append("the forge dropped %r, the case lists %r" % (
             [ref for ref, _ in dropped], case["kept_after_the_forge_dropped_it"]))
@@ -418,15 +455,25 @@ def unsupported(case, export, l, every):
         found = [x for x in (there[0].get(LISTS.get(name), []) if there else []) if x["id"] == int(ident)]
         if found:
             cited.setdefault(name, []).append((there[0], found[0]))
+    pins = {a["anchor"] for a in l.get("anchors", [])}
     if root["category"] == "decision":
-        pins = {a["anchor"].rsplit("@", 1)[1] for a in l.get("anchors", [])}
-        approved = [t for t, x in cited.get("review", []) if x["state"] == "APPROVED" and x["commit_id"] == t["head"]["sha"]]
-        merged = [t for t, x in cited.get("event", []) if x["event"] == "merged" and t["merged"]
-                  and x.get("commit_id") == t["merge_commit_sha"] and x["commit_id"] in pins]
+        approved = {t["number"] for t, x in cited.get("review", [])
+                    if x["state"] == "APPROVED" and x["commit_id"] == t["head"]["sha"]}
+        merged = {t["number"] for t, x in cited.get("event", []) if x["event"] == "merged" and t["merged"]
+                  and x.get("commit_id") == t["merge_commit_sha"]
+                  and any(p.endswith("@" + x["commit_id"]) for p in pins)}
+        if approved & merged:
+            return []
         return ([] if approved else ["a decision that cites no approving review of the pull request's head"]) + (
-            [] if merged else ["a decision that cites no merge, or is not pinned to the merged commit"])
+            [] if merged else ["a decision that cites no merge, or is not pinned to the merged commit"]) + (
+            ["a decision whose approval and merge are of different pull requests"] if approved and merged else [])
     if root["category"] == "rejected":
         refused = [x for t, x in cited.get("review-comment", [])
                    if any(r["id"] == x["review_id"] and r["state"] == "CHANGES_REQUESTED" for r in t["reviews"])]
-        return [] if refused else ["a rejection that cites no comment of a review that requested changes"]
+        if not refused:
+            return ["a rejection that cites no comment of a review that requested changes"]
+        # The pin must be the place the comment is on: its commit, file and line.
+        places = {"code://%s/%s/%s#L%d@%s" % (export["forge"], export["repository"], x["path"], x["original_line"],
+                                              x["original_commit_id"]) for x in refused}
+        return [] if pins & places else ["a rejection that is not pinned to the line its review comment is on"]
     return []

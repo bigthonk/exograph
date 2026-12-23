@@ -19,6 +19,7 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import engineer  # noqa: E402
 import expected  # noqa: E402
 import link  # noqa: E402
 import render  # noqa: E402
@@ -439,6 +440,45 @@ class Key(unittest.TestCase):
         unfit(lambda pull, l: pull["reviews"][0].update(state="COMMENTED"), "requested changes", line=0)
         unfit(lambda pull, l: l.update(sources=["pull-14/description"]), "requested changes", line=0)
 
+    def test_an_approval_of_one_pull_request_does_not_bear_out_the_merge_of_another(self):
+        exports = copy.deepcopy(EXPORTS)
+        pulls = exports["second.json"]["pulls"]
+        other = copy.deepcopy(pulls[0])
+        other.update(number=15, merged=False, merge_commit_sha=None, events=[])
+        other["reviews"][1]["id"] = 4003
+        pulls.append(other)
+        pulls[0]["reviews"][1]["state"] = "COMMENTED"      # pull 14 is merged and nobody approved it
+        case = copy.deepcopy(CASE)
+        decision = case["stages"][1]["lines"][2]
+        decision["sources"] = ["pull-15/review-4003", "pull-14/event-5002"]
+        self.assertEqual(expected.unsupported(case, exports["second.json"], decision, expected.lines_of(case, 1)),
+                         ["a decision whose approval and merge are of different pull requests"])
+        decision["sources"] = ["pull-15/review-4003"]
+        self.assertEqual(expected.unsupported(case, exports["second.json"], decision, expected.lines_of(case, 1)),
+                         ["a decision that cites no merge, or is not pinned to the merged commit"])
+
+    def test_a_rejection_is_pinned_to_the_line_its_review_comment_is_on(self):
+        said = "not pinned to the line its review comment is on"
+        first = CASE["commits"]["first"]
+
+        def problems(change, stage=0, line=2):
+            case = copy.deepcopy(CASE)
+            change(case["stages"][stage]["lines"][line])
+            return expected.check_case(case, EXPORTS)
+
+        def repin(old, new):
+            def change(l):
+                l["text"] = l["text"].replace(old, new)
+                l["anchors"][0]["anchor"] = l["anchors"][0]["anchor"].replace(old, new)
+            return change
+
+        self.assertEqual(problems(lambda l: None), [])
+        for stage, line in ((0, 2), (1, 0)):        # the rejection and its correction
+            for old, new in (("retry.py#L7@", "retry.py#L999@"), ("retry.py#L7@", "queue.py#L7@"),
+                             ("retry.py#L7@", "retry.py#retry_delay@"), ("@" + first, "@" + CASE["commits"]["head"])):
+                got = problems(repin(old, new), stage, line)
+                self.assertTrue(any(said in p for p in got), (stage, old, new, got))
+
     def test_each_line_cites_the_wording_of_its_own_reading(self):
         new, = self.answers()["rejected"]
         old, = self.answers(0)["rejected"]
@@ -488,32 +528,110 @@ class Key(unittest.TestCase):
         return text
 
     def test_a_file_that_says_other_than_the_export_is_not_taken(self):
-        """Each of these is a renderer that got one thing wrong; the key must not go along."""
+        """Each of these is a renderer that got one thing wrong; the key must not go along.
+        The key writes the file out itself, so it says the first line that differs."""
         first, second = self.comment_files()
         with open(first) as f:
             earlier = f.read()
         for path, change, said in (
-                (first, lambda t: t.replace("by: mara", "by: theo").replace("mara wrote", "theo wrote"), "front matter by"),
-                (second, lambda t: t.replace("discussion_r3001", "discussion_r3002"), "front matter url"),
-                (second, lambda t: t.replace("review: 4001", "review: 4002"), "front matter review"),
-                (second, lambda t: t.replace("\nedited: ", "\nseen: "), "front matter edited"),
-                (second, lambda t: t.replace("commit: 7bd53d7a", "commit: 203ca16a"), "front matter commit"),
-                (second, lambda t: t.replace("\nline: 7\n", "\nline: 8\n"), "front matter line"),
-                (second, lambda t: t.replace("type: source", "type: note"), "not a source named by its revision"),
-                (second, lambda t: t.replace("revision: 20260303T101200Z", "revision: 20260303T101201Z"), "named by its revision"),
-                (second, lambda t: t + "PS: ship it anyway.\n", "does not end with the item's own words"),
-                (second, lambda t: t.replace("seven and a half minutes", "eight minutes"), "does not end with"),
-                (second, lambda t: t.replace("-    return 1\n", ""), "does not end with"),
-                (second, lambda t: t.replace("\n---\n#", "\n---\n" + earlier.split("```\n\n")[1] + "#"), "only another reading had"),
-                (second, lambda t: earlier, "front matter edited")):
+                (first, lambda t: t.replace("by: mara", "by: theo").replace("mara wrote", "theo wrote"), "line 10 is 'by: theo'"),
+                # The front matter and the text below it must each be right, not only agree.
+                (first, lambda t: t.replace("mara wrote", "theo wrote"), "line 19 is 'theo wrote this on"),
+                (first, lambda t: t.replace("by: mara", "by: theo"), "line 10 is 'by: theo'"),
+                (second, lambda t: t.replace("\nby: mara\n", "\nby: theo\nby: mara\n"), "line 10 is 'by: theo'"),
+                (second, lambda t: t.replace("\nline: 7\n", "\nline: 7\nby: theo\n"), "line 17 is 'by: theo'"),
+                (second, lambda t: t.replace("# Review comment 3001 on pull 14", "# Review comment 3001 on pull 15"), "line 18 is '# Review comment 3001 on pull 15"),
+                (second, lambda t: t.replace("It is on line 7 of", "It is on line 8 of"), "line 22 is 'It is on line 8"),
+                (second, lambda t: t.replace("discussion_r3001", "discussion_r3002"), "line 9 is 'url: "),
+                (second, lambda t: t.replace("review: 4001", "review: 4002"), "line 13 is 'review: 4002'"),
+                (second, lambda t: t.replace("\nedited: ", "\nseen: "), "line 12 is 'seen: "),
+                (second, lambda t: t.replace("commit: 7bd53d7a", "commit: 203ca16a"), "line 14 is 'commit: 203ca16a"),
+                (second, lambda t: t.replace("\nline: 7\n", "\nline: 8\n"), "line 16 is 'line: 8'"),
+                (second, lambda t: t.replace("type: source", "type: note"), "line 3 is 'type: note'"),
+                (second, lambda t: t.replace("revision: 20260303T101200Z", "revision: 20260303T101201Z"), "line 7 is 'revision: 20260303T101201Z"),
+                (second, lambda t: t + "PS: ship it anyway.\n", "is 'PS: ship it anyway.', the export says ''"),
+                (second, lambda t: t.replace("seven and a half minutes", "eight minutes"), "is 'Doubling will not do. The fifth attempt would come eight minutes"),
+                (second, lambda t: t.replace("-    return 1\n", ""), "is '+    return 30 * 2 ** (attempt - 1)', the export says '-    return 1'"),
+                (second, lambda t: t.replace("\n---\n#", "\n---\n" + earlier.split("```\n\n")[1] + "#"), "line 18 is 'Doubling will not do."),
+                (second, lambda t: earlier, "line 2 is 'title: ")):
             before = self.rewrite(path, change)
-            with self.assertRaisesRegex(RuntimeError, said):
+            self.assertNotEqual(before, self.rewrite(path, lambda t: t), said)     # the change took
+            with self.assertRaisesRegex(RuntimeError, "0 files are the wording.*" + re.escape(said)):
                 self.answers()
             self.rewrite(path, lambda t: before)
         self.answers()
         os.remove(second)
         with self.assertRaisesRegex(RuntimeError, "0 files"):
             self.answers()
+
+    def test_the_key_writes_every_file_as_the_renderer_does(self):
+        """Two programs that share no code. Forms the fixture does not have are added here: no
+        text at all, a text with and without a last newline, a hunk with a fence in it, and
+        values that front matter has to quote."""
+        odd = copy.deepcopy(SECOND)
+        issue, pull = odd["issues"][0], odd["pulls"][0]
+        issue["body"] = None
+        issue["title"] = "Retries: \"how many\", and #when?"
+        issue["comments"][0]["body"] = "Twice.\n\nThen stop.\n"
+        pull["reviews"][1]["body"] = None
+        pull["body"] = "---\ntitle: not front matter\n---\n- [decision] not a line"
+        pull["review_comments"][0]["diff_hunk"] = "@@ -1 +1 @@\n-```\n+````` and ``"
+        pull["review_comments"][0]["path"] = "docs/how to: retry.md"
+        pull["user"] = "théo"
+        odd["commits"][0].update(parents=[], files=[], message="One line, no newline")
+        for name, export in (("first.json", FIRST), ("second.json", SECOND), ("odd", odd)):
+            files, current = render.render(export)
+            self.assertEqual(sorted(current), sorted(expected.items_of(export)), name)
+            for ref, path in current.items():
+                revision = path.rsplit("/", 1)[1][:-3]
+                self.assertEqual(expected.item_of(export, ref)["file"](revision), files[path].decode(), (name, ref))
+                self.assertEqual(revision.split("-")[0], expected.stamp(expected.item_of(export, ref)["time"]))
+        self.assertIsNone(expected.item_of(SECOND, "issue-12/comment-2002"))
+        self.assertIsNone(expected.item_of(FIRST, "commits/" + CASE["commits"]["merged"]))
+
+    def test_a_refresh_that_changes_only_who_wrote_a_comment_is_scored_as_two_files(self):
+        """A third reading in which a login changed: the text and its time did not."""
+        third = copy.deepcopy(SECOND)
+        third["issues"][0]["comments"][0]["user"] = "nadia-k"
+        files, current = render.render(third)
+        item = "issue-12/comment-2001"
+        old, new = render.render(SECOND)[1][item], current[item]
+        with open(os.path.join(self.vault, "sources", "forge", new), "wb") as f:
+            f.write(files[new])
+        exports = dict(EXPORTS, **{"third.json": third})
+        case = copy.deepcopy(CASE)
+        case["stages"].append(dict(copy.deepcopy(case["stages"][1]), export="third.json", lines=[], new=[item]))
+        for q in case["questions"]:
+            q["expect"].append(q["expect"][-1])
+        hits = case["stages"][2]["source_hits"]
+        hits["leave it at that"] = [[item, 0], [item, 2]]
+        hits["once, after five minutes"] = [[item, 0], [item, 2]]
+        case["kept_after_the_forge_dropped_it"].append(item)
+        self.assertEqual(expected.check_case(case, exports), [])
+        # One listed path of the two is not the case; both are.
+        for wrong in ([[item, 0]], [[item, 2]]):
+            off = copy.deepcopy(case)
+            off["stages"][2]["source_hits"]["leave it at that"] = wrong
+            self.assertTrue(any("is in the wordings" in p for p in expected.check_case(off, exports)))
+        off = copy.deepcopy(case)
+        off["kept_after_the_forge_dropped_it"].pop()
+        self.assertTrue(any("the forge dropped" in p for p in expected.check_case(off, exports)))
+        # The key finds each of the two files, and a search that finds both is right.
+        was = expected.source_file(self.root, case, exports, 1, item)
+        now = expected.source_file(self.root, case, exports, 2, item)
+        self.assertEqual((was["target"], now["target"]), ("sources/forge/" + old, "sources/forge/" + new))
+        self.assertEqual((was["same_time"], now["same_time"]), ([now["target"]], [was["target"]]))
+        self.assertIn("\nby: nadia-k\n", now["text"])
+        want = expected.source_hits(self.root, case, exports, 2)
+        self.assertEqual(want["leave it at that"], sorted([was["target"], now["target"]]))
+        found = {phrase: {"sources": paths} for phrase, paths in want.items()}
+        self.assertEqual(run.misplaced(want, found), [])
+        for one in ([was["target"]], [now["target"]]):
+            self.assertEqual(len(run.misplaced(want, dict(found, **{"leave it at that": {"sources": one}}))), 1)
+        # The lines that cite the comment still cite the file of their own reading.
+        self.assertEqual(expected.answers(self.root, case, exports, 2, {DAY})["proposals"],
+                         [dict(l, sources=[dict(s, same_time=[now["target"]]) if s["target"] == was["target"] else s
+                                           for s in l["sources"]]) for l in self.answers()["proposals"]])
 
     def test_an_edit_the_forge_did_not_date_is_cited_as_one_of_two_with_the_same_time(self):
         """A third reading in which a comment's text changed and its time of edit did not."""
@@ -579,6 +697,103 @@ class Key(unittest.TestCase):
         self.assertEqual(run.score([], {"lines": [], "passed_over": 2}), [])
         self.assertTrue(run.score([], {"lines": [], "passed_over": 0}))
         self.assertTrue(run.score([], {"lines": right["lines"], "passed_over": 2}))
+
+
+class Scripted:
+    """A stand-in for a server that gives the answers it was handed, in order."""
+
+    class proc:
+        stdout = None
+
+    def __init__(self, *answers):
+        self.answers, self.asked = list(answers), []
+
+    def call(self, tool, args):
+        self.asked.append((tool, args))
+        body = self.answers.pop(0)
+        return "error" not in body, body, 0
+
+
+class Whole(unittest.TestCase):
+    """The engineer takes no answer that is not whole, and no failure for an absent commit."""
+
+    PIN = "code://example.test/juniper/webhooks/retry.py#retry_delay@" + CASE["commits"]["merged"]
+    LOC = {"repo": "example.test/juniper/webhooks", "path": "retry.py", "commit": CASE["commits"]["merged"],
+           "lines": [6, 7], "symbol": "retry_delay"}
+
+    def pinned(self, answer, drift):
+        return engineer.Engineer(Scripted(answer)).pinned({"anchor": self.PIN, "drift": drift})
+
+    def test_code_at_a_pin_comes_from_the_pin(self):
+        code = {"loc": self.LOC, "text": "def retry_delay(attempt):\n    return 30\n", "truncated": False}
+        self.assertEqual(self.pinned(code, "none"), {"anchor": self.PIN, "drift": "none", "pinned": code["text"]})
+        for field, value in (("commit", CASE["commits"]["start"]), ("path", "queue.py"), ("repo", "example.test/juniper/other")):
+            with self.assertRaisesRegex(RuntimeError, "another place"):
+                self.pinned(dict(code, loc=dict(self.LOC, **{field: value})), "none")
+        for more in ({"truncated": True}, {"cut": True}):
+            with self.assertRaisesRegex(RuntimeError, "the whole of it"):
+                self.pinned(dict(code, **more), "none")
+
+    def test_only_a_commit_the_server_says_it_lacks_is_an_unresolved_pin(self):
+        gone = {"error": {"code": "not_found", "message": "commit of the anchor is not in the mirror"}}
+        self.assertEqual(self.pinned(gone, "unresolved"), {"anchor": self.PIN, "drift": "unresolved", "pinned": None})
+        with self.assertRaisesRegex(RuntimeError, "not_found"):
+            self.pinned(gone, "none")
+        for code in ("internal", "unavailable", "invalid_argument"):
+            with self.assertRaisesRegex(RuntimeError, code):
+                self.pinned({"error": {"code": code, "message": "SQLite failure"}}, "unresolved")
+
+    def test_the_mirror_has_a_commit_only_if_that_commit_comes(self):
+        repo, commit = self.LOC["repo"], self.LOC["commit"]
+        one = lambda answer: engineer.Engineer(Scripted(answer)).has_commit(repo, commit)      # noqa: E731
+        self.assertTrue(one({"loc": {"repo": repo, "commit": commit}, "text": "", "truncated": False}))
+        self.assertFalse(one({"error": {"code": "not_found", "message": ""}}))
+        with self.assertRaisesRegex(RuntimeError, "internal"):
+            one({"error": {"code": "internal", "message": ""}})
+        with self.assertRaisesRegex(RuntimeError, "gave another"):
+            one({"loc": {"repo": repo, "commit": CASE["commits"]["start"]}, "text": "", "truncated": False})
+
+    def test_a_search_that_did_not_look_at_everything_is_an_error(self):
+        short = ({"unindexed": {"notes": True}}, {"unindexed": {"repos": ["example.test/juniper/webhooks"]}},
+                 {"partial": [{"repo": "example.test/juniper/webhooks", "stopped_at": "0" * 40}]},
+                 {"skipped": [{"scope": "notes", "filter": "kind"}]}, {"cut": True})
+        hit = {"loc": {"vault": "team/webhooks", "note": "sources/forge/a.md"}, "scope": "notes", "score": 1.0}
+        for more in short:
+            for ask in (lambda e: e.pages({"query": "fifteen minutes", "mode": "literal", "scope": ["diffs"]}),
+                        lambda e: e.phrase("fifteen minutes", "example.test/juniper/webhooks"),
+                        lambda e: e.kinds("failed webhook", []),
+                        lambda e: e.kinds("failed webhook", ["decision"]),
+                        lambda e: e.answer("What is the decision for a failed webhook?")):
+                body = {"groups": [], "hits": [], "more": False}
+                with self.assertRaisesRegex(RuntimeError, "did not give a whole answer"):
+                    ask(engineer.Engineer(Scripted(dict(body, **more), body, body, body)))
+        # Something cut inside a hit counts too.
+        with self.assertRaisesRegex(RuntimeError, "did not give a whole answer"):
+            engineer.Engineer(Scripted({"hits": [dict(hit, cut=True)], "more": False})).pages({"query": "x"})
+        # The counts of the categories are one search like any other.
+        with self.assertRaisesRegex(RuntimeError, "did not give a whole answer"):
+            engineer.Engineer(Scripted({"hits": [], "more": False},
+                                       {"groups": [{"key": "decision", "count": 1}], "more": False,
+                                        "unindexed": {"notes": True}})).kinds("failed webhook", ["decision"])
+
+    def test_hits_that_hold_part_of_what_was_asked_answer_a_question_and_nothing_else(self):
+        part = {"hits": [], "more": False, "match": "partial", "words": 4}
+        asked = engineer.Engineer(Scripted(part))
+        self.assertEqual(asked.answer("What is the decision for a failed webhook?"), ([], [], 0))
+        for ask in (lambda e: e.pages({"query": "return 30", "mode": "literal", "scope": ["diffs"]}),
+                    lambda e: e.kinds("failed webhook", ["decision"]),
+                    lambda e: e.kinds("failed webhook", [])):
+            with self.assertRaisesRegex(RuntimeError, "hold part of it"):
+                ask(engineer.Engineer(Scripted(dict(part, groups=[]))))
+
+    def test_every_call_of_the_probes_is_kept(self):
+        none = {"hits": [], "more": False}
+        e = engineer.Engineer(Scripted(none, none, none, {"error": {"code": "not_found", "message": ""}}))
+        e.phrase("return 30", self.LOC["repo"])
+        e.has_commit(self.LOC["repo"], self.LOC["commit"])
+        self.assertEqual([(c["tool"], c["ok"]) for c in e.calls],
+                         [("search", True)] * 3 + [("read", False)])
+        self.assertEqual(e.calls[3]["body"]["error"]["code"], "not_found")
 
 
 if __name__ == "__main__":

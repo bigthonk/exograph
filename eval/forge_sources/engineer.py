@@ -32,7 +32,14 @@ A second process is given **probes** instead of questions, by the same person:
 `kinds` asks `search` for the lines of one category at a time, and for the count of each.
 `phrases` asks for each phrase, literally, in the notes, in the commit messages of the
 mirror and in its diffs, which together are all that Git alone has. `commits` asks whether
-the mirror has a commit. A search that says it did not look at everything is an error.
+the mirror has a commit.
+
+In both processes an answer that says it is not whole is an error: a search that names a
+scope it skipped, an index it lacks or a scan it stopped (`skipped`, `unindexed`,
+`partial`), and any answer with something cut from it (`cut`). One thing is not an
+error, and only where a question is answered: `match: "partial"`, which says that no line
+holds every word of the question. That is the server's way to say "nothing fits", and the
+rule above then finds no line and answers unknown.
 """
 
 import argparse
@@ -58,7 +65,35 @@ handoff = load("handoff_reader", "handoff", "reader.py")
 mcp = sys.modules["mcp"]        # eval/mcp.py, which the handoff's reader has just imported
 
 
+def cut(value):
+    """Does an answer say, anywhere in it, that something was cut from it (3.2)?"""
+    if isinstance(value, dict):
+        return value.get("cut") is True or any(cut(v) for v in value.values())
+    return isinstance(value, list) and any(cut(v) for v in value)
+
+
+def unfinished(body):
+    """What an answer says it left out, as a text, or None when it says it is whole."""
+    short = {k: body[k] for k in ("partial", "unindexed", "skipped") if body.get(k)}
+    if cut(body):
+        short["cut"] = True
+    return json.dumps(short, sort_keys=True) if short else None
+
+
+def place_of(anchor):
+    """(what a `code://` pin starts with up to its `#`, its commit)."""
+    place, _, rest = anchor.partition("#")
+    return place, rest.rpartition("@")[2]
+
+
 class Engineer(handoff.Reader):
+    def call(self, tool, args):
+        body = super().call(tool, args)
+        short = unfinished(body)
+        if short:
+            raise RuntimeError("%s %s did not give a whole answer: %s" % (tool, json.dumps(args), short))
+        return body
+
     def source(self, vault, cited):
         """The file a line cites, whole."""
         out = {"target": cited["target"], "resolved": cited["resolved"], "place": None, "text": None}
@@ -85,14 +120,23 @@ class Engineer(handoff.Reader):
         return self.siblings[vault, note]
 
     def pinned(self, anchor):
-        """The code at a pin, or None when the server cannot show it: it says why, and here
-        that is always that the commit is not in the mirror."""
-        ok, body, _ = self.server.call("read", {"anchor": anchor["anchor"]})
-        self.calls.append({"tool": "read", "args": {"anchor": anchor["anchor"]}, "ok": ok,
-                           "bytes": self.wire.last, "body": body})
-        if not ok and anchor["drift"] != "unresolved":
-            raise RuntimeError("read of %s: %s" % (anchor["anchor"], json.dumps(body)))
-        return {"anchor": anchor["anchor"], "drift": anchor["drift"], "pinned": body["text"] if ok else None}
+        """The code at a pin, or None when the mirror does not have the pin's commit, which
+        is the one thing an unresolved pin may mean here. The server must say so itself, as
+        `not_found`: any other failure is an error, not an absent commit. Code that comes
+        must come from the pin's own repository, file and commit."""
+        args = {"anchor": anchor["anchor"]}
+        ok, body, _ = self.server.call("read", args)
+        self.calls.append({"tool": "read", "args": args, "ok": ok, "bytes": self.wire.last, "body": body})
+        if not ok:
+            if anchor["drift"] != "unresolved" or body.get("error", {}).get("code") != "not_found":
+                raise RuntimeError("read of %s, drift %s: %s" % (anchor["anchor"], anchor["drift"], json.dumps(body)))
+            return {"anchor": anchor["anchor"], "drift": anchor["drift"], "pinned": None}
+        loc = body["loc"]
+        if ("code://%s/%s" % (loc.get("repo"), loc.get("path")), loc.get("commit")) != place_of(anchor["anchor"]):
+            raise RuntimeError("read of %s gave the code of another place: %s" % (anchor["anchor"], json.dumps(loc)))
+        if body["truncated"] or unfinished(body):
+            raise RuntimeError("read of %s did not give the whole of it: %s" % (anchor["anchor"], json.dumps(body)))
+        return {"anchor": anchor["anchor"], "drift": anchor["drift"], "pinned": body["text"]}
 
     def cite(self, line):
         loc = line["loc"]
@@ -117,15 +161,18 @@ class Engineer(handoff.Reader):
         self.siblings = {}      # like the notes, asked for again with each question
         return super().answer(question)
 
+    def exact(self, args):
+        """One answer of a search that is not a question: every hit must hold what was asked."""
+        body = self.call("search", args)
+        if "match" in body:
+            raise RuntimeError("search %s gave hits that hold part of it: %s" % (json.dumps(args), body["match"]))
+        return body
+
     def pages(self, args):
         """Every hit of one search that looked at everything it was asked to."""
         hits = []
         for _ in range(handoff.MAX_PAGES):
-            body = self.call("search", args)
-            short = [k for k in ("partial", "unindexed", "skipped", "match") if body.get(k)]
-            if short:
-                raise RuntimeError("search %s was not complete: %s" % (
-                    json.dumps(args), json.dumps({k: body[k] for k in short})))
+            body = self.exact(args)
             hits += body["hits"]
             if not body["more"]:
                 return hits
@@ -143,7 +190,9 @@ class Engineer(handoff.Reader):
             typed = [h for h in hits if "line_id" in h["loc"] and h["line"]["category"] == kind]
             lines[kind] = sorted(h["loc"]["line_id"] for h in typed)
             strays[kind] = sorted(json.dumps(h["loc"], sort_keys=True) for h in hits if h not in typed)
-        body = self.call("search", {"query": query, "scope": ["notes"], "group_by": "kind"})
+        body = self.exact({"query": query, "scope": ["notes"], "group_by": "kind"})
+        if body["more"]:
+            raise RuntimeError("the categories of %r did not come in one answer" % query)
         # Hits in source files have no category; their group has the empty key.
         return {"lines": lines, "strays": strays,
                 "counts": {g["key"]: g["count"] for g in body["groups"] if g["key"]}}
@@ -165,7 +214,11 @@ class Engineer(handoff.Reader):
         }
 
     def has_commit(self, repository, commit):
-        ok, body, _ = self.server.call("read", {"repo": repository, "commit": commit})
+        args = {"repo": repository, "commit": commit}
+        ok, body, _ = self.server.call("read", args)
+        self.calls.append({"tool": "read", "args": args, "ok": ok, "bytes": self.wire.last, "body": body})
+        if ok and (body["loc"].get("repo"), body["loc"].get("commit")) != (repository, commit):
+            raise RuntimeError("read of commit %s gave another: %s" % (commit, json.dumps(body["loc"])))
         if not ok and body.get("error", {}).get("code") != "not_found":
             raise RuntimeError("read of commit %s: %s" % (commit, json.dumps(body)))
         return ok
@@ -196,6 +249,7 @@ def main():
             out["kinds"] = engineer.kinds(probes["kinds"]["query"], probes["kinds"]["of"])
             out["phrases"] = {p: engineer.phrase(p, probes["repository"]) for p in probes["phrases"]}
             out["commits"] = {c: engineer.has_commit(probes["repository"], c) for c in probes["commits"]}
+            out["calls"] = engineer.calls
     finally:
         code = server.close()
         timer.cancel()
