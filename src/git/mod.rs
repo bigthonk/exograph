@@ -494,8 +494,10 @@ impl GiveUp {
     }
 }
 
-/// As [`cancel_when`], for work that is given up through `work`: git subprocesses end,
-/// and [`keep`] keeps nothing.
+/// From now on, once `work` is given up, this thread starts no git subprocess, and
+/// [`keep`] keeps nothing. Unlike [`cancel_when`] this kills none that is running: a git
+/// that is killed while it writes a mirror leaves its lock files, and the server that
+/// goes on would find them at every later fetch.
 pub(crate) fn give_up_when(work: Arc<GiveUp>) {
     GIVE_UP.with(|slot| *slot.borrow_mut() = Some(work));
 }
@@ -516,7 +518,11 @@ fn cancelled() -> bool {
         slot.borrow()
             .as_ref()
             .is_some_and(|flag| flag.load(Ordering::Relaxed))
-    }) || GIVE_UP.with(|slot| slot.borrow().as_ref().is_some_and(|work| work.given_up()))
+    })
+}
+
+fn given_up() -> bool {
+    GIVE_UP.with(|slot| slot.borrow().as_ref().is_some_and(|work| work.given_up()))
 }
 
 /// True when `url` is fetched over ssh: `ssh://...`, or the `user@host:path` form.
@@ -647,6 +653,11 @@ where
         .first()
         .map(|a| a.to_string_lossy().into_owned())
         .unwrap_or_default();
+    if given_up() {
+        return Err(Error::git(format!(
+            "git {shown} was not started: its result is no longer wanted"
+        )));
+    }
     let mut child = cmd
         .spawn()
         .map_err(|e| Error::git(format!("could not run system git ({shown}): {e}")))?;
@@ -680,9 +691,7 @@ where
             let _ = child.kill();
             let _ = child.wait();
             return Err(Error::git(if stopped {
-                format!(
-                    "git {shown} was stopped because the server is closing or no longer wants it"
-                )
+                format!("git {shown} was stopped because the server is closing")
             } else {
                 format!(
                     "git {shown} did not finish within {} seconds and was stopped",
@@ -830,8 +839,10 @@ mod tests {
             thread
         });
         giving_up.expect("not given up yet").join().unwrap();
-        assert!(cancelled());
         assert_eq!(keep(|| ()), None);
+        assert!(!cancelled(), "a git that runs is left to end");
+        let e = run_git(None, ["version"], None, LOCAL_LIMIT).unwrap_err();
+        assert!(e.to_string().contains("was not started"), "{e}");
     }
 
     /// GC-7: a new vault is created with no hooks and no fsmonitor, as every other

@@ -187,10 +187,11 @@ stamped with the client's agent and with you.
 
 To index code as well, run `exograph init --repo .` in a repository, or give clone URLs
 with `--repo`. Later, add a `[[repo]]` table to `~/exograph/exograph.toml`. Running
-servers follow the file without a restart, and clone and index in the background: within
-seconds, or once the sync or the round of asking the remotes that is under way ends. Every command uses `~/exograph` unless
-`--root` or `EXOGRAPH_ROOT` names another root, and running `init` again only registers
-clients: it never rewrites `exograph.toml`. `exograph init --help` lists the options.
+servers follow the file without a restart, and clone and index in the background: usually
+within seconds, though a server that is busy with other repositories finishes those
+first. Every command uses `~/exograph` unless `--root` or `EXOGRAPH_ROOT` names another
+root, and running `init` again only registers clients: it never rewrites `exograph.toml`.
+`exograph init --help` lists the options.
 
 **Try the demo,** if you like. It needs a checkout of this repository and Python 3.9 or
 later: `demo/setup --fresh && demo/tour` seeds an invented company and runs the story in

@@ -598,7 +598,7 @@ impl Lease {
     /// holder's. As good as [`Lease::still_held`], which on systems other than Unix
     /// cannot tell a new lock file from the old one.
     pub(crate) fn check(&self) -> Result<()> {
-        #[cfg(test)]
+        #[cfg(all(test, unix))]
         testkit::maybe_lose(&self.path);
         if self.still_held() {
             return Ok(());

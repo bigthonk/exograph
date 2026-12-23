@@ -1183,8 +1183,10 @@ mod tests {
         );
     }
 
-    /// Whenever a pass finds the lease lost, it stops, and the index of the new holder is
-    /// as it was. Each pass is run once for each of its checks.
+    /// Whenever a pass finds the lease lost, it stops, and what it was about to write or
+    /// delete is as it was. Each pass is run once for each of its checks. On Unix, where a
+    /// lease can tell that its lock file was replaced.
+    #[cfg(unix)]
     #[test]
     fn a_pass_that_loses_its_lease_at_any_check_changes_nothing() {
         let (_tmp, mut repo, t) = fixture();
@@ -1209,7 +1211,8 @@ mod tests {
         let index = || {
             let catalog = Catalog::open_ro(&t.root).unwrap().conn;
             let shard = Shard::open_ro(&t.root, id).unwrap().conn;
-            (rows(&catalog, "repo_ref"), rows(&shard, "head"))
+            let catalog = ["repo_ref", "meta", "note"].map(|table| rows(&catalog, table));
+            (catalog, rows(&shard, "head"))
         };
         let mirrored = || {
             let mirror = Mirror::open(&t.root.mirror_path(id)).unwrap();
@@ -1235,6 +1238,12 @@ mod tests {
         ];
         for (name, checks, pass) in passes {
             for nth in 1..=checks {
+                if name == "removal" {
+                    // What the last round deleted is there again.
+                    sync_all(&t.root, &t.lease(), &SyncOptions::default()).unwrap();
+                }
+                // Every round has something new to say of the vault too.
+                t.write_note(&format!("{name}-{nth}.md"), "# New\n\n- [fact] One line\n");
                 let (before, mirror) = (index(), mirrored());
                 let lease = t.lease();
                 crate::store::testkit::lose_lease_at(nth);
@@ -1244,11 +1253,14 @@ mod tests {
                 assert!(e.contains("the lease with it"), "{name} {nth}: {e}");
                 if ["catalog", "removal"].contains(&name) && nth > 2 {
                     // The catalog was committed while the lease was held. What is left
-                    // is deleting files, and no shard was.
-                    assert!(t.root.shard_path(id).exists());
-                    if name == "removal" {
-                        break;
-                    }
+                    // is deleting the shard, its directory and the one above, in turn.
+                    let shard = t.root.shard_path(id);
+                    let kept = |path: &std::path::Path, check| {
+                        assert_eq!(path.exists(), name == "catalog" || nth <= check);
+                    };
+                    kept(&shard, 3);
+                    kept(shard.parent().unwrap(), 4);
+                    kept(shard.parent().unwrap().parent().unwrap(), 5);
                     continue;
                 }
                 assert_eq!(index(), before, "{name} {nth}");
@@ -1256,9 +1268,17 @@ mod tests {
                     assert_eq!(mirrored(), mirror, "{name} {nth}");
                 }
             }
+            if name == "removal" {
+                sync_all(&t.root, &t.lease(), &SyncOptions::default()).unwrap();
+            }
+            t.write_note(&format!("{name}-last.md"), "# New\n\n- [fact] One line\n");
+            let before = index();
             let lease = t.lease();
             crate::store::testkit::lose_lease_at(checks + 1);
             pass(&lease).expect(name);
+            if name != "removal" {
+                assert_ne!(index(), before, "{name} does something here");
+            }
             assert!(
                 !crate::store::testkit::lease_was_lost(),
                 "{name}: more checks"

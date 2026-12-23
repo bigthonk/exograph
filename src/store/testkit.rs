@@ -48,7 +48,7 @@ pub const AGENT: &str = "test-agent";
 /// more tables appends them and calls [`TestRoot::with_config`].
 pub const CONFIG_HEAD: &str = "schema = 2\norganisation = \"alex\"\n\n[people.alex]\n\n[agents.test-agent]\nowner = \"person:alex\"\n";
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 thread_local! {
     /// How many calls of `Lease::check` on this thread are left until the lease is lost.
     static LOSE_IN: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
@@ -56,18 +56,18 @@ thread_local! {
 
 /// From now on, the `nth` check of a lease on this thread (1 is the next) finds that the
 /// lock file was replaced, as after `rm -rf index/` and a new holder.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn lose_lease_at(nth: u32) {
     LOSE_IN.set(Some(nth));
 }
 
 /// Forgets [`lose_lease_at`]; true when the lease was lost by it.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn lease_was_lost() -> bool {
     LOSE_IN.take() == Some(0)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(super) fn maybe_lose(lock_file: &Path) {
     match LOSE_IN.get() {
         None | Some(0) => {}
