@@ -151,16 +151,14 @@ def together(binary, root, jobs, deadline):
 def measure(reports):
     """Retries, timeouts and seconds, for each writer and together."""
     tried = [r for r in reports if r["tries"]]
-    if not tried:
-        return {"writers": []}
-    began = min(r["tries"][0]["sent"] for r in tried)
-    first_answer = min(r["tries"][0]["answered"] for r in tried)
+    began = min((r["tries"][0]["sent"] for r in tried), default=0)
+    first_answer = min((r["tries"][0]["answered"] for r in tried), default=0)
     rows = [{"name": r["name"], "end": r["end"], "outcomes": [t["outcome"] for t in r["tries"]],
-             "retries": len(r["tries"]) - 1,
+             "retries": max(0, len(r["tries"]) - 1),
              "uncertain": sum(t["outcome"] == "uncertain" for t in r["tries"]),
              "timeouts": [t.get("why") for t in r["tries"]].count("timeout") + r["lost_reads"].count("timeout"),
              "lost_reads": len(r["lost_reads"]),
-             "seconds": round(r["tries"][-1]["answered"] - began, 3)} for r in tried]
+             "seconds": round(r["tries"][-1]["answered"] - began, 3) if r["tries"] else 0} for r in reports]
     return {"in_flight_together": sum(r["tries"][0]["sent"] < first_answer for r in tried),
             **{k: sum(r[k] for r in rows) for k in ("retries", "uncertain", "timeouts", "lost_reads")},
             "seconds": max(r["seconds"] for r in rows), "writers": rows}
@@ -280,7 +278,8 @@ class Evaluation:
         """A writer that repeats an uncertain write without looking. This must go wrong."""
         reports, found = self.race("Blind count", False, {"welding": {"fault": "reply lost", "blind": True}})
         problems = []
-        if {n for n, _ in found} != {"welding"} or not any("in the note 2 times" in t for _, t in found):
+        if sorted(found, key=str) != [("welding", "blind-count.md: its observation %s 2 times" % x)
+                             for x in ("is in the note", "was written")]:
             problems.append((None, "the checks were to find welding's line twice and nothing else: %r" % found))
         self.part("control: a blind repeat", problems, reports)
 
@@ -318,7 +317,13 @@ def main():
     if args.notes < 1:
         parser.error("--notes must be at least 1")
     binary = os.path.abspath(args.binary)
-    version = subprocess.run([binary, "--version"], capture_output=True, text=True, check=True).stdout.strip()
+    try:
+        out = open(args.out, "w") if args.out else None     # now, not after the work is done
+        version = subprocess.run([binary, "--version"], capture_output=True, text=True, check=True,
+                                 timeout=args.deadline).stdout.strip()
+    except (OSError, subprocess.SubprocessError) as e:
+        print("%s\nFAIL" % e)
+        sys.exit(1)
     print("%s; %d writers" % (version, len(STATIONS)))
 
     work = os.path.abspath(args.keep) if args.keep else tempfile.mkdtemp(prefix="exograph-writers-")
@@ -336,10 +341,10 @@ def main():
     finally:
         if not args.keep:
             shutil.rmtree(work, ignore_errors=True)
-    if args.out:
-        with open(args.out, "w") as f:
-            json.dump({"version": version, "deadline": args.deadline, "parts": e.parts}, f, indent=1)
-            f.write("\n")
+    if out:
+        with out:
+            json.dump({"version": version, "deadline": args.deadline, "parts": e.parts}, out, indent=1)
+            out.write("\n")
     failed = any(p["problems"] for p in e.parts)
     print("FAIL" if failed else "PASS")
     sys.exit(1 if failed else 0)

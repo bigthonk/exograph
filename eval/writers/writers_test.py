@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks the evaluation itself: the writers' rule, and that every check can fail.
+"""Checks the evaluation itself: the writers' rule, and that what it judges can fail.
 
     python3 eval/writers/writers_test.py
 
@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
@@ -85,6 +86,12 @@ class Rule(unittest.TestCase):
             s = Script([uncertain, LANDED])
             self.assertEqual(land(s), (["uncertain", "landed"], "landed"))
             self.assertEqual(s.sent, ["seen 1", "seen 2"])
+
+    def test_an_answer_without_its_fields_is_uncertain(self):
+        for answer in ((True, {"checksum": "new"}), (True, None), (False, None),
+                       (False, {"error": {"code": "stale_checksum"}})):
+            s = Script([answer, LANDED], mine=[2])
+            self.assertEqual((land(s), s.ended), ((["uncertain"], "found"), 1))
 
     def test_the_last_uncertain_write_is_settled_before_giving_up(self):
         self.assertEqual(land(Script([LOST], mine=[2]), retries=0), (["uncertain"], "found"))
@@ -202,6 +209,15 @@ class Client(unittest.TestCase):
         m = run.measure([r])
         self.assertEqual((m["retries"], m["timeouts"], m["lost_reads"]), (0, 3, 3))
 
+    def test_lost_reads_count_when_nobody_came_to_write(self):
+        r = self.report(["hang"] * 3)
+        self.assertEqual((r["tries"], run.measure([r])["timeouts"]), ([], 3))
+
+    def test_a_binary_that_is_not_there(self):
+        done = subprocess.run([sys.executable, os.path.join(HERE, "run.py"), "--binary", self.binary + "-not"],
+                              capture_output=True, text=True, timeout=60)
+        self.assertEqual((done.returncode, done.stdout.split("\n")[-2]), (1, "FAIL"), done.stderr)
+
     def test_a_server_that_never_starts_has_a_deadline_too(self):
         open(os.path.join(self.dir.name, "slow-start"), "w").close()
         self.assertEqual(self.report(["hang"] * 3)["lost_reads"], ["timeout"] * 3)
@@ -316,6 +332,29 @@ class Checks(unittest.TestCase):
             s.log[3]["before"] = s.log[2]["before"]
         self.caught(damage, "not made on the version before it", ["welding"])
 
+    def test_a_log_that_does_not_begin_with_the_common_version(self):
+        self.caught(lambda s: s.log[0].update(after="sha256:0"), "does not begin with the note")
+
+    def test_a_write_that_did_more_than_add_its_line(self):
+        self.caught(lambda s: s.log[-1].update(after="sha256:0"), "did not add its lines and nothing else", ["packing"])
+
+    def test_a_first_winner_that_is_not_first_in_the_log(self):
+        def damage(s):
+            s.reports[0]["tries"][0]["write_id"] = s.log[2]["id"]
+        self.caught(damage, "not the first write in the log", ["cutting"])
+
+    def test_a_line_that_landed_though_its_writer_was_told_it_is_stale(self):
+        def damage(s):
+            r = s.reports[3]
+            r["end"] = "found"
+            r["tries"][-1] = {"outcome": "stale", "expected": s.log[4]["before"], "checksum": s.log[4]["after"]}
+        self.caught(damage, "but it was told stale", ["painting"])
+
+        def uncertain(s):
+            s.reports[3].update(end="found")
+            s.reports[3]["tries"][-1] = {"outcome": "uncertain", "expected": s.log[4]["before"], "why": "timeout"}
+        self.assertEqual(self.after(uncertain), [])
+
     def test_a_write_on_a_version_never_read(self):
         self.caught(lambda s: s.log[4]["served"].update(notes=[]), "its session never read")
 
@@ -387,6 +426,54 @@ class Checks(unittest.TestCase):
         self.caught(lambda s: s.body["lines"].pop(), "gives 7 observations, the log 8")
         self.caught(lambda s: s.body["lines"][3].pop("write_id"), "gives the observation {")
         self.caught(lambda s: s.body["lines"][3].update(author=s.body["lines"][4]["author"]), "gives the observation {")
+
+
+def told(name, *outcomes, end="landed"):
+    return {"name": name, "end": end, "lost_reads": [], "tries": [
+        {"outcome": o, "sent": 0, "answered": 1} for o in outcomes]}
+
+
+class Judgements(unittest.TestCase):
+    """What `run.py` itself demands of a round, given what the round came to."""
+
+    def setUp(self):
+        self.e = run.Evaluation("binary", "root", 1)
+        quiet = mock.patch.object(run, "show")
+        quiet.start()
+        self.addCleanup(quiet.stop)
+
+    def problems(self, part, reports, found=()):
+        with mock.patch.object(self.e, "race", return_value=(reports, list(found))):
+            part()
+        return self.e.parts[-1]["problems"]
+
+    def test_two_uncertain_writes(self):
+        welding, packing = told("welding", "stale", "uncertain", end="found"), told("packing", "uncertain", "landed")
+        self.assertEqual(self.problems(self.e.uncertain, [welding, packing]), [])
+        for bad in ([told("welding", "uncertain", "landed"), packing], [welding, told("packing", "landed")],
+                    [welding, told("packing", "uncertain", end="found")]):
+            self.assertEqual(len(self.problems(self.e.uncertain, bad)), 1)
+
+    def test_the_control(self):
+        twice = [("welding", "blind-count.md: its observation is in the note 2 times"),
+                 ("welding", "blind-count.md: its observation was written 2 times")]
+        self.assertEqual(self.problems(self.e.control, [told("welding", "landed")], twice), [])
+        for found in ([], twice[:1], twice + [("welding", "another thing")], twice + [(None, "another thing")]):
+            self.assertEqual(len(self.problems(self.e.control, [told("welding", "landed")], found)), 1)
+
+    def test_a_writer_alone_on_its_note(self):
+        for outcomes, count in ((["landed"], 0), (["stale", "landed"], 7)):
+            with mock.patch.object(run, "open_note"), mock.patch.object(self.e, "judged", side_effect=lambda check: []), \
+                    mock.patch.object(run, "together", return_value=[told(s, *outcomes) for s in run.STATIONS]):
+                self.e.apart()
+            self.assertEqual(len(self.e.parts[-1]["problems"]), count)
+
+    def test_the_overlap(self):
+        with mock.patch.object(self.e, "judged", side_effect=lambda check: []):
+            for together, count in ((6, 1), (7, 0)):
+                self.e.parts.append({"race": True, "in_flight_together": together})
+                self.e.finish()
+                self.assertEqual(len(self.e.parts[-1]["problems"]), count)
 
 
 if __name__ == "__main__":

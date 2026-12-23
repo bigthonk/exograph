@@ -139,6 +139,8 @@ def attempt(memory, checksum):
             it.update(outcome="refused", why="%s: %s" % (error["code"], error["message"]))
     except Uncertain as e:
         it.update(outcome="uncertain", why=str(e))
+    except (KeyError, TypeError) as e:
+        it.update(outcome="uncertain", why="an answer without its fields: %s: %s" % (type(e).__name__, e))
     if it["outcome"] == "uncertain":
         memory.end()
     it["answered"] = time.monotonic()
@@ -154,7 +156,8 @@ def holds(text, observation, name):
 
 def land(memory, holds_mine, retries, meet, tries, blind=False):
     """Lands one line once. Adds each try to `tries` and returns how it ended: `landed` (the server said
-    so), `found` (a reread did, after an uncertain write), `refused` or `gave up`.
+    so), `found` (a reread did; `checks.py` accepts that only after an uncertain write),
+    `refused` or `gave up`.
 
     `meet` is the barrier: passed once before the first try, so that all go at once on one
     checksum, and once after it, so that the first round is over before anyone retries.

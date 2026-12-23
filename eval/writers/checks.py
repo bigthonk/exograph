@@ -162,6 +162,9 @@ def check_reports(vault, path, start, writers, reports):
             problems.append((r["name"], "%s: it %s: %s" % (
                 path, r["end"], r.get("why") or r["tries"][-1].get("why") or "still stale")))
             continue
+        if r["end"] == "found" and r["tries"][-1]["outcome"] != "uncertain":
+            problems.append((r["name"], "%s: its line is in the note, but it was told %s" % (
+                path, r["tries"][-1]["outcome"])))
         if r["tries"][0]["expected"] != checksum(start):
             problems.append((r["name"], "%s: it did not start from the common version" % path))
         for t in r["tries"]:

@@ -65,10 +65,16 @@ evaluation makes uncertain adds one.
 
 For each round: how many writers had begun to send before the first answer came, retries,
 uncertain writes, timeouts (of writes and reads), and the time from the first write to each
-writer's last answer. `--out` has every try with its times. Every call has a deadline, and a
-part that breaks down is a problem of that part: the rest still runs and is reported. These are not judged, with two exceptions. A timeout in the first round of a
-race of step 1 fails it, because that round is then not one success and six stale answers.
-And all seven writes must have overlapped in at least one of those races.
+writer's last answer. `--out` has every try with its times.
+
+How long a round takes is not judged, nor how many retries it needs within the bound. What
+is judged: the first round of a race in step 1 is one success and six stale answers, so a
+timeout there fails it; the two writers in step 2 meet the trouble meant for them and
+recover; in step 3 everyone lands on the first try; and all seven writes overlapped in at
+least one race of step 1.
+
+Every call has a deadline. A part that breaks down is a problem of that part: the rest
+still runs and is reported.
 
 A real timeout, far past what a write takes, can end a server between its log line and its
 note. The contract calls that log entry an abandoned write (5.2); the checks do not excuse
