@@ -82,6 +82,11 @@ jq --arg p "$person" --arg a "$agent" '
 | `"partial answer"` | Some fields are unavailable. Narrow the JSON argument to `{"verbosity":"detailed","repo":["<id>"]}` with one configured repository ID. The totals still cover all repositories. |
 | Other error or no output | Treat missing information as unknown. Check that the executable and `jq` are available, check local config access and record only the error code. |
 
+For `<id>` use the `id` in the repository's `[[repo]]` table. If omitted,
+Exograph derives it from the URL. For example, `https://github.com/BurntSushi/memchr.git`
+gives `github.com/BurntSushi/memchr`. If filtering returns `not_found`, check
+the ID and selected root.
+
 On a working test root, the original `server` fields included
 `"chain": ["person:alice", "agent:codex"]`, `"identity_trust": "local"` and
 `"write_vaults": ["person/alice", "org"]`. With both checks true, the default
@@ -108,7 +113,8 @@ An earlier `another exograph process is indexing this root` means a lease
 was busy then. Leave the lock alone, let the holder work and repeat the
 status check. A lock file's presence doesn't identify a holder or prove
 it's still busy. The two builds tested here both reported `exograph 0.1.0`.
-Check where the executable came from.
+The 0.1.0 release installer, Homebrew tap and `cargo install exograph`
+use the repository root build.
 
 | Build | Lease mentioned on refusal | Local Git repository |
 | --- | --- | --- |
@@ -140,5 +146,8 @@ chain, whether the private vault was writable by policy, whether registration
 was present, the observed role and the freshness category.
 Mark anything you couldn't check **unknown**. The call can't discover which
 process owns a lease, tell which settings a client loaded or verify a saved
-note. Once the entry and permissions match, verify that one assistant can
-connect before changing any other client.
+note.
+
+If the entry and permissions match but a client left open during setup
+still lacks the tools or shows an old chain, the next step after diagnosis
+is to restart just that client and compare its own `status` again.
