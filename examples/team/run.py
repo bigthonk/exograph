@@ -193,10 +193,13 @@ def searched(session, detail, known):
         found |= lines
         if "line_id" not in loc:
             titles.add(place)
-        elif detail == "detailed":
-            known[place, loc["line_id"]] = lines
+            continue
+        here = lines & set(LINES)       # the line that is this hit, not one quoted from elsewhere
+        if detail == "detailed":
+            known[place, loc["line_id"]] = here
         else:
-            found |= known.get((place, loc["line_id"])) or {"%s in %s" % place[::-1]}
+            here = known.get((place, loc["line_id"]), set())
+        found |= here or {"%s in %s" % place[::-1]}
     # A hit on a title alone is right only where the caller finds a line as well.
     found |= {"%s in %s" % place[::-1] for place in titles - {LINES[n][3:5] for n in found if n in LINES}}
     return found, set(body["vaults"])

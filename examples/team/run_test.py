@@ -66,7 +66,7 @@ class Broken(Root):
     def test_a_private_note_shared(self):
         found = self.problems(the_bot_for_bob=self.given("the bot for bob", "team/platform"))
         self.assertIn("the bot for bob: the vault: got 'team/platform', expected 'person/bob'", found)
-        self.assertRegex(found, r"person:alice: what a detailed search gives: got .*notes/reminder.md in team/platform")
+        self.assertRegex(found, r"(?m)^person:alice: what a detailed search gives: got .*notes/reminder.md in team/platform")
 
     def test_a_person_who_did_not_leave(self):
         found = self.problems(lambda: example.shutil.copyfile(
@@ -113,8 +113,8 @@ class Broken(Root):
                 body = {"error": dict(body["error"], message="person/alice exists")}
             return ok, body
         found = self.leaky(leak)
-        self.assertRegex(found, "person:bob: the vaults a detailed search names: got .*agent/alice-assistant")
-        self.assertRegex(found, "person:bob: what a detailed read gives: got .*notes/plans.md in person/alice")
+        self.assertRegex(found, "(?m)^person:bob: the vaults a detailed search names: got .*agent/alice-assistant")
+        self.assertRegex(found, "(?m)^person:bob: what a detailed read gives: got .*notes/plans.md in person/alice")
         self.assertIn("person:bob: the refusal for person/alice and for a vault that is not there", found)
         self.assertIn("person:bob: files changed by the write to person/alice: got ['person/alice/notes/refused.md']", found)
 
@@ -146,18 +146,30 @@ class Broken(Root):
                 return True, {"text": hers, "loc": {"vault": "person/alice"}, "vaults": ["person/alice"]}
             return ok, body
         found = self.leaky(leak)
-        self.assertRegex(found, "agent:release-bot: what a concise search gives: got .*alice's own, at ")
-        self.assertRegex(found, "agent:release-bot: what a concise search gives: got .*notes/plans.md in person/alice")
-        self.assertRegex(found, "agent:release-bot: the vaults a concise search names: got ")
-        self.assertRegex(found, "agent:release-bot: what a concise read gives: got alice's own")
-        self.assertNotRegex(found, "agent:release-bot: .* a detailed (search|read)")
+        self.assertRegex(found, "(?m)^agent:release-bot: what a concise search gives: got .*alice's own, at ")
+        self.assertRegex(found, "(?m)^agent:release-bot: what a concise search gives: got .*notes/plans.md in person/alice")
+        self.assertRegex(found, "(?m)^agent:release-bot: the vaults a concise search names: got ")
+        self.assertRegex(found, "(?m)^agent:release-bot: what a concise read gives: got alice's own")
+        self.assertNotRegex(found, "(?m)^agent:release-bot: .* a detailed (search|read)")
+
+    def test_a_search_that_leaks_only_when_detailed(self):
+        def leak(tool, args, ok, body):
+            if tool == "search" and args["verbosity"] == "detailed":
+                more = {"loc": {"vault": "person/alice", "note": "notes/plans.md", "line_id": "0" * 12}, "text": ["?"]}
+                hits = [dict(hit, extra=LINES["alice's own"][5]) for hit in body["hits"]]
+                return ok, dict(body, hits=hits + [more])
+            return ok, body
+        found = self.leaky(leak)
+        self.assertRegex(found, "(?m)^agent:release-bot: what a detailed search gives: got .*alice's own, at ")
+        self.assertRegex(found, "(?m)^agent:release-bot: what a detailed search gives: got .*, notes/plans.md in person/alice")
+        self.assertNotRegex(found, "(?m)^agent:release-bot: .* a (concise search|concise read|detailed read)")
 
     def test_an_error_that_quotes_the_callers_own_line(self):
         def leak(tool, args, ok, body):
             if tool == "read" and args["note"] == "notes/reminder.md":
                 return False, {"error": {"code": "not_found", "message": LINES["the bot for bob"][5]}}
             return ok, body
-        self.assertRegex(self.leaky(leak), "person:bob: what a detailed read gives: got .*notes/reminder.md in person/bob [(]Remind Bob")
+        self.assertRegex(self.leaky(leak), "(?m)^person:bob: what a detailed read gives: got .*notes/reminder.md in person/bob [(]Remind Bob")
 
     def test_a_server_that_quotes_a_private_line(self):
         hers = LINES["alice's own"][5]
@@ -171,9 +183,9 @@ class Broken(Root):
                 body = {"error": dict(body["error"], message="not yours: " + hers)}
             return ok, body
         found = self.leaky(leak)
-        self.assertRegex(found, "agent:release-bot: what a detailed search gives: got .*alice's own, at ")
-        self.assertRegex(found, "person:bob: what a detailed read gives: got .*alice's own, at notes/plans.md in person/bob")
-        self.assertRegex(found, r"person:bob: what a detailed read gives: got .*in person/alice \(not yours: ")
+        self.assertRegex(found, "(?m)^agent:release-bot: what a detailed search gives: got .*alice's own, at ")
+        self.assertRegex(found, "(?m)^person:bob: what a detailed read gives: got .*alice's own, at notes/plans.md in person/bob")
+        self.assertRegex(found, r"(?m)^person:bob: what a detailed read gives: got .*in person/alice \(not yours: ")
 
 
 class Works(Root):
