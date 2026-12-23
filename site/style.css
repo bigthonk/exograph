@@ -1,0 +1,663 @@
+/* One idea: a yellow thread on the product's own indigo. No web fonts, no images but the
+   favicon. Every colour is a token below. A pair used for text goes in the list in
+   tests/site.rs, which checks its contrast. */
+
+:root {
+  color-scheme: light dark;
+  --field: #3529c4;
+  --on-field: #ffffff;
+  --thread: #ffc928;
+  --on-thread: #17123f;
+  --paper: #ffffff;
+  --on-paper: #17123f;
+  --paper-muted: #4c4870;
+  --stated: #dff3e6;
+  --on-stated: #0b5a3a;
+  --guess: #ffe9c7;
+  --on-guess: #713f00;
+  --bg: #ffffff;
+  --ink: #17123f;
+  --muted: #4c4870;
+  --code: #efeefc;
+  --link: #3529c4;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --field: #281d9c;
+    --bg: #100d26;
+    --ink: #f1f0fb;
+    --muted: #bdb9dc;
+    --code: #1d1940;
+    --link: #b3adff;
+  }
+}
+
+* {
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 17px/1.55 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  overflow-x: clip;
+}
+
+.band {
+  max-width: 1180px;
+  margin-inline: auto;
+  padding: clamp(40px, 6vw, 80px) max(5vw, 18px);
+}
+
+/* A running stitch between plain sections. */
+section.band {
+  position: relative;
+}
+
+section.band + section.band::before {
+  content: "";
+  position: absolute;
+  inset: 0 max(5vw, 18px) auto;
+  border-top: 4px dashed var(--thread);
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  letter-spacing: -0.02em;
+  line-height: 1.08;
+  text-wrap: balance;
+}
+
+h1 {
+  font-size: clamp(2.6rem, 6.4vw, 4.6rem);
+  font-weight: 800;
+  letter-spacing: -0.04em;
+  line-height: 1;
+}
+
+h2 {
+  font-size: clamp(1.9rem, 4vw, 2.9rem);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+}
+
+h3 {
+  margin-top: 2.2rem;
+  font-size: 1.35rem;
+  font-weight: 700;
+}
+
+p {
+  max-width: 66ch;
+  margin: 1rem 0 0;
+}
+
+.lead {
+  font-size: 1.15rem;
+}
+
+.small {
+  color: var(--muted);
+  font-size: 0.94rem;
+}
+
+a {
+  color: var(--link);
+  text-underline-offset: 0.18em;
+}
+
+:focus-visible {
+  outline: 3px solid var(--link);
+  outline-offset: 3px;
+}
+
+main:focus {
+  outline: none;
+}
+
+code,
+pre {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.92em;
+}
+
+:not(pre) > code {
+  overflow-wrap: anywhere;
+}
+
+pre {
+  margin: 1.2rem 0 0;
+  padding: 16px 18px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-radius: 10px;
+  background: var(--code);
+  line-height: 1.8;
+}
+
+pre code {
+  font-size: inherit;
+}
+
+mark {
+  padding: 2px 4px;
+  border-radius: 4px;
+  background: var(--thread);
+  color: var(--on-thread);
+}
+
+.skip {
+  position: absolute;
+  left: 12px;
+  top: -80px;
+  z-index: 2;
+  padding: 12px 16px;
+  background: var(--thread);
+  color: var(--on-thread);
+}
+
+.skip:focus {
+  top: 12px;
+}
+
+.skip:focus-visible {
+  outline-color: var(--on-field);
+}
+
+/* Indigo ground: the header, the first screen and the footer. */
+
+.field {
+  background: var(--field);
+  color: var(--on-field);
+}
+
+.field a,
+.field .small {
+  color: inherit;
+}
+
+.field :focus-visible,
+.field:focus-visible {
+  outline-color: var(--thread);
+}
+
+.top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 24px;
+  padding-block: 14px 0;
+}
+
+.name {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  font-size: 1.2rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 22px;
+}
+
+nav a,
+.foot a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.92fr);
+  align-items: center;
+  gap: 32px clamp(32px, 6vw, 88px);
+  padding-top: clamp(24px, 4vw, 48px);
+}
+
+.pitch > p {
+  font-size: 1.15rem;
+}
+
+.pitch > .small {
+  font-size: 1rem;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 1.6rem;
+}
+
+.field .button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 52px;
+  padding: 0 22px;
+  border: 2px solid var(--thread);
+  border-radius: 999px;
+  background: var(--thread);
+  color: var(--on-thread);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.field .quiet {
+  background: transparent;
+  color: var(--on-field);
+}
+
+.field .button:hover {
+  text-decoration: underline;
+}
+
+.field .button:focus-visible {
+  outline-color: var(--on-field);
+}
+
+/* The thread: slips of paper with a hole each, and one strand sewn through them. */
+
+.thread {
+  margin: 0;
+}
+
+.thread ol {
+  isolation: isolate;
+  display: grid;
+  gap: 40px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.slip {
+  position: relative;
+  padding: 14px 20px 16px;
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--on-paper);
+}
+
+.slip.right {
+  margin-right: 7%;
+  padding-right: 54px;
+}
+
+.slip.left {
+  margin-left: 7%;
+  padding-left: 54px;
+}
+
+/* The hole, in the middle of the slip's edge. */
+.slip::after {
+  content: "";
+  position: absolute;
+  top: calc(50% - 10px);
+  width: 20px;
+  height: 20px;
+  border: 5px solid var(--thread);
+  border-radius: 50%;
+  background: var(--field);
+}
+
+.slip.right::after {
+  right: 18px;
+}
+
+.slip.left::after {
+  left: 18px;
+}
+
+/* Behind every slip, so the strand is seen only between them. It joins the middles of two
+   slips of about the same height; what is off by a little is hidden. */
+.strand {
+  position: absolute;
+  z-index: -1;
+  left: 28px;
+  bottom: 50%;
+  width: calc(100% - 56px);
+  height: calc(100% + 40px);
+  overflow: visible;
+  pointer-events: none;
+}
+
+.strand path {
+  fill: none;
+  stroke: var(--thread);
+  stroke-width: 5;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.slip p {
+  margin: 0;
+}
+
+.who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.94rem;
+}
+
+.next .who {
+  display: block;
+}
+
+.tag {
+  padding: 0 9px;
+  border-radius: 999px;
+  background: var(--stated);
+  color: var(--on-stated);
+  font-size: 0.85rem;
+}
+
+.tag.guess {
+  background: var(--guess);
+  color: var(--on-guess);
+}
+
+.slip .line {
+  margin-top: 2px;
+  font-size: 1.3rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+}
+
+.slip s {
+  text-decoration-thickness: 2px;
+}
+
+.then {
+  color: var(--paper-muted);
+  font-size: 0.94rem;
+}
+
+.slip.next {
+  background: var(--thread);
+  color: var(--on-thread);
+}
+
+.slip.next .then {
+  color: var(--on-thread);
+}
+
+.slip.next::after {
+  border-color: var(--field);
+  background: var(--thread);
+}
+
+.thread figcaption {
+  margin-top: 16px;
+  font-size: 0.94rem;
+}
+
+/* Questions */
+
+.asks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 26px 48px;
+  margin: 1.2rem 0 0;
+}
+
+dt {
+  font-weight: 700;
+}
+
+.asks dt {
+  font-size: 1.15rem;
+}
+
+dd {
+  margin: 4px 0 0;
+}
+
+/* Install: the thread's own colour, edge to edge. */
+
+.sun {
+  background: var(--thread);
+  color: var(--on-thread);
+}
+
+.sun a,
+.sun .small {
+  color: inherit;
+}
+
+.sun :focus-visible {
+  outline-color: var(--on-thread);
+}
+
+.sun pre {
+  background: var(--on-thread);
+  color: var(--paper);
+}
+
+.routes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px 32px;
+  margin-top: 1.6rem;
+}
+
+.route:first-child {
+  grid-column: 1 / -1;
+}
+
+.route h3 {
+  margin-top: 0;
+}
+
+.route p {
+  font-size: 1rem;
+}
+
+pre.big {
+  display: inline-block;
+  max-width: 100%;
+  font-size: 1.5rem;
+}
+
+.copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.copy button {
+  min-height: 44px;
+  padding: 0 18px;
+  border: 2px solid var(--on-thread);
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+table {
+  width: 100%;
+  max-width: 640px;
+  margin-top: 1.6rem;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+caption {
+  padding-bottom: 6px;
+  font-weight: 700;
+  text-align: left;
+}
+
+thead {
+  position: absolute;
+  clip-path: inset(50%);
+}
+
+tbody th,
+td {
+  padding: 10px 16px 10px 0;
+  border-top: 1px solid var(--on-thread);
+  font-weight: 400;
+  vertical-align: baseline;
+}
+
+/* Data */
+
+.pair {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 32px clamp(32px, 6vw, 72px);
+  margin-top: 2rem;
+}
+
+.tree {
+  margin: 0;
+  padding: 24px;
+  border-radius: 12px;
+  background: var(--field);
+  color: var(--on-field);
+}
+
+.tree figcaption {
+  font-size: 1.1rem;
+  font-weight: 700;
+}
+
+.tree dl {
+  margin: 0;
+}
+
+.tree dt {
+  margin-top: 18px;
+  color: var(--thread);
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 1.1rem;
+}
+
+.tree dd {
+  padding-left: 18px;
+  border-left: 3px solid var(--thread);
+}
+
+.facts,
+.limits,
+.docs {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.facts li + li {
+  margin-top: 18px;
+}
+
+.facts b {
+  display: block;
+  font-size: 1.15rem;
+}
+
+.limits,
+.docs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 20px 48px;
+  margin-top: 1.8rem;
+}
+
+.docs a {
+  display: flex;
+  align-items: end;
+  min-height: 44px;
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+
+.foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 40px;
+  padding-block: 32px;
+}
+
+.foot p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 22px;
+  margin: 0;
+}
+
+.foot p:first-child {
+  display: block;
+  padding-block: 10px;
+}
+
+@media (max-width: 860px) {
+  .hero,
+  .routes,
+  .pair,
+  .asks {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  h1 {
+    font-size: clamp(2.4rem, 11vw, 4rem);
+  }
+
+  .hero {
+    padding-top: 20px;
+  }
+
+  nav {
+    gap: 0 18px;
+  }
+}
+
+@media (max-width: 480px) {
+  tbody tr {
+    display: grid;
+    padding-block: 10px;
+    border-top: 1px solid var(--on-thread);
+  }
+
+  tbody th,
+  td {
+    padding: 0;
+    border: 0;
+  }
+
+  tbody th {
+    font-weight: 700;
+  }
+}

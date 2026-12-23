@@ -8,6 +8,8 @@
 //! Nothing here can panic on input. A tool's failure is a value ([`ToolError`]); there
 //! is no unwinding to catch, so [`Tools::call`] must return its errors.
 
+use std::sync::Arc;
+
 use exo_access::Caller;
 use exo_json::{Map, ObjectBuilder, Value};
 
@@ -91,6 +93,12 @@ pub struct CallContext<'a> {
 pub trait Tools {
     /// The tool definitions: [`Catalog::contract`] for the eight of the contract.
     fn catalog(&self) -> &Catalog;
+
+    /// The same catalog, to list the tools while one of them runs. An implementation
+    /// that holds it behind an `Arc` gives that one.
+    fn shared_catalog(&self) -> Arc<Catalog> {
+        Arc::new(self.catalog().clone())
+    }
 
     /// Admit the entire operation, including validation and outcome recording.
     /// A hosted session can acquire a shared permit around `run_admitted`.
@@ -187,13 +195,91 @@ pub struct Step {
 
 /// Handles one message of a session.
 pub fn handle<T: Tools>(state: Session, message: Incoming, caller: Option<&Caller>, tools: &mut T) -> Step {
+    match begin(state, message, tools.catalog()) {
+        Begun::Done(step) => step,
+        Begun::Call(state, call) => {
+            let mut state = state;
+            let client = call.announce(&mut state);
+            let out = call.run(client.as_ref(), caller, tools);
+            Step { state, out: vec![out], fatal: None }
+        }
+    }
+}
+
+/// What [`begin`] made of a message.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Begun {
+    /// It is handled.
+    Done(Step),
+    /// It is a tool call, which has yet to run.
+    Call(Session, ToolCall),
+}
+
+/// A tool call read from a request: what is left to do is to run the tool.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToolCall {
+    id: RequestId,
+    name: String,
+    arguments: Map,
+    /// What the request's own `_meta` says the client is.
+    client: Option<ClientInfo>,
+    /// The protocol version the request is answered under, when one is known.
+    version: Option<String>,
+    modern: bool,
+}
+
+impl ToolCall {
+    /// Notes in the session what the request says the client is; what the session then
+    /// knows of it. For the call's own turn, so that calls say it in the order they run.
+    pub fn announce(&self, state: &mut Session) -> Option<ClientInfo> {
+        if let Some(client) = &self.client {
+            state.client = Some(client.clone());
+        }
+        state.client.clone()
+    }
+
+    /// Validates and runs the call ([`run_tool`]); the answer to the request.
+    pub fn run<T: Tools>(&self, client: Option<&ClientInfo>, caller: Option<&Caller>, tools: &mut T) -> Outgoing {
+        let context = CallContext {
+            given: &self.arguments,
+            client,
+            protocol_version: self.version.as_deref(),
+            request_id: &self.id,
+        };
+        self.answer(run_tool(tools, &self.name, &self.arguments, caller, &context))
+    }
+
+    /// The answer to the request when the call ended with `outcome`.
+    pub fn answer(&self, outcome: ToolResult) -> Outgoing {
+        Outgoing::Result { id: self.id.clone(), result: tool_result(outcome, self.modern) }
+    }
+}
+
+/// What a request gets before any tool runs.
+enum Reply {
+    Out(Outgoing),
+    Call(ToolCall),
+}
+
+impl Reply {
+    fn begun(self, state: Session) -> Begun {
+        match self {
+            Reply::Out(out) => Begun::Done(Step { state, out: vec![out], fatal: None }),
+            Reply::Call(call) => Begun::Call(state, call),
+        }
+    }
+}
+
+/// [`handle`] up to the point where a tool would run: everything but a tool call is
+/// answered here, without the session's tools, so also while one of them runs.
+pub fn begin(state: Session, message: Incoming, catalog: &Catalog) -> Begun {
     let mut state = state;
     match state.phase {
-        Phase::Failed => Step { state, out: Vec::new(), fatal: None },
+        Phase::Failed => Begun::Done(Step { state, out: Vec::new(), fatal: None }),
         Phase::Start => match message {
             Incoming::Request(request) => {
-                let out = start(&mut state, &request, caller, tools);
-                Step { state, out: vec![out], fatal: None }
+                let reply = start(&mut state, &request, catalog);
+                reply.begun(state)
             }
             other => {
                 state.phase = Phase::Failed;
@@ -203,65 +289,79 @@ pub fn handle<T: Tools>(state: Session, message: Incoming, caller: Option<&Calle
                     Incoming::Error { .. } => "an error response".to_string(),
                     Incoming::Request(_) => "a request".to_string(),
                 };
-                Step {
+                Begun::Done(Step {
                     state,
                     out: Vec::new(),
                     fatal: Some(format!(
                         "the MCP handshake failed: expect initialized request, but received {what}"
                     )),
-                }
+                })
             }
         },
         Phase::Open => match message {
             Incoming::Request(request) => {
-                let out = dispatch(&mut state, &request, caller, tools, false);
-                Step { state, out: vec![out], fatal: None }
+                let reply = dispatch(&mut state, &request, catalog, false);
+                reply.begun(state)
             }
-            // The server handles no notification: `initialized`, `cancelled` (a request
-            // is answered before the next message is read, so there is never one left
-            // to cancel), `progress` and unknown ones change nothing. It makes no
-            // request, so a response answers nothing.
+            // A session handles no notification: `initialized`, `progress` and unknown
+            // ones change nothing, and `cancelled` is the transport's, which knows the
+            // calls that wait (over stdio a request is answered before the next message
+            // is read, so there is never one left to cancel). It makes no request, so a
+            // response answers nothing.
             Incoming::Notification(_) | Incoming::Response { .. } | Incoming::Error { .. } => {
-                Step { state, out: Vec::new(), fatal: None }
+                Begun::Done(Step { state, out: Vec::new(), fatal: None })
             }
         },
     }
 }
 
+/// The id of the request that `message` cancels, when it is a `notifications/cancelled`.
+pub fn cancels(message: &Incoming) -> Option<RequestId> {
+    let Incoming::Notification(notification) = message else {
+        return None;
+    };
+    if notification.method != "notifications/cancelled" {
+        return None;
+    }
+    let params = notification.params.as_ref()?;
+    // As rmcp reads it: a reason that is no text makes the whole no cancel.
+    match params.get("reason") {
+        None | Some(Value::Null) | Some(Value::String(_)) => {}
+        Some(_) => return None,
+    }
+    RequestId::from_value(params.get("requestId")?)
+}
+
 /// A request before the session is open.
-fn start<T: Tools>(state: &mut Session, request: &Request, caller: Option<&Caller>, tools: &mut T) -> Outgoing {
+fn start(state: &mut Session, request: &Request, catalog: &Catalog) -> Reply {
     if request.method == "ping" {
-        return Outgoing::Result { id: request.id.clone(), result: Value::Object(Map::new()) };
+        return Reply::Out(Outgoing::Result { id: request.id.clone(), result: Value::Object(Map::new()) });
     }
     if initialize_params(request).is_some() {
         state.phase = Phase::Open;
-        return dispatch(state, request, caller, tools, true);
+        return dispatch(state, request, catalog, true);
     }
     let missing = missing_meta(&request.meta);
     let requested = match (meta_version(&request.meta), missing.is_empty()) {
         (Some(version), true) => version,
-        _ => return Outgoing::Error { id: Some(request.id.clone()), error: missing_meta_error(&missing) },
+        _ => {
+            return Reply::Out(Outgoing::Error { id: Some(request.id.clone()), error: missing_meta_error(&missing) });
+        }
     };
     if is_discover(request) {
-        return dispatch(state, request, caller, tools, false);
+        return dispatch(state, request, catalog, false);
     }
     if !SUPPORTED_VERSIONS.contains(&requested) {
-        return Outgoing::Error { id: Some(request.id.clone()), error: unsupported_version(requested) };
+        return Reply::Out(Outgoing::Error { id: Some(request.id.clone()), error: unsupported_version(requested) });
     }
     state.phase = Phase::Open;
     state.inline = true;
-    dispatch(state, request, caller, tools, false)
+    dispatch(state, request, catalog, false)
 }
 
 /// A request of an open session (and `initialize` or `server/discover` before it).
 /// `opening` is true for the `initialize` that opens the session.
-fn dispatch<T: Tools>(
-    state: &mut Session,
-    request: &Request,
-    caller: Option<&Caller>,
-    tools: &mut T,
-    opening: bool,
-) -> Outgoing {
+fn dispatch(state: &mut Session, request: &Request, catalog: &Catalog, opening: bool) -> Reply {
     let id = request.id.clone();
     let requested = meta_version(&request.meta);
     let version: Option<String> = match requested {
@@ -278,7 +378,7 @@ fn dispatch<T: Tools>(
     if initialize.is_none() {
         if let Some(requested) = requested {
             if !SUPPORTED_VERSIONS.contains(&requested) {
-                return Outgoing::Error { id: Some(id), error: unsupported_version(requested) };
+                return Reply::Out(Outgoing::Error { id: Some(id), error: unsupported_version(requested) });
             }
         }
         needs_meta = discover
@@ -290,7 +390,7 @@ fn dispatch<T: Tools>(
         if needs_meta {
             let missing = missing_meta(&request.meta);
             if !missing.is_empty() {
-                return Outgoing::Error { id: Some(id), error: missing_meta_error(&missing) };
+                return Reply::Out(Outgoing::Error { id: Some(id), error: missing_meta_error(&missing) });
             }
         }
     }
@@ -305,7 +405,7 @@ fn dispatch<T: Tools>(
             .field("capabilities", capabilities())
             .field("serverInfo", server_info(&state.server))
             .build();
-        return Outgoing::Result { id, result };
+        return Reply::Out(Outgoing::Result { id, result });
     }
     if discover {
         let mut versions = Vec::with_capacity(SUPPORTED_VERSIONS.len());
@@ -321,9 +421,9 @@ fn dispatch<T: Tools>(
             .field("cacheScope", "private")
             .field("_meta", meta)
             .build();
-        return Outgoing::Result { id, result };
+        return Reply::Out(Outgoing::Result { id, result });
     }
-    match request.method.as_str() {
+    let out = match request.method.as_str() {
         "ping" => {
             if legacy {
                 Outgoing::Result { id, result: Value::Object(Map::new()) }
@@ -332,7 +432,7 @@ fn dispatch<T: Tools>(
             }
         }
         "tools/list" => {
-            let listed = tools.catalog().listed().clone();
+            let listed = catalog.listed().clone();
             let result = if modern {
                 ObjectBuilder::new()
                     .field("resultType", "complete")
@@ -348,17 +448,14 @@ fn dispatch<T: Tools>(
         "tools/call" => {
             let result = match tool_call(request) {
                 Some((name, arguments)) => {
-                    if let Some(client) = meta_client(&request.meta) {
-                        state.client = Some(client);
-                    }
-                    let context = CallContext {
-                        given: &arguments,
-                        client: state.client.as_ref(),
-                        protocol_version: version.as_deref(),
-                        request_id: &request.id,
-                    };
-                    let outcome = run_tool(tools, name, &arguments, caller, &context);
-                    tool_result(outcome, modern)
+                    return Reply::Call(ToolCall {
+                        id,
+                        name: name.to_string(),
+                        arguments,
+                        client: meta_client(&request.meta),
+                        version,
+                        modern,
+                    });
                 }
                 // rmcp could not read the params as a call: a failed call that names
                 // the field, printed through a `serde_json::Value` and so with its keys
@@ -378,7 +475,8 @@ fn dispatch<T: Tools>(
             Outgoing::Result { id, result }
         }
         method => Outgoing::Error { id: Some(id), error: RpcError::method_not_found(method) },
-    }
+    };
+    Reply::Out(out)
 }
 
 /// Validates and runs one tool call: the name, the schema, the rules, then the tool.

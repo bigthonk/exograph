@@ -69,6 +69,12 @@ pub trait ToolSource: Send + Sync + 'static {
 
     fn open(&self, root_dir: &Path, config: &Config) -> Self::Set;
 
+    /// No write of the sessions it opened may begin after this, and one under way is
+    /// waited for a moment. A stdio server that gave up waiting for its call asks for it
+    /// before the process ends; over HTTP, [`ToolSource::stop_hosting`] does as much.
+    /// Nothing to do by default.
+    fn end_writes(&self, _root_dir: &Path, _config: &Config) {}
+
     /// `exograph sync` for a root already opened: `fetch` is false under
     /// `--no-fetch`, `repo` is `--repo`. `None` (the default) for a source that does not
     /// index: the command is then refused as not built. `Some(Err(e))` is a failure that
@@ -333,6 +339,10 @@ impl<S: ToolSet> Tools for SessionTools<S> {
 
     fn catalog(&self) -> &Catalog {
         &self.catalog
+    }
+
+    fn shared_catalog(&self) -> Arc<Catalog> {
+        self.catalog.clone()
     }
 
     fn call(&mut self, name: &str, args: &Map, caller: Option<&Caller>, context: &CallContext<'_>) -> ToolResult {

@@ -176,6 +176,21 @@ by name (`eval/setup_root.py`), and the session expects them to be there; and a 
 that moves while a script runs is fetched by its server, which then answers for a head
 the script did not read. Neither happened in the runs below.
 
+## The cold handoff
+
+`eval/handoff/` asks whether an agent can carry on from another with no chat between them:
+separate stdio sessions write a decision, a rejected alternative, a hunch, a next task and
+a correction, and another process then answers five questions, one of them deliberately
+unknown. Expected line ids are computed from the vault's files, not from any answer. It
+runs a committed case and one drawn from a new seed, again after rebuilding the index, and
+a control without the correction, which must fail. No model, no network, about ten seconds:
+
+```sh
+python3 eval/handoff/run.py
+```
+
+`eval/handoff/README.md` says what is scored and what is not. CI does not run it yet.
+
 ## Comparison set 2: a generated organisation
 
 `eval/compare/` scores systems with one agent loop (stage 3 in

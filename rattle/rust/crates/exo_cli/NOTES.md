@@ -89,10 +89,8 @@ fn main() -> std::process::ExitCode { exo_cli::run_process(its_crate::Source::ne
 Nothing in this crate changes. `run_process_with(Platform { tools, runner, shutdown })`
 also takes the two other seams below. `a_tools_crate_plugs_in_through_the_seam` tests it.
 
-What `serve` does not do, because it belongs to crates that are not built yet: the
-read set, closing running calls with a grace on stdio (calls
-run one at a time on the reading thread, so the end of input is seen after the last
-answer).
+Over stdio calls run one at a time on the reading thread, so the end of input is seen
+after the last answer.
 
 ## `status` without an index
 
@@ -119,14 +117,15 @@ has indexed it is not, and the tools crate answers `status` itself through the s
   pub trait Shutdown: Send + 'static {
       fn listen(&mut self) -> Result<()> { Ok(()) }
       fn wait(&mut self) -> Option<String>;
+      fn exit(&self) {}
   }
   ```
 
-  The HTTP launchers (`serve_http`, `serve --http` and `ui`) call `listen` once
-  before binding and give `wait` a thread. When it returns a name, the line `<name>: stopping` is logged
-  and `Hosted::shutdown` runs (refuse new requests, wait up to 35 s for calls in flight,
-  with a line that says so, end the accept loop), then `serve` returns and the exit code
-  is 0. The program cargo builds has `exo_platform::StopSignals` here, and stops as the
+  The stdio server and the HTTP launchers (`serve_http`, `serve --http` and `ui`) call
+  `listen` once before serving. Each gives `wait` a thread. When it returns a
+  name, the server logs `<name>: stopping`. Over HTTP, `Hosted::shutdown` refuses
+  new requests, waits up to 35 s for calls in flight and ends the accept loop.
+  The server exits with code 0. The program cargo builds has `exo_platform::StopSignals` here, and stops as the
   reference does but for difference 13. `NoSignals` returns `None`: the default disposition of SIGTERM and
   SIGINT then ends the process on the spot, without that grace. A Rattle binary would
   get the reference's behaviour with a `main` that makes the `Signals` first:
@@ -144,8 +143,12 @@ has indexed it is not, and the tools crate answers `status` itself through the s
   }
   ```
 
-- Over stdio the end of input is the ordinary end. A stop signal ends the process;
-  nothing is half-written, because no tool of this build writes.
+- Over stdio the end of input is the ordinary end, and a stop acts like it: the input
+  reads as ended from then on (`StoppableInput`), and the message being handled gets up to
+  35 s. A thread that waits for input cannot be interrupted, so then the waiting thread
+  stops the background work and calls `Shutdown::exit`. After the 35 s
+  `ToolSource::end_writes` closes the writes first. The native twin (`rt/crates/exo_cli`)
+  has no such stop.
 - No panic hook is installed (the reference prints `exograph: thread ... panicked`):
   Rattle's `panic::set_hook` takes a boxed closure, which the conventions steer away
   from, and nothing here is meant to panic.
@@ -256,10 +259,9 @@ the four that differ are differences 1, 3 and 8 below (three `serve` lines and o
    built**, with the bodies above. The binary `exograph` of the crate `exograph` has
    them all.
 5. **In a Rattle build `claude` and `codex` are not started** (`NoRunner`), and
-   SIGTERM and SIGINT end an HTTP server on the spot (`NoSignals`). The program cargo
-   builds registers both clients, and stops an HTTP server as difference 13 says. Over
-   stdio a signal ends the process on the spot in
-   both, where the reference waits for the calls it has read.
+   SIGTERM and SIGINT end a server on the spot (`NoSignals`). The Cargo program
+   registers both clients and handles signals over stdio as described above and
+   over HTTP as difference 13 describes.
 6. **Claude Desktop's directory** is chosen by `std::env::consts::OS == "macos"` at run
    time where the reference uses `cfg!(target_os = "macos")`: the same directory on each
    system, without a `cfg`.

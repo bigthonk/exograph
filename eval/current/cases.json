@@ -1,0 +1,68 @@
+[
+  {
+    "question": "Which day does the rota change?",
+    "query": "rota",
+    "history": ["org/operations.md:9", "org/operations.md:10"],
+    "valid": {
+      "org/operations.md:9": {"from": "2026-01-01", "to": "2026-03-01"},
+      "org/operations.md:10": {"from": "2026-03-01"}
+    },
+    "superseded_by": {"org/operations.md:9": ["org/operations.md:10"]},
+    "dates": [
+      {"as_of": "2026-02-28", "effective": ["org/operations.md:9"]},
+      {"as_of": "2026-03-01", "effective": ["org/operations.md:10"]},
+      {"as_of": "2026-03-02", "effective": ["org/operations.md:10"]}
+    ]
+  },
+  {
+    "question": "Who should receive pager alerts?",
+    "query": "pager",
+    "history": ["org/operations.md:11"],
+    "valid": {
+      "org/operations.md:11": {"from": "2026-01-01", "to": "2026-02-01"},
+      "org/revisions.md:9": {"from": "2026-02-01", "to": "2026-03-01"},
+      "org/revisions.md:10": {"from": "2026-03-01"}
+    },
+    "superseded_by": {
+      "org/operations.md:11": ["org/revisions.md:9"],
+      "org/revisions.md:9": ["org/revisions.md:10"]
+    },
+    "dates": [
+      {"as_of": "2026-01-31", "effective": ["org/operations.md:11"]},
+      {"as_of": "2026-02-01", "dated": [], "effective": ["org/revisions.md:9"]},
+      {"as_of": "2026-02-28", "dated": [], "effective": ["org/revisions.md:9"]},
+      {"as_of": "2026-03-01", "dated": [], "effective": ["org/revisions.md:10"]},
+      {"as_of": "2026-03-02", "dated": [], "effective": ["org/revisions.md:10"]}
+    ]
+  },
+  {
+    "question": "Which day is the drill?",
+    "query": "drill",
+    "history": ["org/operations.md:12", "org/operations.md:13"],
+    "valid": {
+      "org/operations.md:12": {"from": "2026-01-01", "to": "2027-01-01"},
+      "org/operations.md:13": {"from": "2027-01-01"}
+    },
+    "superseded_by": {"org/operations.md:12": ["org/operations.md:13"]},
+    "dates": [
+      {"as_of": "2026-12-31", "effective": ["org/operations.md:12"]},
+      {"as_of": "2027-01-01", "effective": ["org/operations.md:13"]},
+      {"as_of": "2027-01-02", "effective": ["org/operations.md:13"]}
+    ]
+  },
+  {
+    "question": "When does the briefing start?",
+    "query": "briefing",
+    "history": ["org/operations.md:14", "org/operations.md:15"],
+    "valid": {
+      "org/operations.md:14": {"from": "2026-01-01"},
+      "org/operations.md:15": {"from": "2026-02-01"}
+    },
+    "superseded_by": {},
+    "dates": [
+      {"as_of": "2026-01-31", "effective": ["org/operations.md:14"]},
+      {"as_of": "2026-02-01", "conflict": ["org/operations.md:14", "org/operations.md:15"]},
+      {"as_of": "2026-03-01", "conflict": ["org/operations.md:14", "org/operations.md:15"]}
+    ]
+  }
+]
