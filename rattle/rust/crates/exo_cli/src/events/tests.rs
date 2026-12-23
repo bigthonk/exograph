@@ -1,4 +1,8 @@
 use super::*;
+
+fn trace(root: &Path, caller: &Caller, args: &Map) -> ToolResult {
+    super::trace(root, caller, None, args)
+}
 use exo_access::{Chain, DirStore, OsRandom, credential};
 use std::fs;
 use std::os::unix::fs::MetadataExt;
@@ -257,6 +261,8 @@ fn hosted_rechecks_revocation_and_local_rechecks_the_configuration() {
     assert_eq!(next(&mut idle).retry, Some(1000));
     let mut local = open(&dir, &Map::new(), None);
     credential::revoke(&mut store, &issued.credential.id, crate::serve::now_unix()).unwrap();
+    let refused = super::trace(&dir, &alice, Some(&issued.token), &Map::new()).unwrap_err();
+    assert_eq!(refused.code, "refused");
     idle.checked = Instant::now() - RECHECK;
     assert_eq!(next(&mut idle).event.as_deref(), Some("denied"));
     fs::write(
@@ -325,6 +331,29 @@ fn a_slow_stream_gets_gap_then_the_first_remaining_call() {
     let mut replay = open(&dir, &map(r#"{"from":"oldest"}"#), None);
     assert_eq!(data(next(&mut replay))["seq"].as_u64(), Some(1));
     assert_eq!(next(&mut replay).event.as_deref(), Some("gap"));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn replay_restarts_from_delivery_when_access_and_generation_change() {
+    let dir = root();
+    let mut stream = open(&dir, &Map::new(), None);
+    call(&dir, "person:alice", "http", "status", "{}", "{}");
+    call(&dir, "person:alice", "http", "map", "{}", "{}");
+    flush();
+    assert_eq!(data(next(&mut stream))["tool"].as_str(), Some("status"));
+    assert!(!stream.pending.is_empty());
+    fs::remove_file(dir.join("index/events-v1.rattle")).unwrap();
+    fs::write(
+        dir.join("exograph.toml"),
+        ORG.replace("person:alice", "person:bob"),
+    )
+    .unwrap();
+    call(&dir, "person:alice", "http", "read", "{}", "{}");
+    flush();
+    stream.checked = Instant::now() - RECHECK;
+    assert_eq!(next(&mut stream).event.as_deref(), Some("reset"));
+    assert_eq!(data(next(&mut stream))["tool"].as_str(), Some("read"));
     fs::remove_dir_all(dir).unwrap();
 }
 

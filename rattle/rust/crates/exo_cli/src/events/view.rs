@@ -10,6 +10,7 @@ use exo_mcp::ToolError;
 
 use super::{items, record, store::Row, text};
 
+#[derive(PartialEq)]
 pub(super) struct Viewer {
     chain: Vec<Value>,
     agents: Vec<String>,

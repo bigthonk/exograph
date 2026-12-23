@@ -44,21 +44,65 @@ impl<T: ToolSet> Entry<T> {
 
 pub(crate) struct Sessions<T: ToolSet> {
     entries: Mutex<Vec<Entry<T>>>,
-    readers: Mutex<usize>,
+    readers: Slots,
+    pub(crate) calls: Arc<CallSlots>,
+}
+
+// A server shares these limits between MCP and Inspector sessions. Aggregate
+// routes have their own budget so that a slow graph cannot starve tool reads.
+pub(crate) struct CallSlots {
+    reads: Slots,
+    writes: Slots,
+}
+
+impl CallSlots {
+    pub(crate) fn admit(&self, name: &str) -> Option<Permit<'_>> {
+        match name {
+            "graph" | "activity" | "review" => None,
+            "note_append" | "review/accept" | "review/correct" | "review/dismiss" => {
+                Some(self.writes.take())
+            }
+            _ => Some(self.reads.take()),
+        }
+    }
+}
+
+struct Slots {
+    limit: usize,
+    used: Mutex<usize>,
     available: std::sync::Condvar,
 }
 
-// Release permits on unwinding as well as a normal return. An interrupted
-// write may have reached the vault, so its composer cannot be used again.
-struct Reader<'a, T: ToolSet>(&'a Sessions<T>);
+impl Slots {
+    fn new(limit: usize) -> Self {
+        Self {
+            limit,
+            used: Mutex::new(0),
+            available: std::sync::Condvar::new(),
+        }
+    }
 
-impl<T: ToolSet> Drop for Reader<'_, T> {
+    fn take(&self) -> Permit<'_> {
+        let mut used = lock(&self.used);
+        while *used >= self.limit {
+            used = self.available.wait(used).unwrap_or_else(|e| e.into_inner());
+        }
+        *used += 1;
+        Permit(self)
+    }
+}
+
+// Release permits on unwinding as well as a normal return.
+pub(crate) struct Permit<'a>(&'a Slots);
+
+impl Drop for Permit<'_> {
     fn drop(&mut self) {
-        *lock(&self.0.readers) -= 1;
+        *lock(&self.0.used) -= 1;
         self.0.available.notify_one();
     }
 }
 
+// An interrupted write may have reached the vault, so its composer cannot be used again.
 struct Turn<'a, T: ToolSet> {
     sessions: &'a Sessions<T>,
     tools: Arc<Mutex<SessionTools<T>>>,
@@ -96,23 +140,17 @@ impl<T: ToolSet> Sessions<T> {
     pub(crate) fn new() -> Self {
         Self {
             entries: Mutex::new(Vec::new()),
-            readers: Mutex::new(0),
-            available: std::sync::Condvar::new(),
+            readers: Slots::new(4),
+            calls: Arc::new(CallSlots {
+                reads: Slots::new(28),
+                writes: Slots::new(4),
+            }),
         }
     }
 
     /// The index-wide read routes have a separate budget of four concurrent calls.
     pub(super) fn read(&self, run: impl FnOnce() -> ToolResult) -> ToolResult {
-        let mut readers = lock(&self.readers);
-        while *readers >= 4 {
-            readers = self
-                .available
-                .wait(readers)
-                .unwrap_or_else(|e| e.into_inner());
-        }
-        *readers += 1;
-        drop(readers);
-        let _permit = Reader(self);
+        let _permit = self.readers.take();
         #[cfg(panic = "unwind")]
         {
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(run))
@@ -124,11 +162,15 @@ impl<T: ToolSet> Sessions<T> {
 
     fn sweep(&self) -> std::sync::MutexGuard<'_, Vec<Entry<T>>> {
         let mut entries = lock(&self.entries);
+        Self::expire(&mut entries);
+        entries
+    }
+
+    fn expire(entries: &mut Vec<Entry<T>>) {
         entries.retain(|entry| {
             entry.active > 0
                 || (!entry.closed && (entry.id.is_none() || entry.used.elapsed() < WRITE_IDLE))
         });
-        entries
     }
 
     pub(super) fn reap(&self) {
@@ -163,14 +205,20 @@ impl<T: ToolSet> Sessions<T> {
     }
 
     pub(super) fn close(&self, owner: &str, id: &str) -> ToolResult {
-        let mut entries = self.sweep();
-        for entry in entries.iter_mut() {
-            if !entry.closed && entry.owner == owner && entry.id.as_deref() == Some(id) {
+        // An owner may still close an idle session up to the next sweep.
+        let mut entries = lock(&self.entries);
+        let target = entries
+            .iter_mut()
+            .find(|entry| !entry.closed && entry.owner == owner && entry.id.as_deref() == Some(id));
+        let result = match target {
+            Some(entry) => {
                 entry.closed = true;
-                return Ok(Value::Object(Map::new()));
+                Ok(Value::Object(Map::new()))
             }
-        }
-        Err(missing())
+            None => Err(missing()),
+        };
+        Self::expire(&mut entries);
+        result
     }
 
     pub(super) fn run(
@@ -222,7 +270,9 @@ impl<T: ToolSet> Sessions<T> {
         if entry.active > MAX_WAITING {
             return Err((
                 403,
-                ToolError::refused("too many calls waiting in this session"),
+                ToolError::refused(&format!(
+                    "this session already has {MAX_WAITING} tool calls waiting behind the one running; send this call again once one of them has been answered"
+                )),
             ));
         }
         entry.writing |= writing;
@@ -242,13 +292,17 @@ impl<T: ToolSet> Sessions<T> {
 }
 
 /// Enforced here before MCP's schema and write path. A person can never set a model.
-pub(super) fn ui_write(caller: &Caller, args: &mut Map) -> Result<(), ToolError> {
+pub(super) fn check_writer(caller: &Caller) -> Result<(), ToolError> {
     if caller.chain.len() != 1 || !caller.actor().is_person() {
         return Err(ToolError::refused(&format!(
             "the UI writes only as a person, a chain of one person:<name>; {} is not one: an agent writes over MCP",
             caller.chain
         )));
     }
+    Ok(())
+}
+
+pub(super) fn ui_write(args: &mut Map) -> Result<(), ToolError> {
     args.remove("model");
     if let Some(lines) = args.get("observations").and_then(Value::as_array) {
         for (i, line) in lines.iter().enumerate() {
@@ -275,6 +329,38 @@ mod tests {
     fn tools() -> SessionTools<NoTools> {
         let catalog = crate::serve::contract_catalog().unwrap();
         SessionTools::broken(catalog, std::path::Path::new("."), "test")
+    }
+
+    #[test]
+    fn tools_and_triage_share_slots_separately_from_aggregates() {
+        let sessions = Sessions::<NoTools>::new();
+        let calls = &sessions.calls;
+        let permits: Vec<_> = [
+            "note_append",
+            "review/accept",
+            "review/correct",
+            "review/dismiss",
+        ]
+        .iter()
+        .map(|name| calls.admit(name).unwrap())
+        .collect();
+        assert_eq!(*lock(&calls.writes.used), calls.writes.limit);
+        let _read = calls.admit("review/draft").unwrap();
+        let _status = calls.admit("status").unwrap();
+        assert!(calls.admit("graph").is_none());
+        assert_eq!(*lock(&calls.reads.used), 2);
+        drop(permits);
+        assert_eq!(*lock(&calls.writes.used), 0);
+    }
+
+    #[test]
+    fn delete_can_reach_an_idle_composer_before_the_next_sweep() {
+        let sessions = Sessions::new();
+        let opened = sessions.open("one", "line", tools()).unwrap();
+        let id = opened["session"].as_str().unwrap();
+        lock(&sessions.entries)[0].used = Instant::now() - WRITE_IDLE;
+        sessions.close("one", id).unwrap();
+        assert!(sessions.close("one", id).is_err());
     }
 
     #[test]
@@ -328,7 +414,7 @@ mod tests {
         let sessions = Sessions::new();
         let result = sessions.read(|| panic!("interrupted read"));
         assert_eq!(result.unwrap_err().code, "internal");
-        assert_eq!(*lock(&sessions.readers), 0);
+        assert_eq!(*lock(&sessions.readers.used), 0);
         let opened = sessions.open("one", "line", tools()).unwrap();
         let id = opened["session"].as_str().unwrap();
         let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

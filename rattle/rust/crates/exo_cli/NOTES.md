@@ -272,7 +272,7 @@ the four that differ are differences 1, 3 and 8 below (three `serve` lines and o
    `exo_access`'s words (`expected an object`), not `serde_json`'s
    (`expected value at line 1 column 1`). That text comes from `exo_access`.
 9. **`status` on an indexed root** has no index to read (see above).
-10. **No panic hook**, no descriptor count. Vault commits in hosted mode are the tool
+10. **No panic hook**. Vault commits in hosted mode are the tool
     source's (`ToolSource::start_hosting`, `stop_hosting`; `exo_tools/NOTES.md`,
     "Hosted commits").
 11. Text that is not JSON (`call`'s arguments, a client's config) is refused when

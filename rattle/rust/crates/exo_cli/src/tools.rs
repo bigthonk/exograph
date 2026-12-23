@@ -36,9 +36,11 @@ pub struct SessionInfo<'a> {
 /// The tools of one session, behind the seam. One value serves one session and may
 /// keep what a session keeps between calls (the read set, the write count).
 pub trait ToolSet: Send + 'static {
-    /// Runs one tool, or answers `None` for a tool this set does not have. `name` is
-    /// one of the eight; `args` passed the schema and the rules and has every default.
-    /// Must not panic. The answer need not be sorted or cut: the caller does both.
+    /// Runs a tool or Inspector route, returning `None` for unsupported names.
+    /// The eight MCP tools receive validated arguments with defaults applied.
+    /// Inspector aggregates (graph, activity, review) and review/* actions
+    /// validate their own arguments and handle their own answer size and ordering.
+    /// Must not panic.
     fn call(
         &mut self,
         name: &str,
@@ -217,12 +219,13 @@ pub struct SessionTools<S: ToolSet> {
     /// config could not be read.
     open: Result<(Config, S), String>,
     via: Option<&'static str>,
+    slots: Option<Arc<crate::api::CallSlots>>,
 }
 
 impl<S: ToolSet> SessionTools<S> {
     /// A session over `root_dir` with `config` already read.
     pub fn new(catalog: Arc<Catalog>, root_dir: &Path, config: Config, set: S) -> SessionTools<S> {
-        SessionTools { catalog, root_dir: root_dir.to_path_buf(), roots: root_texts(root_dir), via: None, open: Ok((config, set)) }
+        SessionTools { catalog, root_dir: root_dir.to_path_buf(), roots: root_texts(root_dir), via: None, slots: None, open: Ok((config, set)) }
     }
 
     /// A session of a root whose config could not be read: every call is answered
@@ -233,12 +236,17 @@ impl<S: ToolSet> SessionTools<S> {
             root_dir: root_dir.to_path_buf(),
             roots: root_texts(root_dir),
             open: Err(why.to_string()),
-            via: None,
+            via: None, slots: None,
         }
     }
 
     pub(crate) fn via(mut self, transport: &'static str) -> Self {
         self.via = Some(transport);
+        self
+    }
+
+    pub(crate) fn with_slots(mut self, slots: Arc<crate::api::CallSlots>) -> Self {
+        self.slots = Some(slots);
         self
     }
 
@@ -272,6 +280,7 @@ impl<S: ToolSet> SessionTools<S> {
     }
 
     fn run(&mut self, name: &str, args: &Map, caller: Option<&Caller>, context: &CallContext<'_>) -> ToolResult {
+        let _permit = self.slots.as_ref().and_then(|slots| slots.admit(name));
         let (config, set) = match &mut self.open {
             Ok((config, set)) => (config, set),
             Err(why) => return Err(ToolError::new("internal", why)),

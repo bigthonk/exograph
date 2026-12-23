@@ -68,7 +68,7 @@ fn read_error(_: std::io::Error) -> ToolError {
     ToolError::internal("could not read live activity")
 }
 
-pub fn trace(root: &Path, caller: &Caller, args: &Map) -> ToolResult {
+pub fn trace(root: &Path, caller: &Caller, token: Option<&str>, args: &Map) -> ToolResult {
     let include = own(args)?;
     let before =
         match text(args, "before") {
@@ -90,7 +90,7 @@ pub fn trace(root: &Path, caller: &Caller, args: &Map) -> ToolResult {
     // event. Give the local writer a chance to publish it before taking the
     // snapshot, but keep serving history even if the writer is stuck.
     store::drain(Duration::from_millis(100));
-    let viewer = Viewer::load(root, caller, None, include)?;
+    let viewer = Viewer::load(root, caller, token, include)?;
     let mut out = Map::new();
     let mut events = Vec::new();
     if let Some(mut file) = store::read(root, None).map_err(read_error)? {
@@ -176,6 +176,9 @@ pub struct Stream {
     opening: bool,
     ended: bool,
     cursor: Option<Cursor>,
+    // Resume at the last delivered item (or the original position) if reach changes.
+    delivered: Option<Cursor>,
+    snapshot: Option<store::Snapshot>,
     pending: VecDeque<Pending>,
 }
 
@@ -220,7 +223,9 @@ pub fn subscribe(
         beat: checked,
         opening: true,
         ended: false,
+        delivered: cursor.clone(),
         cursor,
+        snapshot: None,
         pending: VecDeque::new(),
     })
 }
@@ -228,21 +233,41 @@ pub fn subscribe(
 impl Stream {
     fn recheck(&mut self) -> Result<(), ToolError> {
         self.checked = Instant::now();
-        self.viewer = Viewer::load(
+        let viewer = Viewer::load(
             &self.root,
             &self.caller,
             self.token.as_deref(),
             self.include_ui,
         )?;
+        if viewer != self.viewer {
+            self.pending.clear();
+            self.snapshot = None;
+            self.cursor = self.delivered.clone();
+            self.viewer = viewer;
+        }
         Ok(())
     }
 
     fn fill(&mut self) -> Result<(), ToolError> {
-        let Some(mut file) = store::read(&self.root, self.cursor.as_ref()).map_err(read_error)?
-        else {
+        let newest = store::newest(&self.root).map_err(read_error)?;
+        if newest == self.cursor || newest.is_none() {
+            self.snapshot = None;
             return Ok(());
-        };
+        }
         self.recheck()?;
+        // Consume offsets once per replay, instead of rescanning the entire
+        // log for every bounded batch. A new epoch invalidates the snapshot.
+        let mut file = match self.snapshot.take() {
+            Some(file) if newest.as_ref().is_some_and(|n| n.epoch == file.head.epoch) => file,
+            _ => {
+                let Some(file) =
+                    store::read(&self.root, self.cursor.as_ref()).map_err(read_error)?
+                else {
+                    return Ok(());
+                };
+                file
+            }
+        };
         let head = file.head.clone();
         let (mut last, mut resume) = match &self.cursor {
             Some(c) if c.epoch == head.epoch => (c.seq.min(head.seq), true),
@@ -254,7 +279,9 @@ impl Stream {
         };
         let mut bytes = 0usize;
         let mut count = 0;
+        let mut visited = 0;
         for line in file.lines().rev() {
+            visited += 1;
             let line = line.map_err(read_error)?;
             let Some(row) = store::Row::parse(&line) else {
                 continue;
@@ -274,6 +301,9 @@ impl Stream {
             if count == 256 || bytes >= 1024 * 1024 {
                 break;
             }
+        }
+        if file.consume_oldest(visited) {
+            self.snapshot = Some(file);
         }
         if count == 0 && head.seq > last {
             if resume {
@@ -320,8 +350,14 @@ impl Stream {
             if self.pending.is_empty() {
                 self.fill()?;
             }
+            // A disk read can outlive the viewer check at the start of fill.
+            if !self.pending.is_empty() && self.checked.elapsed() >= RECHECK {
+                self.recheck()?;
+                continue;
+            }
             if let Some(item) = self.pending.pop_front() {
                 if let Some(event) = self.frame(item) {
+                    self.delivered = event.id.as_deref().and_then(Cursor::parse);
                     return Ok(Next::Event(event));
                 }
                 continue;

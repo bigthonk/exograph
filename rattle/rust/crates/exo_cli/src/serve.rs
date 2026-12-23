@@ -229,7 +229,7 @@ pub struct CliHost<S: ToolSource, L: Log> {
 impl<S: ToolSource, L: Log> CliHost<S, L> {
     pub(crate) fn ui_tools(&self, config: &Config) -> SessionTools<S::Set> {
         let set = self.source.open(&self.root_dir, config);
-        SessionTools::new(self.catalog.clone(), &self.root_dir, config.clone(), set).via("ui")
+        SessionTools::new(self.catalog.clone(), &self.root_dir, config.clone(), set).via("ui").with_slots(self.api.calls.clone())
     }
 
     pub fn new(root_dir: &Path, catalog: Arc<Catalog>, source: S, log: L) -> CliHost<S, L> {
@@ -269,7 +269,7 @@ impl<S: ToolSource, L: Log> Host for CliHost<S, L> {
         match Config::load(&self.root_dir) {
             Ok(config) => {
                 let set = self.source.open(&self.root_dir, &config);
-                SessionTools::new(self.catalog.clone(), &self.root_dir, config, set).via("http")
+                SessionTools::new(self.catalog.clone(), &self.root_dir, config, set).via("http").with_slots(self.api.calls.clone())
             }
             Err(e) => SessionTools::broken(self.catalog.clone(), &self.root_dir, &e.to_string()),
         }

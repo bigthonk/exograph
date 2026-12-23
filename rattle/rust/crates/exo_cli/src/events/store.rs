@@ -79,6 +79,11 @@ impl Snapshot {
         })
     }
 
+    pub(super) fn consume_oldest(&mut self, n: usize) -> bool {
+        self.offsets.truncate(self.offsets.len().saturating_sub(n));
+        !self.offsets.is_empty()
+    }
+
     fn empty() -> io::Result<Self> {
         let mut bytes = [0; 8];
         OsRandom.fill(&mut bytes).map_err(|_| ErrorKind::Other)?;
@@ -179,7 +184,6 @@ pub(super) fn read(root: &Path, known: Option<&Cursor>) -> io::Result<Option<Sna
     let mut offsets = Vec::new();
     let mut last = head.seq.saturating_add(1);
     let mut line = String::new();
-    let cutoff = millis().saturating_sub(KEEP_MS);
     for i in 0..=IN_ALL {
         line.clear();
         let n = reader.by_ref().take(ROW_BYTES).read_line(&mut line)?;
@@ -192,9 +196,9 @@ pub(super) fn read(root: &Path, known: Option<&Cursor>) -> io::Result<Option<Sna
         if i >= IN_ALL || row.seq == 0 || row.seq >= last || row.session.len() > 256 {
             return Ok(None);
         }
-        if row.time >= cutoff {
-            offsets.push((offset, n - 1));
-        }
+        // Prune on publication, as the reference does, so idle readers
+        // observe a stable snapshot until the next append.
+        offsets.push((offset, n - 1));
         last = row.seq;
         offset += n as u64;
     }
@@ -250,18 +254,54 @@ fn current(file: &File, dir: &Path) -> io::Result<bool> {
 fn append(root: &Path, batch: &[String]) -> io::Result<()> {
     let dir = root.join("index");
     let guard = lock(&dir)?;
+    remove_abandoned(&dir, &guard)?;
+    let generation = identity(&dir)?;
     let mut old = match read(root, None) {
         Ok(Some(file)) => file,
         Ok(None) => Snapshot::empty()?,
         Err(e) if e.kind() == ErrorKind::InvalidData => Snapshot::empty()?,
         Err(e) => return Err(e),
     };
-    publish(&dir, &guard, |file| old.add(file, batch, millis()))
+    publish(&dir, &guard, generation, |file| {
+        old.add(file, batch, millis())
+    })
+}
+
+fn identity(dir: &Path) -> io::Result<Option<(u64, u64)>> {
+    match fs::symlink_metadata(dir.join(EVENTS)) {
+        Ok(meta) if meta.is_file() => Ok(Some((meta.dev(), meta.ino()))),
+        Ok(_) => Err(ErrorKind::InvalidInput.into()),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+// The exclusive writer is the only process entitled to have a staging file.
+fn remove_abandoned(dir: &Path, guard: &File) -> io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(nonce) = name
+            .to_str()
+            .and_then(|n| n.strip_prefix("events-v1-"))
+            .and_then(|n| n.strip_suffix(".tmp"))
+        else {
+            continue;
+        };
+        if nonce.len() == 16 && exo_hash::is_lower_hex(nonce) && entry.file_type()?.is_file() {
+            if !current(guard, dir)? {
+                return Err(ErrorKind::InvalidData.into());
+            }
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+    Ok(())
 }
 
 fn publish(
     dir: &Path,
     guard: &File,
+    generation: Option<(u64, u64)>,
     write: impl FnOnce(&mut File) -> io::Result<()>,
 ) -> io::Result<()> {
     // Give this generation its own staging name. After creation, check that
@@ -280,7 +320,9 @@ fn publish(
             return Err(ErrorKind::InvalidData.into());
         }
         write(&mut file)?;
-        if !current(guard, dir)? {
+        // Deleting just the snapshot also resets history, even when the
+        // directory and writer lock survived a rebuild.
+        if !current(guard, dir)? || identity(dir)? != generation {
             return Err(ErrorKind::InvalidData.into());
         }
         fs::rename(&tmp, dir.join(EVENTS))
@@ -333,6 +375,7 @@ pub(super) fn enqueue(root: &Path, time: u64, session: &str, body: &Value) {
 }
 
 fn run(rx: Receiver<Job>) {
+    let mut warned = BTreeMap::<PathBuf, Instant>::new();
     while let Ok(first) = rx.recv() {
         let mut groups: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
         let mut size = 0usize;
@@ -342,8 +385,10 @@ fn run(rx: Receiver<Job>) {
         }
         for (root, batch) in groups {
             if append(&root, &batch).is_err() {
-                let previous = DROPPED.fetch_add(batch.len(), Ordering::Relaxed);
-                if previous == 0 {
+                DROPPED.fetch_add(batch.len(), Ordering::Relaxed);
+                warned.retain(|_, when| when.elapsed() < Duration::from_secs(60));
+                if !warned.contains_key(&root) {
+                    warned.insert(root, Instant::now());
                     let _ = std::io::stderr()
                         .lock()
                         .write_all(b"exograph: could not write live activity, dropping events\n");
@@ -380,8 +425,30 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
         append(&root, &[format!("{}\t\"new\"\t{{}}", millis())]).unwrap();
         let fresh = newest(&root).unwrap().unwrap();
-        assert!(publish(&dir, &old, |f| f.write_all(b"stale")).is_err());
+        assert!(publish(&dir, &old, None, |f| f.write_all(b"stale")).is_err());
         assert_eq!(newest(&root).unwrap(), Some(fresh));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn deleting_only_the_snapshot_blocks_a_stale_publication() {
+        let root = root();
+        let dir = root.join("index");
+        let call = format!("{}\t\"s\"\t{{}}", millis());
+        append(&root, &[call.clone()]).unwrap();
+        let guard = lock(&dir).unwrap();
+        let result = publish(&dir, &guard, identity(&dir).unwrap(), |f| {
+            f.write_all(b"old")?;
+            fs::remove_file(dir.join(EVENTS))
+        });
+        assert!(result.is_err());
+        assert!(newest(&root).unwrap().is_none());
+        drop(guard);
+        let abandoned = dir.join("events-v1-0123456789abcdef.tmp");
+        fs::write(&abandoned, "interrupted").unwrap();
+        append(&root, &[call]).unwrap();
+        assert!(!abandoned.exists());
+        assert_eq!(newest(&root).unwrap().unwrap().seq, 1);
         fs::remove_dir_all(root).unwrap();
     }
 

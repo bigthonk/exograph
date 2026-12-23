@@ -5,7 +5,7 @@ pub(crate) mod local;
 mod routes;
 mod session;
 
-pub(crate) use session::Sessions;
+pub(crate) use session::{CallSlots, Sessions};
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -156,9 +156,7 @@ impl<S: ToolSource, L: Log> Inspector<S, L> {
         }
     }
 
-    fn api(&self, access: Access, request: Request) -> Reply<S> {
-        // Use the same fresh configuration for reach, session metadata and the call,
-        // including an existing composer whose owner has lost access to a vault.
+    fn configuration(&self, access: &Access) -> Result<Config, Box<Reply<S>>> {
         let host = self.server.host();
         let config = match Config::load(&host.root_dir) {
             Ok(config) => config,
@@ -166,10 +164,11 @@ impl<S: ToolSource, L: Log> Inspector<S, L> {
                 host.log(&format!(
                     "cannot read exograph.toml, refusing requests: {e}"
                 ));
-                return error(
+                let error = ToolError::internal("the server's config cannot be read");
+                return Err(Box::new(Response::json(
                     503,
-                    ToolError::internal("the server's config cannot be read"),
-                );
+                    exo_json::to_vec(&error.to_json()),
+                )));
             }
         };
         if let Err(e) = exo_access::reach(&config.org, &access.caller.chain) {
@@ -177,9 +176,17 @@ impl<S: ToolSource, L: Log> Inspector<S, L> {
                 "{} may no longer act under exograph.toml: {e}",
                 access.caller.actor()
             );
-            return error(403, ToolError::refused(&host.public_text(&reason)));
+            return Err(Box::new(refused(403, &host.public_text(&reason))));
         }
-        self.route(access, request, config)
+        Ok(config)
+    }
+
+    fn api(&self, access: Access, request: Request) -> Reply<S> {
+        // Recheck on completion too: reach can change while the body arrives.
+        match self.configuration(&access) {
+            Ok(config) => self.route(access, request, config),
+            Err(response) => *response,
+        }
     }
 }
 
@@ -231,10 +238,17 @@ impl<S: ToolSource, L: Log> Handler for Inspector<S, L> {
                     )
                 }))
             }
-            Some(access) => Admission::Accept {
-                ticket: Ticket::Api(access),
-                max_body: BODY_LIMIT,
-            },
+            Some(access) => {
+                if self.local.is_some() {
+                    if let Err(response) = self.configuration(&access) {
+                        return Admission::Reject(*response);
+                    }
+                }
+                Admission::Accept {
+                    ticket: Ticket::Api(access),
+                    max_body: BODY_LIMIT,
+                }
+            }
         }
     }
 

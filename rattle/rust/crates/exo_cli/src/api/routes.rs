@@ -137,9 +137,8 @@ fn percent_decode(text: &str) -> Option<String> {
     while let Some(byte) = bytes.next() {
         out.push(match byte {
             b'%' => {
-                let hi = (bytes.next()? as char).to_digit(16)?;
-                let lo = (bytes.next()? as char).to_digit(16)?;
-                (hi * 16 + lo) as u8
+                let pair = [bytes.next()?, bytes.next()?];
+                u8::from_str_radix(std::str::from_utf8(&pair).ok()?, 16).ok()?
             }
             b'+' => b' ',
             other => other,
@@ -223,13 +222,13 @@ impl<S: ToolSource, L: Log> Inspector<S, L> {
                 Ok(args) => args,
                 Err(e) => return error(400, e),
             };
+            let token = if self.local.is_none() {
+                policy::bearer(head)
+            } else {
+                None
+            };
             match name {
                 "events" => {
-                    let token = if self.local.is_none() {
-                        policy::bearer(head)
-                    } else {
-                        None
-                    };
                     let last = head.header("last-event-id");
                     return match events::subscribe(&host.root_dir, caller, token, &args, last) {
                         Ok(stream) => Response {
@@ -245,7 +244,7 @@ impl<S: ToolSource, L: Log> Inspector<S, L> {
                         Err(e) => answer(Err(e)),
                     };
                 }
-                "trace" => return answer(events::trace(&host.root_dir, caller, &args)),
+                "trace" => return answer(events::trace(&host.root_dir, caller, token, &args)),
                 _ => return answer(host.api.read(|| run(&mut create(), name, &args, caller))),
             }
         }
@@ -274,7 +273,7 @@ impl<S: ToolSource, L: Log> Inspector<S, L> {
             );
         }
         let id = head.header("exograph-session");
-        if head.headers.count("exograph-session") != usize::from(id.is_some()) {
+        if id.is_none() && head.headers.get("exograph-session").is_some() {
             return error(404, session::missing());
         }
         let value = match arguments(&request.body) {
@@ -283,6 +282,9 @@ impl<S: ToolSource, L: Log> Inspector<S, L> {
         };
         let write = name == "note_append" || (triage && name != "review/draft");
         let result = host.api.run(&access.owner, id, write, create, |tools| {
+            if name == "note_append" {
+                session::check_writer(caller)?;
+            }
             let Value::Object(mut args) = value else {
                 return Err(ToolError::invalid(
                     "arguments",
@@ -290,7 +292,7 @@ impl<S: ToolSource, L: Log> Inspector<S, L> {
                 ));
             };
             if name == "note_append" {
-                session::ui_write(caller, &mut args)?;
+                session::ui_write(&mut args)?;
             }
             tools.refresh(&config);
             run(tools, name, &args, caller)

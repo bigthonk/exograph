@@ -94,49 +94,65 @@ pub(crate) fn serve<S: ToolSource, D: Shutdown>(
 fn open_browser(link: &str) -> Option<std::path::PathBuf> {
     use std::io::Write;
     use std::process::{Command, Stdio};
-    let name = exo_write::fsio::random_hex(&mut OsRandom, 8).ok()?;
+    let name = match exo_write::fsio::random_hex(&mut OsRandom, 8) {
+        Ok(name) => name,
+        Err(e) => {
+            StderrLog.line(&format!(
+                "could not open a browser: {e}; open the link above"
+            ));
+            return None;
+        }
+    };
     let path = std::env::temp_dir().join(format!("exograph-ui-{name}.html"));
     let mut file = match exo_write::fsio::new_private_file(&path) {
         Ok(file) => file,
         Err(e) => {
             StderrLog.line(&format!(
-                "could not prepare a browser page: {e}; open the link above"
+                "could not open a browser: {e}; open the link above"
             ));
             return None;
         }
     };
-    let launch = || -> std::io::Result<()> {
+    let write_page = || -> std::io::Result<()> {
         // The URL consists only of the server's socket address and a hex token.
         writeln!(
             file,
             "<!doctype html><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"no-referrer\"><meta http-equiv=\"refresh\" content=\"0;url={link}\"><title>Exograph</title><a href=\"{link}\">Open Exograph</a>"
         )?;
         drop(file);
-        let opener = if cfg!(target_os = "macos") {
-            "open"
-        } else {
-            "xdg-open"
-        };
-        let mut child = Command::new(opener)
-            .arg(&path)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()?;
-        let cleanup = path.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_secs(60));
-            let _ = std::fs::remove_file(cleanup);
-            let _ = child.wait();
-        });
         Ok(())
     };
-    if let Err(e) = launch() {
+    if let Err(e) = write_page() {
         let _ = std::fs::remove_file(path);
         StderrLog.line(&format!(
             "could not open a browser: {e}; open the link above"
         ));
         return None;
+    }
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    match Command::new(opener)
+        .arg(&path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Ok(mut child) => {
+            // An opener can exit before the browser reads the redirect. Keep it
+            // private and available until the local server stops.
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
+        Err(_) => {
+            let _ = std::fs::remove_file(path);
+            StderrLog.line("could not open a browser; open the link above");
+            return None;
+        }
     }
     Some(path)
 }

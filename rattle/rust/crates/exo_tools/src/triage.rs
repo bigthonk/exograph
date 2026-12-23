@@ -34,15 +34,35 @@ fn malformed(why: &str) -> ToolError {
     )
 }
 
-fn fields(args: &Map, allowed: &[&str]) -> Result<()> {
-    if let Some(key) = args.unknown_key(allowed) {
-        let expected = match allowed {
-            ["title", "at"] => String::from("expected `title` or `at`"),
-            _ => format!("expected one of `{}`", allowed.join("`, `")),
-        };
-        return Err(malformed(&format!("unknown field `{key}`, {expected}")));
+fn unknown(key: &str, allowed: &[&str]) -> ToolError {
+    let expected = match allowed {
+        ["title", "at"] => String::from("expected `title` or `at`"),
+        _ => format!("expected one of `{}`", allowed.join("`, `")),
+    };
+    malformed(&format!("unknown field `{key}`, {expected}"))
+}
+
+// The reference converts a JSON value with sorted keys to a typed request.
+// Present fields are checked in that order before reporting missing fields.
+fn present(args: &Map, allowed: &[&str]) -> Result<Vec<Value>> {
+    let mut keys: Vec<_> = args.keys().collect();
+    keys.sort_unstable();
+    let mut supplied = Vec::new();
+    for key in keys {
+        if !allowed.contains(&key) {
+            return Err(unknown(key, allowed));
+        }
+        match key {
+            "sources" => supplied = sources(args)?,
+            "text" | "unsourced" => {
+                optional(args, key)?;
+            }
+            _ => {
+                required(args, key)?;
+            }
+        }
     }
-    Ok(())
+    Ok(supplied)
 }
 
 /// Match the request deserializer's diagnostic for a value of the wrong type.
@@ -86,7 +106,20 @@ fn sources(args: &Map) -> Result<Vec<Value>> {
         let Some(source) = item.as_object() else {
             return Err(unexpected(item, "struct SourceRequest"));
         };
-        fields(source, &["title", "at"])?;
+        // API v1 ReviewSource is an object, including when the source has no location.
+        let mut keys: Vec<_> = source.keys().collect();
+        keys.sort_unstable();
+        for key in keys {
+            match key {
+                "title" => {
+                    required(source, key)?;
+                }
+                "at" => {
+                    optional(source, key)?;
+                }
+                _ => return Err(unknown(key, &["title", "at"])),
+            }
+        }
         out.push(
             ObjectBuilder::new()
                 .field("title", required(source, "title")?)
@@ -104,18 +137,11 @@ struct Line<'a> {
 }
 
 pub fn answer(ctx: &mut Ctx<'_>, route: &str, args: &Map) -> ToolResult {
-    match route {
-        "review/draft" => fields(args, &DRAFT_FIELDS)?,
-        "review/correct" | "review/accept" | "review/dismiss" => fields(args, &WRITE_FIELDS)?,
+    let sources = match route {
+        "review/draft" => present(args, &DRAFT_FIELDS)?,
+        "review/correct" | "review/accept" | "review/dismiss" => present(args, &WRITE_FIELDS)?,
         _ => return Err(not_found("no such review route")),
-    }
-    // The reference deserializes present fields before checking which required
-    // fields were omitted.
-    for key in ["vault", "note", "line_id", "expected_checksum"] {
-        if args.contains_key(key) {
-            required(args, key)?;
-        }
-    }
+    };
     let line = Line {
         vault: required(args, "vault")?,
         note: required(args, "note")?,
@@ -129,7 +155,6 @@ pub fn answer(ctx: &mut Ctx<'_>, route: &str, args: &Map) -> ToolResult {
     }
     let expected = required(args, "expected_checksum")?;
     let text = optional(args, "text")?;
-    let sources = sources(args)?;
     let unsourced = optional(args, "unsourced")?;
     if route == "review/correct" && text.unwrap_or("").is_empty() {
         return Err(invalid(
@@ -597,6 +622,14 @@ mod tests {
 
     #[test]
     fn malformed_requests_fail_before_curation() {
+        let mut partial = Map::new();
+        partial.insert("sources", Value::Null);
+        assert!(
+            present(&partial, &WRITE_FIELDS)
+                .unwrap_err()
+                .message
+                .ends_with("expected a sequence")
+        );
         let mut args = request("Ledger", "- [fact] A gap");
         args.insert("line_id", 42);
         let error = required(&args, "line_id").unwrap_err();
