@@ -20,3 +20,13 @@ to Setup, and can I come back?
 
 `journeys.e2e.ts` and `npm test -- src/welcome` cover it. Before the change the first-run
 screen did not mention Setup.
+
+**shell-3.** Nothing is saved yet. Can I get from the first screen to a decision of mine,
+see why it holds and what it replaced, and find it on the map?
+
+- Add a memory is one press from every view, and Correct a memory is in the palette.
+- The earlier line stays on disk as it was. Cancel writes nothing, and gives focus back.
+- A stale edit keeps the draft beside what changed, and writes nothing until saved again.
+
+Run `cd ui && npm run e2e -- first-memory.e2e.ts`. Before the change no view, key or
+command led to quick capture.

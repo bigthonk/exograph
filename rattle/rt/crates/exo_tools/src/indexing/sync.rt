@@ -232,11 +232,12 @@ pub fn sync_vault(root_dir: &Path, config: &Config) -> Result<VaultSync> {
         out.drifted = drifted(&mut engine, targets.as_slice());
     }
     let bytes = exo_notes_rt::codec::encode(index);
-    // The stamp goes away first and comes back last, so a stamp never sits beside
-    // another run's index.
+    // The stamp goes away first and comes back last, and names the index it is for: a
+    // process that lost the lease with `index/` may still be writing the same two files.
     let _ = std::fs::remove_file(store::vault_stamp_path(root_dir));
     write_replacing(&store::vault_index_path(root_dir), bytes.as_slice())?;
-    write_replacing(&store::vault_stamp_path(root_dir), stamp.as_bytes())?;
+    let stored = crate::shared::notes::stored_stamp(stamp.as_str(), bytes.as_slice());
+    write_replacing(&store::vault_stamp_path(root_dir), stored.as_bytes())?;
     Ok(out)
 }
 

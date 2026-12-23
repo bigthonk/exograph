@@ -10,29 +10,74 @@ use exo_git_rt::Oid;
 use crate::shared::err::{Result, io};
 use crate::shared::store::{RepoState, index_dir, repo_dir, state_magic};
 
-/// Writes a file whole: a temporary file beside it (`<name>.tmp`), renamed into place.
+/// Writes a file whole: a temporary file beside it (`<name>.<process id>.tmp`), renamed
+/// into place. The name holds the process id, because after `rm -rf index/` two
+/// processes can write the same file at once (`Lease::still_held`). Processes in two
+/// containers can have one id. Then a rename can fail, and a session still takes only the
+/// index that the stamp names. The directories it has to make are open to their owner
+/// only (0700), and so is the file (0600), however open the umask (`docs/CONTRACT.md`,
+/// section 1).
 #[unconfined]
 #[partial]
 pub fn write_replacing(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write as _;
     match path.parent() {
-        Some(dir) => match std::fs::create_dir_all(dir) {
+        Some(dir) => match exo_write_rt::fsio::create_private_dir_all(dir) {
             Ok(()) => {}
             Err(e) => return Err(io(format!("create {}", dir.display()).as_str(), &e)),
         },
         None => {}
     }
     let mut tmp = path.as_os_str().to_os_string();
-    tmp.push(".tmp");
+    tmp.push(format!(".{}.tmp", std::process::id()).as_str());
     let tmp = PathBuf::from(tmp);
-    match std::fs::write(&tmp, bytes) {
-        Ok(()) => {}
+    let mut file = match new_private_file(&tmp) {
+        Ok(file) => file,
+        // What is under the name now is not this call's to remove.
         Err(e) => return Err(io(format!("write {}", tmp.display()).as_str(), &e)),
+    };
+    match file.write_all(bytes) {
+        Ok(()) => {}
+        Err(e) => {
+            // What was written of it would stay: the next process has another name.
+            let _ = std::fs::remove_file(&tmp);
+            return Err(io(format!("write {}", tmp.display()).as_str(), &e));
+        }
     }
     match std::fs::rename(&tmp, path) {
         Ok(()) => Ok(()),
         Err(e) => {
             let _ = std::fs::remove_file(&tmp);
             Err(io(format!("rename to {}", path.display()).as_str(), &e))
+        }
+    }
+}
+
+/// A new file at `path` that only its owner can read and write (0600). What a run
+/// that was stopped left at `path` is removed first, so the file is this call's own
+/// (`O_EXCL`): it never keeps the mode of an older file, and is never opened through
+/// a link.
+#[unconfined]
+#[partial]
+fn new_private_file(path: &Path) -> std::io::Result<std::fs::File> {
+    let _ = std::fs::remove_file(path);
+    exo_write_rt::fsio::new_private_file(path)
+}
+
+/// Copies the file `from` to a new file `to` that only its owner can read and write
+/// (0600), whatever the mode of `from`. What is at `to` already is left as it is, and
+/// the copy fails. The file of a copy that fails part way is removed, if it can be.
+#[unconfined]
+#[partial]
+pub(crate) fn copy_private(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut source = std::fs::File::open(from)?;
+    let mut file = exo_write_rt::fsio::new_private_file(to)?;
+    match std::io::copy(&mut source, &mut file) {
+        Ok(_) => Ok(()),
+        Err(e) => {
+            // Part of a copy, in a file this call made: none is better.
+            let _ = std::fs::remove_file(to);
+            Err(e)
         }
     }
 }
@@ -67,13 +112,14 @@ impl Lease {
     #[unconfined]
     #[partial]
     pub fn try_acquire(root_dir: &Path) -> Result<Option<Lease>> {
+        use std::os::unix::fs::OpenOptionsExt as _;
         let dir = index_dir(root_dir);
-        match std::fs::create_dir_all(&dir) {
+        match exo_write_rt::fsio::create_private_dir_all(&dir) {
             Ok(()) => {}
             Err(e) => return Err(io(format!("create {}", dir.display()).as_str(), &e)),
         }
         let path = lease_path(root_dir);
-        let file = match std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path) {
+        let file = match std::fs::OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).open(&path) {
             Ok(file) => file,
             Err(e) => return Err(io(format!("open {}", path.display()).as_str(), &e)),
         };
@@ -242,8 +288,9 @@ pub fn sweep_refs(repo_dir: &Path, kept: &[PathBuf]) {
     }
 }
 
-/// Copies the files of `from` (no directories) into `to`. Best effort: what cannot
-/// be copied is left out, and the caller copes with a partial copy.
+/// Copies the files of `from` (no directories) into `to`, which is made open to its
+/// owner only, as the copies are. Best effort: what cannot be copied is left out, and
+/// the caller copes with a partial copy.
 #[unconfined]
 #[partial]
 pub fn copy_flat_dir(from: &Path, to: &Path) {
@@ -251,7 +298,7 @@ pub fn copy_flat_dir(from: &Path, to: &Path) {
         Ok(entries) => entries,
         Err(_) => return,
     };
-    match std::fs::create_dir_all(to) {
+    match exo_write_rt::fsio::create_private_dir_all(to) {
         Ok(()) => {}
         Err(_) => return,
     }
@@ -262,7 +309,7 @@ pub fn copy_flat_dir(from: &Path, to: &Path) {
         };
         let path = entry.path();
         if path.is_file() {
-            let _ = std::fs::copy(&path, to.join(entry.file_name()));
+            let _ = copy_private(&path, &to.join(entry.file_name()));
         }
     }
 }

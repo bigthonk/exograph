@@ -299,9 +299,14 @@ pub trait Lister {
 }
 
 impl Lister for Fetcher {
-    /// Over git's smart HTTP protocol (`exo_smart`), with the stall timeout and the
-    /// transfer limit of a fetch.
+    /// Ask through the same transport as the next fetch.
     fn list(&mut self, url: &str, prefixes: &[&str]) -> core::result::Result<Option<Listing>, String> {
+        if let Some(git) = self.git {
+            let listed = git
+                .list(url, prefixes, false, Some(&|| self.stopped()))
+                .map_err(|e| format!("git: {e}"))?;
+            return Ok(Some(listing_of(&listed)));
+        }
         let secure = match exo_smart::parse_url(url) {
             Ok(parsed) => parsed.secure,
             Err(exo_smart::FetchError::Unsupported(_)) => return Ok(None),
@@ -406,6 +411,10 @@ pub fn poll<L: Lister>(root_dir: &Path, config: &Config, _lease: &Lease, skip: &
             Ok(true) => polled.behind.push(repo.id.clone()),
             Ok(false) => {}
             Err(message) => {
+                // A cancelled listing says nothing about this or the remaining remotes.
+                if lister.fetcher().is_some_and(|f| f.stopped()) {
+                    break;
+                }
                 let mut state = read(root_dir, &repo.id);
                 state.fail(now, &message);
                 let _ = write(root_dir, &repo.id, &state);

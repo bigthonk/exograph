@@ -1,0 +1,13 @@
+schema = 2
+organisation = "tidewater"
+
+[people.mira]
+teams = ["survey"]
+
+[people.jonas]
+teams = ["survey"]
+
+[legacy]
+mira = "human"
+jonas = "human"
+wren = "ai"

@@ -1,0 +1,852 @@
+{
+ "about": "Inspector API v1. Local tools and human writes, then hosted calls by two people, a delegated agent and a second credential for the same person.",
+ "scenarios": [
+  {
+   "name": "identical paths in private vaults and independent browsing histories",
+   "steps": [
+    {
+     "file": "work/r/exograph.toml",
+     "text": [
+      "schema = 2",
+      "organisation = \"larkspur\"",
+      "[people.alice]",
+      "[people.bob]",
+      "[agents.narrow]",
+      "owner = \"person:alice\"",
+      "ceiling = [\"person\"]",
+      ""
+     ]
+    },
+    {
+     "file": "work/r/vaults/person/alice/memo.md",
+     "text": [
+      "---",
+      "title: Memo",
+      "---",
+      "# Memo",
+      "",
+      "## Observations",
+      "",
+      "- [fact] private aliceword #stated (by:alice 2026-12-01) (unsourced - demo) (2026-12-01)",
+      ""
+     ]
+    },
+    {
+     "file": "work/r/vaults/person/bob/memo.md",
+     "text": [
+      "---",
+      "title: Memo",
+      "---",
+      "# Memo",
+      "",
+      "## Observations",
+      "",
+      "- [fact] private bobword #stated (by:bob 2026-12-01) (unsourced - demo) (2026-12-01)",
+      ""
+     ]
+    },
+    {
+     "run": ["sync","--root","r","--no-fetch"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "ok": true,
+       "repos": [],
+       "vault": {"defects":2,"drifted":0,"lines":2,"notes":2,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     }
+    },
+    {
+     "ui": ["--root","r","--as","person:alice"],
+     "headers": {"content-type":"application/json","authorization":"Bearer {UI}"},
+     "requests": [
+      {
+       "path": "/api/session",
+       "method": "GET",
+       "expect": {
+        "status": "HTTP/1.1 200 OK",
+        "headers": ["content-type: application/json","cache-control: no-store","x-content-type-options: nosniff",""],
+        "json": {
+         "api": 1,
+         "caller": {"actor":"person:alice","chain":["person:alice"],"identity_trust":"local"},
+         "mode": "local",
+         "server": {"name":"exograph","version":"0.1.0"},
+         "tools": ["search","read","symbol","map","history","links","note_append","status"],
+         "vaults": {"read":["agent/narrow","org","person/alice"],"write":["person/alice","org"]}
+        }
+       }
+      },
+      {
+       "path": "/api/read",
+       "body": {"note":"memo.md"},
+       "expect": {
+        "status": "HTTP/1.1 200 OK",
+        "headers": ["content-type: application/json","cache-control: no-store","x-content-type-options: nosniff",""],
+        "json": {
+         "drift": [],
+         "loc": {
+          "checksum": "sha256:a99f4e8cf238f8926fb120381422467ce520e1794e7e4f5858054b788f4d8f42",
+          "note": "memo.md",
+          "vault": "person/alice"
+         },
+         "text": "---\ntitle: Memo\n---\n# Memo\n\n## Observations\n\n- [fact] private aliceword #stated (by:alice 2026-12-01) (unsourced - demo) (2026-12-01)\n",
+         "truncated": false,
+         "vaults": ["agent/narrow","org","person/alice"]
+        }
+       }
+      },
+      {
+       "path": "/api/search",
+       "body": {"query":"aliceword","scope":["notes"]},
+       "expect": {
+        "status": "HTTP/1.1 200 OK",
+        "headers": ["content-type: application/json","cache-control: no-store","x-content-type-options: nosniff",""],
+        "json": {
+         "hits": [
+          {
+           "by": {"actor":"person:alice","kind":"unknown"},
+           "loc": {
+            "checksum": "sha256:a99f4e8cf238f8926fb120381422467ce520e1794e7e4f5858054b788f4d8f42",
+            "line_id": "3d9e5385e727",
+            "lines": [8,8],
+            "note": "memo.md",
+            "vault": "person/alice"
+           },
+           "scope": "notes",
+           "score": 1.0
+          }
+         ],
+         "more": false,
+         "vaults": ["agent/narrow","org","person/alice"]
+        }
+       }
+      },
+      {
+       "path": "/api/map",
+       "body": {},
+       "expect": {
+        "status": "HTTP/1.1 200 OK",
+        "headers": ["content-type: application/json","cache-control: no-store","x-content-type-options: nosniff",""],
+        "json": {
+         "children": [],
+         "kind": "root",
+         "node": "",
+         "notes": [],
+         "truncated": false,
+         "vaults": ["agent/narrow","org","person/alice"]
+        }
+       }
+      },
+      {
+       "path": "/api/symbol",
+       "body": {"op":"definitions","name":"price"},
+       "expect": {
+        "status": "HTTP/1.1 404 Not Found",
+        "headers": ["content-type: application/json","cache-control: no-store","x-content-type-options: nosniff",""],
+        "json": {
+         "error": {
+          "code": "not_found",
+          "message": "no configured repository matches repo, so \"price\" was looked for nowhere"
+         }
+        }
+       }
+      },
+      {
+       "path": "/api/links",
+       "body": {"note":"memo.md"},
+       "expect": {
+        "status": "HTTP/1.1 200 OK",
+        "headers": ["content-type: application/json","cache-control: no-store","x-content-type-options: nosniff",""],
+        "json": {"edges":[],"more":false,"vaults":["agent/narrow","org","person/alice"]}
+       }
+      },
+      {
+       "path": "/api/history",
+       "body": {"op":"log"},
+       "expect": {
+        "status": "HTTP/1.1 200 OK",
+        "headers": ["content-type: application/json","cache-control: no-store","x-content-type-options: nosniff",""],
+        "json": {"commits":[],"more":false}
+       }
+      },
+      {
+       "path": "/api/status",
+       "body": "",
+       "expect": {
+        "status": "HTTP/1.1 200 OK",
+        "headers": ["content-type: application/json","cache-control: no-store","x-content-type-options: nosniff",""],
+        "json": {
+         "repos": [],
+         "server": {
+          "agent": "alice",
+          "chain": ["person:alice"],
+          "identity_trust": "local",
+          "principal": "larkspur",
+          "role": "indexer",
+          "schema": 1,
+          "vaults": ["agent/narrow","org","person/alice"],
+          "version": "0.1.0",
+          "write_vaults": ["person/alice","org"]
+         },
+         "totals": {"behind":0,"max_lag_seconds":0,"repos":0},
+         "vault": {
+          "defects": 1,
+          "drifted": 0,
+          "lines": 1,
+          "notes": 1,
+          "rejected_authors": 0,
+          "skipped": {"oversize":0,"unreadable":0}
+         }
+        }
+       }
+      },
+      {
+       "path": "/api/read",
+       "body": {"note":"missing.md"},
+       "expect": {
+        "status": "HTTP/1.1 404 Not Found",
+        "headers": ["content-type: application/json","cache-control: no-store","x-content-type-options: nosniff",""],
+        "json": {
+         "error": {
+          "code": "not_found",
+          "message": "no note has the path or the title \"missing.md\" (a title is matched whole, with case ignored only when no title matches exactly; frontmatter aliases are not looked at)"
+         }
+        }
+       }
+      },
+      {
+       "path": "/api/read",
+       "body": {"note":"memo.md","vault":"person/bob"},
+       "expect": {
+        "status": "HTTP/1.1 404 Not Found",
+        "headers": ["content-type: application/json","cache-control: no-store","x-content-type-options: nosniff",""],
+        "json": {
+         "error": {
+          "code": "not_found",
+          "message": "no note in vault person/bob has the path or the title \"memo.md\" (a title is matched whole, with case ignored only when no title matches exactly; frontmatter aliases are not looked at)"
+         }
+        }
+       }
+      },
+      {
+       "path": "/api/search",
+       "body": {"query":"test","limit":0},
+       "expect": {
+        "status": "HTTP/1.1 400 Bad Request",
+        "headers": ["content-type: application/json","cache-control: no-store","x-content-type-options: nosniff",""],
+        "json": {"error":{"code":"invalid_argument","field":"limit","message":"limit: must be at least 1"}}
+       }
+      },
+      {
+       "path": "/api/status",
+       "body": [],
+       "expect": {
+        "status": "HTTP/1.1 400 Bad Request",
+        "headers": ["content-type: application/json","cache-control: no-store","x-content-type-options: nosniff",""],
+        "json": {
+         "error": {
+          "code": "invalid_argument",
+          "field": "arguments",
+          "message": "arguments: tool arguments must be a JSON object"
+         }
+        }
+       }
+      },
+      {
+       "path": "/api/status",
+       "body": "{",
+       "expect": {
+        "status": "HTTP/1.1 400 Bad Request",
+        "headers": ["content-type: application/json","cache-control: no-store","x-content-type-options: nosniff",""],
+        "json": {
+         "error": {
+          "code": "invalid_argument",
+          "field": "arguments",
+          "message": "arguments: not valid JSON: EOF while parsing an object at line 1 column 1"
+         }
+        }
+       }
+      },
+      {
+       "path": "/api/note_append",
+       "body": {"observations":[{"provenance":"hunch"}]},
+       "expect": {
+        "status": "HTTP/1.1 400 Bad Request",
+        "headers": ["content-type: application/json","cache-control: no-store","x-content-type-options: nosniff",""],
+        "json": {
+         "error": {
+          "code": "invalid_argument",
+          "field": "observations[0].provenance",
+          "message": "observations[0].provenance: is \"hunch\": a person writing through the UI states what they write, so every observation is \"stated\""
+         }
+        }
+       }
+      },
+      {
+       "path": "/api/note_append",
+       "body": {
+        "note": "memo.md",
+        "observations": [{"category":"x","text":"hello","provenance":"stated","unsourced":"demo"}]
+       },
+       "expect": {
+        "status": "HTTP/1.1 422 Unprocessable Entity",
+        "headers": ["content-type: application/json","cache-control: no-store","x-content-type-options: nosniff",""],
+        "json": {
+         "error": {
+          "code": "invalid_line",
+          "index": 0,
+          "message": "line 0: category \"x\" would be read as a checkbox",
+          "reason": "category \"x\" would be read as a checkbox"
+         }
+        }
+       }
+      },
+      {
+       "path": "/api/note_append",
+       "body": {
+        "note": "memo.md",
+        "observations": [{"category":"fact","text":"hello","provenance":"stated","unsourced":"demo"}],
+        "expected_checksum": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "expect": {
+        "status": "HTTP/1.1 409 Conflict",
+        "headers": ["content-type: application/json","cache-control: no-store","x-content-type-options: nosniff",""],
+        "json": {
+         "error": {
+          "checksum": "sha256:a99f4e8cf238f8926fb120381422467ce520e1794e7e4f5858054b788f4d8f42",
+          "code": "stale_checksum",
+          "message": "note \"memo.md\" changed since it was read; read it again and retry"
+         }
+        }
+       }
+      },
+      {
+       "path": "/api/note_append",
+       "body": {
+        "note": "added.md",
+        "title": "Added",
+        "model": "fake",
+        "observations": [{"category":"fact","text":"hello","provenance":"stated","unsourced":"demo"}],
+        "verbosity": "detailed"
+       },
+       "expect": {
+        "status": "HTTP/1.1 200 OK",
+        "headers": ["content-type: application/json","cache-control: no-store","x-content-type-options: nosniff",""],
+        "json": {
+         "author": {
+          "actor": "person:alice",
+          "chain": ["person:alice"],
+          "harness": "exograph-ui 0.1.0",
+          "harness_trust": "client-reported",
+          "id": "e753640d",
+          "identity_trust": "local",
+          "kind": "human",
+          "origin": "record",
+          "owners": {}
+         },
+         "checksum": "sha256:{hash of person/alice/added.md}",
+         "note": "added.md",
+         "served": {
+          "code": [],
+          "commits": [],
+          "notes": [
+           {
+            "checksum": "sha256:a99f4e8cf238f8926fb120381422467ce520e1794e7e4f5858054b788f4d8f42",
+            "path": "memo.md",
+            "vault": "person/alice"
+           }
+          ],
+          "tools": {"history":1,"links":1,"map":1,"read":1,"search":1,"status":1}
+         },
+         "text": ["- [fact] hello #stated (by:alice@e753640d {today}) (unsourced - owner fiat, demo) ({today})"],
+         "vault": "person/alice",
+         "write_id": "{session1}.1",
+         "written": [{"line":12,"line_id":"{line id of person/alice/added.md:12}"}]
+        }
+       }
+      }
+     ],
+     "expect": {
+      "serves": [
+       "exograph: the web UI is not built into this binary (built without the `ui` feature); its API is served, and its pages say how to build it",
+       "exograph: serving {S}/work/r to person:alice as indexer at http://{host}/",
+       "exograph: open this link to use the UI: http://{host}/#token=exgui_{ui-token1}",
+       ""
+      ]
+     }
+    },
+    {
+     "run": ["credential","issue","--root","r","--as","person:alice"],
+     "save": {"ALICE":"/token"},
+     "expect": {
+      "exit": 0,
+      "json": {
+       "chain": ["person:alice"],
+       "created": "{now}",
+       "expires": null,
+       "id": "{credential1}",
+       "parent": null,
+       "ref": "{credential-ref1}",
+       "revoked": null,
+       "state": "live",
+       "token": "{token1}"
+      },
+      "stderr": ["exograph: the token is shown once; the root keeps only its SHA-256",""]
+     }
+    },
+    {
+     "run": ["credential","issue","--root","r","--as","person:alice"],
+     "save": {"OTHER":"/token"},
+     "expect": {
+      "exit": 0,
+      "json": {
+       "chain": ["person:alice"],
+       "created": "{now}",
+       "expires": null,
+       "id": "{credential2}",
+       "parent": null,
+       "ref": "{credential-ref2}",
+       "revoked": null,
+       "state": "live",
+       "token": "{token2}"
+      },
+      "stderr": ["exograph: the token is shown once; the root keeps only its SHA-256",""]
+     }
+    },
+    {
+     "run": ["credential","issue","--root","r","--as","person:bob"],
+     "save": {"BOB":"/token"},
+     "expect": {
+      "exit": 0,
+      "json": {
+       "chain": ["person:bob"],
+       "created": "{now}",
+       "expires": null,
+       "id": "{credential3}",
+       "parent": null,
+       "ref": "{credential-ref3}",
+       "revoked": null,
+       "state": "live",
+       "token": "{token3}"
+      },
+      "stderr": ["exograph: the token is shown once; the root keeps only its SHA-256",""]
+     }
+    },
+    {
+     "run": ["credential","issue","--root","r","--as","agent:narrow","--for","person:alice"],
+     "save": {"BOT":"/token"},
+     "expect": {
+      "exit": 0,
+      "json": {
+       "chain": ["person:alice","agent:narrow"],
+       "created": "{now}",
+       "expires": null,
+       "id": "{credential4}",
+       "parent": null,
+       "ref": "{credential-ref4}",
+       "revoked": null,
+       "state": "live",
+       "token": "{token4}"
+      },
+      "stderr": ["exograph: the token is shown once; the root keeps only its SHA-256",""]
+     }
+    },
+    {"hold":true},
+    {
+     "http": ["--root","r","--ui"],
+     "headers": {"content-type":"application/json"},
+     "requests": [
+      {
+       "path": "/api/read",
+       "body": {"note":"memo.md"},
+       "headers": {"authorization":"Bearer {ALICE}"},
+       "expect": {
+        "status": "HTTP/1.1 200 OK",
+        "headers": ["content-type: application/json","cache-control: no-store","x-content-type-options: nosniff",""],
+        "json": {
+         "drift": [],
+         "loc": {
+          "checksum": "sha256:a99f4e8cf238f8926fb120381422467ce520e1794e7e4f5858054b788f4d8f42",
+          "note": "memo.md",
+          "vault": "person/alice"
+         },
+         "text": "---\ntitle: Memo\n---\n# Memo\n\n## Observations\n\n- [fact] private aliceword #stated (by:alice 2026-12-01) (unsourced - demo) (2026-12-01)\n",
+         "truncated": false,
+         "vaults": ["agent/narrow","org","person/alice"]
+        }
+       }
+      },
+      {
+       "path": "/api/read",
+       "body": {"note":"memo.md","vault":"person/bob"},
+       "headers": {"authorization":"Bearer {ALICE}"},
+       "expect": {
+        "status": "HTTP/1.1 404 Not Found",
+        "headers": ["content-type: application/json","cache-control: no-store","x-content-type-options: nosniff",""],
+        "json": {
+         "error": {
+          "code": "not_found",
+          "message": "no note in vault person/bob has the path or the title \"memo.md\" (a title is matched whole, with case ignored only when no title matches exactly; frontmatter aliases are not looked at)"
+         }
+        }
+       }
+      },
+      {
+       "path": "/api/search",
+       "body": {"query":"bobword","scope":["notes"]},
+       "headers": {"authorization":"Bearer {ALICE}"},
+       "expect": {
+        "status": "HTTP/1.1 200 OK",
+        "headers": ["content-type: application/json","cache-control: no-store","x-content-type-options: nosniff",""],
+        "json": {"hits":[],"more":false,"vaults":["agent/narrow","org","person/alice"]}
+       }
+      },
+      {
+       "path": "/api/read",
+       "body": {"note":"memo.md"},
+       "headers": {"authorization":"Bearer {BOB}"},
+       "expect": {
+        "status": "HTTP/1.1 200 OK",
+        "headers": ["content-type: application/json","cache-control: no-store","x-content-type-options: nosniff",""],
+        "json": {
+         "drift": [],
+         "loc": {
+          "checksum": "sha256:5455e8369d285d56337d1fd97217d0a2cb7bbd21fdff21e110a5c878f0a37b58",
+          "note": "memo.md",
+          "vault": "person/bob"
+         },
+         "text": "---\ntitle: Memo\n---\n# Memo\n\n## Observations\n\n- [fact] private bobword #stated (by:bob 2026-12-01) (unsourced - demo) (2026-12-01)\n",
+         "truncated": false,
+         "vaults": ["org","person/bob"]
+        }
+       }
+      },
+      {
+       "path": "/api/read",
+       "body": {"note":"memo.md","vault":"person/alice"},
+       "headers": {"authorization":"Bearer {BOB}"},
+       "expect": {
+        "status": "HTTP/1.1 404 Not Found",
+        "headers": ["content-type: application/json","cache-control: no-store","x-content-type-options: nosniff",""],
+        "json": {
+         "error": {
+          "code": "not_found",
+          "message": "no note in vault person/alice has the path or the title \"memo.md\" (a title is matched whole, with case ignored only when no title matches exactly; frontmatter aliases are not looked at)"
+         }
+        }
+       }
+      },
+      {
+       "path": "/api/search",
+       "body": {"query":"bobword","scope":["notes"]},
+       "headers": {"authorization":"Bearer {BOB}"},
+       "expect": {
+        "status": "HTTP/1.1 200 OK",
+        "headers": ["content-type: application/json","cache-control: no-store","x-content-type-options: nosniff",""],
+        "json": {
+         "hits": [
+          {
+           "by": {"actor":"person:bob","kind":"unknown"},
+           "loc": {
+            "checksum": "sha256:5455e8369d285d56337d1fd97217d0a2cb7bbd21fdff21e110a5c878f0a37b58",
+            "line_id": "17c05a6080d3",
+            "lines": [8,8],
+            "note": "memo.md",
+            "vault": "person/bob"
+           },
+           "scope": "notes",
+           "score": 1.0
+          }
+         ],
+         "more": false,
+         "vaults": ["org","person/bob"]
+        }
+       }
+      },
+      {
+       "path": "/api/search",
+       "body": {"query":"aliceword","scope":["notes"]},
+       "headers": {"authorization":"Bearer {BOB}"},
+       "expect": {
+        "status": "HTTP/1.1 200 OK",
+        "headers": ["content-type: application/json","cache-control: no-store","x-content-type-options: nosniff",""],
+        "json": {"hits":[],"more":false,"vaults":["org","person/bob"]}
+       }
+      },
+      {
+       "path": "/api/read",
+       "body": {"note":"memo.md"},
+       "headers": {"authorization":"Bearer {BOT}"},
+       "expect": {
+        "status": "HTTP/1.1 200 OK",
+        "headers": ["content-type: application/json","cache-control: no-store","x-content-type-options: nosniff",""],
+        "json": {
+         "drift": [],
+         "loc": {
+          "checksum": "sha256:a99f4e8cf238f8926fb120381422467ce520e1794e7e4f5858054b788f4d8f42",
+          "note": "memo.md",
+          "vault": "person/alice"
+         },
+         "text": "---\ntitle: Memo\n---\n# Memo\n\n## Observations\n\n- [fact] private aliceword #stated (by:alice 2026-12-01) (unsourced - demo) (2026-12-01)\n",
+         "truncated": false,
+         "vaults": ["person/alice"]
+        }
+       }
+      },
+      {
+       "path": "/api/read",
+       "body": {"note":"memo.md","vault":"person/bob"},
+       "headers": {"authorization":"Bearer {BOT}"},
+       "expect": {
+        "status": "HTTP/1.1 404 Not Found",
+        "headers": ["content-type: application/json","cache-control: no-store","x-content-type-options: nosniff",""],
+        "json": {
+         "error": {
+          "code": "not_found",
+          "message": "no note in vault person/bob has the path or the title \"memo.md\" (a title is matched whole, with case ignored only when no title matches exactly; frontmatter aliases are not looked at)"
+         }
+        }
+       }
+      },
+      {
+       "path": "/api/search",
+       "body": {"query":"bobword","scope":["notes"]},
+       "headers": {"authorization":"Bearer {BOT}"},
+       "expect": {
+        "status": "HTTP/1.1 200 OK",
+        "headers": ["content-type: application/json","cache-control: no-store","x-content-type-options: nosniff",""],
+        "json": {"hits":[],"more":false,"vaults":["person/alice"]}
+       }
+      },
+      {
+       "path": "/api/note_append",
+       "body": {
+        "note": "delegated.md",
+        "title": "Delegated",
+        "model": "fake",
+        "observations": [{"category":"fact","text":"Delegated observation","provenance":"stated","unsourced":"demo"}],
+        "verbosity": "detailed"
+       },
+       "headers": {"authorization":"Bearer {BOT}"},
+       "expect": {
+        "status": "HTTP/1.1 403 Forbidden",
+        "headers": ["content-type: application/json","cache-control: no-store","x-content-type-options: nosniff",""],
+        "json": {
+         "error": {
+          "code": "refused",
+          "message": "the UI writes only as a person, a chain of one person:<name>; person:alice > agent:narrow is not one: an agent writes over MCP"
+         }
+        }
+       }
+      },
+      {
+       "path": "/api/note_append",
+       "body": {
+        "note": "second.md",
+        "title": "Second",
+        "model": "fake",
+        "observations": [{"category":"fact","text":"Second observation","provenance":"stated","unsourced":"demo"}],
+        "verbosity": "detailed"
+       },
+       "headers": {"authorization":"Bearer {OTHER}"},
+       "expect": {
+        "status": "HTTP/1.1 200 OK",
+        "headers": ["content-type: application/json","cache-control: no-store","x-content-type-options: nosniff",""],
+        "json": {
+         "author": {
+          "actor": "person:alice",
+          "chain": ["person:alice"],
+          "harness": "exograph-ui 0.1.0",
+          "harness_trust": "client-reported",
+          "id": "20b00d75",
+          "identity_trust": "credential",
+          "kind": "human",
+          "origin": "record",
+          "owners": {}
+         },
+         "checksum": "sha256:{hash of person/alice/second.md}",
+         "note": "second.md",
+         "served": {"code":[],"commits":[],"notes":[],"tools":{}},
+         "text": [
+          "- [fact] Second observation #stated (by:alice@20b00d75 {today}) (unsourced - owner fiat, demo) ({today})"
+         ],
+         "vault": "person/alice",
+         "write_id": "{session2}.1",
+         "written": [{"line":12,"line_id":"{line id of person/alice/second.md:12}"}]
+        }
+       }
+      },
+      {
+       "path": "/api/note_append",
+       "body": {
+        "note": "first.md",
+        "title": "First",
+        "model": "fake",
+        "observations": [{"category":"fact","text":"First observation","provenance":"stated","unsourced":"demo"}],
+        "verbosity": "detailed"
+       },
+       "headers": {"authorization":"Bearer {ALICE}"},
+       "expect": {
+        "status": "HTTP/1.1 200 OK",
+        "headers": ["content-type: application/json","cache-control: no-store","x-content-type-options: nosniff",""],
+        "json": {
+         "author": {
+          "actor": "person:alice",
+          "chain": ["person:alice"],
+          "harness": "exograph-ui 0.1.0",
+          "harness_trust": "client-reported",
+          "id": "20b00d75",
+          "identity_trust": "credential",
+          "kind": "human",
+          "origin": "record",
+          "owners": {}
+         },
+         "checksum": "sha256:{hash of person/alice/first.md}",
+         "note": "first.md",
+         "served": {
+          "code": [],
+          "commits": [],
+          "notes": [
+           {
+            "checksum": "sha256:a99f4e8cf238f8926fb120381422467ce520e1794e7e4f5858054b788f4d8f42",
+            "path": "memo.md",
+            "vault": "person/alice"
+           }
+          ],
+          "tools": {"read":1,"search":1}
+         },
+         "text": [
+          "- [fact] First observation #stated (by:alice@20b00d75 {today}) (unsourced - owner fiat, demo) ({today})"
+         ],
+         "vault": "person/alice",
+         "write_id": "{session3}.1",
+         "written": [{"line":12,"line_id":"{line id of person/alice/first.md:12}"}]
+        }
+       }
+      }
+     ],
+     "expect": {"serves":["exograph: serving {S}/work/r as reader over HTTP at http://{host}/mcp",""]}
+    },
+    {
+     "files": "work/r/vaults",
+     "expect": {
+      "person/": "",
+      "person/alice/": "",
+      "person/alice/.exograph/ (private)": "",
+      "person/alice/.exograph/authors/ (private)": "",
+      "person/alice/.exograph/authors/20b00d75.md (private)": [
+       "---",
+       "type: author",
+       "id: 20b00d75",
+       "kind: human",
+       "actor: person:alice",
+       "chain: person:alice",
+       "identity_trust: credential",
+       "harness: exograph-ui 0.1.0",
+       "harness_trust: client-reported",
+       "created: {today}",
+       "---",
+       ""
+      ],
+      "person/alice/.exograph/authors/e753640d.md (private)": [
+       "---",
+       "type: author",
+       "id: e753640d",
+       "kind: human",
+       "actor: person:alice",
+       "chain: person:alice",
+       "identity_trust: local",
+       "harness: exograph-ui 0.1.0",
+       "harness_trust: client-reported",
+       "created: {today}",
+       "---",
+       ""
+      ],
+      "person/alice/.exograph/writes/ (private)": "",
+      "person/alice/.exograph/writes/{month}/ (private)": "",
+      "person/alice/.exograph/writes/{month}/{session1}.jsonl (private)": [
+       "{\"v\":1,\"id\":\"{session1}.1\",\"order\":1,\"time\":\"{now}\",\"session\":\"{session1}\",\"author\":\"e753640d\",\"vault\":\"person/alice\",\"note\":\"added.md\",\"before\":null,\"after\":\"sha256:{hash of person/alice/added.md}\",\"lines\":[\"- [fact] hello #stated (by:alice@e753640d {today}) (unsourced - owner fiat, demo) ({today})\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[{\"vault\":\"person/alice\",\"path\":\"memo.md\",\"checksum\":\"sha256:a99f4e8cf238f8926fb120381422467ce520e1794e7e4f5858054b788f4d8f42\"}],\"tools\":{\"history\":1,\"links\":1,\"map\":1,\"read\":1,\"search\":1,\"status\":1}}}",
+       ""
+      ],
+      "person/alice/.exograph/writes/{month}/{session2}.jsonl (private)": [
+       "{\"v\":1,\"id\":\"{session2}.1\",\"order\":2,\"time\":\"{now}\",\"session\":\"{session2}\",\"author\":\"20b00d75\",\"credential\":\"{credential-ref2}\",\"vault\":\"person/alice\",\"note\":\"second.md\",\"before\":null,\"after\":\"sha256:{hash of person/alice/second.md}\",\"lines\":[\"- [fact] Second observation #stated (by:alice@20b00d75 {today}) (unsourced - owner fiat, demo) ({today})\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[],\"tools\":{}}}",
+       ""
+      ],
+      "person/alice/.exograph/writes/{month}/{session3}.jsonl (private)": [
+       "{\"v\":1,\"id\":\"{session3}.1\",\"order\":3,\"time\":\"{now}\",\"session\":\"{session3}\",\"author\":\"20b00d75\",\"credential\":\"{credential-ref1}\",\"vault\":\"person/alice\",\"note\":\"first.md\",\"before\":null,\"after\":\"sha256:{hash of person/alice/first.md}\",\"lines\":[\"- [fact] First observation #stated (by:alice@20b00d75 {today}) (unsourced - owner fiat, demo) ({today})\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[{\"vault\":\"person/alice\",\"path\":\"memo.md\",\"checksum\":\"sha256:a99f4e8cf238f8926fb120381422467ce520e1794e7e4f5858054b788f4d8f42\"}],\"tools\":{\"read\":1,\"search\":1}}}",
+       ""
+      ],
+      "person/alice/added.md (private)": [
+       "---",
+       "title: Added",
+       "type: note",
+       "derived: true",
+       "author: alice",
+       "created: {today}",
+       "---",
+       "# Added",
+       "",
+       "## Observations",
+       "",
+       "- [fact] hello #stated (by:alice@e753640d {today}) (unsourced - owner fiat, demo) ({today})",
+       ""
+      ],
+      "person/alice/first.md (private)": [
+       "---",
+       "title: First",
+       "type: note",
+       "derived: true",
+       "author: alice",
+       "created: {today}",
+       "---",
+       "# First",
+       "",
+       "## Observations",
+       "",
+       "- [fact] First observation #stated (by:alice@20b00d75 {today}) (unsourced - owner fiat, demo) ({today})",
+       ""
+      ],
+      "person/alice/memo.md": [
+       "---",
+       "title: Memo",
+       "---",
+       "# Memo",
+       "",
+       "## Observations",
+       "",
+       "- [fact] private aliceword #stated (by:alice 2026-12-01) (unsourced - demo) (2026-12-01)",
+       ""
+      ],
+      "person/alice/second.md (private)": [
+       "---",
+       "title: Second",
+       "type: note",
+       "derived: true",
+       "author: alice",
+       "created: {today}",
+       "---",
+       "# Second",
+       "",
+       "## Observations",
+       "",
+       "- [fact] Second observation #stated (by:alice@20b00d75 {today}) (unsourced - owner fiat, demo) ({today})",
+       ""
+      ],
+      "person/bob/": "",
+      "person/bob/memo.md": [
+       "---",
+       "title: Memo",
+       "---",
+       "# Memo",
+       "",
+       "## Observations",
+       "",
+       "- [fact] private bobword #stated (by:bob 2026-12-01) (unsourced - demo) (2026-12-01)",
+       ""
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}

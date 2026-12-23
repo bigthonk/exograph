@@ -1,8 +1,9 @@
 // How a composer writes (design spec 8.4, 16). Browse calls and write calls do not share
 // a read-set: a composer opens a write session (`POST /api/session/new`), sends its id as
 // `Exograph-Session` on the reads it makes and on its one `note_append`, and ends it with
-// `DELETE /api/session/<id>` when the person cancels. The server ends the session itself
-// once `note_append` returns, and after five minutes without a request.
+// `DELETE /api/session/<id>` when the person cancels or the write is refused. The server
+// ends the session itself once `note_append` has written, and after five minutes without
+// a request.
 //
 // The composer talks to this interface only, so tests give it a fake, and the typed
 // client is the one place that knows the routes.

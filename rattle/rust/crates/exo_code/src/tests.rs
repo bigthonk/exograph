@@ -1102,6 +1102,13 @@ fn temp_dir(name: &str) -> PathBuf {
     dir
 }
 
+/// The permission bits of what is at `path`.
+#[cfg(unix)]
+fn mode_of(path: &std::path::Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::symlink_metadata(path).unwrap().permissions().mode() & 0o777
+}
+
 #[test]
 fn the_cache_directory_keeps_one_file_per_content() {
     let root = temp_dir("cache");
@@ -1125,6 +1132,13 @@ fn the_cache_directory_keeps_one_file_per_content() {
     let file = root.join(format!("r{}", crate::codec::RULES_VERSION)).join(&hex[..2]).join(&hex[2..]);
     assert_eq!(std::fs::read(&file).unwrap(), bytes);
     assert_eq!(std::fs::read_dir(file.parent().unwrap()).unwrap().count(), 1);
+    // The cache is its owner's alone, however open the umask: directories 0700, records 0600.
+    #[cfg(unix)]
+    {
+        assert_eq!(mode_of(&file), 0o600);
+        assert_eq!(mode_of(file.parent().unwrap()), 0o700);
+        assert_eq!(mode_of(&root.join(format!("r{}", crate::codec::RULES_VERSION))), 0o700);
+    }
 
     // A second handle on the same directory sees it; damage and a record under another
     // content's name are refused, then replaced.
@@ -1135,8 +1149,20 @@ fn the_cache_directory_keeps_one_file_per_content() {
     std::fs::write(&file, encode_record(&other.to_hex(), &record)).unwrap();
     assert_eq!(second.load(&oid), None);
     assert_eq!(second.rejected, 2);
+    // A looser record, and a looser temporary file that a stopped run left, as an
+    // earlier build made them: neither lends its mode to the record written now.
+    let left = file.with_extension("tmp");
+    std::fs::write(&left, b"half a record").unwrap();
+    #[cfg(unix)]
+    for path in [&file, &left] {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
     second.save(&oid, &record);
     assert_eq!(second.load(&oid), Some(record.clone()));
+    #[cfg(unix)]
+    assert_eq!(mode_of(&file), 0o600);
+    assert!(!left.exists());
 
     // A directory that cannot be made: the write is counted and the run goes on.
     let blocked = root.join("file");

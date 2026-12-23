@@ -14,7 +14,9 @@ path = "src/lib.rs"
 
 [dependencies]
 exo_access = { path = "../crates/exo_access" }
-exo_cli = { path = "../crates/exo_cli" }
+exo_cli = { path = "../crates/exo_cli", default-features = false }
+exo_fetch = { path = "../crates/exo_fetch" }
+exo_smart = { path = "../crates/exo_smart" }
 signal-hook = { version = "0.4.6", default-features = false, features = ["iterator"] }
 
 [dev-dependencies]

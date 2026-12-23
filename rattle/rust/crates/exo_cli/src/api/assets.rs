@@ -23,9 +23,36 @@ static FILES: &[File] = include!(concat!(
 #[cfg(not(feature = "ui"))]
 static FILES: &[File] = &[];
 
+// A requested UI build must hold a UI. Without this, a list with no index would compile
+// into a binary whose every page says that the UI is not built in.
+#[cfg(feature = "ui")]
+const _: () = assert!(
+    has_index(FILES),
+    "ui/dist/embed.rs lists no /index.html: build the UI again (packaging/build-ui.sh)"
+);
+
+/// Whether `files` holds the UI's index. `const`, so that the build can check it; `str`
+/// equality is not, so the bytes are compared.
+const fn has_index(files: &[File]) -> bool {
+    let index = b"/index.html";
+    let mut i = 0;
+    while i < files.len() {
+        let path = files[i].path.as_bytes();
+        let mut same = 0;
+        while same < index.len() && same < path.len() && path[same] == index[same] {
+            same += 1;
+        }
+        if same == index.len() && same == path.len() {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
 /// Whether the UI is built into this binary.
 pub fn embedded() -> bool {
-    FILES.iter().any(|f| f.path == "/index.html")
+    has_index(FILES)
 }
 
 /// The policy of every page of the built UI, as the design spec (docs/ui/DESIGN.md,
@@ -138,21 +165,29 @@ fn page<S>(status: u16, media: &str, policy: &str) -> Response<S> {
         )
 }
 
+/// Answers a request for a page of the UI from the files built in.
 pub(super) fn serve<S>(head: &Head) -> Response<S> {
+    serve_from(FILES, head)
+}
+
+fn serve_from<S>(files: &[File], head: &Head) -> Response<S> {
     if !matches!(head.method.as_str(), "GET" | "HEAD") {
         return Response::text(405, "method not allowed\n").header("allow", "GET, HEAD");
     }
     let path = head.path();
     let route = !path.rsplit('/').next().unwrap_or("").contains('.');
-    if !embedded() && (route || path == "/index.html") {
+    let built = has_index(files);
+    if !built && (route || path == "/index.html") {
         return page(200, content_type("index.html"), NOT_BUILT_POLICY)
             .header("cache-control", "no-cache")
             .body(NOT_BUILT.as_bytes().to_vec());
     }
-    let file = FILES
+    // With no index there is no UI, so none of its files is served either.
+    let files = if built { files } else { &[] };
+    let file = files
         .iter()
         .find(|f| f.path == path)
-        .or_else(|| FILES.iter().find(|f| route && f.path == "/index.html"));
+        .or_else(|| files.iter().find(|f| route && f.path == "/index.html"));
     let Some(file) = file else {
         return Response::text(404, "not found\n").header("x-content-type-options", "nosniff");
     };
@@ -187,3 +222,6 @@ pub(super) fn serve<S>(head: &Head) -> Response<S> {
     }
     response.body(gzip.unwrap_or(file.body).to_vec())
 }
+
+#[cfg(test)]
+mod tests;

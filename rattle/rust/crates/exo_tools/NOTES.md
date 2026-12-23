@@ -66,7 +66,7 @@ reference's rule: it does not limit code by caller either.
     repos/<repo id>/refs/<16 hex>/history-<commit>    exo_history::encode (one index per tracked ref)
     repos/<repo id>/refs/<16 hex>/text-<commit>/      exo_text trigram runs
     vault/index                                       exo_notes::codec::encode
-    vault/stamp                                       the vault files the index was built from
+    vault/stamp                                       the vault files the index was built from, and that index's length and SHA-256
 ```
 
 `<16 hex>` starts the SHA-256 of the full ref name. It sits beside the reference's
@@ -77,7 +77,15 @@ served by both programs (the differential harness does exactly that).
 before `state`, which is replaced by rename; old files are swept after. A reader sees a
 repository wholly at its old heads or wholly at its new ones. A reader that loaded the
 old state just before the sweep can find a file gone: it answers `not_indexed` once,
-and the next call re-reads `state`.
+and the next call re-reads `state`. The notes index and its stamp are two files. The
+stamp names its index by digest, and a session that finds another index beside it builds
+the notes index in memory. `rm -rf index/` under a running server takes the lease file
+too, so until the server's next tick it and a new `sync` can both write there; for the
+same reason a temporary name holds the process id (a process killed while writing the
+notes index leaves one such file, until `index/` is deleted). The indexer writes the pair again when the
+lengths differ. It does not read the index on every tick, so another index of the same
+length stays until the vaults are next indexed, and sessions build theirs in memory until
+then.
 
 **Incremental.** A second `sync` with nothing moved reads only refs and `state`
 (7 ms on the test root). When a head moves: contents already in the facts cache are
@@ -86,6 +94,38 @@ takes one new run; the history index is `extend`ed from the old head's file. The
 of a commit (file list and facts) are not stored: a session rebuilds them from the tree
 and the facts cache on first use of a head (`RepoView::load_code`), with a cache that
 never writes.
+
+**Modes.** The index is open to the server's user only, as the reference's is
+(`docs/CONTRACT.md`, section 1 and row 88): every directory made under `index/` is
+made 0700 and every file 0600, the lock file and the temporary files too, and no
+umask makes them wider. A umask that takes bits from the owner (0200, say) still
+takes them, as it does in the reference. A file is written under its temporary name
+with `O_EXCL`, after what a stopped run left under that name is removed, so it never
+takes the mode of an older file and is never opened through a link. After a creation
+that fails a call cleans nothing up: what is under the name then is not its own. The
+copies of a head's text runs are new files (`copy_private`, which leaves what is
+there already, and removes the file of a copy that fails part way if it can):
+`fs::copy` would give them the mode of their source. `exo_code` (the facts cache), `exo_text` (the runs and `CURRENT`) and
+`exo_search` (the text directory) do the same for what they make.
+
+A directory or a file that is there already keeps its mode until a file is rewritten,
+as section 1 says, and the mode of nothing is ever changed: not the vaults, the
+mirrors, the config or the root, and not an `index/` that exists. Mirrors hold code
+only, and the reference leaves them to the umask too. So an index made by an earlier,
+unreleased build of this rewrite keeps its old modes (0755 and 0644 under umask 022),
+and the files written into it from now on are 0600. With no server running, remove
+`index/`: it is rebuilt private.
+
+Two things differ from the reference and from row 88. The reference's lock file is
+left to the umask (inside its 0700 `index/`). And the temporary names here are not
+random: `write_replacing` uses `<name>.<process id>.tmp` (above), the facts cache and
+the text runs `<name>.tmp`. They are made with `O_EXCL`. The lease keeps two writers
+from one name. Two that both think they hold it (the owner removed `index/` under
+one) shared a `<name>.tmp` before this, and still do: one may fail, remove the
+other's temporary file after a failed write, or rename what the other has not
+finished, which the checksums of the cache and of the runs catch. Before, both wrote
+into one file, and a save to the cache that failed removed it (the writer of the text
+runs removed nothing, as now).
 
 ## Missing and stale indexes (the decisions)
 
@@ -138,7 +178,7 @@ of its catalog (`poll_remotes_except`, the `state` columns of `repo_ref`, the
   commit and clears the failure; a failure is kept; a sync that was to fetch but
   indexed the mirror of a URL this build cannot fetch from as it is clears the failure
   too (it did what this build can), and says nothing of the remote. `remote::poll` lists each remote's
-  tracked refs (`exo_smart::Remote::ls_refs`; the reference runs `git ls-remote`) and
+  tracked refs (`git ls-remote` in the Cargo binary, `exo_smart::Remote::ls_refs` in Rattle) and
   records what it saw. A repository is behind when it has no mirror or no index, a
   tracked ref's remote commit differs from the indexed one, the remote gained a tracked
   ref the mirror lacks or dropped one the index holds, or its `HEAD` names another
@@ -170,7 +210,11 @@ passes in, `Source::new().with_vault_git(git)`; cargo's `exograph` passes
 
 ## Deliberate differences from the reference
 
-1. **Fetching is in process, over https and http only.** With fetching asked for,
+1. **Fetching depends on the adapter.** The Cargo binary supplies system Git with
+   `Source::with_git` for sync and polling. It lists refs before cloning and
+   reports the failing command with a short reason, keeping URLs and helper
+   output out of diagnostics. The following limitations apply to
+   `Source::new()`, the in-process HTTP(S) implementation used by Rattle. With fetching asked for,
    `sync` clones or fetches each mirror through `exo_fetch` (see
    `exograph/NOTES.md`) and reports `cloned` and `fetched` as the reference does. A
    repository at another URL is indexed as its mirror is, and `Source::sync` prints
@@ -253,12 +297,12 @@ passes in, `Source::new().with_vault_git(git)`; cargo's `exograph` passes
      it keeps checking the vault, and retries a failing repository on a thread of its
      own; here a long pass delays the next vault check (no answer depends on it: a
      session builds the notes index from the files whenever the stored one is not of
-     the files as they are) and a stalled remote costs up to `exo_smart`'s 30-second
-     stall timeout per try.
+     the files as they are) and a stalled remote delays that thread until the transport
+     times out.
    - A lease that cannot even be asked for (an `index/` that cannot be created) does not
      stop `serve`: it is logged, the process serves as a reader and asks again at every
      tick. The reference's `serve` fails then.
-   - A repository whose URL this build cannot fetch from or ask (a local path, ssh) is
+   - With the in-process transport, a local path or SSH repository is
      not polled: it is behind, and synced from its mirror, when the mirror's tracked
      refs are not the indexed heads, so a mirror another program fetches is followed.
      Its `lag_seconds` stays `null`. Its note ("indexed as it is on disk") is logged
@@ -381,6 +425,25 @@ arguments against the merge of scopes (`search`).
 
 ## Tests
 
+The modes of the index: `everything_made_under_the_index_is_its_owners_alone` (every
+directory and file under `index/` after a first sync and after a head moved, the
+bytes of the copied runs, and the owner's vault, mirror and root unchanged),
+`an_index_of_an_earlier_build_keeps_its_modes_and_what_is_written_is_private` (an
+index set to 0755 and 0644 with a temporary file left in it, then a sync: every
+directory that was there keeps its mode, what is written is 0600 and what is made
+0700; an `index/` the owner made at 0750), and
+`a_copy_is_private_and_replaces_nothing`. A test cannot set its umask with the
+standard library alone, so these check what the process's umask gives: under 022 or
+002 they fail on a build that leaves the modes to it, and under 077 they cannot tell
+it from this one. What fails under any umask is a build that writes into a looser
+file that is there or copies its mode: the temporary file left behind (here, and in
+`exo_code` and `exo_text`) and the copy of a 0644 file. `exograph/tests/modes.rs` (cargo only) starts the program from
+a shell with umask 022, on a new root and on an index made at 0755, each with a
+repository whose head moves. The `sync` and `sync-open-index` cases of
+`//rt/crates/exograph:exograph_rt_vs_rust` do so for the two programs Rattle builds,
+on roots without a repository (the rule has no git to make a mirror with): the lease
+and the vault's pair, in a new `index/` and in one that is there at 0755.
+
 `cargo test -p exo_tools`: unit tests of the pure parts in each module, and
 `src/tests.rs` over whole roots written without the git program (`testkit.rs` writes
 loose objects as stored-deflate zlib streams): sync (first run, idle run, a moved ref,
@@ -432,7 +495,8 @@ The indexer adds `std::thread::Builder` (`name`, `spawn`), `Mutex`, `Condvar::wa
 `AtomicBool`, `Arc`, `Instant::{now, elapsed, checked_add}`, `Duration::{saturating_sub,
 is_zero}`, `File::metadata` and `std::os::unix::fs::MetadataExt::{dev, ino}`; tests use
 `std::thread::sleep`.
-Not used: process spawning, mmap, `HashMap`, `dyn`, `RefCell`, `unsafe`.
+The optional Git adapter uses `&dyn Git` and a cancellation callback. This crate
+uses no process spawning, mmap, `HashMap`, `RefCell` or `unsafe`.
 
 ## Gaps and oddities in sibling crates
 

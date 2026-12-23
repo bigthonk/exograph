@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 174">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#f7dfb5"/><stop offset="1" stop-color="#fffbdf"/>
+    </linearGradient>
+    <g id="tree">
+      <path fill="#39594a" d="M-6 0l3-28-17-20 17 13 2-21 4 25 17-13-15 17L7 0"/>
+      <path fill="currentColor" d="M-33-43q-14-20 5-33-1-19 22-20 17-18 32 8 16 0 15 23 13 25-17 31-7 10-25 2-23 8-32-11"/>
+      <path fill="#fff8dc" opacity=".3" d="M-33-43q-14-20 5-33-1-19 22-20 17-18 32 8-11 0-14 13-24-10-28 9-16 0-17 23"/>
+      <path fill="#ffebc2" d="M-12-81h5v5h-5zm-14 21h6v6h-6zm42-10h5v5h-5zm-6 17h4v4h-4zm16 6h5v5h-5zM0-64h5v5H0z"/>
+    </g>
+    <g id="row">
+      <use href="#tree" transform="translate(0 0) scale(.36)"/>
+      <use href="#tree" transform="translate(42 1) scale(.43)"/>
+      <use href="#tree" transform="translate(92 5) scale(.51)"/>
+      <use href="#tree" transform="translate(151 10) scale(.61)"/>
+      <use href="#tree" transform="translate(224 17) scale(.75)"/>
+      <use href="#tree" transform="translate(316 24) scale(.95)"/>
+    </g>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h720v174H0z"/>
+  <circle cx="407" cy="69" r="42" fill="#efa85f"/>
+  <path fill="#cfcb9f" d="M0 56Q87 20 218 75T470 68Q609 12 720 45V174H0Z"/>
+  <path fill="#97ad90" d="M0 86Q136 42 302 88T565 81Q651 48 720 66V174H0Z"/>
+  <path fill="#d6d18a" d="M0 107Q266 86 485 108L720 95V174H0Z"/>
+  <path fill="#89a26c" d="M0 97L330 105 123 174H0zm720-4-328 13 193 68h135z"/>
+  <use href="#row" transform="translate(299 109) scale(-.86 .86)" color="#587d59"/>
+  <use href="#row" transform="translate(429 104) scale(.84)" color="#587d59"/>
+  <path fill="#56805e" d="M0 117L264 112 68 174H0zm720-9-273 6 192 60h81z"/>
+  <use href="#row" transform="translate(228 131) scale(-1.27 1.27)" color="#2d604b"/>
+  <use href="#row" transform="translate(486 134) scale(1.3)" color="#2d604b"/>
+  <path fill="#244d3d" d="M0 151l194-7-84 30H0zm720 2-165-9 90 30h75z"/>
+  <path fill="#fae1a1" d="M354 106h8l59 68H233Z"/>
+  <path fill="none" stroke="#43574b" stroke-width="2" d="M265 37q6-3 11 4 3-9 12-10m11-8q5 0 8 5 4-6 10-6m6 21q5-1 8 4 2-7 7-8"/>
+</svg>

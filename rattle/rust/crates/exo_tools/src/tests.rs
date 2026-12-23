@@ -136,6 +136,219 @@ fn sync_follows_a_moved_ref_and_forgets_a_ref_that_went() {
     assert_eq!(unknown.code, "not_found");
 }
 
+/// Everything at and under `top` with its nine permission bits, links not followed.
+/// (The bits above them are not looked at: a directory takes one from its parent.)
+fn modes_under(top: &std::path::Path) -> Vec<(std::path::PathBuf, bool, u32)> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let mut out = Vec::new();
+    let mut todo = vec![top.to_path_buf()];
+    while let Some(path) = todo.pop() {
+        let meta = std::fs::symlink_metadata(&path).unwrap();
+        if meta.is_dir() {
+            for entry in std::fs::read_dir(&path).unwrap() {
+                todo.push(entry.unwrap().path());
+            }
+        }
+        out.push((path, meta.is_dir(), meta.permissions().mode() & 0o777));
+    }
+    out.sort();
+    out
+}
+
+/// The owner's files and directories under `root`: the vaults, the mirrors, the config
+/// and the root itself.
+fn owners_modes(root: &TestRoot) -> Vec<(std::path::PathBuf, bool, u32)> {
+    let mut all = modes_under(&root.dir.join("vaults"));
+    all.extend(modes_under(&root.dir.join("mirrors")));
+    all.push((root.dir.join("exograph.toml"), false, mode_of(&root.dir.join("exograph.toml"))));
+    all.push((root.dir.clone(), true, mode_of(&root.dir)));
+    all
+}
+
+/// Fails on the first entry of `now` that is not in `before` with the same mode.
+fn assert_same_modes(before: &[(std::path::PathBuf, bool, u32)], now: &[(std::path::PathBuf, bool, u32)]) {
+    assert_eq!(before.len(), now.len());
+    for (old, new) in before.iter().zip(now) {
+        assert_eq!(old, new);
+    }
+}
+
+fn mode_of(path: &std::path::Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::symlink_metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+/// Moves `main` of the test root to a new commit, so that a sync writes a head's files.
+fn move_main(root: &mut TestRoot) -> exo_git::Oid {
+    let next = root.git.commit(
+        &[("src/lib.rs", testkit::LIB_V1.as_bytes()), ("README.md", b"# tiny\n")],
+        &[root.main],
+        "Alex Example <alex@example.test>",
+        "Back to one function",
+    );
+    root.git.set_ref("refs/heads/main", &next);
+    next
+}
+
+/// docs/CONTRACT.md, section 1 and row 88: the index is open to the server's user
+/// only, directories 0700 and files 0600. Under the usual umask (022) a build that
+/// left the modes to it made them 0755 and 0644.
+#[test]
+fn everything_made_under_the_index_is_its_owners_alone() {
+    let mut root = testkit::root("modes");
+    let config = Config::load(&root.dir).unwrap();
+    let index = root.dir.join("index");
+    let private = |what: &str| {
+        let all = modes_under(&index);
+        for (path, is_dir, mode) in &all {
+            assert_eq!(*mode, if *is_dir { 0o700 } else { 0o600 }, "{what}: {}", path.display());
+        }
+        all.len()
+    };
+
+    assert!(sync(&root.dir, &config, &SyncOptions::default()).unwrap().repos[1].error.is_none());
+    let first = private("the first sync");
+    // The lease, the vault's pair, a repository's files, its facts and a head's files.
+    let repo = store::repo_dir(&root.dir, TINY);
+    let refs = store::ref_dir(&repo, "refs/heads/main");
+    let text = store::text_dir(&refs, &root.main);
+    for made in [
+        store::lease_path(&root.dir),
+        store::vault_index_path(&root.dir),
+        store::vault_stamp_path(&root.dir),
+        repo.join("state"),
+        repo.join("blobs"),
+        store::graph_path(&refs, &root.main),
+        store::history_path(&refs, &root.main),
+        text.join("CURRENT"),
+    ] {
+        assert!(made.is_file(), "{}", made.display());
+    }
+    assert!(std::fs::read_dir(store::facts_dir(&repo)).unwrap().count() > 0);
+
+    // A head that moved: its text runs are copied to the new head's directory, and
+    // the files beside them are replaced.
+    let runs: Vec<(std::ffi::OsString, Vec<u8>)> = std::fs::read_dir(&text)
+        .unwrap()
+        .map(|entry| entry.unwrap())
+        .filter(|entry| entry.path().extension().is_some_and(|e| e == "run"))
+        .map(|entry| (entry.file_name(), std::fs::read(entry.path()).unwrap()))
+        .collect();
+    assert!(!runs.is_empty());
+    let next = move_main(&mut root);
+    let before = owners_modes(&root);
+    let moved = sync(&root.dir, &config, &SyncOptions { repo: Some(TINY.to_string()), fetch: false }).unwrap();
+    assert_eq!(moved.repos[0].refs[0].new_head, next);
+    assert!(store::text_dir(&refs, &next).join("CURRENT").is_file());
+    for (name, bytes) in &runs {
+        assert_eq!(&std::fs::read(store::text_dir(&refs, &next).join(name)).unwrap(), bytes, "{name:?}");
+    }
+    assert!(private("a moved head") >= first);
+
+    // What the owner made is as it was: the vault, its note, the mirror and the root.
+    assert_same_modes(&before, &owners_modes(&root));
+}
+
+/// An index that an earlier build made under umask 022 keeps the modes of its
+/// directories (docs/CONTRACT.md, section 1: what is there keeps its mode until a file
+/// is rewritten), and what is written into it is private. Nothing is opened further,
+/// and the owner's files keep their modes.
+#[test]
+fn an_index_of_an_earlier_build_keeps_its_modes_and_what_is_written_is_private() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let chmod = |path: &std::path::Path, mode: u32| std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    let mut root = testkit::root("earlier");
+    let config = Config::load(&root.dir).unwrap();
+    sync(&root.dir, &config, &SyncOptions::default()).unwrap();
+    // As the earlier build left it, with a temporary file of a run that was stopped,
+    // under the name this process writes the vault's index by.
+    let index = root.dir.join("index");
+    let left = store::vault_index_path(&root.dir).with_extension(format!("{}.tmp", std::process::id()));
+    std::fs::write(&left, b"half an index").unwrap();
+    for (path, is_dir, _) in modes_under(&index) {
+        chmod(&path, if is_dir { 0o755 } else { 0o644 });
+    }
+    let vault = root.dir.join("vaults/person/alex/decisions");
+    chmod(&vault, 0o755);
+    chmod(&vault.join("ledger.md"), 0o644);
+    let before = modes_under(&index);
+    let next = move_main(&mut root);
+    let owners = owners_modes(&root);
+
+    assert!(sync(&root.dir, &config, &SyncOptions::default()).unwrap().repos[1].error.is_none());
+    assert_eq!(mode_of(&index), 0o755);
+    assert_eq!(mode_of(&store::index_dir(&root.dir)), 0o755);
+    // The lock file is opened, not written again.
+    assert_eq!(mode_of(&store::lease_path(&root.dir)), 0o644);
+    assert!(!left.exists());
+    // What this run wrote is private, the copies of the old head's text runs too.
+    let repo = store::repo_dir(&root.dir, TINY);
+    let refs = store::ref_dir(&repo, "refs/heads/main");
+    let text = store::text_dir(&refs, &next);
+    for written in [
+        store::vault_index_path(&root.dir),
+        store::vault_stamp_path(&root.dir),
+        repo.join("state"),
+        repo.join("blobs"),
+        store::graph_path(&refs, &next),
+        store::history_path(&refs, &next),
+    ] {
+        assert_eq!(mode_of(&written), 0o600, "{}", written.display());
+    }
+    let runs = modes_under(&text);
+    assert!(runs.len() > 2, "the directory, CURRENT and a run: {runs:?}");
+    for (path, is_dir, mode) in &runs {
+        assert_eq!(*mode, if *is_dir { 0o700 } else { 0o600 }, "{}", path.display());
+    }
+    // A directory that was there has the mode it had, a file that or 0600, and what
+    // is new is private.
+    for (path, is_dir, mode) in modes_under(&index) {
+        match before.iter().find(|old| old.0 == path) {
+            Some(old) => assert!(mode == old.2 || (!is_dir && mode == 0o600), "{} went from {:o} to {mode:o}", path.display(), old.2),
+            None => assert_eq!(mode, if is_dir { 0o700 } else { 0o600 }, "{}", path.display()),
+        }
+    }
+    assert_same_modes(&owners, &owners_modes(&root));
+
+    // An `index/` that the owner made keeps its mode too, and what the lease makes in
+    // it is private.
+    let bare = testkit::temp_dir("bare");
+    std::fs::create_dir(bare.join("index")).unwrap();
+    chmod(&bare.join("index"), 0o750);
+    drop(store::Lease::try_acquire(&bare).unwrap().unwrap());
+    assert_eq!(mode_of(&bare.join("index")), 0o750);
+    assert_eq!(mode_of(&store::index_dir(&bare)), 0o700);
+    assert_eq!(mode_of(&store::lease_path(&bare)), 0o600);
+}
+
+/// A copy in the index is its owner's alone whatever the mode of what it copies, and
+/// takes the place of nothing: not of a file that is there, and not of a link's target.
+#[test]
+fn a_copy_is_private_and_replaces_nothing() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = testkit::temp_dir("copy");
+    let (from, to) = (dir.join("from"), dir.join("to"));
+    std::fs::write(&from, b"a run").unwrap();
+    std::fs::set_permissions(&from, std::fs::Permissions::from_mode(0o644)).unwrap();
+    store::copy_private(&from, &to).unwrap();
+    assert_eq!(std::fs::read(&to).unwrap(), b"a run");
+    assert_eq!((mode_of(&to), mode_of(&from)), (0o600, 0o644));
+
+    std::fs::write(&from, b"another run").unwrap();
+    assert_eq!(store::copy_private(&from, &to).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read(&to).unwrap(), b"a run");
+    let (owners, link) = (dir.join("owners"), dir.join("link"));
+    std::fs::write(&owners, b"the owner's").unwrap();
+    std::os::unix::fs::symlink(&owners, &link).unwrap();
+    assert_eq!(store::copy_private(&from, &link).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read(&owners).unwrap(), b"the owner's");
+    assert!(store::copy_private(&dir.join("none"), &dir.join("new")).is_err());
+    assert!(!dir.join("new").exists());
+    // A copy that fails part way (a directory opens, and cannot be read) leaves no file.
+    assert!(store::copy_private(&dir, &dir.join("half")).is_err());
+    assert!(!dir.join("half").exists());
+}
+
 #[test]
 fn a_view_opens_what_sync_wrote_and_says_what_is_missing() {
     let (root, config) = synced("view");
@@ -997,6 +1210,70 @@ fn sync_is_refused_while_another_process_holds_the_lease() {
     assert!(!lease.still_held());
 }
 
+/// `rm -rf index/` takes the lease file with it, so for a moment a server that was
+/// indexing and the `sync` that rebuilds the index write the same two files. When the
+/// server's index lands between the index and the stamp of the `sync`, an index that lacks
+/// the latest note sits beside a stamp that describes it.
+#[test]
+fn an_index_beside_the_stamp_of_another_is_not_used_and_is_written_again() {
+    let (root, config) = synced("pair");
+    // Whether a session opened now reads the stored index, and the notes it counts.
+    let opened = || {
+        let mut notes = crate::notes::NotesState::new();
+        notes.refresh(&root.dir, &config).unwrap();
+        let status = call(&mut Tools::new(), &root, "status", r#"{"verbosity":"concise"}"#).unwrap();
+        (notes.from_disk, status.pointer("/vault/notes").and_then(Value::as_u64))
+    };
+    let path = store::vault_index_path(&root.dir);
+    let old = std::fs::read(&path).unwrap();
+    let index_with = |title: &str| {
+        let note = testkit::NOTE.replace("Ledger", title);
+        std::fs::write(root.dir.join("vaults/person/alex/decisions/second.md"), note).unwrap();
+        crate::sync::sync_vault(&root.dir, &config).unwrap();
+        std::fs::read(&path).unwrap()
+    };
+    let (other, new) = (index_with("Secund"), index_with("Second"));
+    assert_eq!(opened(), (true, Some(2)));
+
+    // What is not a whole stamp of these files names no index.
+    let digest = "0".repeat(64);
+    for (stored, len) in [
+        (crate::notes::stored_stamp("files\n", b"index"), Some(5)),
+        ("files\n".to_string(), None),
+        (String::new(), None),
+        ("files\nindex 12".to_string(), None),
+        ("files\nindex 12\n".to_string(), None),
+        (format!("files\nindex 12 {digest}"), None),
+        (format!("files\nindex x {digest}\n"), None),
+        (format!("files\nindex 99 0\nindex 12 {digest}\n"), None),
+    ] {
+        assert_eq!(crate::notes::stored_len(&stored, "files\n"), len, "{stored}");
+    }
+
+    // The older index, and a whole one of the same length.
+    assert!(other != new && other.len() == new.len() && exo_notes::codec::decode(&other).is_ok());
+    for index in [&old, &other] {
+        std::fs::write(&path, index).unwrap();
+        assert_eq!(opened(), (false, Some(2)));
+    }
+
+    // The indexer of a server puts the pair right.
+    let background = std::sync::Arc::new(crate::indexer::Background::default());
+    let lease = store::Lease::try_acquire(&root.dir).unwrap();
+    let remote = FakeRemote { answer: Ok(None), asked: Vec::new() };
+    let mut indexer = crate::indexer::Indexer::new(&root.dir, &config, background, lease, remote, quiet);
+    indexer.tick();
+    std::fs::write(&path, &old).unwrap();
+    indexer.tick();
+    assert_eq!(std::fs::read(&path).unwrap(), new);
+    assert_eq!(opened(), (true, Some(2)));
+    // A tick compares the length only.
+    std::fs::write(&path, &other).unwrap();
+    indexer.tick();
+    assert_eq!(std::fs::read(&path).unwrap(), other);
+    assert_eq!(opened(), (false, Some(2)));
+}
+
 #[test]
 fn the_indexer_syncs_follows_its_mirrors_and_the_vault_and_takes_the_lease_back() {
     let root = testkit::root("indexer");
@@ -1052,7 +1329,13 @@ fn the_indexer_syncs_follows_its_mirrors_and_the_vault_and_takes_the_lease_back(
     let vault = root.dir.join("vaults/person/alex/decisions");
     std::fs::write(vault.join("second.md"), testkit::NOTE.replace("Ledger", "Second")).unwrap();
     indexer.tick();
-    assert_eq!(std::fs::read_to_string(store::vault_stamp_path(&root.dir)).unwrap(), crate::notes::vault_stamp(&root.dir));
+    assert_eq!(
+        std::fs::read_to_string(store::vault_stamp_path(&root.dir)).unwrap(),
+        crate::notes::stored_stamp(
+            &crate::notes::vault_stamp(&root.dir),
+            &std::fs::read(store::vault_index_path(&root.dir)).unwrap()
+        )
+    );
 
     // `index/` deleted: the lease is taken again on a new lock file, and everything
     // is indexed again.
