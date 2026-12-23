@@ -176,10 +176,11 @@ pub fn after_sync(
 ///
 /// Best effort: the heads are on disk when this is called, and when the write of the
 /// record fails the old record stays, still under the old URL, beside the new heads.
-/// `status` shows nothing of it while the config has another URL; should the config
-/// go back to the old URL before a record is written, it shows what that remote was
-/// last seen at beside these heads, and the repository as behind (the twin's NOTES.md,
-/// "Which URL").
+/// `status` shows none of its refs while the config has another URL (a failure in it
+/// is the repository's and still counts); should the config go back to the old URL
+/// before a record is written, it shows what that remote was last seen at beside
+/// these heads, and the repository as behind where the two differ (the twin's
+/// NOTES.md, "Which URL").
 #[unconfined]
 #[partial]
 pub fn record_sync(root_dir: &Path, url: &str, done: &RepoSync, asked_at: Option<i64>, now: i64) {
@@ -342,8 +343,10 @@ pub struct Polled {
 ///
 /// `stopping` is the server whose indexer asks, when one does: a remote that could not
 /// be asked once that server was told to stop is not recorded, and no other is asked.
-/// The twin learns the same from its fetcher (`Fetcher::stopped`); the native fetcher
-/// has no stop state, so the caller hands in who to ask.
+/// The twin learns the same from its lister's fetcher (`Fetcher::stopped`), which a
+/// server ties to itself; the native fetcher has no stop state, so the caller hands
+/// in who to ask. As in the twin, a lister with no fetcher has nothing a stop could
+/// have cancelled, and its failures are recorded whoever stops.
 #[unconfined]
 #[partial]
 pub fn poll<L: Lister>(
@@ -367,7 +370,7 @@ pub fn poll<L: Lister>(
                 // A listing that failed while the server stops says nothing about this
                 // or the remaining remotes.
                 let stopped = match stopping {
-                    Some(background) => background.stopped(),
+                    Some(background) => lister.fetcher().is_some() && background.stopped(),
                     None => false,
                 };
                 if stopped {

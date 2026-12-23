@@ -259,10 +259,12 @@ of its catalog (`poll_remotes_except`, the `state` columns of `repo_ref`, the
   The record is written after the heads and best effort (`record_sync`), as it was
   before this change: when that write fails the old record stays, under its old URL,
   beside the heads of the new sync. While the config has the new URL, `status` shows
-  nothing of it. Should the config go back to the old URL before a record is written,
-  `status` shows what that remote was last seen at beside the heads that were indexed
-  from the other one, and counts the repository as behind, until the sync that the
-  change of URL brings (`a_record_that_could_not_be_written_stays_of_its_own_url`).
+  none of the refs that record holds; a failure in it is the repository's and goes on
+  counting, as above. Should the config go back to the old URL before a record is
+  written, `status` shows what that remote was last seen at beside the heads that were
+  indexed from the other one, and counts the repository as behind where the two
+  differ, until the sync that the change of URL brings
+  (`a_record_that_could_not_be_written_stays_of_its_own_url`).
   A record that cannot be read (a mode that someone changed) is read as no record, as
   before this change, and the next writer replaces it: a failure it held is not
   carried over, since nothing of it could be read.

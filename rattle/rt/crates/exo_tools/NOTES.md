@@ -238,10 +238,12 @@ difference is older than this and stays: the native fetcher has no stop state, s
 listing or a fetch that is under way when a server stops is not cut short, where the
 twin's is (`Fetcher::stopped()`, which it hands to the transfer as a signal). What
 follows from a listing that failed then is the same in both since this change: the
-twin's `poll` asks its fetcher whether the server stops, and the native `poll` is
-handed the server's `Background` for the same question (`stopping`; `None` from
-`exograph sync` and from tests). Either records nothing of that remote, asks no
-other, and the thread ends at the next tick
+twin's `poll` asks its lister's fetcher whether the server stops, and the native
+`poll` is handed the server's `Background` for the same question (`stopping`; `None`
+from `exograph sync` and from tests) and asks it only of a lister that has a fetcher:
+a lister with none has nothing a stop could have cancelled, and its failures are
+recorded in both builds. Either build records nothing of that remote, asks no other,
+and the thread ends at the next tick
 (`a_poll_that_fails_while_the_server_stops_records_nothing` here and in the twin:
 the stop state of the twin's fetcher can be set inside its crate only, so each build
 has its own test of the stopping case, and the cases that record are compared).
@@ -778,10 +780,12 @@ paths aside):
   nothing owed, while the list the sessions share says why the file is not in force;
   the good file again ends the note. The lines logged and the trees are the same.
 - **`a_poll_that_fails_while_the_server_stops_records_nothing`** (this build alone
-  for the stopping case, see "the native fetcher has no stop state" above): a
-  listing that fails once the server was told to stop leaves the tree as it was and
-  reports no failure; with a server that goes on, and with none, the native poll and
-  the twin's record the same failure.
+  for the stopping case, see "the native fetcher has no stop state" above): two
+  repositories that can be asked; a listing that fails once the server was told to
+  stop leaves the tree as it was, reports no failure, and the second remote is not
+  asked. With a lister that has no fetcher while the server stops, with a server that
+  goes on, and with none, the native poll and the twin's ask both remotes and record
+  the same two failures.
 - **`a_record_that_could_not_be_written_stays_of_its_own_url_in_both_builds`**: the
   remote at one URL answers; the config moves to another, the mirror has a new
   commit, and the temporary file of the record cannot be made. Both syncs report

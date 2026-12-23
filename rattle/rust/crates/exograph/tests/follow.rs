@@ -800,6 +800,7 @@ fn status_reads_the_record_of_the_remote_before_the_heads() {
         .status()
         .unwrap();
     assert!(made.success());
+    let (done, ended) = std::sync::mpsc::channel();
     let writer = {
         let (pipe, heads) = (dir.join("remote"), dir.join("state"));
         std::thread::spawn(move || {
@@ -807,9 +808,15 @@ fn status_reads_the_record_of_the_remote_before_the_heads() {
             let mut pipe = fs::OpenOptions::new().write(true).open(&pipe).unwrap();
             fs::write(&heads, &newer).unwrap();
             pipe.write_all(&record).unwrap();
+            let _ = done.send(());
         })
     };
     let shown = indexed(asking());
+    // A `status` that ended without opening the record leaves the writer waiting at
+    // the pipe for good: the test does not wait with it.
+    ended
+        .recv_timeout(PATIENCE)
+        .expect("status ended and the record was not read to its end");
     writer.join().unwrap();
     assert_eq!(shown, next, "the heads were read before the record");
 }

@@ -428,9 +428,14 @@ mod tests {
         }
 
         // The editor: only `a` at first, and the whole file 5 ms later. A machine that
-        // holds the editor up for longer than the pause is tried again.
-        let mut kept = false;
-        for _ in 0..5 {
+        // holds the editor up for longer than the pause is tried again, ten times at
+        // most; a try in which it held this thread up until the editor was done says
+        // nothing and is not counted.
+        let (mut kept, mut tries) = (false, 0);
+        for _ in 0..200 {
+            if tries == 10 {
+                break;
+            }
             std::fs::write(&path, format!("{MINIMAL}{a}")).unwrap();
             let editor = {
                 let (path, whole) = (path.clone(), whole.clone());
@@ -443,7 +448,18 @@ mod tests {
             let looked = follow.refresh(&mut repos);
             let took = started.elapsed();
             editor.join().unwrap();
-            assert!(took >= CONFIG_SETTLE, "{took:?}");
+            if took < CONFIG_SETTLE {
+                // No pause, so the first read found the file in force: the editor
+                // was done before the look began, and the try says nothing. (A look
+                // that takes the beginning with no pause fails here.)
+                assert!(
+                    looked.current && looked.changes.is_empty() && looked.refused.is_none(),
+                    "{looked:?} after {took:?}"
+                );
+                assert_eq!(ids(&repos), ["a", "b"]);
+                continue;
+            }
+            tries += 1;
             if looked.changes.is_empty() {
                 assert!(looked.current && looked.refused.is_none(), "{looked:?}");
                 assert_eq!(ids(&repos), ["a", "b"]);
@@ -456,7 +472,7 @@ mod tests {
         }
         assert!(
             kept,
-            "a file that was being written was taken for the list each time"
+            "a file that was being written was taken for the list in each of {tries} tries"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

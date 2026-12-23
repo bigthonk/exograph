@@ -495,8 +495,10 @@ list it leaves and how many reads it made. Those looks hand in no pause, so
 `refresh_waits_for_a_changed_file_to_settle_in_both_builds` times the `refresh` of
 each build over a real file that changed (`CONFIG_SETTLE`, 50 ms in both, or longer)
 and has an editor write a valid beginning of the file before the first read and the
-rest 5 ms later: neither build takes the beginning for the list (tried up to five
-times, for a machine that holds the editor up for longer than the pause).
+rest 5 ms later: neither build takes the beginning for the list (tried up to ten
+times, for a machine that holds the editor up for longer than the pause; a try in
+which the editor was done before the look began, so that the look found the file in
+force and took no pause, is not counted).
 `differential_one_line_matches_the_twin` and
 `differential_repo_changes_match_the_twin` compare the two total parts on their own
 inputs, and `a_followed_config_keeps_everything_but_its_repositories` checks

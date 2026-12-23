@@ -892,50 +892,96 @@ fn polls(
     )
 }
 
-/// A remote that could not be asked once the server was told to stop is not recorded:
-/// a listing that failed then says nothing about the remote. The twin's poll learns of
-/// the stop from its fetcher, whose stop state is set inside its crate only, so the
-/// twin's side of this is its own test of the same name; a server that goes on records
-/// the failure as the twin's does.
+/// A native lister that cannot ask any remote, with a fetcher of its own as a
+/// server's has.
+struct Unreachable {
+    fetcher: Fetcher,
+    asked: usize,
+}
+
+impl Lister for Unreachable {
+    #[unconfined]
+    #[partial]
+    fn list(&mut self, _url: &str, _prefixes: &[&str]) -> Result<Option<Listing>, String> {
+        self.asked += 1;
+        Err("git: the remote hung up".to_string())
+    }
+
+    #[unconfined]
+    #[partial]
+    fn fetcher(&mut self) -> Option<&mut Fetcher> {
+        Some(&mut self.fetcher)
+    }
+}
+
+/// A remote that could not be asked once the server was told to stop is not recorded,
+/// and no remote after it is asked: a listing that failed then says nothing about the
+/// remote. That is so for a lister with a fetcher, whose listing the stop may have
+/// cancelled. The twin's poll learns of the stop from that fetcher, whose stop state
+/// is set inside its crate only, so the twin's side of the stopping case is its own
+/// test of the same name. What records is compared with the twin's poll: a lister
+/// with no fetcher whoever stops, a server that goes on, and a caller that is no
+/// server.
 #[unconfined]
 #[partial]
 #[test]
 fn a_poll_that_fails_while_the_server_stops_records_nothing() {
+    const SECOND: &str = "example.test/acme/second";
     let began = store::now_unix() - 1;
     let file = "stopped-poll.txt";
-    let roots = pair("stopped-poll");
+    let mut roots = pair("stopped-poll");
     let mut report = String::new();
-    for f in roots.iter() {
+    // Two repositories that can be asked, so that what comes after a failure shows.
+    for f in roots.iter_mut() {
+        copy_dir(&f.git.dir, &f.dir.join("mirrors/example.test/acme/second.git"));
+        let text = format!("{}\n[[repo]]\nurl = \"https://example.test/acme/second.git\"\nid  = \"{SECOND}\"\n", config_text(f));
+        set_config(f, &text);
         twin_sync(f, false, None);
     }
     let repos = "index/rattle-v1/repos";
     let before = tree(&roots[0].dir, repos, began);
-    let answer: Result<Option<(Vec<(String, String)>, Option<String>)>, String> = Err("git: the remote hung up".to_string());
+    let hung_up = "git: the remote hung up".to_string();
+    let answer: Result<Option<(Vec<(String, String)>, Option<String>)>, String> = Err(hung_up.clone());
+    let both = vec![(TINY.to_string(), hung_up.clone()), (SECOND.to_string(), hung_up.clone())];
     let lease = rt_lease(&roots[0].dir).unwrap();
     let theirs = twin_lease(&roots[1].dir).unwrap();
 
     let stopping = Background::new();
     assert!(!stopping.stop(std::time::Duration::ZERO), "no thread has ended");
-    let mut fake = FakeRemote { answer: answer.clone(), asked: Vec::new() };
-    let polled = remote::poll(&roots[0].dir, &roots[0].rt_config, &lease, &[], &mut fake, Some(&stopping));
-    assert_eq!(fake.asked.len(), 1);
+    let mut cut = Unreachable { fetcher: Fetcher::new(), asked: 0 };
+    let polled = remote::poll(&roots[0].dir, &roots[0].rt_config, &lease, &[], &mut cut, Some(&stopping));
+    assert_eq!(cut.asked, 1, "the remote after the one that failed is not asked");
     assert!(polled.failed.is_empty(), "{:?}", polled.failed);
     assert!(tree(&roots[0].dir, repos, began) == before, "nothing was recorded");
     same_tree(&mut report, file, "stopping", repos, &roots[0].dir, &roots[1].dir, began);
 
-    // A server that goes on, and a caller that is no server: both record it, as the twin.
-    for stopping in [Some(Background::new()), None] {
-        let what = if stopping.is_some() { "a server that goes on" } else { "no server" };
-        let mut fake = FakeRemote { answer: answer.clone(), asked: Vec::new() };
-        let polled = remote::poll(&roots[0].dir, &roots[0].rt_config, &lease, &[], &mut fake, stopping.as_ref());
+    // What records, as the twin's poll does: a lister that has no fetcher, though the
+    // server stops; a server that goes on; a caller that is no server.
+    let running = Background::new();
+    for step in 0..3 {
+        let what = ["no fetcher, stopping", "a server that goes on", "no server"][step];
+        let polled = if step == 1 {
+            let mut going = Unreachable { fetcher: Fetcher::new(), asked: 0 };
+            let polled = remote::poll(&roots[0].dir, &roots[0].rt_config, &lease, &[], &mut going, Some(&running));
+            assert_eq!(going.asked, 2, "{what}");
+            polled
+        } else {
+            let server = if step == 0 { Some(&stopping) } else { None };
+            let mut fake = FakeRemote { answer: answer.clone(), asked: Vec::new() };
+            let polled = remote::poll(&roots[0].dir, &roots[0].rt_config, &lease, &[], &mut fake, server);
+            assert_eq!(fake.asked.len(), 2, "{what}");
+            polled
+        };
         let mut twin_fake = FakeRemote { answer: answer.clone(), asked: Vec::new() };
         let twin_polled = exo_tools::remote::poll(&roots[1].dir, &roots[1].config, &theirs, &[], &mut twin_fake);
+        assert_eq!(twin_fake.asked.len(), 2, "{what}");
         same(&mut report, file, what, &format!("{:?} {:?}", polled.behind, polled.failed), &format!("{:?} {:?}", twin_polled.behind, twin_polled.failed));
-        assert_eq!(polled.failed.len(), 1, "{what}");
-        assert_eq!(polled.failed[0], (TINY.to_string(), "git: the remote hung up".to_string()), "{what}");
+        assert!(polled.failed == both, "{what}: {:?}", polled.failed);
         same_tree(&mut report, file, what, repos, &roots[0].dir, &roots[1].dir, began);
-        let record = std::fs::read_to_string(tiny_dir(&roots[0]).join("remote")).unwrap();
-        assert!(record.contains(" git: the remote hung up\n"), "{what}: {record}");
+        for id in [TINY, SECOND] {
+            let record = std::fs::read_to_string(store::repo_dir(&roots[0].dir, id).join("remote")).unwrap();
+            assert!(record.contains(" git: the remote hung up\n"), "{what}: {id}: {record}");
+        }
     }
     keep(file, &report);
     for f in roots.iter() {

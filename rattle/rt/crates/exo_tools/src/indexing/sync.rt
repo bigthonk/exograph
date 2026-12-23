@@ -289,8 +289,10 @@ impl Holding for Held<'_> {
 
 /// What an entry of a directory is, of the entry itself (a link is not followed): a
 /// directory, a regular file, which is all the indexer writes besides directories, or
-/// anything else (a link, a socket, a device), which is nothing of an index and is
-/// never deleted. The twin's `Kind`.
+/// anything else (a link, a socket, a device), which is nothing of an index. Under the
+/// name of a file of an index it says nothing and stays. Inside the `facts` or `refs`
+/// of an index that is deleted it goes with them: the entry itself, not what a link
+/// leads to. The twin's `Kind`.
 const DIR: u8 = 0;
 const FILE: u8 = 1;
 const OTHER: u8 = 2;

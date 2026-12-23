@@ -315,9 +315,10 @@ pub fn moved(root_dir: &Path, repo: &RepoConfig) -> bool {
 ///
 /// Best effort: the heads are on disk when this is called, and when the write of the
 /// record fails the old record stays, still under the old URL, beside the new heads.
-/// `status` shows nothing of it while the config has another URL; should the config
-/// go back to the old URL before a record is written, it shows what that remote was
-/// last seen at beside these heads, and the repository as behind (NOTES.md, "Which
+/// `status` shows none of its refs while the config has another URL (a failure in it
+/// is the repository's and still counts); should the config go back to the old URL
+/// before a record is written, it shows what that remote was last seen at beside
+/// these heads, and the repository as behind where the two differ (NOTES.md, "Which
 /// URL").
 ///
 /// `asked_at` is when the remote answered the fetch, which is what a fetch that worked

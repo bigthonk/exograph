@@ -412,7 +412,9 @@ enum Kind {
     Dir,
     /// A regular file: all the indexer writes besides directories.
     File,
-    /// A link, a socket, a device: nothing of an index, and never deleted.
+    /// A link, a socket, a device: nothing of an index. Under the name of a file of
+    /// an index it says nothing and stays. Inside the `facts` or `refs` of an index
+    /// that is deleted it goes with them: the entry itself, not what a link leads to.
     Other,
 }
 
