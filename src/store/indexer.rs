@@ -135,6 +135,9 @@ pub struct RepoSync {
     /// When it first failed, in Unix seconds; `None` stands for the time of the pass that
     /// writes the failure down.
     pub failing_since: Option<i64>,
+    /// It was synced in an earlier run, whose catalog could not be written: a failure
+    /// recorded before that is over. Says nothing of the remote as it is now.
+    pub recovered: bool,
 }
 
 /// What a whole run did.
@@ -191,10 +194,11 @@ pub fn sync_all(root: &Root, lease: &Lease, options: &SyncOptions) -> Result<Syn
             let again = sync_one(repo, false);
             match repos.iter_mut().find(|r| r.repo_id == repo.id) {
                 Some(done) => {
-                    let (cloned, fetched) = (done.cloned, done.fetched);
-                    *done = again;
-                    done.cloned = cloned;
-                    done.fetched = fetched;
+                    let before = std::mem::replace(done, again);
+                    done.cloned = before.cloned;
+                    done.fetched = before.fetched;
+                    // Built again from the mirror; the fetch had failed all the same.
+                    done.error = done.error.take().or(before.error);
                 }
                 // Not one this run was asked for: indexed again all the same, since
                 // the catalog needs it.
@@ -723,7 +727,7 @@ fn sync_catalog_once(root: &Root, lease: &Lease, synced: &[RepoSync]) -> Result<
                 let since = done.failing_since.unwrap_or(now);
                 db::record_sync_error(&tx, &done.repo_id, since, message)?;
             }
-            None if done.fetched => db::clear_sync_error(&tx, &done.repo_id)?,
+            None if done.fetched || done.recovered => db::clear_sync_error(&tx, &done.repo_id)?,
             None => {}
         }
     }
@@ -1228,6 +1232,7 @@ mod tests {
         let mut repo = TestRepo::init(tmp.path().join("upstream"));
         repo.write("a.txt", "a\n");
         repo.commit("Add a");
+        let head = repo.head();
         let ids = ["x/a", "x/b", "x/c", "x/d"];
         let t = TestRoot::new(tmp.path().join("root"), &ids.map(|id| (id, &repo)));
         let lease = t.lease();
@@ -1248,15 +1253,18 @@ mod tests {
         let stuck = t.root.shard_path("x/b");
         db::remove_index_files(&stuck).unwrap();
         std::fs::create_dir(&stuck).unwrap();
+        // The remote is away too: what was fetched before is indexed, and that said.
+        std::fs::rename(repo.path(), tmp.path().join("gone")).unwrap();
         let options = SyncOptions {
-            repo: Some("x/d".into()),
+            repo: Some("x/a".into()),
             ..Default::default()
         };
         let report = sync_all(&t.root, &lease, &options).unwrap();
         assert!(report.catalog_error.is_some());
+        assert!(report.repos[0].error.is_some(), "{:?}", report.repos);
         for id in ["x/a", "x/c", "x/d"] {
             let view = RepoView::open(&t.root, id).unwrap();
-            assert_eq!(view.default_head().commit, repo.head(), "{id}");
+            assert_eq!(view.default_head().commit, head, "{id}");
         }
     }
 

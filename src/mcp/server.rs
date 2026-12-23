@@ -1596,7 +1596,7 @@ impl Indexer {
             if synced.iter().all(|done| done.repo_id != *repo_id) {
                 synced.push(RepoSync {
                     repo_id: repo_id.clone(),
-                    fetched: true,
+                    recovered: true,
                     ..Default::default()
                 });
             }
@@ -1626,6 +1626,10 @@ impl Indexer {
             // Not left out of that pass, even if it failed lately.
             if let Some(failing) = self.failing.get_mut(repo_id) {
                 failing.retry_at = Instant::now();
+            }
+            // Whatever a retry of it did or met was before that.
+            if self.being_retried() == Some(repo_id) {
+                self.given_up.give_up();
             }
         }
         // A full pass: unchanged repositories cost a fetch and nothing more.
@@ -3126,8 +3130,16 @@ mod tests {
         std::fs::remove_dir(&catalog).unwrap();
         std::fs::rename(&aside, &catalog).unwrap();
         assert_eq!(recorded(), Some(1000));
+        let asked = || {
+            let conn = crate::store::Catalog::open_ro(&t.root).unwrap().conn;
+            let sql = "SELECT remote_head, checked_at FROM repo_ref";
+            conn.query_row(sql, [], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+        };
+        let before: (Option<crate::util::Oid>, Option<i64>) = asked();
         indexer.write_catalog(&lease, Vec::new()).unwrap();
         assert_eq!(recorded(), None);
+        assert_eq!(asked(), before, "the remote was not asked again");
         assert!(indexer.recovered.is_empty());
     }
 
@@ -3170,7 +3182,18 @@ mod tests {
         std::fs::write(t.root.config_path(), format!("{config}{second}")).unwrap();
         signal.report_damage();
         assert!(!indexer.poll_due());
+        // A retry of one of them has failed just now.
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        indexer.retrying = Some(("x/one".into(), done_rx));
+        done_tx
+            .send(RepoSync {
+                repo_id: "x/one".into(),
+                error: Some("it stalls".into()),
+                ..Default::default()
+            })
+            .unwrap();
         indexer.tick();
+        indexer.given_up = Arc::default();
         assert!(!indexer.synced && stuck.is_dir());
         for id in ["x/one", "x/two", "x/zed"] {
             assert_eq!(indexed_head(&t.root, id), Some(repo.head()), "{id}");
