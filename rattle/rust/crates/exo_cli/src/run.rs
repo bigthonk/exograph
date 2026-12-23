@@ -18,7 +18,7 @@ use exo_mcp::{CallContext, ToolError};
 use crate::args::{Command, USAGE, Who, parse_args, utf8_args};
 use crate::clients::Runner;
 use crate::init::{InitEnv, InitOptions, OpenRoot, init, open_root};
-use crate::serve::{Shutdown, StderrLog, contract_catalog, now_unix, serve_http, serve_stdio};
+use crate::serve::{Shutdown, StderrLog, contract_catalog, now_unix, HttpServer, serve_stdio};
 use crate::status::VERSION;
 use crate::tools::{SessionTools, ToolSource, tool_error};
 
@@ -195,18 +195,23 @@ fn run<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Write>(
             serve_stdio(&root.dir, root.config, caller, &platform.tools, stdin, out, err)?;
             Ok(EXIT_OK)
         }
-        Command::ServeHttp { root, addr, allow_remote, allowed_hosts } => {
+        Command::Ui { root, as_, port, open } => {
             let root = open_root(&root)?;
-            serve_http(
-                &root.dir,
-                &root.config,
-                &addr,
-                allow_remote,
-                &allowed_hosts,
-                platform.tools,
-                StderrLog,
-                platform.shutdown,
-            )?;
+            let identity = match as_ {
+                Some(name) => name,
+                None => format!("person:{}", crate::init::select_person(&root, None, &InitEnv::from_process()?, "--as person:<name>")?),
+            };
+            let caller = caller_from_flags(&root.config.org, &identity, None)
+                .map_err(|e| Error::refused(format!("cannot start as {identity}: {e}")))?;
+            crate::api::local::serve(root, caller, port, open, platform.tools, platform.shutdown)?;
+            Ok(EXIT_OK)
+        }
+        Command::ServeHttp { root, addr, allow_remote, allowed_hosts, ui } => {
+            let root = open_root(&root)?;
+            let mut shutdown = platform.shutdown;
+            shutdown.listen()?;
+            let server = HttpServer::bind(&root.dir, &root.config, &addr, allow_remote, &allowed_hosts, platform.tools, StderrLog)?;
+            server.run_with_ui(shutdown, ui);
             Ok(EXIT_OK)
         }
         Command::CredentialIssue { root, who, expires } => {

@@ -211,6 +211,28 @@ pub fn refused_host_or_origin(head: &Head, hosts: &[AllowedHost]) -> Option<Refu
     if head.headers.count("origin") > 0 {
         return Some(Refusal::Origin);
     }
+    refused_host(head, hosts)
+}
+
+/// The UI serves pages and the API at the same origin. The Host and absolute-form
+/// target still have to pass the ordinary hosted transport checks.
+pub fn refused_host_or_foreign_origin(head: &Head, hosts: &[AllowedHost]) -> Option<Refusal> {
+    if head.headers.count("origin") > 0 {
+        let own = match (head.header("host"), head.header("origin")) {
+            (Some(host), Some(origin)) if head.headers.count("origin") == 1 => origin
+                .strip_prefix("http://")
+                .or_else(|| origin.strip_prefix("https://"))
+                .is_some_and(|authority| authority.eq_ignore_ascii_case(host)),
+            _ => false,
+        };
+        if !own {
+            return Some(Refusal::Origin);
+        }
+    }
+    refused_host(head, hosts)
+}
+
+fn refused_host(head: &Head, hosts: &[AllowedHost]) -> Option<Refusal> {
     let host_ok = match head.headers.one("host") {
         One::Single(value) => match ascii_text(value) {
             Some(host) => names_allowed_host(host, hosts),

@@ -1,0 +1,237 @@
+//! Brain Inspector on the existing HTTP transport. Only pages and /api permit a
+//! same-origin browser. Hosted MCP and credential requests stay with Hosted.
+mod assets;
+pub(crate) mod local;
+mod routes;
+mod session;
+
+pub(crate) use session::Sessions;
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use exo_access::Caller;
+use exo_config::Config;
+use exo_http::{Admission, Body, EventStream, Handler, Head, Next, Request, Response, policy};
+use exo_json::Value;
+use exo_mcp::http::{self, Host, Hosted};
+use exo_mcp::{ToolError, ToolResult, Tools};
+
+use crate::events;
+use crate::serve::{CliHost, Log};
+use crate::{SessionTools, ToolSource};
+
+const BODY_LIMIT: usize = 4 * 1024 * 1024;
+
+pub(crate) struct Inspector<S: ToolSource, L: Log> {
+    server: Arc<Hosted<CliHost<S, L>>>,
+    local: Option<local::Local>,
+}
+
+pub(crate) enum Stream<T: Tools> {
+    Mcp(http::Stream<T>),
+    Activity(events::Stream),
+}
+
+impl<T: Tools> EventStream for Stream<T> {
+    fn next(&mut self, wait: Duration) -> Next {
+        match self {
+            Stream::Mcp(stream) => stream.next(wait),
+            Stream::Activity(stream) => stream.next(wait),
+        }
+    }
+}
+
+fn mcp<T: Tools>(response: Response<http::Stream<T>>) -> Response<Stream<T>> {
+    let body = match response.body {
+        Body::Full(bytes) => Body::Full(bytes),
+        Body::Events(stream) => Body::Events(Stream::Mcp(stream)),
+    };
+    Response {
+        status: response.status,
+        headers: response.headers,
+        body,
+    }
+}
+
+pub(crate) enum Ticket {
+    Mcp(http::Ticket),
+    Api(Access),
+}
+
+pub(crate) struct Access {
+    caller: Caller,
+    owner: String,
+    line: String,
+}
+
+fn status_of(code: &str) -> u16 {
+    match code {
+        "invalid_argument" => 400,
+        "invalid_line" => 422,
+        "not_found" => 404,
+        "ambiguous" | "stale_checksum" | "not_indexed" => 409,
+        "cursor_expired" => 410,
+        "refused" => 403,
+        _ => 500,
+    }
+}
+
+fn json<S>(status: u16, body: &Value) -> Response<S> {
+    Response::json(status, exo_json::to_vec(body))
+        .header("cache-control", "no-store")
+        .header("x-content-type-options", "nosniff")
+}
+
+fn error<S>(status: u16, e: ToolError) -> Response<S> {
+    json(status, &e.to_json())
+}
+
+fn answer<S>(outcome: ToolResult) -> Response<S> {
+    match outcome {
+        Ok(body) => json(200, &body),
+        Err(e) => error(status_of(&e.code), e),
+    }
+}
+
+fn under(path: &str, prefix: &str) -> bool {
+    path == prefix
+        || path
+            .strip_prefix(prefix)
+            .is_some_and(|tail| tail.starts_with('/'))
+}
+
+type Reply<S> = Response<Stream<SessionTools<<S as ToolSource>::Set>>>;
+
+impl<S: ToolSource, L: Log> Inspector<S, L> {
+    pub(crate) fn new(server: Arc<Hosted<CliHost<S, L>>>, local: Option<local::Local>) -> Self {
+        let weak = Arc::downgrade(&server);
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_secs(60));
+                let Some(server) = weak.upgrade() else { break };
+                server.host().api.reap();
+            }
+        });
+        Self { server, local }
+    }
+
+    fn access(&self, head: &Head, peer: SocketAddr) -> Result<Access, Box<Reply<S>>> {
+        match &self.local {
+            Some(local) => {
+                let valid = policy::bearer(head).is_some_and(|token| {
+                    exo_hash::ct_eq(&exo_hash::sha256(token.as_bytes()), &local.digest)
+                });
+                if !valid {
+                    return Err(Box::new(
+                        error(401, ToolError::refused("unauthorized"))
+                            .header("www-authenticate", "Bearer"),
+                    ));
+                }
+                Ok(Access {
+                    caller: local.caller.clone(),
+                    owner: "local".to_string(),
+                    line: "local".to_string(),
+                })
+            }
+            None => {
+                let (credential, line, _, _) = self.server.authenticate(head, peer)?;
+                Ok(Access {
+                    caller: credential.caller(),
+                    owner: credential.id.clone(),
+                    line,
+                })
+            }
+        }
+    }
+
+    fn api(&self, access: Access, request: Request) -> Reply<S> {
+        // Use the same fresh configuration for reach, session metadata and the call,
+        // including an existing composer whose owner has lost access to a vault.
+        let host = self.server.host();
+        let config = match Config::load(&host.root_dir) {
+            Ok(config) => config,
+            Err(e) => {
+                host.log(&format!(
+                    "cannot read exograph.toml, refusing requests: {e}"
+                ));
+                return error(
+                    503,
+                    ToolError::internal("the server's config cannot be read"),
+                );
+            }
+        };
+        if let Err(e) = exo_access::reach(&config.org, &access.caller.chain) {
+            let reason = format!(
+                "{} may no longer act under exograph.toml: {e}",
+                access.caller.actor()
+            );
+            return error(403, ToolError::refused(&host.public_text(&reason)));
+        }
+        self.route(access, request, config)
+    }
+}
+
+impl<S: ToolSource, L: Log> Handler for Inspector<S, L> {
+    type Ticket = Ticket;
+    type Stream = Stream<SessionTools<S::Set>>;
+
+    fn admit(&self, head: &Head, peer: SocketAddr) -> Admission<Ticket, Self::Stream> {
+        let path = head.path();
+        if under(path, "/mcp") || under(path, "/credential") {
+            if self.local.is_some() {
+                return Admission::Reject(Response::text(404, "not found\n"));
+            }
+            return match self.server.admit(head, peer) {
+                Admission::Reject(response) => Admission::Reject(mcp(response)),
+                Admission::Accept { ticket, max_body } => Admission::Accept {
+                    ticket: Ticket::Mcp(ticket),
+                    max_body,
+                },
+            };
+        }
+        let access = if under(path, "/api") {
+            match self.access(head, peer) {
+                Ok(access) => Some(access),
+                Err(response) => return Admission::Reject(*response),
+            }
+        } else {
+            None
+        };
+        if let Some(refusal) = policy::refused_host_or_foreign_origin(head, self.server.hosts()) {
+            let reason = match refusal {
+                policy::Refusal::Origin => "a request from a page of another origin is not served",
+                policy::Refusal::Host => refusal.message(),
+            };
+            return Admission::Reject(error(403, ToolError::refused(reason)));
+        }
+        match access {
+            None => Admission::Reject(assets::serve(head)),
+            Some(access) => Admission::Accept {
+                ticket: Ticket::Api(access),
+                max_body: BODY_LIMIT,
+            },
+        }
+    }
+
+    fn handle(&self, ticket: Ticket, request: Request, peer: SocketAddr) -> Reply<S> {
+        match ticket {
+            Ticket::Mcp(ticket) => mcp(self.server.handle(ticket, request, peer)),
+            Ticket::Api(access) => self.server.during_call(|| self.api(access, request)),
+        }
+    }
+
+    fn too_large(&self, ticket: Ticket, head: &Head, limit: usize) -> Reply<S> {
+        match ticket {
+            Ticket::Mcp(ticket) => mcp(self.server.too_large(ticket, head, limit)),
+            Ticket::Api(_) => error(
+                413,
+                ToolError::invalid(
+                    "body",
+                    &format!("the body could not be read, or is larger than {limit} bytes"),
+                ),
+            ),
+        }
+    }
+}

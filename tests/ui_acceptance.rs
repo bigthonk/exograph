@@ -16,6 +16,8 @@
 //!   refuses another provenance than `stated`, and any caller that is not one person,
 //!   and writes nothing when it refuses.
 
+mod ui_binary;
+
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
@@ -144,7 +146,7 @@ fn start(
     root: &Path,
     ready: impl Fn(&str) -> Option<(String, Option<String>)>,
 ) -> Server {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_exograph"))
+    let mut child = Command::new(ui_binary::binary())
         .args(&args[..1])
         .arg("--root")
         .arg(root)
@@ -327,7 +329,7 @@ fn output(command: &mut Command) -> std::process::Output {
 
 /// `exograph credential issue --as <as_> [--for <for_>]`: the issued token.
 fn issue(root: &Path, as_: &str, for_: Option<&str>) -> String {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_exograph"));
+    let mut command = Command::new(ui_binary::binary());
     command
         .args(["credential", "issue", "--root"])
         .arg(root)
@@ -485,7 +487,7 @@ fn a_ui_write_and_an_agent_write_survive_deleting_the_index() {
 
     // An agent's write through MCP (`exograph call` runs the same tools).
     let out = output(
-        Command::new(env!("CARGO_BIN_EXE_exograph"))
+        Command::new(ui_binary::binary())
             .args(["call", "--root"])
             .arg(&root)
             .args([

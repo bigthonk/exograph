@@ -24,6 +24,8 @@
 //!   refusing every `Origin`; the UI's pages are served without a token and carry their
 //!   security headers; without `--ui` nothing of this is served.
 
+mod ui_binary;
+
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
@@ -188,6 +190,15 @@ fn org() -> Org {
     let report = sync_all(&t.root, &lease, &SyncOptions::default()).unwrap();
     assert!(report.ok(), "{report:?}");
     drop(lease);
+    // A second implementation has its own disposable index over the same mirror.
+    if let Some(binary) = std::env::var_os("EXOGRAPH_UI_TEST_BIN") {
+        let sync = Command::new(binary)
+            .args(["sync", "--no-fetch", "--root"])
+            .arg(t.root.dir())
+            .output()
+            .unwrap();
+        assert!(sync.status.success(), "{sync:?}");
+    }
     Org {
         _tmp: tmp,
         t,
@@ -291,7 +302,7 @@ impl Answer {
 }
 
 fn spawn(args: &[&str], root: &Path) -> (Child, Receiver<String>) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_exograph"))
+    let mut child = Command::new(ui_binary::binary())
         .args(&args[..1])
         .arg("--root")
         .arg(root)
@@ -615,7 +626,7 @@ fn issue(root: &Path, chain: &str) -> String {
     for earlier in before {
         args.extend(["--for", earlier]);
     }
-    let out = Command::new(env!("CARGO_BIN_EXE_exograph"))
+    let out = Command::new(ui_binary::binary())
         .args(&args)
         .output()
         .unwrap();
@@ -1506,6 +1517,33 @@ fn exograph_ui_answers_what_the_tools_answer_for_its_person() {
             let over_api = server.api(&token, tool, &args, &[]);
             let mut body = comparable(tool, &over_api.json());
             let mut direct = comparable(tool, &direct);
+            // The two independent indexing passes can finish in different seconds.
+            // Check the second index's time against its own CLI, preserving every
+            // other comparison with the in-process reference.
+            if tool == "status"
+                && let Some(binary) = std::env::var_os("EXOGRAPH_UI_TEST_BIN")
+            {
+                let out = Command::new(binary)
+                    .args(["call", "--root"])
+                    .arg(&root)
+                    .args(["--as", who.chain, tool, &args.to_string()])
+                    .output()
+                    .unwrap();
+                assert!(out.status.success(), "{out:?}");
+                let cli: Value = serde_json::from_slice(&out.stdout).unwrap();
+                for (i, repo) in direct["repos"]
+                    .as_array_mut()
+                    .unwrap()
+                    .iter_mut()
+                    .enumerate()
+                {
+                    if repo.get("indexed_at").is_some() {
+                        let time = &cli["repos"][i]["indexed_at"];
+                        exograph::util::parse_rfc3339(time.as_str().unwrap()).unwrap();
+                        repo["indexed_at"] = time.clone();
+                    }
+                }
+            }
             // The server holds the indexer lease; the direct session is a reader.
             for answer in [&mut body, &mut direct] {
                 if let Some(server) = answer.get_mut("server") {
@@ -1650,7 +1688,7 @@ fn exograph_ui_starts_only_as_a_person_who_may_act() {
         ("person:dave", "dave"),
         ("person:nobody", "nobody"),
     ] {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_exograph"));
+        let mut command = Command::new(ui_binary::binary());
         command.args([
             "ui",
             "--root",
@@ -1666,7 +1704,7 @@ fn exograph_ui_starts_only_as_a_person_who_may_act() {
         assert!(err.contains(why), "{who}: {err}");
     }
     // Several people and no --as: the server cannot tell who you are, and says so.
-    let mut command = Command::new(env!("CARGO_BIN_EXE_exograph"));
+    let mut command = Command::new(ui_binary::binary());
     command
         .args(["ui", "--root", root.to_str().unwrap(), "--port", "0"])
         .env("USER", "nobody-here")
@@ -1708,7 +1746,7 @@ fn exograph_ui_open_hands_the_browser_a_private_page_not_the_token() {
         bin.display(),
         std::env::var("PATH").unwrap_or_default()
     );
-    let mut child = Command::new(env!("CARGO_BIN_EXE_exograph"))
+    let mut child = Command::new(ui_binary::binary())
         .args(["ui", "--root", root.to_str().unwrap()])
         .args(["--as", "person:carol", "--port", "0", "--open"])
         .env("PATH", path)

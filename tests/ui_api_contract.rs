@@ -17,6 +17,8 @@
 
 mod ui_api_schema;
 
+mod ui_binary;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::process::{Child, Command, Stdio};
@@ -462,8 +464,12 @@ struct UiServer {
 }
 
 impl UiServer {
-    fn start(root: &std::path::Path, person: &str) -> UiServer {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_exograph"))
+    fn start(
+        binary: impl AsRef<std::ffi::OsStr>,
+        root: &std::path::Path,
+        person: &str,
+    ) -> UiServer {
+        let mut child = Command::new(binary)
             .args(["ui", "--root"])
             .arg(root)
             .args(["--as", person, "--port", "0"])
@@ -530,7 +536,7 @@ impl Drop for UiServer {
 fn the_session_answer_is_a_session() {
     let f = fixture();
     let mut contract = Contract::load();
-    let server = UiServer::start(f.t.root.dir(), "person:alex");
+    let server = UiServer::start(ui_binary::binary(), f.t.root.dir(), "person:alex");
     let (status, body) = server.get("/api/session");
     assert_eq!(status, 200, "{body}");
     let session: Value = serde_json::from_str(&body).unwrap();
@@ -736,7 +742,9 @@ fn live_events_are_values_of_the_event_type() {
 
     // The same events as `GET /api/trace` pages them for the same person: newest
     // first, each page a `TracePage`, the next page from the last one's `older`.
-    let server = UiServer::start(f.t.root.dir(), &me);
+    // These events were deliberately seeded through the in-process SQLite
+    // recorder. Always check its reader, even in a differential run.
+    let server = UiServer::start(env!("CARGO_BIN_EXE_exograph"), f.t.root.dir(), &me);
     let (status, body) = server.get("/api/trace?limit=4");
     assert_eq!(status, 200, "{body}");
     let page: Value = serde_json::from_str(&body).unwrap();
@@ -768,10 +776,99 @@ fn live_events_are_values_of_the_event_type() {
     assert_eq!(tools_of(&rest), newest_first[4..]);
     assert!(rest.get("older").is_none(), "{rest}");
     assert_eq!(page["newest"], rest["newest"]);
+    if let Some(binary) = std::env::var_os("EXOGRAPH_UI_TEST_BIN") {
+        compare_stdio_trace(&binary, &me, &calls, &replayed, &mut contract);
+    }
     for name in ["Event", "EventCounts", "Place", "TracePage"] {
         assert!(
             contract.visited.contains(name),
             "no answer went through $defs/{name}"
         );
+    }
+}
+
+/// The rewrite has its own disposable event log. Seed it via real stdio calls
+/// on a second copy of the fixture and compare the HTTP pages to the oracle.
+fn compare_stdio_trace(
+    binary: &std::ffi::OsStr,
+    me: &str,
+    calls: &[(&str, Value)],
+    expected: &[Value],
+    contract: &mut Contract,
+) {
+    let f = fixture();
+    let root = f.t.root.dir();
+    let sync = Command::new(binary)
+        .args(["sync", "--no-fetch", "--root"])
+        .arg(root)
+        .output()
+        .unwrap();
+    assert!(sync.status.success(), "{sync:?}");
+    let mut child = Command::new(binary)
+        .args(["serve", "--root"])
+        .arg(root)
+        .args(["--as", me])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let init = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+        "protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"contract-test","version":"1"}
+    }});
+    let ready = json!({"jsonrpc":"2.0","method":"notifications/initialized"});
+    writeln!(input, "{init}\n{ready}").unwrap();
+    for (n, (name, args)) in calls.iter().enumerate() {
+        let request = json!({"jsonrpc":"2.0","id":n+2,"method":"tools/call","params":{"name":name,"arguments":args}});
+        writeln!(input, "{request}").unwrap();
+    }
+    drop(input);
+    let done = child.wait_with_output().unwrap();
+    assert!(done.status.success(), "{done:?}");
+    let server = UiServer::start(binary, root, me);
+    let get = |path: &str| {
+        let (status, body) = server.get(path);
+        assert_eq!(status, 200, "{body}");
+        serde_json::from_str::<Value>(&body).unwrap()
+    };
+    let page = get("/api/trace?limit=4");
+    contract.assert_valid("TracePage", &page, "first page");
+    let older = page["older"].as_str().expect("older calls are kept");
+    let rest = get(&format!("/api/trace?before={older}"));
+    contract.assert_valid("TracePage", &rest, "older page");
+    assert_eq!(page["newest"], rest["newest"]);
+    assert!(rest.get("older").is_none());
+    let mut events = page["events"].as_array().unwrap().clone();
+    assert_eq!(events.len(), 4);
+    events.extend_from_slice(rest["events"].as_array().unwrap());
+    assert_eq!(events.len(), expected.len());
+    let replies = String::from_utf8(done.stdout).unwrap();
+    let replies: Vec<Value> = replies
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(replies.len(), calls.len() + 1);
+    // Check generated line IDs against this session's own write result. The
+    // sessions and clocks are independent. Everything else must match.
+    let session = events[0]["session"].as_str().unwrap().to_owned();
+    for (mut got, want) in events.into_iter().zip(expected) {
+        assert_eq!(got["session"], session);
+        if let Some(write) = want.get("write") {
+            let reply = &replies[got["seq"].as_u64().unwrap() as usize];
+            let written = reply["result"]["structuredContent"]["written"]
+                .as_array()
+                .unwrap();
+            let ids: Vec<_> = written
+                .iter()
+                .map(|line| line["line_id"].as_str().unwrap())
+                .collect();
+            assert_eq!(ids.len(), write["line_ids"].as_array().unwrap().len());
+            assert_eq!(got["write"]["line_ids"], json!(ids));
+            got["write"]["line_ids"] = write["line_ids"].clone();
+        }
+        for key in ["t", "ms", "session"] {
+            got[key] = want[key].clone();
+        }
+        assert_eq!(got, *want);
     }
 }

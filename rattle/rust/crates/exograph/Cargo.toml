@@ -15,6 +15,9 @@ path = "cargo/main.rs"
 name = "rattle_main"
 path = "src/main.rs"
 
+[features]
+ui = ["exo_cli/ui"]
+
 [dependencies]
 exo_cli = { path = "../exo_cli" }
 # Cargo only, and used by cargo/main.rs alone: not in BUILD.bazel.

@@ -36,6 +36,7 @@ version = "0.1.0"
 dependencies = [
  "exo_access",
  "exo_config",
+ "exo_hash",
  "exo_http",
  "exo_json",
  "exo_mcp",

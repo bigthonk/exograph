@@ -6,19 +6,17 @@ binary `exograph`, is the crate `exograph`. Ported from the reference's `src/mai
 duties `exo_mcp` leaves to the binary (`fit_answer` from `src/mcp/support.rs`,
 `without_root_paths` from `src/mcp/mod.rs`, the serve functions of `src/mcp/server.rs`
 and `src/mcp/http.rs`) and `status` (`src/mcp/tools/status.rs`) for a root that has no
-index. Depends on `exo_access`, `exo_config`, `exo_http`, `exo_json`, `exo_mcp` and
+index. Depends on `exo_access`, `exo_config`, `exo_hash`, `exo_http`, `exo_json`, `exo_mcp` and
 `exo_write`; not on `exo_notes` or `exo_history`. Std only.
 
 ## State
 
-Works under cargo: 29 tests in `src/tests.rs` and 5 in `tests/reference.rs` pass, no
-warning. Not built with Bazel here (no Rattle toolchain on this machine). `BUILD.bazel`
+`BUILD.bazel`
 declares the `rattle_library` (all of `src/`) and its `rattle_test`; the `rattle_binary`
 `exograph_skeleton` is its own package, `skeleton/` (`skeleton/src/main.rs`, which cargo
 builds as the `exograph-skeleton` binary), because every rule in a package takes that
 package's `src/`, `specs/` and `proofs/` (Rattle's `docs/REFERENCE.md`, "A crate"). The
-library has `const_eval = True` for its `Duration` constant and its test static. None of
-it has been through Bazel. `specs/` is empty and `proofs/` has no files.
+library has `const_eval = True` for its `Duration` constant and its test static. `specs/` is empty and `proofs/` has no files.
 
 | Command | Today |
 |---|---|
@@ -27,8 +25,15 @@ it has been through Bazel. `specs/` is empty and `proofs/` has no files.
 | `credential issue`, `revoke`, `list` | as the reference, through `exo_access` |
 | `serve` (stdio) | a full MCP session through `exo_mcp`; `status` answered, seven tools refused as not built |
 | `serve --http` | the same over `exo_http` and `exo_mcp`'s `Hosted`, with credentials |
+| `ui` | person on loopback, private link and optional Cargo browser opener |
+| `serve --http ... --ui` | hosted Brain Inspector alongside MCP, sharing authentication and session limits |
 | `call` | the same validation and tools as a session; prints the answer or the error body |
 | `sync` | parsed exactly; opens the root, then asks `ToolSource::sync`; a source that answers `None` (`NoTools`) gets `refused`, "not built into this exograph binary yet" |
+
+See the [Brain Inspector decision](../../../../docs/decisions/2026-12-23-brain-inspector-rewrite.md)
+for the Cargo asset feature, the API-only build and the event store.
+The browser opener uses the default Cargo feature `browser`. Rattle builds keep
+the printed link and skip launching another program.
 
 ## The seam for the tools crate
 
@@ -39,6 +44,7 @@ it has been through Bazel. `specs/` is empty and `proofs/` has no files.
 pub trait ToolSet: Send + 'static {
     fn call(&mut self, name: &str, args: &Map, caller: Option<&Caller>,
             context: &CallContext<'_>, session: &SessionInfo<'_>) -> Option<ToolResult>;
+    fn session_id(&self) -> Option<&str> { None }    // write log and live activity
     fn role(&self) -> &'static str { "reader" }      // "indexer" when the process indexes
 }
 pub trait ToolSource: Send + Sync + 'static {

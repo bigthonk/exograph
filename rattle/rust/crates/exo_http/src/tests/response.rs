@@ -132,16 +132,24 @@ fn event(e: &Event) -> String {
 }
 
 #[test]
+fn comments_do_not_dispatch_messages_or_inject_fields() {
+    let mut opening = Event { comment: Some("live".into()), retry: Some(1000), ..Event::default() };
+    assert_eq!(event(&opening), "retry: 1000\n: live\n\n");
+    opening.comment = Some("live\ndata: injected".into());
+    assert_eq!(event(&opening), "retry: 1000\n\n");
+}
+
+#[test]
 fn events_are_framed_as_rmcp_frames_them() {
     // A priming event of a session's POST stream, and of a standalone stream.
-    let priming = Event { event: None, data: Some(String::new()), id: Some("0/3".into()), retry: Some(3000) };
+    let priming = Event { comment: None, event: None, data: Some(String::new()), id: Some("0/3".into()), retry: Some(3000) };
     assert_eq!(event(&priming), "data: \nid: 0/3\nretry: 3000\n\n");
     // A message.
-    let message = Event { event: None, data: Some("{\"jsonrpc\":\"2.0\"}".into()), id: Some("1/3".into()), retry: None };
+    let message = Event { comment: None, event: None, data: Some("{\"jsonrpc\":\"2.0\"}".into()), id: Some("1/3".into()), retry: None };
     assert_eq!(event(&message), "data: {\"jsonrpc\":\"2.0\"}\nid: 1/3\n\n");
     assert_eq!(event(&Event::data("x")), "data: x\n\n");
     assert_eq!(event(&Event::default()), "\n");
-    let named = Event { event: Some("message".into()), data: Some("x".into()), id: None, retry: Some(0) };
+    let named = Event { comment: None, event: Some("message".into()), data: Some("x".into()), id: None, retry: Some(0) };
     assert_eq!(event(&named), "event: message\ndata: x\nretry: 0\n\n");
     assert_eq!(PING, b":\n\n");
 }
@@ -152,9 +160,9 @@ fn data_cannot_end_an_event_or_add_a_field() {
     assert_eq!(event(&Event::data("a\r\nb\rc\n")), "data: a\ndata: b\ndata: c\ndata: \n\n");
     assert_eq!(event(&Event::data("a\n\nid: 9")), "data: a\ndata: \ndata: id: 9\n\n");
     assert_eq!(event(&Event::data("a\r\rb")), "data: a\ndata: \ndata: b\n\n");
-    let sly = Event { event: Some("a\nb".into()), data: Some("x".into()), id: Some("1\r2".into()), retry: None };
+    let sly = Event { comment: None, event: Some("a\nb".into()), data: Some("x".into()), id: Some("1\r2".into()), retry: None };
     assert_eq!(event(&sly), "data: x\n\n");
-    let nul = Event { event: None, data: None, id: Some("1\u{0}".into()), retry: None };
+    let nul = Event { comment: None, event: None, data: None, id: Some("1\u{0}".into()), retry: None };
     assert_eq!(event(&nul), "\n");
 }
 

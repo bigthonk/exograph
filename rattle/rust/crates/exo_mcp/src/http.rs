@@ -54,6 +54,11 @@ pub trait Host: Send + Sync + 'static {
     fn org(&self) -> Result<Org, String>;
     /// The tools of one new session.
     fn open(&self) -> Self::Tools;
+    /// Open UI write sessions in the given credential line and in total.
+    /// Called under the MCP session lock, also held while a write session opens.
+    fn write_sessions(&self, _line: &str) -> (usize, usize) {
+        (0, 0)
+    }
     /// One line for the operator's log.
     fn log(&self, _line: &str) {}
     /// An error text as a client may see it: the reference takes the root's path out.
@@ -265,7 +270,7 @@ pub struct Stream<T: Tools> {
 }
 
 fn priming(id: &str) -> Event {
-    Event { event: None, data: Some(String::new()), id: Some(id.to_string()), retry: Some(RETRY_MS) }
+    Event { comment: None, event: None, data: Some(String::new()), id: Some(id.to_string()), retry: Some(RETRY_MS) }
 }
 
 fn fixed<T: Tools>(mut events: Vec<Event>) -> Stream<T> {
@@ -315,6 +320,7 @@ impl<T: Tools> EventStream for Stream<T> {
                             event: None,
                             data: Some(text),
                             id: Some(format!("1/{}", call.number)),
+                            comment: None,
                             retry: None,
                         })
                     }
@@ -563,6 +569,10 @@ impl<H: Host> Hosted<H> {
         hosted
     }
 
+    pub fn hosts(&self) -> &[AllowedHost] {
+        &self.settings.hosts
+    }
+
     pub fn host(&self) -> &H {
         &self.host
     }
@@ -668,13 +678,13 @@ impl<H: Host> Hosted<H> {
 
     /// Refuses a request whose token was not accepted: counts it, waits out the floor,
     /// and answers `429` when the key was already locked, else `401`.
-    fn refuse(
+    fn refuse<S>(
         &self,
         source: Option<&str>,
         presented: Option<&str>,
         locked: Option<Duration>,
         started: Instant,
-    ) -> Answered<H> {
+    ) -> Response<S> {
         let seconds = self.settings.window.as_secs();
         if let Some(source) = source {
             if lock(&self.by_source).failed(source, started) {
@@ -735,10 +745,83 @@ impl<H: Host> Hosted<H> {
         None
     }
 
-    fn room_refusal(&self, sessions: &[Entry<H::Tools>], line: &str) -> Option<Answered<H>> {
+    /// Common authentication and failed-attempt budget of the hosted transports.
+    /// The caller still has to check Host and the Origin policy of its route.
+    pub fn authenticate<S>(&self, head: &Head, peer: SocketAddr) -> Result<(Credential, String, Org, i64), Response<S>> {
+        if self.stopping.load(Ordering::SeqCst) {
+            return Err(Response::text(503, STOPPING));
+        }
+        let started = Instant::now();
+        let now = self.host.now();
+        let source = policy::source_of(peer.ip()).name();
+        let token = policy::bearer(head);
+        let presented = match token.and_then(exo_access::token::token_id) {
+            Some(id) => Some(format!("{source} {id}")),
+            None => None,
+        };
+        let mut locked = None;
+        if token.is_some() {
+            locked = lock(&self.by_source).blocked(&source, started);
+            if locked.is_none() {
+                if let Some(key) = &presented {
+                    locked = lock(&self.attempts).blocked(key, started);
+                }
+            }
+        }
+        let checked = match token {
+            Some(token) => credential::authenticate_line(&self.host.store(), token, now),
+            None => None,
+        };
+        let Some((credential, top)) = checked else {
+            let source = if token.is_some() { Some(source.as_str()) } else { None };
+            return Err(self.refuse(source, presented.as_deref(), locked, started));
+        };
+        let org = match self.host.org() {
+            Ok(org) => org,
+            Err(why) => {
+                self.host.log(&format!("cannot read exograph.toml, refusing requests: {why}"));
+                return Err(error_json(
+                    503,
+                    &ToolError::internal("the server's config cannot be read"),
+                ));
+            }
+        };
+        if reach(&org, &credential.chain).is_err() {
+            return Err(self.refuse(Some(&source), presented.as_deref(), locked, started));
+        }
+        if let Some(key) = &presented {
+            lock(&self.attempts).succeeded(key);
+        }
+        Ok((credential, top, org, now))
+    }
+
+    /// Count an API call in the same shutdown grace period as MCP.
+    pub fn during_call<S>(&self, run: impl FnOnce() -> Response<S>) -> Response<S> {
+        let Some(_call) = InFlight::enter(&self.gate, true) else {
+            return Response::text(503, STOPPING);
+        };
+        run()
+    }
+
+    /// The same admission lock for both ways to acquire a session slot.
+    pub fn open_write_session<S>(&self, line: &str, open: impl FnOnce() -> Response<S>) -> Response<S> {
+        let mut sessions = lock(&self.sessions);
+        self.sweep(&mut sessions, Instant::now());
+        match self.room_refusal(&sessions, line) {
+            Some(refused) => refused,
+            None => open(),
+        }
+    }
+
+    fn room_refusal<S>(&self, sessions: &[Entry<H::Tools>], line: &str) -> Option<Response<S>> {
         let mine = sessions.iter().filter(|entry| entry.line == line).count();
-        let refusal = no_room(mine, sessions.len(), self.settings.caps)?;
-        Some(error_json(refusal.status(), &ToolError::refused(&refusal.message())))
+        let (writes, total) = self.host.write_sessions(line);
+        let refusal = no_room(mine + writes, sessions.len() + total, self.settings.caps)?;
+        let mut message = refusal.message();
+        if total > 0 {
+            message = message.replace("MCP sessions", "MCP and write sessions");
+        }
+        Some(error_json(refusal.status(), &ToolError::refused(&message)))
     }
 
     fn admit_mcp(&self, head: &Head, ticket: Ticket) -> Admission<Ticket, Stream<H::Tools>> {
@@ -818,6 +901,7 @@ impl<H: Host> Hosted<H> {
                                 event: None,
                                 data: Some(done.answer.clone()),
                                 id: Some(format!("1/{number}")),
+                                comment: None,
                                 retry: None,
                             },
                         ];
@@ -1108,50 +1192,11 @@ impl<H: Host> exo_http::Handler for Hosted<H> {
     /// The reference's `route`: the token first, then `Host` and `Origin`, then the
     /// path, and for `/mcp` everything that can be said from the head.
     fn admit(&self, head: &Head, peer: SocketAddr) -> Admission<Ticket, Stream<H::Tools>> {
-        if self.stopping.load(Ordering::SeqCst) {
-            return Admission::Reject(Response::text(503, STOPPING));
-        }
         let started = Instant::now();
-        let now = self.host.now();
-        let source = policy::source_of(peer.ip()).name();
-        let token = policy::bearer(head);
-        let presented = match token.and_then(exo_access::token::token_id) {
-            Some(id) => Some(format!("{source} {id}")),
-            None => None,
+        let (credential, top, org, now) = match self.authenticate(head, peer) {
+            Ok(access) => access,
+            Err(refused) => return Admission::Reject(refused),
         };
-        let mut locked = None;
-        if token.is_some() {
-            locked = lock(&self.by_source).blocked(&source, started);
-            if locked.is_none() {
-                if let Some(key) = &presented {
-                    locked = lock(&self.attempts).blocked(key, started);
-                }
-            }
-        }
-        let checked = match token {
-            Some(token) => credential::authenticate_line(&self.host.store(), token, now),
-            None => None,
-        };
-        let Some((credential, top)) = checked else {
-            let source = if token.is_some() { Some(source.as_str()) } else { None };
-            return Admission::Reject(self.refuse(source, presented.as_deref(), locked, started));
-        };
-        let org = match self.host.org() {
-            Ok(org) => org,
-            Err(why) => {
-                self.host.log(&format!("cannot read exograph.toml, refusing requests: {why}"));
-                return Admission::Reject(error_json(
-                    503,
-                    &ToolError::internal("the server's config cannot be read"),
-                ));
-            }
-        };
-        if reach(&org, &credential.chain).is_err() {
-            return Admission::Reject(self.refuse(Some(&source), presented.as_deref(), locked, started));
-        }
-        if let Some(key) = &presented {
-            lock(&self.attempts).succeeded(key);
-        }
         if let Some(refusal) = policy::refused_host_or_origin(head, &self.settings.hosts) {
             return Admission::Reject(error_json(403, &ToolError::refused(refusal.message())));
         }

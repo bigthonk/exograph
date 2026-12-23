@@ -103,9 +103,10 @@ pub fn serve_stdio<S: ToolSource, R: Read, W: Write, L: Write>(
     let set = source.open(root_dir, &config);
     let mut log = Prefixed::new(log);
     let _ = writeln!(log, "serving {} as {}", root_dir.display(), set.role());
-    let mut tools = SessionTools::new(catalog, root_dir, config, set);
+    let mut tools = SessionTools::new(catalog, root_dir, config, set).via("stdio");
     let ended = stdio::serve(input, output, &mut log, server_info(), caller.as_ref(), &mut tools);
     source.stop_serving();
+    crate::events::flush();
     match ended {
         End::Closed => Ok(()),
         End::Fatal(why) => Err(Error::internal(why)),
@@ -217,16 +218,22 @@ pub fn allowed_hosts(values: &[String]) -> Result<Vec<AllowedHost>> {
 /// credentials of the root, `exograph.toml` read again for each request, and the tools
 /// of each new session.
 pub struct CliHost<S: ToolSource, L: Log> {
-    root_dir: PathBuf,
+    pub(crate) root_dir: PathBuf,
+    pub(crate) api: crate::api::Sessions<S::Set>,
     roots: Vec<String>,
     catalog: Arc<Catalog>,
-    source: S,
+    pub(crate) source: S,
     log: L,
 }
 
 impl<S: ToolSource, L: Log> CliHost<S, L> {
+    pub(crate) fn ui_tools(&self, config: &Config) -> SessionTools<S::Set> {
+        let set = self.source.open(&self.root_dir, config);
+        SessionTools::new(self.catalog.clone(), &self.root_dir, config.clone(), set).via("ui")
+    }
+
     pub fn new(root_dir: &Path, catalog: Arc<Catalog>, source: S, log: L) -> CliHost<S, L> {
-        CliHost { root_dir: root_dir.to_path_buf(), roots: root_texts(root_dir), catalog, source, log }
+        CliHost { api: crate::api::Sessions::new(), root_dir: root_dir.to_path_buf(), roots: root_texts(root_dir), catalog, source, log }
     }
 }
 
@@ -234,6 +241,10 @@ impl<S: ToolSource, L: Log> Host for CliHost<S, L> {
     type Tools = SessionTools<S::Set>;
     type Store = DirStore;
     type Random = OsRandom;
+
+    fn write_sessions(&self, line: &str) -> (usize, usize) {
+        self.api.count(line)
+    }
 
     fn now(&self) -> i64 {
         now_unix()
@@ -258,7 +269,7 @@ impl<S: ToolSource, L: Log> Host for CliHost<S, L> {
         match Config::load(&self.root_dir) {
             Ok(config) => {
                 let set = self.source.open(&self.root_dir, &config);
-                SessionTools::new(self.catalog.clone(), &self.root_dir, config, set)
+                SessionTools::new(self.catalog.clone(), &self.root_dir, config, set).via("http")
             }
             Err(e) => SessionTools::broken(self.catalog.clone(), &self.root_dir, &e.to_string()),
         }
@@ -273,7 +284,7 @@ impl<S: ToolSource, L: Log> Host for CliHost<S, L> {
     }
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     match mutex.lock() {
         Ok(guard) => guard,
         Err(poisoned) => poisoned.into_inner(),
@@ -376,6 +387,10 @@ impl<S: ToolSource, L: Log> HttpServer<S, L> {
     /// removes expired exchanged credentials, and whatever the tool source keeps
     /// running while it serves ([`ToolSource::start_serving`]).
     pub fn run<D: Shutdown>(self, shutdown: D) {
+        self.run_with_ui(shutdown, false);
+    }
+
+    pub(crate) fn run_with_ui<D: Shutdown>(self, shutdown: D, ui: bool) {
         let local = self.server.local_addr();
         let source = &self.hosted.host().source;
         source.start_serving(&self.root_dir, &self.config);
@@ -407,13 +422,20 @@ impl<S: ToolSource, L: Log> HttpServer<S, L> {
             }
         });
 
-        self.server.serve(exo_http::Config::contract(self.allow_remote), self.hosted.clone());
+        let config = exo_http::Config::contract(self.allow_remote);
+        if ui {
+            let handler = crate::api::Inspector::new(self.hosted.clone(), None);
+            self.server.serve(config, Arc::new(handler));
+        } else {
+            self.server.serve(config, self.hosted.clone());
+        }
 
         // First: no write may begin from here on.
         self.hosted.host().source.stop_hosting();
         *lock(&over.done) = true;
         over.changed.notify_all();
         let _ = timer.join();
+        crate::events::flush();
         self.hosted.host().source.stop_serving();
     }
 }

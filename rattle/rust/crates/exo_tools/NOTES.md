@@ -22,6 +22,8 @@ reference's `src/mcp/tools/*.rs`, `src/mcp/{support,cursor,readset,views}.rs` an
 | the notes of a session | `notes.rs` (`NotesState`) | exo_notes (`codec::decode`, `load_root`, `Snapshot::bind`), exo_write (`Root`, `walk_notes`) |
 | arguments, `resolved`, `When` arguments, paging | `call.rs`, `support.rs` | exo_history (`resolve_when`, `WhenDate`), exo_git (`resolve_rev`, `is_ancestor`, `resolve_ref`) |
 | cursors | `cursor.rs` | exo_hash (SHA-256), exo_json |
+| Brain Inspector reads | `graph.rs`, `review.rs`, `activity.rs` | scoped notes and repository views, cursor paging |
+| Brain Inspector review actions | `triage.rs` | evidence reads and the same checked append path as the tools |
 | the read set | `readset.rs` | exo_vault (`anchor::format_parts`), exo_write (`ReadSet`) |
 | errors of the siblings as contract errors | `err.rs` | every sibling's error type |
 | `status` | `status.rs` | exo_cli `status::run` for `server` and `author`; the state and remote files; `Gate::counts` |

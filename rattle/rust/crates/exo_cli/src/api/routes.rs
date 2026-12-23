@@ -1,0 +1,312 @@
+//! API v1 methods, content types, query parameters and response shapes.
+use exo_access::Caller;
+use exo_config::Config;
+use exo_http::{Framing, Head, Request, Response, policy};
+use exo_json::{Map, ObjectBuilder, Value};
+use exo_mcp::{CallContext, ClientInfo, RequestId, TOOL_NAMES, ToolError, ToolResult};
+
+use super::{Access, Inspector, Reply, Stream, answer, error, json, session};
+use crate::events;
+use crate::serve::{Log, SERVER_NAME};
+use crate::{SessionTools, ToolSource, VERSION, status};
+
+fn session_info(config: &Config, caller: &Caller, mode: &str) -> Value {
+    let strings = |items: Vec<String>| Value::Array(items.into_iter().map(Value::String).collect());
+    let server = ObjectBuilder::new()
+        .field("name", SERVER_NAME)
+        .field("version", VERSION)
+        .build();
+    let who = ObjectBuilder::new()
+        .field("actor", caller.actor().to_string())
+        .field("chain", strings(caller.chain.to_strings()))
+        .field("identity_trust", caller.trust.as_str())
+        .build();
+    let vaults = ObjectBuilder::new()
+        .field(
+            "read",
+            strings(status::readable_vaults(config, Some(caller))),
+        )
+        .field(
+            "write",
+            strings(status::writable_vaults(config, Some(caller))),
+        )
+        .build();
+    ObjectBuilder::new()
+        .field("api", 1u64)
+        .field("server", server)
+        .field("mode", mode)
+        .field("caller", who)
+        .field("vaults", vaults)
+        .field(
+            "tools",
+            Value::Array(TOOL_NAMES.iter().map(|n| Value::from(*n)).collect()),
+        )
+        .build()
+}
+
+fn not_allowed<S>(allow: &str) -> Response<S> {
+    error(
+        405,
+        ToolError::invalid("method", &format!("this route takes {allow}")),
+    )
+    .header("allow", allow)
+}
+
+fn is_json(head: &Head) -> bool {
+    head.header("content-type")
+        .and_then(|v| v.split(';').next())
+        .is_some_and(|media| media.trim().eq_ignore_ascii_case("application/json"))
+}
+
+fn arguments(bytes: &[u8]) -> ToolResult {
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return Ok(Value::Object(Map::new()));
+    }
+    exo_json::parse_bytes(bytes)
+        .map_err(|e| ToolError::invalid("arguments", &format!("not valid JSON: {e}")))
+}
+
+fn parameters(name: &str) -> Option<&'static [&'static str]> {
+    match name {
+        "graph" => Some(&["as_of", "vault", "folder", "cursor"]),
+        "review" => Some(&["kind", "cursor", "limit"]),
+        "activity" => Some(&[
+            "agent",
+            "vault",
+            "provenance",
+            "since",
+            "until",
+            "cursor",
+            "limit",
+        ]),
+        "trace" => Some(&["before", "limit", "own"]),
+        "events" => Some(&["from", "own"]),
+        _ => None,
+    }
+}
+
+fn query_args(query: Option<&str>, allowed: &[&str]) -> Result<Map, ToolError> {
+    let mut out = Map::new();
+    for pair in query.unwrap_or("").split('&').filter(|p| !p.is_empty()) {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        let key = percent_decode(key).ok_or_else(|| {
+            ToolError::invalid("query", &format!("{key:?} is not percent-encoded UTF-8"))
+        })?;
+        let value = percent_decode(value)
+            .ok_or_else(|| ToolError::invalid(&key, "is not percent-encoded UTF-8"))?;
+        if !allowed.contains(&key.as_str()) {
+            return Err(ToolError::invalid(
+                &key,
+                &format!(
+                    "is not a parameter of this route; it takes {}",
+                    allowed.join(", ")
+                ),
+            ));
+        }
+        if value.is_empty() {
+            return Err(ToolError::invalid(&key, "is empty; leave it out instead"));
+        }
+        if out.insert(key.clone(), value).is_some() {
+            return Err(ToolError::invalid(&key, "is given more than once"));
+        }
+    }
+    Ok(out)
+}
+
+fn percent_decode(text: &str) -> Option<String> {
+    let mut bytes = text.bytes();
+    let mut out = Vec::with_capacity(text.len());
+    while let Some(byte) = bytes.next() {
+        out.push(match byte {
+            b'%' => {
+                let hi = (bytes.next()? as char).to_digit(16)?;
+                let lo = (bytes.next()? as char).to_digit(16)?;
+                (hi * 16 + lo) as u8
+            }
+            b'+' => b' ',
+            other => other,
+        });
+    }
+    String::from_utf8(out).ok()
+}
+
+impl<S: ToolSource, L: Log> Inspector<S, L> {
+    pub(super) fn route(&self, access: Access, request: Request, config: Config) -> Reply<S> {
+        let head = &request.head;
+        let host = self.server.host();
+        let path = head.path();
+        let name = path.strip_prefix("/api/").unwrap_or("");
+        let caller = &access.caller;
+        let mode = if self.local.is_some() {
+            "local"
+        } else {
+            "hosted"
+        };
+        let create = || host.ui_tools(&config);
+        if name == "session" {
+            return match head.method.as_str() {
+                "GET" | "HEAD" => json(200, &session_info(&config, caller, mode)),
+                _ => not_allowed("GET, HEAD"),
+            };
+        }
+        if name == "session/new" {
+            if head.method != "POST" {
+                return not_allowed("POST");
+            }
+            if head.framing != Framing::Length(0) && !is_json(head) {
+                return error(
+                    415,
+                    ToolError::invalid(
+                        "body",
+                        "send an empty JSON object, {}, as application/json",
+                    ),
+                );
+            }
+            match arguments(&request.body) {
+                Ok(Value::Object(map)) if map.is_empty() => {}
+                Ok(_) => {
+                    return error(
+                        400,
+                        ToolError::invalid("body", "a write session takes no arguments: send {}"),
+                    );
+                }
+                Err(e) => return error(400, e),
+            }
+            return self.server.open_write_session(&access.line, || {
+                answer(host.api.open(&access.owner, &access.line, create()))
+            });
+        }
+        if let Some(id) = name.strip_prefix("session/") {
+            return if head.method == "DELETE" {
+                answer(host.api.close(&access.owner, id))
+            } else {
+                not_allowed("DELETE")
+            };
+        }
+        if let Some(keys) = parameters(name) {
+            if head.method != "GET" {
+                return not_allowed("GET");
+            }
+            let args = match query_args(head.query(), keys) {
+                Ok(args) => args,
+                Err(e) => return error(400, e),
+            };
+            match name {
+                "events" => {
+                    let token = if self.local.is_none() {
+                        policy::bearer(head)
+                    } else {
+                        None
+                    };
+                    let last = head.header("last-event-id");
+                    return match events::subscribe(&host.root_dir, caller, token, &args, last) {
+                        Ok(stream) => Response::events(Stream::Activity(stream))
+                            .header("referrer-policy", "no-referrer"),
+                        Err(e) => answer(Err(e)),
+                    };
+                }
+                "trace" => return answer(events::trace(&host.root_dir, caller, &args)),
+                _ => return answer(host.api.read(|| run(&mut create(), name, &args, caller))),
+            }
+        }
+        let triage = matches!(
+            name,
+            "review/draft" | "review/accept" | "review/correct" | "review/dismiss"
+        );
+        if !triage && !TOOL_NAMES.contains(&name) {
+            return error(
+                404,
+                ToolError::not_found(&format!(
+                    "no API route {path}; the routes are /api/session, /api/session/new, /api/session/<id>, \
+                 /api/events, /api/trace, /api/review/draft, /api/review/accept, /api/review/correct, \
+                 /api/review/dismiss, /api/{{graph,review,activity}} and /api/<tool> for the tools {}",
+                    TOOL_NAMES.join(", ")
+                )),
+            );
+        }
+        if head.method != "POST" {
+            return not_allowed("POST");
+        }
+        if !is_json(head) {
+            return error(
+                415,
+                ToolError::invalid(
+                    "body",
+                    "send the arguments as Content-Type: application/json",
+                ),
+            );
+        }
+        let id = head.header("exograph-session");
+        if head.headers.count("exograph-session") != usize::from(id.is_some()) {
+            return error(404, session::missing());
+        }
+        let mut args = match arguments(&request.body) {
+            Ok(Value::Object(map)) => map,
+            Ok(_) => {
+                return error(
+                    400,
+                    ToolError::invalid("arguments", "tool arguments must be a JSON object"),
+                );
+            }
+            Err(e) => return error(400, e),
+        };
+        let write = name == "note_append" || (triage && name != "review/draft");
+        let result = host.api.run(&access.owner, id, write, create, |tools| {
+            if name == "note_append" {
+                session::ui_write(caller, &mut args)?;
+            }
+            tools.refresh(&config);
+            run(tools, name, &args, caller)
+        });
+        match result {
+            Ok(body) => json(200, &body),
+            Err((status, e)) => error(status, e),
+        }
+    }
+}
+
+fn run<T: crate::ToolSet>(
+    tools: &mut SessionTools<T>,
+    name: &str,
+    args: &Map,
+    caller: &Caller,
+) -> ToolResult {
+    let client = ClientInfo {
+        name: "exograph-ui".to_string(),
+        version: VERSION.to_string(),
+    };
+    let context = CallContext {
+        given: args,
+        client: Some(&client),
+        protocol_version: None,
+        request_id: &RequestId::Number(0),
+    };
+    if TOOL_NAMES.contains(&name) {
+        exo_mcp::session::run_tool(tools, name, args, Some(caller), &context)
+    } else {
+        tools.ui_route(name, args, caller, &context)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn query_values_are_decoded_once_and_duplicate_keys_rejected() {
+        let args = query_args(Some("folder=two+words%2F%25"), &["folder"]).unwrap();
+        assert_eq!(
+            args.get("folder").and_then(Value::as_str),
+            Some("two words/%")
+        );
+        for query in [
+            "folder",
+            "folder=%",
+            "folder=%ff",
+            "folder=x&%66older=y",
+            "other=x",
+        ] {
+            assert!(query_args(Some(query), &["folder"]).is_err(), "{query}");
+        }
+    }
+}

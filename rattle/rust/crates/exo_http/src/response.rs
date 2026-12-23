@@ -9,6 +9,8 @@ use crate::parse::{Version, is_token_byte};
 /// `id: `, `retry: `, each line ended by LF, then an empty line.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Event {
+    /// A single SSE comment line, ignored by the client.
+    pub comment: Option<String>,
     pub event: Option<String>,
     /// `None` writes no `data:` line; `Some("")` writes `data: ` (a priming event).
     pub data: Option<String>,
@@ -20,7 +22,7 @@ pub struct Event {
 impl Event {
     /// An event with this data and nothing else.
     pub fn data(data: &str) -> Event {
-        Event { event: None, data: Some(data.to_string()), id: None, retry: None }
+        Event { comment: None, event: None, data: Some(data.to_string()), id: None, retry: None }
     }
 }
 
@@ -46,6 +48,9 @@ pub fn encode_event(event: &Event, out: &mut Vec<u8>) {
         out.extend_from_slice(b"retry: ");
         push_decimal(retry, out);
         out.push(b'\n');
+    }
+    if let Some(comment) = &event.comment {
+        push_field(b": ", comment, out);
     }
     out.push(b'\n');
 }

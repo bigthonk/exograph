@@ -48,6 +48,11 @@ pub trait ToolSet: Send + 'static {
         session: &SessionInfo<'_>,
     ) -> Option<ToolResult>;
 
+    /// Identifier from the write log, shared by calls of the same session.
+    fn session_id(&self) -> Option<&str> {
+        None
+    }
+
     /// `indexer` when this process keeps the index current, else `reader`: what
     /// `status` reports as `server.role`.
     fn role(&self) -> &'static str {
@@ -211,12 +216,13 @@ pub struct SessionTools<S: ToolSet> {
     /// The config as the session found it and the tools opened over it, or why the
     /// config could not be read.
     open: Result<(Config, S), String>,
+    via: Option<&'static str>,
 }
 
 impl<S: ToolSet> SessionTools<S> {
     /// A session over `root_dir` with `config` already read.
     pub fn new(catalog: Arc<Catalog>, root_dir: &Path, config: Config, set: S) -> SessionTools<S> {
-        SessionTools { catalog, root_dir: root_dir.to_path_buf(), roots: root_texts(root_dir), open: Ok((config, set)) }
+        SessionTools { catalog, root_dir: root_dir.to_path_buf(), roots: root_texts(root_dir), via: None, open: Ok((config, set)) }
     }
 
     /// A session of a root whose config could not be read: every call is answered
@@ -227,7 +233,24 @@ impl<S: ToolSet> SessionTools<S> {
             root_dir: root_dir.to_path_buf(),
             roots: root_texts(root_dir),
             open: Err(why.to_string()),
+            via: None,
         }
+    }
+
+    pub(crate) fn via(mut self, transport: &'static str) -> Self {
+        self.via = Some(transport);
+        self
+    }
+
+    pub(crate) fn refresh(&mut self, config: &Config) {
+        if let Ok((current, _)) = &mut self.open {
+            *current = config.clone();
+        }
+    }
+
+    /// Aggregates and curation jobs have their own schemas and answer limits.
+    pub(crate) fn ui_route(&mut self, name: &str, args: &Map, caller: &Caller, context: &CallContext<'_>) -> ToolResult {
+        self.run(name, args, Some(caller), context).map_err(|e| public_error(e, &self.roots))
     }
 
     fn run(&mut self, name: &str, args: &Map, caller: Option<&Caller>, context: &CallContext<'_>) -> ToolResult {
@@ -236,7 +259,19 @@ impl<S: ToolSet> SessionTools<S> {
             Err(why) => return Err(ToolError::new("internal", why)),
         };
         let session = SessionInfo { root_dir: &self.root_dir, config };
+        let started = std::time::Instant::now();
         if let Some(outcome) = set.call(name, args, caller, context, &session) {
+            if let (Some(via), Some(id)) = (self.via, set.session_id()) {
+                let recorded = match name {
+                    "review/draft" => "read",
+                    "review/accept" | "review/correct" | "review/dismiss" => "note_append",
+                    "graph" | "review" | "activity" => return outcome,
+                    _ => name,
+                };
+                let client = context.client.and_then(|client| client.harness());
+                crate::events::record(&self.root_dir, caller, client.as_deref(), via, id,
+                    recorded, context.given, &outcome, started.elapsed());
+            }
             return outcome;
         }
         if name != "status" {

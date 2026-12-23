@@ -120,6 +120,10 @@ pub fn new_person(name: Option<&str>, env: &InitEnv) -> Result<String> {
 /// The person an existing root is used as: `--name`, else its one person, else the
 /// person named after the login name.
 pub fn existing_person(root: &OpenRoot, name: Option<&str>, env: &InitEnv) -> Result<String> {
+    select_person(root, name, env, "--name")
+}
+
+pub(crate) fn select_person(root: &OpenRoot, name: Option<&str>, env: &InitEnv, flag: &str) -> Result<String> {
     let people = &root.config.people;
     if let Some(name) = name {
         if people.contains_key(name) {
@@ -149,7 +153,7 @@ pub fn existing_person(root: &OpenRoot, name: Option<&str>, env: &InitEnv) -> Re
     }
     Err(Error::invalid(
         "name",
-        format!("say which person you are with --name: {} names {names}", root.config_path().display()),
+        format!("say which person you are with {flag}: {} names {names}", root.config_path().display()),
     ))
 }
 
