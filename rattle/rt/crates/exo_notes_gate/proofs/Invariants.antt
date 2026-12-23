@@ -14,7 +14,7 @@ from Rattle.exo_notes_gate_rt.crate.given use
     gate-impl-Gate-is_oversize-given,
     gate-impl-Gate-served-given, gate-checksum_text-given, gate-put_bytes-given,
     words-lossy-given, words-impl-Snapshot-word_docs-given, words-impl-Gate-word_candidates-given,
-    citing-at_or_below-given, citing-notes_citing_repos-given, citing-notes_citing-given, glob-falses-given, glob-impl-PathGlob-matches-given, glob-impl-PathGlob-new-given, glob-impl-PathGlob-settle-given, glob-segment_match-given, glob-segments-given, msg-push_decimal-given, msg-trim_byte-given, msg-trim-given, names-is_note_path-given, names-named_in-given, names-named-given, readset-anchors-given, readset-read_set-given,
+    citing-at_or_below-given, citing-notes_citing_repos-given, citing-notes_citing-given, glob-falses-given, glob-impl-PathGlob-matches-given, glob-impl-PathGlob-new-given, glob-impl-PathGlob-settle-given, glob-segment_match-given, glob-segments-given, msg-push_decimal-given, msg-trim_byte-given, msg-trim-given, names-named_in-given, names-named_as_is-given, readset-anchors-given, readset-read_set-given,
     lines-line_passes-given, lines-obs_line-given, lines-superseded_by-given, out-name_of-given, lines-author_out-given,
     lines-has_place-given, lines-split_once-given, lines-is_review-given, lines-observations-given, lines-sorted-given,
     lines-author_matches-given, lines-split_on-given, lines-supersession_chain-given, lines-walk-given, lines-step-given,
@@ -343,14 +343,6 @@ msg-trim = record {
   loop-i-measure = λ now. now.end - now.i;
 }
 
-abbrev pub names-is_note_path {𝓁} : names-is_note_path-given {𝓁, _}
-names-is_note_path = record {
-  loop-i = λ now. ⊤;
-  loop-i-measure = λ now. now.n - now.i;
-  loop-k = λ now. now.start ≤ now.k;
-  loop-k-measure = λ now. (now.n + 1) - now.k;
-}
-
 abbrev pub names-named_in {𝓁} : names-named_in-given {𝓁, _}
 names-named_in = record {
   loop-i = λ now. ⊤;
@@ -359,8 +351,8 @@ names-named_in = record {
   loop-k-measure = λ now. length now.titled - now.k;
 }
 
-abbrev pub names-named {𝓁} : names-named-given {𝓁, _}
-names-named = record {
+abbrev pub names-named_as_is {𝓁} : names-named_as_is-given {𝓁, _}
+names-named_as_is = record {
   loop-i = λ now. all (λ x. NoteSeen now.gate.now x.id) now.found;
   loop-i-measure = λ now. length now.vaults - now.i;
   loop-k = λ now. ⊤;

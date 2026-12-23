@@ -68,7 +68,7 @@ pub fn vault_stamp(root_dir: &Path) -> String {
         }
     }
     lines.sort();
-    let mut out = String::from("exo_tools vault stamp 1\n");
+    let mut out = String::from("exo_tools vault stamp 2\n");
     for line in lines {
         out.push_str(&line);
         out.push('\n');

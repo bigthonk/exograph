@@ -16,6 +16,7 @@ use exo_access::RandomSource;
 use exo_hash::{hex_encode, is_lower_hex, sha256_hex};
 use exo_vault::Layer;
 use exo_vault::parse::{classify, title_of};
+use exo_vault::path::{is_file_name, is_folder_name};
 use exo_vault::text::split_lines;
 
 use crate::error::{Error, Result};
@@ -649,12 +650,14 @@ pub struct Walk {
     pub files: Vec<NoteFile>,
     /// Symbolic links and names that are not UTF-8.
     pub skipped: u64,
-    /// Directories that could not be listed, and entries whose kind could not be told.
+    /// Directories that could not be listed, entries whose kind could not be told, and
+    /// notes and directories whose name no note path holds ([`exo_vault::path`]).
     pub unreadable: u64,
 }
 
 /// Every `*.md` file under `vault`, in path order, outside directories whose name
-/// starts with a dot. Symbolic links are not followed, so nothing outside the vault is
+/// starts with a dot. Each path is one that `exo_vault::path::is_note_path` takes, so a
+/// note the walk finds can be asked for by its path. Symbolic links are not followed, so nothing outside the vault is
 /// ever read. A missing directory is an empty vault.
 pub fn walk_notes(vault: &Path) -> Walk {
     walk_from(vault.to_path_buf(), String::new())
@@ -728,18 +731,27 @@ fn walk_from(start: PathBuf, prefix: String) -> Walk {
                 }
             };
             if kind.is_dir() {
-                if !name.starts_with('.') {
+                if name.starts_with('.') {
+                    continue;
+                }
+                if is_folder_name(&name) {
                     pending.push((entry.path(), format!("{prefix}{name}/")));
+                } else {
+                    walk.unreadable += 1;
                 }
             } else if kind.is_symlink() {
                 if !name.starts_with('.') {
                     walk.skipped += 1;
                 }
             } else if kind.is_file() && name.ends_with(".md") {
-                walk.files.push(NoteFile {
-                    rel: format!("{prefix}{name}"),
-                    abs: entry.path(),
-                });
+                if is_file_name(&name) {
+                    walk.files.push(NoteFile {
+                        rel: format!("{prefix}{name}"),
+                        abs: entry.path(),
+                    });
+                } else {
+                    walk.unreadable += 1;
+                }
             }
         }
     }

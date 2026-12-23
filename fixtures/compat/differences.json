@@ -217,6 +217,14 @@
    "kind": "deliberate",
    "what": "status says why a repository's last clone, fetch, remote check or index pass failed, and since when, as sync_error on each of the repository's entries (contract row 106, issue #555). The original, frozen, shows such a repository as behind and gives no reason."
   },
+  "exo_tools/14": {
+   "kind": "deliberate",
+   "what": "A file or folder with a backslash in its name is not indexed: no answer has it, status and sync count it under vault.skipped.unreadable, and not_found for such a name says so (contract row 107). The original counts it as a note, leaves it out of a search without any mark and says only that no note has the name."
+  },
+  "exo_tools/15": {
+   "kind": "deliberate",
+   "what": "read and links look for a note's name as it is given before they take the white space around it off (contract row 107). The original takes it off first, so for a file whose name starts with a space it answers with the note of the other name, or not_found."
+  },
   "exograph/fallback": {
    "kind": "deliberate",
    "what": "Without embedded assets the build instructions name the rewrite workspace and package."

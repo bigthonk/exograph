@@ -41,6 +41,8 @@ lines. A port of `src/vault/{parse,frontmatter,anchor}.rs` and of what they need
   byte-level mutations of those files, including bytes that are not UTF-8. 578,555
   checks, 0 differences. It is not in the tree (it needs the reference and its
   dependencies); rebuild it from this description when the reader changes.
+- `path.rs`: which paths and names inside a vault are a note's (the text part of the
+  reference's `Env::note_file`, contract row 107), for the walk and for the lookup.
 
 ## Not done
 

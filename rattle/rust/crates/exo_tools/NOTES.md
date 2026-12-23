@@ -529,6 +529,19 @@ passes in, `Source::new().with_vault_git(git)`; cargo's `exograph` passes
      entries from its end and the answer says `cut`, the entries that stay keep the
      member whole, and the totals still count every repository
      (`a_status_answer_over_the_cap_loses_entries_and_keeps_each_failure_whole`).
+14. **A name with a backslash is not a note's** (contract row 107,
+   `docs/decisions/2026-12-23-names-a-note-can-have.md`): the walk leaves such a file or
+   folder out and counts it as unreadable, so `status` and the sync report show it, and
+   `not_found` for such a name says so. The reference indexes the file and counts it as a
+   note, its search finds the row, cannot open the file and leaves the hit out without a
+   mark. The rule is `exo_vault::path`, which the walk and the lookup share
+   (`every_note_a_search_finds_can_be_opened`, `exo_write`'s `tests/names.rs`). The
+   stamp's first line says `2` since then: an index that the earlier walk made, which can
+   hold such a note, is not used (`an_index_of_the_earlier_walk_is_not_used`).
+15. **A note's name is looked for as it is given first** (the same row and note), and
+   without the white space around it only when nothing has that name. The reference trims
+   first: for a hit in ` pair.md` its `read` answers with `pair.md` when the vault has
+   one, else `not_found`.
 
 ## The differential harness
 

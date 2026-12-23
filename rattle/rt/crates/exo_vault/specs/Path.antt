@@ -1,0 +1,32 @@
+-- Which paths inside a vault are a note's, the twin of `path.rs`.
+
+from RattleGenerated.Prelude use Bool, List, [], cond, eqb, ltb, not, false, true, ℕ, ◌∷◌, ◌-◌, ◌&&◌, ◌||◌, length
+from Rattle.exo_vault_rt.specs.Patterns use byte_is
+
+-- The names of a `/`-separated path (byte 47) from here on, when `start` says that a
+-- name starts here and `hidden` that the name being read starts with a dot (byte 46):
+-- none that a `/` ends is empty or hidden, and none holds a `\` (92) or a NUL.
+abbrev pub names_ok : Bool → Bool → List ℕ → Bool
+names_ok start hidden [] = true
+names_ok start hidden (b ∷ rest) =
+    cond (eqb b 47)
+        (cond (start || hidden) false (names_ok true false rest))
+        (cond (eqb b 92 || eqb b 0) false (names_ok false (cond start (eqb b 46) hidden) rest))
+
+abbrev pub has_slash : List ℕ → Bool
+has_slash [] = false
+has_slash (b ∷ rest) = cond (eqb b 47) true (has_slash rest)
+
+-- A text that ends in `.md`.
+abbrev pub ends_md : List ℕ → Bool
+ends_md xs = not (ltb (length xs) 3)
+    && (byte_is xs (length xs - 3) 46 && (byte_is xs (length xs - 2) 109 && byte_is xs (length xs - 1) 100))
+
+-- The path of a note: it ends in `.md`, and its names are ones a vault path can hold.
+abbrev pub note_path : List ℕ → Bool
+note_path xs = ends_md xs && names_ok true false xs
+
+-- The name of a folder whose notes are read.
+abbrev pub folder_name : List ℕ → Bool
+folder_name xs =
+    not (eqb (length xs) 0) && (not (byte_is xs 0 46) && (names_ok true false xs && not (has_slash xs)))
