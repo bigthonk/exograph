@@ -17,8 +17,9 @@ packaging/build-ui.sh --release   # further arguments, such as --target, go to c
 Distribute `rattle/rust/target/release/exograph`. It needs neither Node nor a
 checkout at runtime. The generated manifest names its files relative to itself, so
 both Cargo products embed the same bytes. The command builds the assets twice and fails
-if any byte differs. A requested UI build also fails when a listed file, the list or the
-index page is missing. To start the binary alone in a new folder and check what it
+if any byte differs. A requested UI build also fails when a listed file or the list is
+missing. A list without the index page is refused where it is written and, in the
+rewrite, again at compile time. To start the binary alone in a new folder and check what it
 serves, run
 
 ```sh

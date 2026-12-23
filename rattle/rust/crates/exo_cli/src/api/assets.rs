@@ -176,11 +176,14 @@ fn serve_from<S>(files: &[File], head: &Head) -> Response<S> {
     }
     let path = head.path();
     let route = !path.rsplit('/').next().unwrap_or("").contains('.');
-    if !has_index(files) && (route || path == "/index.html") {
+    let built = has_index(files);
+    if !built && (route || path == "/index.html") {
         return page(200, content_type("index.html"), NOT_BUILT_POLICY)
             .header("cache-control", "no-cache")
             .body(NOT_BUILT.as_bytes().to_vec());
     }
+    // With no index there is no UI, so none of its files is served either.
+    let files = if built { files } else { &[] };
     let file = files
         .iter()
         .find(|f| f.path == path)

@@ -199,8 +199,8 @@ fn the_binary_alone_serves_its_pages_and_api() {
     );
 }
 
-/// Every hashed file the index loads, and every one its script loads later (a view's chunk),
-/// comes whole, compressed to the same bytes, and once per entity tag.
+/// Every hashed file the index loads, and every one a script loads later (a view's chunk and
+/// what it shares with others), comes whole, compressed to the same bytes, and once per entity tag.
 fn the_built_ui(server: &Server, index: &str) {
     assert!(index.contains("<div id=\"root\">"), "{index}");
     let mut files: Vec<String> = index
@@ -211,17 +211,12 @@ fn the_built_ui(server: &Server, index: &str) {
     for extension in [".js", ".css"] {
         assert!(files.iter().any(|f| f.ends_with(extension)), "{index}");
     }
-    let script = files.iter().find(|f| f.ends_with(".js")).unwrap().clone();
     let first = files.len();
-    // The script names a chunk as "assets/<name>", with no leading slash.
-    let script = ask(server, "GET", &script, &[]).text();
-    let chunks = script
-        .split(['"', '\'', '`'])
-        .filter(|part| part.starts_with("assets/"));
-    files.extend(chunks.map(|part| format!("/{part}")));
-    assert!(files.len() > first, "the script names no chunk");
-
-    for (i, path) in files.iter().enumerate() {
+    let mut next = 0;
+    while next < files.len() {
+        let path = files[next].clone();
+        let path = path.as_str();
+        next += 1;
         let media = if path.ends_with(".css") {
             "text/css; charset=utf-8"
         } else {
@@ -240,13 +235,30 @@ fn the_built_ui(server: &Server, index: &str) {
             plain.body.len().to_string(),
             "{path}"
         );
+        if path.ends_with(".js") {
+            // A script names another file as "./<name>" or, to load it early, "assets/<name>".
+            for part in plain.text().split(['"', '\'', '`']) {
+                let name = part
+                    .strip_prefix("./")
+                    .or_else(|| part.strip_prefix("assets/"));
+                if let Some(name) = name
+                    && (name.ends_with(".js") || name.ends_with(".css"))
+                {
+                    let found = format!("/assets/{name}");
+                    if !files.contains(&found) {
+                        files.push(found);
+                    }
+                }
+            }
+        }
         let zipped = ask(server, "GET", path, &[("accept-encoding", "gzip")]);
-        // Only a small chunk may lack a compressed copy.
-        if i < first || !zipped.header("content-encoding").is_empty() {
-            assert_eq!(zipped.header("content-encoding"), "gzip", "{path}");
+        if zipped.header("content-encoding") == "gzip" {
             assert!(zipped.body.len() < plain.body.len(), "{path}");
             assert!(gunzip(&zipped.body, &plain.body) == plain.body, "{path}");
         } else {
+            // ui/scripts/postbuild.mjs makes no copy of a file this small, or of one that
+            // compression does not shrink, which no script or style of this size is.
+            assert!(plain.body.len() < 1024, "{path} has no compressed copy");
             assert!(zipped.body == plain.body, "{path}");
         }
         let head = ask(server, "HEAD", path, &[]);
@@ -260,6 +272,7 @@ fn the_built_ui(server: &Server, index: &str) {
         let fresh = ask(server, "GET", path, &[("if-none-match", tag.as_str())]);
         assert_eq!((fresh.status, fresh.body.len()), (304, 0), "{path}");
     }
+    assert!(files.len() > first, "no script names another file");
 }
 
 /// Decompresses `gzip`, expected to hold `plain`. `exo_inflate` reads zlib, which wraps the

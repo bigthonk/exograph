@@ -21,6 +21,7 @@ command -v npm >/dev/null 2>&1 || {
     exit 1
 }
 (cd "$root/ui" && npm ci && npm run check:bundle)
-# The target directory is named, so that no setting of cargo's leaves an older binary there.
+# Named here, so that no setting of cargo's moves the target directory. As with any cargo
+# build, a target set in cargo's configuration adds its <target>/ to the path.
 cargo build --locked --manifest-path "$root/rattle/rust/Cargo.toml" --package exograph --bin exograph \
     --features ui --target-dir "$root/rattle/rust/target" "$@"

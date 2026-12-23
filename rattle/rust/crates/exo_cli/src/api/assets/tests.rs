@@ -201,8 +201,10 @@ fn a_fresh_copy_is_answered_not_modified() {
 
 #[test]
 fn every_page_carries_the_security_headers() {
-    let policy = CONTENT_SECURITY_POLICY;
-    assert!(!policy.contains("unsafe"));
+    // As docs/ui/DESIGN.md, section 14, states it.
+    let policy = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; \
+                  connect-src 'self'; frame-ancestors 'none'; base-uri 'none'";
+    assert_eq!(CONTENT_SECURITY_POLICY, policy);
     for path in ["/", "/atlas", "/favicon.svg"] {
         let page = get(path, &[]);
         assert_eq!(
@@ -249,7 +251,9 @@ fn without_a_built_ui_every_route_says_how_to_build_it() {
             );
             assert_eq!(body(&page), NOT_BUILT.as_bytes(), "{route}");
         }
-        assert_eq!(ask(files, "GET", "/assets/index.js", &[]).status, 404);
+        for file in ["/assets/index.js", "/favicon.svg"] {
+            assert_eq!(ask(files, "GET", file, &[]).status, 404, "{file}");
+        }
     }
     assert!(NOT_BUILT.contains("npm run build") && !NOT_BUILT.contains("<script"));
 }
