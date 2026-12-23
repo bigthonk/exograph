@@ -1433,6 +1433,9 @@ page holds at most 2,000 notes in memory. Past that it keeps the rest
 unloaded until a vault is focused, and says how many notes are not
 drawn. A single vault with more than 2,000 notes asks for a folder
 filter and draws the notes of the focused folder.
+When a linked note is missing from the loaded map, a notice above the
+map offers **Open in Inspector** with the same selection. If Atlas reached
+the note limit, the notice says how many notes it can load at a time.
 
 A live event must not block MCP calls. The page never polls faster than
 once a second except for the event stream.

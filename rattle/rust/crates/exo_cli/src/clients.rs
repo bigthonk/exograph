@@ -251,6 +251,16 @@ pub trait Runner {
     fn browser_opener(&self) -> Option<BrowserOpener> {
         None
     }
+
+    /// Runs the system's git with `args` in `dir`, or in a directory that is no
+    /// repository when there is none, and gives what it printed: the reference's
+    /// `run_git` for a command that talks to no remote. `Err` says why it could not be
+    /// run, or how it failed, and is printed: it names the command by its first
+    /// argument and never by another, which may be a URL with a token in it. Without
+    /// it (the default), `exograph repo add` cannot look at a local repository.
+    fn git(&mut self, _dir: Option<&Path>, _args: &[&str]) -> Result<Vec<u8>, String> {
+        Err(NO_RUNNER.to_string())
+    }
 }
 
 /// The runner of a build that cannot start a program: every run fails, and `init`

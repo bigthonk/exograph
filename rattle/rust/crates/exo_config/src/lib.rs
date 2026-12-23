@@ -4,6 +4,7 @@
 pub mod config;
 pub mod datetime;
 pub mod document;
+pub mod edit;
 pub mod error;
 pub mod events;
 pub mod init;
@@ -26,5 +27,7 @@ pub use init::{
 };
 pub use value::{Array, Entry, Integer, Item, Table, Value};
 
+#[cfg(test)]
+mod edit_tests;
 #[cfg(test)]
 mod tests;

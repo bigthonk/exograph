@@ -55,6 +55,19 @@
        "# refs = [\"HEAD\"]",
        ""
       ]
+     },
+     "differs": {
+      "why": "exo_config/9",
+      "lines": [
+       [
+        "# Code to index. Add a [[repo]] table for each repository; a running server",
+        "# Code to index. `exograph repo add` adds a repository; a running server"
+       ],
+       [
+        "# fetches them, or run `exograph sync`. Private repositories need the same",
+        "# fetches it, or run `exograph sync`. Private repositories need the same"
+       ]
+      ]
      }
     }
    ]
@@ -119,6 +132,19 @@
        "# refs = [\"HEAD\"]",
        ""
       ]
+     },
+     "differs": {
+      "why": "exo_config/9",
+      "lines": [
+       [
+        "# Code to index. Add a [[repo]] table for each repository; a running server",
+        "# Code to index. `exograph repo add` adds a repository; a running server"
+       ],
+       [
+        "# fetches them, or run `exograph sync`. Private repositories need the same",
+        "# fetches it, or run `exograph sync`. Private repositories need the same"
+       ]
+      ]
      }
     }
    ]
@@ -176,6 +202,19 @@
        "# url  = \"https://github.com/BurntSushi/memchr.git\"",
        "# refs = [\"HEAD\"]",
        ""
+      ]
+     },
+     "differs": {
+      "why": "exo_config/9",
+      "lines": [
+       [
+        "# Code to index. Add a [[repo]] table for each repository; a running server",
+        "# Code to index. `exograph repo add` adds a repository; a running server"
+       ],
+       [
+        "# fetches them, or run `exograph sync`. Private repositories need the same",
+        "# fetches it, or run `exograph sync`. Private repositories need the same"
+       ]
       ]
      }
     }
@@ -313,6 +352,19 @@
        "url = \"git@github.com:c/d.git\"",
        ""
       ]
+     },
+     "differs": {
+      "why": "exo_config/9",
+      "lines": [
+       [
+        "# Code to index. Add a [[repo]] table for each repository; a running server",
+        "# Code to index. `exograph repo add` adds a repository; a running server"
+       ],
+       [
+        "# fetches them, or run `exograph sync`. Private repositories need the same",
+        "# fetches it, or run `exograph sync`. Private repositories need the same"
+       ]
+      ]
      }
     }
    ]
@@ -373,6 +425,19 @@
        "# url  = \"https://github.com/BurntSushi/memchr.git\"",
        "# refs = [\"HEAD\"]",
        ""
+      ]
+     },
+     "differs": {
+      "why": "exo_config/9",
+      "lines": [
+       [
+        "# Code to index. Add a [[repo]] table for each repository; a running server",
+        "# Code to index. `exograph repo add` adds a repository; a running server"
+       ],
+       [
+        "# fetches them, or run `exograph sync`. Private repositories need the same",
+        "# fetches it, or run `exograph sync`. Private repositories need the same"
+       ]
       ]
      }
     }
@@ -449,6 +514,19 @@
        "# url  = \"https://github.com/BurntSushi/memchr.git\"",
        "# refs = [\"HEAD\"]",
        ""
+      ]
+     },
+     "differs": {
+      "why": "exo_config/9",
+      "lines": [
+       [
+        "# Code to index. Add a [[repo]] table for each repository; a running server",
+        "# Code to index. `exograph repo add` adds a repository; a running server"
+       ],
+       [
+        "# fetches them, or run `exograph sync`. Private repositories need the same",
+        "# fetches it, or run `exograph sync`. Private repositories need the same"
+       ]
       ]
      }
     }
@@ -583,6 +661,19 @@
        "# refs = [\"HEAD\"]",
        ""
       ]
+     },
+     "differs": {
+      "why": "exo_config/9",
+      "lines": [
+       [
+        "# Code to index. Add a [[repo]] table for each repository; a running server",
+        "# Code to index. `exograph repo add` adds a repository; a running server"
+       ],
+       [
+        "# fetches them, or run `exograph sync`. Private repositories need the same",
+        "# fetches it, or run `exograph sync`. Private repositories need the same"
+       ]
+      ]
      }
     }
    ]
@@ -700,6 +791,19 @@
        "# refs = [\"HEAD\"]",
        ""
       ]
+     },
+     "differs": {
+      "why": "exo_config/9",
+      "lines": [
+       [
+        "# Code to index. Add a [[repo]] table for each repository; a running server",
+        "# Code to index. `exograph repo add` adds a repository; a running server"
+       ],
+       [
+        "# fetches them, or run `exograph sync`. Private repositories need the same",
+        "# fetches it, or run `exograph sync`. Private repositories need the same"
+       ]
+      ]
      }
     }
    ]
@@ -816,6 +920,19 @@
        "# url  = \"https://github.com/BurntSushi/memchr.git\"",
        "# refs = [\"HEAD\"]",
        ""
+      ]
+     },
+     "differs": {
+      "why": "exo_config/9",
+      "lines": [
+       [
+        "# Code to index. Add a [[repo]] table for each repository; a running server",
+        "# Code to index. `exograph repo add` adds a repository; a running server"
+       ],
+       [
+        "# fetches them, or run `exograph sync`. Private repositories need the same",
+        "# fetches it, or run `exograph sync`. Private repositories need the same"
+       ]
       ]
      }
     }
@@ -989,6 +1106,19 @@
        "# refs = [\"HEAD\"]",
        ""
       ]
+     },
+     "differs": {
+      "why": "exo_config/9",
+      "lines": [
+       [
+        "# Code to index. Add a [[repo]] table for each repository; a running server",
+        "# Code to index. `exograph repo add` adds a repository; a running server"
+       ],
+       [
+        "# fetches them, or run `exograph sync`. Private repositories need the same",
+        "# fetches it, or run `exograph sync`. Private repositories need the same"
+       ]
+      ]
      }
     }
    ]
@@ -1058,6 +1188,19 @@
        "# refs = [\"HEAD\"]",
        ""
       ]
+     },
+     "differs": {
+      "why": "exo_config/9",
+      "lines": [
+       [
+        "# Code to index. Add a [[repo]] table for each repository; a running server",
+        "# Code to index. `exograph repo add` adds a repository; a running server"
+       ],
+       [
+        "# fetches them, or run `exograph sync`. Private repositories need the same",
+        "# fetches it, or run `exograph sync`. Private repositories need the same"
+       ]
+      ]
      }
     }
    ]
@@ -1126,6 +1269,19 @@
        "# url  = \"https://github.com/BurntSushi/memchr.git\"",
        "# refs = [\"HEAD\"]",
        ""
+      ]
+     },
+     "differs": {
+      "why": "exo_config/9",
+      "lines": [
+       [
+        "# Code to index. Add a [[repo]] table for each repository; a running server",
+        "# Code to index. `exograph repo add` adds a repository; a running server"
+       ],
+       [
+        "# fetches them, or run `exograph sync`. Private repositories need the same",
+        "# fetches it, or run `exograph sync`. Private repositories need the same"
+       ]
       ]
      }
     }
@@ -1230,6 +1386,19 @@
        "# refs = [\"HEAD\"]",
        ""
       ]
+     },
+     "differs": {
+      "why": "exo_config/9",
+      "lines": [
+       [
+        "# Code to index. Add a [[repo]] table for each repository; a running server",
+        "# Code to index. `exograph repo add` adds a repository; a running server"
+       ],
+       [
+        "# fetches them, or run `exograph sync`. Private repositories need the same",
+        "# fetches it, or run `exograph sync`. Private repositories need the same"
+       ]
+      ]
      }
     }
    ]
@@ -1317,6 +1486,19 @@
        "# url  = \"https://github.com/BurntSushi/memchr.git\"",
        "# refs = [\"HEAD\"]",
        ""
+      ]
+     },
+     "differs": {
+      "why": "exo_config/9",
+      "lines": [
+       [
+        "# Code to index. Add a [[repo]] table for each repository; a running server",
+        "# Code to index. `exograph repo add` adds a repository; a running server"
+       ],
+       [
+        "# fetches them, or run `exograph sync`. Private repositories need the same",
+        "# fetches it, or run `exograph sync`. Private repositories need the same"
+       ]
       ]
      }
     }
@@ -1419,6 +1601,19 @@
        "# refs = [\"HEAD\"]",
        ""
       ]
+     },
+     "differs": {
+      "why": "exo_config/9",
+      "lines": [
+       [
+        "# Code to index. Add a [[repo]] table for each repository; a running server",
+        "# Code to index. `exograph repo add` adds a repository; a running server"
+       ],
+       [
+        "# fetches them, or run `exograph sync`. Private repositories need the same",
+        "# fetches it, or run `exograph sync`. Private repositories need the same"
+       ]
+      ]
      }
     }
    ]
@@ -1477,6 +1672,19 @@
        ""
       ],
       "work/": ""
+     },
+     "differs": {
+      "why": "exo_config/9",
+      "lines": [
+       [
+        "# Code to index. Add a [[repo]] table for each repository; a running server",
+        "# Code to index. `exograph repo add` adds a repository; a running server"
+       ],
+       [
+        "# fetches them, or run `exograph sync`. Private repositories need the same",
+        "# fetches it, or run `exograph sync`. Private repositories need the same"
+       ]
+      ]
      }
     }
    ]
@@ -1546,6 +1754,19 @@
        "# url  = \"https://github.com/BurntSushi/memchr.git\"",
        "# refs = [\"HEAD\"]",
        ""
+      ]
+     },
+     "differs": {
+      "why": "exo_config/9",
+      "lines": [
+       [
+        "# Code to index. Add a [[repo]] table for each repository; a running server",
+        "# Code to index. `exograph repo add` adds a repository; a running server"
+       ],
+       [
+        "# fetches them, or run `exograph sync`. Private repositories need the same",
+        "# fetches it, or run `exograph sync`. Private repositories need the same"
+       ]
       ]
      }
     }
@@ -1799,6 +2020,7 @@
      "differs": [
       {
        "why": "exo_cli/15",
+       "also": ["exo_config/9"],
        "rewrite": {
         "home/": "",
         "home/asked": [
@@ -1832,8 +2054,8 @@
          "[agents.codex]",
          "owner = \"person:dan\"",
          "",
-         "# Code to index. Add a [[repo]] table for each repository; a running server",
-         "# fetches them, or run `exograph sync`. Private repositories need the same",
+         "# Code to index. `exograph repo add` adds a repository; a running server",
+         "# fetches it, or run `exograph sync`. Private repositories need the same",
          "# ssh key or credential helper that `git clone` uses.",
          "# [[repo]]",
          "# url  = \"https://github.com/BurntSushi/memchr.git\"",
@@ -1844,6 +2066,7 @@
       },
       {
        "why": "exo_cli/5",
+       "also": ["exo_config/9"],
        "only": "skeleton",
        "rewrite": {
         "home/": "",
@@ -1872,8 +2095,8 @@
          "[agents.codex]",
          "owner = \"person:dan\"",
          "",
-         "# Code to index. Add a [[repo]] table for each repository; a running server",
-         "# fetches them, or run `exograph sync`. Private repositories need the same",
+         "# Code to index. `exograph repo add` adds a repository; a running server",
+         "# fetches it, or run `exograph sync`. Private repositories need the same",
          "# ssh key or credential helper that `git clone` uses.",
          "# [[repo]]",
          "# url  = \"https://github.com/BurntSushi/memchr.git\"",
@@ -1991,6 +2214,19 @@
        "# refs = [\"HEAD\"]",
        ""
       ]
+     },
+     "differs": {
+      "why": "exo_config/9",
+      "lines": [
+       [
+        "# Code to index. Add a [[repo]] table for each repository; a running server",
+        "# Code to index. `exograph repo add` adds a repository; a running server"
+       ],
+       [
+        "# fetches them, or run `exograph sync`. Private repositories need the same",
+        "# fetches it, or run `exograph sync`. Private repositories need the same"
+       ]
+      ]
      }
     }
    ]
@@ -2092,6 +2328,19 @@
        "# url  = \"https://github.com/BurntSushi/memchr.git\"",
        "# refs = [\"HEAD\"]",
        ""
+      ]
+     },
+     "differs": {
+      "why": "exo_config/9",
+      "lines": [
+       [
+        "# Code to index. Add a [[repo]] table for each repository; a running server",
+        "# Code to index. `exograph repo add` adds a repository; a running server"
+       ],
+       [
+        "# fetches them, or run `exograph sync`. Private repositories need the same",
+        "# fetches it, or run `exograph sync`. Private repositories need the same"
+       ]
       ]
      }
     }

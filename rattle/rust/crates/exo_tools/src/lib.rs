@@ -446,7 +446,26 @@ impl exo_cli::ToolSource for Source {
         }
         Some(Ok(exo_cli::SyncDone { report: report.to_json(), notes }))
     }
+
+    /// Asks the remote as a sync would fetch from it: with system git when the source
+    /// has it, else over HTTP in process.
+    fn remote_refs(
+        &self,
+        url: &str,
+        names: &[&str],
+    ) -> Option<core::result::Result<exo_cli::RemoteRefs, String>> {
+        let mut fetcher = sync::Fetcher::with_git(self.git);
+        match remote::asked(&mut fetcher, url, names) {
+            Ok(Some(answer)) => Some(Ok(answer)),
+            Ok(None) => Some(Err(NO_TRANSPORT.to_string())),
+            Err(e) => Some(Err(e)),
+        }
+    }
 }
+
+/// What a remote is said to answer when this build cannot ask one at such a URL (a
+/// local path, ssh), which only a build without system git meets.
+pub const NO_TRANSPORT: &str = "this build of exograph asks a remote over http and https only";
 
 pub use sync::{SyncOptions, SyncReport, default_root};
 

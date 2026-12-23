@@ -300,8 +300,8 @@ fn help_and_version() {
     // The usage text names every command and ends with a line end.
     assert!(USAGE.starts_with("exograph: an MCP-first, code-aware memory engine\n\nUsage:\n"));
     assert!(USAGE.ends_with("--agent <name> means --as agent:<name>.\n"));
-    assert_eq!(USAGE.lines().count(), 59);
-    assert_eq!(USAGE.len(), 4178);
+    assert_eq!(USAGE.lines().count(), 73);
+    assert_eq!(USAGE.len(), 5157);
 }
 
 #[test]
@@ -388,8 +388,8 @@ owner = \"person:dan\"
 [agents.codex]
 owner = \"person:dan\"
 
-# Code to index. Add a [[repo]] table for each repository; a running server
-# fetches them, or run `exograph sync`. Private repositories need the same
+# Code to index. `exograph repo add` adds a repository; a running server
+# fetches it, or run `exograph sync`. Private repositories need the same
 # ssh key or credential helper that `git clone` uses.
 # [[repo]]
 # url  = \"https://github.com/BurntSushi/memchr.git\"
@@ -865,7 +865,7 @@ fn the_last_guard_cuts_other_strings_and_nested_lists() {
 // ---------------------------------------------------------------------------
 
 /// A root made by `init` for `dan`, with the given `--repo` values.
-fn new_root(repos: &[&str]) -> PathBuf {
+pub(crate) fn new_root(repos: &[&str]) -> PathBuf {
     let home = temp_dir("root");
     let root = home.join("root");
     let mut wanted = options(&root);

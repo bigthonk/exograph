@@ -29,6 +29,11 @@ file can do both. `exo_platform` (`rattle/rust/platform/`, cargo only) holds the
 that need more than the dialect, and the second `main` is all that names it. With it
 `init` registers Claude Code and Codex with their own commands and `ui --open` gives
 the browser a private redirect page. Both builds print the sign-in link.
+`exograph repo add` looks at a local repository with the system's git
+(`Programs::git`, `exo_platform::local_git`) and asks a remote as a sync would fetch
+from it; the Rattle build cannot add a path and asks a remote over http and https
+only (difference 18 of `../exo_cli/NOTES.md`). `tests/repo_command.rs` runs the
+Cargo program with the system's git.
 SIGTERM and SIGINT in the Cargo product
 stop an HTTP server as they stop the reference's: `SIGTERM: stopping`, no new requests,
 up to 35 seconds for the calls in flight, exit code 0. What still differs in that stop is

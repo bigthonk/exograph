@@ -176,8 +176,8 @@ _SCRIPT = "\n".join([
     for i, case in enumerate(_CASES)
 ] + ['rm -rf "$T"'])
 
-# Only the dialect program has the demo and the Inspector. Require the exact diff, on
-# the right stream, including the hunk positions. Usage errors have two
+# Only the dialect program has the demo, the Inspector and `exograph repo`. Require the
+# exact diff, on the right stream, including the hunk positions. Usage errors have two
 # lines before the help, and serve-help-flag prints two copies back to back.
 _HELP_DIFF = """%s
 <   exograph demo [--same-client] [--without-correction] [--json]
@@ -203,19 +203,34 @@ _HELP_DIFF = """%s
 >       Origin header is refused. Writes are committed to each vault's git every
 >       [hosted] commit_seconds (default 30).
 %s
+<   exograph repo add [--root <dir>] <url or path> [--ref <ref>]... [--id <id>]
+<       Add a repository to exograph.toml, and print its entry. Running servers take it
+<       up without a restart, within seconds or after the sync they are in; with none
+<       running, run `exograph sync`.
+<       Give a clone URL, or the path of a local repository, such as `.`: its origin is
+<       tracked when that is a remote that answers, and otherwise the local repository
+<       itself. Standard error says which, and why. Without --ref: the default branch,
+<       and the branch a checkout is on when its origin has it. --id names the
+<       repository when the id made from the URL is taken or does not suit.
+<   exograph repo remove [--root <dir>] <id>
+<       Take a repository out of exograph.toml, with the comments inside its table.
+<       Its index goes, its mirror stays.
+<   exograph repo list [--root <dir>]
+<       Print the repositories of exograph.toml. The `status` tool says how far each is.
+%s
 < Commands with --root default to $EXOGRAPH_ROOT, or ~/exograph when that is unset.
 ---
 > Without --root a command uses $EXOGRAPH_ROOT, or ~/exograph when that is unset.
 """
-_HELP = "out\n" + _HELP_DIFF % ("4,6d3", "18c15", "26,36c23,24", "53c41")
-_USAGE_ERROR = "err\n" + _HELP_DIFF % ("6,8d5", "20c17", "28,38c25,26", "55c43")
+_HELP = "out\n" + _HELP_DIFF % ("4,6d3", "18c15", "26,36c23,24", "47,60d34", "67c41")
+_USAGE_ERROR = "err\n" + _HELP_DIFF % ("6,8d5", "20c17", "28,38c25,26", "49,62d36", "69c43")
 _EXPECTED_DIFF = {
     "help": _HELP,
     "help-short": _HELP,
     "help-word-and-more": _HELP,
     "credential-help": _HELP,
     "credential-help-short": _HELP,
-    "serve-help-flag": _HELP + _HELP_DIFF % ("63,65d50", "77c62", "85,95c70,71", "112c88"),
+    "serve-help-flag": _HELP + _HELP_DIFF % ("77,79d50", "91c62", "99,109c70,71", "120,133d81", "140c88"),
 }
 
 _EXPECTED = "".join([
@@ -246,7 +261,7 @@ genrule(
 )
 
 # Require the listed exit codes and byte-for-byte agreement except for the exact
-# demo and Inspector help differences above.
+# demo, Inspector and repo help differences above.
 file_test(
     name = "exograph_rt_vs_rust",
     size = "small",

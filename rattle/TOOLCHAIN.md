@@ -239,6 +239,30 @@ between them.
 A Rattle checkout that is not at `../../rattle/rattle` can be named on the command line
 with `--override_module=rattle=/path/to/rattle/rattle`, after the verb.
 
+## 7. Recording a run for a release candidate
+
+A sentence such as "everything builds proved" does not say which sources it is about.
+`toolchain/proof_report.py` runs the proved build and the tests of section 6 and writes a
+report that does (`toolchain/REPORT.md`):
+
+```sh
+cd $EXO
+python3 toolchain/proof_report.py run --out REPORT.json   # rt/check.py, then bazel test //...
+python3 toolchain/proof_report.py show REPORT.json
+```
+
+The report names the commits of Exograph and Rattle, the digest of the compiler, Bazel's
+version and the machine's architecture. It lists every target of the module with its
+outcome, the failed ones and the ones that never ran included, and the crates and test
+modules whose proving is off. It says whether the proved build ran or only the checker
+(`NAME.dev`, with `--mode checker`). A run that is interrupted or killed leaves a report
+that says so, and only a finished run that proved and passed everything, on committed
+sources, prints `ALL CLEAR`. `--bazel` and `--bazel-flags` are as for `rt/check.py`.
+
+What cargo builds and tests is not in the report: ordinary CI answers for that, and a
+release candidate needs both. `toolchain/runs/` has a complete run and an interrupted one,
+and `python3 toolchain/proof_report_test.py` runs the tool's own tests.
+
 ## What changed in this workspace for Rattle (2026-12-19)
 
 - Tests that only cargo can run (they start `git`, use `env!("CARGO_MANIFEST_DIR")`, or

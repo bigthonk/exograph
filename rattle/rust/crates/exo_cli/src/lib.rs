@@ -10,6 +10,7 @@
 //! | `clients` | the MCP clients, the launch line, the JSON config edit | config files, at the edge |
 //! | `demo` | the offline handoff | a temporary root |
 //! | `init` | `exograph init` | the root, the clients |
+//! | `repo` | `exograph repo add`, `remove` and `list` | the root's config, git, a remote |
 //! | `fit` | the 256 KiB cut of an answer | none |
 //! | `status` | `status` for a root without an index | none |
 //! | `tools` | the seam for the tools crate, the session's tools | none |
@@ -37,6 +38,7 @@ mod demo;
 mod events;
 pub mod fit;
 pub mod init;
+pub mod repo;
 pub mod run;
 pub mod serve;
 pub mod status;
@@ -49,7 +51,11 @@ pub use init::{InitEnv, InitOptions, InitReport, OpenRoot, init, open_root};
 pub use run::{EXIT_FAILED, EXIT_OK, EXIT_USAGE, Failure, Platform, run_main, run_process, run_process_with};
 pub use serve::{HttpServer, HttpStopper, Log, NoSignals, Shutdown, StderrLog, serve_http, serve_stdio};
 pub use status::VERSION;
-pub use tools::{NoTools, SessionInfo, SessionTools, SyncDone, ToolSet, ToolSource, not_built};
+pub use tools::{
+    NoTools, RemoteRefs, SessionInfo, SessionTools, SyncDone, ToolSet, ToolSource, not_built,
+};
 
+#[cfg(test)]
+mod repo_tests;
 #[cfg(test)]
 mod tests;
