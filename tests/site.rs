@@ -321,6 +321,118 @@ fn every_link_leads_somewhere() {
     );
 }
 
+/// What GitHub names the section under a Markdown heading: lower case, spaces to hyphens,
+/// other punctuation dropped.
+fn slug(heading: &str) -> String {
+    heading
+        .trim()
+        .to_lowercase()
+        .chars()
+        .filter_map(|c| match c {
+            ' ' => Some('-'),
+            c if c.is_alphanumeric() || c == '-' || c == '_' => Some(c),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The lines of a Markdown file that are not inside a fenced block.
+fn prose(markdown: &str) -> Vec<&str> {
+    let mut fenced = false;
+    markdown
+        .lines()
+        .filter(|line| {
+            let fence = line.trim_start().starts_with("```");
+            fenced ^= fence;
+            !fenced && !fence
+        })
+        .collect()
+}
+
+/// The sections of a Markdown file, as `slug` names them.
+fn sections(markdown: &str) -> Vec<String> {
+    prose(markdown)
+        .iter()
+        .filter(|line| line.starts_with('#'))
+        .map(|line| slug(line.trim_start_matches('#')))
+        .collect()
+}
+
+/// The targets of the links in a Markdown file. Those to its own sections, to files and to
+/// sections of other Markdown files lead somewhere; those to other sites are not followed.
+fn links_that_lead_somewhere(rel: &str) -> Vec<String> {
+    let text = read(rel);
+    let dir = root().join(rel).parent().unwrap().to_path_buf();
+    let own = sections(&text);
+    let mut links = Vec::new();
+    for line in prose(&text) {
+        let mut rest = line;
+        while let Some(at) = rest.find("](") {
+            rest = &rest[at + 2..];
+            let end = rest.find(')').expect("a link ends");
+            links.push(rest[..end].to_string());
+            rest = &rest[end..];
+        }
+    }
+    for link in links.iter().filter(|link| !link.contains("://")) {
+        let (file, section) = link.split_once('#').unwrap_or((link, ""));
+        let target = dir.join(file);
+        assert!(
+            file.is_empty() || target.exists(),
+            "{rel}: no file for {link}"
+        );
+        let found = if section.is_empty() {
+            true
+        } else if file.is_empty() {
+            own.iter().any(|s| s == section)
+        } else if file.ends_with(".md") {
+            let other = std::fs::read_to_string(&target).unwrap();
+            sections(&other).iter().any(|s| s == section)
+        } else {
+            true
+        };
+        assert!(found, "{rel}: no section for {link}");
+    }
+    links
+}
+
+/// Most visitors arrive at the repository's README, not at this site. It offers the browser
+/// demo only as it can be reached: while `site/README.md` says that nothing is deployed, as
+/// `site/demo/index.html` in a copy of the repository, and never at the address the site is
+/// to have. Once the site is served, the README links to `demo/` there. The links of the
+/// README, and of the pages that send a reader to the demo, lead somewhere.
+#[test]
+fn the_readme_leads_to_the_demo_as_it_can_be_reached() {
+    let links = links_that_lead_somewhere("README.md");
+    assert!(
+        links.len() > 20,
+        "{} links found in the README",
+        links.len()
+    );
+    for rel in ["docs/GUIDE.md", "demo/README.md"] {
+        links_that_lead_somewhere(rel);
+    }
+
+    let readme = read("README.md");
+    let hosted = format!("{BASE}demo/");
+    if read("site/README.md").contains("Nothing here is deployed yet.") {
+        assert!(
+            readme.contains("`site/demo/index.html`")
+                && root().join("site/demo/index.html").is_file(),
+            "the README does not say where the demo that needs no install is"
+        );
+        assert!(
+            !readme.contains(BASE),
+            "the README links to {BASE}, and site/README.md says nothing is deployed"
+        );
+    } else {
+        assert!(
+            links.contains(&hosted),
+            "the site is deployed, and the README does not link to {hosted}"
+        );
+    }
+}
+
 /// The public site never connects to an Exograph on the visitor's machine, asks for nothing
 /// and loads nothing from elsewhere: the policy forbids it, and nothing in the page tries.
 #[test]

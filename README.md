@@ -9,7 +9,8 @@ Exograph is a memory for people who work with AI assistants, kept as Markdown fi
 your own disk. When a fact changes, the next session gets the new one, who said it, and
 what it replaced.
 
-**[Install it](#install)** · [Try the demo in your browser](#try-it-in-your-browser) ·
+**[Install it](#install)** ·
+[Try a handoff without installing](#try-a-handoff-without-installing) ·
 [See the limits](#limits) (pre-alpha: 0.1.0, macOS and Linux)
 
 This project is unrelated to exograph.dev.
@@ -87,18 +88,38 @@ word. [How to read a line](docs/GUIDE.md#read-a-line) has examples with sources 
 - **Commits are yours to make.** Set up by `init`, the server writes the files and
   never commits them. Only [hosted mode](docs/GUIDE.md#the-eight-tools) commits.
 
-## Try it in your browser
+## Try a handoff without installing
 
-The demo is an invented company whose launch date moves twice. There is no hosted version:
-it runs on your machine and needs Exograph on your `PATH`, `git` and Python 3.9 or later.
-It has its own memory and does not touch `~/exograph`.
+A handoff like the one above is a page you can click through, `site/demo/index.html`
+([about it](site/demo/README.md)). You move a launch from Thursday to Friday, switch to an
+assistant that saw none of it, and look at what its answer rests on. The page is not
+hosted anywhere yet, so you need a copy of this repository, and nothing else: no Exograph,
+no server, no build and no network.
 
 ```sh
-git clone https://github.com/bigthonk/exograph exograph-demo &&
-  cd exograph-demo && demo/setup --fresh && demo/viz/run --open
+git clone https://github.com/bigthonk/exograph exograph-demo
 ```
 
-Add `?tour=1` to the address for the guided tour.
+Then open `exograph-demo/site/demo/index.html` in a browser. Without `git`,
+[download the ZIP](https://github.com/bigthonk/exograph/archive/refs/heads/main.zip),
+unpack it and open `site/demo/index.html` in the folder it makes. The two assistants on
+the page are simulated: it replays a [recorded sample](demo/memory/replay-v1.json), calls
+no model and saves nothing.
+
+## The Larkspur demo
+
+The larger demo is not hosted either. Larkspur is an invented company whose launch date
+moves twice, and the demo runs a real Exograph on your machine: it needs Exograph on your
+`PATH`, `git` and Python 3.9 or later. It has its own memory and does not touch
+`~/exograph`.
+
+```sh
+git clone https://github.com/bigthonk/exograph exograph-demo   # skip if you cloned it above
+cd exograph-demo && demo/setup --fresh && demo/viz/run --open
+```
+
+`--open` opens the page it serves, at an address on your own machine. Add `?tour=1` to
+that address for the guided tour.
 
 [![A still from the tour, titled "Who moved the launch, having read what". Two readers, Dario and Elif, side by side. Both see that Heron's launch moved to 2027-02-03, which source the line rests on, and that its writer had read the Osprey note. Only Dario also sees that it had read the platform team's internal target.](demo/media/viz-still.png)](demo/media/viz.gif)
 

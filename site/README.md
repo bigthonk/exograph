@@ -1,7 +1,9 @@
 # The project website
 
 One static page, `index.html`, with its style sheet, a Copy button script and a social
-card. There is no build step and no dependency. Nothing here is deployed yet.
+card. There is no build step and no dependency. Nothing here is deployed yet. Until it is,
+the repository's README tells visitors to open `site/demo/index.html` from a copy of the
+repository.
 
 ## Preview
 
@@ -29,13 +31,20 @@ Then open <http://127.0.0.1:8000/>.
 - every link to a section, a file here or a file in the repository leads somewhere;
 - its policy lets it load only its own files and connect to nothing, so it cannot reach an
   Exograph on the visitor's machine;
-- its text has WCAG 2.2 AA contrast in both themes, and the first visit is at most 40 KiB.
+- its text has WCAG 2.2 AA contrast in both themes, and the first visit is at most 40 KiB;
+- the repository's README offers the demo as it can be reached: as `site/demo/index.html`
+  in a copy of the repository while nothing is deployed, and at the site's address after.
+  Its links, and those of `docs/GUIDE.md` and `demo/README.md`, lead somewhere.
 
 ## Changing it
 
 - **The address.** `https://bigthonk.github.io/exograph/` is assumed, not decided: link
   previews and the canonical link need a full address. If the site goes elsewhere, change
   it in `index.html` and in `BASE` in `tests/site.rs`.
+- **Deploying it.** Whether and where the site is served is the owner's decision. When it
+  is served, take the two sentences about nothing being deployed out of the first
+  paragraph above, and point the repository README's "Try a handoff without installing"
+  at the hosted `demo/`. `cargo test --test site` fails until both are done.
 - **The social card.** `social/card.svg` is the source. After an edit, render it with
   Chrome (its text uses Inter when installed, else the system's font):
   `chrome --headless --hide-scrollbars --window-size=1200,630 --screenshot=site/social/card.png "file://$PWD/site/social/card.svg"`

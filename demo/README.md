@@ -1,5 +1,12 @@
 # Exograph demos
 
+## Try a handoff in a browser
+
+Open `site/demo/index.html` from a copy of this repository
+([about the page](../site/demo/README.md)). It needs nothing installed: no Exograph, no
+server, no build and no network. It replays the [versioned sample](memory/replay-v1.json)
+of the story below, with simulated clients.
+
 ## Try a handoff offline
 
 With Git and an installed build that lists `demo` in `exograph --help`, run
