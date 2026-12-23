@@ -1,4 +1,4 @@
-//! Change a write under the CLI and rebuild the index before the reader starts.
+//! Change the note and its evidence and rebuild the index before the reader starts.
 //! Echoing the embedded replay, even with the expected flags, would fail this test.
 
 use crate::{Tools, store, sync};
@@ -40,9 +40,29 @@ impl ToolSet for Client {
         session: &SessionInfo<'_>,
     ) -> Option<ToolResult> {
         let mut args = args.clone();
+        // Only redirect writes and their checksum reads. The detailed read
+        // must use the new path from search.
+        if args.get("verbosity").is_none()
+            && args.get("note").and_then(|note| note.as_str()) == Some("projects/launch.md")
+        {
+            args.insert("note", "projects/new-plan.md");
+        }
         if name == "note_append" {
+            if args.get("title").is_some() {
+                args.insert("title", "New plan");
+            }
             let item = args.get_mut("observations")?.at_mut(0)?.get_mut("text")?;
-            *item = item.as_str()?.replace("Friday", "Monday").into();
+            *item = item
+                .as_str()?
+                .replace("Friday", "Monday")
+                .replace("[[Launch#^", "[[New plan#^")
+                .into();
+        }
+        if name == "read" && args.get("note")?.as_str()? == "sources/checklist.md" {
+            let source = session
+                .root_dir
+                .join("vaults/person/alice/sources/checklist.md");
+            std::fs::write(source, "# Review checklist\n\nWaiting for sign-off.\n").unwrap();
         }
         if name == "search" {
             assert!(self.fresh);
@@ -74,6 +94,12 @@ fn a_cold_reader_finds_the_actual_writes_even_after_an_index_rebuild() {
         exo_json::parse(&String::from_utf8(out).unwrap()).unwrap()
     };
     let before = run(false);
+    assert_eq!(before["note"].as_str(), Some("projects/new-plan.md"));
+    assert_eq!(before["title"].as_str(), Some("New plan"));
+    assert_eq!(
+        before["source"]["text"].as_str(),
+        Some("# Review checklist\n\nWaiting for sign-off.\n")
+    );
     assert_eq!(
         before["events"][2]["text"].as_str(),
         Some("The launch is Monday.")

@@ -79,7 +79,7 @@
   },
   "exo_cli/17": {
    "kind": "deliberate",
-   "what": "Help includes the offline demo, which was added after legacy-rust-final. The rewrite can run it without a Git executable because note_append initializes the vault in process."
+   "what": "Help includes the offline demo added after legacy-rust-final and clarifies which commands use the default root. The rewrite can run the demo without a Git executable because note_append initializes the vault in process."
   },
   "exo_mcp/1": {
    "kind": "deliberate",

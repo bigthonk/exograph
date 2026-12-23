@@ -230,6 +230,9 @@ fn recall<S: ToolSource>(source: &S, dir: &Path, reader: &str, owner: &str) -> T
     let mut reason = None;
     for (index, line) in lines.iter().enumerate() {
         let event = event_from_line(body, lines, index)?;
+        if reason.is_none() && event["provenance"].as_str() == Some("inferred") {
+            reason = Some(alias(index));
+        }
         if line["superseded_by"][0].is_object() {
             history.push(alias(index));
         } else if event["provenance"].as_str() == Some("stated") {
@@ -240,14 +243,14 @@ fn recall<S: ToolSource>(source: &S, dir: &Path, reader: &str, owner: &str) -> T
                 return Err(incomplete());
             }
             current = Some(alias(index));
-        } else if event["provenance"].as_str() == Some("inferred") {
-            reason = Some(index);
         }
         events.push(event);
     }
     let reason = reason.ok_or_else(incomplete)?;
-    let inferred = events.get(reason).ok_or_else(incomplete)?;
-    let citation = text(&inferred["sources"][0]["title"])?;
+    let citation = events
+        .iter()
+        .find_map(|event| event["sources"][0]["title"].as_str())
+        .ok_or_else(incomplete)?;
     let read = ObjectBuilder::new()
         .field("vault", vault)
         .field("note", citation);
@@ -260,7 +263,7 @@ fn recall<S: ToolSource>(source: &S, dir: &Path, reader: &str, owner: &str) -> T
     let answer = ObjectBuilder::new()
         .field("current", current.ok_or_else(incomplete)?)
         .field("history", history)
-        .field("unconfirmed", vec![alias(reason)])
+        .field("unconfirmed", vec![reason])
         .build();
     Ok(ObjectBuilder::new()
         .field("vault", vault)
@@ -292,7 +295,8 @@ pub(crate) fn replay<S: ToolSource>(
     let script = exo_json::parse(FIXTURE).map_err(|_| incomplete())?;
     let reader = text(&script[if same_client { "writer" } else { "reader" }])?;
     let owner = text(&script["owner"])?;
-    let suffix = random_hex(&mut OsRandom, 16).map_err(|e| ToolError::internal(&e.to_string()))?;
+    let suffix = random_hex(&mut OsRandom, 16)
+        .map_err(|e| ToolError::new(e.code(), &format!("name demo root: {e}")))?;
     let dir = std::env::temp_dir().join(format!("exograph-demo-{suffix}"));
     create_private_dir(&dir).map_err(|e| access(Error::io("create demo root".into(), e)))?;
     let result = record(source, &dir, &script, without_correction)

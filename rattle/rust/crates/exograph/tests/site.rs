@@ -276,12 +276,19 @@ fn the_page_offers_the_real_install_routes() {
     let brew = "brew install bigthonk/tap/exograph";
     assert!(read("CONTRIBUTING.md").contains(&format!("`{brew}`")));
     assert!(html.contains(&format!("<code>{brew}</code>")));
-    let cargo = concat!("<code>cargo install ", env!("CARGO_PKG_NAME"), "</code>");
-    assert!(html.contains(cargo));
-    let rust = read("Cargo.toml")
-        .lines()
-        .find_map(|l| Some(l.strip_prefix("rust-version = \"")?.replace('"', "")))
-        .unwrap();
+    // The site advertises the published crate. Until #352 the rewrite is
+    // publish = false and its workspace declares no minimum Rust version.
+    let published = read("Cargo.toml");
+    let field = |prefix: &str| {
+        published
+            .lines()
+            .find_map(|line| line.strip_prefix(prefix)?.strip_suffix('"'))
+            .unwrap()
+    };
+    let name = field("name = \"");
+    assert_eq!(name, env!("CARGO_PKG_NAME"));
+    assert!(html.contains(&format!("<code>cargo install {name}</code>")));
+    let rust = field("rust-version = \"");
     assert!(html.contains(&format!("Rust {rust} or later")));
 }
 

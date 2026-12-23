@@ -45,5 +45,8 @@ nothing was lost.
   --test demo --test site` in `rattle/rust`. These tests exercise the installed command
   and the website story without the original binary. Keep them with the product when
   moving the workspace and adjust the paths to the shared fixtures and site.
+  The site checks the Cargo install instructions against the published package
+  in the root `Cargo.toml`. When the rewrite becomes that package, point the
+  test at its manifest and check its name and minimum Rust version there.
 - The fixtures hold what the original did, its mistakes included. Making the rewrite do better is
   a deliberate difference, written down in the crate's `NOTES.md`.

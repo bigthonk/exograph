@@ -483,6 +483,22 @@ mod tests {
     }
 
     #[test]
+    fn the_help_mark_pins_line_order_and_the_root_sentence() {
+        let json = |s| exo_json::parse(s).unwrap();
+        let original = json(r#"{"stdout":["header","","Usage:","init","Without --root ...",""]}"#);
+        let expected =
+            json(r#"{"stdout":["header","","Usage:","demo","details","init","default",""]}"#);
+        let mark = json(r#"{"after_usage":["demo","details"],"root_default":"default"}"#);
+        assert_eq!(*rewrite(&original, &mark), expected);
+        for wrong in [
+            r#"{"after_usage":["details","demo"],"root_default":"default"}"#,
+            r#"{"after_usage":["demo","details"]}"#,
+        ] {
+            assert!(first_difference(&rewrite(&original, &json(wrong)), &expected, "").is_some());
+        }
+    }
+
+    #[test]
     fn a_place_has_a_mark_for_each_program() {
         let node =
             |differs: &str| exo_json::parse(&format!(r#"{{"differs":{differs}}}"#)).expect("JSON");

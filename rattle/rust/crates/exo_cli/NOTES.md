@@ -202,14 +202,14 @@ available until shutdown unless the opener fails at startup (difference 16).
 
 ## Layout
 
-About 2,900 lines without tests, where the conventions ask for about 1,000. It splits
+About 7,600 lines without tests, where the conventions ask for about 1,000. It splits
 into three crates, the first two without IO:
 
 | Would-be crate | Modules | Lines | IO |
 |---|---|---|---|
-| arguments and clients | `args`, `clients` | 846 | `clients`: the JSON config files, at the edge |
-| answers | `fit`, `status`, `tools` | 958 | `tools::root_texts` resolves one path |
-| program | `init`, `serve`, `run`, `lib`, `main` | 1,131 | everything |
+| arguments and clients | `args`, `clients` | 1,074 | `clients`: the JSON config files, at the edge |
+| answers | `fit`, `status`, `tools` | 1,100 | `tools::root_texts` resolves one path |
+| program | `api`, `demo`, `events`, `init`, `serve`, `run`, `lib`, `main` | about 5,400 | everything |
 
 ## Public API
 
