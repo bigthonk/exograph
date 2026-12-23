@@ -104,6 +104,19 @@ try {
   await expect(save).toBeDisabled();
   await button('Cancel').click();
 
+  // A retry must still find the earlier entry after another quote has been saved.
+  await button('Enter manually').click();
+  await page.getByLabel('Source URL').fill(url);
+  await page.getByLabel('Quote').fill(quote);
+  await comment.fill('Do not replace the original');
+  await consent.check();
+  await expect(save).toBeDisabled();
+  await expect(page.getByRole('status')).toContainText('Already saved');
+  await expect(page.locator('#draft')).not.toContainText('sources/browser/3.md');
+  await button('Cancel').click();
+  await expect(saved).toHaveCount(2);
+  await expect(saved.last()).toContainText('Check <em>morning</em> counts');
+
   await page.setViewportSize({ width: 360, height: 800 });
   await select(page.locator('#passage p').last());
   await preview.click();
@@ -120,6 +133,12 @@ try {
   await expect(button('Enter manually')).toBeDisabled();
   await expect(saved).toHaveCount(2);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360);
+  await page.getByLabel('Sample page').selectOption('public');
+  await expect(button('Enter manually')).toBeEnabled();
+  await expect(preview).toBeEnabled();
+  await preview.click();
+  await expect(page.getByRole('status')).toContainText('Select text');
+  await expect(save).toBeHidden();
   await page.reload();
   await expect(saved).toHaveCount(0);
   assert.deepEqual(errors, []);

@@ -61,7 +61,6 @@ function openDraft(text) {
   quote.readOnly = url.readOnly = Boolean(text);
   quote.value = text;
   url.value = text ? address.textContent : '';
-  byId('source').textContent = `sources/browser/${saved.childElementCount + 1}.md`;
   validate();
   (text ? comment : url).focus();
 }
@@ -87,8 +86,12 @@ function problem() {
 }
 
 function validate() {
-  statusLine.textContent = problem();
-  byId('save').disabled = Boolean(statusLine.textContent) || !consent.checked;
+  const issue = problem();
+  statusLine.textContent = issue;
+  byId('source').textContent = issue
+    ? 'No new copy'
+    : `sources/browser/${saved.childElementCount + 1}.md`;
+  byId('save').disabled = Boolean(issue) || !consent.checked;
 }
 
 draft.addEventListener('input', (event) => {
