@@ -69,7 +69,11 @@ pub(crate) fn serve<S: ToolSource, R: Runner, D: Shutdown>(
     ));
     let link = format!("http://{addr}/#token={token}");
     StderrLog.line(&format!("open this link to use the UI: {link}"));
-    let file = if open { open_browser(&link, runner.browser_opener()) } else { None };
+    let file = if open {
+        open_browser(&link, runner.browser_opener(), &std::env::temp_dir())
+    } else {
+        None
+    };
     drop(link);
     drop(token);
     let stopping = hosted.clone();
@@ -92,7 +96,7 @@ pub(crate) fn serve<S: ToolSource, R: Runner, D: Shutdown>(
 // Rattle's std has no process launcher. Cargo builds can use the platform opener.
 // The file name, never the secret, is passed to the process.
 #[cfg(feature = "browser")]
-fn open_browser(link: &str, opener: Option<BrowserOpener>) -> Option<std::path::PathBuf> {
+fn open_browser(link: &str, opener: Option<BrowserOpener>, dir: &std::path::Path) -> Option<std::path::PathBuf> {
     use std::io::Write;
     let Some(opener) = opener else {
         StderrLog.line("this build cannot launch a browser; open the link above");
@@ -107,7 +111,7 @@ fn open_browser(link: &str, opener: Option<BrowserOpener>) -> Option<std::path::
             return None;
         }
     };
-    let path = std::env::temp_dir().join(format!("exograph-ui-{name}.html"));
+    let path = dir.join(format!("exograph-ui-{name}.html"));
     let mut file = match exo_write::fsio::new_private_file(&path) {
         Ok(file) => file,
         Err(e) => {
@@ -144,7 +148,7 @@ fn open_browser(link: &str, opener: Option<BrowserOpener>) -> Option<std::path::
 }
 
 #[cfg(not(feature = "browser"))]
-fn open_browser(_link: &str, _opener: Option<BrowserOpener>) -> Option<std::path::PathBuf> {
+fn open_browser(_link: &str, _opener: Option<BrowserOpener>, _dir: &std::path::Path) -> Option<std::path::PathBuf> {
     StderrLog.line("this build cannot launch a browser; open the link above");
     None
 }
@@ -154,8 +158,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_build_without_a_runner_has_no_browser_handoff() {
-        assert!(crate::NoRunner.browser_opener().is_none());
+    fn a_build_without_an_opener_leaves_no_redirect() {
+        let dir = crate::tests::temp_dir("no-opener");
+        assert!(open_browser("link", crate::NoRunner.browser_opener(), &dir).is_none());
+        // Removing an empty directory would fail if a token page were left behind.
+        std::fs::remove_dir(dir).unwrap();
     }
 
     #[test]

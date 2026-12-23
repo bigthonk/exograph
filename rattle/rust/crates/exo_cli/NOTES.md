@@ -217,7 +217,7 @@ parse_args(&[String], default_root) -> Result<Command, String>     USAGE     utf
 Command::{Serve, ServeHttp, Ui, Sync, Call, CredentialIssue, CredentialRevoke, CredentialList, Init, Version, Help}
 Who { agent, as_, for_ }
 clients::{Client, Launch::{serve, shell_line, json_entry}, shell_quote, Env, find_on_path, stable_exe,
-          Outcome, Runner, RunOutput, NoRunner, installed, register, command_args, command_outcome,
+          Outcome, Runner, BrowserOpener, RunOutput, NoRunner, installed, register, command_args, command_outcome,
           codex_outcome, server_entry, existing_outcome,
           json_config_place, json_config_path, add_server(old text, launch) -> Result<Option<new text>, String>,
           write_replacing, json_error_text}

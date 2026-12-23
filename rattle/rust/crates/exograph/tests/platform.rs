@@ -415,6 +415,7 @@ fn local_ui_keeps_the_printed_link_usable_if_the_browser_cannot_start() {
     for installed in [false, true] {
         let sandbox = Sandbox::new(&format!("failed-opener-{installed}"));
         if installed {
+            // This exit must fall within the opener's five-second startup window.
             sandbox.install(OPENER, "exit 1");
         }
         let mut server = Server::local(&sandbox);
