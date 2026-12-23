@@ -169,9 +169,15 @@ fn write_file(t: &TestRoot, vault: &str, path: &str, body: &str) {
 
 /// The root, with its repository mirrored and every vault indexed.
 fn org() -> Org {
+    org_with_files(&[])
+}
+
+fn org_with_files(extra: &[(&str, &str)]) -> Org {
     let tmp = tempfile::tempdir().unwrap();
     let mut repo = TestRepo::init(tmp.path().join("up"));
-    repo.write("README.md", "Payment notes\n");
+    for &(path, content) in extra {
+        repo.write(path, content);
+    }
     repo.write("src/lib.rs", "pub fn price() -> u32 {\n    1\n}\n");
     let commit = repo.commit("Add price").to_hex();
     let config = format!(
@@ -944,7 +950,7 @@ fn over_http_a_write_session_is_its_credentials_until_it_ends() {
 
 #[test]
 fn over_http_a_composers_write_records_what_its_session_served() {
-    let o = org();
+    let o = org_with_files(&[("README.md", "Payment notes\n")]);
     let root = o.t.root.dir().to_path_buf();
     let server = Server::hosted(&root, true);
     let token = issue(&root, "person:carol");
@@ -978,7 +984,7 @@ fn over_http_a_composers_write_records_what_its_session_served() {
             &token,
             "note_append",
             &json!({"vault": "person/carol", "note": "carol.md", "verbosity": "detailed",
-                    "expected_checksum": checksum,
+                    "expected_checksum": checksum, "model": "some-model",
                     "observations": one_line(&o.commit, "composed")}),
             header,
         )
@@ -1014,11 +1020,13 @@ fn over_http_a_composers_write_records_what_its_session_served() {
         ]
     });
     assert_eq!(body["served"], expected);
-    // Before the browsing session writes there is exactly one write on disk.
+    // The stale attempt must leave no entry in Carol's write log.
     let records = root.join("vaults/person/carol/.exograph");
     let logs = walk_files(&records.join("writes"));
     assert_eq!(logs.len(), 1);
-    let entry: Value = serde_json::from_slice(&std::fs::read(&logs[0]).unwrap()).unwrap();
+    let log = std::fs::read_to_string(&logs[0]).unwrap();
+    assert_eq!(log.lines().count(), 1, "{log}");
+    let entry: Value = serde_json::from_str(&log).unwrap();
     assert_eq!(entry["id"], body["write_id"]);
     assert_eq!(entry["author"], body["author"]["id"]);
     assert_eq!(entry["before"], again);
@@ -1026,6 +1034,10 @@ fn over_http_a_composers_write_records_what_its_session_served() {
     assert_eq!(entry["served"], expected);
     let author = entry["author"].as_str().unwrap();
     let record = std::fs::read_to_string(records.join(format!("authors/{author}.md"))).unwrap();
+    assert!(
+        !record.lines().any(|line| line.starts_with("model:")),
+        "{record}"
+    );
     for field in [
         "kind: human",
         "actor: person:carol",
@@ -1040,13 +1052,30 @@ fn over_http_a_composers_write_records_what_its_session_served() {
     // The write ended the session.
     let after = append(body["checksum"].as_str().unwrap(), &header);
     assert_no_session(&after, "after its write");
-    assert_eq!(server.close_write(&token, &other).status, 200);
+    let cancelled = server.opened(&token);
+    assert_eq!(server.close_write(&token, &cancelled).status, 200);
     assert_no_session(
         &append(
             body["checksum"].as_str().unwrap(),
-            &[("Exograph-Session", &other)],
+            &[("Exograph-Session", &cancelled)],
         ),
-        "after cancelling the other composer",
+        "after cancelling a composer",
+    );
+    // The second composer still has exactly the source it read.
+    let second = server.api(
+        &token,
+        "note_append",
+        &json!({"vault": "person/carol", "note": "source.md", "title": "Source",
+                "verbosity": "detailed", "observations": one_line(&o.commit, "source")}),
+        &[("Exograph-Session", &other)],
+    );
+    assert_eq!(second.status, 200, "{}", second.body);
+    assert_eq!(
+        second.json()["served"],
+        json!({
+            "code": [format!("code://{REPO}/README.md@{}", o.commit)],
+            "notes": [], "commits": [], "tools": {"read": 1}
+        })
     );
     // Without the header, a write is the credential's API session's, which served the
     // browsed note and nothing the composer read.
@@ -1059,17 +1088,19 @@ fn over_http_a_composers_write_records_what_its_session_served() {
     );
     assert_eq!(browsing.status, 200, "{}", browsing.body);
     assert_eq!(
-        served_notes(&browsing.json()),
-        ["org/handbook.md"],
-        "{}",
-        browsing.body
+        browsing.json()["served"],
+        json!({
+            "code": [], "commits": [], "tools": {"read": 1},
+            "notes": [{"vault": "org", "path": "handbook.md",
+                       "checksum": browsed.json()["loc"]["checksum"]}]
+        })
     );
     // Each session has a write-log file of its own.
     let logs: Vec<_> = walk_files(&root.join("vaults"))
         .into_iter()
         .filter(|path| path.to_string_lossy().contains("/.exograph/writes/"))
         .collect();
-    assert_eq!(logs.len(), 2, "{logs:?}");
+    assert_eq!(logs.len(), 3, "{logs:?}");
 }
 
 /// The files under `dir`, at any depth.

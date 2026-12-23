@@ -549,14 +549,20 @@ mod tests {
         let busy_id = busy["session"].as_str().unwrap();
         let idle_id = idle["session"].as_str().unwrap();
         assert_eq!(WRITE_IDLE, Duration::from_secs(300));
+        let age_both = |seconds| {
+            let past = Instant::now() - Duration::from_secs(seconds);
+            for entry in lock(&sessions.entries).iter_mut() {
+                entry.used = past;
+            }
+        };
+        age_both(240);
+        sessions.reap();
+        assert_eq!(sessions.count("line"), (2, 2));
         sessions
             .run("one", Some(busy_id), false, Ok(()), tools, |_| {
                 // Both composers were last used five minutes ago. Only this
                 // one's call is still running when the reaper visits.
-                let past = Instant::now() - WRITE_IDLE;
-                for entry in lock(&sessions.entries).iter_mut() {
-                    entry.used = past;
-                }
+                age_both(300);
                 sessions.reap();
                 assert_eq!(sessions.count("line"), (1, 1));
                 assert_eq!(sessions.close("one", idle_id), Err(missing()));
@@ -569,6 +575,7 @@ mod tests {
         assert_eq!(sessions.count("line"), (1, 1));
         let write = |id| sessions.run("one", Some(id), true, Ok(()), tools, |_| Ok(Value::Null));
         assert_eq!(write(idle_id), Err((404, missing())));
+        assert_eq!(lock(&sessions.entries).len(), 1);
         write(busy_id).unwrap();
         assert_eq!(sessions.count("line"), (0, 0));
     }
