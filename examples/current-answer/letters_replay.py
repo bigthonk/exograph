@@ -97,8 +97,9 @@ def write(path, rows):
 
 
 def rows(word):
-    """A line that holds and one that is over."""
-    return ["- [fact] %s #stated (2026-12-01)" % word, "- [fact] %s, over @effective[2026-11-01,2026-11-02) #stated" % word]
+    """A line that holds, one that is over, and the first again with other space before it."""
+    return ["- [fact] %s #stated (2026-12-01)" % word, "- [fact] %s, over @effective[2026-11-01,2026-11-02) #stated" % word,
+            "  - [fact] %s #stated (2026-12-01)" % word]
 
 
 def fill(notes):
@@ -128,7 +129,6 @@ def check_groups(live):
     none([c for c in letters() if uncased(c) != refused(c)], "refused by the client, or not, against the list")
     if len(spelled()) < 1300:   # 1,427 with Unicode 15, and fewer before
         sys.exit("letters_replay: only %d groups of letters" % len(spelled()))
-    none(not_asked(), "in no list of words")
     for name, asked, others in halves():
         none([c for c in (others[0], others[-1]) if not lines(c, name)], "not searched in " + name)
         for some in parts([c for c in asked if not refused(c)], 1000):   # the client refuses the others
@@ -140,25 +140,20 @@ def check_groups(live):
 
 
 def check_words(live, some):
-    asked = 0
+    """The number of words asked for, and the pairs of letters of which one was asked for and the other found."""
+    asked, pairs = 0, set()
     for n, same in some:
         for word in same:
             reader = Reader(live)
             ever, that_day = reader.find(word, {"path": "words/%d" % n}, DAY)
-            for hits, ats in ((ever, [1, 2]), (that_day, [1])):   # one of the two is over by then
+            for hits, ats in ((ever, [1, 2, 3]), (that_day, [1, 3])):   # one of them is over by then
                 found = sorted((hit["loc"]["note"], *hit["loc"]["lines"]) for hit in hits if "matched" not in hit)
                 want = sorted(("words/%d/%d-%d.md" % (n, n, at), row, row) for at in range(len(same)) for row in ats)
                 if found != want or reader.full or not all(reader.matches(hit, [word]) for hit in hits):
                     sys.exit("letters_replay: %s among %s: found %s" % (ascii(word), ascii(same), found))
             asked += 1
-    return asked
-
-
-def not_asked():
-    """The pairs of letters that no two words of one list have at one place."""
-    asked = {pair for _, same in words() for column in zip(*same) for pair in itertools.combinations(sorted(set(column)), 2)}
-    return [pair for same in spelled() for pair in itertools.combinations(sorted(c for c in same if not refused(c)), 2)
-            if pair not in asked]
+            pairs.update(pair for other in same for pair in zip(word, other))
+    return asked, pairs
 
 
 def check_answers(live):
@@ -169,6 +164,7 @@ def check_answers(live):
         found = [("words/%d/%d-%d.md" % (n, n, at), word) for n, some in words() for at, word in enumerate(some) if word in same]
         want = {name: sorted((note, at, rows(word)[at - 1]) for note, word in found)
                 for name, at in (("current", 1), ("previous", 2))}
+        want["current"] = sorted(want["current"] + [(note, 3, rows(word)[2]) for note, word in found])
         for word in sorted(same):
             answer = current_answer(live, word, DAY, waits=(), settle=0)
             shown = {name: sorted((x["note"], at["line"], at["quote"]) for x in answer[name] for at in [x, *x["copies"]])
@@ -194,7 +190,13 @@ def main():
                 asked = [pool.submit(ask, check_words, words()[n::SESSIONS]) for n in range(SESSIONS)]
                 for check in checks:
                     check.result()
-                print("%d words found in every spelling" % sum(part.result() for part in asked))
+                counts, pairs = zip(*(part.result() for part in asked))
+                pairs = set().union(*pairs)
+                missing = [pair for same in spelled() for pair in itertools.permutations(
+                    [c for c in same if not refused(c)], 2) if pair not in pairs]
+                if missing:
+                    sys.exit("letters_replay: not asked for: %.300s" % ascii(missing))
+                print("%d words found in every spelling" % sum(counts))
 
 
 if __name__ == "__main__":

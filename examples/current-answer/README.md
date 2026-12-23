@@ -47,7 +47,7 @@ The client calls `search`, `read` and `links` as they are. It never writes.
    `as_of`, for what the server says holds that day. If a word has a letter in a spelling that
    the word index may keep apart from another, such as `ა` and `Ა`, `σ` and `ς` or `s` and `ſ`,
    first look for the other spellings with `mode: "regex"`, which reads every note. If any
-   note has one, or if that would take more than eight searches, make both searches that way,
+   title, observation or line of a source has one, or if that would take more than eight searches, make both searches that way,
    for each word in every spelling.
 2. Keep the lines that, with their note's title, hold every word; the server says which words
    a title holds. A `words` search also returns lines holding only one of the words when the
@@ -115,6 +115,9 @@ that line carries its own later `@effective` end date.
   count, the client has to know whether the line gives that date itself. It can tell if the
   line has no `@effective[...)` or has its only one directly after the category, where
   `note_append` puts it. Otherwise the answer is `unknown`.
+- The server cuts an answer over 256 KiB short. The client makes nothing of one that was cut, and
+  reads the note in smaller parts. If that is not possible, as for a very long line or list of
+  links, the answer is `unknown`, and so is that of every other project of the same name.
 - The checks are for notes that change between two calls. They also catch some answers that
   contradict each other, but the client relies on a server that keeps its contract.
 - When several notes match, the client reads their titles, to notice notes of the same name:
