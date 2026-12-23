@@ -1,0 +1,107 @@
+"""A synthetic timetable. Derive the expected answers from the acknowledged file."""
+
+from hashlib import sha256
+
+NOTE = dict(vault="org", note="schedule.md")
+PROBES = {
+    "read": dict(NOTE, verbosity="detailed"),
+    "search": dict(scope=["notes"], query="Alder", verbosity="detailed"),
+    "links": dict(NOTE, direction="out", kind=["relation"]),
+}
+STEPS = [
+    ("first", "Alder departs at noon."),
+    ("append", "Alder uses platform two."),
+    ("correction", "Alder departs at dusk."),
+    ("after_exit", "Alder boards at gate six."),
+    ("after_restart", "Alder allows bicycles."),
+]
+SOURCE = ("---\ntitle: Dispatch\ntype: source\n---\n"
+          + "".join(f"m{i} {text.removeprefix('Alder ')}\n" for i, (_, text) in enumerate(STEPS, 1)))
+SOURCE_PATH = "sources/dispatch.md"
+
+
+def checksum(data):
+    return "sha256:" + sha256(data).hexdigest()
+
+
+def seed(root):
+    config = 'schema = 2\norganisation = "rail"\n'
+    for name in ("lee", "ana", "ben", "cy", "pat"):
+        config += f"[people.{name}]\n"
+    (root / "exograph.toml").write_text(config)
+    source = root / "vaults/org" / SOURCE_PATH
+    source.parent.mkdir(parents=True)
+    source.write_bytes(SOURCE.encode())
+
+
+def append_args(i, previous):
+    phase, text = STEPS[i]
+    args = dict(NOTE)
+    if previous:
+        args["expected_checksum"] = previous.digest
+    else:
+        args.update(title="Schedule", type="project")
+    category = "decision"
+    if phase == "correction":
+        category = "supersedes"
+        text += f" [[Schedule#^{previous.locations[0]['line_id']}]]"
+    observation = dict(category=category, text=text, date=f"2026-12-{i+1:02}",
+                       provenance="stated", sources=[dict(title="Dispatch", at=f"m{i+1}")])
+    return dict(args, observations=[observation])
+
+
+class Decision:
+    def __init__(self, data, ack, previous):
+        self.digest = checksum(data)
+        self.text = data.decode()
+        self.note = dict(NOTE, checksum=self.digest)
+        self.locations = []
+        self.quotes = []
+        for n, line in enumerate(self.text.splitlines(), 1):
+            if line.startswith("- ["):
+                line_id = sha256(line[2:].strip().encode()).hexdigest()[:12]
+                self.locations.append(dict(self.note, lines=[n, n], line_id=line_id))
+                self.quotes.append(line)
+        old = previous.quotes if previous else []
+        if (ack["note"] != NOTE["note"] or ack["checksum"] != self.digest
+                or not self.quotes or self.quotes[:-1] != old):
+            raise ValueError("acknowledgement or observation history disagrees with the file")
+        obs, = append_args(len(old), previous)["observations"]
+        last = self.locations[-1]
+        if (not self.quotes[-1].startswith(f"- [{obs['category']}] {obs['text']} #stated ")
+                or ack["written"] != [dict(line=last["lines"][0], line_id=last["line_id"])]):
+            raise ValueError("wrong observation or acknowledged location")
+        self.replacements = [self.locations[2]] if len(self.locations) >= 3 else []
+
+    def correct(self, tool, body):
+        if body.get("cut") or body.get("more") or body.get("truncated"):
+            return False
+        if tool == "links":
+            target = dict(vault="org", note=SOURCE_PATH, checksum=checksum(SOURCE.encode()))
+            expected = [("src", loc, target) for loc in self.locations]
+            if self.replacements:
+                expected.append(("supersedes", self.locations[2], self.locations[0]))
+            edges = body["edges"]
+            actual = [(e["name"], e["from"], e["to"]) for e in edges if e["kind"] == "relation"]
+            return len(edges) == len(expected) and all(edge in actual for edge in expected)
+
+        if tool == "read":
+            replaced = ([dict(line=self.locations[0]["lines"][0], by=self.replacements)]
+                        if self.replacements else [])
+            if (body["loc"] != self.note or body["text"] != self.text
+                    or body.get("superseded", []) != replaced):
+                return False
+            lines = body["lines"]
+        else:
+            lines = []
+            for hit in body["hits"]:
+                line = hit["line"]
+                loc = hit["loc"]
+                if (loc not in self.locations or line["loc"] != loc
+                        or hit["text"] != [self.quotes[self.locations.index(loc)]]
+                        or hit.get("superseded_by") != line.get("superseded_by")):
+                    return False
+                lines.append(line)
+        expected = [(loc, self.replacements if i == 0 else []) for i, loc in enumerate(self.locations)]
+        actual = [(line["loc"], line.get("superseded_by", [])) for line in lines]
+        return len(actual) == len(expected) and all(row in actual for row in expected)
