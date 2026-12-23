@@ -101,6 +101,15 @@ async function aliceAgentWorks(root: string) {
   }
 }
 
+/** Every vault by pattern: `*` matches inside one segment (docs/CONTRACT.md). */
+const ALL_VAULTS = ['*', '*/*'];
+
+/** An answer's text without the words of the call, which an answer may repeat. */
+function unasked(body: unknown, args: object): string {
+  const words = Object.values(args).filter((v): v is string => typeof v === 'string');
+  return words.reduce((text, word) => text.replaceAll(word, ''), JSON.stringify(body));
+}
+
 /** Walks every view as a person would, typing alice's words into the palette. */
 async function walkEveryView(page: Page) {
   for (const name of ['Atlas', 'Search', 'Inspector', 'Activity', 'Review', 'Status']) {
@@ -174,7 +183,7 @@ test.describe('a person who cannot read a vault sees nothing of it', () => {
     const bob = ['--as', 'person:bob'];
     const calls: Array<[string, object]> = [
       ['search', { query: 'kestrelquill', verbosity: 'detailed' }],
-      ['search', { query: 'platformword', vault: ['*'] }],
+      ['search', { query: 'platformword', vault: ALL_VAULTS }],
       ['search', { query: 'ledgerword', verbosity: 'detailed' }],
       ['read', { vault: 'person/alice', note: 'vendors.md' }],
       ['read', { vault: 'org', note: 'handbook/deploy-policy.md', verbosity: 'detailed' }],
@@ -184,7 +193,18 @@ test.describe('a person who cannot read a vault sees nothing of it', () => {
     for (const [tool, args] of calls) {
       const api = await world.bob.api(tool, args);
       const mcp = call(world.root, bob, tool, args);
-      expect(api.body, `${tool} ${JSON.stringify(args)}`).toEqual(mcp);
+      const said = `${tool} ${JSON.stringify(args)}`;
+      expect(api.body, said).toEqual(mcp);
+      // Alike is not enough: beside what he asked for himself, it names nothing hidden.
+      expectNoSecret(unasked(api.body, args), `the answer to bob's ${said}`);
+    }
+    // To alice the same two searches do name what only she may read.
+    for (const [query, vault] of [
+      ['kestrelquill', 'person/alice'],
+      ['platformword', 'team/platform'],
+    ] as const) {
+      const { body } = await world.alice.api('search', { query, vault: ALL_VAULTS });
+      expect(JSON.stringify(body)).toContain(vault);
     }
     // A vault bob cannot read answers as a vault that does not exist.
     const hidden = await world.bob.get('graph', { vault: 'person/alice' });

@@ -5,6 +5,8 @@
 // Issue 34: "Every UI write flows exclusively through `note_append` with verified human
 // provenance (`kind: human`, `#stated`)."
 
+import { createHash } from 'node:crypto';
+
 import type { Locator, Page } from '@playwright/test';
 
 import { authorRecord, noteLines, stampOf, vaultDigest, writeLog } from './support/disk.ts';
@@ -150,9 +152,15 @@ function expectHumanLine(
     expect(entry?.served.notes ?? [], 'the write session served no note').toEqual([]);
   } else {
     expect(
-      entry?.served.notes.map((n) => n.path),
-      'the write session read the note first',
-    ).toContain(path);
+      entry?.served.notes.filter((n) => n.path === path),
+      'the write session read the note as it was before the write',
+    ).toEqual([
+      {
+        vault,
+        path,
+        checksum: `sha256:${createHash('sha256').update(before.join('\n')).digest('hex')}`,
+      },
+    ]);
   }
   for (const other of browsed) {
     expect(
@@ -326,6 +334,9 @@ test.describe('human writes from the browser', () => {
         text: draft,
         evidence: unsourced('release planning, 2026-12-21'),
       });
+      // It was that line: it leaves the queue, and the note's other guess stays in it.
+      await expect(card(page, AI_LINES.train)).toHaveCount(0, { timeout: 20_000 });
+      await expect(card(page, AI_LINES.rollbacks)).toBeVisible();
       await expectWriteSession(desk.alice, sessions, '/api/review/accept');
     },
   );

@@ -277,31 +277,35 @@ function buildScenarios() {
 }
 
 /** How long a list of tests, and a scenario, may take: one that hangs must not stop the run. */
-const LIST = { timeout: 120_000, killSignal: /** @type {const} */ ('SIGKILL') };
-const SCENARIO = { ...LIST, timeout: 600_000 };
+const LIST = { timeout: 120_000 };
+const SCENARIO = { timeout: 600_000 };
 /**
  * The journeys take minutes, and each has a time limit of its own. Playwright ends them all
  * a while before it would be stopped, so that it stops the servers itself.
  */
-const JOURNEYS = { ...LIST, timeout: 3_600_000 };
+const JOURNEYS = { timeout: 3_600_000, killSignal: /** @type {const} */ ('SIGKILL') };
 const GLOBAL_TIMEOUT = `--global-timeout=${JOURNEYS.timeout - 300_000}`;
 
-/** Runs a program to its end, or its time limit with all it started, and keeps what it said. @param {string} what @param {string} program @param {string[]} args @param {import('node:child_process').SpawnSyncOptions} options */
-function finish(what, program, args, options) {
-  const done = runGroup(program, args, options);
+/**
+ * Runs a program to its end, or its time limit with all it started, and keeps what it said.
+ * @param {string} what @param {string} program @param {string[]} args
+ * @param {Parameters<typeof runGroup>[2]} options
+ */
+async function finish(what, program, args, options) {
+  const done = await runGroup(program, args, options);
   keep(what, `status ${done.status}`, done.error, done.stdout, done.stderr);
   return done;
 }
 
 const scenarios = buildScenarios();
 const scenarioList =
-  scenarios === null ? null : finish('the list of scenarios', scenarios, ['--list'], LIST);
+  scenarios === null ? null : await finish('the list of scenarios', scenarios, ['--list'], LIST);
 /** @type {import('./parity/judge.mjs').Raw['scenarioRuns']} */
 const scenarioRuns = new Map();
 for (const name of listedTests(scenarioList) ?? []) {
   console.error(`parity: tests/${ACCEPTANCE}.rs: ${name}`);
   writeFileSync(starts, '');
-  const done = finish(name, String(scenarios), ['--exact', name], {
+  const done = await finish(name, String(scenarios), ['--exact', name], {
     ...SCENARIO,
     cwd: REPO,
     env: {
@@ -323,7 +327,7 @@ const env = {
 const cli = join(UI, 'node_modules', '@playwright', 'test', 'cli.js');
 const playwright = [cli, 'test', '-c', 'e2e/playwright.config.ts'];
 const list = [...playwright, '--list', '--reporter=json'];
-const browserList = finish('the list of journeys', process.execPath, list, {
+const browserList = await finish('the list of journeys', process.execPath, list, {
   ...LIST,
   cwd: UI,
   env,

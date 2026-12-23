@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import {
   chmodSync,
   copyFileSync,
@@ -11,7 +11,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { afterAll, describe, expect, it, vi } from 'vitest';
 
@@ -566,26 +566,62 @@ describe('the report', () => {
   });
 });
 
-describe('a program that is run to its time limit', () => {
-  it('ends with everything it started', async () => {
-    // It waits for a child, whose number it prints, as a scenario waits for the binary.
-    const child = 'setInterval(() => {}, 1000); console.log(process.pid)';
-    const parent = `require('node:child_process').execFileSync(process.execPath, ['-e', ${JSON.stringify(child)}], { stdio: 'inherit' })`;
-    const done = runGroup(process.execPath, ['-e', parent], {
-      timeout: 3000,
-      killSignal: 'SIGKILL',
-    });
-    expect(done.error).toMatchObject({ code: 'ETIMEDOUT' });
-    const pid = Number(done.stdout);
+describe('a program that the runner supervises', () => {
+  // It waits for a child, whose number that child `says`, as a scenario waits for the binary.
+  const waiting = (/** @type {string} */ says) => {
+    const child = JSON.stringify(`setInterval(() => {}, 1000); ${says}`);
+    return `require('node:child_process').execFileSync(process.execPath, ['-e', ${child}], { stdio: 'inherit' })`;
+  };
+  const gone = async (/** @type {number} */ pid) => {
     expect(pid).toBeGreaterThan(0);
     await vi.waitFor(() => {
       expect(() => process.kill(pid, 0)).toThrow('ESRCH');
     });
+  };
+
+  it('ends at its time limit with everything it started', async () => {
+    const done = await runGroup(process.execPath, ['-e', waiting('console.log(process.pid)')], {
+      timeout: 3000,
+    });
+    expect(done.error).toMatchObject({ code: 'ETIMEDOUT' });
+    await gone(Number(done.stdout));
   });
 
-  it('gives what the program said when it ends by itself', () => {
-    const done = runGroup(process.execPath, ['-e', 'console.log(1); process.exit(3)'], {});
-    expect(done).toMatchObject({ status: 3, stdout: '1\n' });
+  it.each(/** @type {const} */ (['SIGINT', 'SIGTERM']))(
+    'ends so too on %s',
+    async (signal) => {
+      // Another runner, which is interrupted once the child has written its number.
+      const said = join(mkdtempSync(join(tmpdir(), 'exograph-run-')), 'pid');
+      const says = `require('node:fs').writeFileSync(${JSON.stringify(said)}, String(process.pid))`;
+      const run = pathToFileURL(join(UI, 'scripts', 'parity', 'run.mjs')).href;
+      const script = `
+      import { runGroup } from ${JSON.stringify(run)};
+      await runGroup(process.execPath, ['-e', ${JSON.stringify(waiting(says))}], { timeout: 60_000 });`;
+      const runner = spawn(process.execPath, ['--input-type=module', '-e', script]);
+      const ended = new Promise((done) =>
+        runner.on('exit', (_, by) => {
+          done(by);
+        }),
+      );
+      const pid = await vi.waitFor(() => {
+        const text = readFileSync(said, 'utf8');
+        expect(text).not.toBe('');
+        return Number(text);
+      }, 10_000);
+      runner.kill(signal);
+      expect(await ended).toBe(signal);
+      await gone(pid);
+      rmSync(dirname(said), { recursive: true });
+    },
+    20_000,
+  );
+
+  it('gives what it said when it ends by itself, or that it did not start', async () => {
+    const args = ['-e', 'console.log(1); process.exit(3)'];
+    const done = await runGroup(process.execPath, args, { timeout: 30_000 });
+    expect(done).toEqual({ status: 3, stdout: '1\n', stderr: '' });
+    const none = await runGroup(join(UI, 'no-such-program'), [], { timeout: 30_000 });
+    expect(none).toMatchObject({ status: null, stdout: null });
   });
 });
 
