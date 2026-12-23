@@ -142,7 +142,9 @@ export function Composer({ request, onDone, onCancel }: ComposerProps) {
 
   const line = request.kind === 'new' ? undefined : request.line;
   const original = request.raw === undefined ? undefined : parseLine(request.raw);
-  const target = useMemo(() => targetOf(request), [request]);
+  // A pointer names its line by the note's title, as the note has it now.
+  const [noteName, setNoteName] = useState(request.title);
+  const target = useMemo(() => targetOf({ ...request, title: noteName }), [request, noteName]);
   const problems = useMemo(() => checkDraft(draft, target), [draft, target]);
   const shown = attempted ? problems : [];
   const missing = missingEvidence(draft);
@@ -152,6 +154,19 @@ export function Composer({ request, onDone, onCancel }: ComposerProps) {
   useEffect(() => {
     if (focusSummary > 0) summaryRef.current?.focus();
   }, [focusSummary]);
+
+  if (request.kind !== 'new' && note.state === 'existing' && note.title !== noteName) {
+    setNoteName(note.title);
+  }
+  const pointed = useRef(target);
+  useEffect(() => {
+    const before = pointed.current;
+    if (!before || !target || phase === 'appending') return;
+    pointed.current = target;
+    const [old, now] = [before, target].map((t) => pointerText(t.title, t.lineId));
+    if (old === undefined || now === undefined || old === now) return;
+    setDraft((d) => ({ ...d, text: d.text.replaceAll(old, () => now) }));
+  }, [target, phase, setDraft]);
 
   // A new observation looks its note up again once the person stops typing the path.
   const looked = useRef({ vault: draft.vault, note: draft.note });

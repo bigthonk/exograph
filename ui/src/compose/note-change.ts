@@ -28,14 +28,18 @@ function linesOf(text: string): Line[] {
     .filter(({ raw }) => raw.trim() !== '');
 }
 
-/** The lines of `text` beyond those `other` holds. */
+/**
+ * The lines of `text` beyond those `other` holds. The same words inside a code fence and
+ * outside of it are two lines: a fence that moves makes a memory of an example.
+ */
 function beyond(text: string, other: string): Line[] {
+  const key = (line: Line) => `${line.text ? 'says' : 'shows'} ${line.raw}`;
   const left = new Map<string, number>();
-  for (const { raw } of linesOf(other)) left.set(raw, (left.get(raw) ?? 0) + 1);
-  return linesOf(text).filter(({ raw }) => {
-    const n = left.get(raw) ?? 0;
+  for (const line of linesOf(other)) left.set(key(line), (left.get(key(line)) ?? 0) + 1);
+  return linesOf(text).filter((line) => {
+    const n = left.get(key(line)) ?? 0;
     if (n === 0) return true;
-    left.set(raw, n - 1);
+    left.set(key(line), n - 1);
     return false;
   });
 }
@@ -55,7 +59,7 @@ export function noteChange(before: string, after: string): NoteChange {
 /** Whether a line says exactly `text` in the same category, whoever wrote it. */
 export function saysTheSame(raw: string, category: string, text: string): boolean {
   const line = parseLine(raw);
-  return line.category === category && line.body === text.replace(/\s+/g, ' ').trim();
+  return line.category === category.trim() && line.body === text.replace(/\s+/g, ' ').trim();
 }
 
 /** The lines of a note that say exactly `words` in this category. */

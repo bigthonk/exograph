@@ -18,6 +18,9 @@ import {
   topicProblem,
 } from './plain';
 
+import type { Lines, ReadResult } from '../api/generated';
+import { wholeNote } from './useComposer';
+
 const ID = 'd7e2abc9b87a';
 const TARGET = { title: 'Launch date', lineId: ID };
 const line = (text: string, category = 'decision') =>
@@ -110,9 +113,66 @@ describe('what changed in a note', () => {
     expect(fenced.said).toEqual([]);
   });
 
+  it('sees a line go into a code fence or out of it, though each line is still there', () => {
+    const raw = line('The launch is on Friday');
+    const example = read('# T', '```', raw, '```');
+    const memory = read('# T', '```', '```', raw);
+    expect(noteChange(example, memory)).toEqual({ added: [raw], removed: [raw], said: [raw] });
+    expect(noteChange(memory, example)).toEqual({ added: [raw], removed: [raw], said: [] });
+  });
+
   it('finds a title however far down its heading is', () => {
     const far = [...Array.from({ length: 900 }, () => 'words'), '# Release calendar'];
     expect(titleIn(far.join('\n'))).toBe('Release calendar');
     expect(titleIn('words')).toBeUndefined();
+  });
+});
+
+describe('a note read whole', () => {
+  const at = { vault: 'person/alice', note: 'notes/a.md', checksum: 'sha256:1' };
+  const part = (lines: Lines, text: string, next?: Lines): ReadResult => ({
+    loc: { ...at, lines },
+    text,
+    truncated: next !== undefined,
+    ...(next ? { next } : {}),
+  });
+  const FIRST = part([1, 2], 'a\nb\n', [3, 5]);
+  const reading = (...parts: object[]) => {
+    const asked: Array<Lines | undefined> = [];
+    const whole = wholeNote((lines) => {
+      asked.push(lines);
+      return Promise.resolve(parts[asked.length - 1] as ReadResult);
+    });
+    return { asked, whole };
+  };
+
+  it('is every part, each where the one before it ends', async () => {
+    const { asked, whole } = reading(FIRST, part([3, 4], 'c\n\n', [5, 5]), part([5, 5], 'e'));
+    expect(await whole).toEqual({ ...at, text: 'a\nb\nc\n\ne' });
+    expect(asked).toEqual([undefined, [3, 5], [5, 5]]);
+    expect(await reading({ loc: at, text: '', truncated: false }).whole).toEqual({
+      ...at,
+      text: '',
+    });
+  });
+
+  it.each<[string, object[]]>([
+    ['a first part that does not say what it is', [{ ...FIRST, loc: at }]],
+    ['a first part from further down', [part([2, 3], 'b\nc\n')]],
+    ['no way on', [{ ...FIRST, next: undefined }]],
+    ['a way on that skips a line', [part([1, 2], 'a\nb\n', [4, 5])]],
+    ['a part without its text', [FIRST, { ...part([3, 5], ''), text: undefined }]],
+    ['a part with less text than it says', [FIRST, part([3, 5], 'c\n')]],
+    ['a part that starts late', [FIRST, part([4, 5], 'd\ne\n')]],
+    ['a part that ends early', [FIRST, part([3, 4], 'c\nd\n')]],
+    ['a part that goes on to another end', [FIRST, part([3, 3], 'c\n', [4, 4])]],
+    ['a part that does not say where it ends', [FIRST, { ...part([3, 5], 'c\nd\ne'), loc: at }]],
+    [
+      'a part of another note',
+      [FIRST, { ...part([3, 5], 'c\nd\ne'), loc: { ...at, note: 'b.md', lines: [3, 5] } }],
+    ],
+    ['an answer that says nothing', [{}]],
+  ])('is not %s', async (_, parts) => {
+    await expect(reading(...parts).whole).rejects.toThrow(/The server/);
   });
 });

@@ -29,15 +29,15 @@ type Step =
   | { at: 'add' }
   /** `kept`: a memory being added waits behind the search. */
   | { at: 'find'; kept: boolean }
-  /** `current`: the line that holds now, when this one was replaced. */
-  | { at: 'load'; line: LinePlace; current: boolean }
+  /** `current`: the line that holds now, when this one was replaced. `kept`: as above. */
+  | { at: 'load'; line: LinePlace; current: boolean; kept: boolean }
   | { at: 'correct'; request: ComposeRequest }
   | { at: 'saved'; result: AppendResult; from: ComposeRequest; title: string };
 
 function firstStep(request: CaptureRequest): Step {
   if (request.mode === 'add') return { at: 'add' };
   return request.line
-    ? { at: 'load', line: request.line, current: false }
+    ? { at: 'load', line: request.line, current: false, kept: false }
     : { at: 'find', kept: false };
 }
 
@@ -101,8 +101,8 @@ export default function QuickCapture({
   const close = () => {
     if (form.current?.cancel() ?? true) finish();
   };
-  const choose = (line: LinePlace) => {
-    setStep({ at: 'load', line, current: false });
+  const choose = (line: LinePlace, kept = false) => {
+    setStep({ at: 'load', line, current: false, kept });
   };
   const saved = (result: AppendResult, from: ComposeRequest, title: string) => {
     if (reopen.shows(result)) wrote.current = result;
@@ -143,8 +143,8 @@ export default function QuickCapture({
               />
             </div>
           ) : null}
-          {step.at === 'add' || (step.at === 'find' && step.kept) ? (
-            // Kept behind the search, so coming back finds every field as it was.
+          {step.at === 'add' || ((step.at === 'find' || step.at === 'load') && step.kept) ? (
+            // Kept until a line to correct is open, so coming back finds every field as it was.
             <div
               hidden={step.at !== 'add'}
               className={step.at === 'add' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}
@@ -172,7 +172,9 @@ export default function QuickCapture({
               query={query}
               onQuery={setQuery}
               first={findField}
-              onChoose={choose}
+              onChoose={(line) => {
+                choose(line, step.kept);
+              }}
               onCancel={close}
             />
           ) : null}
@@ -182,6 +184,9 @@ export default function QuickCapture({
               current={step.current}
               onLoaded={(loaded) => {
                 setStep({ at: 'correct', request: loaded });
+              }}
+              onFind={() => {
+                setStep({ at: 'find', kept: step.kept });
               }}
               onCancel={close}
             />
@@ -199,7 +204,7 @@ export default function QuickCapture({
                 setStep({ at: 'find', kept: false });
               }}
               onCorrectCurrent={(line) => {
-                setStep({ at: 'load', line, current: true });
+                setStep({ at: 'load', line, current: true, kept: false });
               }}
               onSaved={saved}
               onCancel={close}
@@ -234,11 +239,14 @@ function LoadLine({
   line,
   current,
   onLoaded,
+  onFind,
   onCancel,
 }: {
   line: LinePlace;
   current: boolean;
   onLoaded: (request: ComposeRequest) => void;
+  /** Back to the search: the line may be gone for good. */
+  onFind: () => void;
   onCancel: () => void;
 }) {
   const api = useApi();
@@ -286,7 +294,8 @@ function LoadLine({
       ) : (
         <LoadingState label="Opening the memory" />
       )}
-      <div>
+      <div className="flex gap-2">
+        {error ? <Button onClick={onFind}>Find it again</Button> : null}
         <Button onClick={onCancel}>Cancel</Button>
       </div>
     </div>

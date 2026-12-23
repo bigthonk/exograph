@@ -20,6 +20,8 @@ import { SESSION_REFRESH_MS } from './useComposer';
 import { forgetVaultSources } from './useVaultSources';
 
 const RAW = NOTE_TEXT.split('\n');
+/** The first part of a long note: the usual note, and words up to line 400. */
+const LONG_TEXT = `${[...RAW, ...Array.from({ length: 400 }, () => 'words')].slice(0, 400).join('\n')}\n`;
 const NEW_CHECKSUM = `sha256:${'5'.repeat(64)}`;
 
 afterEach(() => {
@@ -247,6 +249,31 @@ describe('Endorse', () => {
       },
     ]);
     expectHumanWrites(transport);
+  });
+});
+
+describe('An endorsement the note holds already', () => {
+  it('is shown before the same words are written again', async () => {
+    const pointer = '[[Refund window#^d7e2abc9b87a]]';
+    const held = `- [endorsed] ${pointer} #stated (by:ada@1a2b3c4d 2026-12-18) (2026-12-18)\n`;
+    const transport = fakeTransport({
+      read: () => ({ ...NOTE_READ, text: `${NOTE_READ.text}${held}` }),
+    });
+    const { user, onDone } = setup(request('endorse', 0), { transport });
+    await opened(transport);
+    expect(screen.getByLabelText('Text')).toHaveValue(pointer);
+    await user.click(screen.getByRole('radio', { name: 'Unsourced' }));
+    await user.type(screen.getByLabelText('Where the owner stated it'), 'standup');
+    const append = screen.getByRole('button', { name: 'Append' });
+    await user.click(append);
+    expect(await screen.findByRole('region', { name: 'What changed' })).toHaveTextContent(
+      'holds a line with these words already',
+    );
+    expect(transport.appends()).toEqual([]);
+    await user.click(append);
+    await waitFor(() => {
+      expect(onDone).toHaveBeenCalled();
+    });
   });
 });
 
@@ -747,10 +774,20 @@ describe('write errors', () => {
     const transport = fakeTransport({
       read: (args) => {
         const checksum = raced ? NEW_CHECKSUM : CHECKSUM;
+        const end = raced ? 402 : 401;
         const loc = { vault: VAULT, note: NOTE, checksum };
         return args.lines
-          ? { loc, text: raced ? `- [note] Tail\n${line}\n` : '- [note] Tail\n', truncated: false }
-          : { ...NOTE_READ, loc, truncated: true, next: [401, 402] };
+          ? {
+              loc: { ...loc, lines: [401, end] },
+              text: raced ? `- [note] Tail\n${line}\n` : '- [note] Tail\n',
+              truncated: false,
+            }
+          : {
+              loc: { ...loc, lines: [1, 400] },
+              text: LONG_TEXT,
+              truncated: true,
+              next: [401, end],
+            };
       },
       append: () => {
         raced = true;
@@ -798,6 +835,50 @@ describe('write errors', () => {
     expect(onDone).not.toHaveBeenCalled();
   });
 
+  it.each(['replace', 'endorse'] as const)(
+    'sends nothing to %s a line nobody can find again, as its words are not known',
+    async (kind) => {
+      const req = { ...request(kind, 1), raw: undefined };
+      const loc = { vault: VAULT, note: NOTE, checksum: NEW_CHECKSUM };
+      const transport = fakeTransport({ read: () => ({ ...NOTE_READ, loc }) });
+      const { user } = setup(req, { transport });
+      await opened(transport);
+      const append = screen.getByRole('button', { name: 'Append' });
+      expect(append).toHaveAccessibleDescription(/not in its note any more/);
+      await user.click(append);
+      expect(transport.appends()).toEqual([]);
+    },
+  );
+
+  it.each(['replace', 'endorse'] as const)(
+    'points at the line to %s by the title the note has now',
+    async (kind) => {
+      const renamed = NOTE_READ.text.replaceAll('Refund window', 'Refunds');
+      const req = { ...request(kind, 1) };
+      const line = req.raw ?? '';
+      const loc = { vault: VAULT, note: NOTE, checksum: NEW_CHECKSUM };
+      const text = renamed.includes(line) ? renamed : `${renamed}${line}\n`;
+      const transport = fakeTransport({ read: () => ({ loc, text, truncated: false }) });
+      const { user, onDone } = setup(req, { transport });
+      await opened(transport);
+      const field = screen.getByLabelText('Text');
+      await waitFor(() => {
+        expect((field as HTMLTextAreaElement).value).toContain('[[Refunds#^');
+      });
+      if (kind === 'endorse') {
+        await user.click(screen.getByRole('radio', { name: 'Unsourced' }));
+        await user.type(screen.getByLabelText('Where the owner stated it'), 'standup');
+      }
+      await user.click(screen.getByRole('button', { name: 'Append' }));
+      await waitFor(() => {
+        expect(onDone).toHaveBeenCalled();
+      });
+      const sent = transport.appends()[0]?.args.observations?.[0]?.text;
+      expect(sent).toContain('[[Refunds#^');
+      expect(sent).not.toContain('[[Refund window#^');
+    },
+  );
+
   it('holds Append back while a long note is read, and when it cannot be read whole', async () => {
     let parts: Array<(part: ReadResult | Error) => void> = [];
     const transport = fakeTransport();
@@ -805,7 +886,14 @@ describe('write errors', () => {
     const loc = { vault: VAULT, note: NOTE, checksum: CHECKSUM };
     transport.read = async (args, session) => {
       await read(args, session);
-      if (!args.lines) return { ...NOTE_READ, truncated: true, next: [401, 450] };
+      if (!args.lines) {
+        return {
+          loc: { ...loc, lines: [1, 400] },
+          text: LONG_TEXT,
+          truncated: true,
+          next: [401, 450],
+        };
+      }
       return new Promise((resolve, reject) => {
         parts.push((part) => {
           if (part instanceof Error) reject(part);
@@ -837,7 +925,13 @@ describe('write errors', () => {
       expect(parts).toHaveLength(1);
     });
     act(() => {
-      for (const answer of parts) answer({ loc, text: '- [note] Tail\n', truncated: false });
+      for (const answer of parts) {
+        answer({
+          loc: { ...loc, lines: [401, 450] },
+          text: 'words\n'.repeat(50),
+          truncated: false,
+        });
+      }
     });
     await waitFor(() => {
       expect(append).not.toHaveAttribute('aria-disabled');

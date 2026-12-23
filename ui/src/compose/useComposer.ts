@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { ApiError } from '../api/client';
-import type { AppendResult, Lines, ReadResult } from '../api/generated';
+import type { AppendResult, Lines, NoteLoc, ReadResult } from '../api/generated';
 import { noteTitle, type ComposeRequest } from '../provenance';
 import { appendArgs, initialDraft, withNoteChange, type Draft, type DraftField } from './draft';
 import {
@@ -170,35 +170,59 @@ export interface WholeNote {
   text: string;
 }
 
+const CUT = 'The server left out a part of the note, or did not say where it goes on.';
+
+/** The place and the text of one part, when the answer has both; else it is no part at all. */
+function partOf(read: ReadResult): { loc: NoteLoc; text: string } {
+  const { loc, text, truncated }: { [K in keyof ReadResult]?: unknown } = read;
+  const at = loc as { vault?: unknown; note?: unknown; checksum?: unknown } | null | undefined;
+  if (
+    typeof at?.vault !== 'string' ||
+    typeof at.note !== 'string' ||
+    typeof at.checksum !== 'string' ||
+    typeof text !== 'string' ||
+    typeof truncated !== 'boolean'
+  ) {
+    throw new ApiError(0, 'internal', 'The server answered with something other than a note.');
+  }
+  return { loc: loc as NoteLoc, text };
+}
+
+/** Whether a text is as many lines as it is said to be, with or without a last line end. */
+function spans(text: string, [from, to]: Lines): boolean {
+  const lines = text.split('\n');
+  const n = to - from + 1;
+  return lines.length === n || (lines.length === n + 1 && lines.at(-1) === '');
+}
+
 /**
- * All of a note, at one checksum: every part `next` leads to (400 lines each). A note that
- * changes on the way is read from its start again. Rejects when a part cannot be read, so
- * that no one takes a part for the whole. `onPart` gets the lines read, and how many
- * there are, after every part but the last.
+ * All of a note, at one checksum: every part `next` leads to (400 lines each), each where
+ * the one before it ends. A note that changes on the way is read from its start again.
+ * Rejects when a part cannot be read or is not the one asked for, so that no one takes a
+ * part for the whole. `onPart` gets the lines read, and how many there are, after every
+ * part but the last.
  */
 export async function wholeNote(
   readPart: (lines?: Lines) => Promise<ReadResult>,
   onPart?: (read: number, of: number) => void,
 ): Promise<WholeNote> {
-  const start = async () => {
-    const first = await readPart();
-    if (!('note' in first.loc)) {
-      throw new ApiError(0, 'internal', 'The server answered with something other than a note.');
-    }
-    return { first, loc: first.loc };
-  };
-  /** The rest of the text; undefined when the note is not the one the first part is of. */
-  const rest = async (first: ReadResult, checksum: string): Promise<string | undefined> => {
+  /** The note; undefined when it changed between two parts. */
+  const read = async (): Promise<WholeNote | undefined> => {
+    let last = await readPart();
+    const first = partOf(last);
+    const { vault, note, checksum } = first.loc;
     let text = first.text;
-    let last = first;
-    let from = 1;
+    // A note read in one go is named without lines; a part always with them.
+    let span: Lines | undefined = first.loc.lines;
+    if (span ? span[0] !== 1 || !spans(text, span) : last.truncated) {
+      throw new ApiError(0, 'internal', CUT);
+    }
     while (last.truncated) {
       const next = last.next;
-      if (!next || next[0] <= from) {
-        throw new ApiError(0, 'internal', 'The server did not say where the note goes on.');
+      if (!next || !span || next[0] !== span[1] + 1 || next[1] < next[0]) {
+        throw new ApiError(0, 'internal', CUT);
       }
-      from = next[0];
-      onPart?.(from - 1, next[1]);
+      onPart?.(span[1], next[1]);
       try {
         last = await readPart(next);
       } catch (error) {
@@ -211,17 +235,25 @@ export async function wholeNote(
         }
         throw error;
       }
-      if (!('note' in last.loc) || last.loc.checksum !== checksum) return undefined;
-      text += (text.endsWith('\n') ? '' : '\n') + last.text;
+      const part = partOf(last);
+      if (part.loc.checksum !== checksum) return undefined;
+      span = part.loc.lines;
+      if (
+        part.loc.vault !== vault ||
+        part.loc.note !== note ||
+        span?.[0] !== next[0] ||
+        !spans(part.text, span) ||
+        (last.truncated ? last.next?.[1] !== next[1] : span[1] !== next[1])
+      ) {
+        throw new ApiError(0, 'internal', CUT);
+      }
+      text += (text.endsWith('\n') ? '' : '\n') + part.text;
     }
-    return text;
+    return { vault, note, checksum, text };
   };
   for (let reads = 0; reads < MAX_READS; reads += 1) {
-    const { first, loc } = await start();
-    const text = await rest(first, loc.checksum);
-    if (text !== undefined) {
-      return { vault: loc.vault, note: loc.note, checksum: loc.checksum, text };
-    }
+    const whole = await read();
+    if (whole) return whole;
   }
   throw new ApiError(0, 'internal', 'The note keeps changing while it is read.');
 }
@@ -237,8 +269,10 @@ interface Seen {
   /** Null, with an empty text, when there is no such note yet. */
   checksum: string | null;
   text: string;
-  /** The line the draft is about is not in it any more. */
+  /** The line the draft is about is not in it any more, as far as anyone can tell. */
   gone: boolean;
+  /** What is on the screen of it, to compare with the draft. */
+  change?: DraftChange | undefined;
 }
 
 /** A note as the person last answered for it, by pressing Save with it before them. */
@@ -364,6 +398,8 @@ export function useComposer(
   const seen = useRef<Seen | null>(null);
   // Every note a save was pressed for, as it was then. A later read is compared with it.
   const answered = useRef(new Map<string, Answered>());
+  // The words (and category) of drafts that were shown to be in a note already, by note.
+  const repeated = useRef(new Map<string, Set<string>>());
   const lookup = useRef<AbortController | null>(null);
 
   const [asked] = useState({
@@ -400,7 +436,13 @@ export function useComposer(
 
   /** The write session: the one in hand, the one being opened, or a new one. */
   const ensureSession = useCallback((): Promise<string> => {
-    if (session.current) return Promise.resolve(session.current.id);
+    if (session.current) {
+      if (Date.now() - session.current.used <= SESSION_REFRESH_MS) {
+        return Promise.resolve(session.current.id);
+      }
+      // The server may have ended it, and answers then as if there were no such note.
+      dropSession(true);
+    }
     if (opening.current) return opening.current;
     const mine = epoch.current;
     const opened = transport.open().then((id) => {
@@ -417,7 +459,7 @@ export function useComposer(
     });
     opening.current = settled;
     return settled;
-  }, [transport]);
+  }, [dropSession, transport]);
 
   /** What the person has to compare before they save to a note as it was just read. */
   const compare = useCallback(
@@ -485,10 +527,15 @@ export function useComposer(
       if (stale()) return undefined;
       const { checksum, text } = read;
       const of = place(read.vault, read.note);
+      // In a text that is not the one it was opened from, the line has to turn up. One
+      // whose words are not known cannot.
       const gone =
-        asked.raw !== undefined && checksum !== asked.checksum && !holdsLine(text, asked.raw);
-      const now = { at, of, session: id, checksum, text, gone };
+        d.kind !== 'new' &&
+        checksum !== asked.checksum &&
+        (asked.raw === undefined || !holdsLine(text, asked.raw));
+      const now: Seen = { at, of, session: id, checksum, text, gone };
       const change = compare(now);
+      now.change = change;
       seen.current = now;
       setOpenProblem(undefined);
       const when = answered.current.get(of)?.when;
@@ -616,19 +663,25 @@ export function useComposer(
         setTold({ at, problem });
       };
       const before = answered.current.get(of);
-      const again =
-        confirmed.kind === 'new' && !before
-          ? linesSaying(shown.text, confirmed.category.trim(), confirmed.text)
-          : [];
       // Pressing Save answers for the note as it is on the screen.
       answered.current.set(of, {
         checksum: shown.checksum,
         text: shown.text,
         when: before?.when === 'lost' && before.checksum === shown.checksum ? 'lost' : 'stale',
       });
-      if (again.length > 0) {
-        // Never said so far: this may be a line whose answer an earlier form lost.
-        const change: DraftChange = { added: [], removed: [], said: again, when: 'opened' };
+      // Words the note holds already are said once for each draft that repeats them:
+      // it may be the line of a save whose answer was lost, here or in an earlier form.
+      const again = linesSaying(shown.text, confirmed.category, confirmed.text);
+      const words = JSON.stringify([confirmed.category, confirmed.text]);
+      const said = repeated.current.get(of) ?? new Set<string>();
+      const visible = shown.change?.said ?? [];
+      const news = !said.has(words) && !again.some((raw) => visible.includes(raw));
+      if (again.length > 0) repeated.current.set(of, said.add(words));
+      if (again.length > 0 && news) {
+        const change: DraftChange = shown.change
+          ? { ...shown.change, said: [...visible, ...again] }
+          : { added: [], removed: [], said: again, when: 'opened' };
+        seen.current = { ...shown, change };
         setStand((s) => (s.note.state === 'existing' ? { ...s, note: { ...s.note, change } } : s));
         tell({
           summary: 'The note holds these words already, so nothing was sent yet.',
@@ -661,6 +714,7 @@ export function useComposer(
         if (mayWrite?.() === false) return undefined;
         setTold(undefined);
         // What the person saw, now answered for, is no news any more.
+        seen.current = { ...now, change: undefined };
         setStand((s) =>
           'change' in s.note ? { ...s, note: { ...s.note, change: undefined } } : s,
         );
@@ -675,8 +729,8 @@ export function useComposer(
           }),
           now.session,
         );
-        if (!saysWhatItWrote(result)) {
-          throw new ApiError(200, 'internal', 'The server answered without saying what it wrote.');
+        if (!saysWhatItWrote(result) || place(result.vault, result.note) !== now.of) {
+          throw new ApiError(200, 'internal', 'The server did not say that it wrote this line.');
         }
         // The server ends the session with the write.
         dropSession(false);

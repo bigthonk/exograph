@@ -312,7 +312,8 @@ export function fakeMemory(
         vault,
         note: path,
         checksum: checksum(key),
-        ...(args.lines ? { lines: [from, end] as [number, number] } : {}),
+        // Named whole only when it is, as the server does.
+        ...(args.lines || truncated ? { lines: [from, end] as [number, number] } : {}),
       },
       text: `${all.slice(from - 1, end).join('\n')}\n`,
       truncated,
@@ -435,6 +436,11 @@ export function fakeMemory(
         ids += 1;
         Object.assign(line, { raw, id: ids.toString(16).padStart(12, '0') });
       }
+    },
+    /** Somebody rewrites what stands above a note's observations. */
+    rehead: (vault: string, path: string, head: string[]) => {
+      const note = notes.get(`${vault}\n${path}`);
+      if (note) note.head = head;
     },
     /** Somebody renames a note, in its frontmatter; its path stays. */
     rename: (vault: string, path: string, title: string) => {

@@ -4,7 +4,7 @@
 import { useId } from 'react';
 
 import { LineText, parseLine } from '../provenance';
-import { plainText } from './plain';
+import { kindName, placeText, plainText } from './plain';
 import { replaces, saysTheSame } from './note-change';
 import type { DraftChange } from './useComposer';
 
@@ -14,13 +14,21 @@ const MAX_SHOWN = 20;
 function ChangedLine({ raw, plain }: { raw: string; plain: boolean }) {
   const line = parseLine(raw);
   if (line.category === undefined) return <LineText text={raw} />;
+  // Two versions of a line may differ in nothing but these.
+  const { effective, sources, unsourced } = line;
+  const facts = [
+    line.stamp ? `Written by ${line.stamp.name}, ${line.stamp.date}` : 'No author stamp',
+    plain ? kindName(line.category) : `[${line.category}]`,
+    line.provenance,
+    effective && `applies from ${effective.from}${effective.to ? ` until ${effective.to}` : ''}`,
+    sources.length > 0 &&
+      `citing ${sources.map((s) => (s.at ? `${s.target}, ${placeText(s.at)}` : s.target)).join('; ')}`,
+    unsourced !== undefined && `said in: ${unsourced}`,
+  ];
   return (
     <>
       <LineText text={plain ? plainText(raw) : line.body} />
-      <span className="block text-sm text-fg-muted">
-        {line.stamp ? `Written by ${line.stamp.name}, ${line.stamp.date}` : 'No author stamp'}
-        {line.provenance ? ` · ${line.provenance}` : ''}
-      </span>
+      <span className="block text-sm text-fg-muted">{facts.filter(Boolean).join(' · ')}</span>
     </>
   );
 }
@@ -80,19 +88,17 @@ export function StaleComparison({
   plain?: boolean;
 }) {
   const id = useId();
-  const same = change.said.filter((raw) => saysTheSame(raw, category.trim(), text));
-  const rivals = change.said.filter((raw) => lineId !== undefined && replaces(raw, lineId));
-  const written = same.length > 0;
+  const repeats = (raw: string) => saysTheSame(raw, category, text);
+  const rivals = (raw: string) => lineId !== undefined && replaces(raw, lineId);
+  const telling = (raw: string) => repeats(raw) || rivals(raw);
+  const written = change.said.some(repeats);
   // First what this draft would repeat or compete with; then the rest, in note order.
-  const telling = new Set([...same, ...rivals]);
-  const known = new Set(change.added);
-  const added = [
-    ...[...telling].filter((raw) => known.has(raw)),
-    ...change.added.filter((raw) => !telling.has(raw)),
-  ];
+  const said = new Set(change.said);
+  const first = (raw: string) => said.has(raw) && telling(raw);
+  const added = [...change.added.filter(first), ...change.added.filter((raw) => !first(raw))];
   // There when the note was first read: not new, but not said before either.
-  const there = [...telling].filter((raw) => !known.has(raw));
-  const replaced = !written && rivals.length > 0;
+  const there = change.said.filter((raw) => telling(raw) && !change.added.includes(raw));
+  const replaced = !written && change.said.some(rivals);
   return (
     <section
       aria-labelledby={id}
