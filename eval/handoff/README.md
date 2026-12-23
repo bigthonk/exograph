@@ -52,13 +52,15 @@ expected answer and no other, so a wrong answer is not the question's fault.
   prints it; `--seed` repeats it. The sentence forms are committed, so the reader knows
   them; what fills them is new. A fix fitted to the committed case does not help here.
 
-`--case FILE` runs another case of the same form.
+`--case FILE` runs another case of the same form. It gets the same check, which refuses the
+mistakes listed in `expected.check_case` and cannot promise to know every other one.
 
 ## What is measured
 
 Tool calls and response bytes, per question and in total. A response's bytes are its whole
 JSON-RPC line, which holds the answer twice (`structuredContent` and the text block, contract
 section 3). The reader keeps nothing between questions, so each one pays for all it reads.
+Every search and read asks for `detailed` answers, which are longer than the default ones.
 These are measured, not judged: there is no limit to fail.
 
 ## What it does not show
@@ -70,4 +72,5 @@ still passes; one that leaves out a line holding all of them does not. The store
 small, so ranking under load is not tested either. A server checks the vault's files when
 it starts, so a write that never reached the index is repaired by the second agent's own
 server, as it would be for a real successor, and does not show here. The write id of a
-line, code anchors, unsourced markers and reviews of a line are not scored.
+line, code anchors, unsourced markers and reviews of a line are not scored, and `concise`
+answers are not asked for.

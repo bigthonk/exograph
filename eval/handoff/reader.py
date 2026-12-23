@@ -17,7 +17,8 @@ The rule it answers by is fixed and the same for every question:
 1. Search the notes for the question's words, without the stop words below.
 2. Keep the observation lines that themselves hold every one of those words. A line's
    words are its category, its text and its provenance tag; links, the stamp and what
-   follows it (sources, date) are left out, so citing a note called "Juniper sync" does not make a line about Juniper.
+   follows it (sources, date) are left out, so citing a note called "Juniper sync" does
+   not make a line about Juniper.
 3. Where a line has been superseded, go to the line that supersedes it, to the end.
 4. Cite each line that is left: where it is, who wrote it and for whom, its provenance,
    the line it replaced, and the source message behind it, each read from the server.

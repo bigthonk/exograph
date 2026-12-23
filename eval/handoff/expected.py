@@ -51,12 +51,25 @@ def verbatim(l):
 def check_case(case):
     """Problems that make a case unfit: a kind of line the handoff needs is missing, or a
     question has another answer than the one it expects by the reader's own rule. With
-    none, a wrong answer is the server's doing and not the question's."""
+    none, a wrong answer should be the server's doing; a case written by hand can still be
+    wrong in a way this does not know."""
     problems = []
     lines = lines_of(case)
     by_key = {l["key"]: l for _, _, l in lines}
     if len(by_key) != len(lines):
         problems.append("a key is used twice")
+    if len({q["id"] for q in case["questions"]}) != len(case["questions"]):
+        problems.append("a question id is used twice")
+    # Only a [supersedes] line with a pointer replaces another (4.4), and a pointer needs an
+    # id the server has already given. This also rules out a line that replaces itself.
+    earlier = set()
+    for write in (w for s in case["sessions"] for w in s["writes"]):
+        for l in write["lines"]:
+            if ("replaces" in l) != ("{replaces}" in l["text"]) or "replaces" in l and (
+                    l["category"] != "supersedes" or l["replaces"] not in earlier):
+                return problems + ["%s: a line that replaces another must be a [supersedes] line with "
+                                   "{replaces} in its text and name a line of an earlier write" % l["key"]]
+        earlier |= {l["key"] for l in write["lines"]}
     corrections = [l["key"] for w in case["sessions"][-1]["writes"] for l in w["lines"]]
     if len(corrections) != 1 or "replaces" not in by_key[corrections[0]]:
         return problems + ["the last session must write the correction and nothing else"]
@@ -69,7 +82,7 @@ def check_case(case):
         if not any(l["category"] == category for l in by_key.values()):
             problems.append("no line of category %r" % category)
     if len(case["sessions"]) < 2:
-        problems.append("one writer session is no handoff")
+        return problems + ["one writer session is no handoff"]
     if len(case["questions"]) < 5 or not any(not q["expect"] for q in case["questions"]):
         problems.append("fewer than five questions, or none whose answer is unknown")
     if not any(corrections[0] in q["expect"] for q in case["questions"]):

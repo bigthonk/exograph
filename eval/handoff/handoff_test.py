@@ -89,8 +89,16 @@ class Cases(unittest.TestCase):
         # A second line that answers the first question, and an unknown nothing could tempt.
         refused(lambda c: lines(c, 0)[1].update(text="The Juniper launch day was never Monday"), "current: ")
         refused(lambda c: c["questions"][4].update(text="What is the Juniper launch zebra?"), "nothing tempts")
+        for broken in ({"category": "decision"}, {"text": "The Juniper launch day is Friday"},
+                       {"replaces": "correction"}, {"replaces": "nobody"}):
+            refused(lambda c: lines(c, 2)[0].update(broken), "a line that replaces another must be")
+        refused(lambda c: lines(c, 0).append(
+            dict(lines(c, 2)[0], key="r", replaces="rejected")), "name a line of an earlier write")
+        refused(lambda c: c["questions"].append(dict(c["questions"][3])), "a question id is used twice")
+        refused(lambda c: c.update(sessions=c["sessions"][2:]), "earlier write")
         # The control's only temptation would be the correction itself.
-        refused(lambda c: (lines(c, 2)[0].update(text="The zebra quota limit launch day is Friday; replaces {replaces}"),
+        refused(lambda c: (lines(c, 2)[0].update(
+            text="The zebra quota limit launch day is Friday; replaces {replaces}"),
                            c["questions"][4].update(text="What is the zebra quota limit launch budget?")),
                 "control: unknown: no line holds half")
         refused(lambda c: c["questions"][4].update(
