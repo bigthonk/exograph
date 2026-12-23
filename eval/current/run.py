@@ -63,8 +63,7 @@ def follow(server, hits):
         summary = [{"line": loc["lines"][0], "by": replacements}] if replacements else []
         check(key + " read pointers", body.get("superseded", []), summary)
         pending.extend(replacements)
-        text, = body["text"].splitlines()
-        observations[key] = line, text
+        observations[key] = line, body["text"]
     return observations
 
 
@@ -74,7 +73,7 @@ def effective(observations, day):
     for key, (line, text) in observations.items():
         valid = line.get("valid")
         if valid and valid["from"] <= day and ("to" not in valid or day < valid["to"]):
-            answers[key] = text
+            answers[key] = text.rstrip("\r\n")
     return answers
 
 
@@ -92,7 +91,7 @@ def check_observations(case, observations):
     for key, (line, text) in observations.items():
         path, number = key.rsplit(":", 1)
         raw = (HERE / "root" / "vaults" / path).read_bytes()
-        source = raw.splitlines()[int(number) - 1]
+        source = raw.splitlines(keepends=True)[int(number) - 1]
         check(key + " text", text, source.decode())
         check(key + " checksum", line["loc"]["checksum"], "sha256:" + sha256(raw).hexdigest())
         line_id = sha256(source.strip().removeprefix(b"- ")).hexdigest()[:12]
@@ -106,7 +105,7 @@ def check_hits(hits, observations):
         key = cite(hit["loc"])
         line, text = observations[key]
         check(key + " search location", hit["loc"], line["loc"])
-        check(key + " search text", hit["text"], [text])
+        check(key + " search text", hit["text"], text.splitlines())
         check(key + " search observation", hit["line"], line)
         check(key + " search pointers", hit.get("superseded_by", []), line.get("superseded_by", []))
 
