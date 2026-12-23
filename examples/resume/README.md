@@ -35,7 +35,7 @@ check its author and evidence in **Why this line**.
   marked. The heading identifies the note revision. Each item cites a line
   number and ID, writer, provenance and available evidence.
 - For a mixed note, **Limit to text** keeps only observations whose body
-  contains that text, ignoring case. This is literal. A correction using
+  contains that text, ignoring case and wiki links. This is literal. A correction using
   other words may be filtered out. The replaced line stays out too.
 - Inspect the default 4096-byte draft or set a budget of 256 to 65536 UTF-8
   bytes. Complete items fit in priority order, starting with actions and
@@ -56,7 +56,8 @@ anchors. Other stated categories such as facts and rules are omitted unless
 anchored or flagged for review. Guesses in any category are unconfirmed.
 Open questions, objections, guesses and lines needing review count as
 unresolved. An objection in this note marks its target disputed even when
-the filter hides the objection.
+the filter hides the objection. It follows corrections in this note until
+the objection itself ends or is replaced by a stated line.
 
 A dated, stated `supersedes` with resolved pointers is a correction.
 If only guesses or replacements outside this note could have replaced a

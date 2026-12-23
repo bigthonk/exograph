@@ -43,21 +43,17 @@ test('Resume carries the selected project across clients without the transcript'
 
   try {
     // The independent cold-handoff check writes and rebuilds a temporary root.
-    execFileSync('python3', [
-      join(REPO, 'eval/handoff/run.py'),
-      '--binary',
-      binary(),
-      '--seed',
-      '414',
-      '--keep',
-      work,
-    ]);
+    execFileSync(
+      'python3',
+      [join(REPO, 'eval/handoff/run.py'), '--binary', binary(), '--seed', '414', '--keep', work],
+      { timeout: 90000 },
+    );
     await resume(join(work, '0/root'), 'team/juniper', 'decisions/juniper-launch.md', async () => {
       await page.getByLabel('Limit to text (optional)').fill('Juniper');
       const text = await copy();
       expect(text).toMatch(/Correction.*launch day is Friday.*\n.*human .*person:alice/);
       expect(text).toContain('Juniper thread 2026-12-03 m1');
-      expect(text).toContain('region by region');
+      expect(text).toMatch(/Rejected.*region by region/);
       expect(text).toMatch(/Unconfirmed.*hunch.*certificates/);
       expect(text).toMatch(/Next action.*rehearse the rollback/);
       expect(text).not.toMatch(/Thursday|Spruce|forty hours/);

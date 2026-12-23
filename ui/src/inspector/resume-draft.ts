@@ -112,7 +112,12 @@ export function handoff(
   historical = false,
 ) {
   const observations = note.rows.filter((row) => row.kind === 'observation');
-  const byId = new Map(observations.map(({ line }) => [line.loc.line_id, line]));
+  const byId = new Map<string, ObsLine>();
+  for (const { line } of observations) {
+    if (line.loc.line_id) byId.set(line.loc.line_id, line);
+  }
+  const local = (loc: NoteLoc) =>
+    loc.line_id && belongs(loc, note) ? byId.get(loc.line_id) : undefined;
   const unverified = new Set<ObsLine>();
   const current = observations.filter(({ line, raw }) => {
     if (!line.superseded_by?.length) return holdsOn(line, day);
@@ -122,7 +127,7 @@ export function handoff(
     const end = raw && parseLine(raw).effective?.to;
     if (end && end <= day) return false;
     for (const loc of line.superseded_by) {
-      const newer = belongs(loc, note) ? byId.get(loc.line_id) : undefined;
+      const newer = local(loc);
       const start = newer?.valid?.from ?? (!end ? line.valid?.to : undefined);
       if (start && start > day) continue;
       if (newer?.valid && newer.provenance === 'stated') return false;
@@ -137,6 +142,15 @@ export function handoff(
       if (p.type === 'contradicts') disputed.add(p.line_id);
     }
   }
+  // Replacing a statement alone does not answer its objection. Set iteration
+  // also visits added successors, once each, even on branches or cycles.
+  for (const id of disputed) {
+    for (const loc of byId.get(id)?.superseded_by ?? []) {
+      const next = local(loc);
+      if (next?.loc.line_id && (!next.valid || next.valid.from <= day))
+        disputed.add(next.loc.line_id);
+    }
+  }
 
   const match = filter.trim().toLowerCase();
   const items = [];
@@ -146,7 +160,14 @@ export function handoff(
   for (const { line, raw, number } of visible) {
     if (!raw || !line.loc.line_id) continue;
     const body = lineBody(raw);
-    if (!body.toLowerCase().includes(match)) {
+    // A pointer back to this note names the project even on unrelated lines.
+    if (
+      match &&
+      !body
+        .replace(/\[\[[^[\]]+\]\]/g, ' ')
+        .toLowerCase()
+        .includes(match)
+    ) {
       filtered++;
       continue;
     }

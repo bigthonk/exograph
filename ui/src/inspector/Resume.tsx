@@ -76,8 +76,9 @@ function Editor({ note, day, historical, ready }: Props) {
     <section aria-label="Resume project" className="mt-4 space-y-3 text-sm text-fg-muted">
       <p>
         Review the draft before sharing. Only this note’s observations as of {day} are considered.
-        Cited files may have changed. Source contents and session history stay out. Edits last until
-        you change the note or date, or leave Inspector.
+        Cited files may have changed. Source contents and session history stay out. Copy edits
+        before leaving Inspector, changing dates or updating the note. A new revision clears the
+        draft.
       </p>
       <div className="flex flex-wrap gap-3">
         <label className="flex min-w-0 flex-1 flex-col gap-1">
