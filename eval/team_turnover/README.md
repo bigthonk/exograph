@@ -46,13 +46,15 @@ at each write and recomputes visibility for each stage under
 [contract sections 7.1–7.6](../../docs/CONTRACT.md#7-version-2-scopes-identity-and-access).
 
 - Every admitted caller writes without naming a vault. The runner checks
-  the destination on disk and the default reported by `status`. Only the
-  deliberate shares name a vault.
+  the destination on disk and the default reported by `status`. It also
+  tries to write to each read-only agent vault and checks that the write
+  is refused and leaves no note there.
 - Each caller searches for the common project name. The runner compares
   every hit's vault, path, actor and kind, then requests every planted path
   with an explicit vault. A visible note must have the expected text and
-  author. A hidden one must answer `not_found`. An invalid chain must be
-  refused at startup for the expected reason.
+  author. A hidden one must answer `not_found` just like a vault that
+  never existed. The decision is also requested by path alone. An invalid
+  chain must be refused at startup for the expected reason.
 - At each stage the runner deletes `index/`, runs `sync --no-fetch` and
   repeats the checks in new sessions. It compares the caller information,
   search and read responses and refusal reasons with the first pass.

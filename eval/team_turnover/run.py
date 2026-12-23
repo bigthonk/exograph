@@ -14,6 +14,9 @@ from scenario import CLIENT, STAGES, callers, identities, organisation, visible,
 import mcp
 from compare import reach
 
+FAILURES = (AssertionError, RuntimeError, LookupError, TypeError, ValueError, AttributeError,
+            OSError, subprocess.SubprocessError)
+
 
 def check(label, got, expected):
     if got != expected:
@@ -71,7 +74,7 @@ def refused(binary, root, chain, org):
                             input="", text=True, capture_output=True, timeout=30)
     if result.returncode <= 0 or result.stdout or reason not in result.stderr:
         raise AssertionError(f"{chain}: expected refusal ({reason}), got {result}")
-    return reason
+    return next(line for line in result.stderr.splitlines() if reason in line)
 
 
 def check_author(note, got):
@@ -101,9 +104,27 @@ def read(server, note, allowed):
     args = {"vault": note.vault, "note": note.path, "verbosity": "detailed"}
     ok, body, _ = server.call("read", args)
     check(note.path + " readable", ok, allowed)
+    plain = None
+    if note.path == "decision.md":
+        # Every path is unique. Omitting the vault must find the same decision
+        # for a member and reveal nothing to anyone else.
+        found, plain, _ = server.call("read", {"note": note.path, "verbosity": "detailed"})
+        check("unqualified decision", found, allowed)
+        if found:
+            for key in ("loc", "text", "lines"):
+                check("unqualified decision " + key, plain[key], body[key])
+        else:
+            check("unqualified decision error", plain["error"]["code"], "not_found")
     if not allowed:
         check(note.path + " error", body["error"]["code"], "not_found")
-        return body
+        # A hidden vault and an absent one must be indistinguishable (7.3).
+        missing = "team/nowhere"
+        found, absent, _ = server.call("read", dict(args, vault=missing))
+        check("absent vault readable", found, False)
+        check("absent vault error", absent["error"]["code"], "not_found")
+        check(note.path + " hidden vault", body["error"]["message"],
+              absent["error"]["message"].replace(missing, note.vault))
+        return body, plain
     check(note.path + " vaults", body["vaults"], [note.vault])
     check(note.path + " truncated", body["truncated"], False)
     line, = body["lines"]
@@ -114,10 +135,21 @@ def read(server, note, allowed):
     if number < 1 or not body["text"].splitlines()[number - 1].startswith(prefix):
         raise AssertionError(f"{note.path}: missing observation {note.text!r}")
     check_author(note, line["author"])
+    return body, plain
+
+
+def check_read_only(server, root, vault):
+    args = {"note": "refused.md", "vault": vault, "title": "Refused", "type": "decision",
+            "observations": [{"category": "decision", "text": "This must not land",
+                              "provenance": "stated", "unsourced": "project meeting"}]}
+    ok, body, _ = server.call("note_append", args)
+    check(vault + " read-only write", ok, False)
+    check(vault + " write error", body["error"]["code"], "refused")
+    check(vault + " refused file", (root / "vaults" / vault / args["note"]).exists(), False)
     return body
 
 
-def answers(server, org, chain, notes):
+def answers(server, root, org, chain, notes):
     server.check_shapes = True
     vaults = reach.reach(org, chain)
     ok, status, _ = server.call("status", {})
@@ -141,8 +173,9 @@ def answers(server, org, chain, notes):
                             h["by"]["kind"]) for h in page["hits"]),
           sorted((n.vault, n.path, n.author["actor"], n.author["kind"]) for n in expected.values()))
     reads = {n.path: read(server, n, n.path in expected) for n in notes}
+    refusals = {v: check_read_only(server, root, v) for v, mode in vaults.items() if mode == "r"}
     check("response shapes", server.violations, [])
-    return caller, page, reads
+    return caller, page, reads, refusals
 
 
 def inspect(binary, root, org, notes, previous=None):
@@ -153,11 +186,11 @@ def inspect(binary, root, org, notes, previous=None):
                 result = refused(binary, root, chain, org)
             else:
                 with session(binary, root, chain) as server:
-                    result = answers(server, org, chain, notes)
+                    result = answers(server, root, org, chain, notes)
             if previous is not None and result != previous[chain]:
                 raise AssertionError("answers changed after rebuilding")
             results[chain] = result
-        except (AssertionError, RuntimeError) as error:
+        except FAILURES as error:
             raise AssertionError(f"{' > '.join(chain)}: {error}") from error
     return results
 
@@ -170,7 +203,10 @@ def evaluate(binary, root):
         (root / "exograph.toml").write_text(config(org))
         sync(binary, root)
         for note in writes(stage):
-            write(binary, root, note)
+            try:
+                write(binary, root, note)
+            except FAILURES as error:
+                raise AssertionError(f"{note.chain} writing {note.path}: {error}") from error
             notes.append(note)
         first = inspect(binary, root, org, notes)
         shutil.rmtree(root / "index")
@@ -186,7 +222,7 @@ def main():
     try:
         with tempfile.TemporaryDirectory() as directory:
             evaluate(args.binary, Path(directory))
-    except (AssertionError, RuntimeError, OSError, subprocess.SubprocessError) as error:
+    except FAILURES as error:
         print(error, file=sys.stderr)
         print("FAIL")
         return 1

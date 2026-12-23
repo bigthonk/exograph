@@ -48,12 +48,46 @@ class Turnover(unittest.TestCase):
         self.assertEqual(notes["release.md"].author["owners"], {"agent:draft": "person:alice"})
         private = next(n for n in self.notes if n.path == "before-draft.md")
         server = Mock()
-        server.call.return_value = False, {"error": {"code": "not_found"}}, 0
+        missing = False, {"error": {"code": "not_found", "message": "no note"}}, 0
+        server.call.return_value = missing
         run.read(server, private, False)
         for ok, body in [(True, {}), (False, {"error": {"code": "refused"}})]:
             server.call.return_value = ok, body, 0
             with self.assertRaises(AssertionError):
                 run.read(server, private, False)
+        leak = False, {"error": {"code": "not_found", "message": "agent/draft is sealed"}}, 0
+        server.call.side_effect = [leak, missing]
+        with self.assertRaisesRegex(AssertionError, "hidden vault"):
+            run.read(server, private, False)
+
+    def test_unqualified_decision_cannot_leak(self):
+        decision = next(n for n in self.notes if n.path == "decision.md")
+        server = Mock()
+        server.call.side_effect = [(False, {}, 0), (True, {}, 0)]
+        with self.assertRaisesRegex(AssertionError, "unqualified decision"):
+            run.read(server, decision, False)
+
+    def test_rebuild_compares_the_actual_refusal(self):
+        chain = ("cara", "relay", "scout")
+        reason = "agent:scout may not act for person:cara"
+        with patch.object(run, "callers", return_value=[chain]), patch("subprocess.run") as serve:
+            serve.return_value = Mock(returncode=1, stdout="", stderr=reason + ": owned by person:bob")
+            first = run.inspect(None, None, self.assigned, [])
+            serve.return_value.stderr = reason + ": owned by team:platform"
+            with self.assertRaisesRegex(AssertionError, "answers changed"):
+                run.inspect(None, None, self.assigned, [], first)
+
+    def test_read_only_write_cannot_land(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            server = Mock()
+            server.call.return_value = False, {"error": {"code": "refused"}}, 0
+            root = Path(tmp)
+            run.check_read_only(server, root, "agent/scout")
+            wrong = root / "vaults/agent/scout/refused.md"
+            wrong.parent.mkdir(parents=True)
+            wrong.touch()
+            with self.assertRaisesRegex(AssertionError, "refused file"):
+                run.check_read_only(server, root, "agent/scout")
 
     def test_delegated_default_checked_on_disk(self):
         note = next(n for n in self.notes if n.path == "before-alice-relay-scout.md")
