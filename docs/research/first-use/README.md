@@ -43,6 +43,16 @@ Cursor and Codex. Everyone uses their own computer (macOS or Linux), and has `gi
 Leave out anyone who has used or worked on Exograph, or who works for its owner. Ask which
 assistants they used and when, before saying which answer you are looking for.
 
+## The other study
+
+[`design/second-mind/PROTOCOL.md`](../../../design/second-mind/PROTOCOL.md) proposes
+testing two page designs for showing a changed decision. It is a study of its own, with its
+own tasks, scores and rules, and its results are not added to these.
+
+Nobody takes part in both. Its page and card 1 here tell the same story, and it needs people
+who have never seen Exograph. The consent form can be the start of one for it, but describes
+this study: what people do, and for how long, has to be rewritten.
+
 ## Versions
 
 A result belongs to one Exograph build and to one version of each client. Both go in the
