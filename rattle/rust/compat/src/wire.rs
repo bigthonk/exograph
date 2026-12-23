@@ -5,7 +5,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub struct Answer {
     pub status: String,
@@ -18,9 +18,10 @@ pub struct Answer {
 /// that stays open: it is read to the end of the event that holds that text, and what
 /// came with it but after it is dropped.
 pub fn request(port: u16, head: &str, body: &str, until: Option<&str>) -> std::io::Result<Answer> {
-    let mut stream = TcpStream::connect(("127.0.0.1", port))?;
-    stream.set_read_timeout(Some(Duration::from_secs(20)))?;
-    stream.set_write_timeout(Some(Duration::from_secs(20)))?;
+    let mut stream = Timed {
+        stream: TcpStream::connect(("127.0.0.1", port))?,
+        until: Instant::now() + Duration::from_secs(60),
+    };
     // In one write: what a server says when it refuses by the head alone can hang on
     // whether the body is there yet. It may also close before all of it is sent.
     let _ = stream.write_all(format!("{head}{body}").as_bytes());
@@ -50,6 +51,9 @@ pub fn request(port: u16, head: &str, body: &str, until: Option<&str>) -> std::i
             let size = usize::from_str_radix(size.trim(), 16).map_err(std::io::Error::other)?;
             let mut chunk = vec![0; size + 2];
             reader.read_exact(&mut chunk)?;
+            if !chunk.ends_with(b"\r\n") {
+                return Err(std::io::Error::other("a chunk that does not end in CRLF"));
+            }
             answer.extend_from_slice(&chunk[..size]);
             if let Some(end) = end(&answer) {
                 answer.truncate(end);
@@ -72,13 +76,51 @@ pub fn request(port: u16, head: &str, body: &str, until: Option<&str>) -> std::i
     })
 }
 
+/// A connection with one deadline for all that is done on it: a server that keeps saying
+/// something, but not what is waited for, does not hold up the suite.
+struct Timed {
+    stream: TcpStream,
+    until: Instant,
+}
+
+impl Timed {
+    fn left(&self) -> std::io::Result<Option<Duration>> {
+        let left = self.until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        Ok(Some(left))
+    }
+}
+
+impl Read for Timed {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        self.stream.set_read_timeout(self.left()?)?;
+        self.stream.read(buffer)
+    }
+}
+
+impl Write for Timed {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.stream.set_write_timeout(self.left()?)?;
+        self.stream.write(bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.stream.flush()
+    }
+}
+
 fn read_headers(reader: &mut impl BufRead) -> std::io::Result<Vec<(String, String)>> {
     let mut headers = Vec::new();
     loop {
         let mut line = String::new();
         reader.read_line(&mut line)?;
-        let Some((name, value)) = line.trim_end().split_once(':') else {
+        if matches!(line.as_str(), "\r\n" | "\n") {
             return Ok(headers);
+        }
+        let Some((name, value)) = line.trim_end().split_once(':') else {
+            return Err(std::io::Error::other(format!("no header: {line:?}")));
         };
         headers.push((name.to_ascii_lowercase(), value.trim().to_string()));
     }

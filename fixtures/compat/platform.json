@@ -419,6 +419,7 @@
        ""
       ],
       ".exograph/writes/ (private)": "",
+      ".exograph/writes/{month}/ (private)": "",
       ".exograph/writes/{month}/{session1}.jsonl (private)": [
        "{\"v\":1,\"id\":\"{session1}.1\",\"order\":1,\"time\":\"{now}\",\"session\":\"{session1}\",\"author\":\"8296520d\",\"credential\":\"{credential-ref1}\",\"vault\":\"person/dan\",\"note\":\"a.md\",\"before\":null,\"after\":\"sha256:{hash of person/dan/a.md}\",\"lines\":[\"- [rule] Commit what is written #stated (by:dan@8296520d {today}) (unsourced - owner fiat, owner fiat) (2026-11-30)\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[],\"tools\":{}}}",
        ""
@@ -536,6 +537,7 @@
        ""
       ],
       "person/dan/.exograph/writes/ (private)": "",
+      "person/dan/.exograph/writes/{month}/ (private)": "",
       "person/dan/.exograph/writes/{month}/{session1}.jsonl (private)": [
        "{\"v\":1,\"id\":\"{session1}.1\",\"order\":1,\"time\":\"{now}\",\"session\":\"{session1}\",\"author\":\"d1d35707\",\"vault\":\"person/dan\",\"note\":\"a.md\",\"before\":null,\"after\":\"sha256:{hash of person/dan/a.md}\",\"lines\":[\"- [rule] Commit what is written #stated (by:dan@d1d35707 {today}) (unsourced - owner fiat, owner fiat) (2026-11-30)\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[],\"tools\":{}}}",
        ""
@@ -648,6 +650,7 @@
        ""
       ],
       "person/dan/.exograph/writes/ (private)": "",
+      "person/dan/.exograph/writes/{month}/ (private)": "",
       "person/dan/.exograph/writes/{month}/{session1}.jsonl (private)": [
        "{\"v\":1,\"id\":\"{session1}.1\",\"order\":1,\"time\":\"{now}\",\"session\":\"{session1}\",\"author\":\"f02431f6\",\"vault\":\"person/dan\",\"note\":\"a.md\",\"before\":null,\"after\":\"sha256:{hash of person/dan/a.md}\",\"lines\":[\"- [rule] Commit what is written #stated (by:dan@f02431f6 {today}) (unsourced - owner fiat, owner fiat) (2026-11-30)\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[],\"tools\":{}}}",
        ""

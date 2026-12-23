@@ -1760,7 +1760,7 @@
        }
       }
      ],
-     "expect": {"serves":"exograph: serving {S}/work/r as reader over HTTP at http://{host}/mcp"},
+     "expect": {"serves":["exograph: serving {S}/work/r as reader over HTTP at http://{host}/mcp",""]},
      "differs": {
       "why": "exograph/ui",
       "rewrite": {"exit":2,"stderr":["exograph: unknown option \"--ui\"","","{usage}",""]}
@@ -4519,7 +4519,7 @@
        }
       }
      ],
-     "expect": {"serves":"exograph: serving {S}/work/r as reader over HTTP at http://{host}/mcp"},
+     "expect": {"serves":["exograph: serving {S}/work/r as reader over HTTP at http://{host}/mcp",""]},
      "differs": {
       "why": "exograph/ui",
       "rewrite": {"exit":2,"stderr":["exograph: unknown option \"--ui\"","","{usage}",""]}
@@ -5061,7 +5061,7 @@
        }
       }
      ],
-     "expect": {"serves":"exograph: serving {S}/work/r as reader over HTTP at http://{host}/mcp"},
+     "expect": {"serves":["exograph: serving {S}/work/r as reader over HTTP at http://{host}/mcp",""]},
      "differs": {
       "why": "exograph/ui",
       "rewrite": {"exit":2,"stderr":["exograph: unknown option \"--ui\"","","{usage}",""]}
@@ -5087,6 +5087,7 @@
        ""
       ],
       ".exograph/writes/ (private)": "",
+      ".exograph/writes/{month}/ (private)": "",
       ".exograph/writes/{month}/{session1}.jsonl (private)": [
        "{\"v\":1,\"id\":\"{session1}.1\",\"order\":1,\"time\":\"{now}\",\"session\":\"{session1}\",\"author\":\"a751f038\",\"credential\":\"{credential-ref1}\",\"vault\":\"person/alex\",\"note\":\"direct.md\",\"before\":null,\"after\":\"sha256:{hash of person/alex/direct.md}\",\"lines\":[\"- [rule] Written in the browser #stated (by:alex@a751f038 {today}) (unsourced - owner fiat, owner fiat) (2026-11-30)\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[],\"tools\":{}}}",
        "{\"v\":1,\"id\":\"{session1}.2\",\"order\":2,\"time\":\"{now}\",\"session\":\"{session1}\",\"author\":\"a751f038\",\"credential\":\"{credential-ref1}\",\"vault\":\"person/alex\",\"note\":\"model.md\",\"before\":null,\"after\":\"sha256:{hash of person/alex/model.md}\",\"lines\":[\"- [rule] Written in the browser #stated (by:alex@a751f038 {today}) (unsourced - owner fiat, owner fiat) (2026-11-30)\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[],\"tools\":{\"note_append\":1}}}",
@@ -6108,7 +6109,7 @@
        }
       }
      ],
-     "expect": {"serves":"exograph: serving {S}/work/r as reader over HTTP at http://{host}/mcp"},
+     "expect": {"serves":["exograph: serving {S}/work/r as reader over HTTP at http://{host}/mcp",""]},
      "differs": {
       "why": "exograph/ui",
       "rewrite": {"exit":2,"stderr":["exograph: unknown option \"--ui\"","","{usage}",""]}
@@ -6134,6 +6135,7 @@
        ""
       ],
       ".exograph/writes/ (private)": "",
+      ".exograph/writes/{month}/ (private)": "",
       ".exograph/writes/{month}/{session1}.jsonl (private)": [
        "{\"v\":1,\"id\":\"{session1}.1\",\"order\":1,\"time\":\"{now}\",\"session\":\"{session1}\",\"author\":\"a751f038\",\"credential\":\"{credential-ref1}\",\"vault\":\"person/alex\",\"note\":\"journal.md\",\"before\":\"sha256:3e5dda57bb96e2d313ae8acf36288cbfb3eeaaddf4907f0f3bb6a45d67efbcd7\",\"after\":\"sha256:{hash of person/alex/journal.md}\",\"lines\":[\"- [endorsed] Accepted [[Journal#^9f724602c598]] #stated (by:alex@a751f038 {today}) (unsourced - owner fiat, owner fiat) ({today})\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[{\"vault\":\"person/alex\",\"path\":\"journal.md\",\"checksum\":\"sha256:3e5dda57bb96e2d313ae8acf36288cbfb3eeaaddf4907f0f3bb6a45d67efbcd7\"}],\"tools\":{\"read\":9}}}",
        "{\"v\":1,\"id\":\"{session1}.2\",\"order\":2,\"time\":\"{now}\",\"session\":\"{session1}\",\"author\":\"a751f038\",\"credential\":\"{credential-ref1}\",\"vault\":\"person/alex\",\"note\":\"journal.md\",\"before\":\"sha256:{hash of person/alex/journal.md}\",\"after\":\"sha256:{hash 2 of person/alex/journal.md}\",\"lines\":[\"- [supersedes] Priya said yes [[Journal#^894f3c73356a]] #stated (by:alex@a751f038 {today}) (unsourced - owner fiat, owner fiat) ({today})\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[{\"vault\":\"person/alex\",\"path\":\"journal.md\",\"checksum\":\"sha256:3e5dda57bb96e2d313ae8acf36288cbfb3eeaaddf4907f0f3bb6a45d67efbcd7\"},{\"vault\":\"person/alex\",\"path\":\"journal.md\",\"checksum\":\"sha256:{hash of person/alex/journal.md}\"}],\"tools\":{\"note_append\":1,\"read\":11}}}",
@@ -7343,7 +7345,7 @@
        }
       }
      ],
-     "expect": {"serves":"exograph: serving {S}/work/r as reader over HTTP at http://{host}/mcp"},
+     "expect": {"serves":["exograph: serving {S}/work/r as reader over HTTP at http://{host}/mcp",""]},
      "differs": {
       "why": "exograph/ui",
       "rewrite": {"exit":2,"stderr":["exograph: unknown option \"--ui\"","","{usage}",""]}
@@ -7816,7 +7818,12 @@
       }
      ],
      "expect": {
-      "serves": "exograph: the web UI is not built into this binary (built without the `ui` feature); its API is served, and its pages say how to build it\nexograph: serving {S}/work/r to person:alex as reader at http://{host}/\nexograph: open this link to use the UI: http://{host}/#token=exgui_{ui-token1}"
+      "serves": [
+       "exograph: the web UI is not built into this binary (built without the `ui` feature); its API is served, and its pages say how to build it",
+       "exograph: serving {S}/work/r to person:alex as reader at http://{host}/",
+       "exograph: open this link to use the UI: http://{host}/#token=exgui_{ui-token1}",
+       ""
+      ]
      },
      "differs": {"why":"exograph/ui","rewrite":{"exit":2,"stderr":["exograph: unknown command \"ui\"","","{usage}",""]}}
     },
@@ -7867,6 +7874,7 @@
        ""
       ],
       ".exograph/writes/ (private)": "",
+      ".exograph/writes/{month}/ (private)": "",
       ".exograph/writes/{month}/{session1}.jsonl (private)": [
        "{\"v\":1,\"id\":\"{session1}.1\",\"order\":1,\"time\":\"{now}\",\"session\":\"{session1}\",\"author\":\"3357e07b\",\"vault\":\"person/alex\",\"note\":\"local.md\",\"before\":null,\"after\":\"sha256:{hash of person/alex/local.md}\",\"lines\":[\"- [rule] Written in the browser #stated (by:alex@3357e07b {today}) (unsourced - owner fiat, owner fiat) (2026-11-30)\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[{\"vault\":\"person/alex\",\"path\":\"journal.md\",\"checksum\":\"sha256:3e5dda57bb96e2d313ae8acf36288cbfb3eeaaddf4907f0f3bb6a45d67efbcd7\"}],\"tools\":{\"read\":1}}}",
        ""

@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use exo_json::{ObjectBuilder, Value};
 
-use super::normal::{Normal, count, line_id, sha256};
+use super::normal::{Normal, count, countdown, line_id, sha256};
 use super::wire;
 
 /// How long a program may take to say something it owes, or to end.
@@ -59,6 +59,9 @@ pub fn play(binary: &Path, inputs: &Path, scenario: &Value, at: &str) -> Seen {
     let (_, usage, _) = output(player.start(&["--help".to_string()], Stdio::null()));
     for (n, step) in items(scenario, "steps").iter().enumerate() {
         player.step(step, &format!("{at}/steps/{n}"), &usage);
+        if player.gave_up() {
+            break;
+        }
     }
     let _ = std::fs::remove_dir_all(&dir);
     player.seen
@@ -115,6 +118,12 @@ impl Player {
         } else {
             panic!("{at}: a step of no known kind: {step}");
         }
+    }
+
+    /// Whether the last thing seen is that the program did not play its part. The rest of
+    /// the scenario is then not played: each step could take as long to fail.
+    fn gave_up(&self) -> bool {
+        self.seen.last().is_some_and(|(_, value)| broken(value))
     }
 
     fn see(&mut self, at: &str, value: Value) {
@@ -248,6 +257,10 @@ impl Player {
     /// Takes the lock each implementation takes to index, so that a server only reads
     /// and what it says does not hang on what a thread of its own has done so far.
     fn hold(&mut self) {
+        // Taken again by the same process, they would be waited for forever.
+        if !self.held.is_empty() {
+            return;
+        }
         for path in ["index/lease.lock", "index/rattle-v1/sync.lock"] {
             let path = self.dir.join("work/r").join(path);
             make_dir(path.parent().expect("in a directory"));
@@ -280,6 +293,10 @@ impl Player {
         walk(&base, &own, &mut found);
         let mut entries = Vec::new();
         for (file, kind) in found {
+            let is_month = kind.is_dir() && file.parent().is_some_and(|p| p.ends_with(LOGS));
+            if is_month && !self.is_of_this_run(&file) {
+                continue;
+            }
             let mut name = self.normal.text(
                 &file
                     .strip_prefix(&base)
@@ -287,6 +304,9 @@ impl Player {
                     .display()
                     .to_string(),
             );
+            if is_month && let Some((writes, _)) = name.rsplit_once('/') {
+                name = format!("{writes}/{{month}}");
+            }
             if kind.is_dir() {
                 name.push('/');
             }
@@ -310,6 +330,26 @@ impl Player {
         }
         entries.sort_by(|a, b| a.0.cmp(&b.0));
         Value::Object(exo_json::Map::from_entries(entries))
+    }
+
+    /// Whether the only month under a vault's `writes/` holds nothing but logs of this
+    /// run. With older logs, whether there is a directory of this month hangs on the month.
+    fn is_of_this_run(&self, month: &Path) -> bool {
+        let names = |dir: &Path| -> Vec<String> {
+            std::fs::read_dir(dir)
+                .and_then(|entries| {
+                    entries
+                        .map(|e| Ok(e?.file_name().to_string_lossy().into_owned()))
+                        .collect()
+                })
+                .unwrap_or_else(|e| panic!("list {}: {e}", dir.display()))
+        };
+        month
+            .parent()
+            .is_some_and(|writes| names(writes).len() == 1)
+            && names(month)
+                .iter()
+                .all(|log| self.normal.text(log).starts_with("{session"))
     }
 
     // ------------------------------------------------------------ running things
@@ -432,6 +472,9 @@ impl Player {
                     tool_answer(&owed(&out), id)
                 });
                 self.see(&at, answers);
+                if self.gave_up() {
+                    return;
+                }
                 continue;
             }
             let line = self.fill(text(message, "line").expect("a line or a call"));
@@ -440,6 +483,9 @@ impl Player {
             let expected = count(message.get("answers"), i64::from(asks(&line)));
             let answers = (0..expected).map(|_| Value::from(owed(&out))).collect();
             self.see(&at, Value::Array(answers));
+            if self.gave_up() {
+                return;
+            }
         }
         drop(stdin);
         let exit = end(&mut child);
@@ -517,13 +563,16 @@ impl Player {
         let out = lines_of(child.0.stdout.take().expect("piped"));
         let err = lines_of(child.0.stderr.take().expect("piped"));
         let mut first = Vec::new();
-        while let Ok(line) = err.recv_timeout(PATIENCE) {
+        let until = Instant::now() + PATIENCE;
+        while Instant::now() < until
+            && let Ok(line) = err.recv_timeout(until.saturating_duration_since(Instant::now()))
+        {
             first.push(line);
             if first[first.len() - 1].contains(ready) {
                 break;
             }
         }
-        let last = first.last().map_or("", String::as_str);
+        let last = first.last().map_or("", |l| l.trim_end());
         let port = last.split_once("http://127.0.0.1:").and_then(|(_, rest)| {
             rest.split(|c: char| !c.is_ascii_digit())
                 .next()
@@ -549,6 +598,9 @@ impl Player {
             let at = format!("{at}/requests/{n}");
             let seen = self.request(port, step, request);
             self.see(&at, seen);
+            if self.gave_up() {
+                return;
+            }
         }
         // Killed, a server's last words are a matter of luck: only its first line, that
         // it serves, is compared. One stopped with a signal has said what it says.
@@ -559,7 +611,7 @@ impl Player {
                 let exit = end(&mut child);
                 let printed = drain(&out);
                 ObjectBuilder::new()
-                    .field("serves", first.join("\n"))
+                    .field("serves", lines(&ended(&first)))
                     .field_if(!still, "ended", exit)
                     .field_if(!printed.is_empty(), "stdout", lines(&ended(&printed)))
                     .build()
@@ -678,11 +730,13 @@ impl Player {
                 "date" | "content-length" | "transfer-encoding"
             ) {
                 // It counts down, and the body says the same.
-                let counts = name == "retry-after"
-                    && value.parse::<u32>().is_ok_and(|n| n > 0)
-                    && (!body.contains("again in ")
-                        || body.contains(&format!("again in {value} second")));
-                let value = if counts { "{n}" } else { value };
+                let wait = value.parse().ok().filter(|n| {
+                    name == "retry-after"
+                        && *n > 0
+                        && (!body.contains("again in ")
+                            || body.contains(&format!("again in {n} second")))
+                });
+                let value = &wait.map_or(value.clone(), countdown);
                 headers.push_str(&format!("{name}: {value}\n"));
             }
         }
@@ -797,8 +851,16 @@ fn joined(value: &Value) -> String {
 
 /// Lines read one by one, as the text they came from.
 fn ended(lines: &[String]) -> String {
-    lines.iter().map(|l| format!("{l}\n")).collect()
+    lines.concat()
 }
+
+/// Whether the harness gave up on a program, anywhere in what was seen.
+pub fn broken(seen: &Value) -> bool {
+    exo_json::to_string(seen).contains(BROKEN)
+}
+
+/// Where the logs of writes are, a directory for each month.
+const LOGS: &str = ".exograph/writes";
 
 pub fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
@@ -847,14 +909,18 @@ impl Drop for Running {
     }
 }
 
-/// The lines of a pipe, read on a thread so that waiting for one can end.
+/// The lines of a pipe, each with its line feed if it has one, read on a thread so that
+/// waiting for one can end.
 fn lines_of(pipe: impl Read + Send + 'static) -> Receiver<String> {
     let (send, receive) = channel();
     std::thread::spawn(move || {
-        for line in BufReader::new(pipe).split(b'\n').map_while(Result::ok) {
-            if send
-                .send(String::from_utf8_lossy(&line).into_owned())
-                .is_err()
+        let mut pipe = BufReader::new(pipe);
+        loop {
+            let mut line = Vec::new();
+            if !pipe.read_until(b'\n', &mut line).is_ok_and(|n| n > 0)
+                || send
+                    .send(String::from_utf8_lossy(&line).into_owned())
+                    .is_err()
             {
                 break;
             }
@@ -863,10 +929,15 @@ fn lines_of(pipe: impl Read + Send + 'static) -> Receiver<String> {
     receive
 }
 
-/// The next line of a server that owes one.
+/// The next line of a server that owes one, without its line feed.
 fn owed(out: &Receiver<String>) -> String {
-    out.recv_timeout(PATIENCE)
-        .unwrap_or_else(|_| format!("{BROKEN}no line came"))
+    match out.recv_timeout(PATIENCE) {
+        Ok(line) => match line.strip_suffix('\n') {
+            Some(line) => line.to_string(),
+            None => line + "{no line feed}",
+        },
+        Err(_) => format!("{BROKEN}no line came"),
+    }
 }
 
 /// The lines still to come from a program that has ended.
@@ -934,10 +1005,7 @@ fn walk(dir: &Path, own: &[PathBuf], found: &mut Vec<(PathBuf, std::fs::FileType
         if own.contains(&path) || (derived && kind.is_dir()) {
             continue;
         }
-        // The month write logs are under is this one or an earlier one; they show it.
-        if !(kind.is_dir() && dir.ends_with(".exograph/writes")) {
-            found.push((path.clone(), kind));
-        }
+        found.push((path.clone(), kind));
         if kind.is_dir() {
             walk(&path, own, found);
         }

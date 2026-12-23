@@ -240,6 +240,10 @@ pub fn compare(binary: &Path, program: Program, group: &str) -> Vec<String> {
             }
             continue;
         };
+        if play::broken(found) {
+            wrong.push(format!("{}: {}", place(), clip(found)));
+            continue;
+        }
         let Some(marked) = marked else {
             if let Some(how) = first_difference(&node["expect"], found, "") {
                 wrong.push(format!("{}: {how}", place()));

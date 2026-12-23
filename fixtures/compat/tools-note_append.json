@@ -2370,6 +2370,7 @@
        ""
       ],
       "person/alex/.exograph/writes/ (private)": "",
+      "person/alex/.exograph/writes/{month}/ (private)": "",
       "person/alex/.exograph/writes/{month}/{session1}.jsonl (private)": [
        "{\"v\":1,\"id\":\"{session1}.2\",\"order\":1,\"time\":\"{now}\",\"session\":\"{session1}\",\"author\":\"4d94c45d\",\"vault\":\"person/alex\",\"note\":\"projects/n377.md\",\"before\":null,\"after\":\"sha256:{hash of person/alex/projects/n377.md}\",\"lines\":[\"- [supersedes] The café rate is flat ☕ [[Ledger#^3aab0d578b83]] #stated (by:alex-assistant@4d94c45d {today}) (unsourced - owner fiat, owner fiat, chat) ({today})\",\"- [rule] Entries are never edited #hunch (by:alex-assistant@4d94c45d {today}) (unsourced - owner fiat, owner fiat, chat) ({today})\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[],\"tools\":{\"note_append\":1}}}",
        ""
@@ -2436,6 +2437,7 @@
        ""
       ],
       "person/priya/.exograph/writes/ (private)": "",
+      "person/priya/.exograph/writes/{month}/ (private)": "",
       "person/priya/.exograph/writes/{month}/{session2}.jsonl (private)": [
        "{\"v\":1,\"id\":\"{session2}.2\",\"order\":1,\"time\":\"{now}\",\"session\":\"{session2}\",\"author\":\"782e9df9\",\"vault\":\"person/priya\",\"note\":\"projects/n140.md\",\"before\":null,\"after\":\"sha256:{hash of person/priya/projects/n140.md}\",\"lines\":[\"- [endorsed] The café rate is flat ☕ [[Ledger#^3aab0d578b83]] #stated (by:priya@782e9df9 {today}) (unsourced - owner fiat, owner fiat, chat) ({today})\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[],\"tools\":{\"note_append\":1}}}",
        "{\"v\":1,\"id\":\"{session2}.3\",\"order\":2,\"time\":\"{now}\",\"session\":\"{session2}\",\"author\":\"6ee340f8\",\"vault\":\"person/priya\",\"note\":\"projects/n906.md\",\"before\":null,\"after\":\"sha256:{hash of person/priya/projects/n906.md}\",\"lines\":[\"- refines [[Month end]]\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[],\"tools\":{\"note_append\":2}}}",

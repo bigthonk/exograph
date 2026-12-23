@@ -10,7 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use exo_json::{Number, Value};
 
-/// In place of the time of a revocation that is not the one seen first.
+/// In place of the time a credential was made or revoked, when it was another before.
 const ANOTHER_TIME: &str = "{another time than before}";
 
 pub struct Normal {
@@ -21,8 +21,9 @@ pub struct Normal {
     started: i64,
     /// Today's date; both dates of a scenario that ran over midnight.
     today: Vec<String>,
-    /// When each credential was first seen revoked, as it was written.
-    revoked: RefCell<BTreeMap<String, String>>,
+    /// When each credential was made and when revoked, as it was first seen: by its id and
+    /// the name of the time.
+    first: RefCell<BTreeMap<(String, &'static str), String>>,
 }
 
 impl Normal {
@@ -33,7 +34,7 @@ impl Normal {
             counts: BTreeMap::new(),
             started: now(),
             today: Vec::new(),
-            revoked: RefCell::new(BTreeMap::new()),
+            first: RefCell::new(BTreeMap::new()),
         };
         normal.know(&sandbox.display().to_string(), "{S}".to_string());
         normal.look_at_the_clock();
@@ -230,14 +231,14 @@ impl Normal {
         }
     }
 
-    /// Whether a credential that was seen revoked now says it was at another time.
-    fn revoked_anew(&self, id: Option<&str>, when: Option<&str>) -> bool {
+    /// Whether a credential now gives another time for `what` than when it was first seen.
+    fn moved(&self, what: &'static str, id: Option<&str>, when: Option<&str>) -> bool {
         let (Some(id), Some(when)) = (id, when) else {
             return false;
         };
-        let mut revoked = self.revoked.borrow_mut();
-        revoked
-            .entry(id.to_string())
+        let mut first = self.first.borrow_mut();
+        first
+            .entry((id.to_string(), what))
             .or_insert_with(|| when.to_string())
             != when
     }
@@ -255,16 +256,18 @@ impl Normal {
             let mut line = line.to_string();
             let read = |line: &str, key: &str| field(line, key).map(|at| line[at].to_string());
             let created = read(&line, "\"created\":\"");
-            let (id, revoked) = (read(&line, "\"id\":\""), read(&line, "\"revoked\":\""));
+            let id = read(&line, "\"id\":\"");
             if let Some(at) = field(&line, "\"expires\":\"")
                 && let Some(name) = lifetime(created.as_deref(), line.get(at.clone()))
             {
                 line.replace_range(at, &name);
             }
-            if let Some(at) = field(&line, "\"revoked\":\"")
-                && self.revoked_anew(id.as_deref(), revoked.as_deref())
-            {
-                line.replace_range(at, ANOTHER_TIME);
+            for (what, key) in [("created", "\"created\":\""), ("revoked", "\"revoked\":\"")] {
+                if let Some(at) = field(&line, key)
+                    && self.moved(what, id.as_deref(), line.get(at.clone()))
+                {
+                    line.replace_range(at, ANOTHER_TIME);
+                }
             }
             out.push_str(&line);
         }
@@ -285,8 +288,9 @@ impl Normal {
                         _ if key == "expires" && expires.is_some() => {
                             Value::from(expires.as_deref())
                         }
-                        _ if key == "revoked"
-                            && self.revoked_anew(value["id"].as_str(), item.as_str()) =>
+                        _ if ["created", "revoked"].iter().any(|what| {
+                            key == *what && self.moved(what, value["id"].as_str(), item.as_str())
+                        }) =>
                         {
                             Value::from(ANOTHER_TIME)
                         }
@@ -314,14 +318,20 @@ fn lifetime(created: Option<&str>, expires: Option<&str>) -> Option<String> {
     Some(format!("{{created{seconds:+}}}"))
 }
 
-/// "try again in N seconds" count down.
+/// Seconds that count down, by the whole minutes they are within.
+pub fn countdown(seconds: u64) -> String {
+    format!("{{up to {}}}", seconds.div_ceil(60) * 60)
+}
+
+/// "try again in N seconds" counts down.
 fn waits(text: &str) -> String {
     let Some((before, after)) = text.split_once("again in ") else {
         return text.to_string();
     };
     let rest = after.trim_start_matches(|c: char| c.is_ascii_digit());
     if rest.len() < after.len() && rest.starts_with(" second") {
-        format!("{before}again in {{n}}{}", waits(rest))
+        let n = after[..after.len() - rest.len()].parse().unwrap_or(0);
+        format!("{before}again in {}{}", countdown(n), waits(rest))
     } else {
         format!("{before}again in {}", waits(after))
     }
@@ -391,6 +401,9 @@ fn is_hex(text: &str) -> bool {
 fn is_uuid(text: &str) -> bool {
     text.bytes().enumerate().all(|(i, b)| match i {
         8 | 13 | 18 | 23 => b == b'-',
+        // A random one: version 4, of the usual variant.
+        14 => b == b'4',
+        19 => matches!(b, b'8' | b'9' | b'a' | b'b'),
         _ => b.is_ascii_digit() || (b'a'..=b'f').contains(&b),
     })
 }
@@ -535,7 +548,7 @@ mod tests {
     }
 
     #[test]
-    fn a_credential_revoked_twice_keeps_its_time() {
+    fn a_credential_keeps_its_times() {
         let normal = normal();
         let seen = |when: &str| {
             let text = format!("{{\"id\":\"a\",\"revoked\":\"{when}\"}}");
@@ -547,5 +560,17 @@ mod tests {
         let kept = |when: &str| normal.text(&format!("{{\"id\":\"a\",\"revoked\":\"{when}\"}}\n"));
         assert!(!kept("2026-11-29T08:10:00Z").contains("another time"));
         assert!(kept("2026-11-29T08:10:01Z").contains("another time"));
+        let made = |when: &str| normal.text(&format!("{{\"id\":\"b\",\"created\":\"{when}\"}}"));
+        assert!(!made("2026-11-29T08:10:00Z").contains("another time"));
+        assert!(made("2026-11-29T08:10:01Z").contains("another time"));
+    }
+
+    #[test]
+    fn a_countdown_keeps_its_length() {
+        let said = |n: u32| normal().text(&format!("try again in {n} seconds"));
+        assert_eq!(said(59), "try again in {up to 60} seconds");
+        assert_eq!(said(60), said(41));
+        assert_eq!(said(86_400), "try again in {up to 86400} seconds");
+        assert_eq!(said(0), "try again in {up to 0} seconds");
     }
 }

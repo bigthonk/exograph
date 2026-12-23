@@ -390,7 +390,7 @@ fn steps(from: usize, to: usize) {
         (2, "\"old_head\":\""),
         (3, "\"missing_refs\":[\"feature\"]"),
         (10, "\"old_head\":null"),
-        (10, "\"new_blobs\":5"),
+        (10, "\"new_blobs\":5,"),
         (14, "\"skipped\":{\"oversize\":1"),
         (15, "\"missing_refs\":[\"nope\"]"),
         (18, "has no mirror yet; sync it with fetching enabled"),

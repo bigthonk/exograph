@@ -85,7 +85,8 @@ fn main() -> ExitCode {
     }
 }
 
-fn play_all(binary: &Path, fixture: &Value) -> play::Seen {
+/// What `binary` does; fails when it does not play its part, which is never recorded.
+fn play_all(binary: &Path, group: &str, fixture: &Value) -> play::Seen {
     let mut seen = Vec::new();
     for (n, scenario) in play::items(fixture, "scenarios").iter().enumerate() {
         seen.extend(play::play(
@@ -94,6 +95,10 @@ fn play_all(binary: &Path, fixture: &Value) -> play::Seen {
             scenario,
             &format!("/scenarios/{n}"),
         ));
+    }
+    for (at, value) in &seen {
+        let place = describe(fixture, group, at);
+        assert!(!play::broken(value), "{place}: {value}");
     }
     seen
 }
@@ -104,14 +109,7 @@ fn record(binary: &Path, mut fixtures: Vec<(String, Value)>) {
     let mut listed = load("manifest.json");
     for (group, fixture) in &mut fixtures {
         exo_compat::validate(fixture, group);
-        let seen = play_all(binary, fixture);
-        for (at, value) in &seen {
-            assert!(
-                !exo_json::to_string(value).contains(play::BROKEN),
-                "{}: {value}",
-                describe(fixture, group, at)
-            );
-        }
+        let seen = play_all(binary, group, fixture);
         let mut changed = 0;
         for old in places(fixture) {
             if !seen.iter().any(|(at, _)| *at == old) {
@@ -145,7 +143,7 @@ fn mark(binary: &Path, group: &str, why: &str, only: &str) {
         "differences.json has no {why:?}"
     );
     let mut fixture = load(&format!("{group}.json"));
-    for (at, value) in play_all(binary, &fixture) {
+    for (at, value) in play_all(binary, group, &fixture) {
         let place = describe(&fixture, group, &at);
         if !place.contains(only) {
             continue;
