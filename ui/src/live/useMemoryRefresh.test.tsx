@@ -136,6 +136,21 @@ describe('a view that reads again when the memory changed', () => {
     expect(seen).toEqual([1]);
   });
 
+  it('calls off a reading that began in the same commit as the hold', () => {
+    const callOff = vi.fn();
+    const { refresh, result, rerender } = view({
+      hold: false,
+      reading: { onItsWay: false, callOff, landed: 0 },
+    });
+    rerender({ hold: true, reading: { onItsWay: true, callOff, landed: 0 } });
+    expect(callOff).toHaveBeenCalledTimes(1);
+    expect(result.current.waiting).toBe(true);
+    // A reading that landed in the commit that ends the hold was the one left out.
+    rerender({ hold: false, reading: { onItsWay: false, callOff, landed: 1 } });
+    pass(60_000);
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
   it('calls nothing off when no reading is on its way', () => {
     const callOff = vi.fn();
     const { result, rerender } = view({

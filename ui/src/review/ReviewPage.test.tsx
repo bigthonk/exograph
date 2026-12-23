@@ -895,6 +895,8 @@ describe('the inbox left open while the memory is written to elsewhere', () => {
     });
     // The list and two counts come back; the count of drift is refused.
     refuse = true;
+    // The rest runs from the refusal, a quarter of a second or more after this.
+    const from = Date.now();
     act(() => {
       publishMemoryChange('look');
     });
@@ -904,7 +906,6 @@ describe('the inbox left open while the memory is written to elsewhere', () => {
       },
       { timeout: 3000 },
     );
-    const from = Date.now();
     refuse = false;
     act(() => {
       publishMemoryChange('look');
@@ -919,6 +920,6 @@ describe('the inbox left open while the memory is written to elsewhere', () => {
       },
       { timeout: 3000 },
     );
-    expect(Date.now() - from).toBeGreaterThanOrEqual(1900);
+    expect(Date.now() - from).toBeGreaterThanOrEqual(2000);
   });
 });

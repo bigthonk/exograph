@@ -560,6 +560,43 @@ describe('a note left open while it is written to elsewhere', () => {
     expect(screen.getByRole('button', { name: 'Read again' })).not.toHaveAttribute('aria-disabled');
   });
 
+  it('still says that the reading asked for failed after a composer was opened over the notice', async () => {
+    const user = userEvent.setup();
+    const client = server();
+    renderApp(client, `${HREF}&line=${LINE}`, fakeTransport());
+    const lines = await listbox();
+    await user.click(screen.getByRole('button', { name: 'Resume' }));
+    await screen.findByLabelText('Handoff Markdown');
+    changed();
+    const notice = await screen.findByText(/This note may have changed/, undefined, SOON);
+    client.now(() => {
+      throw new ApiError(429, 'refused', 'Too many reads just now.', undefined, undefined, 30);
+    });
+    await user.click(screen.getByRole('button', { name: 'Read again' }));
+    await waitFor(() => {
+      expect(notice).toHaveTextContent(/reading it again failed: Too many reads just now\./);
+    });
+    client.now(() => NOTE_READ);
+    // A composer is opened and closed again: the notice is not shown under it.
+    lines.focus();
+    await user.keyboard('c');
+    await screen.findByRole('dialog');
+    expect(screen.queryByRole('button', { name: 'Read again' })).not.toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    // The half minute the server asked for is not over.
+    const again = await screen.findByRole('button', { name: 'Read again' });
+    expect(screen.getByText(/This note may have changed/)).toHaveTextContent(
+      /reading it again failed: Too many reads just now\./,
+    );
+    expect(again).toHaveAttribute('aria-disabled', 'true');
+    const reads = client.reads().length;
+    await user.click(again);
+    expect(client.reads()).toHaveLength(reads);
+  });
+
   it('leaves the focus alone when the notice goes without having been asked', async () => {
     const user = userEvent.setup();
     const client = server();

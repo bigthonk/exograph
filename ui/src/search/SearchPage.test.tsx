@@ -773,13 +773,14 @@ describe('results left open while the memory is written to elsewhere', () => {
     const refused = Promise.reject(new ApiError(429, 'refused', 'Later.', undefined, undefined, 2));
     refused.catch(() => undefined);
     answers['search'] = refused;
+    // The rest runs from the refusal, a quarter of a second or more after this.
+    const from = Date.now();
     act(() => {
       publishMemoryChange('look');
     });
     await waitFor(() => {
       expect(searches()).toBe(first + 1);
     }, SOON);
-    const from = Date.now();
     answers['search'] = result([LATER, NOTE]);
     act(() => {
       publishMemoryChange('look');
@@ -794,7 +795,7 @@ describe('results left open while the memory is written to elsewhere', () => {
       },
       { timeout: 3000 },
     );
-    expect(Date.now() - from).toBeGreaterThanOrEqual(1900);
+    expect(Date.now() - from).toBeGreaterThanOrEqual(2000);
   });
 
   it('leaves More to finish, and a failure of More in place', async () => {

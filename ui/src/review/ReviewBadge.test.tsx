@@ -141,6 +141,8 @@ describe('the Review badge', () => {
     const refused = Promise.reject(new ApiError(429, 'refused', 'Later.', undefined, undefined, 2));
     refused.catch(() => undefined);
     answers['review'] = refused;
+    // The rest runs from the refusal, a quarter of a second or more after this.
+    const from = Date.now();
     act(() => {
       publishMemoryChange('look');
     });
@@ -150,7 +152,6 @@ describe('the Review badge', () => {
       },
       { timeout: 3000 },
     );
-    const from = Date.now();
     answers['review'] = queue(4);
     act(() => {
       publishMemoryChange('look');
@@ -162,6 +163,6 @@ describe('the Review badge', () => {
     expect(
       await screen.findAllByRole('link', { name: 'Review, 4 to review' }, { timeout: 3000 }),
     ).toHaveLength(2);
-    expect(Date.now() - from).toBeGreaterThanOrEqual(1900);
+    expect(Date.now() - from).toBeGreaterThanOrEqual(2000);
   });
 });

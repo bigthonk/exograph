@@ -28,7 +28,8 @@ export function useMemoryRefresh(
 ): { waiting: boolean; readNow: () => void } {
   const landed = reading?.landed ?? 0;
   const latest = useRef({ refresh, reading, landed });
-  useEffect(() => {
+  // Before the hold's effect below, so that it sees the view as this commit has it.
+  useLayoutEffect(() => {
     latest.current = { refresh, reading, landed };
   });
   // Each stretch of holding, or of not holding, has a number: a reading left out

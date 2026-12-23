@@ -357,7 +357,7 @@ export function NoteInspector({
   // A write made elsewhere while the note is open (an assistant's, say) is read in the
   // background, so a line it replaced is not called current. Not under an open composer
   // or a Resume draft in use: the composer reads the note itself, and a new revision
-  // clears the draft. One reading follows when they close.
+  // clears the draft. One reading follows when they close, if one was left out.
   const [resumeInUse, setResumeInUse] = useState(false);
   const memory = useMemoryRefresh(query.refresh, request !== undefined || resumeInUse, {
     onItsWay: query.refreshing,
@@ -370,8 +370,10 @@ export function NoteInspector({
   const mayHaveChanged = memory.waiting && resumeInUse && request === undefined;
   // The reading the person asks for from that notice is theirs: it shows as busy, and a
   // failure of it is said, with the wait the server asked for.
+  // Asked stays asked under a composer opened over the notice, which comes back after it.
+  const noticeDue = memory.waiting && resumeInUse;
   const [askedAgain, setAskedAgain] = useState(false);
-  if (!mayHaveChanged && askedAgain) setAskedAgain(false);
+  if (!noticeDue && askedAgain) setAskedAgain(false);
   const { readNow } = memory;
   const readAgain = useCallback(() => {
     setAskedAgain(true);
@@ -393,7 +395,7 @@ export function NoteInspector({
   const resumeButton = useRef<HTMLButtonElement | null>(null);
   const focusResume = useRef(false);
   useEffect(() => {
-    if (mayHaveChanged) {
+    if (noticeDue) {
       focusResume.current = askedAgain;
       return;
     }
@@ -401,7 +403,7 @@ export function NoteInspector({
     focusResume.current = false;
     const focused = document.activeElement;
     if (focused === null || focused === document.body) resumeButton.current?.focus();
-  }, [mayHaveChanged, askedAgain]);
+  }, [noticeDue, askedAgain]);
 
   const clearSelection = useCallback(() => {
     setSelectedNumber(undefined);
