@@ -48,9 +48,9 @@ class Inventory(unittest.TestCase):
     def plan(self):
         cmd = [IMPORT / "plan", self.source, self.vault, "notes"]
         before = snapshot(self.base)
-        run = subprocess.run(cmd, check=True, capture_output=True)
+        run = subprocess.run(cmd, check=True, capture_output=True, timeout=60)
         self.assertEqual(run.stderr, b"")
-        self.assertEqual(run.stdout, subprocess.check_output(cmd))
+        self.assertEqual(run.stdout, subprocess.check_output(cmd, timeout=60))
         self.assertEqual(before, snapshot(self.base))
         for private in (b"canary", b"Field trip", b"New version", b"Old version"):
             self.assertNotIn(private, run.stdout)
@@ -76,10 +76,14 @@ class Inventory(unittest.TestCase):
 
     def test_against_loader(self):
         # Include both sides of the loader's size limit and a lossy UTF-8 note.
+        self.vault = self.base / "empty"
+        self.vault.mkdir()
         for size in (8388608, 8388609):
             (self.source / f"{size}.md").write_bytes(b"x" * size)
         (self.source / "bytes.md").write_bytes(b"\xff\n")
         plan = self.plan()
+        self.assertTrue(all(f["status"] == "copy" for f in plan["files"]))
+        self.assertIn({"source": "8388609.md", "reason": "oversize"}, plan["ignored"])
         # Copy *everything*, independently of the planner, into a disposable root.
         root = self.base / "root"
         shutil.copytree(self.source, root / "vaults/person/alex/sources/notes", symlinks=True)
@@ -104,6 +108,57 @@ class Inventory(unittest.TestCase):
             finally:
                 db.close()
             shutil.rmtree(root / "index")
+
+    def test_collisions_and_obstructions(self):
+        target = self.vault / "sources/notes"
+        (target / "field").symlink_to(self.source, target_is_directory=True)
+        (target / "return.md").mkdir()
+        (self.source / "blocked").mkdir()
+        (self.source / "blocked/one.md").touch()
+        (target / "blocked").touch()
+        (self.source / "straẞe.md").touch()
+        (target / "STRASSE.md").touch()
+        (self.source / "Guide").mkdir()
+        (self.source / "Guide/a.md").touch()
+        (target / "guide").mkdir()
+        rows = {f["source"]: f for f in self.plan()["files"]}
+        for path in ("field/東京.md", "return.md", "blocked/one.md"):
+            self.assertEqual(rows[path]["status"], "blocked")
+            self.assertIn("sources/notes/", rows[path]["reason"])
+        for path in ("Guide/a.md", "straẞe.md"):
+            self.assertEqual(rows[path]["status"], "case_collision")
+
+    def test_collision_within_collection(self):
+        (self.source / "Both.md").touch()
+        if (self.source / "both.md").exists():
+            self.skipTest("case-insensitive filesystem")
+        (self.source / "both.md").touch()
+        rows = {f["source"]: f for f in self.plan()["files"]}
+        for path in ("Both.md", "both.md"):
+            self.assertEqual(rows[path]["status"], "case_collision")
+
+    def test_invalid_roots_and_names(self):
+        link = self.base / "linked"
+        link.symlink_to(self.vault, target_is_directory=True)
+        before = snapshot(self.base)
+        cases = [(self.source, self.vault, name)
+                 for name in ["", ".", "..", ".secret", "/tmp", "a/b", "a\\b", "a\nb"]]
+        cases += [(self.source, self.source, "notes"), (self.source, str(link) + "/", "notes"),
+                  (link / "sources", self.vault, "notes"), (self.base, self.vault, "notes")]
+        for args in cases:
+            run = subprocess.run([IMPORT / "plan", *args], capture_output=True)
+            self.assertNotEqual(run.returncode, 0, args)
+            self.assertEqual(run.stdout, b"")
+        self.assertEqual(before, snapshot(self.base))
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "raw Unix names and FIFO")
+    def test_non_notes(self):
+        (self.source / os.fsdecode(b"\xff.md")).touch()
+        os.mkfifo(self.source / "pipe.md")
+        plan = self.plan()
+        self.assertIn({"source": "pipe.md", "reason": "not_regular"}, plan["ignored"])
+        self.assertIn({"source": "\ufffd.md", "reason": "non_utf8_name",
+                       "source_hex": "ff2e6d64"}, plan["ignored"])
 
 
 if __name__ == "__main__":
