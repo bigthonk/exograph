@@ -129,6 +129,31 @@ class Capture(unittest.TestCase):
         self.assertEqual(self.counts["saved"], 0)
         self.assertEqual(self.offer()[1], [])
 
+    def test_contract_append_result_without_vault(self):
+        call = capture.replay.Client.call
+
+        def omit_vault(client, tool, **args):
+            ok, body = call(client, tool, **args)
+            if tool == "note_append":
+                body.pop("vault", None)
+            return ok, body
+
+        with patch.object(capture.replay.Client, "call", omit_vault):
+            result, _ = self.offer(accept)
+        self.assertIn("person/alice decisions/juniper/rollback-rehearsal.md", result)
+        self.assertEqual(self.counts["saved"], 1)
+
+    def test_conflicting_write_id(self):
+        read = capture.replay.Client.read_line
+
+        def changed(client, loc):
+            return dict(read(client, loc), write_id="000000000000.2")
+
+        with patch.object(capture.replay.Client, "read_line", changed):
+            with self.assertRaisesRegex(capture.replay.Stop, "differs"):
+                self.offer(accept)
+        self.assertEqual(self.counts["saved"], 0)
+
     def test_edit_then_replay_in_fresh_session(self):
         _, prompts = self.offer("edit", EDIT, accept)
         self.check_preview_and_note(prompts[-1], EDIT)
@@ -167,6 +192,12 @@ class Capture(unittest.TestCase):
 
         self.offer(edit, EDIT, lambda prompt: first[0])
         self.assertEqual(self.counts, {"shown": 1, "dismissed": 1})
+        self.assertEqual(self.disk(), {})
+
+    def test_first_preview_requires_the_displayed_code(self):
+        self.offer("save")
+        self.offer(lambda prompt: "save 1-0001" if accept(prompt) == "save 1-0000" else "save 1-0000")
+        self.assertEqual(self.counts, {"shown": 2, "dismissed": 2})
         self.assertEqual(self.disk(), {})
 
     def test_edit_is_not_consent(self):

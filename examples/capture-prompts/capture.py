@@ -80,7 +80,9 @@ def observation(text):
 
 
 def verify(client, body, note, line):
-    if (body["vault"] != VAULT or body["note"] != note or body["author"]["chain"] != CHAIN
+    # The servers also echo the vault (eval/session.py), but AppendResult
+    # doesn't require it. Always check the actual vault in the read-back.
+    if (body.get("vault", VAULT) != VAULT or body["note"] != note or body["author"]["chain"] != CHAIN
             or len(body["written"]) != 1):
         raise replay.Stop("The append result differs from the approved request.")
     written = body["written"][0]
@@ -94,6 +96,7 @@ def verify(client, body, note, line):
     expected = (f"- [decision] {line['text']} #stated {stamp} "
                 f"(unsourced - owner fiat, {SOURCE}) ({back['date']})")
     if (any(back["loc"].get(k) != v for k, v in loc.items())
+            or ("write_id" in back and back["write_id"] != body["write_id"])
             or back["author"] != body["author"] or back["category"] != line["category"]
             or back["provenance"] != line["provenance"] or back.get("unsourced") != SOURCE
             or back["sources"] or back["text"] != expected):
