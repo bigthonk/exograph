@@ -3,9 +3,11 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
+from hashlib import sha256
 import json
 import math
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -18,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import mcp  # noqa: E402
 
 PACING = 0.1  # seconds between unsuccessful samples
+OPERATION_TIMEOUT = 15  # independent of the visibility budget
 
 
 class Client:
@@ -35,19 +38,29 @@ class Client:
             raise
 
     def close(self):
-        proc = self.server.proc
         if "exit" in self.log:
             return
+        # Keep the original probe failure even if its server also fails to exit.
+        unwinding = sys.exc_info()[0] is not None
+        try:
+            self.shutdown()
+        except (OSError, subprocess.SubprocessError, RuntimeError) as e:
+            self.log["shutdown_error"] = str(e)
+            if not unwinding:
+                raise
+
+    def shutdown(self):
+        proc = self.server.proc
         try:
             proc.stdin.close()
-            proc.wait(timeout=self.run.limit)
+            proc.wait(timeout=OPERATION_TIMEOUT)
         finally:
             if proc.poll() is None:
                 proc.kill()
                 proc.wait(timeout=2)
             proc.stdout.close()
             self.log.update(exit=self.run.now(), code=proc.returncode)
-        if proc.returncode and sys.exc_info()[0] is None:
+        if proc.returncode:
             raise RuntimeError(f"{self.name} exited with {proc.returncode}")
 
     def call(self, tool, args, deadline):
@@ -78,13 +91,16 @@ class Client:
             raise ValueError(f"unexpected role {self.role}")
         return self.role
 
-    def warm(self, deadline):
+    def warm(self, deadline, previous=None):
         for tool, args in PROBES.items():
             event = self.call(tool, args, deadline)
             while not event["ok"] and event["body"]["error"]["code"] == "not_indexed":
                 time.sleep(min(PACING, max(0, deadline - self.run.now())))
                 event = self.call(tool, args, deadline)
-            if tool == "search":
+            if previous:
+                if not event["ok"] or not previous.correct(tool, event["body"]):
+                    raise ValueError(f"{self.name} did not see the previous version via {tool}")
+            elif tool == "search":
                 if not event["ok"] or event["body"]["hits"]:
                     raise ValueError("expected empty search before creation")
             elif event["ok"]:
@@ -122,6 +138,7 @@ class Fresh:
             raise TimeoutError(f"fresh timed out in {tool}") from None
         event.update(answered=self.run.now(), code=result.returncode)
         if event["answered"] > deadline:
+            event["timeout"] = True
             raise TimeoutError(f"fresh timed out in {tool}")
         if result.returncode not in (0, 1) or not result.stdout:
             raise RuntimeError(f"{tool}: {result.stderr!r}")
@@ -158,6 +175,7 @@ class Run:
         self.binary, self.root, self.limit = binary, root, limit
         self.start = time.monotonic()
         self.report = dict(binary=Path(binary).name, deadline_seconds=limit, pacing_seconds=PACING,
+                           operation_timeout_seconds=OPERATION_TIMEOUT,
                            processes={}, phases=[])
         self.clients = {}
         self.fresh = Fresh(self)
@@ -167,7 +185,7 @@ class Run:
         return time.monotonic() - self.start
 
     def roles(self, wait=False):
-        deadline = self.now() + self.limit
+        deadline = self.now() + OPERATION_TIMEOUT
         while True:
             roles = {name: client.status(deadline) for name, client in self.clients.items()}
             holders = [name for name, role in roles.items() if role == "indexer"]
@@ -184,7 +202,7 @@ class Run:
             raise ValueError("expected a stable indexer and a separate writer")
         step = STEPS[i][0]
         args = append_args(i, self.previous)
-        event = self.clients[writer].call("note_append", args, self.now() + self.limit)
+        event = self.clients[writer].call("note_append", args, self.now() + OPERATION_TIMEOUT)
         ack = event["answered"]
         phase = dict(step=step, writer=writer, ack=ack, deadline=ack + self.limit,
                      checksum=event["body"]["checksum"], clients={})
@@ -198,10 +216,15 @@ class Run:
                 future.result()
 
     def exercise(self):
+        digest = sha256()
+        with open(shutil.which(self.binary) or self.binary, "rb") as f:
+            for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                digest.update(chunk)
+        self.report["binary_sha256"] = digest.hexdigest()
         seed(self.root)
         with ExitStack() as cleanup:
             for name in ("lee", "ana", "ben", "cy"):
-                deadline = self.now() + self.limit
+                deadline = self.now() + OPERATION_TIMEOUT
                 client = self.clients[name] = Client(self, name, name, deadline)
                 cleanup.callback(client.close)
                 client.warm(deadline)
@@ -215,16 +238,18 @@ class Run:
             readers = [name for name in self.clients if name != successor]
             self.measure(3, readers[0], successor)
 
-            restarted = Client(self, "lee_restarted", holder, self.now() + self.limit)
+            deadline = self.now() + OPERATION_TIMEOUT
+            restarted = Client(self, "lee_restarted", holder, deadline)
             cleanup.callback(restarted.close)
             self.clients[restarted.name] = restarted
+            restarted.warm(deadline, self.previous)
             self.measure(4, readers[1], successor)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", default="rattle/rust/target/debug/exograph")
-    parser.add_argument("--deadline", type=float, default=12, help="seconds per phase")
+    parser.add_argument("--deadline", type=float, default=12, help="seconds after each acknowledgement")
     parser.add_argument("--out", type=Path, help="write the full JSON transcript")
     args = parser.parse_args()
     if not math.isfinite(args.deadline) or not 0 < args.deadline <= 300:
@@ -245,9 +270,13 @@ def main():
                              for tool, result in row["tools"].items())
             print(f"  {name} ({row['role']}) {times}")
     if args.out:
-        args.out.write_text(json.dumps(run.report, indent=2) + "\n")
+        try:
+            args.out.write_text(json.dumps(run.report, indent=2) + "\n")
+        except OSError as e:
+            run.report["output_error"] = str(e)
+            run.report.setdefault("error", "could not write transcript")
     if "error" in run.report:
-        if not args.out:
+        if not args.out or "output_error" in run.report:
             print(json.dumps(run.report), file=sys.stderr)
         print("FAIL", run.report["error"])
         return 1

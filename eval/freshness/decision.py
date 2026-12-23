@@ -81,27 +81,28 @@ class Decision:
             expected = [("src", loc, target) for loc in self.locations]
             if self.replacements:
                 expected.append(("supersedes", self.locations[2], self.locations[0]))
-            edges = body["edges"]
-            actual = [(e["name"], e["from"], e["to"]) for e in edges if e["kind"] == "relation"]
+            edges = body.get("edges", [])
+            actual = [(e.get("name"), e.get("from"), e.get("to"))
+                      for e in edges if e.get("kind") == "relation"]
             return len(edges) == len(expected) and all(edge in actual for edge in expected)
 
         if tool == "read":
             replaced = ([dict(line=self.locations[0]["lines"][0], by=self.replacements)]
                         if self.replacements else [])
-            if (body["loc"] != self.note or body["text"] != self.text
+            if (body.get("loc") != self.note or body.get("text") != self.text
                     or body.get("superseded", []) != replaced):
                 return False
-            lines = body["lines"]
+            lines = body.get("lines", [])
         else:
             lines = []
-            for hit in body["hits"]:
-                line = hit["line"]
-                loc = hit["loc"]
-                if (loc not in self.locations or line["loc"] != loc
-                        or hit["text"] != [self.quotes[self.locations.index(loc)]]
+            for hit in body.get("hits", []):
+                line = hit.get("line", {})
+                loc = hit.get("loc")
+                if (loc not in self.locations or line.get("loc") != loc
+                        or hit.get("text") != [self.quotes[self.locations.index(loc)]]
                         or hit.get("superseded_by") != line.get("superseded_by")):
                     return False
                 lines.append(line)
         expected = [(loc, self.replacements if i == 0 else []) for i, loc in enumerate(self.locations)]
-        actual = [(line["loc"], line.get("superseded_by", [])) for line in lines]
+        actual = [(line.get("loc"), line.get("superseded_by", [])) for line in lines]
         return len(actual) == len(expected) and all(row in actual for row in expected)

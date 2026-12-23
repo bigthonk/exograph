@@ -2,6 +2,7 @@
 
 from hashlib import sha256
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -39,6 +40,9 @@ class Checks(unittest.TestCase):
         self.assertTrue(d.correct("read", read))
         self.assertTrue(d.correct("search", dict(hits=hits)))
         self.assertTrue(d.correct("links", dict(edges=edges)))
+        self.assertFalse(d.correct("search", dict(hits=[dict(loc=d.locations[0]), *hits[1:]])))
+        self.assertFalse(d.correct("read", dict(read, lines=[])))
+        self.assertFalse(d.correct("links", {}))
         edges[-1]["to"] = dict(d.locations[0], checksum="old")
         self.assertFalse(d.correct("links", dict(edges=edges)))
         read.pop("superseded")
@@ -81,6 +85,19 @@ class Checks(unittest.TestCase):
             log = run.report["processes"]["lee"]
             self.assertNotEqual(log["code"], 0)
             self.assertTrue(log["calls"][0]["timeout"])
+
+    def test_shutdown_failure_preserves_probe_error(self):
+        client = Client.__new__(Client)
+        client.log = {}
+        with patch.object(client, "shutdown", side_effect=subprocess.TimeoutExpired("serve", 15)):
+            with self.assertRaisesRegex(TimeoutError, "read"):
+                try:
+                    raise TimeoutError("read")
+                finally:
+                    client.close()
+            self.assertIn("serve", client.log["shutdown_error"])
+            with self.assertRaises(subprocess.TimeoutExpired):
+                client.close()
 
 
 if __name__ == "__main__":

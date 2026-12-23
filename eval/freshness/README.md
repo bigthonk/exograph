@@ -25,9 +25,11 @@ the previous acknowledgement's checksum.
 
 Lee exits. The evaluation waits for exactly one surviving session to report
 `indexer` through `status`, then another reader writes. Lee starts again as
-a reader and a different reader writes. We check the roles before each
-write. The root has a synthetic source and no repositories. No sync,
-network, model or repository polling interval is involved.
+a reader, verifies all three answers for the previous version, and then a
+different reader writes. We check the roles before each write. The root has
+a synthetic source and no repositories. The evaluator issues no sync command
+and needs no network or model. The server handles vault checks and takeover
+on its own schedule.
 
 After each acknowledgement we check the note on disk against the returned
 SHA-256 checksum and written line ID, the requested observation and all
@@ -56,13 +58,15 @@ The times include oracle work, scheduling, earlier calls and control startup.
 They measure when each reply arrived. The index may have changed earlier.
 
 A phase passes when every client has seen all three correct in a single
-round before the shared deadline. `--deadline 12` sets the default budget in
-seconds from acknowledgement. Startup, role checks, lease takeover, writes
-and shutdown have separate bounded waits. A timed-out write is never retried.
+round before the shared deadline. `--deadline` sets the budget in seconds
+from acknowledgement (default 12). Startup, role checks, lease takeover,
+writes and shutdown each have a separate 15 s timeout. A timed-out write
+is never retried.
 
-`--out FILE` saves the JSON transcript on success or failure. Without it, a
-failure prints the transcript on stderr. Exit 1 means failure. To reproduce,
-rerun with the same binary and `--deadline`. The transcript gives monotonic
+`--out FILE` saves the JSON transcript on success or failure. On failure,
+an omitted or unwritable output file sends the transcript to stderr.
+Exit 1 means failure. To reproduce, rerun with the same binary (identified
+by `binary_sha256`) and `--deadline`. The transcript gives monotonic
 seconds since start, process lifetimes, calls with arguments and answers,
 role changes, phase checksums, per-tool `first_ms` and `stale`, and
 `together_ms` for the first complete round. A missing time is null.
