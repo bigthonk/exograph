@@ -4,6 +4,7 @@ import { Link } from 'react-router';
 import type { NoteAppendArgs, ReadResult } from '../api/generated';
 import { useToolQuery } from '../api/hooks';
 import { Button } from '../components/Button';
+import { ErrorState } from '../components/states';
 import { inspectLineHref, parseLine, rawLine } from '../provenance';
 
 function testNote(person: string) {
@@ -43,11 +44,14 @@ function Receipt({
       parseLine(rawLine(data, item) ?? '').body === test.observations[0]?.text,
   );
   if (!line) {
-    return <p>No matching line yet. Allow a moment for indexing and check again.</p>;
+    return (
+      <p>
+        No matching line in this note. If the assistant changed the decision, use a new test prompt.
+      </p>
+    );
   }
   const { author, loc } = line;
-  const verified =
-    line.write_id &&
+  const matches =
     author.actor === agent &&
     author.kind === 'ai' &&
     author.chain.length === 2 &&
@@ -55,12 +59,15 @@ function Receipt({
     author.chain[1] === agent;
   return (
     <section aria-label="Saved note" className="space-y-2 rounded-md border border-line p-4">
-      {verified ? (
-        <h3 className="font-semibold text-success">Connection verified</h3>
-      ) : (
+      {!matches ? (
         <h3 className="font-semibold text-warning">
-          Unverified. Check the writer and registration, then retry after indexing.
+          Unverified. Expected {actor} → {agent}. Check the registration, then use a new test
+          prompt.
         </h3>
+      ) : !line.write_id ? (
+        <p>Saved by the expected agent. Waiting for the index. Check again in a few seconds.</p>
+      ) : (
+        <h3 className="font-semibold text-success">Connection verified</h3>
       )}
       <p>
         Written by {author.actor} · {author.chain.join(' → ')}
@@ -69,6 +76,10 @@ function Receipt({
         {loc.vault}/{loc.note}
       </p>
       <blockquote>{rawLine(data, line)}</blockquote>
+      <p className="text-sm text-fg-muted">
+        This checks the saved line and its recorded identity. A local agent name comes from the
+        launch settings. It cannot prove which app made the call.
+      </p>
       <Link className="text-accent underline" to={inspectLineHref(loc)}>
         Open in Inspector
       </Link>
@@ -78,6 +89,31 @@ function Receipt({
 
 // Remount for each selection so a late answer or an earlier note cannot verify a new setup.
 export function ConnectionTest({ person, agent }: { person: string; agent: string }) {
+  const [attempt, setAttempt] = useState(0);
+  return (
+    <Attempt
+      key={attempt}
+      person={person}
+      agent={agent}
+      fresh={attempt > 0}
+      restart={() => {
+        setAttempt(attempt + 1);
+      }}
+    />
+  );
+}
+
+function Attempt({
+  person,
+  agent,
+  fresh,
+  restart,
+}: {
+  person: string;
+  agent: string;
+  fresh: boolean;
+  restart: () => void;
+}) {
   const [test] = useState(() => testNote(person));
   const actor = `person:${person}`;
   const prompt = `Use only the exograph MCP tools. Call status first. Stop unless the chain is ${actor} then ${agent} and ${test.vault} is writable. I choose the following test marker. Call note_append once with these exact arguments: ${JSON.stringify(test)}. Read that note back with read and report the agent, vault and line. Do not use the shell or edit files.`;
@@ -106,6 +142,7 @@ export function ConnectionTest({ person, agent }: { person: string; agent: strin
       </p>
       <textarea
         aria-label="Test prompt"
+        autoFocus={fresh}
         readOnly
         rows={6}
         value={prompt}
@@ -144,10 +181,15 @@ export function ConnectionTest({ person, agent }: { person: string; agent: strin
           ) : error.code === 'not_indexed' ? (
             'The vault index is not ready. Wait a few seconds and check again.'
           ) : (
-            `Could not verify the write. ${error.message} Try checking again.`
+            <ErrorState error={error} onRetry={reload} />
           )
         ) : data ? (
-          <Receipt data={data} test={test} actor={actor} agent={agent} />
+          <>
+            <Receipt data={data} test={test} actor={actor} agent={agent} />
+            <Button className="mt-3" onClick={restart}>
+              New test prompt
+            </Button>
+          </>
         ) : null}
       </div>
     </section>

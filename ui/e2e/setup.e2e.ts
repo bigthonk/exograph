@@ -20,8 +20,12 @@ test('Setup verifies the decision written over stdio and opens the stored line',
       await page.keyboard.press('g');
       await page.keyboard.press('c');
       await page.getByLabel('Operating system').selectOption('macOS');
-      await page.getByRole('radio', { name: /Codex/ }).check();
+      const codex = page.getByRole('radio', { name: /Codex/ });
+      await codex.click();
+      await expect(codex).toBeChecked();
       await expectAccessible(page, 'Setup with unverified CLI steps');
+      await page.getByLabel('Operating system').selectOption('Linux');
+      await expect(page.getByLabel('Operating system')).toHaveValue('Linux');
       await page.getByLabel('What did you find?').selectOption('matches');
       const check = page.getByRole('button', { name: 'Check saved note' });
       // A brand new root has no catalog until the UI finishes its first pass.
@@ -51,15 +55,16 @@ test('Setup verifies the decision written over stdio and opens the stored line',
         return args;
       }
       const result = page.getByRole('region', { name: 'Saved note' });
-      await save(root, 'agent:cursor');
+      const wrong = await save(root, 'agent:cursor');
       await check.click();
       await expect(result).toContainText('Unverified');
       await expect(result).toContainText('agent:cursor');
       await expectAccessible(page, 'Setup with a different writer');
 
-      await page.getByLabel('Operating system').selectOption('Linux');
-      await page.getByLabel('What did you find?').selectOption('matches');
-      await save(other);
+      await page.getByRole('button', { name: 'New test prompt' }).click();
+      await expect(result).toHaveCount(0);
+      const elsewhere = await save(other);
+      expect(elsewhere.note).not.toBe(wrong.note);
       await check.click();
       await expect(page.getByText(/No test note yet/)).toBeVisible();
       const args = await save(root);
@@ -76,6 +81,9 @@ test('Setup verifies the decision written over stdio and opens the stored line',
       await result.getByRole('link', { name: 'Open in Inspector' }).click();
       await expect(page).toHaveURL(/\/inspect\?.*line=/);
       await expect(page.getByRole('heading', { level: 1, name: 'Inspector' })).toBeVisible();
+      await page.goBack();
+      await expect(page.getByLabel('Operating system')).toHaveValue('Linux');
+      await expect(codex).toBeChecked();
     } finally {
       await ui.stop();
     }

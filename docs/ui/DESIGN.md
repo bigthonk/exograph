@@ -62,6 +62,7 @@ read. The composers are hidden. Live follows the chain rule in section
 | `/activity` | Agent Activity | M3, live in M4 |
 | `/review` | Review Inbox | M3 |
 | `/status` | Identity, vaults, index freshness | M1 |
+| `/setup` | Connect one assistant and check its saved note | Activation |
 
 Query strings are part of the view and are restored by Back:
 
@@ -70,6 +71,7 @@ Query strings are part of the view and are restored by Back:
 - `/inspect?vault=<id>&note=<path>&line=<line_id>&as_of=<when>`
 - `/activity?session=<id>&event=<seq>`
 - `/review?kind=defect|drift|inference`
+- `/setup?os=<platform>&client=<client>` restores the picker. Check the registration again before testing.
 
 On Atlas and Inspector, `as_of` is a date `YYYY-MM-DD` or an RFC 3339
 time. A ref or a commit id on those views is `invalid_argument`. Search
@@ -393,6 +395,7 @@ width as a split of note and lineage.
 | Activity                                                  |
 | Review |                                                  |
 | Status |                                                  |
+| Setup  |                                                  |
 |        |                                                  |
 | caption|                                                  |
 +--------+--------------------------------------------------+
@@ -403,7 +406,7 @@ width as a split of note and lineage.
 Measurements:
 
 - Sidebar width 240px from 768px viewport width up. Below that the sidebar
-  hides and a tab bar of the six views sits under the top bar.
+  hides and a tab bar of the seven views sits under the top bar.
 - Top bar height 56px. Sidebar brand row 56px, aligned with it.
 - View padding 24px, 16px below 768px.
 - Right inspector drawer 400px, overlay below 1100px.
@@ -411,7 +414,7 @@ Measurements:
   handle.
 - Scrubber 48px, always visible on Atlas and Inspector.
 
-The sidebar lists the six views in the order of section 2, each with its
+The sidebar lists the seven views in the order of section 2, each with its
 icon and title. The current view uses `--accent-soft`, `--accent-soft-fg`, a 2px
 `--accent` bar on the leading edge, and weight 600. Colour is not the
 only cue. The foot of the sidebar holds one sentence: "Every line
@@ -445,7 +448,7 @@ The palette is a modal dialog, 560px wide, 12vh from the top, `--radius-xl`,
 Empty query, in order:
 
 - Recent notes the person opened this session (at most 5).
-- Go to: the six views.
+- Go to: the seven views.
 - Actions: New observation, New note, Toggle live firing, Open trace drawer.
 - Theme: light, dark, system.
 

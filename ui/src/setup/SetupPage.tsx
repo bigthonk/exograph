@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useSearchParams } from 'react-router';
 
 import { useReadySession } from '../app/session-context';
 import { Page } from '../components/Page';
@@ -6,6 +7,7 @@ import { ConnectionTest } from './ConnectionTest';
 
 const SELECT = 'min-h-9 max-w-full rounded-md border border-line-control bg-surface-2 px-3 text-md';
 const CODE = 'block rounded-md bg-surface-2 p-3 font-mono text-mono';
+const platforms = ['Linux', 'macOS', 'Windows', 'Other'];
 
 const clients = [
   { id: 'codex', label: 'Codex', command: 'codex', version: '0.179.0' },
@@ -44,7 +46,8 @@ function AddClient({ client, person }: { client: Client; person: string }) {
             {client.id}
           </code>
           <p>
-            If this build cannot start another program, check again for an existing entry. Only if
+            No output means the directory lacks exograph.toml. Check the root before retrying. If
+            this build cannot start another program, check again for an existing entry. Only if
             still absent, prefix the command under “To add it by hand” for {client.label} with
             <code>
               {' '}
@@ -191,8 +194,10 @@ function Registration({ client, os, person }: { client: Client; os: string; pers
 
 export default function SetupPage() {
   const { mode, caller, vaults } = useReadySession();
-  const [os, setOs] = useState('');
-  const [client, setClient] = useState<Client>();
+  // Back restores the picker. Always ask again before showing registration commands.
+  const [params, setParams] = useSearchParams();
+  const os = platforms.find((platform) => platform === params.get('os')) ?? '';
+  const client = clients.find((item) => item.id === params.get('client'));
   const person = /^person:([a-z0-9][a-zA-Z0-9-]*)$/.exec(caller.actor)?.[1];
   return (
     <Page title="Setup" description="Connect one assistant and check what it saved.">
@@ -225,11 +230,15 @@ export default function SetupPage() {
                   className={SELECT}
                   value={os}
                   onChange={(event) => {
-                    setOs(event.target.value);
+                    const platform = event.target.value;
+                    setParams(
+                      platform ? { os: platform, ...(client && { client: client.id }) } : {},
+                      { replace: true },
+                    );
                   }}
                 >
                   <option value="">Choose your platform</option>
-                  {['Linux', 'macOS', 'Windows', 'Other'].map((name) => (
+                  {platforms.map((name) => (
                     <option key={name}>{name}</option>
                   ))}
                 </select>
@@ -247,7 +256,7 @@ export default function SetupPage() {
                         name="assistant"
                         checked={client === item}
                         onChange={() => {
-                          setClient(item);
+                          setParams({ os, client: item.id }, { replace: true });
                         }}
                       />
                       <span className="flex flex-col font-medium">

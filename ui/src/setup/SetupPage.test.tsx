@@ -125,12 +125,17 @@ it('checks the copied decision against the real writer and destination, with no 
       ],
     };
   }
-  vi.spyOn(api, 'call').mockRejectedValueOnce(new ApiError(409, 'not_indexed', 'No catalog'));
+  vi.spyOn(api, 'call')
+    .mockRejectedValueOnce(new ApiError(500, 'internal', 'Read failed'))
+    .mockRejectedValueOnce(new ApiError(409, 'not_indexed', 'No catalog'));
+  await user.click(check);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Read failed');
+  expect(screen.getByRole('alert')).toHaveTextContent('internal');
   await user.click(check);
   expect(await screen.findByText(/index is not ready/)).toBeVisible();
   answer('agent:cursor');
   await user.click(check);
-  expect(await screen.findByText(/Unverified\. Check/)).toBeVisible();
+  expect(await screen.findByText(/Unverified.*agent:codex/)).toBeVisible();
   expect(screen.getByRole('region', { name: 'Saved note' })).toHaveTextContent('agent:cursor');
   answer('agent:codex', 'person:bob');
   await user.click(check);
@@ -152,7 +157,8 @@ it('checks the copied decision against the real writer and destination, with no 
   if (!line) throw new Error('missing observation fixture');
   delete line.write_id;
   await user.click(check);
-  expect(await screen.findByText(/Unverified\. Check/)).toBeVisible();
+  expect(await screen.findByText(/Waiting for the index/)).toBeVisible();
+  expect(screen.queryByText('Connection verified')).toBeNull();
   answer();
   await user.click(check);
   expect(await screen.findByText('Connection verified')).toBeVisible();
