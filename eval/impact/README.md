@@ -55,11 +55,12 @@ follow [the contract](../../docs/CONTRACT.md) §§3, 4.2 and 5.2 and the
 [cited and served evaluation](https://github.com/bigthonk/exograph/issues/390).
 
 The runner asks for **one edge per page**, keeping the other arguments fixed
-when following a cursor. It shows two deliberately incomplete results for each
-kind. Depth 1 misses later hops even after the last page. A one-page budget
-at depth 5 leaves `more` true. Both print the missing IDs and edges. At depth
-5 with up to eight pages, all paths in this fixture must appear. On an unknown
-graph, exhausting the cursor only covers the requested depth.
+when following a cursor. Depth 1 misses later hops even after the last page.
+Depth 2 finds all decision IDs in both classes but still misses the edge
+closing the cycle. A one-page budget at depth 5 leaves `more` true. Each
+incomplete result prints the missing IDs and edges. At depth 5 with up to
+eight pages, all paths in this fixture must appear. On an unknown graph,
+exhausting the cursor only covers the requested depth.
 
 [The expected paths](run.py) are fixed independently of the responses. The
 runner derives checksums, spans and observation IDs from the written files

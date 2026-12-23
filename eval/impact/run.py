@@ -63,6 +63,10 @@ def call(server, tool, **args):
     if tool == "note_append" and "vault" in body:
         check("append vault", body.pop("vault"), args["vault"])
     check(tool + " shape", mcp.check(tool, args, ok, body), [])
+    if tool == "links":
+        check("readable vaults", body["vaults"], ["org", "person/alex"])
+    if tool == "search":
+        check("searched vaults", body["vaults"], args["vault"])
     return body
 
 
@@ -179,7 +183,7 @@ def evaluate(server, root, verbose):
     results = []
     for kind, rows in EXPECTED.items():
         expected = expected_edges(root, rows)
-        for depth, pages in [(1, 8), (5, 1), (5, 8)]:
+        for depth, pages in [(1, 8), (2, 8), (5, 1), (5, 8)]:
             edges, more = walk(server, HALL, kind, depth, pages)
             within = [edge for edge in expected if edge[0] <= depth]
             label = f"{kind} depth={depth} pages<={pages}"
