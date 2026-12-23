@@ -714,6 +714,12 @@ class Properties(unittest.TestCase):
         for long in ("\u10d0" * 700, " ".join(["stop"] + ["%dabcdefgh" % n for n in range(120)]), "s" * 4097, "a" * 4097, "apple" + " " * 4092 + "pie"):
             self.assertEqual(ask([Line("fact", long, "stated", "ai", "2026-12-01", None, [])], long)["reason"], "incomplete")
 
+            class Same(Model):
+                titles = {"n.md": "same", "m.md": "same"}
+            answer = ca.current_answer(Same([nine]), long, ON, project="same", waits=(), settle=0)
+            parts = [part["answer"] for part in answer.get("projects", [])] or [answer]
+            self.assertEqual({part["reason"] for part in parts}, {"incomplete"})
+
     def test_a_line_in_another_spelling_is_searched_for_by_date_too(self):
         nine = Line("fact", "\u10d0 nine", "stated", "ai", "2026-12-01", None, [])
         over = Line("fact", "\u1c90 ten", "stated", "ai", "2026-12-02", "2026-12-04", [], note="m.md")
@@ -767,6 +773,23 @@ class Properties(unittest.TestCase):
                     return made
             self.assertEqual(ca.current_answer(Behind([nine, guess, both]), "apple", ON, waits=(), settle=0)["state"], state)
 
+    def test_an_endorsement_that_only_another_project_leads_to_is_not_passed_over(self):
+        nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
+        guess = Line("reason", "apple pie", "inferred", "ai", "2026-12-01", None, [])
+        ten = Line("fact", "apple ten", "stated", "ai", "2026-12-01", None, [], note="m.md")
+        both = Line("endorsed", "fig", "stated", "human", "2026-12-02", None, [ten], note="o.md")
+        for target, states in (("n", ["current", "unknown"]), ("nowhere", ["current", "current"])):
+            class Launch(Model):
+                titles = {"n.md": "Launch", "m.md": "Launch", "o.md": "o"}
+
+                def observation(self, at, line):
+                    made = super().observation(at, line)
+                    if line is both:
+                        made["pointers"].append({"type": "endorses", "target": target, "line_id": guess.id, "resolved": False})
+                    return made
+            answer = ca.current_answer(Launch([nine, guess, ten, both]), "apple", ON, project="Launch", waits=(), settle=0)
+            self.assertEqual([x["answer"]["state"] for x in answer["projects"]], states)
+
     def test_a_line_that_ends_before_it_starts_is_no_history(self):
         for end, state in (("2026-12-01", "unknown"), ("2026-12-05", "unknown"), ("2026-12-06", "previous")):
             line = Line("fact", "apple", "stated", "ai", "2026-12-05", end, [])
@@ -803,7 +826,15 @@ class Properties(unittest.TestCase):
                            ("[[#^x]] [[n#^%s]]", "current"), ("[[" + other + "]] [[n#^%s]]", "current"),
                            ("[[m]] [[n#^%s]] code://broken", "current"), ("[[ |x]] src:[[n#^%s]]", "current"),
                            ("[[ |x]] src:[[m]] [[n#^%s]]", "current"),
-                           ("[[ |x]] src:[[code://a.b/c/d@abcdef0]] [[n#^%s]]", "unknown"), ("[[ |x]] xsrc:[[n#^%s]]", "unknown"), ("see [[n#^%s]]", "current"),
+                           ("[[ |x]] src:[[code://a.b/c/d@abcdef0]] [[n#^%s]]", "unknown"), ("[[ |x]] xsrc:[[n#^%s]]", "unknown"),
+                           ("[[ |x]] a\u0345src:[[n#^%s]]", "unknown"), ("[[ |x]] a\u0345src:[[m]] [[n#^%s]]", "unknown"),
+                           ("[[code://a.b/c/d@abcdef0]] [[m]] [[n#^%s]]", "current"), ("[[m|code://broken]] [[n#^%s]]", "current"),
+                           ("[[m|code://a//b@abcdef0]] [[n#^%s]]", "unknown"), ("[[m]]code://a.b/c/d@abcdef0 [[n#^%s]]", "current"),
+                           ("[[ |x]] code://a.b/c/[[m]]@abcdef0 [[n#^%s]]", "unknown"),
+                           ("[[ |x]] code://a.b/c/\x1c[[m]]@abcdef0 [[n#^%s]]", "unknown"),
+                           ("[[n#^%s|code://a.b/c/d@" + "a" * 65 + "]]", "unknown"), ("[[n#^%s|code://a.b/c/d@" + "a" * 64 + "]]", "current"),
+                           ("[[n#^%s|code://a.b/c/d@abcdef0]]x@" + "a" * 65, "unknown"),
+                           ("[[n#^%s|xcode://a.b/c/d@abcdef0]]", "unknown"), ("[[n#^%s|\u0345code://a.b/c/d@abcdef0]]", "unknown"), ("see [[n#^%s]]", "current"),
                            ("[[n]] [[n#^%s]]", "current")):
             plain = Line("fact", "", "stated", "ai", "2026-12-01", None, [])
             plain.text = "- contradicts " + row % here.id

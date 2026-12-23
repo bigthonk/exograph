@@ -12,6 +12,7 @@ Then words of several letters are asked for in every spelling.
 """
 
 import argparse
+import itertools
 import re
 import shutil
 import sys
@@ -53,13 +54,15 @@ def groups():
 
 def words():
     """Lists of words that are one to the server: a word in every spelling, and with just one
-    letter of another."""
+    letter of another. Where a letter has more than two spellings each pair is a list, for one
+    spelling must not make up for another that is missed."""
     out, batches = [], {}
     for same in spellings().values():
         if len(same) == 2 and all(unicodedata.category(c).startswith("L") for c in same):
             batches.setdefault(tuple(len(kept_apart(c)) for c in same), []).append(same)
         elif len(same) > 1:
-            out += [same, ["q%sq" % c for c in same]]
+            for pair in itertools.combinations(same, 2):
+                out += [pair, ["q%sq" % c for c in pair]]
     for pairs in batches.values():
         for some in parts(pairs, TOGETHER):
             one, other = map("".join, zip(*some))
@@ -89,7 +92,7 @@ def check_groups(live):
         query = "[%s%s]" % (but, "".join(re.escape(c) if c.isascii() else c for c in some))
         ok, body = live.call("search", {"query": query, "mode": "regex", "case_sensitive": False,
                                         "scope": ["notes"], "path": "sources/%s.md" % name, "verbosity": "detailed"})
-        if not ok:
+        if not ok or any(body.get(short) for short in ("cut", "partial", "unindexed")):
             sys.exit("letters_replay: %s" % body)
         return ["".join(hit["text"]) for hit in body["hits"] if "lines" in hit["loc"]]
 
@@ -102,7 +105,7 @@ def check_groups(live):
             none(lines(some, name), "one to the server and not to the client")
     for n, some in enumerate(groups()):
         name, firsts = "group%d" % n, [same[0] for same in some]
-        none([same for same in (some[0], some[-1]) if not lines(firsts[1:-1], name, "^")], "not searched in " + name)
+        none([c for c in (some[0][0], some[-1][-1]) if not lines(c, name)], "not searched in " + name)
         none(lines(firsts, name, "^"), "one to the client and not to the server")
 
 

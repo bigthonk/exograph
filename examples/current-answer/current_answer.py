@@ -198,18 +198,34 @@ def other_spellings(words):
     return out
 
 
+def links_of(row):
+    """Each link of a line that the server reads as one: its name, its line id or None, whether it
+    is a citation, and whether all this is sure. The text after a bar is no part of the target. A
+    link without a name is none, nor is one that a code:// anchor overlaps."""
+    # An anchor goes on to the last `@` with a commit before a space, and is none if that one is
+    # too long. After a letter there is no anchor and no citation, and the server takes more
+    # characters for letters than Python does.
+    surely = r"(?<![^\x00-\x7f])(?<!\w)code://[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*@[0-9a-f]{7,64}(?![0-9a-f]|(?:\S|[\x1c-\x1f])*@)"
+    perhaps = r"code://(?:\S|[\x1c-\x1f])*@[0-9a-f]{7}"
+    for link in re.finditer(r"\[\[([^\[\]]+)\]\]", row):
+        target = re.fullmatch(r"(.*?)(?:#\^([0-9a-f]{12}))?", link[1].split("|")[0].strip())
+        anchored, doubtful = (any(x.start() < link.end() and link.start() < x.end() for x in re.finditer(form, row))
+                              for form in (surely, perhaps))
+        before = row[:link.start()]
+        cites = bool(re.search(r"(?<!\w)src:$", before))
+        doubtful |= cites and not before[-5:-4].isascii()
+        if target[1].strip() and not anchored:
+            yield target[1], target[2], cites, not doubtful
+
+
 def plain_pointers(row):
-    """The name and line id of what a line that is no observation replaces or contradicts, read
-    as the server does: the first link that has a name counts, and its text after a bar is not the
-    target. Where an anchor may hold that link, the next can count too."""
-    if not re.match(r"\s*- (?:supersed(?:es|ed)|contradicts) \[\[[^\[\]]+\]\]", row):
-        return
-    for link in re.finditer(r"((?<!\w)src:)?\[\[([^\[\]]+)\]\]", row):
-        target = re.fullmatch(r"(.*?)(?:#\^([0-9a-f]{12}))?", link[2].split("|")[0].strip())
-        if target[1].strip():
-            if not link[1]:   # which makes it a citation
-                yield target[1], target[2]
-            if "code://" not in row[:link.end()]:   # a link inside an anchor is none, and the next counts
+    """The name and line id of what a line that is no observation replaces or contradicts: of its
+    first link, unless that is a citation, and of the next too if it is not sure which is first."""
+    if re.match(r"\s*- (?:supersed(?:es|ed)|contradicts) \[\[[^\[\]]+\]\]", row):
+        for name, at, cites, sure in links_of(row):
+            if not (cites and sure):
+                yield name, at
+            if sure:
                 return
 
 
@@ -293,7 +309,7 @@ class Line:
         self.key = key_of(obs["loc"])
         self.source_notes = []
         # The links leave out a citation of a line (`#^`) that its file does not hold.
-        self.cites_line = bool(re.search(r"(?<!\w)src:\[\[(?!\s*#\^[0-9a-f]{12}\s*[|\]])[^\[\]|]*#\^[0-9a-f]{12}\s*(?:\|[^\[\]]*)?\]\]", quote))
+        self.cites_line = any(at and cites for _, at, cites, _ in links_of(quote))
         out = {"supersedes": [], "contradicts": [], "endorses": []}
         into = {"supersedes": [], "contradicts": [], "endorses": []}
         self.about_by_text = False   # another line than an observation replaces or contradicts it
@@ -347,7 +363,7 @@ class Reader:
         self.full = False
         self.vaults = None
         # What one reader learns of a note can bear on the answer of another `beside` it.
-        for shared in ("checksums", "notes", "seen", "replaced_in_search", "told", "written_titles"):
+        for shared in ("checksums", "notes", "seen", "replaced_in_search", "told", "observed", "written_titles"):
             setattr(self, shared, getattr(beside, shared) if beside else {})
 
     def call(self, tool, args):
@@ -420,7 +436,7 @@ class Reader:
         if uncased(query):   # nor can its other spelling be looked for
             self.full = True
         every = "|".join("".join(any_spelling(word)) for word in words)
-        if max(len(query.encode()), len(every.encode())) > MAX_QUERY:   # too long to ask
+        if len(every.encode()) > MAX_QUERY:   # too long to ask
             self.full = True
             return [], []
         if any(hits(one, regex) for one in other_spellings(words)):
@@ -461,7 +477,7 @@ class Reader:
                 names = {p["target"] for p in line.obs["pointers"] if p["line_id"] == pointer["line_id"]}
                 if same_id and len(names) > len(same_id) and not self.named(pointer["target"], same_id):
                     self.full = True
-        self.lines[key] = line
+        self.lines[key], self.observed[key] = line, line.obs
         return line
 
     def whole(self, loc):
@@ -527,7 +543,7 @@ class Reader:
         for line in self.lines.values():
             by_id.setdefault((line.obs["loc"]["vault"], line.obs["loc"]["line_id"]), []).append(line)
         whole = [o for _, found in filter(None, self.notes.values()) for o in found.values()]
-        for o in list(self.told.values()) + [x.obs for x in self.lines.values()] + whole:
+        for o in [*self.told.values(), *self.observed.values(), *whole]:
             for pointer in o["pointers"]:
                 for line in by_id.get((o["loc"]["vault"], pointer["line_id"]), []):
                     if not pointer["resolved"]:   # its name can be too new for the server to know
@@ -915,6 +931,8 @@ def unknown(reason, on, **more):
 
 def _answer(client, query, on, project, vault):
     reader = Reader(client)
+    if len(query.encode()) > MAX_QUERY:
+        return unknown("incomplete", on)
 
     def one(loc):
         reader.same(loc)
