@@ -16,7 +16,7 @@ import {
 } from '../lib/selection.mjs';
 import { h, keyed } from './dom.mjs';
 import { GraphView, duration } from './graph.mjs';
-import { LONGEST, SAID, panelContent } from './panel.mjs';
+import { LONGEST, SAID, asWritten, panelContent } from './panel.mjs';
 import { sceneOf } from './scene.mjs';
 import { dateWords, stateOf, whoShort } from './words.mjs';
 
@@ -353,20 +353,42 @@ function update(type) {
   // A browser takes focus from a hidden element only at its next frame.
   const now = document.activeElement;
   if (had !== document.body && (now === document.body || !now?.checkVisibility())) {
-    // With the list gone from a narrow page, so is the row used: the card that stands for
-    // the same decision, so that the next Enter does what it does beside the list.
-    const inPanel = wasInPanel || covered();
-    const card = /** @type {HTMLElement | null} */ (
-      graph.el.querySelector('[aria-pressed="true"]')
-    );
-    if (inPanel && shown.level !== 'overview') panelHeading()?.focus();
-    else if (shown.level === 'decision' && card?.checkVisibility()) card.focus();
-    else title.focus();
+    standIn(wasInPanel || covered());
   }
   announce();
 }
 
 const day = () => shown.selection.asOf?.slice(0, 10) ?? memory.today;
+/** Focus for what stands in place of a control that is gone. @param {boolean} inPanel */
+function standIn(inPanel) {
+  // With the list gone from a narrow page, so is the row used: the card that stands for
+  // the same decision, so that the next Enter does what it does beside the list.
+  const card = /** @type {HTMLElement | null} */ (graph.el.querySelector('[aria-pressed="true"]'));
+  if (inPanel && shown.level !== 'overview') panelHeading()?.focus();
+  else if (shown.level === 'decision' && card) card.focus();
+  else title.focus();
+}
+// A phone that is turned can hide the row in use, without the panel changing its place.
+addEventListener('resize', () => {
+  const had = document.activeElement;
+  if (had && had !== document.body && !had.checkVisibility()) standIn(false);
+});
+
+// Under a drawer the page is out of reach, and so is what is outside it: Tab goes round.
+panel.addEventListener('keydown', (event) => {
+  if (event.key !== 'Tab' || !covered()) return;
+  const all = [
+    .../** @type {NodeListOf<HTMLElement>} */ (
+      panel.querySelectorAll('button, a[href], select, textarea, summary')
+    ),
+  ].filter((el) => el.checkVisibility());
+  const at = all.indexOf(/** @type {HTMLElement} */ (document.activeElement));
+  const to = event.shiftKey ? (at <= 0 ? all.at(-1) : null) : at === all.length - 1 ? all[0] : null;
+  if (!to) return;
+  event.preventDefault();
+  to.focus();
+});
+
 const covered = () => narrow.matches && (shown.level === 'line' || shown.level === 'source');
 const panelHeading = () => /** @type {HTMLElement | null} */ (panel.querySelector('h2'));
 
@@ -464,7 +486,11 @@ function draw(travel) {
           {},
           'When you or an assistant records one, it shows here with who decided it and what it rests on.',
         ),
-        h('a', { class: 'button', href: '?story=after' }, 'See an example'),
+        h(
+          'button',
+          { type: 'button', class: 'primary', onclick: () => open('after') },
+          'See an example',
+        ),
       ),
     );
     panel.hidden = true;
@@ -573,7 +599,7 @@ async function append() {
   const old = shown.line;
   const draft = composing === null ? undefined : drafts.get(composing);
   if (!old || !draft) return;
-  const text = draft.text.trim().replace(/\s+/g, ' ');
+  const text = asWritten(draft);
   draft.error =
     text === '' || text === memory.words(old) || text.length > LONGEST
       ? 'text'

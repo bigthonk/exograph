@@ -88,6 +88,8 @@ export class GraphView {
 
   /** Arrow keys go through the cards in reading order; Tab does too. @param {KeyboardEvent} event */
   arrows(event) {
+    // With a modifier the key is the browser's: Alt and Left is Back.
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const by = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[event.key];
     const cards = /** @type {HTMLElement[]} */ ([
       ...this.list.querySelectorAll('li:not([hidden]) > .card'),
@@ -273,11 +275,14 @@ export class GraphView {
       /** @type {import('./scene.mjs').Edge} */ e,
       /** @type {number} */ x,
       /** @type {number} */ y,
+      above = false,
     ) => {
       const word = h('span', { class: `edge-word ${e.kind}` }, e.label);
       word.style.left = `${x}px`;
       word.style.top = `${y}px`;
       if (camera) word.style.maxWidth = `${room - 6}px`;
+      // On a level line there is no room for a word but over it.
+      word.classList.toggle('above', above);
       words.push(word);
     };
     if (camera && this.land) {
@@ -324,7 +329,8 @@ export class GraphView {
       write(
         e,
         (p.x + q.x) / 2 + (flat ? 0 : camera ? 0 : 48),
-        (p.y + q.y) / 2 - (flat ? 12 : tight ? 20 : 0),
+        (p.y + q.y) / 2 - (flat ? 4 : tight ? 20 : 0),
+        flat,
       );
     }
     this.edges.replaceChildren(...shapes);
@@ -338,7 +344,8 @@ export class GraphView {
     const taken = [...cards];
     for (const word of words) {
       const [w, half] = [word.offsetWidth / 2, word.offsetHeight / 2];
-      const [x, y] = [Number.parseFloat(word.style.left), Number.parseFloat(word.style.top)];
+      const x = Number.parseFloat(word.style.left);
+      const y = Number.parseFloat(word.style.top) - (word.classList.contains('above') ? half : 0);
       const free = (/** @type {number} */ at) =>
         taken.every((c) => Math.abs(c.x - x) >= c.w + w || Math.abs(c.y - at) >= c.h + half);
       let at = y;

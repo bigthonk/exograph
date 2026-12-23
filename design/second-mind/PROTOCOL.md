@@ -74,8 +74,16 @@ misled by the page, however quick they were.
 
 ## Scoring
 
-For each task: **unaided**, **aided** (one prompt: "What would you try next?"), **wrong**
-(a wrong answer given with confidence) or **not done** (gave up, or out of time). Note the
+Give each task one of four scores:
+
+- **unaided**: right, with nothing said by you.
+- **aided**: right after one prompt, "What would you try next?". There is no second prompt.
+- **wrong**: the last answer is not right, however sure of it they are, prompted or not. Write
+  down their words, and whether they were sure. For T4 "probably the review" is wrong. "It
+  does not say, the AI thinks it was the review" is right.
+- **not done**: no answer, gave up, or out of time.
+
+Note the
 time, the first thing used, and their words. Afterwards ask, of each prototype, "In one
 sentence, what was that page for?", and which they would open tomorrow, and why.
 

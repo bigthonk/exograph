@@ -232,14 +232,14 @@ for (const view of ['map', 'list']) {
       assert.equal(await panel(page).getAttribute('aria-modal'), 'true');
       await still(page, `${view}-phone-line`);
       await axe(page, 'phone line');
-      for (let i = 0; i < 12; i++) {
-        await page.keyboard.press('Tab');
-        const out = await page.evaluate(() =>
-          Boolean(
-            !document.activeElement.closest('.panel') && document.activeElement !== document.body,
-          ),
-        );
-        assert.ok(!out, 'Tab reached the page under the panel');
+      for (const key of ['Tab', 'Shift+Tab']) {
+        for (let i = 0; i < 12; i++) {
+          await page.keyboard.press(key);
+          const inside = await page.evaluate(() =>
+            Boolean(document.activeElement.closest('.panel')),
+          );
+          assert.ok(inside, `${key} left the drawer`);
+        }
       }
       await page.keyboard.press('Escape');
       assert.equal(await level(page), 'decision');
@@ -496,6 +496,40 @@ for (const view of ['map', 'list']) {
     ),
   );
 
+  check(`${view}: a phone that is turned keeps focus on the decision`, () =>
+    visit(view, '', { viewport: { width: 844, height: 390 } }, async (page) => {
+      await tabTo(page, FRIDAY);
+      await page.keyboard.press('Enter');
+      await page.setViewportSize(PHONE);
+      await page.waitForTimeout(150);
+      await page.keyboard.press('Enter');
+      assert.equal(await level(page), 'line');
+    }),
+  );
+
+  check(`${view}: Alt and Left in the graph is the browser's Back`, () =>
+    visit(view, '', {}, async (page) => {
+      await surface(page).getByRole('button', { name: FRIDAY }).last().click();
+      const card = page.locator('.graph').getByRole('button', { name: FRIDAY }).last();
+      await card.focus();
+      const taken = await card.evaluate((el) => {
+        const key = (init) => {
+          const event = new KeyboardEvent('keydown', {
+            key: 'ArrowLeft',
+            bubbles: true,
+            cancelable: true,
+            ...init,
+          });
+          el.focus();
+          el.dispatchEvent(event);
+          return event.defaultPrevented;
+        };
+        return [key({ altKey: true }), key({})];
+      });
+      assert.deepEqual(taken, [false, true]);
+    }),
+  );
+
   check(`${view}: 2,000 characters are taken, and one more is refused`, () =>
     visit(view, '?story=before', {}, async (page) => {
       await surface(page).getByRole('button', { name: THURSDAY }).last().click();
@@ -506,7 +540,8 @@ for (const view of ['map', 'list']) {
       await panel(page).getByRole('button', { name: 'Append' }).click();
       await panel(page).getByText('Shorten it to 2,000 characters. It has 2,001.').waitFor();
       assert.equal(await focused(page), 'draft-text');
-      await page.locator('#draft-text').fill('a'.repeat(2000));
+      // Counted as the line will hold it, with single spaces.
+      await page.locator('#draft-text').fill(`${'a'.repeat(1998)}   b`);
       await panel(page).getByRole('button', { name: 'Append' }).click();
       await panel(page).getByText('Replaces', { exact: true }).waitFor();
     }),
@@ -541,6 +576,12 @@ for (const view of ['map', 'list']) {
       await clean();
       await page.getByRole('button', { name: 'Start again' }).click();
       await page.waitForURL('**?story=before&test=1');
+      await page.locator('html[data-ready]').waitFor();
+      await clean();
+      await page.getByLabel('Story').selectOption('empty');
+      await page.waitForURL('**?story=empty&test=1');
+      await page.getByRole('button', { name: 'See an example' }).click();
+      await page.waitForURL('**?story=after&test=1');
       await page.locator('html[data-ready]').waitFor();
       await clean();
     }),

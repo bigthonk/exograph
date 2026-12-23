@@ -33,6 +33,9 @@ import { dateWords, madeBy, nameOf, stateOf, whoShort } from './words.mjs';
 /** The longest line the server takes (docs/ui/DESIGN.md, section 8.4). */
 export const LONGEST = 2000;
 
+/** The words as the line will hold them. @param {Draft} draft */
+export const asWritten = (draft) => draft.text.trim().replace(/\s+/g, ' ');
+
 /** The `source` of a draft the person states on their own word. */
 export const SAID = '\u0000said';
 
@@ -314,6 +317,7 @@ function sourceView(c, path) {
 function composer(c, draft, action) {
   const form = h('form', { class: 'composer', novalidate: true });
   const error = draft.error;
+  const size = asWritten(draft).length;
   const text = h(
     'textarea',
     {
@@ -352,8 +356,8 @@ function composer(c, draft, action) {
       ? h(
           'p',
           { class: 'error', role: 'alert', id: 'draft-error' },
-          draft.text.length > LONGEST
-            ? `Shorten it to ${LONGEST.toLocaleString('en')} characters. It has ${draft.text.length.toLocaleString('en')}.`
+          error === 'text' && size > LONGEST
+            ? `Shorten it to ${LONGEST.toLocaleString('en')} characters. It has ${size.toLocaleString('en')}.`
             : error === 'text'
               ? 'Write what holds now. It has to differ from this line.'
               : 'Choose a source, or say that you state it yourself.',
