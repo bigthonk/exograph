@@ -77,8 +77,8 @@ is `as_of`, or today's date:
 | Word | Rule |
 |---|---|
 | current | Started by the day, not replaced by it, and not past its own end. A line the server gives no `valid` range has always held |
-| replaced | A line that replaces it had started by the day. Until that line's note is loaded, the end the server gives this line stands in for its start |
-| not yet | Starts after the day |
+| replaced | A line that replaces it had started by the day, even if this one had not: a correction can carry an earlier date. Until that line's note is loaded, the end the server gives this line stands in for its start |
+| not yet | Starts after the day, and is not replaced by it |
 | ended | Past its own end, with nothing in its place |
 | unconfirmed | `#inferred` or `#hunch`, with no endorsement by a person that holds on the day. An endorsement counts when it names this line's id and this line's note: an id is unique only within a note. It can be in another note: ask `links` with `direction: "in"` for the line, as the Inspector does |
 | beside the decision | Another line of the same note. The page says "Also in this note" and never "because": nothing in the data says that the line explains the decision |

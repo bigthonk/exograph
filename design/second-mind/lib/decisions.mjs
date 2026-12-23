@@ -110,8 +110,8 @@ export function decisionsOf(lines) {
 }
 
 /**
- * Where a line stands on `day`: not started yet, replaced by a line that had started by
- * then, past its end, or current.
+ * Where a line stands on `day`: replaced by a line that had started by then, not started yet,
+ * past its end, or current.
  *
  * @param {ObsLine} line
  * @param {string} day YYYY-MM-DD; today's date for a view of now.
@@ -119,7 +119,6 @@ export function decisionsOf(lines) {
  * @returns {Standing}
  */
 export function standingOf(line, day, lines) {
-  if (startOf(line) > day) return 'later';
   const end = line.valid?.to;
   const over = end !== undefined && end <= day;
   const replaced = (line.superseded_by ?? []).some((by) => {
@@ -128,7 +127,9 @@ export function standingOf(line, day, lines) {
     // first replacement starts, unless the line gives its own end, so that end tells.
     return other ? startOf(other) <= day : end === undefined || over;
   });
+  // Before its start too: a line replaced by an earlier-dated one will never hold.
   if (replaced) return 'replaced';
+  if (startOf(line) > day) return 'later';
   return over ? 'ended' : 'current';
 }
 

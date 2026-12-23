@@ -108,6 +108,10 @@ test('a correction dated before the line it replaces does not hide the decision'
   const [d] = decisionsOf([thursday, reason, early]);
   assert.equal(d?.id, decision.id);
   assert.deepEqual(d?.lines, [thursday, early]);
+  // Thursday never holds, so no day may promise that it will.
+  const all = [thursday, reason, early];
+  const on = ['2026-12-12', '2026-12-13', '2026-12-14'].map((x) => standingOf(thursday, x, all));
+  assert.deepEqual(on, ['later', 'replaced', 'replaced']);
 });
 
 test('one line that replaces two decisions makes them one, found by either id', () => {
