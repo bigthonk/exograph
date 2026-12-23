@@ -423,7 +423,7 @@ fn a_session_of_writes_answers_as_the_twins() {
     let source = crate::Source::new();
     let mut ours = exo_cli_rt::ToolSource::open(&source, &native_dir, &native_config);
     let mut twin_tools = exo_tools::Tools::new();
-    let session = exo_cli_rt::SessionInfo { root_dir: &native_dir, config: &native_config };
+    let session = exo_cli_rt::SessionInfo { root_dir: &native_dir, config: &native_config, config_error: None };
     let id = exo_mcp_rt::RequestId::Number(1);
     // Each side's session id, once its first write has answered with it.
     let (mut ours_session, mut theirs_session) = ("\u{0}".to_string(), "\u{0}".to_string());

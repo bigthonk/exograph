@@ -12,6 +12,7 @@
 //! | `init` | `exograph init` | the root, the clients |
 //! | `repo` | `exograph repo add`, `remove` and `list` | the root's config, git, a remote |
 //! | `fit` | the 256 KiB cut of an answer | none |
+//! | `follow` | the `[[repo]]` list a running server follows | `exograph.toml` |
 //! | `status` | `status` for a root without an index | none |
 //! | `tools` | the seam for the tools crate, the session's tools | none |
 //! | `serve` | the stdio and HTTP servers | sockets, the clock |
@@ -37,6 +38,7 @@ pub mod clients;
 mod demo;
 mod events;
 pub mod fit;
+pub mod follow;
 pub mod init;
 pub mod repo;
 pub mod run;
@@ -47,6 +49,7 @@ pub mod tools;
 pub use args::{Command, USAGE, Who, parse_args, utf8_args};
 pub use clients::{BrowserOpener, Client, Env, Launch, NoRunner, Outcome, RunOutput, Runner, add_server};
 pub use fit::{ANSWER_MAX_BYTES, fit_answer};
+pub use follow::{CONFIG_SETTLE, Follow, Looked, RepoChanges};
 pub use init::{InitEnv, InitOptions, InitReport, OpenRoot, init, open_root};
 pub use run::{EXIT_FAILED, EXIT_OK, EXIT_USAGE, Failure, Platform, run_main, run_process, run_process_with};
 pub use serve::{HttpServer, HttpStopper, Log, NoSignals, Shutdown, StderrLog, serve_http, serve_stdio};

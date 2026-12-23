@@ -191,6 +191,9 @@ pub struct VaultSync {
 pub struct SyncReport {
     pub repos: Vec<RepoSync>,
     pub vault: VaultSync,
+    /// Why the index of a repository the config no longer lists could not be deleted
+    /// (the reference's `catalog_error`: its catalog pass deletes those).
+    pub catalog_error: Option<String>,
 }
 
 impl SyncReport {
@@ -201,7 +204,7 @@ impl SyncReport {
                 return false;
             }
         }
-        self.vault.error.is_none()
+        self.catalog_error.is_none() && self.vault.error.is_none()
     }
 
     /// The report as the reference's `sync` prints it.
@@ -266,11 +269,14 @@ impl SyncReport {
         if let Some(e) = &self.vault.error {
             vault = vault.field("error", e.as_str());
         }
-        ObjectBuilder::new()
+        let mut out = ObjectBuilder::new()
             .field("ok", self.ok())
             .field("repos", Value::Array(repos))
-            .field("vault", vault.build())
-            .build()
+            .field("vault", vault.build());
+        if let Some(e) = &self.catalog_error {
+            out = out.field("catalog_error", e.as_str());
+        }
+        out.build()
     }
 }
 
@@ -288,19 +294,16 @@ pub(crate) fn sync_with(
     options: &SyncOptions,
     mut fetcher: Fetcher,
 ) -> Result<SyncReport> {
+    // The lease first, as the reference takes it before it looks at what was asked.
+    let lease = match Lease::try_acquire(root_dir)? {
+        Some(lease) => lease,
+        None => return Err(crate::err::refused(&lease_held(config.poll_seconds))),
+    };
     if let Some(only) = &options.repo {
         if config.repo(only).is_none() {
             return Err(not_found(&format!("no such repository: {only}")));
         }
     }
-    let lease = match Lease::try_acquire(root_dir)? {
-        Some(lease) => lease,
-        None => {
-            return Err(crate::err::refused(
-                "another exograph process is indexing this root; it holds index/rattle-v1/sync.lock",
-            ));
-        }
-    };
     let mut report = SyncReport::default();
     for repo in &config.repos {
         if let Some(only) = &options.repo {
@@ -319,7 +322,319 @@ pub(crate) fn sync_with(
         Ok(done) => done,
         Err(e) => VaultSync { error: Some(e.message), ..VaultSync::default() },
     };
+    // What the config no longer lists goes, as the reference's catalog pass deletes the
+    // shards of unlisted repositories: after the vaults were indexed, and not when that
+    // failed (there the pass ends at the failure, before the deletion). A failure of
+    // the deletion is the report's `catalog_error`, as there; the next run tries again.
+    if report.vault.error.is_none() {
+        if let Err(e) = remove_unlisted(root_dir, config, &lease) {
+            report.catalog_error = Some(e.message);
+        }
+    }
     Ok(report)
+}
+
+/// What `exograph sync` says when another process holds the lease: the reference's
+/// words since it gained `exograph repo` (contract row 105), with this build's lock
+/// file. `poll_seconds` is `[fetch] poll_seconds`.
+pub fn lease_held(poll_seconds: u64) -> String {
+    format!(
+        "another exograph process is indexing this root (it holds index/rattle-v1/sync.lock), so nothing was synced here. If that is a running server, there is no need to: it takes up a change of exograph.toml within seconds, or after the sync it is in, and asks the remotes every {poll_seconds} seconds, and the `status` tool says how far each repository is. If it is another `exograph sync`, run this again when that has ended"
+    )
+}
+
+/// The names a repository's index directory holds: files, then directories.
+const REPO_FILES: [&str; 3] = ["state", "remote", "blobs"];
+const REPO_DIRS: [&str; 2] = ["facts", "refs"];
+
+/// True when `name` is a file of a repository's index: one of [`REPO_FILES`], or the
+/// temporary file one of them is written through (`state.<process id>.tmp`, the id in
+/// decimal digits, as [`store::write_replacing`] names it).
+pub fn is_repo_file(name: &str) -> bool {
+    for file in REPO_FILES {
+        if name == file {
+            return true;
+        }
+        let id = match name.strip_prefix(file) {
+            Some(rest) => match rest.strip_prefix('.') {
+                Some(rest) => match rest.strip_suffix(".tmp") {
+                    Some(id) => id,
+                    None => continue,
+                },
+                None => continue,
+            },
+            None => continue,
+        };
+        let mut digits = !id.is_empty();
+        for byte in id.bytes() {
+            if !byte.is_ascii_digit() {
+                digits = false;
+            }
+        }
+        if digits {
+            return true;
+        }
+    }
+    false
+}
+
+/// True when `id` is a configured repository, or the beginning of the id of one: its
+/// directory is, or holds, an index that stays.
+fn leads_to_listed(config: &Config, id: &str) -> bool {
+    for repo in &config.repos {
+        if repo.id == id {
+            return true;
+        }
+        if let Some(rest) = repo.id.strip_prefix(id) {
+            if rest.starts_with('/') {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// What [`remove_unlisted_while`] asks before each thing it deletes: whether this
+/// process still is the root's indexer.
+pub trait Holding {
+    fn check(&mut self) -> Result<()>;
+}
+
+impl Holding for &Lease {
+    fn check(&mut self) -> Result<()> {
+        Lease::check(self)
+    }
+}
+
+/// What an entry of a directory is, of the entry itself: a link is not followed.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Kind {
+    Dir,
+    /// A regular file: all the indexer writes besides directories.
+    File,
+    /// A link, a socket, a device: nothing of an index. Under the name of a file of
+    /// an index it says nothing and stays. Inside the `facts` or `refs` of an index
+    /// that is deleted it goes with them: the entry itself, not what a link leads to.
+    Other,
+}
+
+/// What a directory holds, by name: the order things are deleted in does not depend on
+/// the file system. `Ok(None)` when the directory is not there.
+fn listed_by_name(dir: &Path) -> Result<Option<Vec<(std::ffi::OsString, Kind)>>> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) => {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                return Ok(None);
+            }
+            return Err(crate::err::io(&format!("list {}", dir.display()), &e));
+        }
+    };
+    let mut out: Vec<(std::ffi::OsString, Kind)> = Vec::new();
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(e) => return Err(crate::err::io(&format!("list {}", dir.display()), &e)),
+        };
+        // Of the entry itself: a link to a directory is no directory here, and is not
+        // followed.
+        let kind = match entry.file_type() {
+            Ok(kind) => kind,
+            Err(e) => return Err(crate::err::io(&format!("list {}", dir.display()), &e)),
+        };
+        let kind = if kind.is_dir() {
+            Kind::Dir
+        } else if kind.is_file() {
+            Kind::File
+        } else {
+            Kind::Other
+        };
+        out.push((entry.file_name(), kind));
+    }
+    out.sort();
+    Ok(Some(out))
+}
+
+/// Deletes the directory `top` of a repository's index (`facts` or `refs`) with all it
+/// holds, asking `holding` before each file and each directory.
+fn remove_tree<H: Holding>(top: &Path, holding: &mut H) -> Result<()> {
+    // Directories to list, and those that were listed and are deleted once what they
+    // hold is gone: deepest last.
+    let mut pending: Vec<PathBuf> = vec![top.to_path_buf()];
+    let mut emptied: Vec<PathBuf> = Vec::new();
+    while let Some(dir) = pending.pop() {
+        let entries = match listed_by_name(&dir)? {
+            Some(entries) => entries,
+            None => continue,
+        };
+        for (name, kind) in entries {
+            let path = dir.join(&name);
+            if kind == Kind::Dir {
+                pending.push(path);
+                continue;
+            }
+            holding.check()?;
+            if let Err(e) = std::fs::remove_file(&path) {
+                return Err(crate::err::io(&format!("remove {}", path.display()), &e));
+            }
+        }
+        emptied.push(dir);
+    }
+    let mut at = emptied.len();
+    while at > 0 {
+        at -= 1;
+        holding.check()?;
+        if let Err(e) = std::fs::remove_dir(&emptied[at]) {
+            return Err(crate::err::io(&format!("remove {}", emptied[at].display()), &e));
+        }
+    }
+    Ok(())
+}
+
+/// `entries` in the order an index is deleted in: `state` first, which is what says
+/// that there is an index, then the directories, then the other files. A reader that
+/// still lists the repository then finds no index, and not one whose state names files
+/// that are gone. The other files go last because they are what says that the
+/// directories beside them are an index's ([`holds_an_index`]): a deletion that is cut
+/// short leaves them, and the next one finishes it.
+///
+/// A `state` with no other file of an index beside it is itself all that says so, and
+/// goes after the directories. The indexer writes no such index (`blobs` is written
+/// before `state`), so no reader of one of its indexes sees that order.
+fn state_first(entries: Vec<(std::ffi::OsString, Kind)>) -> Vec<(std::ffi::OsString, Kind)> {
+    let mut beside = false;
+    for (name, kind) in &entries {
+        if *kind == Kind::File && name.as_os_str() != "state" && name.to_str().is_some_and(is_repo_file) {
+            beside = true;
+        }
+    }
+    let mut out = Vec::with_capacity(entries.len());
+    for round in 0..3 {
+        for (name, kind) in &entries {
+            let is_state = beside && *kind == Kind::File && name.as_os_str() == "state";
+            let at = if is_state {
+                0
+            } else if *kind == Kind::Dir {
+                1
+            } else {
+                2
+            };
+            if at == round {
+                out.push((name.clone(), *kind));
+            }
+        }
+    }
+    out
+}
+
+/// Whether a directory with these entries is the index of a repository: it holds one of
+/// the files an index is made of ([`is_repo_file`]), as a regular file. Only then are
+/// its `facts` and `refs` an index's directories. In any other directory those two
+/// names are segments of an id like any other (`a/refs/x`), and the walk goes on
+/// through them. A link or anything else that is no regular file says nothing, whatever
+/// its name: the indexer writes none.
+fn holds_an_index(entries: &[(std::ffi::OsString, Kind)]) -> bool {
+    for (name, kind) in entries {
+        if *kind != Kind::File {
+            continue;
+        }
+        if let Some(name) = name.to_str() {
+            if is_repo_file(name) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// True when `path` is a symbolic link itself.
+fn is_link(path: &Path) -> bool {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta.file_type().is_symlink(),
+        Err(_) => false,
+    }
+}
+
+/// Deletes the index of every repository `config` does not list, and returns how many
+/// repositories it deleted one of: the reference's `remove_unlisted_shards`. The
+/// directories left empty under `repos/` go too. The mirror of an unlisted repository
+/// is truth and is not touched.
+///
+/// Only the process that holds `lease` may call this, and it asks the lease again
+/// before each file and each directory it deletes: after `rm -rf index/` what is at a
+/// path may be the new holder's. A symbolic link found under `repos/` is not followed,
+/// and neither is `repos` when it is one itself: what a link leads to is not this
+/// index's to delete, so nothing is deleted then.
+pub fn remove_unlisted(root_dir: &Path, config: &Config, lease: &Lease) -> Result<u64> {
+    let mut holding = lease;
+    remove_unlisted_while(root_dir, config, &mut holding)
+}
+
+/// [`remove_unlisted`], with `holding` for the lease.
+pub fn remove_unlisted_while<H: Holding>(root_dir: &Path, config: &Config, holding: &mut H) -> Result<u64> {
+    let base = store::index_dir(root_dir).join("repos");
+    let mut removed = 0u64;
+    if is_link(&base) {
+        return Ok(removed);
+    }
+    // Directories still to list, each with the id its path spells.
+    let mut pending: Vec<(PathBuf, String)> = vec![(base, String::new())];
+    let mut subdirs: Vec<PathBuf> = Vec::new();
+    while let Some((dir, id)) = pending.pop() {
+        let entries = match listed_by_name(&dir)? {
+            Some(entries) => entries,
+            None => continue,
+        };
+        // The index of a listed repository is left whole.
+        let listed = config.repo(&id).is_some();
+        let index = !id.is_empty() && holds_an_index(&entries);
+        let mut held = false;
+        for (name, kind) in state_first(entries) {
+            let path = dir.join(&name);
+            let name = match name.into_string() {
+                Ok(name) => name,
+                // No id is spelt with it, so it is nobody's index.
+                Err(_) => continue,
+            };
+            let child = if id.is_empty() { name.clone() } else { format!("{id}/{name}") };
+            if kind == Kind::Dir {
+                let own = index && REPO_DIRS.contains(&name.as_str());
+                if own && listed {
+                    continue;
+                }
+                if own && !leads_to_listed(config, &child) {
+                    remove_tree(&path, holding)?;
+                    held = true;
+                    continue;
+                }
+                subdirs.push(path.clone());
+                pending.push((path, child));
+                continue;
+            }
+            // Only a regular file is one of an index's: a link with such a name stays.
+            if kind != Kind::File || id.is_empty() || listed || !is_repo_file(&name) {
+                continue;
+            }
+            holding.check()?;
+            if let Err(e) = std::fs::remove_file(&path) {
+                return Err(crate::err::io(&format!("remove {}", path.display()), &e));
+            }
+            held = true;
+        }
+        if held {
+            removed = removed.saturating_add(1);
+        }
+    }
+    // Deepest first. Removing a directory that still holds something fails, and that
+    // failure is the check: such a directory stays.
+    subdirs.sort();
+    let mut at = subdirs.len();
+    while at > 0 {
+        at -= 1;
+        holding.check()?;
+        let _ = std::fs::remove_dir(&subdirs[at]);
+    }
+    Ok(removed)
 }
 
 /// Syncs one repository under the lease, fetching through `fetcher` when one is given,
@@ -332,11 +647,12 @@ pub fn sync_one(
     repo: &RepoConfig,
     fetcher: Option<&mut Fetcher>,
 ) -> RepoSync {
-    let done = match sync_repo(root_dir, config, repo, fetcher) {
+    let mut asked_at: Option<i64> = None;
+    let done = match sync_repo(root_dir, config, repo, fetcher, &mut asked_at) {
         Ok(done) => done,
         Err(e) => RepoSync { repo_id: repo.id.clone(), error: Some(e.message), ..RepoSync::default() },
     };
-    crate::remote::record_sync(root_dir, &done, store::now_unix());
+    crate::remote::record_sync(root_dir, &repo.url, &done, asked_at, store::now_unix());
     done
 }
 
@@ -524,11 +840,16 @@ fn sync_repo(
     config: &Config,
     repo: &RepoConfig,
     fetcher: Option<&mut Fetcher>,
+    asked_at: &mut Option<i64>,
 ) -> Result<RepoSync> {
     let mut report = RepoSync { repo_id: repo.id.clone(), ..RepoSync::default() };
     let mirror = store::mirror_path(root_dir, &repo.id);
     if let Some(fetcher) = fetcher {
         fetch_mirror(root_dir, repo, &mirror, fetcher, &mut report)?;
+        if report.fetched {
+            // When the remote answered: indexing what it sent can take long.
+            *asked_at = Some(store::now_unix());
+        }
     }
     if !mirror.join("HEAD").exists() {
         return Err(not_indexed(&format!(
@@ -579,7 +900,9 @@ fn sync_repo(
 
     // Is anything to do? A ref moved, came or went, the order changed, or a file a
     // head names is gone.
-    let mut changed = old.heads.len() != targets.len();
+    // An index of another size limit is replaced also when no tracked ref is left to
+    // index: it is not this config's.
+    let mut changed = rebuilt || old.heads.len() != targets.len();
     for (at, (name, commit)) in targets.iter().enumerate() {
         match old.heads.get(at) {
             Some(head) => {

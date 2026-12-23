@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use exo_git_rt::Oid;
 
-use crate::shared::err::{Result, io};
+use crate::shared::err::{Result, internal, io};
 use crate::shared::store::{RepoState, index_dir, repo_dir, state_magic};
 
 /// Writes a file whole: a temporary file beside it (`<name>.<process id>.tmp`), renamed
@@ -147,6 +147,18 @@ impl Lease {
             Err(_) => return false,
         };
         mine.dev() == named.dev() && mine.ino() == named.ino()
+    }
+
+    /// Fails when the lease is no longer held. A pass asks right before it deletes the
+    /// index of a repository: what is at the path after `index/` was deleted may be the
+    /// new holder's (the reference's `Lease::check`).
+    #[unconfined]
+    #[partial]
+    pub fn check(&self) -> Result<()> {
+        if self.still_held() {
+            return Ok(());
+        }
+        Err(internal("index/ was deleted during the pass, and the lease with it"))
     }
 }
 

@@ -34,6 +34,9 @@ pub struct Session<'a> {
     pub caller: Option<&'a Caller>,
     /// The client's reported name and version, once known.
     pub client: Option<&'a str>,
+    /// Why the `exograph.toml` on disk is not in force, when the server goes on with the
+    /// last good one: `server.config_error`, left out when it is `None`.
+    pub config_error: Option<&'a str>,
 }
 
 /// Matches one path segment against a pattern in which `*` stands for any run of
@@ -273,10 +276,13 @@ pub fn status(
             .field("chain", strings(&caller.chain.to_strings()))
             .field("identity_trust", caller.trust.as_str());
     }
-    let server = server
+    let mut server = server
         .field("vaults", strings(&readable_vaults(config, session.caller)))
-        .field("write_vaults", strings(&writable_vaults(config, session.caller)))
-        .build();
+        .field("write_vaults", strings(&writable_vaults(config, session.caller)));
+    if let Some(why) = session.config_error {
+        server = server.field("config_error", why);
+    }
+    let server = server.build();
 
     let totals = ObjectBuilder::new()
         .field("repos", ids.len())

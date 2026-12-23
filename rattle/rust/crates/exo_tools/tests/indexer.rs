@@ -115,7 +115,7 @@ fn a_server_clones_then_follows_its_remote_over_http() {
     let config = Config::load(&root).unwrap();
 
     let source = exo_tools::Source::new();
-    source.start_serving(&root, &config);
+    source.start_serving(&root, &config, &std::sync::Arc::new(exo_cli::Follow::new(&root, &config)));
     assert_eq!(source.open(&root, &config).role(), "indexer");
     let first = git(&work, &["rev-parse", "main"]).trim().to_string();
     wait_for("the first pass clones and indexes", || indexed_head(&root).as_deref() == Some(first.as_str()));

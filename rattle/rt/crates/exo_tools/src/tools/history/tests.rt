@@ -315,6 +315,7 @@ impl<'a> Pair<'a> {
                 caller: self.native_caller.as_ref(),
                 client: None,
                 role: "reader",
+                config_error: None,
             };
             let rt_args = rt_map(args);
             let rt_given = rt_map(given);

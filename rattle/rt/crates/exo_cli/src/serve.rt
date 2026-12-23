@@ -19,6 +19,7 @@ use exo_mcp_rt::http::{Host, Hosted, Settings};
 use exo_mcp_rt::stdio::{self, End};
 use exo_mcp_rt::{Catalog, ServerInfo};
 
+use crate::follow::Follow;
 use crate::status::VERSION;
 use crate::tools::{SessionTools, ToolSet, ToolSource, root_texts, without_root};
 
@@ -102,11 +103,13 @@ pub fn serve_stdio<S: ToolSource, R: Read + Drop, W: Write + Drop, L: Write + Dr
     log: &mut L,
 ) -> Result<()> {
     let catalog = contract_catalog()?;
-    source.start_serving(root_dir, &config);
+    // One list of repositories for the session and the indexer thread (issue #329).
+    let follow = Arc::new(Follow::new(root_dir, &config));
+    source.start_serving(root_dir, &config, &follow);
     let set = source.open(root_dir, &config);
     let mut log = Prefixed::new(log);
     let _ = log.write_all(crate::seam::serving_line(&root_dir.display().to_string(), set.role()).as_bytes());
-    let mut tools = SessionTools::new(catalog, root_dir, config, set);
+    let mut tools = SessionTools::new(catalog, root_dir, config, set).following(follow, true);
     let ended = stdio::serve(input, output, &mut log, server_info(), caller.as_ref(), &mut tools);
     source.stop_serving();
     match ended {
@@ -214,12 +217,22 @@ pub struct CliHost<S: ToolSource, L: Log> {
     catalog: Arc<Catalog>,
     source: S,
     log: L,
+    /// The `[[repo]]` list every session of this server follows, and its indexer thread.
+    follow: Arc<Follow>,
 }
 
 impl<S: ToolSource, L: Log> CliHost<S, L> {
+    /// The host of a server that starts on `root_dir` with `config`.
     #[unconfined]
-    pub fn new(root_dir: &Path, catalog: Arc<Catalog>, source: S, log: L) -> CliHost<S, L> {
-        CliHost { root_dir: root_dir.to_path_buf(), roots: root_texts(root_dir), catalog, source, log }
+    pub fn new(root_dir: &Path, config: &Config, catalog: Arc<Catalog>, source: S, log: L) -> CliHost<S, L> {
+        CliHost {
+            root_dir: root_dir.to_path_buf(),
+            roots: root_texts(root_dir),
+            catalog,
+            source,
+            log,
+            follow: Arc::new(Follow::new(root_dir, config)),
+        }
     }
 }
 
@@ -256,7 +269,9 @@ impl<S: ToolSource, L: Log> Host for CliHost<S, L> {
         match crate::init::load_config(&self.root_dir) {
             Ok(config) => {
                 let set = self.source.open(&self.root_dir, &config);
-                SessionTools::new(self.catalog.clone(), &self.root_dir, config, set)
+                // The caller of each request is judged by the file as it is then, and a
+                // bad file refuses the request, so nothing refused is ever reported here.
+                SessionTools::new(self.catalog.clone(), &self.root_dir, config, set).following(self.follow.clone(), false)
             }
             Err(e) => SessionTools::broken(self.catalog.clone(), &self.root_dir, &e.message()),
         }
@@ -349,7 +364,7 @@ impl<S: ToolSource, L: Log> HttpServer<S, L> {
                 return Err(Error::io(crate::seam::listen_on(addr), e));
             }
         };
-        let host = CliHost::new(root_dir, catalog, source, log);
+        let host = CliHost::new(root_dir, &**config, catalog, source, log);
         let settings = Settings::contract(server_info(), server.local_addr().ip(), &extra);
         let hosted = Arc::new(Hosted::new(host, settings));
         let removed = hosted.prune();
@@ -388,7 +403,7 @@ impl<S: ToolSource, L: Log> HttpServer<S, L> {
         let HttpServer { server, hosted, allow_remote, root_dir, config } = self;
         let local = server.local_addr();
         let source = &hosted.host().source;
-        source.start_serving(&root_dir, &config);
+        source.start_serving(&root_dir, &config, &hosted.host().follow);
         let role = source.open(&root_dir, &config).role();
         hosted.host().log.line(&crate::seam::http_serving_line(&root_dir.display().to_string(), role, &local.to_string()));
         let over = Arc::new(Over { done: Mutex::new(false) });

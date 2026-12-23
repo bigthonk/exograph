@@ -4,7 +4,11 @@
 //! ```text
 //! serve
 //! └── the indexer thread (background.rt)
+//!     ├── every tick:       read exograph.toml again; a changed [[repo]] list is in force
 //!     ├── with the lease:   sync everything once, then every tick
+//!     │   ├── the [[repo]] list changed            -> sync each repository added or
+//!     │   │                                           changed, drop the index of each
+//!     │   │                                           one removed
 //!     │   ├── [fetch] poll_seconds have passed     -> remote::poll, sync each
 //!     │   │                                           repository that is behind
 //!     │   ├── a failing repository is due again    -> sync it
@@ -19,17 +23,29 @@
 //! long pass delays the next vault check, which costs no answer: a session builds the
 //! notes index from the files whenever the stored one is not of the files as they are.
 //! A remote that stalls is given up after `exo_smart_rt`'s 30-second stall timeout.
+//!
+//! **Following the config** (issue #329, the reference's `Indexer::follow_config` and
+//! `sync_changed`). Every process reads `exograph.toml` again at each tick, through the
+//! [`Follow`] it shares with its sessions. The lease holder acts on a changed list at
+//! that tick, not at the next poll. It deletes the index of what is no longer listed,
+//! so a process that has the lease does not index, or delete, before it has found its
+//! list to be that of the file on disk, twice ([`Indexer::confirm_lease`]): it may have
+//! missed the last good list, and would delete what its own lacks. Until then it
+//! leaves the lease to a process that has, and serves as a reader.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use exo_cli_rt::follow::same_repos;
+use exo_cli_rt::{CONFIG_SETTLE, Follow};
 use exo_config_rt::{AgentConfig, Config, RepoConfig};
 
 use crate::indexing::background::Background;
 use crate::indexing::files::Lease;
 use crate::indexing::remote::{Lister, holds, poll};
 use crate::indexing::report::RepoSync;
-use crate::indexing::sync::{sync_one, sync_vault};
+use crate::indexing::sync::{remove_unlisted, sync_one, sync_vault};
 use crate::shared::err::{Result, internal};
 use crate::shared::store;
 
@@ -52,11 +68,22 @@ pub fn tick_seconds(poll_seconds: u64) -> u64 {
     }
 }
 
+/// The longest `[fetch] poll_seconds` a wait is counted from: a year, which can still
+/// be added to the time it is now.
+pub const LONGEST_POLL_SECONDS: u64 = 31_536_000;
+
 /// How long a repository that has now failed `count + 1` times in a row waits for its
-/// next try: `poll_seconds` times 1, 2, 4, 8, ... up to [`LONGEST_BACKOFF_SECONDS`]
-/// (or `poll_seconds`, if that is longer).
+/// next try (the reference's `Indexer::backoff`): `poll_seconds`, at least 1 and at
+/// most [`LONGEST_POLL_SECONDS`], times 1, 2, 4, 8, ... up to
+/// [`LONGEST_BACKOFF_SECONDS`] (or that `poll_seconds`, if it is longer).
 pub fn backoff_seconds(poll_seconds: u64, count: u32) -> u64 {
-    let poll = if poll_seconds < 1 { 1 } else { poll_seconds };
+    let poll = if poll_seconds < 1 {
+        1
+    } else if poll_seconds > LONGEST_POLL_SECONDS {
+        LONGEST_POLL_SECONDS
+    } else {
+        poll_seconds
+    };
     let longest = if poll > LONGEST_BACKOFF_SECONDS { poll } else { LONGEST_BACKOFF_SECONDS };
     let times: u64 = match count {
         0 => 1,
@@ -138,6 +165,16 @@ pub struct Indexer<L: Lister> {
     root_dir: PathBuf,
     config: Config,
     lease: Option<Lease>,
+    /// The `[[repo]]` list of this process, which its sessions follow too.
+    follow: Arc<Follow>,
+    /// Why the `exograph.toml` on disk is not in force, as the last look found it.
+    refused: Option<String>,
+    /// Whether the last look found the list in force to be that of the file on disk.
+    current: bool,
+    /// True once this process, while it held the lease, found its list of repositories
+    /// to be that of the file on disk. Before that another holder may have indexed by a
+    /// newer list, and a pass would delete what this one lacks.
+    confirmed: bool,
     /// Asks the remotes, and clones and fetches mirrors when it is a
     /// [`crate::indexing::sync::Fetcher`].
     lister: L,
@@ -146,10 +183,24 @@ pub struct Indexer<L: Lister> {
     /// True once every repository and the vaults went through a first pass.
     synced: bool,
     last_poll: Option<Instant>,
+    /// True when a full pass that is owed does not wait for the poll: files of the
+    /// index went, or the config changed. Any such pass that begins, even one that then
+    /// fails, has answered it.
+    at_once: bool,
+    /// Repositories `exograph.toml` added or changed since the last pass over them,
+    /// each once.
+    changed: Vec<String>,
+    /// True when `exograph.toml` stopped listing a repository whose index may still be
+    /// on disk.
+    unlisted: bool,
     /// In repository id order.
     failing: Vec<Failing>,
     /// Repositories whose note "indexed as it is on disk" was already logged.
     noted: Vec<String>,
+    /// What passes between the two looks of [`Indexer::confirm_lease`] in the place of
+    /// the pause ([`CONFIG_SETTLE`]), when a test puts an edit of the config there. It
+    /// is handed the root.
+    between_looks: Option<fn(&Path)>,
 }
 
 impl<L: Lister + Drop> Drop for Indexer<L> {
@@ -159,20 +210,38 @@ impl<L: Lister + Drop> Drop for Indexer<L> {
 }
 
 impl<L: Lister> Indexer<L> {
-    pub fn new(root_dir: &Path, config: Config, lease: Option<Lease>, lister: L, log: fn(&str)) -> Indexer<L>
+    /// An indexer of `root_dir` that starts with `config` and follows `follow`, the
+    /// `[[repo]]` list of its process, which its server's sessions follow too.
+    pub fn new(
+        root_dir: &Path,
+        config: Config,
+        lease: Option<Lease>,
+        follow: Arc<Follow>,
+        lister: L,
+        log: fn(&str),
+    ) -> Indexer<L>
     where
         fn(&str): Unconditional,
+        fn(&Path): Unconditional,
     {
         Indexer {
             root_dir: root_dir.to_path_buf(),
             config,
             lease,
+            follow,
+            refused: None,
+            current: true,
+            confirmed: false,
             lister,
             log,
             synced: false,
             last_poll: None,
+            at_once: false,
+            changed: Vec::new(),
+            unlisted: false,
             failing: Vec::new(),
             noted: Vec::new(),
+            between_looks: None,
         }
     }
 
@@ -211,28 +280,56 @@ impl<L: Lister> Indexer<L> {
             // locks the new file is the indexer now; this process asks like any other.
             (self.log)("the lock file of the indexer lease is gone; giving the lease up and asking again");
             self.lease = None;
+            self.confirmed = false;
             background.set_indexer(false);
             self.synced = false;
-            self.last_poll = None;
+            self.at_once = true;
+            // Should this process be the next holder, it builds everything again,
+            // whatever failed before; and should it be another, this one does not see
+            // which of them recover.
+            self.failing = Vec::new();
         }
+        self.follow_config();
         if self.lease.is_none() {
             match Lease::try_acquire(&self.root_dir) {
                 Ok(Some(lease)) => {
                     self.lease = Some(lease);
-                    background.set_indexer(true);
-                    (self.log)("took the indexer lease; this process indexes now");
+                    // Read under the lease: from now on nobody else indexes.
+                    self.confirmed = false;
+                    self.follow_config();
                 }
-                Ok(None) => return,
+                Ok(None) => {
+                    // Its holder catches up; a full pass comes first if this process
+                    // ever takes over.
+                    self.caught_up();
+                    return;
+                }
                 Err(e) => {
+                    self.caught_up();
                     (self.log)(format!("could not ask for the indexer lease: {}", e.message).as_str());
                     return;
                 }
             }
         }
+        // Not even a vault pass before that. Another process may be able to read the
+        // file, so the lease is free until the next tick.
+        if !self.confirmed {
+            if !self.confirm_lease(background) {
+                self.lease = None;
+                self.caught_up();
+                return;
+            }
+            (self.log)("took the indexer lease; this process indexes now");
+        }
         if !self.synced {
             // A first pass that failed is tried again at the pace of the poll, not at
-            // every tick: it fetches every repository.
-            if self.poll_due() {
+            // every tick: it fetches every repository. One with a very long poll does
+            // not wait as long for what is owed.
+            let long = match &self.last_poll {
+                Some(at) => at.elapsed() >= Duration::from_secs(LONGEST_BACKOFF_SECONDS),
+                None => false,
+            };
+            if self.at_once || self.poll_due() || long {
                 self.first_sync(background);
             }
             // The vault does not wait for a first pass that keeps failing.
@@ -241,22 +338,215 @@ impl<L: Lister> Indexer<L> {
             }
             return;
         }
-        if self.poll_due() {
+        self.sync_changed(background);
+        // Unless that failed and a full pass is owed: a later tick does it.
+        if self.synced && self.poll_due() {
             self.poll_remotes(background);
         }
         self.retry(background);
         self.check_vault();
     }
 
+    /// Confirms the list under the lease this process holds: whether the list in force
+    /// is that of the file, now and again after a pause ([`CONFIG_SETTLE`]). A file
+    /// that is being saved can hold, for a moment, just what this process knew before.
+    /// What it found before it had the lease counts for neither look. Only then is the
+    /// process the indexer, for its sessions too. False without a lease, and when the
+    /// lock file went during the pause.
+    #[unconfined]
+    #[partial]
+    pub fn confirm_lease(&mut self, background: &Background) -> bool {
+        if self.lease.is_none() {
+            return false;
+        }
+        let confirmed = match self.confirm_first() {
+            Some(list) => {
+                match self.between_looks {
+                    Some(between) => between(&self.root_dir),
+                    None => std::thread::sleep(CONFIG_SETTLE),
+                }
+                self.confirm_second(list.as_slice())
+            }
+            None => false,
+        };
+        if confirmed {
+            let held = match &self.lease {
+                Some(lease) => lease.still_held(),
+                None => false,
+            };
+            if held {
+                background.set_indexer(true);
+                self.confirmed = true;
+            }
+        }
+        self.confirmed
+    }
+
+    /// The first look of [`Indexer::confirm_lease`]: the list in force, when it is the
+    /// file's.
+    #[unconfined]
+    #[partial]
+    pub(crate) fn confirm_first(&mut self) -> Option<Vec<RepoConfig>> {
+        self.follow_config();
+        if !self.current {
+            return None;
+        }
+        Some(self.config.repos.clone())
+    }
+
+    /// The second look of [`Indexer::confirm_lease`], after the pause.
+    #[unconfined]
+    #[partial]
+    pub(crate) fn confirm_second(&mut self, list: &[RepoConfig]) -> bool {
+        self.follow_config();
+        self.current && same_repos(self.config.repos.as_slice(), list)
+    }
+
+    /// Reads `exograph.toml` again ([`Follow::refresh`]) and notes what the passes of
+    /// this tick have to catch up with. A process without the lease does it too: its
+    /// list is current when it takes the lease over.
+    #[unconfined]
+    #[partial]
+    fn follow_config(&mut self) {
+        let before = self.config.repos.clone();
+        let looked = self.follow.refresh(&mut self.config.repos);
+        self.current = looked.current;
+        let told = match (&looked.refused, &self.refused) {
+            (Some(now), Some(known)) => now.as_str() == known.as_str(),
+            (None, None) => true,
+            _ => false,
+        };
+        if !told {
+            match &looked.refused {
+                Some(why) => (self.log)(
+                    format!("exograph.toml changed and cannot be used, so the last good one stays in force: {why}")
+                        .as_str(),
+                ),
+                None => (self.log)("exograph.toml can be used again"),
+            }
+            self.refused = looked.refused.clone();
+        }
+        if looked.changes.is_empty() {
+            return;
+        }
+        (self.log)(
+            format!(
+                "the repositories of exograph.toml changed: {} added or changed, {} removed",
+                looked.changes.changed.len(),
+                looked.changes.removed.len()
+            )
+            .as_str(),
+        );
+        for id in looked.changes.changed.iter() {
+            self.note_change(before.as_slice(), id.as_str());
+        }
+        for id in looked.changes.removed.iter() {
+            self.note_change(before.as_slice(), id.as_str());
+        }
+        // A pass that failed waits for the poll; one over a new list does not.
+        self.at_once = true;
+        if !looked.changes.removed.is_empty() {
+            self.unlisted = true;
+        }
+        let mut changed: Vec<String> = Vec::with_capacity(self.changed.len().saturating_add(looked.changes.changed.len()));
+        for id in self.changed.iter() {
+            if !holds(looked.changes.removed.as_slice(), id.as_str()) {
+                changed.push(id.clone());
+            }
+        }
+        for id in looked.changes.changed.iter() {
+            if !holds(changed.as_slice(), id.as_str()) {
+                changed.push(id.clone());
+            }
+        }
+        self.changed = changed;
+    }
+
+    /// What a change of the repository `id` in the config means for its failures:
+    /// `before` is the list before the change.
+    #[unconfined]
+    #[partial]
+    fn note_change(&mut self, before: &[RepoConfig], id: &str) {
+        let mut old_url: Option<&str> = None;
+        for repo in before.iter() {
+            if repo.id.as_str() == id {
+                old_url = Some(repo.url.as_str());
+            }
+        }
+        let new_url = match self.config.repo(id) {
+            Some(repo) => Some(repo.url.as_str()),
+            None => None,
+        };
+        let same_url = match (old_url, new_url) {
+            (Some(old), Some(new)) => old == new,
+            (None, None) => true,
+            _ => false,
+        };
+        let now = Instant::now();
+        let mut kept: Vec<Failing> = Vec::with_capacity(self.failing.len());
+        for failing in self.failing.iter() {
+            if failing.repo_id.as_str() != id {
+                kept.push(failing.clone());
+            } else if same_url {
+                // The same remote is asked for other refs: at once.
+                kept.push(Failing { repo_id: failing.repo_id.clone(), count: 0, retry_at: now });
+            }
+            // Else what is known of it was of another remote, or nobody asks.
+        }
+        self.failing = kept;
+    }
+
+    /// Forgets the config changes a pass has caught up with.
+    #[unconfined]
+    #[partial]
+    fn caught_up(&mut self) {
+        self.changed = Vec::new();
+        self.unlisted = false;
+    }
+
+    /// Syncs what `exograph.toml` added or changed, and drops from the index what it no
+    /// longer lists, without waiting for the next poll.
+    #[unconfined]
+    #[partial]
+    fn sync_changed(&mut self, background: &Background) {
+        let mut ids: Vec<String> = Vec::with_capacity(self.changed.len());
+        for id in self.changed.iter() {
+            if self.config.repo(id.as_str()).is_some() {
+                ids.push(id.clone());
+            }
+        }
+        if ids.is_empty() && !self.unlisted {
+            return;
+        }
+        self.at_once = false;
+        // Unless this pass does its work, a full one is owed, at the pace of the poll,
+        // as after a first pass that failed.
+        self.caught_up();
+        self.synced = false;
+        let polled = self.last_poll;
+        self.last_poll = Some(Instant::now());
+        if self.sync(ids.as_slice(), background) {
+            self.synced = true;
+            self.last_poll = polled;
+        }
+    }
+
     #[unconfined]
     #[partial]
     fn first_sync(&mut self, background: &Background) {
+        self.at_once = false;
         self.last_poll = Some(Instant::now());
+        // One that failed lately waits for its turn ([`Indexer::retry`]), so that a
+        // remote which stalls does not hold up a pass that is owed for another reason.
+        let waiting = self.backing_off();
         let mut ids: Vec<String> = Vec::with_capacity(self.config.repos.len());
         for repo in self.config.repos.iter() {
-            ids.push(repo.id.clone());
+            if !holds(waiting.as_slice(), repo.id.as_str()) {
+                ids.push(repo.id.clone());
+            }
         }
         if self.sync(ids.as_slice(), background) {
+            self.caught_up();
             self.synced = true;
             self.last_poll = Some(Instant::now());
         }
@@ -273,7 +563,7 @@ impl<L: Lister> Indexer<L> {
             skip.push(failing.repo_id.clone());
         }
         let polled = match &self.lease {
-            Some(lease) => poll(&self.root_dir, &self.config, lease, skip.as_slice(), &mut self.lister),
+            Some(lease) => poll(&self.root_dir, &self.config, lease, skip.as_slice(), &mut self.lister, Some(background)),
             None => return,
         };
         for failed in polled.failed.iter() {
@@ -281,7 +571,9 @@ impl<L: Lister> Indexer<L> {
             self.note_outcome(failed.0.as_str(), true);
         }
         if !polled.behind.is_empty() {
-            self.sync(polled.behind.as_slice(), background);
+            // A pass that could not do all its work leaves a full one owed, as after a
+            // first pass that failed (the reference's `Indexer::poll`).
+            self.synced = self.sync(polled.behind.as_slice(), background);
         }
     }
 
@@ -306,8 +598,11 @@ impl<L: Lister> Indexer<L> {
         }
     }
 
-    /// Syncs the repositories named, in config order, then the vaults. False when it
-    /// was stopped or the vaults could not be indexed.
+    /// Syncs the repositories named, in config order, then the vaults, and deletes the
+    /// index of each repository the config no longer lists. False when it was stopped,
+    /// the vaults could not be indexed or such an index could not be deleted. Nothing
+    /// is deleted in a pass whose vaults could not be indexed, as the reference's pass
+    /// ends at that failure: the pass stays owed, and the one that works deletes.
     #[unconfined]
     #[partial]
     fn sync(&mut self, ids: &[String], background: &Background) -> bool {
@@ -315,13 +610,29 @@ impl<L: Lister> Indexer<L> {
         if background.stopped() {
             return false;
         }
+        let mut done = true;
         match sync_vault(&self.root_dir, &self.config) {
-            Ok(_) => true,
+            Ok(_) => {}
             Err(e) => {
                 (self.log)(format!("could not index the vault: {}", e.message).as_str());
-                false
+                return false;
             }
         }
+        let removed = match &self.lease {
+            Some(lease) => remove_unlisted(&self.root_dir, &self.config, lease),
+            None => return false,
+        };
+        match removed {
+            Ok(_) => {}
+            Err(e) => {
+                (self.log)(
+                    format!("could not remove the index of a repository that is no longer listed: {}", e.message)
+                        .as_str(),
+                );
+                done = false;
+            }
+        }
+        done
     }
 
     #[unconfined]
@@ -454,6 +765,34 @@ impl<L: Lister> Indexer<L> {
             out.push((failing.repo_id.clone(), failing.count));
         }
         out
+    }
+
+    /// What is owed: whether the first pass is still to do, how many repositories the
+    /// config added or changed since the last pass over them, and whether an index
+    /// that is no longer listed may be on disk.
+    #[cfg(test)]
+    #[unconfined]
+    #[partial]
+    pub(crate) fn owed(&self) -> (bool, usize, bool) {
+        (!self.synced, self.changed.len(), self.unlisted)
+    }
+
+    #[cfg(test)]
+    #[unconfined]
+    #[partial]
+    pub(crate) fn has_lease(&self) -> bool {
+        self.lease.is_some()
+    }
+
+    /// Puts `between` where the pause between the two looks of a confirmation is.
+    #[cfg(test)]
+    #[unconfined]
+    #[partial]
+    pub(crate) fn set_between_looks(&mut self, between: fn(&Path))
+    where
+        fn(&Path): Unconditional,
+    {
+        self.between_looks = Some(between);
     }
 
     /// Repositories that failed lately and are not due for another try yet.

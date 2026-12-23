@@ -59,7 +59,7 @@ reference's rule: it does not limit code by caller either.
 <root>/index/rattle-v1/
     sync.lock                                         the indexer lease (flock): held by `sync` for its run, by a server while it serves
     repos/<repo id>/state                             indexed heads in tracked order, counts, max_text_bytes, rules version
-    repos/<repo id>/remote                            what the remote was last seen at, and the last failure (`lag_seconds`)
+    repos/<repo id>/remote                            which URL it is of (`source`, the SHA-256 of the URL), what that remote was last seen at, and the last failure (`lag_seconds`)
     repos/<repo id>/blobs                             the contents of all tracked trees (for new/removed counts)
     repos/<repo id>/facts/r<rules>/..                 exo_code's cache: one record per content
     repos/<repo id>/refs/<16 hex>/graph-<commit>      exo_graph::encode
@@ -137,7 +137,7 @@ runs removed nothing, as now).
 | state with no head | `not_indexed` "repository X has no indexed ref yet" | same |
 | mirror moved since the last sync | tools answer from the **indexed** head; a commit the mirror has and no index holds resolves through `tracked_ref_reaching` as in the reference | same |
 | an index file of a head missing or unreadable | `not_indexed` "the index of repository X cannot be read (...); run `exograph sync`" | the reference deletes and rebuilds a damaged shard when it is the indexer; a reader answers an error |
-| `max_text_bytes` changed in the config | next sync rebuilds the repository's index, its history included, and reports its contents as new | same idea (parser set / meta mismatch) |
+| `max_text_bytes` changed in the config | next sync rebuilds the repository's index, its history included, and reports its contents as new; also when the config then tracks no ref the mirror has, so that the index of the other limit does not stay | same idea (parser set / meta mismatch) |
 | `exo_code::RULES_VERSION` differs from the state's | `not_indexed` "has not been indexed yet" until the next sync, which rebuilds | same idea |
 | vault files changed since sync, or never synced | **the session builds the notes index in memory from the files as they are** and serves it; nothing is written | the reference reads its catalog as of the last sync and the files as they are now, and reports notes as unindexed before the first sync |
 
@@ -158,19 +158,128 @@ of its catalog (`poll_remotes_except`, the `state` columns of `repo_ref`, the
   server opens its first session: it takes the lease when it is free (the process is
   then the `indexer`: the `serving` line, `status.server.role`) and starts the indexer
   thread (`indexer::start`). `exograph sync` cannot take it while a server holds it and
-  is refused: "another exograph process is indexing this root; it holds
-  index/rattle-v1/sync.lock". `exograph call` never takes it. `Lease::still_held`
+  is refused in the reference's words since it has `exograph repo` (contract row 105,
+  `sync::lease_held`): "another exograph process is indexing this root (it holds
+  index/rattle-v1/sync.lock), so nothing was synced here. If that is a running server,
+  there is no need to: it takes up a change of exograph.toml within seconds, ...".
+  The lease is asked for before `--repo` is looked up, as in the reference, so beside
+  a holder an id that is not configured is answered with the same refusal.
+  `exograph call` never takes it. `Lease::still_held`
   compares the device and inode of the locked file with the path's: after
   `rm -rf index/` the holder gives the lease up and asks again, as the reference's does.
 - **The loop** (`Indexer::tick`, every `[fetch] poll_seconds`, at most 5 s): without
   the lease, try to take it; with it, sync every repository and the vaults once (again
   at the pace of the poll until that works), then every `poll_seconds` ask the remotes
-  (`remote::poll`) and sync the repositories that are behind, sync the first failing
-  repository whose pause is over (`poll_seconds` times 2, 4, 8, ... up to 15 minutes; a
-  failing repository is not polled), and index the vaults when their stamp changed.
+  (`remote::poll`) and sync the repositories that are behind (a pass that could not do
+  all its work leaves a full pass owed, as the reference's `Indexer::poll` does), sync
+  the first failing repository whose pause is over (`indexer::backoff_seconds`:
+  `poll_seconds` times 2, 4, 8, ... up to 15 minutes, the poll itself counted as at
+  most `LONGEST_POLL_SECONDS`, a year, as the reference clamps it; a failing
+  repository is not polled), and index the vaults when their stamp changed.
   Syncs fetch through `exo_fetch` as `exograph sync` does and log what the reference
   logs (`indexed <repo>: N ref(s) moved, M new file content(s)`, `could not sync ...`,
   `could not ask the remote of ...`, `took the indexer lease; ...`).
+- **Following the config** (issue #329, contract row 104; the reference's
+  `Indexer::follow_config`, `sync_changed` and `remove_unlisted_shards`). Every tick
+  begins with `Follow::refresh` of `exo_cli`, which the process's sessions share: a
+  changed `[[repo]]` list is in force from then on, and a file that cannot be used
+  leaves the last good list (logged once: "exograph.toml changed and cannot be used, so
+  the last good one stays in force: ...", then "exograph.toml can be used again"). The
+  lease holder syncs each repository the file added or changed at that tick, not at the
+  next poll, and deletes the index of each one it no longer lists
+  (`sync::remove_unlisted`; a mirror is never touched). What it deletes under
+  `repos/<repo id>/` is what the indexer writes there and nothing else: the files
+  `state`, `remote` and `blobs`, the temporary file one of them is written through
+  (`state.<process id>.tmp`, the id in decimal digits; `sync::is_repo_file`), the
+  directories `facts` and `refs` with all that is in them, and then the directories
+  left empty. `facts` and `refs` are an index's only in a directory that holds one of
+  those files (`sync::holds_an_index`): an id may have a segment of that name
+  (`a/refs/x`), and under a directory with no such file the two names are segments
+  like any other, which the pass goes through. Only a regular file counts, and only a
+  regular file of those names is deleted: the indexer writes no other, so a link (or a
+  socket, a device) named `state`, `remote` or `blobs` says nothing of the directory
+  it is in and stays where it is. `state` goes first, then the two
+  directories, then the other files (`sync::state_first`): what a deletion that was
+  cut short leaves is then no index that a reader opens, and still has the files by
+  which the next pass knows its directories and finishes it. Where `state` is the only
+  such file (no index the indexer wrote: it writes `blobs` before `state`), it goes
+  after the directories instead, so that the next pass finishes that deletion too.
+  (Directories that a first
+  sync left with no file beside them, because it ended before it wrote one, are not
+  taken for an index and stay when their repository is dropped.) The lease is asked
+  again (`sync::Holding`) before each file and each directory that goes, also inside
+  `facts` and `refs`: after `rm -rf index/` what is at a path may be the next
+  holder's. What is a symbolic link when its directory is listed is not followed, and
+  neither is `repos` when it is a link itself: nothing is deleted through it, be it
+  an index kept elsewhere or anything else. (A directory that
+  is replaced by a link after it was listed would be: `index/` is its owner's alone,
+  and who can do that there can delete the link's target as well.) `exograph sync`
+  deletes them too, and when an index could not be deleted
+  its report has the reference's `catalog_error` (the JSON key only then) and is not
+  `ok`; the repositories were synced all the same. Nothing is deleted in a pass whose
+  vaults could not be indexed, by `sync` or by a server: the reference's pass ends at
+  that failure, before it deletes, so a repository that is listed again before a pass
+  works still has its index, and the pass that works deletes. A pass over a new list
+  that fails leaves a full pass owed, at the pace of the poll. Because it deletes, a process that
+  has the lease does not index before it has found its list to be that of the file,
+  twice with `CONFIG_SETTLE` between (`Indexer::confirm_lease`; the pause is
+  `between_looks`, which a test replaces by an edit of the file): until then it gives
+  the lease back at every tick and is a reader. A session closes the repositories the
+  list no longer has before each call (`Views::keep_listed`) and opens a repository
+  anew when its index has other heads, also under a state file of the same length and
+  time (`Views::repo` asks `RepoView::is_current`, as the reference compares the
+  heads). A view that outlived a sync still answers from what it had loaded of the
+  index it opened, and so still says of a commit of that index which of its refs it is
+  on; a part it had not loaded and that the sync swept is `not_indexed`, once
+  ("Atomicity").
+  `support::tracked_ref_reaching` asks `is_current` before and after it looks a commit
+  up in what is on disk now, so that a commit only the replacement index holds is not
+  put on a ref of the index before, nor an error of files that went away under the
+  view reported as one of the index. No test makes those two interleave: it would need
+  a hook between the two reads, and the function is checked by reading.
+- **Which URL** (`remote.rs`, the `source` line of the remote file; the reference's
+  `url` column of `repo`). The record says which URL it is of, as the SHA-256 of the
+  URL: a URL can hold a password, and the line only has to tell one URL from another.
+  It is one record, written in one rename, so what is known of a remote and which
+  remote that was cannot disagree. A writer keeps of the record on disk only what is
+  of the URL it asked (`RemoteState::of_url`, in `record_sync`, `poll_one` and the
+  record of a poll that failed): what a record of another URL saw of the refs tells
+  it nothing, and neither does what one saw that has no such line, which an earlier
+  build wrote while the config may have said any URL. So the answers of one remote
+  are never written down under the URL of another: not when the first contact with
+  the new one fails, and not when the record changed while the remote was asked (the
+  poll reads it again when the remote has answered, and applies the same rule). A
+  failure is not of a URL: it is the repository's, as the reference keeps its
+  `sync_error:<repository>` row through a change of the URL and clears only what the
+  refs were seen at. It stays, with the time it began, also through a `sync
+  --no-fetch` of the new URL, and `status` goes on saying since when. Three things
+  end it, whichever URL the record was of: a fetch that worked, a remote that answered
+  a poll, and a sync that indexed the mirror of a URL this build cannot fetch from
+  (`unfetched`: it did what this build can, and says nothing of the remote).
+  The record is written after the heads and best effort (`record_sync`), as it was
+  before this change: when that write fails the old record stays, under its old URL,
+  beside the heads of the new sync. While the config has the new URL, `status` shows
+  none of the refs that record holds; a failure in it is the repository's and goes on
+  counting, as above. Should the config go back to the old URL before a record is
+  written, `status` shows what that remote was last seen at beside the heads that were
+  indexed from the other one, and counts the repository as behind where the two
+  differ, until the sync that the change of URL brings
+  (`a_record_that_could_not_be_written_stays_of_its_own_url`).
+  A record that cannot be read (a mode that someone changed) is read as no record, as
+  before this change, and the next writer replaces it: a failure it held is not
+  carried over, since nothing of it could be read.
+  While the config has another URL for the id than the record
+  (`RemoteState::is_of_another`, `remote::moved`), the index of the old URL is served,
+  `status` shows nothing of what the refs of the remote before were seen at and
+  counts the repository as behind, and the poll says it is behind without asking: it
+  leaves that record as it is, and the sync that follows replaces it. A record
+  without the line has not moved, for `status` and for the poll, which asks its
+  remote; the first sync or poll writes a record of its own URL in its place. A build
+  from before the line reads a record that has it as no record: nothing checked yet,
+  until it writes its own.
+- **When a fetch was checked.** `record_sync` takes the time the remote answered
+  (`sync_repo` notes it right after the fetch, the reference's `asked_at`), so
+  `checked_at` and the lag are not later by the time the indexing took.
 - **The remote file** (`remote.rs`): per indexed ref, the commit the remote was seen at,
   when, and since when it is ahead; and the last failure with the time the run of
   failures began. `sync::sync_one` records each repository's sync in it
@@ -188,7 +297,9 @@ of its catalog (`poll_remotes_except`, the `state` columns of `repo_ref`, the
   seconds since it was first seen ahead otherwise (at least 1); a repository whose last
   sync or check failed is behind, with a lag of at least the time since the failure.
   `max_lag_seconds` and `behind` follow. At `detailed`, a checked ref also has `remote`
-  and `checked_at`.
+  and `checked_at`. Of a repository whose URL changed (above) the failure stays in
+  force and only what its refs were seen at is hidden: the reference keeps a
+  repository's failure (`sync_errors`) apart from its ref states, and drops only those.
 
 ## Hosted commits
 
@@ -310,6 +421,78 @@ passes in, `Source::new().with_vault_git(git)`; cargo's `exograph` passes
    - No damaged-file repair: a file of the index that cannot be read is
      `not_indexed` for the tools (above), and a later pass writes it again when its
      head moves; `rm -rf index/` rebuilds everything.
+12. **A running server follows the `[[repo]]` list of `exograph.toml`** ("The
+   indexer", issue #329), as the reference does since its PR 339, which is after the
+   tag `legacy-rust-final`: the tag serves the list it started with until it is
+   restarted, and its `exograph sync` beside a server says only "another exograph
+   process is indexing this root; it holds index/lease.lock". Against the reference as
+   it is on `main`, what differs is:
+   - The refusal of `exograph sync` names this build's lock file,
+     `index/rattle-v1/sync.lock`, and leaves out the reference's aside on servers of
+     its release 0.1.0, which this build never was.
+   - A pass other than the deletion of an unlisted index does not ask whether the
+     lease is still held before each write (see "Atomicity" above: after
+     `rm -rf index/` a running pass may write files the next holder writes again).
+     The deletion does, file by file.
+   - There is no retry thread and no "given up" state: a repository the file added
+     whose sync fails backs off like any other (11), and a change of its URL forgets
+     how often it failed in a row and how long it waits, a change of its refs makes
+     it due at once. (Since when it fails is in its record, and stays: "Which URL".)
+   - A changed URL is known by the `source` line of the remote file, not by a catalog
+     row. A record that an earlier build of this program wrote has none, so a URL
+     changed while that build served is not seen as moved; the next sync or poll
+     writes a record with the line and keeps of the one without only its failure
+     ("Which URL").
+   - A sync of one repository (`sync --repo`) writes nothing about another. So the
+     record of a repository whose URL was changed and changed back with no sync of
+     it in between still counts: it is of that URL, and says what that URL was seen
+     at and when. The reference's catalog pass notes the URL of every repository at
+     every sync, also of those `--repo` leaves out, so there the repository has
+     moved once more and what was known of its remote is gone.
+   - A server is handed the parsed file, and `Follow::new` reads the text for it a
+     moment later, where the reference is handed the text it parsed. When the file
+     changed in that moment to one with other repositories, or cannot be read, the
+     server knows no text: its first look then takes a file that lists the
+     repositories it started with for the one it started with at one read, and an
+     edit taken back to the starting text between the two reads of that look is
+     looked at once more, a tick or a call later (difference 19 of `exo_cli`).
+   - `sync --repo` asks for the lease before it looks the id up, as the reference
+     does. Its JSON has `catalog_error` when an index of an unlisted repository could
+     not be deleted; there is no catalog, so that is all the key ever says.
+   - The layout puts the index of `a/refs/x` inside the `refs` directory of `a`, and
+     of `a/facts/x` inside its `facts`, where both ids were indexed. Where a config
+     lists `a` and drops such an id, the pass leaves what is under the listed
+     repository's `facts` and `refs` alone, and the sync of `a` sweeps its `refs` as
+     it did before this change. The other way round, where it drops `a` and lists
+     `a/refs/x`, it deletes `a`'s `state`, `remote`, `blobs` and `facts`, and leaves
+     what was `a`'s in its `refs`, the directory that leads to the listed
+     repository's index. And where it drops `a` while an unlisted `a/facts/x` is
+     there, that index goes with `a`'s `facts`, whatever else its directory holds.
+     Where no repository `a` was indexed, such ids are deleted as any other
+     (`an_index_under_a_segment_named_refs_or_facts_is_deleted_as_any_other`). The
+     layout is from before this change.
+   - The layout also puts the index of `a/state/x` under the path of `a`'s file
+     `state` (and so with `remote` and `blobs`). Where a config drops an indexed `a`
+     and lists such an id in its place, the first sync of the new one fails, because
+     the file is in the way; the pass then deletes `a`'s index, and the retry (or the
+     next `exograph sync`) indexes it. The reference's shard files do not collide.
+   - The record of a remote is written best effort after the heads, and one that
+     cannot be read is read as none ("Which URL"): the reference keeps both in its
+     catalog, in one transaction with the heads.
+   - A session of an HTTP server that could not load the config when it was opened
+     (the file was bad at that moment, after the request's own check read a good one)
+     answers every call with that failure, also once the file is good: `CliHost::open`
+     has no config to give such a session, which is so since before this change. The
+     client opens another session. A stdio session and a session that was opened on a
+     good file keep the last good list.
+   - The tools of a hosted session are called with the people and agents of the
+     config that was on disk when the session was opened (`CliHost::open` loads it
+     then): the reference reads them per request since before its PR 339, and this
+     build's MCP route never did. Within a session only the `[[repo]]` list follows,
+     here as there.
+   - With the in-process transport (the Rattle build), a repository at a local path or
+     an SSH URL is indexed from its mirror as it is on disk (1), whether the file
+     added it or changed its URL.
 
 ## The differential harness
 
@@ -476,6 +659,34 @@ called one by one: the first pass, the backoff, a moved mirror, a new note, `ind
 deleted, a reader that writes nothing) and
 `a_server_is_the_indexer_until_it_stops_and_another_then_takes_over` (two `Source`s,
 their threads, the role in `status`, the lease handed over and given back).
+Following the config (issue #329) is in `src/tests/follow.rs`: the reference's
+scenarios of PR 339 on the indexer and the tools (an added, a changed and a removed
+repository, a file that is bad at a tick, the two looks before the lease with an edit
+between them or the lease lost between them, over the index of a repository the
+first look does not list, a moved URL and its one record, a writer that keeps of a
+record only what is of its URL, also when the record is replaced while the remote is
+asked, a moved repository that still fails, an index of another limit with no
+tracked ref left, the names that are files of an index, a pass that loses the lease
+part way and takes `state` first, a link named as a file of an index, an index with
+nothing but its `state`, an index that cannot be deleted in `sync`'s report
+and at a poll, a poll that fails while the server stops, a failing repository whose
+refs change while a pass is owed, an indexer that goes on indexing under a bad file,
+a record that could not be written, the pause of a confirmation as a server takes it,
+the waits, a view under an unchanged stamp, and a `status` that
+fails). The sessions of these tests are opened on the indexer's `Background`, so the
+role they report is the process's. Four parts need a directory that the user cannot
+delete from; where that cannot be had (root) they print `SKIPPED, not run: ...` and
+the rest of the test runs. `crates/exograph/tests/follow.rs` runs the binary: three
+stdio servers on one root through an added repository, a file that is no config
+(twice, each with its own warning lines) and a removed one, where the first call
+after each edit is `status` in one process, as in the reference's test, and a search
+in the other two, and the searches are asked with no scope as the reference asks
+them and with `code`; a `status` with a named pipe in the place of the record, which
+shows that the record is read before the heads; a server that takes the lease over after a changed URL
+and changed refs; refs that change alone, where the old ones are served until the
+entry is synced; and one HTTP server with two sessions, its 503 and the refusal of
+`sync`. `crates/exograph/tests/repo_command.rs` changes the file with
+`exograph repo add` and `remove` under three running servers.
 `tests/indexer.rs` (cargo only, skipped without git or python3) runs a server's
 indexer against `git http-backend` behind exo_smart's `gen/server.py`: the first pass
 clones, and after a push upstream a poll through the real `Fetcher` (`ls-refs`) sees

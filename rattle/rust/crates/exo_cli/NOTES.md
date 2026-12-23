@@ -54,14 +54,15 @@ pub trait ToolSource: Send + Sync + 'static {
     fn open(&self, root_dir: &Path, config: &Config) -> Self::Set;   // one per session
     fn sync(&self, root_dir: &Path, config: &Config, fetch: bool, repo: Option<&str>)
         -> Option<Result<SyncDone, ToolError>> { None }               // `exograph sync`
-    fn start_serving(&self, root_dir: &Path, config: &Config) {}     // `serve` starts
+    fn start_serving(&self, root_dir: &Path, config: &Config, follow: &Arc<Follow>) {} // `serve` starts
     fn stop_serving(&self) {}                                         // `serve` is over
     fn remote_refs(&self, url: &str, names: &[&str])
         -> Option<Result<RemoteRefs, String>> { None }                // `exograph repo add`
 }
 pub struct RemoteRefs { pub has: Vec<bool>, pub default_branch: Option<String> }
 pub struct SyncDone { pub report: Value, pub notes: Vec<String> }
-pub struct SessionInfo<'a> { pub root_dir: &'a Path, pub config: &'a Config }
+pub struct SessionInfo<'a> { pub root_dir: &'a Path, pub config: &'a Config,
+                             pub config_error: Option<&'a str> }
 ```
 
 - `Some(answer)`: the set's answer. `SessionTools` sorts its keys, cuts it to 256 KiB
@@ -83,6 +84,36 @@ refusal above.
 neither. The crate `exo_tools` takes the indexer lease and runs its indexer thread
 there. `a_server_starts_the_sources_background_work_first_and_stops_it_last` tests the
 order.
+
+**Following `exograph.toml`** (`follow.rs`, issue #329, contract row 104; the
+reference's `Root::refresh_repos`). A server makes one `Follow` when it starts and
+hands it to `start_serving` and to every session (`SessionTools::following`).
+`Follow::new` reads the file and keeps its text as the one the server started from,
+when that text lists the repositories of the config it was handed. Before
+each tool call a session asks `Follow::refresh`, and the source's indexer asks at each
+of its ticks: the file is read again, and when its text changed, parses, and a second
+read `CONFIG_SETTLE` (50 ms) later finds the same text, its `[[repo]]` list is in force
+for the whole process. The file is read through `exo_config`'s `Config::read`, which
+refuses what is not a regular file (a pipe would block the server), and
+`Follow::refresh_from` is `refresh` with the reads and the pause handed in
+(`ConfigText`), for tests of what happens between the two reads; that `refresh`
+itself takes the pause is `refresh_waits_for_a_changed_file_to_settle`, which times
+it over a real file and has an editor finish the file within it. Only that list
+follows. What belongs to the process (the poller's pace, the limits of the index) stays
+as it was when the server started, and so does the identity of a stdio session, with
+the people and agents it was checked against. A session of an HTTP server has those
+from the file as it was when the session was opened (`CliHost::open` loads the config
+then), not from the start of the server, and the request that opens or uses it is
+checked against the file as it is at that request. A file that cannot be read or does not parse changes nothing, and
+`Looked::refused` says why on one line: at most 500 characters, without the lines of
+the file a TOML error quotes, and with `<root>` for the root's path
+(`follow::one_line`). A stdio session hands that to the set as
+`SessionInfo::config_error`, and `status` shows it as `server.config_error`; a session
+of an HTTP server does not, because that server reads the whole file again for every
+request and refuses the request while it is bad (`503`, "internal: the server's config
+cannot be read"). `Looked::current` is false while the file is bad or in the middle of
+a change, which is what keeps a process from indexing by a list it could not confirm
+(`exo_tools`' NOTES.md, "The indexer").
 
 `NoTools` answers `None` to everything and is what `skeleton/src/main.rs` runs with. The crate
 that implements the eight tools writes a `ToolSource` and a `main` of its own:
@@ -214,14 +245,14 @@ added (difference 18).
 
 ## Layout
 
-About 8,300 lines without tests, where the conventions ask for about 1,000. It splits
-into three crates, the first two without IO:
+About 8,600 lines without tests, where the conventions ask for about 1,000. It splits
+into three crates, the first two without IO but for what the last column says:
 
 | Would-be crate | Modules | Lines | IO |
 |---|---|---|---|
 | arguments and clients | `args`, `clients` | 1,153 | `clients`: the JSON config files, at the edge |
 | answers | `fit`, `status`, `tools` | 1,119 | `tools::root_texts` resolves one path |
-| program | `api`, `demo`, `events`, `init`, `repo`, `serve`, `run`, `lib`, `main` | about 6,000 | everything |
+| program | `api`, `demo`, `events`, `follow`, `init`, `repo`, `serve`, `run`, `lib`, `main` | about 6,300 | everything (`follow` reads `exograph.toml`, sleeps and holds a lock) |
 
 ## Public API
 
@@ -244,6 +275,8 @@ repo::{add_repo(root, value, refs, id, cwd, tools, runner) -> Added{repo, notes}
 tools::{ToolSet, ToolSource (remote_refs -> RemoteRefs{has, default_branch}), SyncDone, SessionInfo, NoTools,
         SessionTools, not_built, tool_error,
         root_texts, without_root, public_error}
+follow::{Follow::{new, refresh, refresh_from}, ConfigText, Looked{changes, refused, current},
+         RepoChanges{changed, removed}, one_line, CONFIG_SETTLE, CONFIG_ERROR_MAX_CHARS}
 serve::{serve_stdio, serve_http, HttpServer::{bind, local_addr, stopper, run}, HttpStopper::stop,
         CliHost, Log, StderrLog, Shutdown, NoSignals, bind_addresses, allowed_hosts, now_unix, Prefixed}
 run::{run_main(args, default_root, platform, stdin, &mut out, &mut err) -> u8,
@@ -378,9 +411,32 @@ which the skeleton never is.
       URL is added. `remove` and `list` are complete in every build.
     `repo_tests.rs` has the original's unit tests with git and the remote played by
     fakes; `exograph/tests/repo_command.rs` runs the program with the system's git,
-    as the original's `tests/repo_command.rs` does. Its first test starts the server
-    after the change, where the original's keeps three running: a running server of
-    this program reads `exograph.toml` at its start.
+    as the original's `tests/repo_command.rs` does, its first test with three servers
+    running while the file changes (difference 19).
+19. **A running server follows the `[[repo]]` list of `exograph.toml`** (#329; "The
+    seam for the tools crate"). The reference does since its PR 339, which is after
+    the tag: the tag serves the list it started with until it is restarted, and its
+    `status` has no `server.config_error`. Only the list follows, here as there; which
+    config a session has the rest from is said under "The seam for the tools crate"
+    (a stdio session from the start of the server, a hosted one from when it was
+    opened, which is older than this change: `exo_tools`' difference 12). Against the
+    reference as it is on `main` one thing of the following itself differs in this
+    crate: the reference is handed the text of the file it parsed, and a server here is handed the parsed file and reads the text a moment
+    later (`Follow::new`). It keeps that text as its starting text when it lists the
+    repositories of the config it was handed, and then every look compares texts, the
+    first one too (`a_server_knows_the_text_it_started_from`). When the file changed
+    in that moment to other repositories, or cannot be read, the server knows no
+    text: its first look takes a file that lists the repositories it started with
+    for the file it started with at one read, and an edit that is taken back to the
+    starting text between the two reads of that first look is looked at once more, a
+    call or a tick later (`the_first_look_knows_the_file_the_server_started_with`).
+    Both cases are in the native build's
+    `differential_two_reads_of_a_changed_file_match_the_twin`, which runs both
+    builds. What differs in the indexer is `exo_tools`' difference 12.
+    `exograph/tests/follow.rs` runs the reference's scenarios against the program,
+    `exograph/tests/repo_command.rs` changes the file with `exograph repo add` and
+    `remove` under three running servers, and `tests/follow_pipe.rs` has the config
+    that is a pipe.
 
 ## std APIs
 

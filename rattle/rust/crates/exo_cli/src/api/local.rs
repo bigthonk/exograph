@@ -49,7 +49,7 @@ pub(crate) fn serve<S: ToolSource, R: Runner, D: Shutdown>(
     shutdown.listen()?;
     let server = bind(port)?;
     let addr = server.local_addr();
-    let host = CliHost::new(&root.dir, contract_catalog()?, source, StderrLog);
+    let host = CliHost::new(&root.dir, &root.config, contract_catalog()?, source, StderrLog);
     let settings = Settings::contract(server_info(), addr.ip(), &[]);
     let hosted = Arc::new(Hosted::new(host, settings));
     let source = &hosted.host().source;
@@ -59,7 +59,7 @@ pub(crate) fn serve<S: ToolSource, R: Runner, D: Shutdown>(
             .map_err(|e| Error::internal(e.to_string()))?
     );
     let digest = exo_hash::sha256(token.as_bytes());
-    source.start_serving(&root.dir, &root.config);
+    source.start_serving(&root.dir, &root.config, &hosted.host().follow);
     let role = source.open(&root.dir, &root.config).role();
     let actor = caller.actor().to_string();
     let handler = Inspector::new(hosted.clone(), Some(Local { caller, digest }));

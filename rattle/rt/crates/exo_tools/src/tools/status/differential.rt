@@ -82,6 +82,23 @@ const FILES: &[&str] = &[
     "exo_tools remote 1\nref 1 + 0101010101010101010101010101010101010101 a\nend\n",
     "exo_tools remote 1\nref 1 - 0101010101010101010101010101010101010101 a b \nend\n",
     "", "\n", "end\n", "exo_tools remote 1", "exo_tools remote 1\n",
+    // Which URL the file is of: one mark of 64 lower-case hex digits, anywhere before
+    // the end.
+    "exo_tools remote 1\nsource 02020202020202020202020202020202020202020202020202020202020202ab\nend\n",
+    "exo_tools remote 1\nsource 02020202020202020202020202020202020202020202020202020202020202ab\nerror 30 git: HTTP 503: unavailable\nref 90 - 0101010101010101010101010101010101010101 refs/heads/main\nend\n",
+    "exo_tools remote 1\nerror 30 x\nref 90 - 0101010101010101010101010101010101010101 refs/heads/main\nsource 02020202020202020202020202020202020202020202020202020202020202ab\nend\n",
+    "exo_tools remote 1\nsource 02020202020202020202020202020202020202020202020202020202020202ab\nsource 02020202020202020202020202020202020202020202020202020202020202ab\nend\n",
+    "exo_tools remote 1\nsource 02020202020202020202020202020202020202020202020202020202020202ab\nref 1 - 0101010101010101010101010101010101010101 a\nsource 02020202020202020202020202020202020202020202020202020202020202ab\nend\n",
+    "exo_tools remote 1\nsource 020202020202020202020202020202020202020202020202020202020202ab\nend\n",
+    "exo_tools remote 1\nsource 02020202020202020202020202020202020202020202020202020202020202ab0\nend\n",
+    "exo_tools remote 1\nsource 02020202020202020202020202020202020202020202020202020202020202AB\nend\n",
+    "exo_tools remote 1\nsource 02020202020202020202020202020202020202020202020202020202020202ag\nend\n",
+    "exo_tools remote 1\nsource\nend\n",
+    "exo_tools remote 1\nsource \nend\n",
+    "exo_tools remote 1\nsource  02020202020202020202020202020202020202020202020202020202020202ab\nend\n",
+    "exo_tools remote 1\nsource 02020202020202020202020202020202020202020202020202020202020202ab \nend\n",
+    "exo_tools remote 1\nsource 02020202020202020202020202020202020202020202020202020202020202ab x\nend\n",
+    "exo_tools remote 1\nend\nsource 02020202020202020202020202020202020202020202020202020202020202ab\n",
 ];
 
 /// Characters a damaged file is made of.
@@ -184,6 +201,15 @@ fn states(rng: &mut Rng) -> Vec<(remote::RemoteState, twin::RemoteState)> {
         }
         out.push((ours, theirs));
     }
+    // Each of them once more, saying which URL it is of. They come after the others and
+    // draw nothing, so the states without a mark are the ones this test always had.
+    for at in 0..out.len() {
+        let (mut ours, mut theirs) = (out[at].0.clone(), out[at].1.clone());
+        let url = ["", "https://example.test/acme/tiny.git", "../upstream/é.git"][at % 3];
+        ours.source = Some(remote::url_mark(url));
+        theirs.source = Some(twin::url_mark(url));
+        out.push((ours, theirs));
+    }
     out
 }
 
@@ -253,6 +279,7 @@ fn marked(k: i64) -> twin::RemoteState {
             behind_since: None,
         }],
         error: Some((k, format!("failed {k}"))),
+        source: None,
     }
 }
 
@@ -287,7 +314,19 @@ fn a_repositorys_file_is_read_as_the_twin_reads_it() {
     std::fs::create_dir_all(repos.join("x\\")).unwrap();
     std::fs::write(repos.join("x\\").join("remote"), twin::encode(&marked(41))).unwrap();
     std::fs::write(repos.join("remote"), twin::encode(&marked(42))).unwrap();
+    // States that say which URL they are of, beside the ones above that say none.
+    let of_a_url = ["example.test/acme/marked", "m/n"];
+    for (k, id) in of_a_url.iter().enumerate() {
+        let mut state = marked(k as i64 + 50);
+        state.source = Some(twin::url_mark(&format!("https://example.test/{k}.git")));
+        twin::write(&dir, id, &state).unwrap();
+        let read = remote::read(&dir, id);
+        assert_eq!(read.source, state.source, "{id:?}");
+        assert_eq!(read.error, Some((k as i64 + 50, format!("failed {}", k + 50))), "{id:?}");
+        assert_eq!(read.refs.len(), 1, "{id:?}");
+    }
     let mut asked: Vec<&str> = ids.to_vec();
+    asked.extend(of_a_url);
     asked.extend([
         "", "/", "./x", "x/.", "x/..", "../repos/x", "x//", "x\\", "/x", "missing", "example.test/acme",
         "example.test/acme/tiny/", "example.test//acme/tiny", "\u{0}invalid",
