@@ -1393,14 +1393,11 @@ impl Indexer {
             let old = before.iter().find(|repo| repo.id == *id);
             let new = self.root.config.repo(id);
             if old.map(|repo| &repo.url) != new.map(|repo| &repo.url) {
-                // What is known of it was of another remote. That a failure was over by
-                // then stays true.
+                // What is known of it was of another remote, or nobody asks. That a failure
+                // was over by then stays true until the catalog has it.
                 self.failing.remove(id);
-                match (new, self.recovered.get_mut(id)) {
-                    (Some(_), Some(asked_at)) => *asked_at = None,
-                    _ => {
-                        self.recovered.remove(id);
-                    }
+                if let Some(asked_at) = self.recovered.get_mut(id) {
+                    *asked_at = None;
                 }
             } else if let Some(failing) = self.failing.get_mut(id) {
                 // The same remote is asked for other refs: at once, and if it fails
@@ -1526,16 +1523,21 @@ impl Indexer {
             // The config dropped or replaced its entry, or the lease was lost: the
             // result counts for nothing, and the passes after this see to what is
             // listed now, a full pass that is owed at once.
-            if let Some(repo) = self.root.config.repo(&done.repo_id) {
-                // One that had committed before that, under this lease: what its remote
-                // answered holds, and it was the end of the failure.
-                if done.error.is_none()
-                    && lease.still_held()
-                    && self.retry_url.as_ref() == Some(&repo.url)
-                {
+            let listed = self.root.config.repo(&done.repo_id);
+            // One that had committed before that, under this lease, was the end of the
+            // failure. What its remote answered holds if that is still the one to ask.
+            if let Some(asked) = self.retry_url.take()
+                && done.error.is_none()
+                && lease.still_held()
+            {
+                let same = listed.is_some_and(|repo| repo.url == asked);
+                if same {
                     self.failing.remove(&done.repo_id);
-                    self.recovered.insert(done.repo_id.clone(), done.asked_at);
                 }
+                let asked_at = done.asked_at.filter(|_| same);
+                self.recovered.insert(done.repo_id.clone(), asked_at);
+            }
+            if listed.is_some() {
                 self.changed.insert(done.repo_id);
             } else {
                 self.unlisted = true;
@@ -1596,7 +1598,8 @@ impl Indexer {
 
     /// How long to wait after a failure that `before` others came before.
     fn backoff(&self, before: u32) -> Duration {
-        let poll = Duration::from_secs(self.root.config.poll_seconds.max(1));
+        // At most a year, which can still be added to the time it is now.
+        let poll = Duration::from_secs(self.root.config.poll_seconds.clamp(1, 365 * 86_400));
         poll.saturating_mul(1u32 << before.min(10))
             .min(LONGEST_BACKOFF.max(poll))
     }
@@ -3242,9 +3245,40 @@ mod tests {
         ));
         indexer.follow_config();
         assert_eq!(indexer.recovered.get("x/one"), Some(&None));
+        // That there was one is kept even when the repository is not listed for a while,
+        // until the catalog knows.
         write(head.to_string());
         indexer.follow_config();
-        assert!(indexer.recovered.is_empty());
+        assert_eq!(indexer.recovered.get("x/one"), Some(&None));
+        indexer.tick();
+        assert!(indexer.synced && indexer.recovered.is_empty());
+
+        // A retry that had committed when the URL changed ended the failure as well.
+        write(format!("{head}{first}"));
+        indexer.tick();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        indexer.given_up = Arc::default();
+        indexer.retrying = Some(("x/one".into(), done_rx));
+        indexer.retry_url = Some(one.url());
+        let conn = crate::store::Catalog::open_rw(&t.root).unwrap().conn;
+        crate::store::db::record_sync_error(&conn, "x/one", 1000, "it stalls").unwrap();
+        let done = RepoSync {
+            repo_id: "x/one".into(),
+            fetched: true,
+            asked_at: Some(2000),
+            ..Default::default()
+        };
+        done_tx.send(done).unwrap();
+        let nowhere = tmp.path().join("nowhere").to_str().unwrap().to_string();
+        write(format!("{head}{}", table("x/one", nowhere, "[\"HEAD\"]")));
+        indexer.tick();
+        let recorded = crate::store::db::sync_errors(&conn).unwrap()["x/one"].0;
+        assert_eq!(recorded, indexer.failing["x/one"].since);
+        assert!(recorded > 2000);
+
+        // The longest pace the config takes does not overflow a time to try again.
+        indexer.root.config.poll_seconds = i64::MAX as u64;
+        assert!(Instant::now().checked_add(indexer.backoff(20)).is_some());
     }
 
     /// A repository that failed while the catalog could not be written: the next pass that
