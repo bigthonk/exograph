@@ -3,9 +3,12 @@
 // Back, by keyboard alone, and on a narrow display. And a new person's first step, from an
 // empty root to Setup.
 
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import type { Locator, Page } from '@playwright/test';
 
-import { removeRoot, run, startUi, tempRoot, type UiServer } from './support/exograph.ts';
+import { removeRoot, run, startUi, sync, tempRoot, type UiServer } from './support/exograph.ts';
 import { expect, expectAccessible, open, test } from './support/test.ts';
 import { HANDBOOK } from './support/vaults.ts';
 
@@ -142,6 +145,52 @@ test.describe('one note across the views', () => {
   });
 });
 
+/**
+ * What is wrong with how the tab bar shows that it goes on: a side past which a tab is out
+ * of sight is marked and fades, no other side is, and the current tab is clear of the fade.
+ */
+function tabBarProblems(tabs: Locator): Promise<string[]> {
+  return tabs.evaluate((bar) => {
+    const FADE = 24;
+    const box = bar.getBoundingClientRect();
+    const boxes = [...bar.querySelectorAll('a')].map((a) => a.getBoundingClientRect());
+    const hidden = [
+      boxes.some((b) => b.left < box.left - 1) ? 'left' : '',
+      boxes.some((b) => b.right > box.right + 1) ? 'right' : '',
+    ]
+      .join(' ')
+      .trim();
+    const marked = bar.getAttribute('data-more') ?? '';
+    const problems: string[] = [];
+    if (marked !== hidden) {
+      problems.push(`tabs are out of sight on "${hidden}", and the bar marks "${marked}"`);
+    }
+    // The fade is a mask over the bar itself, so it stays put while the tabs scroll.
+    const mask = getComputedStyle(bar).maskImage;
+    if ((mask !== 'none') !== (marked !== '')) problems.push(`marked "${marked}", mask ${mask}`);
+    for (const side of ['left', 'right']) {
+      if (marked.includes(side) !== mask.includes(`linear-gradient(to ${side}`)) {
+        problems.push(`the ${side} side: marked "${marked}", mask ${mask}`);
+      }
+    }
+    const current = bar.querySelector('[aria-current="page"]')?.getBoundingClientRect();
+    if (!current) problems.push('no current tab');
+    else {
+      if (marked.includes('left') && current.left < box.left + FADE) {
+        problems.push(`the current tab starts at ${String(current.left)}, under the fade`);
+      }
+      if (marked.includes('right') && current.right > box.right - FADE) {
+        problems.push(`the current tab ends at ${String(current.right)}, under the fade`);
+      }
+    }
+    return problems;
+  });
+}
+
+/** An address with no space to break at, as a drift reason names it. */
+const ANCHOR =
+  'code://example.test/acme/payments/src/billing/reconcile.rs#Ledger.reconcile_pending@bf11ab6321f2831be5390fdd71ab0bb2edbd9ed5';
+
 test.describe('on a narrow display', () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
@@ -169,6 +218,13 @@ test.describe('on a narrow display', () => {
       const tab = tabs.getByRole('link', { name: title });
       await expect(tab).toHaveAttribute('aria-current', 'page');
       await expect(tab, `the ${title} tab is in sight`).toBeInViewport({ ratio: 0.95 });
+      // The bar says where it goes on: seven tabs do not fit, so some side always fades.
+      await expect
+        .poll(() => tabBarProblems(tabs), { message: `the tab bar on ${title}` })
+        .toEqual([]);
+      // The first tab has nothing before it, the last nothing after it.
+      const side = title === 'Atlas' ? /^right$/ : title === 'Setup' ? /^left$/ : /left|right/;
+      await expect(tabs).toHaveAttribute('data-more', side);
       const spill = await page.evaluate(
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
       );
@@ -247,9 +303,87 @@ test.describe('on a narrow display', () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await open(page, world.alice, '/status');
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(
-      page.getByRole('navigation', { name: 'Views' }).getByRole('link', { name: 'Status' }),
-    ).toBeInViewport({ ratio: 0.95 });
+    const tabs = page.getByRole('navigation', { name: 'Views' });
+    await expect(tabs.getByRole('link', { name: 'Status' })).toBeInViewport({ ratio: 0.95 });
+    await expect.poll(() => tabBarProblems(tabs)).toEqual([]);
+    // Wide enough for every tab, still below the sidebar's width: no side fades.
+    await page.setViewportSize({ width: 760, height: 844 });
+    await expect(tabs).not.toHaveAttribute('data-more');
+    await expect.poll(() => tabBarProblems(tabs)).toEqual([]);
+  });
+
+  test('a scroll of the bar by hand moves the fade to the sides that go on', async ({
+    page,
+    world,
+  }) => {
+    await open(page, world.alice, '/atlas');
+    const tabs = page.getByRole('navigation', { name: 'Views' });
+    await expect(tabs).toHaveAttribute('data-more', 'right');
+    await tabs.evaluate((bar) => {
+      bar.scrollLeft = bar.scrollWidth;
+    });
+    await expect(tabs).toHaveAttribute('data-more', 'left');
+    await tabs.evaluate((bar) => {
+      bar.scrollLeft = 120;
+    });
+    await expect(tabs).toHaveAttribute('data-more', 'left right');
+    // Only the bar's own padding scrolled away: every tab is still whole.
+    await tabs.evaluate((bar) => {
+      bar.scrollLeft = 6;
+    });
+    await expect(tabs).toHaveAttribute('data-more', 'right');
+  });
+
+  test('a drift reason with a long code:// address wraps inside its card', async ({ page }) => {
+    const root = tempRoot('drift-reason');
+    let server: UiServer | undefined;
+    try {
+      run(['init', '--root', root, '--name', 'alice', '--no-clients']);
+      // An anchor into a repository the root does not mirror: unresolved, so in the queue.
+      const vault = join(root, 'vaults', 'person', 'alice');
+      mkdirSync(vault, { recursive: true });
+      writeFileSync(
+        join(vault, 'reconcile.md'),
+        `---\ntitle: Reconcile\n---\n\n# Reconcile\n\n## Observations\n\n- [risk] Pending entries are settled by ${ANCHOR} #stated\n`,
+      );
+      sync(root);
+      server = await startUi(root, 'person:alice');
+      await open(page, server, '/review');
+      await expect(heading(page, 'Review')).toBeVisible();
+      const card = page.getByRole('article', { name: 'reconcile' });
+      const reason = card.getByText(`unresolved ${ANCHOR}`, { exact: true });
+      await expect(reason).toBeVisible();
+      // Every line box of the reason, to its last character, is inside the card.
+      const out = await reason.evaluate((element) => {
+        const within = element.closest('article')?.getBoundingClientRect();
+        if (!within) return ['no card'];
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const lines = [...range.getClientRects()];
+        const outside = lines
+          .filter((r) => r.left < within.left || r.right > within.right)
+          .map((r) => `${String(r.left)} to ${String(r.right)}`);
+        return lines.length > 1 ? outside : ['the reason is on one line'];
+      });
+      expect(out, 'parts of the reason outside its card').toEqual([]);
+      await expect(reason).toBeInViewport({ ratio: 1 });
+      // Neither the window nor the view scrolls sideways to show the rest.
+      const spill = await page.evaluate(() => {
+        const main = document.querySelector('#main');
+        return [
+          document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          (main?.scrollWidth ?? 0) - (main?.clientWidth ?? 0),
+        ];
+      });
+      expect(spill).toEqual([0, 0]);
+      await expect(
+        page.getByRole('navigation', { name: 'Views' }).getByRole('link', { name: 'Review' }),
+      ).toBeInViewport({ ratio: 0.95 });
+      await expectAccessible(page, 'the Review inbox on a narrow display');
+    } finally {
+      await server?.stop();
+      removeRoot(root);
+    }
   });
 });
 

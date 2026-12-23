@@ -68,6 +68,20 @@ function Sidebar({ hrefOf }: { hrefOf: (path: string) => string }) {
   );
 }
 
+/** The sides of the bar past which a tab, or part of one, is out of sight. */
+function hiddenTabs(bar: HTMLElement): { left: boolean; right: boolean } {
+  const first = bar.firstElementChild?.getBoundingClientRect();
+  const last = bar.lastElementChild?.getBoundingClientRect();
+  if (!first || !last) return { left: false, right: false };
+  const box = bar.getBoundingClientRect();
+  // The tabs, not the bar's own padding: an edge is a fraction of a pixel off at some
+  // zoom levels, never a whole one.
+  return {
+    left: Math.min(first.left, last.left) < box.left - 1,
+    right: Math.max(first.right, last.right) > box.right + 1,
+  };
+}
+
 /** The same views, under the top bar on narrow screens, where the sidebar is hidden. */
 function TabBar({ hrefOf }: { hrefOf: (path: string) => string }) {
   const { key } = useLocation();
@@ -94,33 +108,64 @@ function TabBar({ hrefOf }: { hrefOf: (path: string) => string }) {
       observer.disconnect();
     };
   }, [key]);
+  // A side with tabs out of sight fades out, so the bar is seen to go on: with seven
+  // views a phone shows about four. A side where the tabs end stays sharp.
+  const [hidden, setHidden] = useState({ left: false, right: false });
+  useEffect(() => {
+    const element = bar.current;
+    if (!element) return;
+    const measure = () => {
+      const now = hiddenTabs(element);
+      setHidden((was) => (was.left === now.left && was.right === now.right ? was : now));
+    };
+    element.addEventListener('scroll', measure, { passive: true });
+    // Reports once when it starts to observe, and again whenever the bar or a tab changes
+    // width: the window, or a badge that comes in late.
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    observer?.observe(element);
+    for (const tab of element.children) observer?.observe(tab);
+    return () => {
+      element.removeEventListener('scroll', measure);
+      observer?.disconnect();
+    };
+  }, []);
   return (
-    <nav
-      ref={bar}
-      aria-label="Views"
-      className="flex shrink-0 gap-1 overflow-x-auto border-b border-line bg-surface p-2 md:hidden"
-    >
-      {FEATURES.map((feature) => {
-        const Icon = feature.icon;
-        return (
-          <NavLink
-            key={feature.id}
-            to={hrefOf(feature.path)}
-            className={({ isActive }) =>
-              `relative flex min-h-8 shrink-0 items-center gap-2 rounded-md px-3 py-1 text-sm ${
-                isActive
-                  ? `${CURRENT} before:inset-x-2 before:bottom-0 before:h-0.5`
-                  : 'font-medium text-fg-muted hover:text-fg'
-              }`
-            }
-          >
-            <Icon size={16} />
-            {feature.title}
-            {feature.badge ? <feature.badge /> : null}
-          </NavLink>
-        );
-      })}
-    </nav>
+    // The line and the surface are the frame's, so they do not fade with the tabs.
+    <div className="shrink-0 border-b border-line bg-surface md:hidden">
+      <nav
+        ref={bar}
+        aria-label="Views"
+        data-more={
+          [hidden.left ? 'left' : '', hidden.right ? 'right' : ''].join(' ').trim() || undefined
+        }
+        // The scroll padding keeps the current tab, when it is brought into sight, clear of
+        // a fading edge: 32px, wider than the 24px fade.
+        className={`flex scroll-px-8 gap-1 overflow-x-auto p-2 ${
+          hidden.left ? 'mask-l-from-[calc(100%-24px)]' : ''
+        } ${hidden.right ? 'mask-r-from-[calc(100%-24px)]' : ''}`}
+      >
+        {FEATURES.map((feature) => {
+          const Icon = feature.icon;
+          return (
+            <NavLink
+              key={feature.id}
+              to={hrefOf(feature.path)}
+              className={({ isActive }) =>
+                `relative flex min-h-8 shrink-0 items-center gap-2 rounded-md px-3 py-1 text-sm ${
+                  isActive
+                    ? `${CURRENT} before:inset-x-2 before:bottom-0 before:h-0.5`
+                    : 'font-medium text-fg-muted hover:text-fg'
+                }`
+              }
+            >
+              <Icon size={16} />
+              {feature.title}
+              {feature.badge ? <feature.badge /> : null}
+            </NavLink>
+          );
+        })}
+      </nav>
+    </div>
   );
 }
 

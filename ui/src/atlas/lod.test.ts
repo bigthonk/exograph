@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fitBounds, type Camera } from './camera';
 import { answerFromWorld, makeFixtureWorld, type FixtureWorld } from './fixture';
 import { noteKey, type Island } from './layout';
-import { lodFor, planFrame, type FrameState } from './lod';
+import { keptInside, lodFor, planFrame, type FrameState, type Label } from './lod';
 import {
   NO_FILTERS,
   buildScene,
@@ -186,6 +186,74 @@ describe('level of detail', () => {
       state({ focusedVault: 'team/b-another-long-vault-name' }),
     );
     expect(focused.islands[1]?.label).not.toBeNull();
+    // And the earlier name gives way to it: the two are never drawn over each other.
+    expect(focused.islands[0]?.label).toBeNull();
+  });
+
+  it('draws no two vault names over each other on a phone, whichever vault the camera is on', () => {
+    // The demo's five vaults: at 390px the long name on the left reached into `org`,
+    // the vault under the camera, whose name is shown whatever it overlaps.
+    const world = buildWorld(
+      [
+        { id: 'agent/amara-assistant', notes: 0 },
+        { id: 'agent/triage-bot', notes: 1 },
+        { id: 'org', notes: 5 },
+        { id: 'person/amara', notes: 1 },
+        { id: 'team/platform', notes: 3 },
+      ],
+      [],
+    );
+    const scene = buildScene(world, []);
+    const phone = { width: 358, height: 492 };
+    const camera = fitBounds(world.bounds, phone);
+    const apart = (a: Label, b: Label) =>
+      Math.abs(a.x - b.x) * 2 >= a.width + b.width ||
+      Math.abs(a.y - b.y) * 2 >= a.height + b.height;
+    for (const focusedVault of [null, ...world.islands.map((i) => i.id)]) {
+      const plan = planFrame(scene, camera, phone, state({ focusedVault }));
+      const names = plan.islands.flatMap((i) => (i.label ? [i.label] : []));
+      if (focusedVault) expect(names.map((l) => l.text)).toContain(focusedVault);
+      for (const a of names) {
+        for (const b of names) {
+          if (a !== b) expect([a.text, b.text, apart(a, b)]).toEqual([a.text, b.text, true]);
+        }
+        // Whole inside the canvas: every island's centre is in view at the fit.
+        expect([a.text, a.x - a.width / 2 >= 0, a.x + a.width / 2 <= phone.width]).toEqual([
+          a.text,
+          true,
+          true,
+        ]);
+      }
+    }
+  });
+
+  it('moves a name in from the side of the canvas, and lets it leave with its island', () => {
+    // 100 wide on a canvas of 400: whole between 54 and 346.
+    expect(keptInside(200, 100, 400)).toBe(200);
+    expect(keptInside(20, 100, 400)).toBe(54);
+    expect(keptInside(390, 100, 400)).toBe(346);
+    // Its island's centre has left the canvas: the name follows, still on that point.
+    expect(keptInside(-10, 100, 400)).toBe(40);
+    expect(keptInside(430, 100, 400)).toBe(380);
+    expect(keptInside(-200, 100, 400)).toBe(-150);
+    // No jump where the two rules meet.
+    expect(keptInside(4, 100, 400)).toBe(54);
+    expect(keptInside(3, 100, 400)).toBe(53);
+    // Wider than the canvas: it stays centred on its island.
+    expect(keptInside(20, 500, 400)).toBe(20);
+  });
+
+  it('names a vault at the side of the canvas in full', () => {
+    const world = buildWorld([{ id: 'team/a-very-long-vault-name', notes: 1 }], []);
+    const scene = buildScene(world, []);
+    const island = world.islands[0];
+    if (!island) throw new Error('no island');
+    // The island's centre 10px inside the left side of the canvas.
+    const camera = { x: island.cx + (viewport.width / 2 - 10) / 0.3, y: island.cy, zoom: 0.3 };
+    const label = planFrame(scene, camera, viewport, state()).islands[0]?.label;
+    if (!label) throw new Error('no name');
+    expect(label.x - label.width / 2).toBeGreaterThanOrEqual(0);
+    expect(label.x - label.width / 2).toBeLessThanOrEqual(10);
   });
 });
 
