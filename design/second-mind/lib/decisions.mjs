@@ -57,32 +57,31 @@ export function decisionsOf(lines) {
     next.set(line, by);
     for (const other of by) previous.get(other)?.push(line);
   }
+  // Only what came of a decision is part of one: a reason replaced along with one is not,
+  // and does not join two decisions either.
+  const roots = lines.filter((l) => previous.get(l)?.length === 0 && l.category === 'decision');
+  const part = new Set(roots);
+  for (const member of part) for (const other of next.get(member) ?? []) part.add(other);
   /** @type {Set<ObsLine>} */
   const seen = new Set();
   /** @type {Decision[]} */
   const out = [];
   for (const line of lines) {
-    if (seen.has(line)) continue;
-    const group = [line];
-    seen.add(line);
-    for (const member of group) {
+    if (seen.has(line) || !part.has(line)) continue;
+    const members = new Set([line]);
+    for (const member of members) {
       for (const other of [...(next.get(member) ?? []), ...(previous.get(member) ?? [])]) {
-        if (!seen.has(other)) {
-          seen.add(other);
-          group.push(other);
-        }
+        if (part.has(other)) members.add(other);
       }
     }
+    for (const member of members) seen.add(member);
     // By note path, then file order, so the order the notes were loaded in does not show.
     const inFile = lines
-      .filter((l) => group.includes(l))
+      .filter((l) => members.has(l))
       .sort((a, b) => (a.loc.note < b.loc.note ? -1 : a.loc.note > b.loc.note ? 1 : 0));
-    const firsts = inFile.filter((l) => previous.get(l)?.length === 0 && l.category === 'decision');
+    const firsts = inFile.filter((l) => roots.includes(l));
     const [first] = firsts;
     if (!first) continue;
-    // Only what came of a decision is part of it: a reason replaced along with one is not.
-    const members = new Set(firsts);
-    for (const member of members) for (const other of next.get(member) ?? []) members.add(other);
     // Kahn's order. There is no cycle to meet: a line's id is a hash of its text, which
     // holds the ids of the lines it replaces.
     /** @type {ObsLine[]} */
@@ -90,7 +89,6 @@ export function decisionsOf(lines) {
     while (ordered.length < members.size) {
       const ready = inFile.find(
         (l) =>
-          members.has(l) &&
           !ordered.includes(l) &&
           (previous.get(l) ?? []).every((p) => !members.has(p) || ordered.includes(p)),
       );

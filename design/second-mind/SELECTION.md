@@ -48,16 +48,17 @@ leaves the first one as it was, so a link to a decision still works after it cha
 opens on what holds now. A link with `line` stays on that line, even once it is replaced.
 
 A replacement can be in another note than the line it replaces. The decision can then be
-addressed from either note, and going up from a line leads to the note it began in. Load the notes that a line's `superseded_by` and its
-`supersedes` pointers name, or the decision looks shorter than it is.
+addressed from either note, and going up from a line leads to the note it began in. Load
+the notes that a line's `superseded_by` and its `supersedes` pointers name, or the decision
+looks shorter than it is.
 
 What replaced what gives the order of the lines. The dates do not: a correction can carry
-an earlier date than the line it replaces. A line replaced along with a decision, a reason say, is not part of it. A line
-that replaces two decisions makes them
-one, and the id of either opens it; its own id is the first by note path, then by place in
-the note. Should two notes hold a line with the same id, the decision that began in the
-address's note is meant. If an address names a line and a decision that is not
-the line's, the line's own decision is shown.
+an earlier date than the line it replaces. A line replaced along with a decision, a reason
+say, is not part of it. A line that replaces two decisions makes them one, and the id of
+either opens it; its own id is the first by note path, then by place in the note. Should
+two notes hold a line with the same id, the decision that began in the address's note is
+meant: two decisions are the same only when vault, first note and id are. If an address
+names a line and a decision that is not the line's, the line's own decision is shown.
 
 Load a note's lines whole and work out the chosen day from them. `read` takes no `as_of`
 for a note, and dropping the lines that do not hold on the day would drop the first line,

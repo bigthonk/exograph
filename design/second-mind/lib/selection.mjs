@@ -45,6 +45,9 @@ import { idOf, sameLine } from './decisions.mjs';
  * @typedef {{ to: 'stay' }
  *   | { to: 'panel', when: 'covering' | 'always' }
  *   | { to: 'item', level: 'note' | 'decision' | 'line' | 'source', id: string }} Focus
+ *   An item is one of the note that the selection being left names.
+ *
+ * @typedef {{ from: Decision | null, to: Decision | null }} Decided
  */
 
 /** @type {Readonly<Selection>} */
@@ -87,16 +90,19 @@ export function readSelection(params) {
  *
  * @param {Selection} s
  * @param {URLSearchParams} [current]
+ * @param {string | null} [vault] The vault the page shows now. An address may leave it out,
+ *   so a page that knows it passes it.
  * @returns {string} '' or '?...'
  */
-export function selectionSearch(s, current = new URLSearchParams()) {
-  // An address without a vault, opened on its note, has not changed vault by naming it.
-  const was = current.get('vault') || null;
-  const sameVault = was === s.vault || (was === null && current.get('note') === s.note);
+export function selectionSearch(
+  s,
+  current = new URLSearchParams(),
+  vault = current.get('vault') || null,
+) {
   /** @type {Record<string, string | null>} */
   const values = {
     vault: s.vault,
-    folder: sameVault ? current.get('folder') : null,
+    folder: vault === s.vault ? current.get('folder') : null,
     note: s.note,
     decision: s.decision,
     line: s.line,
@@ -224,12 +230,14 @@ export function sameSelection(a, b) {
 }
 
 /**
- * Whether `to` is on the way up from `from`. A decision is the same one from either note.
+ * Whether `to` is on the way up from `from`. A decision is the same one from either note, and
+ * two that share an id are told apart by the note each began in.
  *
  * @param {Selection} from
  * @param {Selection} to
+ * @param {Decided} decided
  */
-function isAbove(from, to) {
+function isAbove(from, to, decided) {
   if (levelOf(from) === 'overview') return false;
   switch (levelOf(to)) {
     case 'overview':
@@ -237,7 +245,12 @@ function isAbove(from, to) {
     case 'note':
       return from.line !== null && from.vault === to.vault && from.note === to.note;
     case 'decision':
-      return from.line !== null && from.vault === to.vault && from.decision === to.decision;
+      if (from.line === null || from.vault !== to.vault || from.decision !== to.decision) {
+        return false;
+      }
+      return decided.from && decided.to
+        ? decided.from.note === decided.to.note
+        : from.note === to.note;
     case 'line':
       return sameSelection({ ...from, source: null, asOf: to.asOf }, to) && from.source !== null;
     case 'source':
@@ -255,13 +268,15 @@ function isAbove(from, to) {
  * @param {Selection} from
  * @param {Selection} to
  * @param {Action['type']} [action] Absent for the browser's Back and Forward.
+ * @param {Decided} [decided] The decisions shown at each, as `show` gives them. Without them
+ *   a decision opened from another note is not known to be the same.
  * @returns {Focus}
  */
-export function focusFor(from, to, action) {
+export function focusFor(from, to, action, decided = { from: null, to: null }) {
   if (action === 'corrected') return { to: 'panel', when: 'always' };
   // Choosing something is never the way back, even when it closes what was open below it.
   const chose = action && ['note', 'decision', 'line', 'source'].includes(action);
-  if (!chose && isAbove(from, to)) {
+  if (!chose && isAbove(from, to, decided)) {
     const level = levelOf(to);
     if (level === 'line') return { to: 'item', level: 'source', id: from.source ?? '' };
     if (level !== 'overview') return { to: 'item', level: 'line', id: from.line ?? '' };

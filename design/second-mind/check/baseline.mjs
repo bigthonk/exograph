@@ -8,6 +8,7 @@
 // question it reports the first step after which the page shows the answer. This
 // measures the path. Whether people understand the page is a question for people.
 
+import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
 import { removeRoot, run, startUi, tempRoot } from '../../../ui/e2e/support/exograph.ts';
@@ -40,10 +41,41 @@ const blocks = () => {
     const block = parent?.closest(kinds);
     if (!block || !parent.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
       continue;
+    // Text kept for screen readers only is cut to nothing; it is not on the screen.
+    let cut = false;
+    for (let el = parent; el && !cut; el = el.parentElement) {
+      const style = getComputedStyle(el);
+      const { width, height } = el.getBoundingClientRect();
+      cut =
+        style.clipPath !== 'none' ||
+        style.clip !== 'auto' ||
+        (style.overflow !== 'visible' && (width <= 1 || height <= 1));
+    }
+    if (cut) continue;
     texts.set(block, `${texts.get(block) ?? ''} ${walk.currentNode.data}`);
   }
   return [...texts.values()].map((text) => text.replace(/\s+/g, ' '));
 };
+
+/** What `blocks` must read, and must not, before it is trusted with the product. */
+async function checkBlocks(browser) {
+  const page = await browser.newPage();
+  const hidden = [
+    'visibility:hidden',
+    'opacity:0',
+    'display:none',
+    'position:absolute;clip-path:inset(50%)',
+    'position:absolute;clip:rect(0,0,0,0)',
+    'position:absolute;width:1px;height:1px;overflow:hidden',
+  ];
+  await page.setContent(
+    `<section>Friday, Alice<ul><li>Friday</li></ul></section>` +
+      hidden.map((css) => `<li>Friday<span style="${css}">Alice</span></li>`).join(''),
+  );
+  const read = (await page.evaluate(blocks)).map((text) => text.trim()).filter(Boolean);
+  assert.deepEqual(read, ['Friday, Alice', 'Friday', ...hidden.map(() => 'Friday')]);
+  await page.close();
+}
 
 const root = tempRoot('second-mind-baseline');
 let server;
@@ -52,6 +84,7 @@ try {
   await seed(root);
   server = await startUi(root, 'person:alice');
   browser = await chromium.launch();
+  await checkBlocks(browser);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   // The reads a step starts, but not the stream of live events, which never ends.
   const reads = new Set();

@@ -128,6 +128,20 @@ test('a line of another category that is replaced with a decision does not name 
   assert.deepEqual(d?.lines, [thursday, friday]);
 });
 
+test('a reason replaced along with each of two decisions does not make them one', () => {
+  const fix = like(friday, {}, 'f'.repeat(12));
+  const other = like(thursday, { superseded_by: [fix.loc] }, 'a'.repeat(12));
+  const shared = like(reason, { superseded_by: [friday.loc, fix.loc] });
+  const found = decisionsOf([thursday, shared, other, friday, fix]);
+  assert.deepEqual(
+    found.map((d) => d.lines),
+    [
+      [thursday, friday],
+      [other, fix],
+    ],
+  );
+});
+
 test('a correction in another note: down, up, into the address and back', () => {
   const elsewhere = like(friday, { loc: { ...friday.loc, note: 'projects/moved.md' } });
   const old = like(thursday, { superseded_by: [elsewhere.loc] });
@@ -146,7 +160,16 @@ test('a correction in another note: down, up, into the address and back', () => 
   assert.equal(above.note, NOTE);
   // The browser's Back to the decision gives focus to the line that was opened from it.
   const back = { to: 'item', level: 'line', id: idOf(friday) };
-  assert.deepEqual(focusFor(at.selection, atDecision), back);
+  const [d] = two.decisions;
+  assert.ok(d);
+  const decided = { from: at.decision, to: show(atDecision, two).decision };
+  assert.deepEqual(focusFor(at.selection, atDecision, undefined, decided), back);
+  // Another decision with the same id, in another note, is not the way back.
+  const twin = { from: { ...d, note: 'b.md' }, to: d };
+  assert.deepEqual(focusFor(at.selection, atDecision, undefined, twin), {
+    to: 'panel',
+    when: 'covering',
+  });
   const again = show(readSelection(new URLSearchParams(selectionSearch(above))), two);
   assert.deepEqual([again.level, again.missing], ['decision', false]);
   assert.deepEqual(again.decision?.lines, all);
@@ -331,11 +354,17 @@ test('an unknown decision is not taken for the only one in its note', () => {
   assert.deepEqual([seen.missing, seen.level, seen.decision], [true, 'overview', null]);
 });
 
-test('changing the day keeps the folder of an address without a vault', () => {
+test('the folder of an address without a vault stays with the vault it stands for', () => {
   const params = new URLSearchParams(`folder=projects&note=${NOTE}&live=1`);
   const seen = show(readSelection(params), data);
   const dated = step(seen.selection, { type: 'asOf', asOf: '2026-12-15' });
-  assert.equal(new URLSearchParams(selectionSearch(dated, params)).get('folder'), 'projects');
+  /** @param {Selection} next */
+  const folder = (next) =>
+    new URLSearchParams(selectionSearch(next, params, seen.selection.vault)).get('folder');
+  assert.equal(folder(dated), 'projects');
+  assert.equal(folder(step(seen.selection, { type: 'overview' })), 'projects');
+  // The same path in another vault is another vault.
+  assert.equal(folder(step(seen.selection, { type: 'note', vault: 'org', note: NOTE })), null);
 });
 
 test('the address holds a selection and gives it back', () => {
