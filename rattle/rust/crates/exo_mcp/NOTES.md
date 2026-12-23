@@ -359,6 +359,11 @@ their arguments). Compared byte for byte; date, session ids and chunk framing no
 HTTP requests with the reference's answers are in the crate as tables
 (`tests/reference_cases.rs`, `serde_cases.rs`, `http_cases.rs`) and are run by `cargo test`.
 
+By a script against both programs (issue #349): requests during a call, a full queue,
+cancelled, abandoned and resumed calls, `DELETE` during a call, odd cancels. No difference
+but one left alone: rmcp reads a cancel that names `requestId` twice as none, here the last
+one counts.
+
 Not compared: session caps under real descriptor limits.
 
 ## Deliberate differences

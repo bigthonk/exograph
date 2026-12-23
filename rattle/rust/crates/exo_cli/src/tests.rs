@@ -1180,6 +1180,8 @@ fn a_stop_ends_a_stdio_server_that_waits_for_input_and_one_that_works() {
         if busy {
             assert!(exits.recv_timeout(std::time::Duration::from_millis(100)).is_err(), "it still works");
             go.send(()).unwrap();
+            // Its next read finds the stop, or, if that came late, the end of the input.
+            drop(say);
             serving.join().unwrap().unwrap();
             assert!(exits.try_recv().is_err(), "it ends by returning");
         } else {
@@ -1191,10 +1193,10 @@ fn a_stop_ends_a_stdio_server_that_waits_for_input_and_one_that_works() {
     }
 }
 
-/// After the grace the call that still runs is left behind: writes are closed, then the
+/// After the grace what the server still does is left behind: writes are closed, then the
 /// background work ends, then the process.
 #[test]
-fn a_stdio_server_whose_call_outlasts_the_grace_is_ended_all_the_same() {
+fn a_stdio_server_whose_work_outlasts_the_grace_is_ended_all_the_same() {
     let root = new_root(&[]);
     let opened = open_root(&root).unwrap();
     let patience = std::time::Duration::from_secs(20);
@@ -1218,6 +1220,60 @@ fn a_stdio_server_whose_call_outlasts_the_grace_is_ended_all_the_same() {
     assert_eq!(source.events(), ["start", "open", "end writes", "stop"]);
     go.send(()).unwrap();
     serving.join().unwrap().unwrap();
+}
+
+/// The input may close while the thread that stops the server still ends the background
+/// work: the server must not return, and so end the process, before that is done.
+#[test]
+fn a_stdio_server_whose_input_closes_during_a_stop_waits_for_the_stop() {
+    /// Its background work takes until the test lets it end.
+    struct Slow {
+        inner: HookSource,
+        stopping: Mutex<std::sync::mpsc::Sender<()>>,
+        go: Mutex<std::sync::mpsc::Receiver<()>>,
+    }
+    impl ToolSource for Slow {
+        type Set = HookSet;
+
+        fn open(&self, root_dir: &Path, config: &exo_config::Config) -> HookSet {
+            self.inner.open(root_dir, config)
+        }
+
+        fn stop_serving(&self) {
+            // The server's own thread finds the work ended already.
+            if self.stopping.lock().unwrap().send(()).is_ok() && self.inner.events().last() == Some(&"open") {
+                let _ = self.go.lock().unwrap().recv();
+                self.inner.stop_serving();
+            }
+        }
+    }
+    let root = new_root(&[]);
+    let opened = open_root(&root).unwrap();
+    let patience = std::time::Duration::from_secs(20);
+    let (say, input) = std::sync::mpsc::channel();
+    let (tell, told) = std::sync::mpsc::channel();
+    let (ended, exits) = std::sync::mpsc::channel();
+    let (answer, answers) = std::sync::mpsc::channel();
+    let (_held, wait) = std::sync::mpsc::channel::<()>();
+    let (stops, stopping) = std::sync::mpsc::channel();
+    let (go, gone) = std::sync::mpsc::channel();
+    let source = Arc::new(Slow { inner: HookSource::default(), stopping: Mutex::new(stops), go: Mutex::new(gone) });
+    let (dir, config) = (opened.dir.clone(), opened.config.clone());
+    let serving = std::thread::spawn(move || {
+        let mut output = HeldOutput { answer, wait, hold: false };
+        serve_stdio(&dir, config, None, source, OpenInput(input), &mut output, &mut Vec::new(), StopWhenTold { told, ended })
+    });
+    say.send(format!("{INITIALIZE}\n").into_bytes()).unwrap();
+    answers.recv_timeout(patience).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    tell.send(()).unwrap();
+    stopping.recv_timeout(patience).unwrap();
+    drop(say);
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert!(!serving.is_finished(), "the background work has not ended");
+    go.send(()).unwrap();
+    serving.join().unwrap().unwrap();
+    exits.recv_timeout(patience).unwrap();
 }
 
 /// Output whose first line, once passed on, is held back until the test lets it go.

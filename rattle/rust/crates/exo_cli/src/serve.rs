@@ -165,6 +165,8 @@ struct StdioAt {
     stopping: bool,
     /// Has seen the stop, and ends by itself.
     over: bool,
+    /// All that a stop does is done, but for the end of the process.
+    stopped: bool,
 }
 
 /// Standard input that ends when the server is told to stop.
@@ -187,7 +189,14 @@ impl<R: Read> Read for StoppableInput<R> {
         let read = self.inner.read(buf);
         let mut at = lock(&self.turn.at);
         if at.stopping {
-            // The process is being ended meanwhile; what came too late is not served.
+            // What came too late is not served, and the thread that stops the server ends
+            // the process when it is done: this one must not end it sooner.
+            while !at.stopped {
+                at = match self.turn.changed.wait(at) {
+                    Ok(at) => at,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+            }
             return Ok(0);
         }
         at.reading = false;
@@ -257,6 +266,8 @@ impl<S: ToolSource> StdioStop<S> {
             self.source.end_writes(&self.root_dir, &self.config);
         }
         self.source.stop_serving();
+        lock(&self.turn.at).stopped = true;
+        self.turn.changed.notify_all();
         true
     }
 }

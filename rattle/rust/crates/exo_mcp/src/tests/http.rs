@@ -904,6 +904,39 @@ fn a_deleted_session_ends_its_streams_and_runs_what_it_queued() {
     }
 }
 
+/// Two requests with one id are the client's mistake; the later one is cancelled, once.
+#[test]
+fn a_cancel_means_the_last_request_with_its_id() {
+    let fixture = fixture();
+    let gate = &fixture.hosted.host().gate;
+    let session = fixture.open();
+    gate.shut();
+    let mut running = fixture.call(&session, 1, "status");
+    let mut first = fixture.call(&session, 5, "read");
+    let mut second = fixture.call(&session, 5, "search");
+    fixture.cancel(&session, 5);
+    fixture.cancel(&session, 5);
+    assert_eq!(ids(&mut second), ["0/2"]);
+    gate.open();
+    assert_eq!(ids(&mut running).len(), 2);
+    assert_eq!(ids(&mut first).len(), 2);
+    assert_eq!(gate.called(), ["status", "read"]);
+}
+
+/// A session is not idle until some time after its last call has ended: the client may
+/// still come back for the answer.
+#[test]
+fn a_session_outlives_a_call_longer_than_its_idle_time() {
+    let fixture = fixture_with(|settings| settings.session_idle = Duration::from_secs(2));
+    let session = fixture.open();
+    fixture.hosted.host().gate.shut();
+    drop(fixture.call(&session, 1, "status"));
+    std::thread::sleep(Duration::from_millis(2100));
+    fixture.hosted.host().gate.open();
+    assert!(fixture.hosted.wait_idle(PATIENCE));
+    assert_eq!(ids(&mut fixture.stream(&session, "GET", Some("1/0"), "")), ["1/0"]);
+}
+
 /// What a session keeps is by when a request ended, not by when it was made.
 #[test]
 fn the_answer_of_a_long_call_is_kept_past_later_requests() {

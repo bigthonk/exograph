@@ -122,6 +122,10 @@ struct Signal {
     /// The requests that are not answered yet, and the last answered ones, for a client
     /// that lost its stream and asks again with `Last-Event-ID`.
     asked: Vec<Arc<Asked>>,
+    /// The client ended the session: it takes no more requests.
+    deleted: bool,
+    /// When a call last ended.
+    last_call: Option<Instant>,
     /// Whether a call has its turn.
     running: bool,
     /// The calls behind it, in the order they came.
@@ -256,6 +260,7 @@ impl<T> Live<T> {
         {
             let mut signal = lock(&self.signal);
             signal.closed = true;
+            signal.deleted = true;
             let numbers: Vec<u64> = signal.asked.iter().map(|asked| asked.number).collect();
             for number in numbers {
                 signal.end(number, None);
@@ -270,15 +275,10 @@ impl<T> Live<T> {
     fn cancel(&self, id: &RequestId) {
         {
             let mut signal = lock(&self.signal);
-            let mut found = None;
-            for asked in &signal.asked {
-                if asked.id == *id && lock(&asked.part).ended.is_none() {
-                    found = Some(asked.number);
-                    break;
-                }
-            }
-            let Some(number) = found else {
-                return;
+            // Of requests with one id, which a client must not send, the last one counts.
+            let number = match signal.asked.iter().rev().find(|asked| asked.id == *id) {
+                Some(asked) if lock(&asked.part).ended.is_none() => asked.number,
+                _ => return,
             };
             signal.end(number, None);
             signal.waiting.retain(|turn| turn.number != number);
@@ -311,29 +311,33 @@ impl<T: Tools + Send + 'static> Drop for Running<T> {
             Some(answer) => answer,
             None => self.turn.call.answer(Err(ToolError::internal("the call did not finish"))),
         };
-        next_turn(&self.live, Some((self.turn.number, answer)));
+        next_turn(&self.live, self.turn.number, &answer);
     }
 }
 
-/// Ends the call that had its turn, if one had, and gives the turn to the first waiting
+/// Ends the call `number`, which had its turn, and gives the turn to the first waiting
 /// one, on a thread of its own; without one, the session is idle. Under one lock, so a
 /// client that has read an answer finds its place in the queue free.
-fn next_turn<T: Tools + Send + 'static>(live: &Arc<Live<T>>, over: Option<(u64, Outgoing)>) {
+fn next_turn<T: Tools + Send + 'static>(live: &Arc<Live<T>>, number: u64, answer: &Outgoing) {
     let next = {
         let mut signal = lock(&live.signal);
-        if let Some((number, answer)) = over {
-            signal.end(number, Some(answer.to_json()));
-        }
+        signal.end(number, Some(answer.to_json()));
+        signal.last_call = Some(Instant::now());
         let next = signal.waiting.pop_front();
         signal.running = next.is_some();
         next
     };
     live.changed.notify_all();
     if let Some(turn) = next {
-        let mut running = Running { live: live.clone(), turn, answer: None };
-        // A thread that cannot be started drops the closure, and `running` with it.
-        let _ = std::thread::Builder::new().name("exograph-call".to_string()).spawn(move || running.run());
+        start(live, turn);
     }
+}
+
+/// Runs the call whose turn it is on a thread of its own.
+fn start<T: Tools + Send + 'static>(live: &Arc<Live<T>>, turn: Turn) {
+    let mut running = Running { live: live.clone(), turn, answer: None };
+    // A thread that cannot be started drops the closure, and `running` with it.
+    let _ = std::thread::Builder::new().name("exograph-call".to_string()).spawn(move || running.run());
 }
 
 struct Entry<T> {
@@ -434,13 +438,14 @@ fn fixed<T: Tools>(mut events: Vec<Event>) -> Stream<T> {
 }
 
 /// Puts a request to its session: a tool call into the queue, or straight to its turn;
-/// any other is answered now. The stream that gives the answer.
+/// any other is answered now. The stream that gives the answer, or `None` when the session
+/// has just been deleted.
 fn ask<T: Tools + Send + 'static>(
     live: &Arc<Live<T>>,
     request: Request,
     caller: Caller,
     in_flight: InFlight,
-) -> Stream<T> {
+) -> Option<Stream<T>> {
     let in_flight = Arc::new(in_flight);
     let id = request.id.clone();
     let begun = {
@@ -453,9 +458,13 @@ fn ask<T: Tools + Send + 'static>(
         (call, answer)
     };
     let (call, mut answer) = begun;
-    let mut starts = false;
+    let mut first = None;
+    let mut queued = false;
     let asked = {
         let mut signal = lock(&live.signal);
+        if signal.deleted {
+            return None;
+        }
         let number = signal.streams;
         signal.streams = signal.streams.saturating_add(1);
         let asked = Arc::new(Asked { number, id, part: Mutex::new(Part { reader: 0, ended: None, in_flight: Some(in_flight.clone()) }) });
@@ -465,23 +474,28 @@ fn ask<T: Tools + Send + 'static>(
                 answer = Some(call.answer(Err(session_busy())));
             }
             Some(call) => {
-                signal.waiting.push_back(Turn { number, call, caller, _in_flight: in_flight.clone() });
-                starts = !signal.running;
-                signal.running = true;
+                let turn = Turn { number, call, caller, _in_flight: in_flight.clone() };
+                if signal.running {
+                    signal.waiting.push_back(turn);
+                } else {
+                    signal.running = true;
+                    first = Some(turn);
+                }
+                queued = true;
             }
             None => {}
         }
-        if !signal.waiting.iter().any(|turn| turn.number == number) {
+        if !queued {
             signal.end(number, answer.map(|answer| answer.to_json()));
         }
         asked
     };
-    if starts {
-        next_turn(live, None);
+    if let Some(turn) = first {
+        start(live, turn);
     }
-    let first = Some(priming(&format!("0/{}", asked.number)));
-    let kind = Kind::Answer { priming: first, answer: true, asked, reader: 0, live: live.clone() };
-    Stream { kind, _in_flight: Some(in_flight) }
+    let priming = Some(priming(&format!("0/{}", asked.number)));
+    let kind = Kind::Answer { priming, answer: true, asked, reader: 0, live: live.clone() };
+    Some(Stream { kind, _in_flight: Some(in_flight) })
 }
 
 /// The answer to a call of a session that has [`MAX_WAITING_CALLS`] waiting already.
@@ -946,8 +960,16 @@ impl<H: Host> Hosted<H> {
     fn sweep(&self, sessions: &mut Vec<Entry<H::Tools>>, now: Instant) {
         let idle = self.settings.session_idle;
         sessions.retain(|entry| {
-            let quiet = entry.deleted || now.saturating_duration_since(entry.last_seen) >= idle;
-            if quiet && !lock(&entry.live.signal).is_busy() {
+            let signal = lock(&entry.live.signal);
+            // The end of a call counts as use: its client may still ask for the answer.
+            let last = match signal.last_call {
+                Some(ended) if ended > entry.last_seen => ended,
+                _ => entry.last_seen,
+            };
+            let quiet = entry.deleted || now.saturating_duration_since(last) >= idle;
+            let over = quiet && !signal.is_busy();
+            drop(signal);
+            if over {
                 entry.live.close();
                 return false;
             }
@@ -1150,7 +1172,10 @@ impl<H: Host> Hosted<H> {
                 }
                 return Ok(Response::new(202));
             };
-            return Ok(Response::events(ask(&live, request, caller, in_flight)));
+            return match ask(&live, request, caller, in_flight) {
+                Some(events) => Ok(Response::events(events)),
+                None => Err(checks::session_not_found()),
+            };
         }
         let Incoming::Request(request) = message else {
             checks::validate_standard_headers(head, &message)?;
