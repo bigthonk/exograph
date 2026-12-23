@@ -67,7 +67,7 @@ read. The composers are hidden. Live follows the chain rule in section
 
 Query strings are part of the view and are restored by Back:
 
-- `/atlas?vault=<id>&folder=<path>&note=<path>&line=<line_id>&as_of=<when>&live=1`
+- `/atlas?vault=<id>&folder=<path>&note=<path>&line=<line_id>&compare=<pair>&source=<path>&as_of=<when>&live=1`
 - `/search?q=<query>&scope=notes,code&prov=stated&author=<id>&vault=<id>&since=&until=&as_of=&drift=1&defect=1`
 - `/inspect?vault=<id>&note=<path>&line=<line_id>&as_of=<when>`
 - `/activity?session=<id>&event=<seq>`
@@ -89,8 +89,9 @@ the same path in two vaults is two notes.
 **The selection goes along.** `vault`, `note`, `decision`, `line`, `source` and
 `as_of` are the selection. They mean the same in every view that shows it, today
 the Atlas and the Inspector. (`decision` and `source` come from the selection
-contract, `design/second-mind/SELECTION.md`; no view writes them yet, and the
-frame only passes them on.)
+contract, `design/second-mind/SELECTION.md`. No view writes `decision` yet: the
+frame passes it on, and the Atlas keeps it while the note and the line stay. The
+Atlas's comparison writes `source`.)
 
 - The sidebar, the tab bar, the `g` chords and the palette's Go to rows open
   such a view on what is selected. The other parameters stay with their view.
@@ -706,6 +707,22 @@ the replacement action, and Endorse are disabled until the person returns
 to Now. An `as_of` the server rejects as `invalid_argument` leaves the last
 good date in place and shows the server's message. The scrubber ticks
 come from `ticks` on the graph answer.
+
+**Compare** (#417), in the scrubber, opens the selected note's changes as a
+sheet over the map: a line and the line that replaced it, side by side, each
+with its author, its evidence and three dates kept apart: when it applies
+(`valid`), its observation date (`date`) and the date of its stamp (`written`). A
+date that is missing is said to be unknown. On the scrubber's day each side
+says whether it applies and whether its stamp is of that day or before, and a
+line that applies on a day before its stamp is called out: the view shows what
+is now recorded as applying then, not what had been written. A stamp is shown
+as a stamp, never as proof of when a line was written. The pair is
+`compare=<before line id>..<after line id>` in the address (`open` until a pair
+is named, `@<note>` after it for a replacement in another note, and one line id
+alone for the line in view, which stands for its change or for itself), and
+`source` names the cited source whose text is open, so Back and a reload
+restore both. The sheet reads today's lines and claims nothing about what a
+note said on an earlier day (`ui/src/timeline/README.md`).
 
 **Loading the graph**
 

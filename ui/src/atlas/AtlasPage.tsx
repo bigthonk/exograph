@@ -51,6 +51,7 @@ import {
   type LoadedVault,
 } from './model';
 import { liveBackendServed } from '../live/source';
+import { COMPARE_OPEN } from '../timeline';
 import { isTraceStepState } from './live/pulse';
 import { useLiveFiring } from './live/useLiveFiring';
 import { AsOfBanner, Scrubber } from './Scrubber';
@@ -145,6 +146,20 @@ function LiveAtlas({ restored }: { restored: Restored | null }) {
         patch.folder === undefined
       ) {
         next.folder = null;
+      }
+      // An open comparison (src/timeline) stays open while a note is selected, but its
+      // pair and its open source belong to the note and line they were chosen on, as
+      // does the decision in view.
+      if (
+        next.vault !== current.vault ||
+        next.note !== current.note ||
+        next.line !== current.line
+      ) {
+        if (patch.source === undefined) next.source = null;
+        if (patch.decision === undefined) next.decision = null;
+        if (current.compare !== null && patch.compare === undefined) {
+          next.compare = next.note === null ? null : COMPARE_OPEN;
+        }
       }
       const search = atlasSearch(next);
       locRef.current = next;
@@ -815,6 +830,10 @@ function LiveAtlas({ restored }: { restored: Restored | null }) {
               folder: loc.folder,
               note: selected?.note.path ?? null,
               line: selectedLine,
+              // A saved view is of the map: it holds no comparison (src/timeline).
+              decision: null,
+              compare: null,
+              source: null,
               asOf,
               live,
             },
