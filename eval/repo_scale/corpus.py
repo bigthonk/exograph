@@ -21,9 +21,9 @@ SIZES = (8, 32, 100)
 # SHA-256 over the commit ids of the first heads. They hold as long as the generator does
 # not change; a run on other commits is not comparable, and `run.py` refuses it.
 DIGESTS = {
-    8: "eaab121ee3f78c55ff471f83c1035c701d133be552b40e35412da071913cfcef",
-    32: "ede9d6f6b16f46faaf8e23e3dc9f44e9367a386a9e444ef6442420ead01b772b",
-    100: "2b3b67134a5ccd0ccff2e34c8437c3f3c462b5823c18be102b804786f0c0d139",
+    8: "61c3fb2a3ffdea61d7c4aa0fd0c087d50143edc5abbb6ccbd722be97ebed2365",
+    32: "5f70ed46018008a54f0d5af121e49a11e494b3c81333d437c2e476c1892e63d4",
+    100: "d89c3b8c6381c99fce4dc7c5b58c6e52399b207b4ef06b07e3fb8aa18e4222a0",
 }
 CHANGED = 3             # cited by decisions 3, 4, 6 and 7, so by four at every size
 FIRST_DECISION = 3      # from here on, the three services of a decision are three
@@ -36,6 +36,13 @@ organisation = "scale"
 [people.alex]
 """
 CALLER = ["--as", "person:alex"]
+# The questions of `run.expected` whose right answer the first change alters, by hand and at
+# every size: what names svc-003 or its commit, and nothing else.
+AFFECTED = sorted(
+    ["status", "anchors into example.test/scale/svc-003", "definition of quote_003", "definition of legacy_003"]
+    + ["note of decision %d" % i for i in (3, 4, 6, 7)]
+    + ["packages of example.test/scale/svc-%03d" % i for i in (0, 1, 2, 3, 4, 6, 7)]
+    + ["definition and calls of quote_%03d" % i for i in (0, 1, 2, 3)])
 
 
 def service(i):
@@ -61,7 +68,7 @@ def codename(i):
 def files(i, revision=0, history=HISTORY - 1):
     """Service `i`: path -> text, at one commit of its history or after `revision` changes."""
     n = "%03d" % i
-    calls = "".join("    total += svc_%03d::quote_%03d(base);\n" % (d, d) for d in depends_on(i))
+    calls = "".join("    total += svc_%03d::api::quote_%03d(base);\n" % (d, d) for d in depends_on(i))
     out = {
         "Cargo.toml": '[package]\nname = "%s"\nversion = "1.0.0"\nedition = "2021"\n\n[dependencies]\n%s' % (
             service(i), "".join('%s = "1"\n' % service(d) for d in depends_on(i))),
@@ -104,7 +111,7 @@ def cut(text, first, last):
 # ---- the notes ----
 
 class Anchor:
-    """One anchor as pinned: what it cites, the text there, and the note line it is on."""
+    """One anchor as pinned: what it cites, the text and place there, and its note line."""
 
     def __init__(self, i, kind, line, heads):
         path, fragment, self.basis = {
@@ -117,8 +124,15 @@ class Anchor:
         self.service, self.kind, self.line, self.pin = i, kind, line, heads[i]
         self.url = "code://%s/%s%s@%s" % (repo_id(i), path, fragment and "#" + fragment, heads[i])
         text = files(i)[path]
-        self.text = {"symbol": lambda: cut(text, *span(text, fragment)),
-                     "lines": lambda: cut(text, 3, 4), "blob": lambda: text}[self.basis]()
+        lines = {"symbol": lambda: span(text, fragment), "lines": lambda: (3, 4), "blob": lambda: None}[self.basis]()
+        self.text = cut(text, *lines) if lines else text
+        # Where a link says the anchor points, and where a read of it says the text is.
+        self.target = {"repo": repo_id(i), "commit": heads[i], "path": path}
+        if self.basis == "symbol":
+            self.target["symbol"] = fragment
+        elif lines:
+            self.target["lines"] = list(lines)
+        self.read_at = dict(self.target, lines=list(lines)) if lines else self.target
 
 
 def drift_of(anchor, revision):
@@ -133,7 +147,7 @@ class Decision:
     """The note of decision `i`, on services `i`, `i - 1` and `i // 2`."""
 
     def __init__(self, i, heads):
-        self.word = codename(i)
+        self.number, self.word = i, codename(i)
         self.path = "decisions/%s.md" % self.word
         self.anchors = [Anchor(i, "quote", 9, heads), Anchor(i - 1, "limits", 9, heads),
                         Anchor(i // 2, "settle", 9, heads),
@@ -146,7 +160,13 @@ class Decision:
             "[fact] Until then callers used %s, and the package was %s %s" % (legacy, manifest, stamp)]
         self.text = "---\ntitle: Rounding %s\ntype: decision\nauthor: alex\n---\n# Rounding %s\n\n" % (
             self.word, self.word) + "## Observations\n" + "".join("- %s\n" % line for line in self.lines)
-        self.line_ids = [hashlib.sha256(line.encode()).hexdigest()[:12] for line in self.lines]
+        self.loc = {"vault": "org", "note": self.path,
+                    "checksum": "sha256:" + hashlib.sha256(self.text.encode()).hexdigest()}
+
+    def line_loc(self, line):
+        """The location of the observation on this line of the note, 9 or 10."""
+        return dict(self.loc, lines=[line, line],
+                    line_id=hashlib.sha256(self.lines[line - 9].encode()).hexdigest()[:12])
 
 
 def decisions(size, heads):
@@ -155,8 +175,16 @@ def decisions(size, heads):
 
 # ---- the root ----
 
+def environment(home):
+    """This process's environment without the person's own git settings: a `GIT_DIR` would
+    send the fixture's commits into another repository."""
+    kept = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    return dict(kept, HOME=home, XDG_CONFIG_HOME=home, GIT_CONFIG_NOSYSTEM="1", TZ="UTC")
+
+
 def git(directory, *args, **more):
-    return subprocess.run(("git", "-C", directory) + args, check=True, stdout=subprocess.PIPE, **more).stdout
+    return subprocess.run(("git", "-C", directory) + args, check=True, stdout=subprocess.PIPE,
+                          env=environment(directory), **more).stdout
 
 
 def mirror(root, i):

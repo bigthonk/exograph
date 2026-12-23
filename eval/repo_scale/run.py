@@ -9,18 +9,18 @@
 Python standard library and git only. No model, no network, no key. Each size is a profile
 of its own, in a root of its own (`corpus.py`):
 
-1. the mirrors are written, and `sync --no-fetch` indexes them; then it runs three times
-   with nothing to do;
+1. the mirrors are written, and `sync --no-fetch` indexes them, three times from nothing
+   and three times with nothing to do;
 2. every question is asked, and each answer must be what the generator expects;
 3. one repository changes. Before the next sync the answers must still be the old ones and
    score as wrong: the control;
-4. it is synced, and changed and synced twice more. All answers must be right for the
-   last head;
-5. searches and ways of finding the drift are timed;
-6. `index/` is deleted and rebuilt, twice, and every answer must be the same, byte for byte.
+4. it is synced, and changed and synced twice more. After each sync all answers must be
+   right for the new head;
+5. searches and ways of finding the drift are timed, and their answers checked;
+6. `index/` is deleted and rebuilt, and every answer must be the same JSON.
 
 Only 8 runs unless `--sizes` asks for more. The report always lists all three sizes, and a
-size without a full run says so. Exits 1 when a profile that was asked for fails.
+size without a full run says so, also when the run is cut short. Exits 1 when a profile that was asked for fails.
 """
 
 import argparse
@@ -45,9 +45,10 @@ import corpus  # noqa: E402
 import mcp  # noqa: E402
 
 BINARY = os.path.join(os.path.dirname(os.path.dirname(HERE)), "target", "release", "exograph")
-INTERRUPTED = "interrupted"
 REPEATS = 3         # of each kind of sync, and of starting a server
-READERS = 4         # servers that share the questions whose answers are checked, not timed
+# Servers that share the questions whose answers are checked, not timed.
+READERS = min(8, os.cpu_count() or 1)
+PAGE = 20
 SAMPLES = 60        # calls of each timed question
 SWEEPS = 10         # of the anchors into every repository
 # The indexer lease of the original and of the rewrite.
@@ -56,52 +57,69 @@ LEASES = ("index/lease.lock", "index/rattle-v1/sync.lock")
 
 # ---- the right answers, from the generator alone ----
 
+def ordered(items):
+    return sorted(items, key=lambda x: json.dumps(x, sort_keys=True))
+
+
+def place(i, commit, path, first, last, symbol=None):
+    loc = {"repo": corpus.repo_id(i), "commit": commit, "path": path, "lines": [first, last]}
+    return dict(loc, symbol=symbol) if symbol else loc
+
+
 def expected(size, pins, revision, head):
     """Question -> answer, once `corpus.CHANGED` is at `revision` with the commit `head`."""
     heads = list(pins)
     heads[corpus.CHANGED] = head
-    repo = corpus.repo_id
     code = [corpus.files(i, revision if i == corpus.CHANGED else 0) for i in range(size)]
     notes = corpus.decisions(size, pins)
-    drift = {a.url: corpus.drift_of(a, revision) for d in notes for a in d.anchors}
     cited, packages, calls = ([[] for _ in range(size)] for _ in range(3))
-    out = {}
+    drifted, out = 0, {}
     for d in notes:
-        out["search for decision %s" % d.word] = [[d.path], d.line_ids[0]]
-        rows = sorted([a.line, a.url, drift[a.url], a.basis, heads[a.service]] for a in d.anchors)
-        out["note of decision %s" % d.word] = [d.text, rows, [r for r in rows if r[2] != "none"]]
+        found = []
         for a in d.anchors:
-            out["text at %s" % a.url] = [a.text, a.pin]
-            cited[a.service].append([d.path, a.line, d.line_ids[a.line - 9], a.url, drift[a.url], heads[a.service]])
+            state = {"anchor": a.url, "line": a.line, "drift": corpus.drift_of(a, revision),
+                     "basis": a.basis, "head": heads[a.service]}
+            found.append(state)
+            cited[a.service].append([d.line_loc(a.line), a.target, state])
+            out["text at %s of svc-%03d, as decision %d cites it" % (a.kind, a.service, d.number)] = [a.text, a.read_at]
+        surfaced = [x for x in found if x["drift"] != "none"]
+        drifted += len(surfaced)
+        out["search for decision %d" % d.number] = ordered([d.loc, d.line_loc(9)])
+        out["note of decision %d" % d.number] = [d.loc, d.text, ordered(found), ordered(surfaced)]
     for i in range(size):
+        manifest = code[i]["Cargo.toml"].split("\n")
         for needed in corpus.depends_on(i):
-            line = code[i]["Cargo.toml"].split("\n").index('%s = "1"' % corpus.service(needed)) + 1
-            edge = [corpus.service(needed), repo(i), line, heads[i], repo(needed), heads[needed]]
+            line = manifest.index('%s = "1"' % corpus.service(needed)) + 1
+            edge = [corpus.service(needed), place(i, heads[i], "Cargo.toml", line, line),
+                    place(needed, heads[needed], "Cargo.toml", 2, 2)]
             packages[i].append(edge)
             packages[needed].append(edge)
         for n, line in enumerate(code[i]["src/api.rs"].split("\n"), 1):
             for j in {i, *corpus.depends_on(i)}:
                 if "quote_%03d(" % j in line:
-                    calls[j].append([repo(i), "src/api.rs", n, heads[i]])
+                    calls[j].append(place(i, heads[i], "src/api.rs", n, n, "quote_%03d" % i))
     for i in range(size):
-        out["anchors into %s" % repo(i)] = sorted(cited[i])
-        out["packages of %s" % repo(i)] = sorted(packages[i])
-        out["definition and calls of quote_%03d" % i] = sorted(calls[i])
+        out["anchors into %s" % corpus.repo_id(i)] = ordered(cited[i])
+        out["packages of %s" % corpus.repo_id(i)] = ordered(packages[i])
+        out["definition and calls of quote_%03d" % i] = ordered(calls[i])
         for name, path in (("quote_%03d" % i, "src/api.rs"), ("legacy_%03d" % i, "src/legacy.rs")):
             out["definition of %s" % name] = [
-                [repo(i), path, list(corpus.span(code[i][path], name)), heads[i]]] if path in code[i] else []
-    out["status"] = {"role": "reader", "heads": {repo(i): heads[i] for i in range(size)}, "notes": len(notes),
-                     "lines": 2 * len(notes), "defects": 0,
-                     "drifted": sum(drift[a.url] != "none" for d in notes for a in d.anchors)}
+                [name, "function", place(i, heads[i], path, *corpus.span(code[i][path], name), name)]
+            ] if path in code[i] else []
+    out["status"] = {"role": "reader", "heads": {corpus.repo_id(i): heads[i] for i in range(size)},
+                     "notes": len(notes), "lines": 2 * len(notes), "defects": 0, "drifted": drifted}
     return out
 
 
 # ---- the answers of the server ----
 
+def link(e):
+    return [e["from"], e["to"], e["drift"]]
+
+
 class Answers:
     """Asks one server its share of the questions, once each. `given` is what `expected`
-    words the same way, and `raw` every answer as it came, for the comparison after a
-    rebuild."""
+    words the same way, and `raw` every answer whole, for the comparison after a rebuild."""
 
     def __init__(self, server, size, pins, share):
         self.server, self.given, self.raw = server, {}, []
@@ -138,39 +156,41 @@ class Answers:
 
     def decision(self, d):
         hits = self.pages("search", {"query": "rounding " + d.word}, "hits")
-        found = [h["loc"] for h in hits if h["loc"].get("line_id") == d.line_ids[0]]
-        self.given["search for decision %s" % d.word] = [
-            sorted({h["loc"].get("note") for h in hits}, key=str), found[0]["line_id"] if found else None]
+        self.given["search for decision %d" % d.number] = ordered(h["loc"] for h in hits)
         body = self.call("read", {"vault": "org", "note": d.path, "verbosity": "detailed"})
-
-        def rows(found):
-            return sorted([a["line"], a["anchor"], a["drift"], a["basis"], a.get("head")] for a in found)
-        self.given["note of decision %s" % d.word] = [
-            body["text"], rows(a for line in body["lines"] for a in line["anchors"]), rows(body.get("drift", []))]
+        self.given["note of decision %d" % d.number] = [
+            body["loc"], body["text"], ordered(a for line in body["lines"] for a in line["anchors"]),
+            ordered(body.get("drift", []))]
         for a in d.anchors:
             body = self.call("read", {"anchor": a.url})
-            self.given["text at %s" % a.url] = [body["text"], body["loc"]["commit"]]
+            self.given["text at %s of svc-%03d, as decision %d cites it" % (a.kind, a.service, d.number)] = [
+                body["text"], body["loc"]]
 
     def repository(self, i):
         repo = corpus.repo_id(i)
-        self.given["anchors into %s" % repo] = sorted(
-            [e["from"]["note"], e["from"]["lines"][0], e["from"]["line_id"], e["drift"]["anchor"],
-             e["drift"]["drift"], e["drift"].get("head")]
-            for e in self.pages("links", anchors_into(i), "edges"))
-        self.given["packages of %s" % repo] = sorted(
-            [e["name"], e["from"]["repo"], e["from"]["lines"][0], e["from"]["commit"], e["to"]["repo"], e["to"]["commit"]]
-            for e in self.pages("links", {"repo": repo, "kind": ["package"]}, "edges"))
-        self.given["definition and calls of quote_%03d" % i] = sorted(
-            [h["loc"]["repo"], h["loc"]["path"], h["loc"]["lines"][0], h["loc"]["commit"]] for h in self.pages(
-                "search", {"query": "quote_%03d(" % i, "mode": "literal", "scope": ["code"]}, "hits"))
+        self.given["anchors into %s" % repo] = ordered(link(e) for e in self.pages("links", anchors_into(i), "edges"))
+        self.given["packages of %s" % repo] = ordered(
+            [e["name"], e["from"], e["to"]] for e in self.pages("links", {"repo": repo, "kind": ["package"]}, "edges"))
+        self.given["definition and calls of quote_%03d" % i] = ordered(h["loc"] for h in self.pages(
+            "search", {"query": "quote_%03d(" % i, "mode": "literal", "scope": ["code"]}, "hits"))
         for name in ("quote_%03d" % i, "legacy_%03d" % i):
-            self.given["definition of %s" % name] = sorted(
-                [s["loc"]["repo"], s["loc"]["path"], s["loc"]["lines"], s["loc"]["commit"]]
-                for s in self.pages("symbol", {"op": "definitions", "name": name}, "symbols"))
+            self.given["definition of %s" % name] = ordered(
+                [s["name"], s["kind"], s["loc"]] for s in self.pages("symbol", {"op": "definitions", "name": name}, "symbols"))
 
 
 def anchors_into(i):
     return {"repo": corpus.repo_id(i), "kind": ["anchor"], "direction": "in"}
+
+
+def merged(shares):
+    """The answers of all readers. Two answers to one question would hide one of them."""
+    out = {}
+    for given in shares:
+        twice = set(out) & set(given)
+        if twice:
+            raise Failed("asked twice: %s" % sorted(twice))
+        out.update(given)
+    return out
 
 
 def differing(a, b):
@@ -250,7 +270,7 @@ class Profile:
 
         with self.reading(), concurrent.futures.ThreadPoolExecutor(READERS) as pool:
             shares = list(pool.map(one, range(READERS)))
-        return {q: a for s in shares for q, a in s.given.items()}, [s.raw for s in shares]
+        return merged(s.given for s in shares), [s.raw for s in shares]
 
     def judge(self, when, given, right):
         wrong = differing(given, right)
@@ -260,63 +280,91 @@ class Profile:
             raise Failed("%s, %d of %d answers are wrong. First, %s: expected %s, got %s" % (
                 when, len(wrong), len(right), q, json.dumps(right.get(q))[:1500], json.dumps(given.get(q))[:1500]))
 
-    def time_calls(self, server):
-        """What a client waits for each question, in milliseconds, after the last change."""
-        words = [corpus.codename(i) for i in range(corpus.FIRST_DECISION, self.size)]
-        every = range(self.size)
+    def timed(self, server, tool, args, is_right):
+        """One call, in milliseconds. A fast answer that is wrong is no measurement."""
+        ok, body, took = server.call(tool, args)
+        if not ok or not is_right(body):
+            raise Failed("a timed call was answered wrongly: %s %s: %s" % (
+                tool, json.dumps(args), json.dumps(body)[:1500]))
+        return 1000 * took, body
 
-        def timed(tool, args):
-            ok, body, took = server.call(tool, args)
-            if not ok:
-                raise Failed("%s %s: %s" % (tool, args, body))
-            return 1000 * took, body
-
-        def sweep():
-            total = 0
-            for i in every:
-                more = anchors_into(i)
-                while more:
-                    took, body = timed("links", more)
-                    total += took
-                    more = dict(more, cursor=body["cursor"]) if body["more"] else None
-            return total
+    def time_calls(self, server, pins, right):
+        """What a client waits for each question, after the last change."""
+        notes = corpus.decisions(self.size, pins)
+        surfaced = [d for d in notes if right["note of decision %d" % d.number][3]]
 
         def spread(took):
             took = sorted(took)
             return {"samples": len(took), "p50": round(statistics.median(took), 2),
                     "p95": round(took[int(round(0.95 * (len(took) - 1)))], 2), "max": round(took[-1], 2)}
 
-        def sampled(tool, args):
-            return spread([timed(tool, args(n))[0] for n in range(SAMPLES)])
+        def sampled(tool, subjects, args, is_right):
+            return spread([self.timed(server, tool, args(x), lambda body: is_right(x, body))[0]
+                           for x in (subjects[n % len(subjects)] for n in range(SAMPLES))])
 
+        def finds(d, body):
+            return ordered(h["loc"] for h in body["hits"]) == right["search for decision %d" % d.number]
+
+        def finds_name(i, body):
+            line = corpus.files(i)["src/limits.rs"].split("\n").index("pub const BATCH_%03d: u32 = %d;" % (i, 100 + i)) + 1
+            return [(h["loc"]["repo"], h["loc"]["path"], h["loc"]["lines"]) for h in body["hits"]] == [
+                (corpus.repo_id(i), "src/limits.rs", [line, line])]
+
+        def fills_a_page(_, body):
+            return (len({h["loc"]["repo"] for h in body["hits"]}) == len(body["hits"]) == min(PAGE, self.size)
+                    and all(h["loc"].get("symbol") == "settle" for h in body["hits"])
+                    and body["more"] == (self.size > PAGE))
+
+        def shows_drift(d, body):
+            return ordered(body.get("drift", [])) == right["note of decision %d" % d.number][3]
+
+        def sweep():
+            total = 0
+            for i in range(self.size):
+                edges, more = [], anchors_into(i)
+                while more:
+                    took, body = self.timed(server, "links", more, lambda body: True)
+                    total += took
+                    edges += body["edges"]
+                    more = dict(more, cursor=body["cursor"]) if body["more"] else None
+                if ordered(map(link, edges)) != right["anchors into %s" % corpus.repo_id(i)]:
+                    raise Failed("the timed links into %s are wrong" % corpus.repo_id(i))
+            return total
+
+        every, changed = range(self.size), corpus.CHANGED
         self.measured["search_ms"] = {
             "one decision, in the notes": sampled(
-                "search", lambda n: {"query": "rounding " + words[n % len(words)], "scope": ["notes"]}),
+                "search", notes, lambda d: {"query": "rounding " + d.word, "scope": ["notes"]}, finds),
             "one decision, in code and notes": sampled(
-                "search", lambda n: {"query": "rounding " + words[n % len(words)]}),
+                "search", notes, lambda d: {"query": "rounding " + d.word}, finds),
             "a name in one repository": sampled(
-                "search", lambda n: {"query": "BATCH_%03d" % every[n % len(every)], "mode": "literal", "scope": ["code"]}),
+                "search", every, lambda i: {"query": "BATCH_%03d" % i, "mode": "literal", "scope": ["code"]}, finds_name),
             "a name in every repository, first page": sampled(
-                "search", lambda n: {"query": "settle", "mode": "literal", "scope": ["code"]}),
+                "search", every, lambda i: {"query": "fn settle(", "mode": "literal", "scope": ["code"], "limit": PAGE},
+                fills_a_page),
         }
         self.measured["drift_ms"] = {
-            "how many anchors drifted (status)": sampled("status", lambda n: {}),
-            "one decision with its drift (read)": sampled(
-                "read", lambda n: {"vault": "org", "note": "decisions/%s.md" % words[n % len(words)]}),
-            "anchors into the changed repository (links)": sampled("links", lambda n: anchors_into(corpus.CHANGED)),
+            "how many anchors drifted (status)": sampled(
+                "status", every, lambda i: {}, lambda _, body: body["vault"]["drifted"] == right["status"]["drifted"]),
+            "a decision with drifted anchors (read)": sampled(
+                "read", surfaced, lambda d: {"vault": "org", "note": d.path}, shows_drift),
+            "any decision (read)": sampled("read", notes, lambda d: {"vault": "org", "note": d.path}, shows_drift),
+            "anchors into the changed repository (links)": sampled(
+                "links", [changed], anchors_into,
+                lambda i, body: ordered(map(link, body["edges"])) == right["anchors into %s" % corpus.repo_id(i)]),
             "anchors into every repository (links, all of them)": spread([sweep() for _ in range(SWEEPS)]),
         }
 
-    def time_starts(self):
+    def time_starts(self, right):
         """From starting a server to its answer to a first search."""
         took = []
         for _ in range(REPEATS):
             start = time.perf_counter()
             with self.serving() as server:
-                ok, body, _ = server.call("search", {"query": "rounding " + corpus.codename(corpus.CHANGED)})
+                self.timed(server, "search", {"query": "rounding " + corpus.codename(corpus.CHANGED)},
+                           lambda body: ordered(h["loc"] for h in body["hits"])
+                           == right["search for decision %d" % corpus.CHANGED])
                 took.append(round(1000 * (time.perf_counter() - start), 1))
-            if not ok or not body["hits"]:
-                raise Failed("a new server did not find the decision: %r" % body)
         self.measured["new_server_to_first_search_ms"] = took
 
     def sizes(self, when):
@@ -334,7 +382,10 @@ class Profile:
         if corpus.digest(pins) != corpus.DIGESTS[self.size]:
             raise Failed("the generated commits are not those of corpus.DIGESTS: %s" % corpus.digest(pins))
 
-        self.sync("from nothing", everything)
+        for n in range(REPEATS):
+            if n:
+                self.delete_index()
+            self.sync("first", everything)
         self.sizes("after the first sync")
         for _ in range(REPEATS):
             self.sync("nothing changed", {})
@@ -349,25 +400,23 @@ class Profile:
                 # The control: the index is a commit behind, and the score must say so.
                 stale = self.ask(pins)[0]
                 self.judge("before the changed repository is synced", stale, old)
-                missed = differing(stale, right)
-                if missed != differing(old, right) or "status" not in missed:
-                    raise Failed("a stale index was to be scored as wrong, and was not")
-                self.measured["answers_the_change_makes_wrong"] = len(missed)
+                if differing(stale, right) != corpus.AFFECTED:
+                    raise Failed("a stale index was to be scored wrong on corpus.AFFECTED, and was on %r"
+                                 % differing(stale, right))
             self.sync("one repository changed", {changed: heads[corpus.CHANGED]})
-        given, raw = self.ask(pins)
-        self.judge("after the last change", given, right)
+            given, raw = self.ask(pins)
+            self.judge("after change %d" % revision, given, right)
         self.measured["drifted_anchors"] = right["status"]["drifted"]
         self.sizes("after the changes")
 
         with self.reading():
-            self.time_starts()
+            self.time_starts(right)
             with self.serving() as server:
-                self.time_calls(server)
+                self.time_calls(server, pins, right)
 
         everything[changed] = heads[corpus.CHANGED]
-        for _ in range(REPEATS - 1):
-            self.delete_index()
-            self.sync("from nothing", everything)
+        self.delete_index()
+        self.sync("rebuild after the changes", everything)
         given, again = self.ask(pins)
         self.judge("after a rebuild", given, right)
         if again != raw:
@@ -376,24 +425,34 @@ class Profile:
 
 # ---- the report ----
 
-def run_profiles(sizes, run):
-    """One entry for each size there is. `run(size)` returns (measured, what failed or None)."""
-    out, stopped = [], False
-    for size in corpus.SIZES:
-        entry = {"repositories": size, "status": "not run", "reason": "not asked for: --sizes %d" % size}
-        if size in sizes and stopped:
-            entry["reason"] = "the run was interrupted before it"
-        elif size in sizes:
+def run_profiles(sizes, run, save=lambda profiles: None):
+    """One entry for each size there is. `run(size)` returns (measured, what failed or None).
+    `save` gets all entries before the first run and after each, so that a run which is
+    killed leaves a report of what is missing."""
+    out = [{"repositories": size, "status": "not run",
+            "reason": "the run ended before it" if size in sizes else "not asked for: --sizes %d" % size}
+           for size in corpus.SIZES]
+    save(out)
+    for n, size in enumerate(corpus.SIZES):
+        if size not in sizes:
+            continue
+        stop = False
+        try:
             measured, why = run(size)
-            entry = dict({"repositories": size, "status": "failed" if why else "passed"}, **measured)
-            if why:
-                entry["reason"] = why
-            stopped = why == INTERRUPTED
-        out.append(entry)
+        except KeyboardInterrupt:
+            measured, why, stop = {}, "interrupted", True
+        out[n] = dict({"repositories": size, "status": "failed" if why else "passed"}, **measured)
+        if why:
+            out[n]["reason"] = why
+        save(out)
+        if stop:
+            break
     return out
 
 
 def times(values, form="%.2f"):
+    if len(values) == 1:
+        return form % values[0]
     return "%s (%s to %s)" % tuple(form % v for v in (statistics.median(values), min(values), max(values)))
 
 
@@ -444,33 +503,43 @@ def main():
     args = parser.parse_args()
     binary = os.path.abspath(args.binary)
     out = os.path.abspath(args.out) if args.out else None
-    if out and os.path.exists(out):
-        os.remove(out)      # a run that breaks off leaves no older report behind
+    broken = None
     try:
         version = subprocess.run([binary, "--version"], capture_output=True, text=True, check=True).stdout.strip()
         with open(binary, "rb") as f:
             digest = hashlib.sha256(f.read()).hexdigest()
+        print("%s, sha256 %s" % (version, digest[:12]), flush=True)
     except (OSError, subprocess.SubprocessError) as e:
-        sys.exit("%s\nFAIL  (nothing was run)" % e)
+        version = digest = None
+        broken = "the binary does not run: %s" % e
     if args.keep:
         work = os.path.abspath(args.keep)
         os.makedirs(work)
     else:
         work = tempfile.mkdtemp(prefix="exograph-repo-scale-")
-    # The person's own git settings must not reach the fixture.
-    for name in [n for n in os.environ if n.startswith("GIT_")]:
-        del os.environ[name]
-    os.environ.update(HOME=work, XDG_CONFIG_HOME=work, GIT_CONFIG_NOSYSTEM="1", TZ="UTC")
+    clean = corpus.environment(work)
+    os.environ.clear()
+    os.environ.update(clean)
+    report = {"binary": {"version": version, "sha256": digest, "revision": args.revision},
+              "machine": {"system": platform.system(), "arch": platform.machine(), "cpus": os.cpu_count(),
+                          "load_average_before": [round(x, 1) for x in os.getloadavg()]}}
+
+    def save(profiles):
+        if out:
+            with open(out + ".new", "w") as f:
+                json.dump(dict(report, profiles=profiles), f, indent=1)
+                f.write("\n")
+            os.replace(out + ".new", out)
 
     def run(size):
+        if broken:
+            return {}, broken
         root = os.path.join(work, "root-%d" % size)
         os.makedirs(root)
         profile, why = Profile(binary, root, size, args.timeout), None
         start = time.perf_counter()
         try:
             profile.run()
-        except KeyboardInterrupt:
-            why = INTERRUPTED
         except Exception as e:
             why = "%s: %s" % (type(e).__name__, e)
         measured = dict(profile.measured, questions=profile.questions, seconds=round(time.perf_counter() - start, 1))
@@ -480,19 +549,11 @@ def main():
             shutil.rmtree(root, ignore_errors=True)
         return measured, why
 
-    print("%s, sha256 %s" % (version, digest[:12]), flush=True)
-    load = [round(x, 1) for x in os.getloadavg()]
     try:
-        profiles = run_profiles(args.sizes, run)
+        profiles = run_profiles(args.sizes, run, save)
     finally:
         if not args.keep:
             shutil.rmtree(work, ignore_errors=True)
-    if out:
-        with open(out, "w") as f:
-            json.dump({"binary": {"version": version, "sha256": digest, "revision": args.revision},
-                       "machine": {"system": platform.system(), "arch": platform.machine(), "cpus": os.cpu_count(),
-                                   "load_average_before": load}, "profiles": profiles}, f, indent=1)
-            f.write("\n")
     print()
     for n, line in enumerate(table(profiles)):
         print("| %s |" % " | ".join(line))

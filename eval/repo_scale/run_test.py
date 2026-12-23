@@ -5,11 +5,13 @@
 """
 
 import copy
+import json
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import corpus  # noqa: E402
@@ -34,9 +36,8 @@ class Corpus(unittest.TestCase):
         cls.temp.cleanup()
 
     def show(self, i, commit, path):
-        done = subprocess.run(["git", "-C", corpus.mirror(self.root, i), "show", "%s:%s" % (commit, path)],
-                              capture_output=True, text=True)
-        return done.stdout if done.returncode == 0 else None
+        listed = corpus.git(corpus.mirror(self.root, i), "ls-tree", "--name-only", commit, "--", path)
+        return corpus.git(corpus.mirror(self.root, i), "show", "%s:%s" % (commit, path)).decode() if listed else None
 
     def test_the_commits_are_the_same_everywhere_and_at_every_size(self):
         self.assertEqual(corpus.digest(self.pins), corpus.DIGESTS[8])
@@ -67,15 +68,21 @@ class Corpus(unittest.TestCase):
                             ("settle", "none"), ("manifest", "none")):
             self.assertIn((True, kind, state), states)
 
-    def test_only_the_changed_repository_changes_answers(self):
-        old = run.expected(8, self.pins, 0, self.pins[3])
-        new = run.expected(8, self.pins, 1, self.heads[1])
-        moved = run.differing(old, new)
-        self.assertEqual({q for q in moved if q.startswith("note of")},
-                         {"note of decision %s" % corpus.codename(i) for i in (3, 4, 6, 7)})
-        self.assertEqual([q for q in moved if q.startswith(("search for", "text at"))], [])
-        self.assertEqual([q for q in moved if q.startswith("anchors into")], ["anchors into example.test/scale/svc-003"])
-        self.assertEqual(new["status"]["drifted"], 3)
+    def test_the_change_alters_the_answers_listed_by_hand_and_no_others(self):
+        self.assertEqual(len(corpus.AFFECTED), 19)
+        for size in corpus.SIZES:
+            pins = self.pins + ["%040x" % i for i in range(8, size)]
+            old, new = run.expected(size, pins, 0, pins[3]), run.expected(size, pins, 1, self.heads[1])
+            self.assertEqual(run.differing(old, new), corpus.AFFECTED)
+            self.assertEqual((old["status"]["drifted"], new["status"]["drifted"]), (0, 3))
+
+    def test_the_persons_git_settings_do_not_reach_the_fixture(self):
+        with tempfile.TemporaryDirectory() as other, mock.patch.dict(os.environ):
+            elsewhere = os.path.join(other, "elsewhere.git")
+            corpus.git(other, "init", "-q", "--bare", elsewhere)
+            os.environ["GIT_DIR"] = elsewhere
+            self.assertEqual(corpus.build(os.path.join(other, "root"), 8), self.pins)
+            self.assertEqual(corpus.git(elsewhere, "for-each-ref"), b"")
 
     def test_each_decision_has_a_word_of_its_own(self):
         words = [corpus.codename(i) for i in range(100)]
@@ -113,6 +120,31 @@ class Judging(unittest.TestCase):
             self.profile.judge("then", dict(self.right, more=None), self.right)
 
 
+    def test_a_question_answered_twice_fails(self):
+        self.assertEqual(run.merged([{"a": 1}, {"b": 2}]), {"a": 1, "b": 2})
+        with self.assertRaises(run.Failed):
+            run.merged([{"a": 1}, {"a": 1}])
+
+    def test_every_anchor_of_every_decision_is_a_question_of_its_own(self):
+        self.assertEqual(sum(q.startswith("text at") for q in self.right), 5 * 5)
+
+
+class Timing(unittest.TestCase):
+    """A stand-in server: a timed call that finds nothing must not pass as a fast one."""
+
+    def test_a_timed_call_must_be_right(self):
+        class Server:
+            def call(self, tool, args):
+                return args["ok"], {"hits": args["hits"]}, 0.002
+
+        profile = run.Profile("exograph", "root", 8, 1)
+        took, _ = profile.timed(Server(), "search", {"ok": True, "hits": [1]}, lambda body: body["hits"] == [1])
+        self.assertEqual(took, 2)
+        for ok, hits in ((True, []), (False, [1])):
+            with self.assertRaises(run.Failed):
+                profile.timed(Server(), "search", {"ok": ok, "hits": hits}, lambda body: body["hits"] == [1])
+
+
 MEASURED = {
     "decisions": 5, "text_bytes": 1000, "mirror_bytes": 2000, "index_bytes": {"after the first sync": 3000},
     "sync_seconds": {"from nothing": [3.0, 1.0, 2.0]}, "new_server_to_first_search_ms": [10, 30, 20],
@@ -141,11 +173,28 @@ class Report(unittest.TestCase):
         self.assertEqual(run.summary(profiles), "FAIL  (repositories passed: 8, 100; failed: 32)")
 
     def test_what_an_interrupt_kept_from_running_is_missing_too(self):
-        profiles = run.run_profiles([8, 32], lambda size: ({}, run.INTERRUPTED))
+        def interrupted(size):
+            raise KeyboardInterrupt
+        profiles = run.run_profiles([8, 32], interrupted)
         self.assertEqual([p["status"] for p in profiles], ["failed", "not run", "not run"])
-        self.assertIn("interrupted", profiles[1]["reason"])
-        self.assertIn("not asked for", profiles[2]["reason"])
+        self.assertEqual([p["reason"] for p in profiles],
+                         ["interrupted", "the run ended before it", "not asked for: --sizes 100"])
         self.assertTrue(run.summary(profiles).startswith("FAIL"))
+
+    def test_the_report_is_complete_before_anything_ran_and_after_each_size(self):
+        saved = []
+        run.run_profiles([8, 32], lambda size: (MEASURED, None), lambda p: saved.append([x["status"] for x in p]))
+        self.assertEqual(saved, [["not run"] * 3, ["passed", "not run", "not run"], ["passed", "passed", "not run"]])
+
+    def test_a_binary_that_does_not_run_leaves_a_report(self):
+        with tempfile.TemporaryDirectory() as temp:
+            out = os.path.join(temp, "report.json")
+            done = subprocess.run([sys.executable, run.__file__, "--binary", os.path.join(temp, "none"), "--sizes", "8",
+                                   "100", "--out", out], capture_output=True, text=True)
+            self.assertEqual(done.returncode, 1)
+            self.assertIn("FAIL  (repositories failed: 8, 100; not run: 32)", done.stdout)
+            with open(out) as f:
+                self.assertEqual([p["status"] for p in json.load(f)["profiles"]], ["failed", "not run", "failed"])
 
 
 if __name__ == "__main__":
