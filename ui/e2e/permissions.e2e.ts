@@ -45,15 +45,17 @@ async function readEvents(
         if (done) break;
         text += decoder.decode(value, { stream: true });
       }
-    } catch {
-      // aborted
+    } catch (error) {
+      if (!controller.signal.aborted) return `the stream broke: ${String(error)}`;
     }
+    return controller.signal.aborted ? null : 'the server ended the stream';
   })();
   await new Promise((r) => setTimeout(r, 300));
   await during();
   await new Promise((r) => setTimeout(r, ms));
   controller.abort();
-  await reading;
+  // Up to here it was open: what a dead stream does not carry proves nothing.
+  expect(await reading, 'the event stream stays open').toBeNull();
   return text;
 }
 
@@ -121,20 +123,17 @@ test.describe('a person who cannot read a vault sees nothing of it', () => {
     world,
   }) => {
     let aliceText = '';
-    const bobText = await readEvents(world.bob, 1500, async () => {
+    const bobAgent = await StdioAgent.start(world.root, 'agent:bob-assistant', 'person:bob');
+    // One stream of bob's, from before alice's agent works until his own has.
+    const bobText = await readEvents(world.bob, 1000, async () => {
       aliceText = await readEvents(world.alice, 1500, () => aliceAgentWorks(world.root));
-    });
+      await bobAgent.call('search', { query: 'ledgerword', scope: ['notes'] });
+    }).finally(() => bobAgent.stop());
     expect(aliceText, 'alice sees her agent search for kestrelquill').toContain('kestrelquill');
     expect(aliceText).toContain('person/alice');
     expectNoSecret(bobText, "bob's event stream");
     expect(bobText).not.toContain('alice-assistant');
-    // bob's own assistant does reach him.
-    const bobAgent = await StdioAgent.start(world.root, 'agent:bob-assistant', 'person:bob');
-    const own = await readEvents(world.bob, 1000, async () => {
-      await bobAgent.call('search', { query: 'ledgerword', scope: ['notes'] });
-    }).finally(() => bobAgent.stop());
-    expect(own).toContain('bob-assistant');
-    expectNoSecret(own, "bob's event stream with his own agent");
+    expect(bobText, "bob's own assistant does reach him").toContain('bob-assistant');
   });
 
   test('/api/* answers bob exactly what MCP answers him, and a hidden vault is a missing one', async ({

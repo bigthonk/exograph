@@ -567,12 +567,15 @@ describe('the report', () => {
 
 describe('the environment of the journeys', () => {
   it('keeps nothing of how the caller set up Playwright but its browsers', () => {
-    const kept = { PATH: '/bin', PLAYWRIGHT_BROWSERS_PATH: '/browsers' };
+    const kept = { PATH: '/bin', PWD: '/here', PLAYWRIGHT_BROWSERS_PATH: '/browsers' };
     const theirs = {
       PLAYWRIGHT_JSON_OUTPUT_FILE: 'results.json',
       PLAYWRIGHT_HTML_OUTPUT_DIR: 'report',
       PLAYWRIGHT_HTML_OPEN: 'always',
       PW_TEST_HTML_REPORT_OPEN: 'always',
+      PWDEBUG: '1',
+      PWTEST_WATCH: '1',
+      SELENIUM_REMOTE_URL: 'http://127.0.0.1:1',
       E2E_FRAME_P95_MS: '100',
     };
     expect(playwrightEnv({ ...theirs, ...kept })).toEqual(kept);
@@ -674,6 +677,12 @@ describe('npm run parity', () => {
     const done = spawnSync(process.execPath, args, { encoding: 'utf8', env });
     expect(done.status).toBe(1);
     expect(done.stderr).toContain('needs a checkout without uncommitted changes');
+    // The build takes it in although git ignores it. Only that file is left to find: the
+    // runner's own folder is ignored here as in this repository.
+    writeFileSync(join(repo, '.git', 'info', 'exclude'), 'extra.svg\n/target\n');
+    expect(git('status', '--porcelain', '--untracked-files=all').toString()).toBe('');
+    const ignored = spawnSync(process.execPath, args, { encoding: 'utf8', env });
+    expect(ignored.stderr).toContain('needs a checkout without uncommitted changes');
     // Nor does it take the state of another repository for its own.
     const other = join(dir, 'other');
     mkdirSync(other);

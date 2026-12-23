@@ -72,12 +72,14 @@ export const PROBLEMS = {
 
 /**
  * The environment for Playwright here: without the caller's own settings of it, which can
- * send its reports elsewhere or open them, but for where the browsers are.
+ * send its reports elsewhere, open them or start its debugger, but for where the browsers are.
  * @param {NodeJS.ProcessEnv} env @returns {NodeJS.ProcessEnv}
  */
 export function playwrightEnv(env) {
   const own = Object.entries(env).filter(
-    ([name]) => !/^(PLAYWRIGHT|PW)_/.test(name) || name === 'PLAYWRIGHT_BROWSERS_PATH',
+    ([name]) =>
+      !/^(PLAYWRIGHT_|PW|SELENIUM_REMOTE_)/.test(name) ||
+      ['PWD', 'PLAYWRIGHT_BROWSERS_PATH'].includes(name),
   );
   // The budget of the design spec, whatever the caller's shell loosened it to. It is part
   // of a title too.

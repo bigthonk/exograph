@@ -26,8 +26,8 @@ ends as an unknown target.
 
 Each run has a folder of its own, `target/ui-parity/original-*/` or `rewrite-*/`. A run
 that gets as far as the journeys leaves `report.md` there, and the same in `report.json`.
-One that ends before them (no such binary, another commit, a build that fails) prints why
-and leaves no report. Every run starts by building `ui/dist`, so do not start two at the
+One that ends before them (no such binary, another commit, a UI or an original that does not build)
+prints why and leaves no report. Every run starts by building `ui/dist`, so do not start two at the
 same moment in one checkout.
 
 A report is made to be committed, so it holds no text of a program or a browser: only the
