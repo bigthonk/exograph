@@ -1,3 +1,5 @@
+#![dialect(Rust)]
+
 //! The `search` tool over the native crates: the repositories, the merge of the
 //! scopes, the page. The twin's `search.rs` (`run`, `repositories`, `finish`).
 //!
