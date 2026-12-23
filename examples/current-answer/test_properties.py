@@ -270,6 +270,7 @@ class Model:
             (x, line) for x in self.lines if line in x.targets]
         edges = [{"name": POINTS[a.category], "from": self.loc(a, at), "to": self.loc(b),
                   "by": {"actor": a.kind, "kind": a.kind}} for a, b in pairs for at in self.places(a)]
+        edges = [e for at, e in enumerate(edges) if e not in edges[:at]]   # a pointer written twice is one link
         edges.sort(key=lambda e: [(e[end]["note"], e[end]["lines"]) for end in ("from", "to")])   # link_key() in src/vault/query.rs
         return {"more": False, "vaults": ["org"], "edges": edges}
 
@@ -624,6 +625,18 @@ class Properties(unittest.TestCase):
             with self.assertRaisesRegex(LookupError, "reads the name ' a.md' as the note 'a.md'"):   # the other note has the row
                 ca.current_answer(Spaced(first + [nine] + rows), "apple", ON, waits=(0,), settle=0)
 
+    def test_a_plan_that_never_began_is_no_previous_answer(self):
+        """An inferred line replaced it and is over by now, but nobody confirmed that one."""
+        plan = Line("fact", "apple", "stated", "human", "2026-12-20", None, [])
+        guess = Line("supersedes", "pear", "inferred", "ai", "2026-12-02", "2026-12-05", [plan, plan])
+        answer = ask([plan, guess])
+        self.assertEqual((answer["state"], answer["reason"], [x["id"] for x in answer["upcoming"]]), ("unknown", "not_yet", [plan.key]))
+        self.assertEqual([x["id"] for x in answer["previous"]], [guess.key])
+        begun = Line("fact", "apple", "stated", "human", "2026-12-01", "2026-12-08", [])
+        self.assertEqual(ask([begun])["state"], "previous")
+        ok, body = Model([plan, guess]).call("links", {"note": "n.md", "line_id": guess.id})
+        self.assertEqual(len(body["edges"]), 1)
+
     def test_a_project_with_an_empty_name_or_space_around_it_is_refused(self):
         """The server would trim it, and read a.md for ` a.md`. Another control character is no space to it."""
         class Spaced(Model):
@@ -637,9 +650,9 @@ class Properties(unittest.TestCase):
         for name in (" a.md", " a", "a.md ", "\u3000a.md", " "):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "space around its name"):
                 ca.current_answer(Spaced(lines), "apple", ON, project=name, waits=(), settle=0)
-        for empty in ({"project": ""}, {"vault": ""}):   # not the same as none
-            with self.subTest(empty), self.assertRaisesRegex(ValueError, "is empty"):
-                ca.current_answer(Spaced(lines), "apple", ON, **empty, waits=(), settle=0)
+        for wrong, why in (({"project": ""}, "is empty"), ({"vault": ""}, "is empty"), ({"vault": "team/*"}, "no pattern")):
+            with self.subTest(wrong), self.assertRaisesRegex(ValueError, why):
+                ca.current_answer(Spaced(lines), "apple", ON, **wrong, waits=(), settle=0)
         for name, line in (("a.md", ten), ("\x1cn.md", odd), ("\x1cn", odd), ("dispatch", odd), ("\x1co", late)):
             answer = ca.current_answer(Spaced(lines), "apple", ON, project=name, waits=(), settle=0)
             self.assertEqual([x["quote"] for x in answer["current"]], [line.text])

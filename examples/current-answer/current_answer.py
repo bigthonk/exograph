@@ -1046,7 +1046,7 @@ class Answer:
         self.unconfirmed = [x for k, x in holding.items() if k not in claims]
         self.undated = [x for x in lines.values() if x.start is None and self.replaced(x) is None]
         self.upcoming = [x for x in lines.values()
-                         if x.start and x.start > self.on and self.replaced(x) is None]
+                         if x.start and x.start > self.on and not any(map(self.confirmed, self.replacements(x)))]
         shown = set(holding) | {x.key for x in self.undated + self.upcoming}
         self.previous = [x for k, x in lines.items() if k not in shown]
 
@@ -1249,6 +1249,8 @@ def current_answer(client, query, on, project=None, vault=None, waits=RETRY_WAIT
     datetime.date.fromisoformat(on)
     if "" in (project, vault):
         raise ValueError("the name of the project or vault is empty")
+    if vault and "*" in vault:   # a search would take it for a pattern, and a read refuses it
+        raise ValueError("give the name of one vault, and no pattern: %r" % vault)
     if project and project != project.strip(SPACE):
         raise ValueError("the server cannot be asked for a project with space around its name: %r" % project)
     for wait in (*waits, None):
@@ -1374,7 +1376,7 @@ def main():
             who = (["--as", args.as_] if args.as_ is not None else []) + [x for f in args.for_ for x in ("--for", f)]
             with Session(args.binary, args.root, who) as session:
                 answer = ask(session, args.settle)
-    except (LookupError, ToolError, ValueError) as error:
+    except (LookupError, ToolError, ValueError, OSError, RuntimeError) as error:   # the last two: no server, or it ended
         sys.exit("current_answer: %s" % error)
     except Moved as error:
         sys.exit("current_answer: %s keeps changing; try again" % error)

@@ -93,13 +93,14 @@ that line carries its own later `@effective` end date.
   the line objected to leaves the objection open, since the client cannot tell whether the
   new line answers it.
 - It answers from the notes the server has indexed. `exograph status` counts those it skipped,
-  such as notes that are too large, and a line in one of them is not seen. Nor is a line in a note
-  with a backslash in its file name: the Rust build indexes such a note and passes over it in a
-  search without saying so. The other build does not take that name for a path, and either build
-  trims a name, so that a path that starts with a space is another one to it. The server then finds
-  the note only if the name, trimmed, is its title. If not, a question for which the client has to
-  read the note ends with an error or is `unknown`. `--project` takes a name with a backslash for a
-  title, and refuses an empty one and one with space around it.
+  such as notes that are too large, and a line in one of them is not seen.
+- The Rust build indexes a note with a backslash in its file name and passes over it in a search
+  without saying so, so a line in it is not seen. The other build finds the line, but does not take
+  that name for a path. And either build trims a name, so that a path that starts with a space is
+  another one to it. The server then finds the note only if no other has the trimmed path and its
+  title is that name, in any case. If not, a question for which the client has to read the note ends
+  with an error or is `unknown`. `--project` takes a name with a backslash for a title, and refuses
+  an empty one and one with space around it. `--vault` refuses an empty name and one with `*`.
 - **An edit that is indexed late can be missed.** The tools do not say whether an edit is
   indexed yet, so the client cannot check that. It works each answer out twice, 7 seconds
   apart, and answers only if both agree. An edit that takes longer than that to index can
@@ -176,6 +177,7 @@ python3 examples/current-answer/record.py --binary target/release/exograph --che
 python3 examples/current-answer/launch_replay.py --binary target/release/exograph           # the launch handoff
 python3 examples/current-answer/eval_replay.py --binary target/release/exograph             # two evaluations
 python3 examples/current-answer/letters_replay.py --binary target/release/exograph          # every spelling of every letter
+python3 examples/current-answer/arguments_replay.py --binary target/release/exograph        # odd values of each option
 python3 examples/current-answer/baseline.py                                                 # the first observation hit alone
 ```
 
@@ -197,6 +199,8 @@ another, and checks that the client finds all of them from each, with a date too
 does not find one spelling for another, it also asks in a note that has only that one, for the
 letter by itself and between two others, small or capital. One fixed case has a long s in one
 note and `bus` in another: asked for `s`, the client must find both.
+`arguments_replay.py` runs the command with an empty value, a space, `*`, `/` and a name that is
+nowhere for each option: it must refuse the value or answer `unknown`, not take it for none.
 `test_properties.py` checks six rules on random vaults of two notes, asked in whole words: adding an inference, to which no line points yet, never produces an
 answer that was not there, a line that answers alone holds and nothing disputes it, it is
 still the answer when asked for in words only it holds, no other line in effect, endorsements

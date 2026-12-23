@@ -684,6 +684,24 @@ class Trust(unittest.TestCase):
             ca.Session, ca.time.sleep, sys.argv, sys.stdout = real
         self.assertEqual(slept, [7, 0])
 
+    def test_the_command_says_why_there_is_no_server(self):
+        """And it gives the server every identity it was given, also an empty one, which the server refuses."""
+        given, real = [], (ca.Session, sys.argv)
+
+        def session(binary, root, who):
+            given.append(who)
+            raise error
+        ca.Session = session
+        try:
+            for error in (RuntimeError("exograph serve ended (exit code 1)"), FileNotFoundError(2, "No such file", "x"), BrokenPipeError()):
+                for who in ([], ["--as", ""], ["--as", "person:a", "--for", "", "--for", "org"]):
+                    sys.argv = ["current_answer.py", self.case["query"], "--root", "x", "--binary", "x", *who]
+                    with self.subTest(error=error, who=who), self.assertRaises(SystemExit) as caught:
+                        ca.main()
+                    self.assertEqual((given.pop(), caught.exception.code), (who, "current_answer: %s" % error))
+        finally:
+            ca.Session, sys.argv = real
+
     def any_line(self):
         found = Replay(RESPONSES).call("search", {
             "query": self.case["query"], "scope": ["notes"], "limit": ca.PAGE, "verbosity": "detailed"})[1]["hits"]
@@ -744,7 +762,7 @@ class Trust(unittest.TestCase):
                 ca.Reader(Refused()).known("read", {"vault": "org", "note": name, "lines": [1, 1]})
             self.assertEqual(caught.exception.why.code, "invalid_argument")
         with self.assertRaises(ca.ToolError):   # no lines were named, so none can have gone
-            ca.Reader(Refused()).known("read", {"vault": "org", "note": " a.md"})
+            ca.Reader(Refused()).known("read", {"vault": "org", "note": " a.md", "max_lines": 0})
 
         class Other:   # the note that the server reads instead has the lines
             def call(self, tool, args):
