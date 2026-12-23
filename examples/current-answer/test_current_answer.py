@@ -719,49 +719,36 @@ class Trust(unittest.TestCase):
         self.assertNotIn("projects", answer)
 
     def test_a_note_that_got_shorter_is_asked_for_again(self):
-        class Shorter(Changed):   # once a read of lines is refused, and the note then has another checksum
+        class Shorter(Changed):   # so many reads of lines are refused
             def call(self, tool, args):
-                if tool == "read" and args.get("lines", [1])[0] > 1 and not self.steps:
-                    self.steps.append(args["note"])
+                if tool == "read" and args.get("lines", [1])[0] > 1 and self.left:
+                    self.left -= 1
                     return False, {"error": {"code": "invalid_argument", "field": "lines", "message": "lines"}}
-                if tool == "read" and self.steps == [args["note"]] and "lines" not in args:   # the client looks at it again
-                    self.steps.append("start")
-                    return True, {"loc": {"vault": args["vault"], "note": args["note"], "checksum": "sha256:shorter"},
-                                  "text": "", "truncated": True}
                 return super().call(tool, args)
         client = Shorter(lambda *_: None)
-        client.steps = []
-        self.assertEqual(ask(self.case, client, waits=(0,)), ask(self.case))
-        self.assertEqual(len(client.steps), 2)
+        for client.left in (1, 2):
+            self.assertEqual(ask(self.case, client, waits=(0, 0)), ask(self.case))
+            self.assertEqual(client.left, 0)
+        client.left = 3   # at the last try too: the tool's error, and not that the notes keep changing
+        with self.assertRaises(ca.ToolError) as caught:
+            ask(self.case, client, waits=(0, 0))
+        self.assertEqual((caught.exception.code, client.left), ("invalid_argument", 0))
 
-    def test_a_refused_read_is_a_move_only_if_the_note_changed(self):
+    def test_a_refused_read_is_asked_for_again(self):
         class Refused:   # as both builds answer for a line that a note does not have
-            def __init__(self, now):
-                self.now = now
-
             def call(self, tool, args):
-                if "lines" in args or not self.now:
-                    return False, {"error": {"code": "invalid_argument", "field": "lines",
-                                             "message": 'lines: note "a.md" has 0 lines; line 1 is past its end'}}
-                return True, {"loc": self.now, "text": "", "truncated": False}
-        for name, other in ((" a.md", "a.md"), ("old.md", "x.md"), ("old.md", "old.md.md"), ("\x1cold.md", "old.md")):
-            was = {"vault": "org", "note": name, "checksum": "sha256:1"}
-            for now, error in (({**was, "checksum": "sha256:2"}, ca.Moved),   # emptied since the search found its line
-                               (was, ca.ToolError),                           # as it was: the error stands
-                               ({**was, "note": other, "checksum": "sha256:2"}, ca.Moved)):   # the server reads another note by this name
-                with self.subTest(name=name, now=now):
-                    reader = ca.Reader(Refused(now))
-                    reader.same(was)
-                    with self.assertRaises(error) as caught:
-                        reader.known("read", {"vault": "org", "note": name, "lines": [1, 1]})
-                    if error is ca.Moved:   # a name that the server trims can be read so with nothing changed
-                        self.assertEqual(isinstance(caught.exception.why, ca.ToolError), name == " a.md" and now["note"] == other)
+                return False, {"error": {"code": "invalid_argument", "field": "lines",
+                                         "message": 'lines: note "a.md" has 0 lines; line 1 is past its end'}}
+        for name in (" a.md", "old.md", "\x1cold.md"):
+            with self.subTest(name=name), self.assertRaises(ca.Moved) as caught:
+                ca.Reader(Refused()).known("read", {"vault": "org", "note": name, "lines": [1, 1]})
+            self.assertEqual(caught.exception.why.code, "invalid_argument")
         with self.assertRaises(ca.ToolError):   # no lines were named, so none can have gone
-            ca.Reader(Refused(None)).known("read", {"vault": "org", "note": " a.md"})
+            ca.Reader(Refused()).known("read", {"vault": "org", "note": " a.md"})
 
         class Other:   # the note that the server reads instead has the lines
             def call(self, tool, args):
-                return True, {"loc": {"vault": "org", "note": "a.md", "checksum": "sha256:2", "lines": [1, 1]}, "text": "", "truncated": False}
+                return True, {"loc": {"vault": "org", "note": "a.md", "checksum": "sha256:2", "lines": [1, 1]}, "text": "\n", "truncated": False}
         for name, why in ((" a.md", "the server reads the name ' a.md' as the note 'a.md'"), ("old.md", None)):
             loc = {"vault": "org", "note": name, "checksum": "sha256:1", "lines": [1, 1], "line_id": "0" * 12}
             for read in ("line", "whole"):

@@ -268,9 +268,10 @@ class Model:
             raise NoSuchLine(args["line_id"])
         pairs = [(line, t) for t in line.targets] + [
             (x, line) for x in self.lines if line in x.targets]
-        return {"more": False, "vaults": ["org"], "edges": [
-            {"name": POINTS[a.category], "from": self.loc(a, at), "to": self.loc(b),
-             "by": {"actor": a.kind, "kind": a.kind}} for a, b in pairs for at in self.places(a)]}
+        edges = [{"name": POINTS[a.category], "from": self.loc(a, at), "to": self.loc(b),
+                  "by": {"actor": a.kind, "kind": a.kind}} for a, b in pairs for at in self.places(a)]
+        edges.sort(key=lambda e: [(e[end]["note"], e[end]["lines"]) for end in ("from", "to")])   # link_key() in src/vault/query.rs
+        return {"more": False, "vaults": ["org"], "edges": edges}
 
 
 def day(rng):
@@ -563,27 +564,44 @@ class Properties(unittest.TestCase):
                 written = Written(before, after, at)
                 try:
                     self.assertIn(ca.current_answer(written, "apple", ON, waits=(), settle=0), answers)
-                except (ca.Moved, ca.ToolError) as error:   # the tool's own error only for a name that it trims
-                    self.assertTrue(isinstance(error, ca.Moved) or any(" n.md" == x.note for x in before.lines), error)
+                except (ca.Moved, ca.ToolError) as error:   # it was not asked again: the tool's error if it could be for good
+                    self.assertTrue(isinstance(error, ca.Moved) or error.code == "invalid_argument"
+                                    or any(" n.md" == x.note for x in before.lines), error)
                     moved += 1
                 written.calls = 0   # and asked again, the answer is there
                 self.assertIn(ca.current_answer(written, "apple", ON, waits=(0,), settle=0), answers)
             self.assertGreater(moved, 0)
+
+    def test_an_empty_note_in_the_way_is_removed_before_any_call(self):
+        """While n.md is there, ` n.md` is read as that note, and a read of its line is refused."""
+        class InTheWay(Model):
+            titles = {" n.md": "n.md", "n.md": "n"}
+
+        class Removed(Model):
+            titles = {" n.md": "n.md"}
+        nine = Line("fact", "apple nine", "stated", "ai", "2026-12-01", None, [], note=" n.md")
+        want = ca.current_answer(Removed([nine]), "apple", ON, waits=(), settle=0)
+        self.assertEqual(want["state"], "current")
+        for at in range(12):
+            written = Written(InTheWay([nine]), Removed([nine]), at)
+            self.assertEqual(ca.current_answer(written, "apple", ON, waits=(0,) * 12, settle=0), want)
 
     def test_the_model_reads_a_name_as_the_server_does(self):
         class Both(Model):
             titles = {"n.md": "Launch", "n.md.md": "n.md", "m.md": "n.md", "\x1cn.md": "o", "o.md": "\x1cn.md",
                       "a\\b.md": "Dispatch"}
         nine = Line("fact", "apple nine", "stated", "ai", "2026-12-01", None, [])
-        model = Both([nine, Line("supersedes", "apple ten", "stated", "ai", "2026-12-02", None, [nine], note="m.md")])
+        seal = Line("endorsed", "plum", "stated", "human", "2026-12-02", None, [nine])
+        model = Both([nine, seal, Line("supersedes", "apple ten", "stated", "ai", "2026-12-02", None, [seal], note="m.md")])
         for name, notes in (("n.md", ["n.md"]), (" n ", ["n.md"]), ("n.md.md", ["n.md.md"]), ("\x1cn", ["\x1cn.md"]),
                             ("\x1cn.md", ["\x1cn.md"]), ("launch", ["n.md"]), ("N.MD", ["m.md", "n.md.md"]), ("x", []),
                             ("a\\b.md", []), ("a\\b", []), ("Dispatch", ["a\\b.md"])):
             with self.subTest(name=name):
                 self.assertEqual(model.named(name), notes)
         for name in ("Launch", "n.md"):
-            ok, body = model.call("links", {"note": name, "line_id": nine.id})
-            self.assertEqual([(e["name"], e["from"]["note"], e["to"]["note"]) for e in body["edges"]], [("supersedes", "m.md", "n.md")])
+            ok, body = model.call("links", {"note": name, "line_id": seal.id})
+            self.assertEqual([(e["name"], e["from"]["note"], e["to"]["note"]) for e in body["edges"]],
+                             [("supersedes", "m.md", "n.md"), ("endorses", "n.md", "n.md")])
         ok, body = model.call("links", {"note": "n.md", "line_id": "0" * 12})
         self.assertEqual((ok, body["error"]["code"]), (False, "not_found"))
         self.assertNotIn("lines", model.call("read", {"note": "n.md.md", "max_lines": 1})[1]["loc"])   # an empty note
@@ -606,16 +624,23 @@ class Properties(unittest.TestCase):
             with self.assertRaisesRegex(LookupError, "reads the name ' a.md' as the note 'a.md'"):   # the other note has the row
                 ca.current_answer(Spaced(first + [nine] + rows), "apple", ON, waits=(0,), settle=0)
 
-    def test_a_project_with_space_around_its_name_is_refused(self):
+    def test_a_project_with_an_empty_name_or_space_around_it_is_refused(self):
         """The server would trim it, and read a.md for ` a.md`. Another control character is no space to it."""
         class Spaced(Model):
-            titles = {" a.md": " a", "a.md": "a", "\x1cn.md": "Dispatch"}
-        lines = nine, ten, odd = [Line("fact", "apple " + word, "stated", "ai", "2026-12-01", None, [], note=note)
-                                  for word, note in (("nine", " a.md"), ("ten", "a.md"), ("noon", "\x1cn.md"))]
+            titles = {" a.md": " a", "a.md": "a", "\x1cn.md": "Dispatch", "dir/\x1co.md": "\x1co"}
+
+            def head(self, note):   # without a heading the file name is the title
+                return [] if note.startswith("dir/") else super().head(note)
+        lines = nine, ten, odd, late = [Line("fact", "apple " + word, "stated", "ai", "2026-12-01", None, [], note=note)
+                                        for word, note in (("nine", " a.md"), ("ten", "a.md"), ("noon", "\x1cn.md"),
+                                                           ("late", "dir/\x1co.md"))]
         for name in (" a.md", " a", "a.md ", "\u3000a.md", " "):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "space around its name"):
                 ca.current_answer(Spaced(lines), "apple", ON, project=name, waits=(), settle=0)
-        for name, line in (("a.md", ten), ("\x1cn.md", odd), ("\x1cn", odd), ("dispatch", odd)):
+        for empty in ({"project": ""}, {"vault": ""}):   # not the same as none
+            with self.subTest(empty), self.assertRaisesRegex(ValueError, "is empty"):
+                ca.current_answer(Spaced(lines), "apple", ON, **empty, waits=(), settle=0)
+        for name, line in (("a.md", ten), ("\x1cn.md", odd), ("\x1cn", odd), ("dispatch", odd), ("\x1co", late)):
             answer = ca.current_answer(Spaced(lines), "apple", ON, project=name, waits=(), settle=0)
             self.assertEqual([x["quote"] for x in answer["current"]], [line.text])
 

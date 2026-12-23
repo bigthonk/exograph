@@ -62,7 +62,9 @@ DATE = r"[0-9]{4}(?:-[0-9]{2}(?:-[0-9]{2})?)?"
 class Moved(Exception):
     """The notes or the index changed between two calls. Or perhaps not: then `why` is the error to
     end with, if it is still so when the question was asked again."""
-    why = None
+    def __init__(self, what, why=None):
+        super().__init__(what)
+        self.why = why
 
 
 class ToolError(Exception):
@@ -479,17 +481,14 @@ class Reader:
         try:
             return self.call(tool, args)
         except ToolError as error:
-            gone = error.code in ("not_found", "ambiguous")
-            if error.code == "invalid_argument" and "lines" in args:
-                # Is the note shorter than it was, or empty? Then it has another checksum than the answer
-                # that named the lines gave, which ask() takes for a move. And if the note is gone, the
-                # server may read another by its name, which does not have the lines.
-                start = self.known("read", {"vault": args["vault"], "note": name, "max_lines": 1})
-                gone = start["loc"]["note"] != name
-            if gone:
+            if error.code in ("not_found", "ambiguous"):
                 raise self.gone(name or tool, error) from error
             if error.code in ("not_indexed", "cursor_expired"):
                 raise Moved(name or tool) from error
+            if error.code == "invalid_argument" and "lines" in args:
+                # The note no longer has the lines, or another note is read by its name. If the lines are
+                # still refused when the question was asked again, the tool's error says why.
+                raise Moved(name, error) from error
             raise
 
     def gone(self, name, error):
@@ -497,10 +496,7 @@ class Reader:
         first: the name, or else the name with `.md` after it. Only then for a title. So the note is
         gone. But it trims a name, and reads none with a backslash as a path: such a name can fail
         with nothing changed, and then `error` says what is wrong."""
-        moved = Moved(name)
-        if name != name.strip(SPACE) or "\\" in name:
-            moved.why = error
-        return moved
+        return Moved(name, error if name != name.strip(SPACE) or "\\" in name else None)
 
     def read_of(self, loc, **args):
         """A read of the note at `loc`, and of no other that the server finds by its path."""
@@ -1235,7 +1231,8 @@ def current_answer(client, query, on, project=None, vault=None, waits=RETRY_WAIT
     """The answer to `query` on the day `on` (YYYY-MM-DD), as a dict (README.md).
 
     `project` is a note's title or path, without space around it: the server would trim that, and
-    could read another note than the one whose path has it.
+    could read another note than the one whose path has it. None is for all notes, and an empty name,
+    as from a variable that is not set, is refused. So is an empty `vault`.
 
     One answer takes many calls, and another writer can change a note between any two of them. So
     the answer is worked out twice from the start, and given only if both times agree. If not, or if
@@ -1250,6 +1247,8 @@ def current_answer(client, query, on, project=None, vault=None, waits=RETRY_WAIT
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", on):
         raise ValueError("on must be a day, YYYY-MM-DD: %r" % on)
     datetime.date.fromisoformat(on)
+    if "" in (project, vault):
+        raise ValueError("the name of the project or vault is empty")
     if project and project != project.strip(SPACE):
         raise ValueError("the server cannot be asked for a project with space around its name: %r" % project)
     for wait in (*waits, None):
@@ -1372,7 +1371,7 @@ def main():
         elif not args.root or not args.binary:
             parser.error("give --root and an exograph binary, or --replay")
         else:
-            who = (["--as", args.as_] if args.as_ else []) + [x for f in args.for_ for x in ("--for", f)]
+            who = (["--as", args.as_] if args.as_ is not None else []) + [x for f in args.for_ for x in ("--for", f)]
             with Session(args.binary, args.root, who) as session:
                 answer = ask(session, args.settle)
     except (LookupError, ToolError, ValueError) as error:
