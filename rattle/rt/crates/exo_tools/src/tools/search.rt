@@ -1,4 +1,4 @@
-#![dialect(Rust)]
+#![dialect(Rattle)]
 
 //! The `search` tool, native: one query over code, notes, commit messages and diffs.
 //! The twin's `exo_tools::search`.

@@ -1,5 +1,3 @@
-#![dialect(Rust)]
-
 //! The native dispatch of the eight tools: what the twin's `Tools::run` does, over
 //! `exo_json_rt` values, with one module per tool under `tools/`.
 //!
@@ -100,6 +98,7 @@ pub fn now_unix() -> i64 {
 }
 
 /// What a tool runs with: the session, the root and its config, the caller.
+#[derive(Drop)]
 pub struct Ctx<'a> {
     pub root_dir: &'a Path,
     pub config: &'a exo_config_rt::Config,
@@ -185,6 +184,7 @@ impl<'a> Ctx<'a> {
 
 /// What [`run`] needs of a call besides the session's state: the root, the config,
 /// the caller, the client and the role.
+#[derive(Drop)]
 pub struct Given<'a> {
     pub root_dir: &'a Path,
     pub config: &'a exo_config_rt::Config,

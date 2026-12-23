@@ -23,6 +23,7 @@ import { shownLines } from './tree';
 
 export interface NotePanelProps {
   note: PlacedNote;
+  lineFocused: boolean;
   asOf: string | null;
   canWrite: boolean;
   relations: ReadonlyArray<{ text: string; target: PlacedNote }>;
@@ -87,7 +88,7 @@ export function NotePanel(props: NotePanelProps) {
   return (
     <aside
       aria-labelledby="atlas-note-title"
-      className="flex h-full w-80 shrink-0 flex-col border-l border-line bg-surface shadow-md max-[1100px]:absolute max-[1100px]:inset-y-0 max-[1100px]:right-0 max-[1100px]:z-20"
+      className="flex h-full w-80 max-w-full shrink-0 flex-col border-l border-line bg-surface shadow-md max-[1100px]:absolute max-[1100px]:inset-y-0 max-[1100px]:right-0 max-[1100px]:z-20"
     >
       <header className="flex items-start gap-2 border-b border-line p-4">
         <div className="min-w-0 flex-1">
@@ -112,7 +113,7 @@ export function NotePanel(props: NotePanelProps) {
         </button>
       </header>
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
-        <dl className="flex flex-col gap-4">
+        <dl className={props.lineFocused ? 'hidden' : 'flex flex-col gap-4'}>
           <Row label={asOf === null ? 'Lines' : `Lines valid on ${asOf}`}>
             <span className="tabular-nums">
               {lines}
@@ -210,7 +211,7 @@ export function NotePanel(props: NotePanelProps) {
             </Row>
           ) : null}
         </dl>
-        {props.relations.length > 0 ? (
+        {!props.lineFocused && props.relations.length > 0 ? (
           <section aria-labelledby="atlas-relations">
             <h3 id="atlas-relations" className="mb-2 text-xs text-fg-subtle uppercase">
               Relations
@@ -236,7 +237,7 @@ export function NotePanel(props: NotePanelProps) {
           </section>
         ) : null}
         {props.children}
-        {props.lineMarks && props.lineMarks.length > 0 ? (
+        {!props.lineFocused && props.lineMarks && props.lineMarks.length > 0 ? (
           <section
             aria-labelledby="atlas-legend"
             className="rounded-lg border border-line p-3 text-sm text-fg-muted"
@@ -260,7 +261,7 @@ export function NotePanel(props: NotePanelProps) {
           </span>
           <Kbd>Enter</Kbd>
         </Button>
-        <div className="flex flex-col gap-2">
+        <div className={props.lineFocused ? 'hidden' : 'flex flex-col gap-2'}>
           <Button
             className="justify-start"
             aria-pressed={props.neighbourhood}
@@ -280,7 +281,7 @@ export function NotePanel(props: NotePanelProps) {
             New observation
           </Button>
         </div>
-        {reason !== null ? (
+        {!props.lineFocused && reason !== null ? (
           <p id="atlas-write-reason" className="text-sm text-fg-muted">
             {reason}
           </p>

@@ -1,5 +1,3 @@
-#![dialect(Rust)]
-
 //! The `symbol` tool, native: definitions, references, callers, callees, or the outline
 //! of a file. The twin's `exo_tools::symbol`.
 //!
@@ -27,6 +25,10 @@ use super::{Call, Ctx};
 #[unconfined]
 #[partial]
 pub fn run(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value, ToolError> {
-    let mut env = run::Env { root_dir: ctx.root_dir, config: ctx.config, views: &mut *ctx.views };
+    let mut env = run::Env {
+        root_dir: ctx.root_dir,
+        config: ctx.config,
+        views: &mut *ctx.views,
+    };
     run::run(&mut env, call)
 }

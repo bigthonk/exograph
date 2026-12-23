@@ -1,0 +1,602 @@
+#![dialect(Rust)]
+
+//! `search` over a root with several indexed repositories: the merge of their code
+//! hits, its order and its pages, against the twin's. `Pair::merged`, which asks the
+//! two corpora, makes each call with several page sizes, follows each to its last page,
+//! and takes the pages together to be the answer one page holds.
+
+use std::path::PathBuf;
+
+use exo_json::{Map, Value};
+
+use super::cursor_of;
+use crate::shared::tests::{Fixture, GitDir, TINY, fixture, keep, same};
+use crate::tests::rt_map;
+
+/// Two repositories beside the fixture's `tiny`. The config names them after it and in
+/// the other order than the answer's.
+const ANT: &str = "example.test/acme/ant";
+const BOLT: &str = "example.test/acme/bolt";
+
+const MORE_REPOS: &str = r#"
+[[repo]]
+url  = "https://example.test/acme/bolt.git"
+id   = "example.test/acme/bolt"
+refs = ["HEAD", "feature"]
+
+[[repo]]
+url = "https://example.test/acme/ant.git"
+id  = "example.test/acme/ant"
+"#;
+
+/// The file `ant` and `bolt` both hold at `src/beam.rs`: its lines score the same in
+/// both, so only the repository orders them.
+const BEAM: &str = "/// A beam.\npub fn beam(load: i32) -> i32 {\n    load + 1\n}\n\npub fn strut(load: i32) -> i32 {\n    beam(load) + beam(1)\n}\n";
+const ANT_ADD: &str = "pub fn add(beam: i32) -> i32 {\n    beam + beam\n}\n";
+const ANT_README: &str = "# ant\n\nA beam holds the deck.\nNo strut here.\n";
+/// At the path of `BOLT_STRUT`, with other text on the lines that match.
+const ANT_STRUT: &str = "def strut(beam):\n    return beam\n";
+const BOLT_SPAN: &str = "// A beam, a strut and a beam.\npub struct Beam;\n\npub fn span(b: Beam) -> Beam {\n    b\n}\n";
+const BOLT_STRUT: &str = "def strut(n):\n    return n\n\n\ndef add(n):\n    return strut(n) + strut(1)\n\n\ndef brace(n):\n    # a strut and a strut\n    return strut(add(n))\n";
+const BOLT_FEATURE: &str = "pub fn only_on_feature(beam: i32) -> i32 {\n    beam\n}\n";
+
+const ALEX: &str = "Alex Example <alex@example.test>";
+const BLAKE: &str = "Blake Example <blake@example.test>";
+
+/// The page sizes `Pair::merged` makes each call with, taken in turn from page to page;
+/// the first holds each whole answer. A cursor holds under another `limit` too, so the
+/// last changes it at every page.
+const LIMITS: [&[usize]; 5] = [&[200], &[7], &[3], &[2], &[3, 2, 1, 4]];
+
+/// The root, and the repositories written here.
+struct Several {
+    f: Fixture,
+    bolt: GitDir,
+    ant_first: exo_git::Oid,
+    bolt_first: exo_git::Oid,
+    bolt_main: exo_git::Oid,
+}
+
+/// The fixture with `ant` (two commits) and `bolt` (two commits, and one more on
+/// `feature`), synced by the twin. `absent` stays without a mirror.
+#[unconfined]
+#[partial]
+fn several(what: &str) -> Several {
+    let mut f = fixture(what, false);
+    let file = f.dir.join("exograph.toml");
+    let mut text = std::fs::read_to_string(&file).unwrap();
+    text.push_str(MORE_REPOS);
+    std::fs::write(&file, text).unwrap();
+    f.config = exo_config::Config::load(&f.dir).unwrap();
+    f.rt_config = exo_config_rt::Config::load(&f.dir).ok().unwrap();
+
+    let mut ant = GitDir::create(&f.dir.join("mirrors/example.test/acme/ant.git"));
+    let beam = ant.blob(BEAM.as_bytes());
+    let src = ant.tree(&[("beam.rs", false, beam)]);
+    let tree = ant.tree(&[("src", true, src)]);
+    let ant_first = ant.commit(tree, &[], ALEX, "Raise a beam");
+    let readme = ant.blob(ANT_README.as_bytes());
+    let add = ant.blob(ANT_ADD.as_bytes());
+    let strut = ant.blob(ANT_STRUT.as_bytes());
+    let src = ant.tree(&[("add.rs", false, add), ("beam.rs", false, beam), ("strut.py", false, strut)]);
+    let tree = ant.tree(&[("README.md", false, readme), ("src", true, src)]);
+    let head = ant.commit(tree, &[ant_first], BLAKE, "Add to the beam");
+    ant.set_ref("refs/heads/main", &head);
+
+    let mut bolt = GitDir::create(&f.dir.join("mirrors/example.test/acme/bolt.git"));
+    let beam = bolt.blob(BEAM.as_bytes());
+    let strut = bolt.blob(BOLT_STRUT.as_bytes());
+    let src = bolt.tree(&[("beam.rs", false, beam)]);
+    let tree = bolt.tree(&[("src", true, src)]);
+    let bolt_first = bolt.commit(tree, &[], BLAKE, "A beam");
+    let lib = bolt.tree(&[("span.rs", false, bolt.blob(BOLT_SPAN.as_bytes()))]);
+    let src = bolt.tree(&[("beam.rs", false, beam), ("strut.py", false, strut)]);
+    let tree = bolt.tree(&[("lib", true, lib), ("src", true, src)]);
+    let bolt_main = bolt.commit(tree, &[bolt_first], ALEX, "Span the beam with a strut");
+    let only = bolt.blob(BOLT_FEATURE.as_bytes());
+    let src = bolt.tree(&[("beam.rs", false, beam), ("only.rs", false, only), ("strut.py", false, strut)]);
+    let tree = bolt.tree(&[("lib", true, lib), ("src", true, src)]);
+    let feature = bolt.commit(tree, &[bolt_main], BLAKE, "Another beam");
+    bolt.set_ref("refs/heads/main", &bolt_main);
+    bolt.set_ref("refs/heads/feature", &feature);
+
+    sync(&f);
+    Several { f, bolt, ant_first, bolt_first, bolt_main }
+}
+
+/// The twin's `sync`; every repository but `absent` must take it.
+#[unconfined]
+#[partial]
+fn sync(f: &Fixture) {
+    let report = exo_tools::sync::sync(&f.dir, &f.config, &exo_tools::sync::SyncOptions::default()).unwrap();
+    assert!(report.repos.len() == 4);
+    let mut synced = 0usize;
+    for repo in report.repos.iter() {
+        if repo.error.is_none() {
+            synced += 1;
+        }
+    }
+    assert!(synced == 3);
+}
+
+/// A session on each side, of one caller on one root, and what they said.
+struct Pair {
+    dir: PathBuf,
+    config: exo_config::Config,
+    rt_config: exo_config_rt::Config,
+    catalog: exo_mcp::Catalog,
+    state: crate::tools::State,
+    twin: exo_tools::Tools,
+    twin_caller: exo_access::Caller,
+    native_caller: exo_access_rt::Caller,
+    file: String,
+    report: String,
+    /// What the pages compared so far have shown.
+    seen: Seen,
+}
+
+impl Drop for Pair {
+    #[unconfined]
+    #[partial]
+    fn drop(&mut self);
+}
+
+/// How often a page of code hits met each case of the merge.
+struct Seen {
+    /// Answers compared.
+    answers: usize,
+    /// Pages with code hits of two repositories or more.
+    mixed: usize,
+    /// Cursors between two code hits of different repositories.
+    crossed: usize,
+    /// Answers that go back to a repository after a hit of another.
+    returned: usize,
+    /// Neighbours of equal score in different repositories.
+    tied: usize,
+    /// Answers with code hits of all three repositories.
+    all_three: usize,
+}
+
+/// A code hit's repository and score, as the answer prints them.
+struct Place {
+    repo: String,
+    score: String,
+}
+
+impl Pair {
+    #[unconfined]
+    #[partial]
+    fn open(f: &Fixture, file: &str) -> Pair {
+        Pair {
+            dir: f.dir.clone(),
+            config: exo_config::Config::load(&f.dir).unwrap(),
+            rt_config: exo_config_rt::Config::load(&f.dir).ok().unwrap(),
+            catalog: exo_mcp::Catalog::contract().unwrap(),
+            state: crate::tools::State::new(),
+            twin: exo_tools::Tools::new(),
+            twin_caller: exo_access::Caller::local(exo_access::Chain::parse("person:alex").unwrap()),
+            native_caller: exo_access_rt::Caller::local(exo_access_rt::Chain::parse("person:alex").ok().unwrap()),
+            file: file.to_string(),
+            report: String::new(),
+            seen: Seen { answers: 0, mixed: 0, crossed: 0, returned: 0, tied: 0, all_three: 0 },
+        }
+    }
+
+    /// Ends the test with the report kept: the harness prints only that it panicked.
+    #[unconfined]
+    #[partial]
+    fn fail(&mut self, why: &str) {
+        self.report.push_str(&format!("FAILED {why}\n"));
+        keep(&self.file, &self.report);
+        panic!("failed");
+    }
+
+    /// One call on both sides, each answer or error printed by its own JSON crate; they
+    /// must be the same text, which it returns.
+    #[unconfined]
+    #[partial]
+    fn call(&mut self, args: &Map) -> String {
+        let asked = exo_json::to_string(&Value::Object(args.clone()));
+        let full = match self.catalog.validate_arguments("search", &Value::Object(args.clone())) {
+            Ok(Value::Object(map)) => map,
+            _ => {
+                self.fail(&format!("not valid: {asked}"));
+                return String::new();
+            }
+        };
+        let ours = {
+            let given = crate::tools::Given {
+                root_dir: &self.dir,
+                config: &self.rt_config,
+                caller: Some(&self.native_caller),
+                client: None,
+                role: "reader",
+            };
+            let rt_args = rt_map(&full);
+            let rt_given = rt_map(args);
+            let call = crate::tools::Call { tool: "search", args: &rt_args, given: &rt_given };
+            match crate::tools::run(&mut self.state, given, &call) {
+                Some(Ok(value)) => exo_json_rt::to_string(&value),
+                Some(Err(e)) => format!("error {}", exo_json_rt::to_string(&e.to_json())),
+                None => "none".to_string(),
+            }
+        };
+        let theirs = match self.twin.run("search", &full, args, Some(&self.twin_caller), None, &self.dir, &self.config) {
+            Some(Ok(value)) => exo_json::to_string(&value),
+            Some(Err(e)) => format!("error {}", exo_json::to_string(&e.to_json())),
+            None => "none".to_string(),
+        };
+        same(&mut self.report, &self.file, &asked, &ours, &theirs);
+        self.seen.answers += 1;
+        theirs
+    }
+
+    /// The call with each of `LIMITS`, each to its last page, which must all answer or
+    /// be refused at the first page. The pages must add up to the whole answer, which
+    /// it returns: the hits or groups as text, or the one error every limit gives.
+    #[unconfined]
+    #[partial]
+    fn merged(&mut self, base: &str) -> Vec<String> {
+        let mut whole: Vec<String> = Vec::new();
+        for (nth, limits) in LIMITS.iter().enumerate() {
+            let mut cursor: Option<String> = None;
+            let mut items: Vec<String> = Vec::new();
+            let mut places: Vec<Place> = Vec::new();
+            // The place of the last hit of the page before, when it is of code.
+            let mut before: Option<String> = None;
+            let mut pages = 0usize;
+            loop {
+                let limit = limits[pages % limits.len()];
+                let args = match &cursor {
+                    Some(cursor) => object(&format!("{{{base},\"limit\":{limit},\"cursor\":\"{cursor}\"}}")),
+                    None => object(&format!("{{{base},\"limit\":{limit}}}")),
+                };
+                let answer = self.call(&args);
+                pages += 1;
+                if answer.starts_with("error") {
+                    if pages > 1 {
+                        self.fail("a later page was refused");
+                    }
+                    items.push(answer);
+                    break;
+                }
+                let value = exo_json::parse(&answer).unwrap();
+                let page = items_of(&value);
+                cursor = cursor_of(&answer);
+                let more = matches!(value.get("more"), Some(Value::Bool(true)));
+                // Every page before the last is full, and says so.
+                if more != cursor.is_some() || page.len() > limit || (more && page.len() < limit) {
+                    self.fail("a page and its cursor disagree");
+                }
+                let mut found = 0usize;
+                for (at, item) in page.iter().enumerate() {
+                    items.push(exo_json::to_string(item));
+                    let place = code_place(item);
+                    match (&place, &before) {
+                        (Some(place), Some(repo)) => {
+                            if at == 0 && place.repo != *repo {
+                                self.seen.crossed += 1;
+                            }
+                        }
+                        _ => {}
+                    }
+                    before = match &place {
+                        Some(place) => Some(place.repo.clone()),
+                        None => None,
+                    };
+                    match place {
+                        Some(place) => {
+                            places.push(place);
+                            found += 1;
+                        }
+                        None => {}
+                    }
+                }
+                if repos_of(&places[places.len() - found..]).len() > 1 {
+                    self.seen.mixed += 1;
+                }
+                if cursor.is_none() {
+                    break;
+                }
+            }
+            if nth == 0 {
+                if pages != 1 {
+                    self.fail("the whole answer took two pages");
+                }
+                self.look(&places);
+                whole = items;
+            } else if items != whole {
+                self.fail(&format!("the pages of {limits:?} are not the answer: {base}"));
+            }
+        }
+        whole
+    }
+
+    /// Counts what the code hits of one whole answer show of the merge.
+    #[unconfined]
+    #[partial]
+    fn look(&mut self, places: &[Place]) {
+        let mut returned = false;
+        for i in 1..places.len() {
+            if places[i].repo == places[i - 1].repo {
+                continue;
+            }
+            if places[i].score == places[i - 1].score {
+                self.seen.tied += 1;
+            }
+            for earlier in places[..i - 1].iter() {
+                if earlier.repo == places[i].repo {
+                    returned = true;
+                }
+            }
+        }
+        if returned {
+            self.seen.returned += 1;
+        }
+        if repos_of(places).len() == 3 {
+            self.seen.all_three += 1;
+        }
+    }
+
+    /// Ends the sessions: both must have recorded the same as served.
+    #[unconfined]
+    #[partial]
+    fn close(&mut self) {
+        keep(&self.file, &self.report);
+        let ours = crate::twin::read_set_from_rt(&self.state.reads.read_set);
+        assert!(ours == *self.twin.read_set());
+    }
+}
+
+#[unconfined]
+#[partial]
+fn object(text: &str) -> Map {
+    match exo_json::parse(text) {
+        Ok(Value::Object(map)) => map,
+        _ => panic!("not an object"),
+    }
+}
+
+/// The hits of an answer, or its groups.
+#[unconfined]
+#[partial]
+fn items_of(answer: &Value) -> Vec<Value> {
+    match (answer.get("hits"), answer.get("groups")) {
+        (Some(Value::Array(hits)), None) => hits.clone(),
+        (None, Some(Value::Array(groups))) => groups.clone(),
+        _ => panic!("neither hits nor groups"),
+    }
+}
+
+/// The place of a hit of scope `code`; `None` for another hit and for a group.
+#[unconfined]
+#[partial]
+fn code_place(item: &Value) -> Option<Place> {
+    match item.get("scope") {
+        Some(Value::String(scope)) => {
+            if scope != "code" {
+                return None;
+            }
+        }
+        _ => return None,
+    }
+    let loc = item.get("loc").unwrap();
+    match (loc.get("repo"), item.get("score")) {
+        (Some(Value::String(repo)), Some(score)) => {
+            Some(Place { repo: repo.clone(), score: exo_json::to_string(score) })
+        }
+        _ => panic!("a code hit without a repository or a score"),
+    }
+}
+
+/// The repositories of some hits, each once.
+#[unconfined]
+#[partial]
+fn repos_of(places: &[Place]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for place in places.iter() {
+        if !out.contains(&place.repo) {
+            out.push(place.repo.clone());
+        }
+    }
+    out
+}
+
+/// Every query in scope `code`, in the default scopes and in all four, concise and
+/// detailed, over all the repositories.
+#[unconfined]
+#[partial]
+#[test]
+fn code_hits_of_several_repositories_merge_as_the_twins() {
+    let s = several("search-repos");
+    let mut pair = Pair::open(&s.f, "search-repos.txt");
+    for query in [
+        r#""query":"beam""#,
+        r#""query":"add""#,
+        r#""query":"strut""#,
+        // Words whose idf over all the repositories is not the one of either.
+        r#""query":"beam strut""#,
+        r#""query":"beam load""#,
+        r#""query":"beam(","mode":"literal""#,
+        r#""query":"Beam","mode":"literal","case_sensitive":true"#,
+        r#""query":"fn\\s+\\w+","mode":"regex""#,
+        r#""query":"ledger""#,
+        r#""query":"nothing at all here""#,
+    ] {
+        for scope in [r#","scope":["code"]"#, "", r#","scope":["code","notes","commits","diffs"]"#] {
+            let _ = pair.merged(&format!("{query}{scope}"));
+            let _ = pair.merged(&format!("{query}{scope},\"verbosity\":\"detailed\""));
+        }
+    }
+
+    // The two files that are the same: every line of `ant` just before the same line of
+    // `bolt`, with one score, though the config names `bolt` first.
+    let tied = pair.merged(r#""query":"beam","scope":["code"],"path":"src/beam.rs""#);
+    assert!(tied.len() >= 4 && tied.len() % 2 == 0);
+    for i in 0..tied.len() / 2 {
+        let ant = exo_json::parse(&tied[2 * i]).unwrap();
+        let bolt = exo_json::parse(&tied[2 * i + 1]).unwrap();
+        let (a, b) = (code_place(&ant).unwrap(), code_place(&bolt).unwrap());
+        assert!(a.repo == ANT && b.repo == BOLT && a.score == b.score);
+        let lines = ant.get("loc").unwrap().get("lines");
+        assert!(lines.is_some() && lines == bolt.get("loc").unwrap().get("lines"));
+    }
+
+    // One path and line in both repositories, with the text of each.
+    let texts = pair.merged(r#""query":"strut","scope":["code"],"path":"src/strut.py","verbosity":"detailed""#);
+    for (repo, text) in [(ANT, "def strut(beam):"), (BOLT, "def strut(n):")] {
+        let mut found = false;
+        for hit in texts.iter() {
+            if hit.contains(repo) && hit.contains(&format!("\"text\":[\"{text}\"]")) {
+                found = true;
+            }
+        }
+        assert!(found);
+    }
+
+    let seen = &pair.seen;
+    let counts = format!(
+        "answers {} mixed {} crossed {} returned {} tied {} all three {}\n",
+        seen.answers, seen.mixed, seen.crossed, seen.returned, seen.tied, seen.all_three
+    );
+    let enough = seen.mixed > 50 && seen.crossed > 50 && seen.returned > 5 && seen.tied > 10 && seen.all_three > 2;
+    pair.report.push_str(&counts);
+    if !enough {
+        pair.fail("the corpus lacks a case of the merge");
+    }
+    pair.close();
+    let _ = std::fs::remove_dir_all(&s.f.dir);
+}
+
+/// Filters and groups over several repositories: which are searched, at which commit
+/// of each, and what is counted.
+#[unconfined]
+#[partial]
+#[test]
+fn filtered_code_hits_of_several_repositories_merge_as_the_twins() {
+    let s = several("search-repos-filters");
+    let mut pair = Pair::open(&s.f, "search-repos-filters.txt");
+    let ant_first = s.ant_first.to_hex();
+    let bolt_first = s.bolt_first.to_hex();
+    let bolt_main = s.bolt_main.to_hex();
+    let filters = [
+        format!(r#""repo":["{BOLT}","{ANT}"]"#),
+        format!(r#""repo":["{TINY}","{BOLT}"]"#),
+        format!(r#""repo":["{ANT}"]"#),
+        String::from(r#""repo":["example.test/acme/*"]"#),
+        // One named repository that is not indexed refuses the call.
+        format!(r#""repo":["{ANT}","example.test/acme/absent"]"#),
+        // `ant` does not track `feature`: left out, or refused when it is named.
+        String::from(r#""ref":"feature""#),
+        format!(r#""ref":"feature","repo":["{ANT}","{BOLT}"]"#),
+        String::from(r#""ref":"refs/heads/main""#),
+        String::from(r#""ref":"nope""#),
+        // The first commits of all three, which are no tracked heads.
+        String::from(r#""as_of":"2023-11-14T22:14:30Z""#),
+        String::from(r#""as_of":"main""#),
+        String::from(r#""as_of":"feature""#),
+        String::from(r#""as_of":"2020-01-01""#),
+        // A commit of one repository.
+        format!(r#""as_of":"{ant_first}""#),
+        format!(r#""as_of":"{}""#, &bolt_first[..9]),
+        format!(r#""as_of":"{bolt_main}","ref":"feature""#),
+        String::from(r#""path":"src/*""#),
+        String::from(r#""path":"lib/**""#),
+        String::from(r#""lang":["rust"]"#),
+        String::from(r#""lang":["python","markdown"]"#),
+        String::from(r#""kind":["function"]"#),
+        String::from(r#""group_by":"repo""#),
+        String::from(r#""group_by":"path""#),
+        String::from(r#""group_by":"lang""#),
+        String::from(r#""group_by":"kind""#),
+        String::from(r#""group_by":"path","as_of":"2023-11-14T22:14:30Z""#),
+    ];
+    let mut first_commits = 0usize;
+    for query in [r#""query":"beam""#, r#""query":"add""#, r#""query":"fn","mode":"literal""#] {
+        for filter in filters.iter() {
+            let hits = pair.merged(&format!("{query},\"scope\":[\"code\"],{filter}"));
+            if filter.starts_with(r#""as_of":"2023"#) {
+                let (mut in_ant, mut in_bolt) = (false, false);
+                for hit in hits.iter() {
+                    in_ant = in_ant || hit.contains(&ant_first);
+                    in_bolt = in_bolt || hit.contains(&bolt_first);
+                }
+                if in_ant && in_bolt {
+                    first_commits += 1;
+                }
+            }
+        }
+    }
+    // Both indexes made in memory for a call gave hits to one answer.
+    assert!(first_commits > 0);
+
+    // A group of each repository, and one path counted over two.
+    let groups = pair.merged(r#""query":"beam","scope":["code"],"group_by":"repo""#);
+    assert!(groups.len() == 2);
+    let alone = pair.merged(&format!(r#""query":"beam","scope":["code"],"group_by":"path","repo":["{ANT}"]"#));
+    let both = pair.merged(r#""query":"beam","scope":["code"],"group_by":"path""#);
+    assert!(count_of(&alone, "src/beam.rs") > 0);
+    assert!(count_of(&both, "src/beam.rs") == 2 * count_of(&alone, "src/beam.rs"));
+
+    let seen = &pair.seen;
+    let counts = format!("answers {} mixed {} crossed {}\n", seen.answers, seen.mixed, seen.crossed);
+    let enough = seen.mixed > 50 && seen.crossed > 50;
+    pair.report.push_str(&counts);
+    if !enough {
+        pair.fail("the corpus lacks a case of the merge");
+    }
+    pair.close();
+    let _ = std::fs::remove_dir_all(&s.f.dir);
+}
+
+/// The count of the group `key`; 0 without one.
+#[unconfined]
+#[partial]
+fn count_of(groups: &[String], key: &str) -> u64 {
+    for group in groups.iter() {
+        let group = exo_json::parse(group).unwrap();
+        if group.get("key") == Some(&Value::String(key.to_string())) {
+            return exo_json::to_string(group.get("count").unwrap()).parse().unwrap();
+        }
+    }
+    0
+}
+
+/// A cursor holds for the repositories it was made over: refused by both sides with
+/// the same words for other repositories, and once the head of one of them moved, even
+/// one that has no hit on the page.
+#[unconfined]
+#[partial]
+#[test]
+fn a_cursor_over_several_repositories_is_refused_as_the_twins() {
+    let mut s = several("search-repos-cursor");
+    let mut pair = Pair::open(&s.f, "search-repos-cursor.txt");
+    let base = format!(r#""query":"beam","scope":["code"],"path":"src/beam.rs","limit":1,"repo":["{ANT}","{BOLT}"]"#);
+    let asked = format!("{{{base}}}");
+    // The first page holds a hit of `ant` alone, and the second one of `bolt`.
+    let first = pair.call(&object(&asked));
+    assert!(first.contains(ANT) && !first.contains(BOLT));
+    let cursor = cursor_of(&first).unwrap();
+    let next = format!("{{{base},\"cursor\":\"{cursor}\"}}");
+    let second = pair.call(&object(&next));
+    assert!(second.contains(BOLT) && second.contains(&s.bolt_main.to_hex()));
+
+    let other = next.replace(&format!(r#"["{ANT}","{BOLT}"]"#), &format!(r#"["{ANT}"]"#));
+    assert!(other != next);
+    assert!(pair.call(&object(&other)).starts_with("error"));
+
+    // `bolt` moves; `ant` does not.
+    let src = s.bolt.tree(&[("beam.rs", false, s.bolt.blob(BEAM.as_bytes()))]);
+    let tree = s.bolt.tree(&[("src", true, src)]);
+    let moved = s.bolt.commit(tree, &[s.bolt_main], ALEX, "Less");
+    s.bolt.set_ref("refs/heads/main", &moved);
+    sync(&s.f);
+    assert!(pair.call(&object(&next)).contains("cursor_expired"));
+    // Asked again without the cursor, the pages go on to the new head's.
+    let again = pair.call(&object(&asked));
+    let cursor = cursor_of(&again).unwrap();
+    let second = pair.call(&object(&format!("{{{base},\"cursor\":\"{cursor}\"}}")));
+    assert!(second.contains(BOLT) && second.contains(&moved.to_hex()));
+    pair.close();
+    let _ = std::fs::remove_dir_all(&s.f.dir);
+}

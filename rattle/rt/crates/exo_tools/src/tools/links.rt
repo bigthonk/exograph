@@ -1,5 +1,3 @@
-#![dialect(Rust)]
-
 //! The `links` tool, native: edges that are not symbol references. The twin's
 //! `exo_tools::links`.
 //!
