@@ -1,7 +1,7 @@
 //! API v1 methods, content types, query parameters and response shapes.
 use exo_access::Caller;
 use exo_config::Config;
-use exo_http::{Framing, Head, Request, Response, policy};
+use exo_http::{Body, Framing, Head, Request, Response, policy};
 use exo_json::{Map, ObjectBuilder, Value};
 use exo_mcp::{CallContext, ClientInfo, RequestId, TOOL_NAMES, ToolError, ToolResult};
 
@@ -232,8 +232,16 @@ impl<S: ToolSource, L: Log> Inspector<S, L> {
                     };
                     let last = head.header("last-event-id");
                     return match events::subscribe(&host.root_dir, caller, token, &args, last) {
-                        Ok(stream) => Response::events(Stream::Activity(stream))
-                            .header("referrer-policy", "no-referrer"),
+                        Ok(stream) => Response {
+                            status: 200,
+                            headers: Vec::new(),
+                            body: Body::Events(Stream::Activity(stream)),
+                        }
+                        .header("content-type", "text/event-stream; charset=utf-8")
+                        .header("cache-control", "no-store")
+                        .header("x-accel-buffering", "no")
+                        .header("x-content-type-options", "nosniff")
+                        .header("referrer-policy", "no-referrer"),
                         Err(e) => answer(Err(e)),
                     };
                 }

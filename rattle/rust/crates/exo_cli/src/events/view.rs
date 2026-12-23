@@ -151,7 +151,13 @@ impl Viewer {
             if self.place(p) {
                 let mut visible = p.as_object()?.clone();
                 if tool == "search" {
+                    // Place serializes rank after note fields and before code fields.
                     visible.insert("rank", touched.len() + 1);
+                    for key in ["repo", "path", "symbol", "commit"] {
+                        if let Some(value) = visible.remove(key) {
+                            visible.insert(key, value);
+                        }
+                    }
                 }
                 touched.push(Value::Object(visible));
             }

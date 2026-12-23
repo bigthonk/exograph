@@ -84,6 +84,14 @@ fn json<S>(status: u16, body: &Value) -> Response<S> {
         .header("x-content-type-options", "nosniff")
 }
 
+// Transport refusals precede API routing and have the same headers as MCP.
+fn refused<S>(status: u16, message: &str) -> Response<S> {
+    Response::json(
+        status,
+        exo_json::to_vec(&ToolError::refused(message).to_json()),
+    )
+}
+
 fn error<S>(status: u16, e: ToolError) -> Response<S> {
     json(status, &e.to_json())
 }
@@ -128,8 +136,7 @@ impl<S: ToolSource, L: Log> Inspector<S, L> {
                 });
                 if !valid {
                     return Err(Box::new(
-                        error(401, ToolError::refused("unauthorized"))
-                            .header("www-authenticate", "Bearer"),
+                        refused(401, "unauthorized").header("www-authenticate", "Bearer"),
                     ));
                 }
                 Ok(Access {
@@ -207,7 +214,7 @@ impl<S: ToolSource, L: Log> Handler for Inspector<S, L> {
                 policy::Refusal::Origin => "a request from a page of another origin is not served",
                 policy::Refusal::Host => refusal.message(),
             };
-            return Admission::Reject(error(403, ToolError::refused(reason)));
+            return Admission::Reject(refused(403, reason));
         }
         match access {
             None => Admission::Reject(assets::serve(head)),

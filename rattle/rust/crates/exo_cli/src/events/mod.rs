@@ -142,7 +142,10 @@ pub fn trace(root: &Path, caller: &Caller, args: &Map) -> ToolResult {
         }
     }
     out.insert("events", Value::Array(events));
-    Ok(Value::Object(out))
+    // The trace is a JSON value. Live frames retain the field order of Event.
+    let mut answer = Value::Object(out);
+    answer.sort_all_keys();
+    Ok(answer)
 }
 
 const HEARTBEAT: Duration = Duration::from_secs(15);

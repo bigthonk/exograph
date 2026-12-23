@@ -123,7 +123,9 @@ pub fn answer(ctx: &mut Ctx<'_>, route: &str, args: &Map) -> ToolResult {
     };
     if route == "review/draft" {
         let loaded = load(ctx, &Catalog::contract()?, &line)?;
-        return draft(&line, loaded);
+        let mut result = draft(&line, loaded)?;
+        result.sort_all_keys();
+        return Ok(result);
     }
     let expected = required(args, "expected_checksum")?;
     let text = optional(args, "text")?;

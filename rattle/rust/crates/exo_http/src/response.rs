@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use crate::parse::{Version, is_token_byte};
 
-/// One server-sent event. Written as rmcp's `sse-stream` writes it: `event: `, `data: `,
-/// `id: `, `retry: `, each line ended by LF, then an empty line.
+/// One server-sent event. Named Inspector events lead with their cursor.
+/// Unnamed MCP events follow rmcp: data, id, retry, then an empty line.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Event {
     /// A single SSE comment line, ignored by the client.
@@ -36,12 +36,15 @@ pub const PING: &[u8] = b":\n\n";
 /// left out, as it cannot be written.
 pub fn encode_event(event: &Event, out: &mut Vec<u8>) {
     if let Some(name) = &event.event {
+        if let Some(id) = &event.id {
+            push_field(b"id: ", id, out);
+        }
         push_field(b"event: ", name, out);
     }
     if let Some(data) = &event.data {
         push_data(data.as_bytes(), out);
     }
-    if let Some(id) = &event.id {
+    if let (None, Some(id)) = (&event.event, &event.id) {
         push_field(b"id: ", id, out);
     }
     if let Some(retry) = event.retry {

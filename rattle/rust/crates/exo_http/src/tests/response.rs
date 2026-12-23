@@ -132,6 +132,12 @@ fn event(e: &Event) -> String {
 }
 
 #[test]
+fn named_inspector_events_lead_with_the_cursor() {
+    let call = Event { event: Some("call".into()), id: Some("a-1".into()), ..Event::data("{}") };
+    assert_eq!(event(&call), "id: a-1\nevent: call\ndata: {}\n\n");
+}
+
+#[test]
 fn comments_do_not_dispatch_messages_or_inject_fields() {
     let mut opening = Event { comment: Some("live".into()), retry: Some(1000), ..Event::default() };
     assert_eq!(event(&opening), "retry: 1000\n: live\n\n");

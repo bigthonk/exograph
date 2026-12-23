@@ -60,12 +60,12 @@ pub(crate) fn serve<S: ToolSource, D: Shutdown>(
     let digest = exo_hash::sha256(token.as_bytes());
     source.start_serving(&root.dir, &root.config);
     let role = source.open(&root.dir, &root.config).role();
-    StderrLog.line(&format!(
-        "serving {} to {} as {role} at http://{addr}/",
-        root.dir.display(),
-        caller.actor()
-    ));
+    let actor = caller.actor().to_string();
     let handler = Inspector::new(hosted.clone(), Some(Local { caller, digest }));
+    StderrLog.line(&format!(
+        "serving {} to {actor} as {role} at http://{addr}/",
+        root.dir.display()
+    ));
     let link = format!("http://{addr}/#token={token}");
     StderrLog.line(&format!("open this link to use the UI: {link}"));
     let file = if open { open_browser(&link) } else { None };
