@@ -20,7 +20,8 @@ import { idOf, sameDecision, sameLine } from './decisions.mjs';
  * @typedef {'overview' | 'note' | 'decision' | 'line' | 'source'} Level
  *
  * @typedef {object} Loaded What the page has read, to show a selection from.
- * @property {(vault: string | null, note: string) => { vault: string, note: string } | undefined} findNote
+ * @property {(vault: string | null, note: string) => { vault: string, note: string }[]} findNotes
+ *   The notes at that path, in every vault when none is given.
  * @property {readonly ObsLine[]} lines
  * @property {readonly Decision[]} decisions
  * @property {(vault: string, cited: string) => string | undefined} sourcePath
@@ -30,6 +31,8 @@ import { idOf, sameDecision, sameLine } from './decisions.mjs';
  * @property {Selection} selection The part of the address the page can show.
  * @property {Level} level         Its level.
  * @property {boolean} missing     The address names a note, decision or line that is not here.
+ * @property {{ vault: string, note: string }[]} [several] The address names no vault and fits
+ *   these notes. The page asks which is meant.
  * @property {Decision | null} decision
  * @property {ObsLine | null} line
  *
@@ -183,8 +186,19 @@ export function show(s, data) {
     const missing = s.line !== null || s.decision !== null;
     return { selection: top, level: 'overview', missing, decision: null, line: null };
   }
-  const at = data.findNote(s.vault, s.note);
+  const found = data.findNotes(s.vault, s.note);
+  const [at] = found;
   if (!at) return { selection: top, level: 'overview', missing: true, decision: null, line: null };
+  if (found.length > 1) {
+    return {
+      selection: top,
+      level: 'overview',
+      missing: false,
+      several: found,
+      decision: null,
+      line: null,
+    };
+  }
 
   const inNote = decisionsIn(at, data.decisions);
   const [named] = s.decision === null ? [] : namedBy(s.decision, at.note, inNote);
@@ -287,7 +301,13 @@ function isAbove(from, to, decided) {
     case 'overview':
       return true;
     case 'note':
-      return from.line !== null && from.vault === to.vault && from.note === to.note;
+      // A line of a decision, or beside one, has that decision above it.
+      return (
+        from.line !== null &&
+        from.decision === null &&
+        from.vault === to.vault &&
+        from.note === to.note
+      );
     case 'decision':
       if (from.line === null || from.vault !== to.vault) return false;
       return decided.from && decided.to

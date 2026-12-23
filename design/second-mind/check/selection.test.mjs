@@ -42,8 +42,8 @@ function load(state) {
   const data = {
     lines,
     decisions,
-    findNote: (vault, note) =>
-      note in reads && (vault === null || vault === VAULT) ? { vault: VAULT, note } : undefined,
+    findNotes: (vault, note) =>
+      note in reads && (vault === null || vault === VAULT) ? [{ vault: VAULT, note }] : [],
     sourcePath: (_, cited) =>
       /** @type {Graph} */ (graph).vaults[0]?.sources?.find(
         (s) => s.title === cited || s.path === cited,
@@ -155,7 +155,7 @@ test('a correction in another note: down, up, into the address and back', () => 
     ...data,
     lines: all,
     decisions: decisionsOf(all),
-    findNote: (_, note) => ({ vault: VAULT, note }),
+    findNotes: (_, note) => [{ vault: VAULT, note }],
   };
   const address = `?vault=person%2Falice&note=projects%2Fmoved.md&line=${idOf(friday)}`;
   const at = show(readSelection(new URLSearchParams(address)), two);
@@ -199,7 +199,7 @@ test('a decision opened from another of its notes is named by the note it began 
     ...data,
     lines: all,
     decisions: decisionsOf(all),
-    findNote: (_, note) => ({ vault: VAULT, note }),
+    findNotes: (_, note) => [{ vault: VAULT, note }],
   };
   const opened = show({ ...NOTHING, vault: VAULT, note: 'b.md', decision: idOf(y) }, two);
   assert.deepEqual([opened.selection.note, opened.selection.decision], ['a.md', idOf(x)]);
@@ -270,7 +270,7 @@ test('beside a line the decision keeps an id that leads to it, wherever it began
   const y = 'b'.repeat(12);
   const all = [at('a.md', 'a'.repeat(12), [joint]), at('b.md', y, [joint]), twin, joint, r];
   const loaded = { ...data, lines: all, decisions: decisionsOf(all) };
-  loaded.findNote = (_, note) => ({ vault: VAULT, note });
+  loaded.findNotes = (_, note) => [{ vault: VAULT, note }];
   const address = { ...NOTHING, vault: VAULT, note: 'c.md', decision: y, line: idOf(r) };
   const seen = show(address, loaded);
   assert.equal(seen.decision?.lines.length, 3);
@@ -292,7 +292,7 @@ test('an id that two decisions share is not used while another tells them apart'
     ...data,
     lines: all,
     decisions: decisionsOf(all),
-    findNote: (_, note) => ({ vault: VAULT, note }),
+    findNotes: (_, note) => [{ vault: VAULT, note }],
   });
   const a = loaded([at('a.md', x, [one]), at('b.md', x, [two]), ...rest]);
   const b = loaded([at('b.md', x, [two]), at('a.md', x, [one]), ...rest]);
@@ -311,7 +311,7 @@ test('a decision is found by its line in the note, before one that only shares t
   const y = at('a.md', 'b'.repeat(12), []);
   const all = [x, y, at('b.md', 'b'.repeat(12), [joint]), joint];
   const loaded = { ...data, lines: all, decisions: decisionsOf(all) };
-  loaded.findNote = (_, note) => ({ vault: VAULT, note });
+  loaded.findNotes = (_, note) => [{ vault: VAULT, note }];
   const seen = show({ ...NOTHING, vault: VAULT, note: 'a.md', decision: idOf(y) }, loaded);
   assert.deepEqual(seen.decision?.lines, [y]);
 });
@@ -508,6 +508,21 @@ test('a name that is not here is said to be missing, and the level above is show
   assert.deepEqual([note.missing, note.level], [true, 'overview']);
   // Friday's line does not exist without the correction.
   assert.equal(show(atFriday, before.data).missing, true);
+});
+
+test('a path in two vaults, in an address without one, is asked about', () => {
+  const both = ['org', VAULT].map((vault) => ({ vault, note: NOTE }));
+  for (const found of [both, both.toReversed()]) {
+    const seen = show({ ...atDecision, vault: null }, { ...data, findNotes: () => found });
+    assert.deepEqual([seen.level, seen.missing, seen.several], ['overview', false, found]);
+  }
+  assert.equal(show(atDecision, data).several, undefined);
+});
+
+test('a decision opened from another note is not above by way of that note alone', () => {
+  const alone = { ...NOTHING, vault: VAULT, note: NOTE };
+  assert.deepEqual(focusFor(atFriday, alone), { to: 'panel', when: 'covering' });
+  assert.equal(focusFor({ ...atFriday, decision: null }, alone).to, 'item');
 });
 
 test('an unknown decision is not taken for the only one in its note', () => {
