@@ -228,6 +228,7 @@ fn a_name_with_white_space_is_the_file_of_that_name_first() {
     asked.push(("\tonly".to_string(), Some("only.md")));
     asked.push((" T7 ".to_string(), Some("only.md")));
     asked.push((" lone".to_string(), Some("e/ lone.md")));
+    asked.push((" LONE".to_string(), Some("e/ lone.md")));
     asked.push(("lone".to_string(), Some("lone.md")));
     asked.push(("lone ".to_string(), Some("lone.md")));
     asked.push((" big.md".to_string(), None));

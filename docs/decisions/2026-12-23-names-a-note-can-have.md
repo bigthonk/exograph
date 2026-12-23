@@ -42,8 +42,10 @@ backslash or of white space.
 3. **White space is part of a name.** `read` and `links` look for the name as it was
    given, first, and without the white space around it when that finds nothing. A name
    that `search` answered with means that file. A name typed with a space too many still
-   finds its note, unless a file or a title is exactly what was typed. "Finds" includes a
-   note over the size limit: the answer is then that it is too large, not another note.
+   finds its note, unless what was typed, white space included, already means one: by
+   path, with or without `.md`, or by title, case ignored last, as for any name. "Finds"
+   includes a note over the size limit: the answer is then that it is too large, not
+   another note.
 4. **Every other name stays as it was:** control characters, invisible characters, a
    leading `-` or dot, names that Windows reserves, and long names are found, opened and
    counted as notes. The write path refuses more names than the lookup does, as before:
