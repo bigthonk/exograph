@@ -12,6 +12,7 @@ import { expect, expectAccessible, open, test } from './support/test.ts';
 
 const VAULT = 'person/alice';
 const NOTE = 'notes/launch-date.md';
+const PALETTE = 'Search commands, views and notes';
 
 function heading(page: Page, name: string) {
   return page.getByRole('heading', { level: 1, name });
@@ -136,7 +137,7 @@ async function escapeTo(page: Page, control: Locator) {
 /** Runs the command `name` from the palette, by keyboard. */
 async function fromPalette(page: Page, name: string) {
   await page.keyboard.press('ControlOrMeta+k');
-  await expect(page.getByRole('combobox')).toBeFocused();
+  await expect(page.getByRole('combobox', { name: PALETTE })).toBeFocused();
   await page.keyboard.type(name);
   await page.keyboard.press('Enter');
 }
@@ -173,6 +174,7 @@ test('quick capture holds the keyboard while it loads and while it is open, and 
     await escapeTo(page, add);
     await page.keyboard.press('Enter');
     await expect(opening).toBeFocused();
+    await expect(page.locator('[inert] #main')).toHaveCount(1);
     for (const key of ['Tab', 'Tab', 'Shift+Tab', 'Shift+Tab']) await staysInDialog(page, key);
     const cancel = opening.getByRole('button', { name: 'Cancel' });
     await expect(cancel).toBeVisible();
@@ -197,7 +199,20 @@ test('quick capture holds the keyboard while it loads and while it is open, and 
     await fromPalette(page, 'Setup');
     await expect(page).toHaveURL(/\/setup$/);
     await expect(page.locator('#main h1')).toHaveText('Setup');
+    await expect(opening).toBeFocused();
     await escapeTo(page, heading(page, 'Setup'));
+
+    // The same when the control is still there but hidden, as the sidebar is once narrow.
+    await page
+      .getByRole('navigation', { name: 'Views' })
+      .getByRole('link', { name: 'Setup' })
+      .focus();
+    await fromPalette(page, 'Add a memory');
+    await expect(opening).toBeFocused();
+    const wide = page.viewportSize() ?? { width: 1280, height: 800 };
+    await page.setViewportSize({ width: 390, height: 800 });
+    await escapeTo(page, heading(page, 'Setup'));
+    await page.setViewportSize(wide);
     await page.goBack();
     await expect(heading(page, 'Status')).toBeFocused();
 
@@ -259,7 +274,7 @@ test('quick capture holds the keyboard while it loads and while it is open, and 
 
     // The line arrives while the palette is open over it: closing the palette leads to it.
     await page.keyboard.press('ControlOrMeta+k');
-    await expect(page.getByRole('combobox')).toBeFocused();
+    await expect(page.getByRole('combobox', { name: PALETTE })).toBeFocused();
     answer();
     await expect(correct.getByLabel('What should it say instead?')).toBeAttached();
     await page.keyboard.press('Escape');

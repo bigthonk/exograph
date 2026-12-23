@@ -363,9 +363,12 @@ export function Shell() {
     // Not when something else took focus as it closed, as a view it led to does.
     const back = captureOpener.current;
     if (!closed || document.activeElement !== document.body) return;
-    if (back instanceof HTMLElement && back !== document.body && back.isConnected) back.focus();
-    // The page changed behind it: to the new view's heading, as after any change of view.
-    else document.querySelector<HTMLElement>('#main h1')?.focus();
+    if (back instanceof HTMLElement) back.focus();
+    // That control may be gone, or hidden: then to the view's heading, as after any change
+    // of view.
+    if (document.activeElement === document.body) {
+      document.querySelector<HTMLElement>('#main h1')?.focus();
+    }
   }, [captureOpen]);
   useEffect(() => {
     // Quick capture moved on under the palette or the map, so the control to return to is
