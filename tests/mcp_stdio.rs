@@ -1106,3 +1106,126 @@ fn the_identity_questions_of_the_eval_hold_over_stdio() {
     );
     any.close();
 }
+
+/// Issue #329: `exograph.toml` changes under several running servers. The lease holder
+/// indexes a repository that was added, every process lists it and finds its code, and a
+/// repository that was removed is gone from all of them. No process is restarted.
+#[test]
+fn running_servers_follow_the_repositories_of_the_config() {
+    let f = fixture();
+    let config_path = f.root_dir.join("exograph.toml");
+    let before = std::fs::read_to_string(&config_path).unwrap();
+    let mut servers: Vec<Server> = (0..3)
+        .map(|_| Server::start(&f.root_dir, Some("claude-code")))
+        .collect();
+    for server in &mut servers {
+        server.handshake();
+        server.status_until(json!({}), "the first sync", |s| s["totals"]["behind"] == 0);
+    }
+    let roles = |servers: &mut Vec<Server>| -> Vec<Value> {
+        servers
+            .iter_mut()
+            .map(|s| s.call("status", json!({}))["structuredContent"]["server"]["role"].clone())
+            .collect()
+    };
+    let started_as = roles(&mut servers);
+    assert_eq!(started_as.iter().filter(|r| **r == "indexer").count(), 1);
+
+    let web_id = "example.test/acme/web";
+    let mut web = TestRepo::init(f.repo.path().parent().unwrap().join("web"));
+    web.write("src/page.rs", "fn render_quokka() {}\n");
+    web.commit("Add the page");
+    let table = format!("\n[[repo]]\nurl = {:?}\nid = {web_id:?}\n", web.url());
+    std::fs::write(&config_path, format!("{before}{table}")).unwrap();
+
+    // The lease holder indexes it before any client calls. Then the file breaks: the
+    // holder's session, which never saw the good one, still lists the repository.
+    let root = Root::open(&f.root_dir).unwrap();
+    let started = Instant::now();
+    while Shard::open_ro(&root, web_id).map_or(0, |s| heads(&s.conn).unwrap().len()) == 0 {
+        assert!(started.elapsed() < FOLLOW, "the repository was not indexed");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let bad = format!("{before}{table}\n[[repo]\n");
+    std::fs::write(&config_path, &bad).unwrap();
+    let holder = started_as.iter().position(|r| *r == "indexer").unwrap();
+    let status = servers[holder].call("status", json!({"repo": [web_id]}));
+    assert_eq!(status["structuredContent"]["totals"]["repos"], 2);
+    assert!(status["structuredContent"]["server"]["config_error"].is_string());
+
+    let finds_it = |server: &mut Server| {
+        let found = server.call("search", json!({"query": "render_quokka"}));
+        assert_eq!(found["isError"], false, "{found}");
+        let hits = found["structuredContent"]["hits"].to_string();
+        assert!(hits.contains("src/page.rs"), "{found}");
+    };
+    std::fs::write(&config_path, format!("{before}{table}")).unwrap();
+    for server in &mut servers {
+        // Listed by the next call, indexed or not yet.
+        let status = server.call("status", json!({"repo": [web_id]}));
+        assert_eq!(status["isError"], false, "{status}");
+        assert_eq!(status["structuredContent"]["totals"]["repos"], 2);
+        server.status_until(json!({"repo": [web_id]}), "indexing the new repo", |s| {
+            s["repos"][0]["repo"] == web_id && s["repos"][0]["indexed"].is_string()
+        });
+        finds_it(server);
+    }
+
+    // A file that does not parse changes nothing, and every process says so.
+    std::fs::write(&config_path, &bad).unwrap();
+    for server in &mut servers {
+        let status = server.call("status", json!({"repo": [web_id]}));
+        let answer = &status["structuredContent"];
+        let why = answer["server"]["config_error"].as_str().unwrap();
+        assert!(why.contains("exograph.toml: TOML parse error"), "{why}");
+        assert!(!why.contains('\n') && !why.contains('|'), "{why}");
+        assert_eq!(answer["totals"]["repos"], 2);
+        finds_it(server);
+    }
+
+    // The table is taken out again: gone from every session, open views included.
+    std::fs::write(&config_path, &before).unwrap();
+    for server in &mut servers {
+        let status = server.call("status", json!({}));
+        let answer = &status["structuredContent"];
+        assert_eq!(answer["totals"]["repos"], 1);
+        assert!(answer["server"].get("config_error").is_none(), "{answer}");
+        for (tool, arguments) in [
+            ("status", json!({"repo": [web_id]})),
+            (
+                "search",
+                json!({"query": "render_quokka", "repo": [web_id]}),
+            ),
+        ] {
+            let gone = server.call(tool, arguments);
+            assert_eq!(error_of(&gone)["code"], "not_found");
+        }
+        let all = server.call("search", json!({"query": "render_quokka"}));
+        assert_eq!(all["isError"], false, "{all}");
+        assert_eq!(all["structuredContent"]["hits"], json!([]), "{all}");
+        let kept = server.call("search", json!({"query": "fn price"}));
+        let hits = kept["structuredContent"]["hits"].to_string();
+        assert!(hits.contains("src/price.rs"), "{kept}");
+    }
+    let started = Instant::now();
+    while root.shard_path(web_id).exists() {
+        assert!(started.elapsed() < FOLLOW, "the shard was not removed");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let rows: Vec<String> = exograph::store::Catalog::open_ro(&root)
+        .unwrap()
+        .conn
+        .prepare("SELECT name FROM repo")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(rows, [REPO_ID]);
+    assert!(root.mirror_path(web_id).exists(), "a mirror stays");
+    assert_eq!(roles(&mut servers), started_as, "no process was replaced");
+    for server in servers {
+        let (status, _, _) = server.close();
+        assert!(status.success());
+    }
+}

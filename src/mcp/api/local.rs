@@ -168,8 +168,8 @@ pub fn serve_ui(root: Root, caller: Caller, options: &UiOptions) -> Result<()> {
         .local_addr()
         .map_err(|e| Error::io("read the listening address", e))?;
     let ctx = Ctx::open_as(root.clone(), None, true)?;
-    let role = ctx.role.as_str();
     let background = start_background(root.clone(), ctx)?;
+    let role = crate::mcp::server::lock(&background.shared).role.as_str();
     log_ui_build();
     let base_url = format!("http://{local}/");
     let link = format!("{base_url}#token={token}");

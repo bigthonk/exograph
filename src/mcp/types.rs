@@ -967,6 +967,10 @@ pub struct ServerInfo {
     /// without `vault` goes. Empty when the session cannot write.
     #[serde(default)]
     pub write_vaults: Vec<String>,
+    /// Why the server does not use the `exograph.toml` that is on disk now and goes on
+    /// with the last good one; left out when it uses it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_error: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1455,6 +1459,7 @@ mod tests {
                 agent: None,
                 chain: None,
                 identity_trust: None,
+                config_error: None,
             },
             totals: Totals::default(),
             repos: vec![],
@@ -1464,6 +1469,7 @@ mod tests {
         let j = round_trip(&status);
         assert_eq!(j["server"]["role"], "reader");
         assert!(j["server"].get("agent").is_none());
+        assert!(j["server"].get("config_error").is_none());
 
         let filter: AuthorFilter = serde_json::from_value(json!({"kind": "ai"})).unwrap();
         assert_eq!(filter.kind, Some(AuthorKind::Ai));
