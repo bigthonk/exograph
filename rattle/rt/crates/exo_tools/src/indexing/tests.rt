@@ -390,6 +390,7 @@ fn steps(from: usize, to: usize) {
         (2, "\"old_head\":\""),
         (3, "\"missing_refs\":[\"feature\"]"),
         (10, "\"old_head\":null"),
+        (10, "\"new_blobs\":5"),
         (14, "\"skipped\":{\"oversize\":1"),
         (15, "\"missing_refs\":[\"nope\"]"),
         (18, "has no mirror yet; sync it with fetching enabled"),
@@ -403,14 +404,6 @@ fn steps(from: usize, to: usize) {
                 }
             }
             assert!(found, "step {step} does not show {sign}");
-        }
-    }
-    if from <= 10 && 10 < to {
-        for line in report.lines() {
-            if line.starts_with("same step 10,") {
-                assert!(line.contains("\"new_blobs\":"), "step 10 has no report");
-                assert!(!line.contains("\"new_blobs\":0"), "step 10 reports no new content");
-            }
         }
     }
     for f in roots.iter() {
