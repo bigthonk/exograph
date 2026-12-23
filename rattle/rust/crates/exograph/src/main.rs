@@ -11,7 +11,10 @@ const _: () = {
     assert!(id.len() == 40, "EXOGRAPH_REVISION takes a full commit id");
     let mut at = 0;
     while at < id.len() {
-        assert!(matches!(id[at], b'0'..=b'9' | b'a'..=b'f'), "EXOGRAPH_REVISION takes a full commit id");
+        assert!(
+            matches!(id[at], b'0'..=b'9' | b'a'..=b'f'),
+            "EXOGRAPH_REVISION takes a full commit id"
+        );
         at += 1;
     }
 };
