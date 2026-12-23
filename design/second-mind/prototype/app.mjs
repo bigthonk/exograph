@@ -149,10 +149,7 @@ function bar() {
   const stories = h(
     'select',
     { onchange: () => open(stories.value) },
-    ...Object.entries(STORIES).map(([value, words], i) =>
-      // The names tell what happened, so a person taking the test does not see them.
-      h('option', { value }, testing ? String(i + 1) : words),
-    ),
+    ...Object.entries(STORIES).map(([value, words]) => h('option', { value }, words)),
   );
   stories.value = story;
   return h(
@@ -169,7 +166,8 @@ function bar() {
             link('list', 'List first'),
           ),
         ]),
-    pick('Story', stories),
+    // The tasks are about one story at a time, which the moderator opens by its address.
+    testing ? null : pick('Story', stories),
     pick(
       'Theme',
       preference('theme', ['system', 'light', 'dark'], '(prefers-color-scheme: dark)', [

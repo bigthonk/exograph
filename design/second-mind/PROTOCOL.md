@@ -34,8 +34,8 @@ USB and the address in `README.md`.
 Give each person a new private window, and close it after them: the browser's Back must not
 lead into what the person before did. Open the prototype itself, `map.html?test=1` or
 `list.html?test=1`, before they sit down. `test=1` takes out the links to the other
-prototype, and numbers the stories: 1 is "After the correction", 2 is "Before the
-correction". Do not show this file, `README.md`, `SPEC.md` or the opening page.
+prototype and the choice of story, so change the story by the address: `?test=1` is "After
+the correction", and `?story=before&test=1` is "Before the correction". Do not show this file, `README.md`, `SPEC.md` or the opening page.
 
 A person who sees the other prototype before T9 is not a first view. Write that down, leave
 them out of the counts, and find another.

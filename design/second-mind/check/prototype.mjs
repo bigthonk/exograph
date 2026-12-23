@@ -937,11 +937,11 @@ for (const view of ['map', 'list']) {
       const clean = async () => {
         assert.equal(await page.getByRole('link', { name: /first|Prototype/ }).count(), 0);
         assert.doesNotMatch(await page.locator('.bar').innerText(), /first|correction/i);
+        assert.equal(await page.getByLabel('Story').count(), 0);
         assert.equal(await page.title(), 'Decisions');
       };
       await clean();
-      await page.getByLabel('Story').selectOption('before');
-      await page.waitForURL('**?story=before&test=1');
+      await page.goto(`${BASE}${view}.html?story=before&test=1`);
       await page.locator('html[data-ready]').waitFor();
       await surface(page).getByRole('button', { name: THURSDAY }).last().click();
       await clean();
@@ -949,8 +949,7 @@ for (const view of ['map', 'list']) {
       await page.waitForURL('**?story=before&test=1');
       await page.locator('html[data-ready]').waitFor();
       await clean();
-      await page.getByLabel('Story').selectOption('empty');
-      await page.waitForURL('**?story=empty&test=1');
+      await page.goto(`${BASE}${view}.html?story=empty&test=1`);
       await page.getByRole('button', { name: 'See an example' }).click();
       await page.waitForURL('**?story=after&test=1');
       await page.locator('html[data-ready]').waitFor();
@@ -1160,13 +1159,21 @@ check('both: the other view opens on the same selection', () =>
   }),
 );
 
-check('map: a card moves only with the camera, and not at all with reduced motion', async () => {
-  const frames = async (reducedMotion) => {
-    let count = 0;
-    await visit('map', '', { reducedMotion }, async (page) => {
-      count = await page.evaluate(async () => {
+// By the system, and by the page's own Motion control against the system.
+const MOTION = [
+  { system: 'reduce', chosen: null, moves: false },
+  { system: 'no-preference', chosen: null, moves: true },
+  { system: 'no-preference', chosen: 'reduce', moves: false },
+  { system: 'reduce', chosen: 'full', moves: true },
+];
+for (const { system, chosen, moves } of MOTION) {
+  const name = `system ${system}, chosen ${chosen ?? 'nothing'}`;
+  check(`map: ${name}: the camera and a new card ${moves ? 'move' : 'do not move'}`, () =>
+    visit('map', '?story=before', { reducedMotion: system }, async (page) => {
+      if (chosen) await page.getByLabel('Motion').selectOption(chosen);
+      const places = await page.evaluate(async () => {
         const card = [...document.querySelectorAll('.card')].find((c) =>
-          c.innerText.includes('Friday'),
+          c.innerText.includes('Thursday'),
         );
         const seen = new Set([card.parentElement.style.transform]);
         card.click();
@@ -1177,12 +1184,17 @@ check('map: a card moves only with the camera, and not at all with reduced motio
         }
         return seen.size;
       });
-    });
-    return count;
-  };
-  assert.equal(await frames('reduce'), 2, 'a jump: before and after');
-  assert.ok((await frames('no-preference')) > 3, 'the camera travels');
-});
+      if (moves) assert.ok(places > 3, 'the camera travels');
+      else assert.equal(places, 2, 'a jump: before and after');
+      await panel(page).getByRole('button', { name: THURSDAY }).last().click();
+      await correct(page, 'The launch is Friday.', 'Release check');
+      const fades = await page
+        .locator('.card.fresh')
+        .evaluate((el) => getComputedStyle(el).animationName !== 'none');
+      assert.equal(fades, moves, 'the new card fades in');
+    }),
+  );
+}
 
 check('tokens: every state is readable, light and dark', async () => {
   for (const colorScheme of ['light', 'dark']) {
