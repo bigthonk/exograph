@@ -40,7 +40,8 @@ the same commands, such as the Rust rewrite (`cargo build --release -p exograph`
 | timeout, lost connection, `internal` | uncertain: it may have landed | ends its server, rereads, and writes again only if its line is not there |
 | any other error | the request is wrong | stops; repeating it would not help |
 
-A writer ends its own stdio server before it looks, so no write can still be under way.
+A writer ends its own stdio server before it looks, so no write can still be under way. A
+read changes nothing, so one without an answer is made again, three times at most.
 
 Retries are bounded. A stale answer means that another writer landed since the last read,
 and the six others land once each, so six retries are always enough. Each write that the
@@ -57,16 +58,21 @@ evaluation makes uncertain adds one.
   record holds the right identity.
 - Each write was made on a version that the server says it had shown that session. A writer
   that took the checksum from the stale answer without rereading would fail here.
-- What the writers were told, and what `read` says later (line, line id, author, write id),
-  match those files.
+- What the writers were told (checksums, write id, line, line id, author), and what `read`
+  says later of every line, match those files.
 
 ## What is measured
 
-For each race: how many writes were sent before the first was answered, retries, timeouts,
-and the time from the first write sent to each writer's last answer. `--out` has every try
-with its times. These are not judged, with two exceptions. A timeout in the first round of a
+For each round: how many writers had begun to send before the first answer came, retries,
+uncertain writes, timeouts (of writes and reads), and the time from the first write to each
+writer's last answer. `--out` has every try with its times. Every call has a deadline, and a
+part that breaks down is a problem of that part: the rest still runs and is reported. These are not judged, with two exceptions. A timeout in the first round of a
 race of step 1 fails it, because that round is then not one success and six stale answers.
 And all seven writes must have overlapped in at least one of those races.
+
+A real timeout, far past what a write takes, can end a server between its log line and its
+note. The contract calls that log entry an abandoned write (5.2); the checks do not excuse
+it, and report a write that is not in the note.
 
 Timings depend on the machine and its disk; every write is flushed before it is answered.
 

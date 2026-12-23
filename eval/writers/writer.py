@@ -28,6 +28,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import mcp  # noqa: E402
 
 STALLED = 1.0       # seconds a writer waits for the server the evaluation has stopped
+READS = 3           # times a read is made before the writer gives up
 MAX_LINES = 2000    # the most `read` serves in one answer (docs/contract/tools-v2.json)
 
 
@@ -36,62 +37,77 @@ class Uncertain(Exception):
 
 
 class Memory:
-    """What a writer sees of the memory: one note, through one server at a time.
+    """One client of the memory, through one server at a time, that never waits without end.
 
     `fault` is what the evaluation does to one write: "reply lost" drops the first answer
     that says a write landed; "stalled" stops the server before the first write reaches
     it, so that the deadline passes with nothing written."""
 
     def __init__(self, task):
-        self.task = task
+        self.task = task        # binary, root, caller, client, deadline; for a writer, also its note
         self.fault = task.get("fault")
         self.server = None
-
-    def connect(self):
-        self.server = mcp.Server(self.task["binary"], self.task["root"], self.task["caller"])
-        self.server.handshake(*self.task["client"])
+        self.lost_reads = []    # why each read that had no answer had none
 
     def end(self):
         """Ends the server and waits until it is gone: no write of it is under way then."""
         if self.server:
             self.server.proc.kill()
-            self.server.proc.wait()
+            self.server.proc.communicate()      # closes the pipes, and waits
             self.server = None
 
-    def call(self, tool, args, seconds):
-        """(ok, body), or `Uncertain` with the server ended."""
+    def close(self):
+        """Lets the server end by itself, as a client that is done does."""
+        if self.server:
+            self.server.close()
+            self.server = None
+
+    def call(self, tool, args, seconds=None):
+        """(ok, body), or `Uncertain` with the server ended. Starts a server if there is
+        none; the time for that counts."""
         late = threading.Event()
 
         def expire(proc):
             late.set()
             proc.kill()
 
-        if self.server is None:
-            self.connect()
-        timer = threading.Timer(seconds, expire, [self.server.proc])
+        new = self.server is None
+        if new:
+            self.server = mcp.Server(self.task["binary"], self.task["root"], self.task["caller"])
+        timer = threading.Timer(seconds or self.task["deadline"], expire, [self.server.proc])
         timer.start()
         try:
+            if new:
+                self.server.handshake(*self.task["client"])
             ok, body, _ = self.server.call(tool, args)
-        except (RuntimeError, OSError, ValueError) as e:
-            timer.cancel()
+        except Exception as e:      # whatever is wrong with the answer, there is no usable one
             self.end()
-            raise Uncertain("timeout" if late.is_set() else "no answer: %s" % e)
-        timer.cancel()
+            raise Uncertain("timeout" if late.is_set() else "no answer: %s: %s" % (type(e).__name__, e))
+        finally:
+            timer.cancel()
         if late.is_set():       # answered just as the time ran out: the answer stands
             self.end()
         return ok, body
 
     def look(self):
-        """The note as it is now: (checksum, text)."""
-        ok, body = self.call("read", {"vault": self.task["vault"], "note": self.task["note"],
-                                      "max_lines": MAX_LINES}, self.task["deadline"])
+        """The note as it is now: (checksum, text). A read changes nothing, so one without an
+        answer is simply made again, up to `READS` times in all."""
+        for n in range(1, READS + 1):
+            try:
+                ok, body = self.call("read", {"vault": self.task["vault"], "note": self.task["note"],
+                                              "max_lines": MAX_LINES})
+                break
+            except Uncertain as e:
+                self.lost_reads.append(str(e))
+                if n == READS:
+                    raise
         if not ok or body["truncated"] or body.get("cut"):
             raise RuntimeError("the note could not be read whole: %r" % body)
         return body["loc"]["checksum"], body["text"]
 
     def append(self, checksum):
         """One `note_append` of the writer's line: (ok, body), or `Uncertain`."""
-        seconds = self.task["deadline"]
+        seconds = None
         if self.fault == "stalled":
             self.fault = None
             os.kill(self.server.proc.pid, signal.SIGSTOP)
@@ -101,13 +117,13 @@ class Memory:
             "observations": [self.task["observation"]]}, seconds)
         if ok and self.fault == "reply lost":
             self.fault = None
-            self.end()
-            raise Uncertain("timeout")      # all the writer would see of it
+            raise Uncertain("the evaluation dropped the answer")
         return ok, body
 
 
 def attempt(memory, checksum):
-    """One try, as it is reported: when, on what, and what came of it."""
+    """One try, as it is reported: when, on what, and what came of it. After an uncertain
+    one the server is gone, so nothing is still under way when the writer looks."""
     it = {"expected": checksum, "sent": time.monotonic()}
     try:
         ok, body = memory.append(checksum)
@@ -123,6 +139,8 @@ def attempt(memory, checksum):
             it.update(outcome="refused", why="%s: %s" % (error["code"], error["message"]))
     except Uncertain as e:
         it.update(outcome="uncertain", why=str(e))
+    if it["outcome"] == "uncertain":
+        memory.end()
     it["answered"] = time.monotonic()
     return it
 
@@ -134,8 +152,8 @@ def holds(text, observation, name):
     return any(line.startswith(start) for line in text.split("\n"))
 
 
-def land(memory, holds_mine, retries, meet, blind=False):
-    """Lands one line once. Returns the tries and how it ended: `landed` (the server said
+def land(memory, holds_mine, retries, meet, tries, blind=False):
+    """Lands one line once. Adds each try to `tries` and returns how it ended: `landed` (the server said
     so), `found` (a reread did, after an uncertain write), `refused` or `gave up`.
 
     `meet` is the barrier: passed once before the first try, so that all go at once on one
@@ -144,33 +162,31 @@ def land(memory, holds_mine, retries, meet, blind=False):
     the evaluation's control makes on purpose."""
     checksum, _ = memory.look()
     meet()
-    tries = []
     while True:
         tries.append(attempt(memory, checksum))
         if len(tries) == 1:
             meet()
         if tries[-1]["outcome"] in ("landed", "refused"):
-            return tries, tries[-1]["outcome"]
+            return tries[-1]["outcome"]
         checksum, text = memory.look()
         if holds_mine(text) and not blind:
-            return tries, "found"
+            return "found"
         if len(tries) > retries:
-            return tries, "gave up"
+            return "gave up"
 
 
 def main(task, barrier, pipe):
-    """The process. Sends its report, or what stopped it, through `pipe`."""
+    """The process. Sends its report through `pipe`, with every try made, whatever stopped it."""
+    os.setpgrp()        # so that `run.py` can end this process and its server together
     memory = Memory(task)
+    report = {"name": task["name"], "tries": [], "lost_reads": memory.lost_reads}
     try:
-        tries, end = land(memory, lambda text: holds(text, task["observation"], task["name"]),
-                          task["retries"], lambda: barrier.wait(task["patience"]), task.get("blind", False))
-        report = {"name": task["name"], "tries": tries, "end": end}
+        report["end"] = land(memory, lambda text: holds(text, task["observation"], task["name"]), task["retries"],
+                             lambda: barrier.wait(task["patience"]), report["tries"], task.get("blind", False))
+        memory.close()
     except Exception as e:
         barrier.abort()     # the others stop waiting for this one
-        report = {"name": task["name"], "tries": [], "end": "failed", "why": "%s: %s" % (type(e).__name__, e)}
-    try:
-        if memory.server:
-            memory.server.close()
-    finally:
-        pipe.send(report)
-        pipe.close()
+        memory.end()
+        report.update(end="failed", why="%s: %s" % (type(e).__name__, e))
+    pipe.send(report)
+    pipe.close()

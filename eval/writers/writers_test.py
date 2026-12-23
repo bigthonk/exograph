@@ -9,6 +9,7 @@ here by hand, in the form the contract gives, and then damaged one way at a time
 
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -39,7 +40,10 @@ class Script:
 
     def __init__(self, answers, mine=()):
         self.answers, self.mine = list(answers), mine
-        self.looks, self.sent = 0, []
+        self.looks, self.ended, self.sent = 0, 0, []
+
+    def end(self):
+        self.ended += 1
 
     def look(self):
         self.looks += 1
@@ -54,8 +58,8 @@ class Script:
 
 
 def land(script, retries=6, blind=False):
-    meets = []
-    tries, end = writer.land(script, lambda text: text == "mine", retries, lambda: meets.append(len(script.sent)), blind)
+    meets, tries = [], []
+    end = writer.land(script, lambda text: text == "mine", retries, lambda: meets.append(len(script.sent)), tries, blind)
     assert meets == [0, 1], "it meets the others before the first try and after it"
     return [t["outcome"] for t in tries], end
 
@@ -74,7 +78,7 @@ class Rule(unittest.TestCase):
         for uncertain in (LOST, error("internal")):
             s = Script([uncertain, LANDED], mine=[2])
             self.assertEqual(land(s), (["uncertain"], "found"))
-            self.assertEqual(len(s.sent), 1)
+            self.assertEqual((len(s.sent), s.ended), (1, 1))
 
     def test_an_uncertain_write_that_did_not_land_is_sent_again_after_a_read(self):
         for uncertain in (LOST, error("internal")):
@@ -102,6 +106,116 @@ class Rule(unittest.TestCase):
         self.assertFalse(writer.holds(line.replace("42 parts", "420 parts"), w["observation"], w["name"]))
 
 
+# ---- the client, and what happens when the server fails it ----
+
+SERVER = """#!%s
+import json, os, sys, time
+here = os.path.dirname(os.path.abspath(__file__))
+if sys.argv[1] != "serve":
+    sys.exit(0)
+for line in sys.stdin:
+    m = json.loads(line)
+    if "id" not in m:
+        continue
+    step = "ready"
+    if m["method"] == "tools/call" or os.path.exists(here + "/slow-start"):
+        with open(here + "/steps") as f:
+            steps = json.load(f)
+        step = steps.pop(0) if steps else "die"
+        with open(here + "/steps", "w") as f:
+            json.dump(steps, f)
+    if step == "die":
+        sys.exit(1)
+    if step == "hang":
+        time.sleep(600)
+    result = {} if step == "ready" else {"structuredContent": step, "isError": "error" in step,
+                                         "content": [{"type": "text", "text": json.dumps(step)}]}
+    print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": result}), flush=True)
+""" % sys.executable
+READ = {"loc": {"checksum": "seen"}, "text": "", "truncated": False}
+STALE, INTERNAL = error("stale_checksum")[1], error("internal")[1]
+
+
+class Pipe(list):
+    send, close = list.append, lambda self: None
+
+
+class Barrier:
+    aborted = False
+
+    def wait(self, _):
+        pass
+
+    def abort(self):
+        self.aborted = True
+
+
+class Client(unittest.TestCase):
+    """The client against a server that answers `steps`, one per call, across restarts."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.binary = os.path.join(self.dir.name, "server")
+        with open(self.binary, "w") as f:
+            f.write(SERVER)
+        os.chmod(self.binary, 0o755)
+
+    def task(self, steps):
+        with open(os.path.join(self.dir.name, "steps"), "w") as f:
+            json.dump(steps, f)
+        w = run.workers(TITLE)[0]
+        return {"binary": self.binary, "root": self.dir.name, "caller": [], "client": w["client"], "deadline": 0.5,
+                "vault": "v", "note": PATH, "observation": w["observation"], "name": "cutting", "retries": 6,
+                "patience": 1}
+
+    def report(self, steps):
+        """What the writer's process would send."""
+        pipe, barrier = Pipe(), Barrier()
+        setpgrp, os.setpgrp = os.setpgrp, lambda: None
+        try:
+            writer.main(self.task(steps), barrier, pipe)
+        finally:
+            os.setpgrp = setpgrp
+        [report] = pipe
+        self.assertEqual(barrier.aborted, report["end"] == "failed")
+        return report
+
+    def test_the_server_is_gone_after_an_uncertain_write(self):
+        for step, why in ((INTERNAL, "internal: said so"), ("hang", "timeout"), ("die", "no answer")):
+            memory = writer.Memory(self.task([READ, step]))
+            memory.look()
+            proc = memory.server.proc
+            it = writer.attempt(memory, "seen")
+            self.assertEqual((it["outcome"], it["why"][:len(why)]), ("uncertain", why))
+            self.assertIsNone(memory.server)
+            self.assertIsNotNone(proc.returncode)
+
+    def test_a_read_without_an_answer_is_made_again(self):
+        r = self.report([READ, STALE, "hang", "die", READ, LANDED[1]])
+        self.assertEqual((r["end"], len(r["tries"]), len(r["lost_reads"])), ("landed", 2, 2))
+
+    def test_the_tries_are_kept_when_the_reads_fail(self):
+        r = self.report([READ, STALE, "hang", "hang", "hang"])
+        self.assertEqual((r["end"], r["lost_reads"]), ("failed", ["timeout"] * 3))
+        self.assertEqual([t["outcome"] for t in r["tries"]], ["stale"])
+        m = run.measure([r])
+        self.assertEqual((m["retries"], m["timeouts"], m["lost_reads"]), (0, 3, 3))
+
+    def test_a_server_that_never_starts_has_a_deadline_too(self):
+        open(os.path.join(self.dir.name, "slow-start"), "w").close()
+        self.assertEqual(self.report(["hang"] * 3)["lost_reads"], ["timeout"] * 3)
+
+    def test_a_run_that_breaks_down_still_says_so_and_reports(self):
+        self.task([])
+        out = os.path.join(self.dir.name, "report.json")
+        done = subprocess.run([sys.executable, os.path.join(HERE, "run.py"), "--binary", self.binary, "--notes", "1",
+                               "--deadline", "1", "--out", out], capture_output=True, text=True, timeout=120)
+        self.assertEqual((done.returncode, done.stdout.split("\n")[-2]), (1, "FAIL"), done.stderr)
+        with open(out) as f:
+            self.assertTrue(all(p["problems"] for p in json.load(f)["parts"]))
+
+
 # ---- the checks ----
 
 class Story:
@@ -124,11 +238,13 @@ class Story:
         for i, (w, e) in enumerate(zip(self.writers, self.log[1:])):
             tries = [{"outcome": "stale", "expected": versions[k], "checksum": versions[k + 1]} for k in range(i)]
             tries.append({"outcome": "landed", "expected": e["before"], "checksum": e["after"],
-                          "write_id": e["id"], "author": checks.author(w)})
+                          "write_id": e["id"], "author": checks.author(w),
+                          "written": [{"line": self.start.count(b"\n") + 1 + i, "line_id": checks.line_id(l)}
+                                      for l in e["lines"]]})
             self.reports.append({"name": w["name"], "end": "landed", "tries": tries})
         held = self.content.decode().split("\n")
         self.body = {"text": self.content.decode(), "loc": {"checksum": versions[-1]}, "lines": [
-            {"loc": {"lines": [held.index(l) + 1] * 2, "line_id": checks.hashlib.sha256(l[2:].encode()).hexdigest()[:12]},
+            {"loc": {"lines": [held.index(l) + 1] * 2, "line_id": checks.line_id(l)},
              "write_id": e["id"], "author": checks.author(w)}
             for w, e in zip([self.first] + self.writers, self.log) for l in e["lines"]]}
 
@@ -155,7 +271,7 @@ class Story:
             f.write(self.content)
         vault = checks.Vault(self.directory)
         return (checks.check_log(vault) + checks.check_note(vault, PATH, self.start, self.first, self.writers, {DAY})
-                + checks.check_reports(vault, PATH, self.start, self.reports)
+                + checks.check_reports(vault, PATH, self.start, self.writers, self.reports)
                 + checks.check_first_round(vault, PATH, self.reports)
                 + checks.check_read(vault, PATH, [self.first] + self.writers, self.body))
 
@@ -249,6 +365,14 @@ class Checks(unittest.TestCase):
         def another_write(s):
             s.reports[5]["tries"][-1]["write_id"] = "000000000000.1"
         self.caught(another_write, "it was told of write", ["inspection"])
+
+        def another_line(s):
+            s.reports[5]["tries"][-1]["written"][0]["line"] -= 1
+        self.caught(another_line, "it was told that its line is", ["inspection"])
+
+        def another_author(s):
+            s.reports[5]["tries"][-1]["author"] = dict(checks.author(s.writers[5]), kind="human")
+        self.caught(another_author, "it was told that its author is", ["inspection"])
 
         def its_own_checksum(s):
             s.reports[5]["tries"][1]["checksum"] = s.reports[5]["tries"][1]["expected"]

@@ -25,6 +25,7 @@ import json
 import multiprocessing
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -33,7 +34,6 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
 import checks  # noqa: E402
-import mcp  # noqa: E402
 import writer  # noqa: E402
 
 REPO_ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -87,18 +87,23 @@ def workers(title):
             for i, s in enumerate(STATIONS, 2)]
 
 
-def open_note(binary, root, path, title):
+def client(binary, root, deadline, name):
+    """A client of the evaluation itself, as the owner. Its calls have the deadline too."""
+    return writer.Memory({"binary": binary, "root": root, "deadline": deadline,
+                          "caller": ["--as", OWNER], "client": name})
+
+
+def open_note(binary, root, deadline, path, title):
     """Makes the note, and returns its content: the one version all writers start from."""
-    server = mcp.Server(binary, root, ["--as", OWNER])
+    memory = client(binary, root, deadline, CLIENT)
     try:
-        server.handshake(*CLIENT)
-        ok, body, _ = server.call("note_append", {
+        ok, body = memory.call("note_append", {
             "vault": VAULT, "note": path, "title": title, "type": "log",
             "observations": [foreman(title)["observation"]]})
         if not ok:
             raise RuntimeError("note_append: %r" % body)
     finally:
-        server.close()
+        memory.close()
     with open(os.path.join(root, "vaults", *VAULT.split("/"), path), "rb") as f:
         return f.read()
 
@@ -109,10 +114,9 @@ def together(binary, root, jobs, deadline):
     """Starts one process per job, a (writer, note path, extras), and returns their reports.
     They share a barrier and nothing else but the root."""
     uncertain = sum("fault" in e for _, _, e in jobs)
-    # A first round takes at most one deadline and the ending of a server. The whole of it
-    # may take four, far more than it needs: past that something hangs, and that is a failure.
-    patience = deadline + 30
-    until = time.monotonic() + 4 * deadline + 60
+    # Far more than a round needs, at the barrier or as a whole: past it something hangs.
+    patience = 4 * deadline + 60
+    until = time.monotonic() + patience
     context = multiprocessing.get_context("spawn")
     barrier = context.Barrier(len(jobs))
     running = []
@@ -122,7 +126,7 @@ def together(binary, root, jobs, deadline):
                     vault=VAULT, note=path, observation=w["observation"], deadline=deadline,
                     retries=len(jobs) - 1 + uncertain, patience=patience)
         mine, theirs = context.Pipe(duplex=False)
-        process = context.Process(target=writer.main, args=(task, barrier, theirs))
+        process = context.Process(target=writer.main, args=(task, barrier, theirs), daemon=True)
         process.start()
         theirs.close()
         running.append((w["name"], process, mine))
@@ -133,10 +137,13 @@ def together(binary, root, jobs, deadline):
                 raise EOFError("no report in time")
             reports.append(pipe.recv())
         except EOFError as e:
-            reports.append({"name": name, "tries": [], "end": "failed", "why": str(e) or "the process died"})
-        process.join(max(1, until - time.monotonic()) if reports[-1]["tries"] else 1)
+            reports.append({"name": name, "tries": [], "lost_reads": [], "end": "failed", "why": str(e) or "the process died"})
+        process.join(5)
         if process.is_alive():
-            process.kill()      # its server ends when its input closes
+            try:
+                os.killpg(process.pid, signal.SIGKILL)      # it and its server
+            except ProcessLookupError:
+                process.kill()      # it had not come as far as making the group
             process.join()
     return reports
 
@@ -150,10 +157,12 @@ def measure(reports):
     first_answer = min(r["tries"][0]["answered"] for r in tried)
     rows = [{"name": r["name"], "end": r["end"], "outcomes": [t["outcome"] for t in r["tries"]],
              "retries": len(r["tries"]) - 1,
-             "timeouts": sum(t.get("why") == "timeout" for t in r["tries"]),
+             "uncertain": sum(t["outcome"] == "uncertain" for t in r["tries"]),
+             "timeouts": [t.get("why") for t in r["tries"]].count("timeout") + r["lost_reads"].count("timeout"),
+             "lost_reads": len(r["lost_reads"]),
              "seconds": round(r["tries"][-1]["answered"] - began, 3)} for r in tried]
     return {"in_flight_together": sum(r["tries"][0]["sent"] < first_answer for r in tried),
-            "retries": sum(r["retries"] for r in rows), "timeouts": sum(r["timeouts"] for r in rows),
+            **{k: sum(r[k] for r in rows) for k in ("retries", "uncertain", "timeouts", "lost_reads")},
             "seconds": max(r["seconds"] for r in rows), "writers": rows}
 
 
@@ -166,24 +175,41 @@ class Evaluation:
         self.days = {str(datetime.date.today())}
         self.notes = []     # (path, everyone who wrote to it), to be read back at the end
         self.parts = []     # the report
-        make_root(binary, root)
+
+    def step(self, name, act, *args):
+        """Does one step. What stops it is a problem like any other, and the rest goes on."""
+        try:
+            act(*args)
+        except Exception as e:
+            self.part(name, [(None, "it stopped: %s: %s" % (type(e).__name__, e))])
+
+    def judged(self, check):
+        """The problems `check` returns, or what kept it from checking: files too damaged to
+        be read must not take the writers' reports with them."""
+        self.days.add(str(datetime.date.today()))
+        try:
+            return check(checks.Vault(self.directory))
+        except Exception as e:
+            return [(None, "the files could not be checked: %s: %s" % (type(e).__name__, e))]
 
     def race(self, title, first_round, extras=None):
         """Seven on one note. `extras` maps a name to what is done to that writer. Returns
         (reports, problems)."""
         extras = extras or {}
         path = title.lower().replace(" ", "-") + ".md"
-        start = open_note(self.binary, self.root, path, title)
+        start = open_note(self.binary, self.root, self.deadline, path, title)
         ws = workers(title)
         reports = together(self.binary, self.root, [(w, path, extras.get(w["name"], {})) for w in ws], self.deadline)
-        self.days.add(str(datetime.date.today()))
-        vault = checks.Vault(self.directory)
-        problems = checks.check_reports(vault, path, start, reports)
-        problems += checks.check_note(vault, path, start, foreman(title), ws, self.days)
-        if first_round:
-            problems += checks.check_first_round(vault, path, reports)
         self.notes.append((path, [foreman(title)] + ws))
-        return reports, problems
+        return reports, self.judged(lambda vault: (
+            checks.check_reports(vault, path, start, ws, reports)
+            + checks.check_note(vault, path, start, foreman(title), ws, self.days)
+            + (checks.check_first_round(vault, path, reports) if first_round else [])))
+
+    def races(self, title):
+        reports, problems = self.race(title, True)
+        self.part("race on %r" % title, problems, reports)
+        self.parts[-1]["race"] = True
 
     def part(self, name, problems, reports=None):
         """Reports one part as soon as it is over."""
@@ -211,15 +237,14 @@ class Evaluation:
         for i, station in enumerate(STATIONS):
             title = "Own count %d" % (i + 1)
             path = title.lower().replace(" ", "-") + ".md"
-            starts.append((path, title, open_note(self.binary, self.root, path, title)))
+            starts.append((path, title, open_note(self.binary, self.root, self.deadline, path, title)))
             jobs.append((workers(title)[i], path, {}))
         reports = together(self.binary, self.root, jobs, self.deadline)
-        self.days.add(str(datetime.date.today()))
-        vault = checks.Vault(self.directory)
         problems = []
         for (path, title, start), (w, _, _), r in zip(starts, jobs, reports):
-            problems += checks.check_reports(vault, path, start, [r])
-            problems += checks.check_note(vault, path, start, foreman(title), [w], self.days)
+            problems += self.judged(lambda vault: (
+                checks.check_reports(vault, path, start, [w], [r])
+                + checks.check_note(vault, path, start, foreman(title), [w], self.days)))
             if [t["outcome"] for t in r["tries"]] != ["landed"]:
                 problems.append((w["name"], "alone on its note, it did not land on the first try"))
             self.notes.append((path, [foreman(title), w]))
@@ -237,13 +262,12 @@ class Evaluation:
                     problems.append((None, "index/ is empty, so there was nothing to rebuild"))
                 shutil.rmtree(index)
                 sync(self.binary, self.root)
-            server = mcp.Server(self.binary, self.root, ["--as", OWNER])
+            memory = client(self.binary, self.root, self.deadline, ("exograph-eval-reader", "1"))
             try:
-                server.handshake("exograph-eval-reader", "1")
-                bodies = [server.call("read", {"vault": VAULT, "note": path, "verbosity": "detailed",
-                                               "max_lines": writer.MAX_LINES})[:2] for path, _ in self.notes]
+                bodies = [memory.call("read", {"vault": VAULT, "note": path, "verbosity": "detailed",
+                                               "max_lines": writer.MAX_LINES}) for path, _ in self.notes]
             finally:
-                server.close()
+                memory.close()
             for (path, everyone), (ok, body) in zip(self.notes, bodies):
                 found = checks.check_read(vault, path, everyone, body) if ok else [(None, "%s: %r" % (path, body))]
                 problems += [(n, "%s: %s" % (when, t)) for n, t in found]
@@ -260,11 +284,11 @@ class Evaluation:
             problems.append((None, "the checks were to find welding's line twice and nothing else: %r" % found))
         self.part("control: a blind repeat", problems, reports)
 
-    def finish(self, races):
+    def finish(self):
         """What holds over all parts. A race whose writers did not overlap says little, so at
         least one must have had all seven writes under way before the first was answered."""
-        problems = checks.check_log(checks.Vault(self.directory))
-        if not any(p.get("in_flight_together") == len(STATIONS) for p in self.parts[:races]):
+        problems = self.judged(checks.check_log)
+        if not any(p.get("in_flight_together") == len(STATIONS) for p in self.parts if p.get("race")):
             problems.append((None, "in no race were all %d writes in flight together" % len(STATIONS)))
         self.part("the vault's write log, and the overlap of the races", problems)
 
@@ -272,8 +296,8 @@ class Evaluation:
 def show(part):
     print("%-5s %s" % ("FAIL" if part["problems"] else "ok", part["part"]))
     if part.get("writers"):
-        print("      in flight together: %d; retries: %d; timeouts: %d; %.2f s" % (
-            part["in_flight_together"], part["retries"], part["timeouts"], part["seconds"]))
+        print("      in flight together: %d; retries: %d; uncertain: %d; timeouts: %d; %.2f s" % (
+            part["in_flight_together"], part["retries"], part["uncertain"], part["timeouts"], part["seconds"]))
         for w in sorted(part["writers"], key=lambda w: w["seconds"]):
             print("      %-11s %6.0f ms  %s" % (
                 w["name"], 1000 * w["seconds"], ", ".join(w["outcomes"] + ["found"] * (w["end"] == "found"))))
@@ -300,15 +324,15 @@ def main():
     work = os.path.abspath(args.keep) if args.keep else tempfile.mkdtemp(prefix="exograph-writers-")
     try:
         e = Evaluation(binary, os.path.join(work, "root"), args.deadline)
-        for i in range(args.notes):
-            title = "Parts count %d" % (i + 1)
-            reports, problems = e.race(title, True)
-            e.part("race on %r" % title, problems, reports)
-        e.uncertain()
-        e.apart()
-        e.read_back()
-        e.control()
-        e.finish(args.notes)
+        e.step("a new root", make_root, binary, e.root)
+        if not e.parts:
+            for i in range(1, args.notes + 1):
+                e.step("race %d" % i, e.races, "Parts count %d" % i)
+            e.step("two uncertain writes", e.uncertain)
+            e.step("seven notes, one writer each", e.apart)
+            e.step("restart and rebuild", e.read_back)
+            e.step("control: a blind repeat", e.control)
+            e.step("the vault's write log, and the overlap of the races", e.finish)
     finally:
         if not args.keep:
             shutil.rmtree(work, ignore_errors=True)

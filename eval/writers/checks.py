@@ -22,6 +22,11 @@ def checksum(content):
     return "sha256:" + hashlib.sha256(content).hexdigest()
 
 
+def line_id(line):
+    """4.4: of a line without its `- ` marker."""
+    return hashlib.sha256(line[2:].encode()).hexdigest()[:12]
+
+
 def author(writer):
     """The author the contract gives this writer: `writer` has `name`, `chain`, `client`
     and, for an agent, `owner`."""
@@ -145,16 +150,17 @@ def was_read(entry, path):
     return (path, entry["before"]) in [(n["path"], n["checksum"]) for n in entry["served"]["notes"]]
 
 
-def check_reports(vault, path, start, reports):
-    """What each writer was told, against the log."""
+def check_reports(vault, path, start, writers, reports):
+    """What each writer was told, against the files."""
     problems = []
     log = vault.writes(path)
-    by_id = {e["id"]: e for e in log}
+    # Every write adds one line at the end of the note, so the nth is n lines below the start.
+    by_id = {e["id"]: (start.count(b"\n") + n, e) for n, e in enumerate(log)}
     versions = {e["after"] for e in log}
-    for r in reports:
+    for w, r in zip(writers, reports):
         if r["end"] not in ("landed", "found"):
             problems.append((r["name"], "%s: it %s: %s" % (
-                path, r["end"], r.get("why") or r["tries"][-1].get("why") or r["tries"][-1]["outcome"])))
+                path, r["end"], r.get("why") or r["tries"][-1].get("why") or "still stale")))
             continue
         if r["tries"][0]["expected"] != checksum(start):
             problems.append((r["name"], "%s: it did not start from the common version" % path))
@@ -162,11 +168,15 @@ def check_reports(vault, path, start, reports):
             if t["outcome"] == "stale" and (t["checksum"] not in versions or t["checksum"] == t["expected"]):
                 problems.append((r["name"], "%s: a stale answer gave the checksum %s" % (path, t["checksum"])))
             if t["outcome"] == "landed":
-                e = by_id.get(t["write_id"])
-                if e is None or (e["before"], e["after"], e["author"]) != (
-                        t["expected"], t["checksum"], t["author"]["id"]):
+                line, e = by_id.get(t["write_id"], (None, None))
+                if e is None or (e["before"], e["after"]) != (t["expected"], t["checksum"]):
                     problems.append((r["name"], "%s: it was told of write %s, which the log has as %r" % (
                         path, t["write_id"], e)))
+                elif t["written"] != [{"line": line, "line_id": line_id(x)} for x in e["lines"]]:
+                    problems.append((r["name"], "%s: it was told that its line is %r, and it is line %d" % (
+                        path, t["written"], line)))
+                if t["author"] != author(w):
+                    problems.append((r["name"], "%s: it was told that its author is %r" % (path, t["author"])))
     return problems
 
 
@@ -197,7 +207,7 @@ def check_read(vault, path, writers, body):
         problems.append((None, "%s: `read` does not serve the file" % path))
     held = content.decode().split("\n")
     authors = {a["id"]: a for a in map(author, writers)}
-    want = [{"line": held.index(line) + 1 if line in held else None, "line_id": hashlib.sha256(line[2:].encode()).hexdigest()[:12],
+    want = [{"line": held.index(line) + 1 if line in held else None, "line_id": line_id(line),
              "write_id": e["id"], "author": authors.get(e["author"])}
             for e in vault.writes(path) for line in e["lines"]]
     got = [{"line": l["loc"]["lines"][0], "line_id": l["loc"]["line_id"], "write_id": l.get("write_id"),
