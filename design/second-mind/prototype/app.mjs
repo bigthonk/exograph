@@ -394,7 +394,7 @@ const keepFocus = () => {
   const lost = now === null || now === document.body || !now.checkVisibility();
   if (lost && holder?.isConnected && !holder.checkVisibility()) standIn(false);
   const end = document.activeElement;
-  if (end && end !== document.body && end !== panelHeading()) {
+  if (end && end !== document.body) {
     end.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 };

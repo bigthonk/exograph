@@ -322,7 +322,7 @@ for (const view of ['map', 'list']) {
       const said = await page.locator('.graph .card-slot > span').allTextContents();
       assert.ok(said.some((s) => s.includes('2 changes before “The launch is Saturday.”')));
       assert.ok(said.some((s) => s.includes('2 changes after “The launch is Thursday.”')));
-      assert.ok(!said.some((s) => /Replaced/.test(s)), said.join(' | '));
+      assert.ok(!said.some((s) => /Replaced (by )?“/.test(s)), said.join(' | '));
       assert.equal(await page.locator('.graph').getByText('replaced by').count(), 0);
     }),
   );
@@ -593,6 +593,37 @@ for (const view of ['map', 'list']) {
     }),
   );
 
+  check(`${view}: a guess that was replaced is said to be, and whose it was`, () =>
+    visit(view, '', { viewport: PHONE }, async (page) => {
+      await surface(page).getByRole('button', { name: FRIDAY }).last().click();
+      await panel(page)
+        .getByRole('button', { name: /accessibility review/ })
+        .click();
+      await correct(page, 'The launch does not depend on the review.', 'Launch plan');
+      await page.keyboard.press('Escape');
+      const said = await page.locator('.graph .card-slot > span').allTextContents();
+      const quotes = said.join(' ').match(/“The launch may depend[^”]*”.{0,60}/g) ?? [];
+      for (const q of quotes) assert.match(q, /” \(Replaced: Scout, AI agent, 15 Dec 2026\)\./);
+    }),
+  );
+
+  check(`${view}: the panel's heading keeps focus in sight in a low window`, () =>
+    visit(view, '', {}, async (page) => {
+      await surface(page).getByRole('button', { name: FRIDAY }).last().focus();
+      await page.keyboard.press('Enter');
+      await page.evaluate(() => document.querySelector('#panel-heading').focus());
+      await page.setViewportSize({ width: 1050, height: 390 });
+      await until('the heading in sight', () =>
+        page.evaluate(() => {
+          const r = document.activeElement.getBoundingClientRect();
+          return (
+            document.activeElement.id === 'panel-heading' && r.top >= 0 && r.bottom <= innerHeight
+          );
+        }),
+      );
+    }),
+  );
+
   check(`${view}: every control in the panel keeps focus when the window narrows or widens`, () =>
     visit(view, '?note=projects%2Flaunch.md&line=fdc49d371ac7', {}, async (page) => {
       const drawer = page.locator('.panel[role=dialog]');
@@ -788,8 +819,14 @@ for (const view of ['map', 'list']) {
             .join('\n'),
         );
       const sources = await said('[data-item^="source:"]');
-      assert.match(sources, /^Launch plan: Cited by “The launch is Thursday\.”$/m);
-      assert.match(sources, /^Release check: Cited by “The launch is Friday\.”$/m);
+      assert.match(
+        sources,
+        /^Launch plan: Cited by “The launch is Thursday\.” \(Replaced: Alice, 14 Dec 2026\)\.$/m,
+      );
+      assert.match(
+        sources,
+        /^Release check: Cited by “The launch is Friday\.” \(Current: Alice, 16 Dec 2026\)\.$/m,
+      );
       assert.match(
         await said(''),
         /^The launch is Thursday\.: Replaced by “The launch is Friday\.”/m,
@@ -1050,7 +1087,10 @@ for (const view of ['map', 'list']) {
         .locator('.graph .card-slot:has(.card .text:text("accessibility review"))')
         .locator('> span')
         .textContent();
-      assert.match(said, /^In the same note as “The launch is Friday\.”( Cites “[^”]*”\.)*$/);
+      assert.match(
+        said,
+        /^In the same note as “The launch is Friday\.” \(Current: Alice, 16 Dec 2026\)\.( Cites “[^”]*”\.)*$/,
+      );
     }),
   );
 }

@@ -100,10 +100,9 @@ export class GraphView {
         const [here, there] = e.from === n.key ? [0, e.to] : [1, e.from];
         const node = this.scene.nodes.find((o) => o.key === there);
         const text = node?.text ?? '';
-        // A guess is never quoted without saying that it is one, and whose.
-        const guess = node?.badge?.state === 'unconfirmed';
-        const other = guess
-          ? `“${text}” (${node.badge?.word}: ${node.meta}).`
+        // A line is never quoted without its state and whose it is: a guess stays a guess.
+        const other = node?.badge
+          ? `“${text}” (${node.badge.word}: ${node.meta}).`
           : `“${text}”${/[.!?…]$/.test(text) ? '' : '.'}`;
         const changes = e.changes ?? 1;
         // Not the next line, so neither replaced the other.
