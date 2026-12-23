@@ -184,7 +184,13 @@ def reconcile(client, request, seen):
       of the client gives, or a new line that stays without a write, which may be this one
       changed by hand: nothing the server says settles it. A person does.
     - It has none of these: the write is not in the note now. The call goes again on the new
-      checksum."""
+      checksum.
+
+    This holds for a call with one observation of the form that `written` knows, and no other
+    is taken: a relation, for one, is a line that names no author."""
+    [one], [source] = request["observations"], request["observations"][0]["sources"]
+    if "relations" in request or set(one) != set(observation("")) or set(source) != {"title", "at"}:
+        raise ValueError("not a call that this rule can settle: %r" % request)
     ok, status = client.call("status", {"verbosity": "detailed"})
     if not ok:
         raise RuntimeError("status: %r" % status)
@@ -512,6 +518,25 @@ class Evaluation:
                 return problems + ["the write that waited was made %d times" % len(made)]
             return problems + self.recover(root, old, request, seen, made.pop())
 
+    def overlap(self, request):
+        """The same call again while the first still waits for its turn: one of them lands."""
+        root, problems = self.copy(self.base), []
+        with self.client(root, PILOT) as old, self.client(root, PILOT, "2") as first, \
+                self.client(root, PILOT, "2") as again, concurrent.futures.ThreadPoolExecutor(2) as pool:
+            seen = self.prepare(first, request) | self.prepare(again, request)
+            with open(os.path.join(root, ".lock"), "w") as turn:
+                fcntl.flock(turn, fcntl.LOCK_EX)
+                calls = [pool.submit(c.call, "note_append", request) for c in (first, again)]
+                time.sleep(HELD)
+                if any(c.done() for c in calls):
+                    problems.append("a write did not wait for its turn")
+            answers = sorted((c.result() for c in calls), key=lambda a: a[0])
+            if [ok for ok, _ in answers] != [False, True] or not refused_as_changed(answers[0][1]):
+                problems.append("the two answers were %r" % answers)
+            elif known(old.look(LOG)["lines"]) - seen != {answers[1][1]["write_id"]}:
+                problems.append("the line is not there once, by the write that was answered")
+            return problems + self.told(root, old, LOG, "sent twice")
+
     def identical(self):
         """The same line five times, each on purpose: two plain writes, one whose answer was
         lost, one that stopped after its log entry, and one more on the new checksum."""
@@ -574,6 +599,7 @@ class Evaluation:
             if not ok:
                 raise RuntimeError("note_append: %r" % theirs)
             with self.client(root, PILOT, "2") as writer:
+                problems += self.differs(writer, root, LOG, "another session wrote", self.mark(root))
                 end = reconcile(writer, request, seen)
             if end != (want, theirs["write_id"] if want == "found" else None):
                 problems.append("the client ended with %s %s, not %s" % (*end, want))
@@ -634,6 +660,7 @@ class Evaluation:
             out.append(("cannot write: %s" % step, None if os.geteuid() == 0 else     # who can write anywhere
                         lambda a=(step, folder, request): self.failed(*a)))
         return out + [("client gone, write still waiting", lambda: self.left(request)),
+                      ("the same call sent twice, both waiting", lambda: self.overlap(request)),
                       ("the same line five times on purpose", self.identical),
                       ("landed, and a new version comes back", lambda: self.came_back(request, "3", {}, "ambiguous")),
                       ("landed with a model named in the call", lambda: self.came_back(request, "2", {"model": MODEL}, "found")),

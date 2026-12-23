@@ -19,6 +19,10 @@ them for you to look at.
 
 ## What a client should do
 
+This is for a call with one observation. A relation is a line that names no author, so for a
+call that adds one, look at the text of the note yourself. Before the write, keep two things:
+the call as you send it, and the `write_id`s that a detailed `read` of the note gives.
+
 An answer that never came says nothing. Read the note again, then:
 
 | The note | What it means | What to do |
@@ -27,12 +31,14 @@ An answer that never came says nothing. Read the note again, then:
 | changed, and has one new line with your words and your author id | taken as your write; the line has its `write_id` | nothing |
 | changed, and has several such lines, or one by your actor under another author id, or a new line that stays without a `write_id` | one may be yours, and no answer says so | ask a person |
 | changed, and has none of these | your write is not in it now | send the call with the new checksum |
+| is gone, though it was there | it was moved or deleted | ask a person |
 
 - **"New" means a `write_id` that you had not seen before the write.** The words alone prove
   nothing. The same line may be there from an earlier write, on purpose.
 - **Your author id can change.** It covers the version of your client, so after an upgrade your
   own line has another id: do not write it again, and do not claim it. It also covers the `model`
   that a call names. `status` does not know that one, so work the id out with it (contract 7.5).
+  An id that was made with a `salt` cannot be worked out, and goes to a person too.
 - **One line is "taken as" yours.** Another session with your author id can have written the
   same words in between (see the first limit below). If your session had a write answered
   before, compare: its write ids all begin with the same `<session>`.
@@ -61,15 +67,17 @@ read line in the log of any other vault whose notes the entry may not name, and 
    told `internal` and reconciles in the same session. (Not run as root, who can write anywhere.)
 4. **A client that left.** Its write is made to wait for its turn. The next client looks and
    finds nothing. Then the write lands after all.
-5. **The same line five times, on purpose.** One of the five answers is lost, and one write
+5. **The same call twice**, the second while the first still waits. One lands, and the other is
+   told that the note changed.
+6. **The same line five times, on purpose.** One of the five answers is lost, and one write
    stops after its entry. There must be five lines and five writes.
-6. **A client that comes back changed.** After an upgrade it has another author id: it must leave
+7. **A client that comes back changed.** After an upgrade it has another author id: it must leave
    the line it finds alone and ask. If its call named a `model`, it must still know its line.
 
 In 1 to 4, after the interruption and again after the client reconciled, three sessions are
 asked: one opened before the write, a new one, and a new one of another person. Then `index/` is
-deleted with the first still open, rebuilt, and all three are asked again. 5 and 6 ask them
-once, at the end.
+deleted with the first still open, rebuilt, and all three are asked again. 5 to 7 ask them once,
+at the end.
 
 Each time a new note is laid first. Once a session finds that note its answers must be right,
 with no second try. An index that nobody has updated yet would otherwise pass, since most
@@ -106,7 +114,8 @@ For a write that landed, the lost answer is also held against what `read` says n
   writes", [ASSUMPTIONS](../../docs/ASSUMPTIONS.md)). Changing that is a change of the contract
   (5.2).
 
-A part shows each limit, and fails once it is no longer so.
+A part shows each limit. The one for the hand edit also fails once the server credits the line
+to the other write.
 
 ## What it does not show
 

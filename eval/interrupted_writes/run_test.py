@@ -257,6 +257,14 @@ class Rule(unittest.TestCase):
         (end, _), calls = self.settle(Vault(None, ((["b"], ["w.1"]), exists)), (), sent)
         self.assertEqual((end, calls[0], set(calls[1])), ("landed", sent, set(SENT)))
 
+    def test_a_call_that_the_rule_cannot_settle(self):
+        for sent in (dict(SENT, relations=[]), dict(SENT, observations=SENT["observations"] * 2),
+                     dict(SENT, observations=[dict(SENT["observations"][0], anchors=["x"])])):
+            vault = Vault((["a", "b"], ["w.1", "w.2"]))
+            with self.assertRaises(ValueError):
+                self.settle(vault, sent=sent)
+            self.assertEqual(vault.sent, [])
+
     def test_it_ends(self):
         self.assertEqual(self.settle(Vault((["a"], ["w.1"]), *[STALE] * 9))[0], ("gave up", None))
         with self.assertRaises(RuntimeError):
