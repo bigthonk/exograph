@@ -90,6 +90,15 @@ function focusLost() {
   return document.activeElement === null || document.activeElement === document.body;
 }
 
+/**
+ * Whether the reader is in a form field. The sheet does not take the focus out of one:
+ * leaving the scrubber's date field asks for the date typed there.
+ */
+function inField() {
+  const at = document.activeElement;
+  return at instanceof HTMLElement && at.matches('input, select, textarea');
+}
+
 function sameLine(a: NoteLoc, b: NoteLoc) {
   return a.vault === b.vault && a.note === b.note && a.line_id === b.line_id;
 }
@@ -970,13 +979,16 @@ function OpenComparison({
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       event.preventDefault();
+      // The focus goes back to what opened the thing closed, unless the reader is in a
+      // field of the scrubber, which stays in reach.
+      const stay = inField();
       if (openSource) {
         const to = openCitation() ?? top.current;
         set({ source: null });
-        to?.focus();
+        if (!stay) to?.focus();
       } else {
         set({ compare: null, source: null });
-        document.getElementById(TOGGLE_ID)?.focus();
+        if (!stay) document.getElementById(TOGGLE_ID)?.focus();
       }
     };
     document.addEventListener('keydown', onKey);
@@ -1014,6 +1026,7 @@ function OpenComparison({
   }, []);
   useEffect(() => {
     const place = (to: HTMLElement | null) => {
+      if (inField()) return;
       placing.current = true;
       to?.focus();
       placing.current = false;
@@ -1037,8 +1050,9 @@ function OpenComparison({
       // A step through the history left this source open (another took its place, as
       // on Back between two, or the citation the entry was opened from is known only
       // now), or another source took the place of one that went with the focus.
-      const lost = lastOpen.current !== null && focusLost();
-      if (now !== lastOpen.current && (back.current || lost)) place(now);
+      const lost = focusLost();
+      const other = now !== lastOpen.current;
+      if (back.current ? other || lost : other && lost && lastOpen.current !== null) place(now);
       lastOpen.current = now;
       if (!asking) back.current = false;
       return;

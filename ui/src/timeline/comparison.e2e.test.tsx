@@ -4,7 +4,7 @@
 // atlas at 20 February shows 80, by the line's dates. The comparison has to show the
 // pair, who wrote each side and on what evidence, and that 80 had not been written then.
 
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it } from 'vitest';
 
@@ -1323,6 +1323,90 @@ it('reads replacements in other notes four at a time, also when one is asked aga
   expect(await (await side(/^After/)).findByText(/In another note/)).toBeVisible();
   expect(pending).toHaveLength(7);
   expect(most).toBe(4);
+});
+
+it('does not take the focus out of the date field when Back reopens a source', async () => {
+  const user = userEvent.setup();
+  // The replacement cites the call by its path: Back shows its quote at once.
+  const byPath: ReadResult = {
+    ...HARBOR_READ,
+    lines: (HARBOR_READ.lines ?? []).map((line) =>
+      line.loc.line_id === HARBOR_LINES.late
+        ? { ...line, sources: line.sources.map((source) => ({ ...source, target: CALL })) }
+        : line,
+    ),
+  };
+  const router = renderApp(harborClient(byPath), `/atlas?${NOTE}&compare=open`);
+  const citation = (await side(/^After/)).getByRole('button', { name: CALL });
+  await user.click(citation);
+  await waitFor(() => {
+    expect(citation).toHaveAttribute('aria-expanded', 'true');
+  });
+  await user.keyboard('{Escape}');
+  await waitFor(() => {
+    expect(address(router)['source']).toBeUndefined();
+  });
+  // A day is typed in the scrubber's field and not yet asked for: leaving the field
+  // would ask for it.
+  const field = screen.getByLabelText('Date to view');
+  field.focus();
+  fireEvent.change(field, { target: { value: '2026-02-10' } });
+  await router.navigate(-1);
+  await waitFor(() => {
+    expect(citation).toHaveAttribute('aria-expanded', 'true');
+  });
+  await new Promise((done) => setTimeout(done, 20));
+  expect(field).toHaveFocus();
+  expect(address(router)['source']).toBe(CALL);
+  expect(address(router)['as_of']).toBeUndefined();
+  // Escape closes the quote from there, and the field keeps the focus and its day.
+  await user.keyboard('{Escape}');
+  await waitFor(() => {
+    expect(address(router)['source']).toBeUndefined();
+  });
+  expect(field).toHaveFocus();
+  expect(address(router)['as_of']).toBeUndefined();
+});
+
+it('gives the focus back when a step forward returns to a source whose quote took it away', async () => {
+  // As above: the lookup of the call's name is slow. Back from the sync to the call
+  // takes the sync's quote away, with the focus in it; Forward returns to the sync.
+  const client = harborClient();
+  const call = client.call.bind(client);
+  client.call = ((tool: string, args: { note?: string; max_lines?: number }, ...rest: unknown[]) =>
+    tool === 'read' && args.note === 'Harbor call 2026-02-13' && args.max_lines === 1
+      ? new Promise(() => undefined)
+      : (call as (...all: unknown[]) => unknown)(tool, args, ...rest)) as typeof client.call;
+  const SYNC = 'sources/meetings/harbor-sync-2026-02-02.md';
+  const router = renderApp(
+    client,
+    `/atlas?${NOTE}&compare=${PAIR}&source=${encodeURIComponent(CALL)}`,
+  );
+  const panel = await comparison();
+  expect(await panel.findByText(/Finding which citation names the open source/)).toBeVisible();
+  await router.navigate(`/atlas?${NOTE}&compare=${PAIR}&source=${encodeURIComponent(SYNC)}`);
+  const inside = await (
+    await side(/^Before/)
+  ).findByRole('link', {
+    name: 'Open the full source in the Inspector',
+  });
+  inside.focus();
+  await router.navigate(-1);
+  await waitFor(() => {
+    expect(address(router)['source']).toBe(CALL);
+  });
+  expect(await panel.findByText(/Finding which citation names the open source/)).toBeVisible();
+  await router.navigate(1);
+  await waitFor(() => {
+    expect(address(router)['source']).toBe(SYNC);
+  });
+  const sync = (await side(/^Before/)).getByRole('button', { name: 'Harbor sync 2026-02-02' });
+  await waitFor(() => {
+    expect(sync).toHaveAttribute('aria-expanded', 'true');
+  });
+  await waitFor(() => {
+    expect(sync).toHaveFocus();
+  });
 });
 
 it('opens with an empty decision in the address as with none', async () => {

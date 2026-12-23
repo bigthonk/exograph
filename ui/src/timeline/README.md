@@ -97,7 +97,8 @@ what could have been known is specified, not built, in
 - Opened from the scrubber's button, the sheet takes the focus at its heading. Escape closes
   the open source, then the comparison, before the Atlas lets go of the line. Focus returns
   to the citation the source was opened from, and then to the button, also when the
-  browser's Back closes them.
+  browser's Back closes them. The focus is not taken out of a field of the scrubber: its
+  date field asks for the date typed there when it is left.
 
 ## Limits
 
