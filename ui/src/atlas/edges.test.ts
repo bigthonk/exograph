@@ -122,6 +122,37 @@ it('keeps a selected disc visible immediately when the panel narrows the reduced
   }
 });
 
+it('keeps a same-folder decision relation readable at reveal zoom', () => {
+  const world = makeFixtureWorld(['org'], 10);
+  const vault = world.vaults[0];
+  if (!vault) throw new Error('fixture too small');
+  const notes = vault.notes.map((n, i) => ({ ...n, path: `projects/${i}.md` }));
+  const scene = buildScene(buildWorld([{ id: 'org', notes: 10 }], []), [
+    {
+      id: 'org',
+      folders: [{ path: 'projects', notes }],
+      sources: [],
+      edges: [
+        {
+          kind: 'relation',
+          name: 'depends_on',
+          from: { vault: 'org', note: 'projects/4.md' },
+          to: { vault: 'org', note: 'projects/8.md' },
+        },
+      ],
+    },
+  ]);
+  const selected = scene.notes.get(noteKey('org', 'projects/4.md'));
+  if (!selected) throw new Error('missing selection');
+  const plan = planFrame(
+    scene,
+    { x: selected.x, y: selected.y, zoom: 0.8 },
+    viewport,
+    state({ selected: selected.key }),
+  );
+  expect(plan.edgeLabels.map((l) => l.text)).toEqual(['depends on']);
+});
+
 it('keeps the labels of parallel links clear of one another and of titles', () => {
   const { scene } = sceneOf();
   const [from] = notesOf(scene, 'org');

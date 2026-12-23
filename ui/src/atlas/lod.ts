@@ -67,7 +67,7 @@ export interface FramePlan {
   folders: Array<{ region: FolderRegion; label: Label | null }>;
   discs: PlacedNote[];
   edges: SceneEdge[];
-  edgeLabels: Label[];
+  edgeLabels: Array<Label & { leader?: { x: number; y: number } }>;
   titles: Array<{ note: PlacedNote; label: Label }>;
   /** Notes that carry citation and code glyphs. */
   glyphs: PlacedNote[];
@@ -296,8 +296,8 @@ export function planFrame(
   };
   if (selected && shown.has(selected.key)) addTitle(selected, true);
   if (hovered && hovered !== selected && shown.has(hovered.key)) addTitle(hovered, true);
-  // Reserve space on the same quadratic arc the renderer draws. Skip a label if
-  // every candidate position overlaps a higher-priority mark.
+  // Prefer the arc. For short edges between neighbours, move the label off
+  // the curve with a leader. The halo can cover a disc, never another label.
   for (const e of plan.edges) {
     const to = edgeEnd(e);
     if (
@@ -312,30 +312,47 @@ export function planFrame(
           ? 'cites'
           : e.kind === 'anchor'
             ? 'anchors to'
-            : (e.name ?? e.kind);
+            : e.kind === 'relation'
+              ? (e.name ?? 'relates_to').replaceAll('_', ' ')
+              : e.kind;
     const dx = to.x - e.from.x;
     const dy = to.y - e.from.y;
-    for (const t of [0.5, 0.4, 0.6, 0.3, 0.7]) {
-      const bend = 2 * t * (1 - t) * 0.12;
-      const at = worldToScreen(
-        camera,
-        viewport,
-        e.from.x + t * dx - bend * dy,
-        e.from.y + t * dy + bend * dx,
-      );
-      const label = { ...at, text, width: text.length * CHAR.title + 8, height: 16 };
-      if (
-        at.x < label.width / 2 ||
-        at.x > viewport.width - label.width / 2 ||
-        at.y < 8 ||
-        at.y > viewport.height - 8
-      )
-        continue;
-      if (free(label, titleTaken) && clearOfDiscs(label, '')) {
-        titleTaken.push(label);
-        plan.edgeLabels.push(label);
-        break;
+    let best: FramePlan['edgeLabels'][number] | undefined;
+    positions: for (const offset of [0, -20, 20, -40, 40]) {
+      for (const t of [0.5, 0.4, 0.6, 0.3, 0.7]) {
+        const bend = 2 * t * (1 - t) * 0.12;
+        const at = worldToScreen(
+          camera,
+          viewport,
+          e.from.x + t * dx - bend * dy,
+          e.from.y + t * dy + bend * dx,
+        );
+        const label = {
+          x: at.x,
+          y: at.y + offset,
+          text,
+          width: text.length * CHAR.title + 8,
+          height: 16,
+          ...(offset ? { leader: at } : {}),
+        };
+        if (
+          at.x < label.width / 2 ||
+          at.x > viewport.width - label.width / 2 ||
+          label.y < 8 ||
+          label.y > viewport.height - 8
+        )
+          continue;
+        if (!free(label, titleTaken)) continue;
+        best ??= label;
+        if (clearOfDiscs(label, '')) {
+          best = label;
+          break positions;
+        }
       }
+    }
+    if (best) {
+      titleTaken.push(best);
+      plan.edgeLabels.push(best);
     }
   }
   if (lod === 1) {

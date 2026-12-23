@@ -637,5 +637,14 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
     drawLabel(ctx, label, `${strong ? 600 : 500} 12px ${sans}`, p.fg, p.land);
   }
   ctx.globalAlpha = 1;
+  for (const label of plan.edgeLabels) {
+    if (!label.leader) continue;
+    ctx.beginPath();
+    ctx.moveTo(label.leader.x, label.leader.y);
+    ctx.lineTo(label.x, label.y);
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = p.fg;
+    ctx.stroke();
+  }
   for (const label of plan.edgeLabels) drawLabel(ctx, label, `500 12px ${sans}`, p.fg, p.land);
 }

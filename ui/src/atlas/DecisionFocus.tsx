@@ -18,9 +18,9 @@ import {
   defectReason,
   inspectHref,
   inspectLineHref,
-  parseLine,
   rawLine,
 } from '../provenance';
+import { decisionText } from './decisionText';
 import type { ShownLine } from './NoteLines';
 import type { SceneEdge } from './model';
 
@@ -34,7 +34,7 @@ interface FocusProps {
   lineDay?: string | null;
   startOf?: (loc: NoteLoc) => string | undefined;
   relations: readonly SceneEdge[];
-  partial?: boolean;
+  partial?: 'vault' | 'other-vaults' | undefined;
   onOverview: () => void;
   /** The prototype must never open a synthetic reference in a real vault. */
   sample?: {
@@ -118,9 +118,7 @@ function Fact({
   const count = replacedCount(line, lineDay ?? day, { raw, startOf });
   return (
     <div className="flex flex-col gap-2 rounded-md border border-line bg-surface p-3">
-      <p className="text-md font-medium text-fg">
-        {raw === undefined ? 'Line text unavailable' : parseLine(raw).body}
-      </p>
+      <p className="text-md font-medium text-fg">{decisionText(item)}</p>
       <div className="flex flex-wrap items-center gap-1">
         <AuthorChip author={line.author} />
         <ProvenanceChip provenance={line.provenance} />
@@ -239,10 +237,15 @@ export function DecisionFocus({
       <Button onClick={onOverview}>Back to overview</Button>
       <div className="rounded-lg bg-surface-2 p-2">
         <Fact item={selection} lineDay={lineDay} startOf={startOf} asOf={asOf} sample={sample} />
-        {asOf &&
-        replacedCount(selection.line, lineDay ?? asOf, { raw: selection.raw, startOf }) >
-          choices.length ? (
-          <p>Some replacements are outside the lines shown for this date.</p>
+        {replacedCount(selection.line, lineDay ?? asOf ?? undefined, {
+          raw: selection.raw,
+          startOf,
+        }) > choices.length ? (
+          <p>
+            {asOf
+              ? 'Some replacements are outside the lines shown for this date.'
+              : 'Some replacement details are unavailable.'}
+          </p>
         ) : null}
         {next ? (
           <>
@@ -281,10 +284,12 @@ export function DecisionFocus({
           </>
         ) : null}
       </div>
-      {relations.length > 0 || partial ? (
+      {relations.length > 0 || partial === 'vault' ? (
         <section aria-label="Related work">
           <h3 className="mb-1 text-xs text-fg-subtle uppercase">Related work</h3>
-          {partial ? <p>Only work linked between loaded notes is shown.</p> : null}
+          {partial === 'vault' ? (
+            <p>Only part of this vault is loaded. Some links may be missing.</p>
+          ) : null}
           <ul className="flex flex-col gap-2">
             {relations.map(({ from, name, toNote }, i) => {
               if (!toNote) return null;
@@ -316,6 +321,9 @@ export function DecisionFocus({
             })}
           </ul>
         </section>
+      ) : null}
+      {partial === 'other-vaults' ? (
+        <p className="text-fg-muted">Links to other vaults appear as their notes load.</p>
       ) : null}
     </section>
   );

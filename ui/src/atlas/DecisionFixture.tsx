@@ -7,6 +7,7 @@ import type { Author, GraphNote, NoteLoc, ObsLine } from '../api/generated';
 import { Page } from '../components/Page';
 import { useKeyboard } from '../keyboard/context';
 import { AuthorChip, ProvenanceChip, parseLine } from '../provenance';
+import { decisionText } from './decisionText';
 import { DecisionFocus } from './DecisionFocus';
 import type { ShownLine } from './NoteLines';
 import { buildScene, buildWorld } from './model';
@@ -257,9 +258,7 @@ export default function DecisionFixture({ entry }: { entry: 'map' | 'list' }) {
                     {item.line.valid?.from}
                     {!map && item.line.provenance === 'inferred' ? ' · Unconfirmed' : null}
                   </span>
-                  <span className="text-lg font-medium wrap-anywhere">
-                    {parseLine(item.raw ?? '').body}
-                  </span>
+                  <span className="text-lg font-medium wrap-anywhere">{decisionText(item)}</span>
                   <span className="flex flex-wrap gap-1">
                     <AuthorChip author={item.line.author} />
                     <ProvenanceChip provenance={item.line.provenance} />

@@ -80,7 +80,7 @@ function useFillHeight() {
 const DecisionFixture = lazy(() => import('./DecisionFixture'));
 
 export default function AtlasPage() {
-  const { pathname } = useLocation();
+  const pathname = useLocation().pathname.replace(/\/+$/, '');
   if (pathname === '/atlas/fixture/map' || pathname === '/atlas/fixture/list') {
     return <DecisionFixture entry={pathname.endsWith('/map') ? 'map' : 'list'} />;
   }
@@ -1044,8 +1044,14 @@ function LiveAtlas() {
                   lines={shownLines}
                   asOf={asOf}
                   relations={context.relations}
+                  // Graph relations can span vaults (src/mcp/api/graph.rs). Distinguish
+                  // incomplete coverage here from other vaults still off screen.
                   partial={
-                    overview?.vaults.some((v) => v.notes > 0 && !completeVaults.has(v.id)) ?? false
+                    !completeVaults.has(selected.note.vault)
+                      ? 'vault'
+                      : overview?.vaults.some((v) => v.notes > 0 && !completeVaults.has(v.id))
+                        ? 'other-vaults'
+                        : undefined
                   }
                   onOverview={() => {
                     setHood(null);

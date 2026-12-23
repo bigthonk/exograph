@@ -23,6 +23,11 @@ retains its existing address and scrubber.
 
 Import `DecisionFocus` from `./DecisionFocus`. It takes the selection, visible
 lines, related graph edges, the current time filter and an overview callback.
+For history, pass `asOf` for links, `lineDay` for the resolved UTC day and
+`startOf` to look up the dates of replacements in the original read. Set
+`partial` to `vault` if the selection's vault is incomplete, or `other-vaults`
+if only other vaults are incomplete. The graph can return links to other
+readable vaults (see `src/mcp/api/graph.rs`).
 For an isolated render, pass `sample` with `sources`, `source` and `onSource`.
 In the live Atlas, navigate the observation list with Home, End or the arrows.
 A replacement comes from the selected line's `superseded_by`. A relation

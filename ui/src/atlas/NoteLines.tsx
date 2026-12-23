@@ -15,8 +15,8 @@ import {
   SupersededMark,
   ProvenanceChip,
   replacedCount,
-  parseLine,
 } from '../provenance';
+import { decisionText } from './decisionText';
 import type { EvidenceItem, Replacement } from './links';
 
 export interface ShownLine {
@@ -104,9 +104,16 @@ export function LineList({
   const ids = lines.map((l) => l.line.loc.line_id);
   const at = selected === null ? -1 : ids.indexOf(selected);
   const optionId = (i: number) => `${base}-line-${String(i)}`;
+  const lastOption = useRef<Element | null>(null);
   useLayoutEffect(() => {
-    if (at >= 0) listRef.current?.children[at]?.scrollIntoView({ block: 'nearest' });
-  }, [at]);
+    // Clearing a selection expands the list. Keep the old option visible in the
+    // outer panel, but never scroll to a row removed by a date or note change.
+    const list = listRef.current;
+    const next = at >= 0 ? list?.children[at] : null;
+    const target = next ?? lastOption.current;
+    if (target && list?.contains(target)) target.scrollIntoView({ block: 'nearest' });
+    lastOption.current = next ?? null;
+  }, [at, selected]);
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const last = lines.length - 1;
     const next =
@@ -191,7 +198,7 @@ export function LineList({
                         {count > 0 ? <SupersededMark count={count} /> : null}
                       </div>
                       <p className="line-clamp-2 text-sm wrap-anywhere text-fg">
-                        {parseLine(l.raw).body}
+                        {decisionText(l)}
                       </p>
                     </>
                   ) : (

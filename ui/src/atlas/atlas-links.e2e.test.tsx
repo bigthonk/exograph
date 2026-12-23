@@ -4,14 +4,14 @@
 
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../api/client';
 import type { Link, LinksArgs, NoteLoc, ReadResult, ToolName } from '../api/generated';
 import { CHECKSUM, COMMIT, LINES, NOTE_TEXT } from '../provenance/testing';
 import { SESSION } from '../test/fixtures';
 import { MEMORY_CAP } from './data';
-import { makeFixtureWorld } from './fixture';
+import { answerFromWorld, makeFixtureWorld } from './fixture';
 import { graphClient, quietCanvas, renderApp, type GraphClient } from './test-helpers';
 
 const world = makeFixtureWorld(SESSION.vaults.read, 60);
@@ -213,6 +213,55 @@ describe('a selected note beside the atlas', () => {
     await user.click(screen.getByRole('checkbox', { name: 'eng' }));
     expect(within(work).getAllByRole('listitem')).toHaveLength(1);
     expect(within(work).getByRole('link', { name: second.title })).toBeVisible();
+  });
+
+  it.each([false, true])(
+    'distinguishes an unloaded neighbour vault from a cut selection (cut=%s)',
+    async (cut) => {
+      const client = withTools(
+        graphClient({
+          answer: (query) => {
+            const answer = answerFromWorld({ ...world, edges: [] }, query);
+            return query.vault === 'eng' && cut ? { ...answer, cut: true } : answer;
+          },
+        }),
+      );
+      renderApp(
+        client,
+        `/atlas?vault=eng&note=${encodeURIComponent(first.path)}&line=${FIRST_LINE}`,
+      );
+      const focus = within(await screen.findByRole('region', { name: 'Decision focus' }));
+      if (cut) expect(focus.getByText(/Only part of this vault/)).toBeVisible();
+      else {
+        expect(focus.queryByRole('region', { name: 'Related work' })).toBeNull();
+        expect(focus.getByText(/other vaults/)).toBeVisible();
+      }
+    },
+  );
+
+  it('explains a replacement lacking an id and returns to the old option on Escape', async () => {
+    const user = userEvent.setup();
+    const before = must(READ.lines?.[0]);
+    const client = withTools(graphClient({ world }), {
+      read: {
+        ...READ,
+        lines: [
+          {
+            ...before,
+            superseded_by: [{ vault: 'eng', note: second.path, checksum: CHECKSUM, cut: true }],
+          },
+        ],
+      },
+    });
+    renderApp(client, `/atlas?vault=eng&note=${encodeURIComponent(first.path)}&line=${FIRST_LINE}`);
+    const list = await screen.findByRole('listbox');
+    const option = within(list).getByRole('option', { selected: true });
+    list.focus();
+    expect(screen.getByText(/Some replacement details are unavailable/)).toBeVisible();
+    const scroll = vi.spyOn(option, 'scrollIntoView');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(scroll).toHaveBeenCalledWith({ block: 'nearest' }));
+    expect(option).toHaveAttribute('aria-selected', 'false');
   });
 
   it('marks a successor that also ended and verifies the identity of another choice', async () => {

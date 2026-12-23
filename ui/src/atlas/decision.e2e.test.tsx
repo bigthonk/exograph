@@ -20,7 +20,10 @@ it.each(['map', 'list'])(
     old.focus();
     await user.keyboard('{Enter}');
     const focus = within(await screen.findByRole('region', { name: 'Decision focus' }));
-    expect(focus.getByText(/Friday/)).toBeVisible();
+    expect(focus.getByText('The launch is Friday.')).toBeVisible();
+    expect(screen.getByRole('button', { name: /Friday/ })).not.toHaveAccessibleName(
+      /code:\/\/|#\^/,
+    );
     expect(focus.getByText('Replaced by')).toBeVisible();
     expect(focus.getAllByText(/alice/i).length).toBeGreaterThan(0);
     expect(focus.getByText(/launch\.ts/, { selector: 'code' })).toBeVisible();
@@ -70,4 +73,11 @@ it('opens the first line from a decision-only fixture link', async () => {
   const focus = await screen.findByRole('region', { name: 'Decision focus' });
   expect(focus).toHaveTextContent(/Thursday/);
   expect(focus).toHaveTextContent(/Friday/);
+});
+
+it.each(['map', 'list'])('keeps the trailing slash %s fixture isolated', async (entry) => {
+  const client = graphClient();
+  renderApp(client, `/atlas/fixture/${entry}/`);
+  expect(await screen.findByRole('button', { name: /Thursday/ })).toBeVisible();
+  expect(client.graphCalls).toEqual([]);
 });
