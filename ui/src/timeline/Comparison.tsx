@@ -896,7 +896,9 @@ function OpenComparison({
   );
   const cited = names.some((name) => cites(name, quote));
   // Not yet known whether a citation names the open source, or it could not be asked.
-  const finding = at.source !== null && !cited && unasked.some((name) => !paths.has(name));
+  // The server is still asked which note some citation on show names.
+  const asking = at.source !== null && unasked.some((name) => !paths.has(name));
+  const finding = !cited && asking;
   const unfound =
     at.source !== null && !cited && !finding && unasked.some((name) => paths.get(name) === null);
   // A source in the address that no citation on show names is not shown, and says
@@ -991,41 +993,61 @@ function OpenComparison({
   // `back` is a step through the history that the focus has not followed yet. It is set
   // by the step itself, not by the kind of the last navigation, which stays what it was
   // long after (and is a step back on a page just loaded). It is kept while the server
-  // is still asked which citation holds the source, and let go by the reader's next
-  // action.
+  // is still asked which citations hold the source, since the one the entry was opened
+  // from may be among them, and let go by the reader's next action: another step, or
+  // moving the focus.
   const entry = useLocation().key;
   const kind = useNavigationType();
   const seen = useRef(entry);
   const back = useRef(false);
   const lastOpen = useRef<HTMLElement | null>(null);
+  // The sheet's own placing of the focus is not the reader's.
+  const placing = useRef(false);
   useEffect(() => {
+    const onFocus = () => {
+      if (!placing.current) back.current = false;
+    };
+    document.addEventListener('focusin', onFocus);
+    return () => {
+      document.removeEventListener('focusin', onFocus);
+    };
+  }, []);
+  useEffect(() => {
+    const place = (to: HTMLElement | null) => {
+      placing.current = true;
+      to?.focus();
+      placing.current = false;
+    };
     if (seen.current !== entry) {
       seen.current = entry;
       if (kind === NavigationType.Pop) back.current = true;
       else if (kind === NavigationType.Push) back.current = false;
     }
-    const move = back.current || focusLost();
     if (openSource) {
       const now = openCitation();
       if (now === null) {
         // Not known yet which citation holds it: what is owed stays owed. Known not to
         // be found: there is no citation to go to, and a lost focus goes to the heading.
         if (finding) return;
-        if (lastOpen.current && focusLost()) top.current?.focus();
+        if (lastOpen.current && focusLost()) place(top.current);
         lastOpen.current = null;
         back.current = false;
         return;
       }
-      // Another source took its place, as on Back between two.
-      if (lastOpen.current && now !== lastOpen.current && move) now.focus();
+      // A step through the history left this source open (another took its place, as
+      // on Back between two, or the citation the entry was opened from is known only
+      // now), or another source took the place of one that went with the focus.
+      const lost = lastOpen.current !== null && focusLost();
+      if (now !== lastOpen.current && (back.current || lost)) place(now);
       lastOpen.current = now;
-      back.current = false;
+      if (!asking) back.current = false;
       return;
     }
     const to = lastOpen.current;
+    const move = back.current || focusLost();
     lastOpen.current = null;
     back.current = false;
-    if (to && move) (to.isConnected ? to : top.current)?.focus();
+    if (to && move) place(to.isConnected ? to : top.current);
   });
 
   // The note as the server names it: the address may name it another way.

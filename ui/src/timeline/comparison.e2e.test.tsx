@@ -1156,6 +1156,175 @@ it('gives the focus to the citation Back reopened once the server says which one
   });
 });
 
+it('does not take the focus the reader moved while Back was waiting for the citation', async () => {
+  let release: (answer: ReadResult) => void = () => undefined;
+  const slow = new Promise<ReadResult>((resolve) => {
+    release = resolve;
+  });
+  const client = harborClient();
+  const call = client.call.bind(client);
+  client.call = ((tool: string, args: { note?: string; max_lines?: number }, ...rest: unknown[]) =>
+    tool === 'read' && args.note === 'Harbor call 2026-02-13' && args.max_lines === 1
+      ? slow
+      : (call as (...all: unknown[]) => unknown)(tool, args, ...rest)) as typeof client.call;
+  const SYNC = 'sources/meetings/harbor-sync-2026-02-02.md';
+  const router = renderApp(
+    client,
+    `/atlas?${NOTE}&compare=${PAIR}&source=${encodeURIComponent(CALL)}`,
+  );
+  const panel = await comparison();
+  expect(await panel.findByText(/Finding which citation names the open source/)).toBeVisible();
+  await router.navigate(`/atlas?${NOTE}&compare=${PAIR}&source=${encodeURIComponent(SYNC)}`);
+  const inside = await (
+    await side(/^Before/)
+  ).findByRole('link', {
+    name: 'Open the full source in the Inspector',
+  });
+  inside.focus();
+  await router.navigate(-1);
+  await waitFor(() => {
+    expect(address(router)['source']).toBe(CALL);
+  });
+  expect(await panel.findByText(/Finding which citation names the open source/)).toBeVisible();
+  // The reader goes on to the scrubber before the server answers.
+  const slider = screen.getByRole('slider', { name: 'View the brain as of' });
+  slider.focus();
+  release(await call('read', { vault: 'team/harbor', note: CALL }));
+  const citation = (await side(/^After/)).getByRole('button', { name: 'Harbor call 2026-02-13' });
+  await waitFor(() => {
+    expect(citation).toHaveAttribute('aria-expanded', 'true');
+  });
+  await new Promise((done) => setTimeout(done, 20));
+  expect(slider).toHaveFocus();
+});
+
+it('moves the focus on to the citation Back opened from, when the server names it after another', async () => {
+  const user = userEvent.setup();
+  // The earlier line cites the call by its path, and the sync; the replacement cites
+  // the call by its title, and that is where it is opened from.
+  const both = withFirst((line) => ({
+    sources: [...line.sources, { target: CALL, at: 'm3', resolved: true }],
+  }));
+  let held = false;
+  let release: (answer: ReadResult) => void = () => undefined;
+  const slow = new Promise<ReadResult>((resolve) => {
+    release = resolve;
+  });
+  const client = harborClient(both);
+  const call = client.call.bind(client);
+  client.call = ((tool: string, args: { note?: string; max_lines?: number }, ...rest: unknown[]) =>
+    held && tool === 'read' && args.note === 'Harbor call 2026-02-13' && args.max_lines === 1
+      ? slow
+      : (call as (...all: unknown[]) => unknown)(tool, args, ...rest)) as typeof client.call;
+  const router = renderApp(client, `/atlas?${NOTE}&compare=open`);
+  const mine = (await side(/^After/)).getByRole('button', { name: 'Harbor call 2026-02-13' });
+  const other = (await side(/^Before/)).getByRole('button', { name: CALL });
+  await user.click(mine);
+  await waitFor(() => {
+    expect(address(router)['source']).toBe(CALL);
+  });
+  await user.click((await side(/^Before/)).getByRole('button', { name: 'Harbor sync 2026-02-02' }));
+  await waitFor(() => {
+    expect(address(router)['source']).toBe('sources/meetings/harbor-sync-2026-02-02.md');
+  });
+  await user.keyboard('{Escape}');
+  await waitFor(() => {
+    expect(address(router)['source']).toBeUndefined();
+  });
+  // From here on the server is slow to say which note the call's title names.
+  held = true;
+  await router.navigate(-1);
+  await waitFor(() => {
+    expect(address(router)['source']).toBe('sources/meetings/harbor-sync-2026-02-02.md');
+  });
+  await router.navigate(-1);
+  await waitFor(() => {
+    expect(address(router)['source']).toBe(CALL);
+  });
+  // The citation by path is known at once, and has the focus meanwhile.
+  await waitFor(() => {
+    expect(other).toHaveFocus();
+  });
+  expect(mine).toHaveAttribute('aria-expanded', 'false');
+  release(await call('read', { vault: 'team/harbor', note: CALL }));
+  await waitFor(() => {
+    expect(mine).toHaveAttribute('aria-expanded', 'true');
+  });
+  await waitFor(() => {
+    expect(mine).toHaveFocus();
+  });
+});
+
+it('reads replacements in other notes four at a time, also when one is asked again', async () => {
+  const user = userEvent.setup();
+  const late = lateLine();
+  const names = [1, 2, 3, 4, 5, 6].map((n) => `decisions/n${String(n)}.md`);
+  const moved = (note: string, n: number) => ({
+    ...late,
+    loc: { ...late.loc, note, line_id: String(n).repeat(12), lines: [3, 3] as [number, number] },
+  });
+  const here = withFirst(() => ({
+    superseded_by: names.map((note, i) => moved(note, i + 1).loc),
+  }));
+  here.lines = (here.lines ?? []).filter((line) => line.loc.line_id !== HARBOR_LINES.late);
+  const pending: { note: string; ok: () => void; fail: () => void }[] = [];
+  let out = 0;
+  let most = 0;
+  const client = harborClient(here);
+  const call = client.call.bind(client);
+  client.call = ((tool: string, args: { note?: string }, ...rest: unknown[]) => {
+    const note = args.note ?? '';
+    const n = names.indexOf(note) + 1;
+    if (tool !== 'read' || n === 0) {
+      return (call as (...all: unknown[]) => unknown)(tool, args, ...rest);
+    }
+    out += 1;
+    most = Math.max(most, out);
+    return new Promise<ReadResult>((resolve, reject) => {
+      pending.push({
+        note,
+        ok: () => {
+          out -= 1;
+          resolve({
+            loc: { vault: 'team/harbor', note, checksum: late.loc.checksum, lines: [3, 3] },
+            text: '- [supersedes] The Harbor refund limit is 80 euros #stated (by:alice)\n',
+            truncated: false,
+            lines: [moved(note, n)],
+          });
+        },
+        fail: () => {
+          out -= 1;
+          reject(new ApiError(500, 'internal', 'the read failed'));
+        },
+      });
+    });
+  }) as typeof client.call;
+  renderApp(client, `/atlas?${NOTE}&compare=open`);
+  const panel = await comparison();
+  await waitFor(() => {
+    expect(pending).toHaveLength(4);
+  });
+  // The first fails: the fifth takes its place.
+  pending[0]?.fail();
+  await waitFor(() => {
+    expect(pending).toHaveLength(5);
+  });
+  // Asked again while four are out: it waits its turn.
+  await user.click(await panel.findByRole('button', { name: /try again|retry/i }));
+  await new Promise((done) => setTimeout(done, 20));
+  expect(pending).toHaveLength(5);
+  expect(out).toBe(4);
+  for (let i = 1; i < 7; i += 1) {
+    await waitFor(() => {
+      expect(pending.length).toBeGreaterThan(i);
+    });
+    pending[i]?.ok();
+  }
+  expect(await (await side(/^After/)).findByText(/In another note/)).toBeVisible();
+  expect(pending).toHaveLength(7);
+  expect(most).toBe(4);
+});
+
 it('opens with an empty decision in the address as with none', async () => {
   const user = userEvent.setup();
   const router = renderApp(harborClient(), `/atlas?${NOTE}&decision=`);
