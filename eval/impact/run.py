@@ -46,7 +46,8 @@ def session(binary, root):
         server.handshake()
         yield server
     finally:
-        server.close()
+        status = server.close()
+    check("server exit status", status, 0)
 
 
 def cut(value):
@@ -82,7 +83,8 @@ def location(root, key):
 def decision(root, key):
     """One decision per note. Compute its ID from disk (contract 4.4)."""
     lines = file(root, key).read_bytes().splitlines()
-    (number, line), = [(i, s) for i, s in enumerate(lines, 1) if s.startswith(b"- [decision] ")]
+    (number, line), = [(i, s.strip()) for i, s in enumerate(lines, 1)
+                       if s.lstrip().startswith(b"- [decision] ")]
     return dict(location(root, key), lines=[number, number], line_id=sha256(line[2:]).hexdigest()[:12])
 
 
@@ -131,7 +133,7 @@ def seed(binary, root):
             check(title + " path", result["note"], note)
             check(title + " checksum", result["checksum"], loc["checksum"])
             check(title, result["written"], [dict(line=loc["lines"][0], line_id=loc["line_id"])])
-            line = file(root, key).read_text().splitlines()[loc["lines"][0] - 1]
+            line = file(root, key).read_text().splitlines()[loc["lines"][0] - 1].strip()
             if not line.startswith(f"- [decision] {text} #stated ") or f" src:[[{source}]]" not in line:
                 raise AssertionError(f"unexpected decision or citation: {line}")
 
