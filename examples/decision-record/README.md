@@ -97,8 +97,9 @@ memories are compared whole with the text in the answer key, line for line: whic
 message a line cites, what was only served to the session, which reason is not recorded,
 which line is a guess, and under which line each of these stands. A reason shown twice,
 or under another line, is a difference. So is an id that is not the id of the line it is
-shown for: the key names an id by its note's file and its line there
-(`^juniper-launch.md:12`), and the run works the ids out from the files. Every refusal
+shown for: the key names an id by its note's path under `vaults/` and its line there
+(`^team/juniper/decisions/juniper-launch.md:12`), and the run works the ids out from the
+files. Every refusal
 must be printed with its correction. The corrected record is also handed back as a draft
 and compared: Friday with no reason of its own, and nothing left to write.
 
@@ -170,8 +171,10 @@ for a period of its own (`@effective`) has `effective_from` and, if the period e
   a decision's words and its reason stays with the old line. Change both, and the new
   words of the reason are written as the new line's reason. Change the line's words and
   only the date, label or sources of its reason, and the reason is corrected where it
-  is: it was given for the old line. A draft that puts an old reason under another line
-  is refused.
+  is: it was given for the old line. Words that differ only by their case or by a stop
+  at either end are the same words here, as they are where a quote is looked for. If
+  whoever decided gives the same reason for the new line, write it as a part without
+  `line`. A draft that puts an old reason under another line is refused.
 - **The same words twice.** Identical lines share an id, so a part without `line` whose
   words are in the note already is taken for that line. When that line belongs to
   another record, the draft is refused: say the part in words of its own, or name the
@@ -180,8 +183,8 @@ for a period of its own (`@effective`) has `effective_from` and, if the period e
   but the invented scenario: the root holds the scenario's mark, its `exograph.toml` and
   its sources, byte for byte, as `run.py --seed <new folder>` makes them; under `vaults/`
   it holds nothing else but the one note the scenario writes and the server's own
-  `.exograph` directory of each vault, with no link and no directory that cannot be
-  listed; that note, if it is there, is in the form
+  `.exograph` directory of each vault; neither `vaults/` nor anything under it, that
+  directory included, is a link or a directory that cannot be listed; that note, if it is there, is in the form
   `note_append` writes, with the head for the scenario's title and below it only
   observation lines, each with the one stamp of a person or agent of the scenario's
   config and with a source, a pin or the unsourced marker; the draft is for that note, by path and by title; and the note the server
@@ -240,15 +243,17 @@ reason needs another home: the user's words filed under `sources/`, and cited.
   part: the line nothing has replaced. A line is in effect from its date. When that day
   is still ahead, or a line ended and nothing replaced it, the reader says so, by this
   computer's date. A draft is always an edit of the latest version.
-- **A draft holds the lines of one note.** A record with a part in another note is read
-  and shown, and is not offered as a draft.
+- **A draft holds the lines of one note.** A record with a part in another note, or with
+  an earlier version of a part there, is read and shown, and is not offered as a draft.
 - **The same line twice.** Identical lines share an id, and a pointer names each of them.
   A record shows the first and says where the others are, each with what its own
   writer's session was served.
 - **A line that is in the note already is not checked again.** A draft that leaves a line
-  as it is plans nothing for it. If a source it cites is gone, or a pin cannot be
-  compared here, the preview says so under the lines it plans, and the reader marks the
-  citation. Neither refuses the rest of the draft.
+  as it is plans nothing for it. If a source it cites is gone or is a derived note, if
+  the source no longer has the numbered message cited, or a pin cannot be compared
+  here, the preview says so under the lines it plans, and the reader marks the citation
+  (`NO SUCH SOURCE`, `A DERIVED NOTE, NOT A SOURCE`, `NO SUCH MESSAGE`). Neither refuses
+  the rest of the draft.
 - **A stated reason is read as the reason only when it is borne out.** That is what the
   check asks of a new one: the mark of what its owner said directly, or, at every place
   it cites, a message that holds its words, in a note under `sources/` that the

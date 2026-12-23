@@ -34,7 +34,7 @@ ROLES = {"question": "question", "alternative": "options", "rejected": "rejected
 LABELS = ("stated", "inferred", "hunch")
 # Every category a line of a record can have: a search for a record looks among all of them.
 CATEGORIES = sorted(set(ROLES) | {"decision", "supersedes"})
-EFFECTIVE = re.compile(r"^\s*- \[[^\]]*\] @effective(?::(\S+)|\[([^,)\s]+),([^)\s]+)\))")
+EFFECTIVE = re.compile(r"^\s*- \[[^\]]*\] @effective(?::(\S+)|\[([^,)\s]+),([^)\s]*)\))")
 
 POINTER = re.compile(r"\[\[([^\]\[#]+)#\^([0-9a-f]{12})\]\]")
 ANCHOR = re.compile(r"code://\S*@[0-9a-f]{7,64}")
@@ -125,6 +125,22 @@ def unpointed(text):
 def words_of(text):
     """The words of a line alone: its text without pointers and without code anchors."""
     return " ".join(ANCHOR.sub(" ", unpointed(body_of(text))).split())
+
+
+def citation(cite):
+    """A citation as it is shown: the source, the place, and what the place says. A source
+    that is gone, a note that is no source, and a numbered message the source does not
+    have are said, so that none of them reads as a citation that holds."""
+    place = " %s" % cite["at"] if cite.get("at") else ""
+    if not cite["resolved"]:
+        what = ": NO SUCH SOURCE"
+    elif not cite.get("source", True):
+        what = ": A DERIVED NOTE, NOT A SOURCE"
+    elif cite.get("says"):
+        what = ": %s" % cite["says"]
+    else:       # a day or a page is not looked up here; a numbered message is
+        what = ": NO SUCH MESSAGE" if (cite.get("at") or "").startswith("m") else ""
+    return "%s%s%s" % (cite["target"], place, what)
 
 
 def key_of(loc):
@@ -328,7 +344,7 @@ class Memory:
                     "replaced_by": [key_of(by) for by in t.get("superseded_by") or []]}
             line["words"], line["copies"] = words_of(line["text"]), []
             period = EFFECTIVE.match(line["text"])      # the period a line gives itself (4.2), apart from its date
-            line["effective"] = [period.group(1) or period.group(2), period.group(3)] if period else None
+            line["effective"] = [period.group(1) or period.group(2), period.group(3) or None] if period else None
             note["lines"].append(line)
             # Identical lines share an id, and a pointer names each of them (4.4). The
             # first stands for them in a record, and lists the others.
@@ -618,9 +634,7 @@ def brief(entry):
     if entry["copies"]:
         out["copies"] = [c["context"] for c in entry["copies"]]
     if entry["cites"]:
-        out["cites"] = ["%s%s%s" % (c["target"], " %s" % c["at"] if c.get("at") else "",
-                                    ": %s" % c["says"] if c.get("says") else "" if c["resolved"] else ": NO SUCH SOURCE")
-                        for c in entry["cites"]]
+        out["cites"] = [citation(c) for c in entry["cites"]]
     if entry["unsourced"]:
         out["unsourced"] = entry["unsourced"]
     if entry["pins"]:
@@ -668,6 +682,10 @@ def as_draft(found, number=1):
         raise Stop("%s holds %d decision records" % (found["note"], len(found["records"])))
     record = found["records"][number - 1]
     draft = {"vault": found["vault"], "note": found["note"], "title": found["title"]}
+    for entry in entries_of(record):    # the latest lines, checked below with their names, and the earlier ones
+        if entry["replaced_by"] and (entry["vault"], entry["note"]) != (found["vault"], found["note"]):
+            raise Stop("an earlier line of this record is in another note (%s line %d): a draft holds the lines of "
+                       "one note, so this record cannot be edited as one" % (entry["note"], entry["line"]))
 
     def one(part, what):
         if part.get("latest", len(part["now"])) != 1:
@@ -736,10 +754,7 @@ def _lines(name, entry, held=""):
     out = ["%-9s %s" % (name if len(name) < 11 else name + ":", entry["words"]),
            "%10s%s by %s, said %s%s; %s line %d ^%s" % ("", entry["label"] or "no label", who, entry["date"] or "?", held,
                                                        entry["note"], entry["line"], entry["line_id"])]
-    for cite in entry["cites"]:
-        at = " %s" % cite["at"] if cite.get("at") else ""
-        says = ": %s" % cite["says"] if cite.get("says") else "" if cite["resolved"] else ": NO SUCH SOURCE"
-        out.append("%10scites %s%s%s" % ("", cite["target"], at, says))
+    out += ["%10scites %s" % ("", citation(cite)) for cite in entry["cites"]]
     if entry["unsourced"]:
         out.append("%10sno source: said directly (%s)" % ("", entry["unsourced"]))
     out += ["%10spinned to %s: %s" % ("", p["anchor"], DRIFT[p["drift"]]) for p in entry["pins"]]

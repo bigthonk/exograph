@@ -166,8 +166,16 @@ def not_the_scenario(root, a_draft=None, scenario=None, seen=None):
     want, target = seeded(scenario), scenario["first"]["draft"]
     note = os.path.join("vaults", target["vault"], target["note"])
     names = "|".join(map(re.escape, re.findall(r"^\[(?:people|agents)\.([^\]]+)\]", scenario["config"], re.M)))
-    head = "---\ntitle: %s\ntype: decision\nderived: true\nauthor: (?:%s)\ncreated: %s\n---\n# %s\n\n## Observations\n\n" % (
+    head = "---\ntitle: %s\ntype: decision\nderived: true\nauthor: (?:%s)\ncreated: (%s)\n---\n# %s\n\n## Observations\n\n" % (
         re.escape(target["title"]), names, DAY, re.escape(target["title"]))
+    pin = re.compile(r"code://\S+@(?:[0-9a-f]{40}|[0-9a-f]{64})(?![0-9a-f])")
+
+    def a_day(day):
+        try:
+            return bool(datetime.date.fromisoformat(day + "-01-01"[len(day) - 4:]))
+        except ValueError:
+            return False
+
     # A line as contract 4.2 writes it: text, label, stamp, then sources or the unsourced marker, then the day.
     proof = r"((?: src:\[\[[^\]\[|\n]+\]\](?: @m[0-9]+| @%s| p\.[0-9]+)?)+| \(unsourced - owner fiat, [^()\[\]\n]+\))?" % DAY
     line = re.compile(r"- \[[a-z]+\] ([^\n]+) #(?:stated|inferred|hunch) \(by:(?:%s)@[0-9a-f]{8} (%s)\)%s \(([0-9]{4}(?:-[0-9]{2}){0,2})\)"
@@ -177,21 +185,17 @@ def not_the_scenario(root, a_draft=None, scenario=None, seen=None):
         """Whether a line is one `note_append` writes: the form of 4.2 with one stamp, days
         that are days, and a source, the unsourced marker or a pin behind it."""
         found = line.fullmatch(text)
-        if not found or text.count("(by:") != 1 or not (found.group(3) or "code://" in found.group(1)):
+        if not found or text.count("(by:") != 1 or not (found.group(3) or pin.search(found.group(1))):
             return False
-        try:
-            for day in (found.group(2), found.group(4)):
-                datetime.date.fromisoformat(day + "-01-01"[len(day) - 4:])
-        except ValueError:
-            return False
-        return True
+        return a_day(found.group(2)) and a_day(found.group(4))
     try:
         with open(os.path.join(root, note), "rb") as f:
             data = f.read()
         text = data.decode("utf-8")
         found = re.match(head, text)
         body = text[found.end():] if found else None
-        if body is None or body and not body.endswith("\n") or not all(map(written, body.split("\n")[:-1])):
+        if body is None or not a_day(found.group(1)) or body and not body.endswith("\n") \
+                or not all(map(written, body.split("\n")[:-1])):
             return "%s is not the scenario's note as its assistants write it" % note
         if seen is not None:
             seen["checksum"] = "sha256:" + hashlib.sha256(data).hexdigest()
@@ -210,15 +214,17 @@ def not_the_scenario(root, a_draft=None, scenario=None, seen=None):
             return "its %s is not the scenario's" % path
     vaults = {path.split("/sources/")[0] for path in want if path.startswith("vaults/")} | {os.path.join("vaults", target["vault"])}
     unread = []
+    if os.path.islink(os.path.join(root, "vaults")) or os.path.islink(root):
+        return "the root or its vaults directory is a link, and the scenario has none"
     for folder, dirs, files in os.walk(os.path.join(root, "vaults"), onerror=unread.append):
         for name in dirs + files:       # a link leads out of the root, and a walk does not follow it
             if os.path.islink(os.path.join(folder, name)):
                 return "%s is a link, and the scenario has none" % os.path.relpath(os.path.join(folder, name), root)
-        if os.path.relpath(folder, root) in vaults:
-            dirs[:] = [d for d in dirs if d != ".exograph"]     # the server's own records of authors, and nothing else
         for name in files:
             path = os.path.relpath(os.path.join(folder, name), root)
-            if path not in want and path != note:
+            # What the server keeps in a vault's .exograph is its own: walked for links and for what
+            # cannot be listed, like the rest, and not held to the scenario's files.
+            if path not in want and path != note and not any(path.startswith(v + "/.exograph/") for v in vaults):
                 return "%s is not part of the scenario" % path
     if unread:      # a directory that cannot be listed may hold anything
         return "%s cannot be listed" % os.path.relpath(unread[0].filename or "vaults", root)
@@ -274,14 +280,14 @@ def whole(label, text, want, root):
     line, in its place. A reason shown twice, or under another line, is a difference.
 
     A line's id changes with the day in its stamp, so the answer key names an id by where
-    its line is: ^juniper-launch.md:12 is the id of line 12 of the note of that file
-    name, worked out here from the file. An id shown that is no line's stays as it is,
+    its line is: ^team/juniper/decisions/juniper-launch.md:12 is the id of line 12 of the
+    note at that path under vaults/, worked out here from the file. An id shown that is no line's stays as it is,
     and is a difference; so is the id of another note's line at the same number."""
     ids = {}
     for path, content in on_disk(root).items():
         for number, line in enumerate(content.splitlines(), 1):
             if line.startswith("- ["):
-                ids.setdefault(line_id(line), "%s:%d" % (os.path.basename(path), number))
+                ids.setdefault(line_id(line), "%s:%d" % (path, number))
     got = [re.sub(r"\^([0-9a-f]{12})\b", lambda m: "^" + ids.get(m.group(1), m.group(1)), line.rstrip())
            for line in text.splitlines()]
     return differ(label + ", as shown", got, want)

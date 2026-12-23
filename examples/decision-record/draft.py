@@ -342,7 +342,7 @@ class Check:
         for item in self.items:
             if item["state"] == "there" or item["text"] is None:
                 continue
-            first = planned.setdefault(as_written(observation(item, {}, ""), self.actor), item)
+            first = planned.setdefault(as_written(dict({"date": self.memory.today}, **observation(item, {}, "")), self.actor), item)
             if first is not item:
                 self.problem(item["key"], "%s and %s would be one and the same line" % (first["key"], item["key"]),
                              "Lines that are the same to the letter share an id, and are one line to whatever points "
@@ -437,9 +437,10 @@ class Check:
                 return False
             if item["state"] != "replace" or not (target["state"] == "replace" or target["moved"]):
                 return True
-            if record.unpointed(record.body_of(item["there"]["text"])) == item["text"]:
+            if plain(record.unpointed(record.body_of(item["there"]["text"]))) == plain(item["text"]):
                 item["elsewhere"] = True
-                return False    # the same words: a correction of that reason, which says nothing for the new line
+                return False    # the same words, whatever their case and stops: a correction of that reason,
+                #                 which says nothing for the new line. Given again, it is a part with no "line"
             item["state"], item["there"] = "new", None      # changed together with its line
         if target["state"] == "there" and item["text"] is not None:
             for line in note["lines"] if note else []:
@@ -496,8 +497,14 @@ class Check:
                              "of the message that says it, or pass --reason.")
         if there is not None and item["state"] == "there":
             # Nothing is written for this line. What it rests on is still said, when it is gone.
-            self.stale += ["%s: line %d cites %s, which %s does not have any more" % (key, there["line"], c["target"], self.vault)
-                           for c in there["cites"] if not c["resolved"]]
+            for c in self.memory.entry(there, set(), reasons=False)["cites"]:
+                place = "%s %s" % (c["target"], c.get("at"))
+                if not c["resolved"]:
+                    self.stale.append("%s: line %d cites %s, which %s does not have any more" % (key, there["line"], c["target"], self.vault))
+                elif not c["source"]:
+                    self.stale.append("%s: line %d cites %s, which is a derived note and no source" % (key, there["line"], c["target"]))
+                elif not c["says"] and (c.get("at") or "").startswith("m"):
+                    self.stale.append("%s: line %d cites %s, a message %s does not have" % (key, there["line"], place, c["target"]))
             self.stale += ["%s: line %d is pinned to %s, which cannot be compared here" % (key, there["line"], p["anchor"])
                            for p in there["pins"] if p["drift"] == "unresolved"]
 
@@ -783,7 +790,9 @@ def render(checked, memory=None):
         out += ["", "No reason is recorded, as a line of its own, for:"]
         for key in checked["missing"]:
             item = by_key[key]
-            guessed = [i["key"] for i in checked["items"] if i["role"] == "guess" and (i["about"] or "decision") == key]
+            # A guess that is there points at the line as it was. Beside a line that replaces it, only a new one counts.
+            guessed = [i["key"] for i in checked["items"] if i["role"] == "guess" and (i["about"] or "decision") == key
+                       and (item["state"] != "replace" or i["state"] == "new")]
             what = "the decision" if key == "decision" else "turning down %r" % (item["text"] or item["there"]["words"])
             if item["state"] == "replace":
                 what += " (a reason given for the line it replaces stays with that line)"
