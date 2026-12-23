@@ -14,6 +14,7 @@ import {
   levelOf,
   nameIn,
   readSelection,
+  searchInVault,
   selectionSearch,
   show,
   step,
@@ -517,12 +518,22 @@ test('a path in two vaults, in an address without one, is asked about', () => {
     assert.deepEqual([seen.level, seen.missing, seen.several], ['overview', false, found]);
   }
   assert.equal(show(atDecision, data).several, undefined);
+  // The answer keeps all of the address: the folder, the line and its source.
+  const { vault: _, ...rest } = atSource;
+  const params = new URLSearchParams({ folder: 'projects' });
+  for (const [name, value] of Object.entries(rest)) if (value) params.set(name, value);
+  const answered = new URLSearchParams(searchInVault(VAULT, params));
+  assert.equal(answered.get('folder'), 'projects');
+  assert.deepEqual(show(readSelection(answered), data).selection, atSource);
 });
 
 test('a decision opened from another note is not above by way of that note alone', () => {
   const alone = { ...NOTHING, vault: VAULT, note: NOTE };
   assert.deepEqual(focusFor(atFriday, alone), { to: 'panel', when: 'covering' });
   assert.equal(focusFor({ ...atFriday, decision: null }, alone).to, 'item');
+  // Nor is the overview of another vault; that of every vault is.
+  assert.deepEqual(focusFor(atDecision, { ...NOTHING, vault: 'org' }), { to: 'stay' });
+  assert.equal(focusFor(atDecision, NOTHING).to, 'item');
 });
 
 test('an unknown decision is not taken for the only one in its note', () => {

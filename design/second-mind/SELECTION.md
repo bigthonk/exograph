@@ -116,7 +116,7 @@ other. Show both.
 | Case | The page |
 |---|---|
 | A note, decision or line that is not in the data | Says "That is not in a vault you can read." and shows the nearest level above that it can. It says the same whether the item is missing or out of reach |
-| A note with no `vault`, at a path that several vaults hold | Shows the overview and asks which one is meant (`docs/ui/DESIGN.md`, section 9). The answer adds `vault` to the address and keeps the rest of it |
+| A note with no `vault`, at a path that several vaults hold | Shows the overview and asks which one is meant (`docs/ui/DESIGN.md`, section 9). The answer adds `vault` to the address and keeps the rest of it (`searchInVault`) |
 | A line that has not started on the chosen day | Keeps the selection, says from which day the line holds, and offers Return to now |
 | A cited source that does not resolve | The citation shows its title and "This source is not available". It cannot be opened |
 | A `source` that the line does not cite | Shows the line's evidence and says nothing |

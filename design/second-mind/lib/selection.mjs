@@ -124,6 +124,17 @@ export function selectionSearch(
   return text ? `?${text}` : '';
 }
 
+/**
+ * The address once the person has said which of `several` vaults is meant: as it was, with
+ * that vault. It is not an action of `step`, which starts from what the page shows and so
+ * would lose the line and the source that the address names.
+ *
+ * @param {string} vault
+ * @param {URLSearchParams} current
+ */
+export const searchInVault = (vault, current) =>
+  selectionSearch({ ...readSelection(current), vault }, current, vault);
+
 /** The deepest thing chosen, in a selection `show` has checked. @param {Selection} s @returns {Level} */
 export function levelOf(s) {
   if (s.source !== null) return 'source';
@@ -299,7 +310,8 @@ function isAbove(from, to, decided) {
   if (levelOf(from) === 'overview') return false;
   switch (levelOf(to)) {
     case 'overview':
-      return true;
+      // An overview of one vault is not above what was open in another.
+      return to.vault === null || from.vault === to.vault;
     case 'note':
       // A line of a decision, or beside one, has that decision above it.
       return (
