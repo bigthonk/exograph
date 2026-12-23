@@ -161,7 +161,12 @@ running `claude mcp add ...` and `codex mcp add ...` (after `codex mcp get`, dif
 15); that goes through
 
 ```rust
-pub trait Runner { fn run(&mut self, program: &Path, args: &[OsString]) -> Result<RunOutput, String>; }
+pub trait Runner {
+    fn run(&mut self, program: &Path, args: &[OsString]) -> Result<RunOutput, String>;
+    fn open_browser(&mut self, _page: &Path) -> std::io::Result<()> {
+        Err(std::io::Error::other(NO_RUNNER))
+    }
+}
 ```
 
 The program cargo builds gives it `exo_platform::Programs` (`std::process::Command`, no
@@ -174,6 +179,12 @@ makes the root, registers the JSON clients, and exits 1 for the one it could not
 `--no-clients` or `--client cursor` avoids that. The arguments (`command_args`) and the reading of
 the command's answers (`command_outcome`, "already exists" included, and
 `codex_outcome`) are pure functions and are tested.
+
+For `ui --open`, the launcher prints the sign-in link first. It gives `Runner::open_browser`
+only the path of a private redirect page so the link stays out of process arguments.
+`Programs` starts the opener and waits for it on a separate thread. A failed launch
+or a nonzero exit removes the page and directs the user to the printed link.
+After a successful launch the page stays available until the server stops.
 
 ## Other duties from exo_mcp's NOTES.md
 

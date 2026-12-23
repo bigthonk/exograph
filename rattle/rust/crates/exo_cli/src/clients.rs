@@ -234,12 +234,18 @@ pub struct RunOutput {
     pub stderr: Vec<u8>,
 }
 
-/// Starts another program with no input and waits for it. The reference does this with
+/// Starts another program with no input. The reference does this with
 /// `std::process::Command`, which Rattle's std does not have; whoever builds a binary
 /// on a platform that can start a program gives its own.
 pub trait Runner {
-    /// Runs `program` with `args`. `Err` says why it could not be started.
+    /// Runs `program` with `args` and waits for it. `Err` says why it could not be started.
     fn run(&mut self, program: &Path, args: &[OsString]) -> Result<RunOutput, String>;
+
+    /// Hand the private redirect file to the browser without waiting for it to exit.
+    /// The sign-in link itself must never be passed as a process argument.
+    fn open_browser(&mut self, _page: &Path) -> std::io::Result<()> {
+        Err(std::io::Error::other(NO_RUNNER))
+    }
 }
 
 /// The runner of a build that cannot start a program: every run fails, and `init`

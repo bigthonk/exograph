@@ -1,7 +1,8 @@
-//! One person on loopback. Only the digest of the random link token survives startup.
+//! One person on loopback. The server authenticates requests with the token digest.
+//! With `--open`, a private redirect page holds the link until shutdown or launch failure.
 use super::Inspector;
 use crate::serve::{CliHost, Log, Shutdown, StderrLog, contract_catalog, server_info};
-use crate::{OpenRoot, ToolSet, ToolSource};
+use crate::{OpenRoot, Platform, Runner, ToolSet, ToolSource};
 use exo_access::{Caller, Error, OsRandom, Result};
 use exo_http::Server;
 use exo_mcp::http::{Hosted, Settings};
@@ -28,13 +29,12 @@ fn bind(port: Option<u16>) -> Result<Server> {
     }
 }
 
-pub(crate) fn serve<S: ToolSource, D: Shutdown>(
+pub(crate) fn serve<S: ToolSource, R: Runner, D: Shutdown>(
     root: OpenRoot,
     caller: Caller,
     port: Option<u16>,
     open: bool,
-    source: S,
-    mut shutdown: D,
+    platform: Platform<S, R, D>,
 ) -> Result<()> {
     if caller.chain.len() != 1 || !caller.actor().is_person() {
         return Err(Error::invalid(
@@ -45,6 +45,7 @@ pub(crate) fn serve<S: ToolSource, D: Shutdown>(
             ),
         ));
     }
+    let Platform { tools: source, mut runner, mut shutdown } = platform;
     shutdown.listen()?;
     let server = bind(port)?;
     let addr = server.local_addr();
@@ -68,7 +69,7 @@ pub(crate) fn serve<S: ToolSource, D: Shutdown>(
     ));
     let link = format!("http://{addr}/#token={token}");
     StderrLog.line(&format!("open this link to use the UI: {link}"));
-    let file = if open { open_browser(&link) } else { None };
+    let file = if open { open_browser(&link, &mut runner) } else { None };
     drop(link);
     drop(token);
     let stopping = hosted.clone();
@@ -91,9 +92,8 @@ pub(crate) fn serve<S: ToolSource, D: Shutdown>(
 // Rattle's std has no process launcher. Cargo builds can use the platform opener.
 // The file name, never the secret, is passed to the process.
 #[cfg(feature = "browser")]
-fn open_browser(link: &str) -> Option<std::path::PathBuf> {
+fn open_browser<R: Runner>(link: &str, runner: &mut R) -> Option<std::path::PathBuf> {
     use std::io::Write;
-    use std::process::{Command, Stdio};
     let name = match exo_write::fsio::random_hex(&mut OsRandom, 8) {
         Ok(name) => name,
         Err(e) => {
@@ -129,36 +129,18 @@ fn open_browser(link: &str) -> Option<std::path::PathBuf> {
         ));
         return None;
     }
-    let opener = if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    match Command::new(opener)
-        .arg(&path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-    {
-        Ok(mut child) => {
-            // An opener can exit before the browser reads the redirect. Keep it
-            // private and available until the local server stops.
-            std::thread::spawn(move || {
-                let _ = child.wait();
-            });
-        }
-        Err(_) => {
-            let _ = std::fs::remove_file(path);
-            StderrLog.line("could not open a browser; open the link above");
-            return None;
-        }
+    if runner.open_browser(&path).is_err() {
+        let _ = std::fs::remove_file(path);
+        StderrLog.line("could not open a browser; open the link above");
+        return None;
     }
+    // A successful opener may exit before the browser reads the redirect.
+    // Keep the page private and available until the local server stops.
     Some(path)
 }
 
 #[cfg(not(feature = "browser"))]
-fn open_browser(_link: &str) -> Option<std::path::PathBuf> {
+fn open_browser<R: Runner>(_link: &str, _runner: &mut R) -> Option<std::path::PathBuf> {
     StderrLog.line("this build cannot launch a browser; open the link above");
     None
 }

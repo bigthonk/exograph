@@ -20,7 +20,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use exo_access::{Error, Result};
-use exo_cli::{RunOutput, Runner, Shutdown};
+use exo_cli::{Log, RunOutput, Runner, Shutdown, StderrLog};
 use signal_hook::consts::{SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
 
@@ -37,6 +37,25 @@ impl Runner for Programs {
             }
             Err(e) => Err(e.to_string()),
         }
+    }
+
+    fn open_browser(&mut self, page: &Path) -> std::io::Result<()> {
+        let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+        let mut child = Command::new(opener)
+            .arg(page)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        // A desktop opener may wait for the browser. Start serving immediately.
+        let page = page.to_path_buf();
+        std::thread::spawn(move || {
+            if !child.wait().is_ok_and(|status| status.success()) {
+                let _ = std::fs::remove_file(page);
+                StderrLog.line("could not open a browser; open the link above");
+            }
+        });
+        Ok(())
     }
 }
 
