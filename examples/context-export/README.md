@@ -39,7 +39,7 @@ Only the file. The preview lists what is in it, from the copy itself:
 
 | In the copy | Not in the copy |
 |---|---|
-| The chosen lines, word for word, with the tags written on them: category, provenance, author stamp, source names, code anchors, dates | Lines that were replaced or have ended, that start later, or that are facts and other kinds; they are counted |
+| The chosen lines, word for word, with the tags written on them: category, provenance, author stamp, source names, code anchors, dates | Lines that were replaced or have ended, that start later, that are stated facts or of another category without a code anchor, or that hold a line break; they are counted, and nothing of them is copied, not even the category |
 | For each line its number and id, who wrote it and whether a person or an AI, from when it holds, and what it replaces or objects to | The note's other text and its relation lines |
 | The names of sources and notes those lines mention | The text of any source or linked note |
 | Code locations as repository, path and commit | Code |
@@ -73,29 +73,39 @@ copied when it holds on the day and is one of these, in this order:
 | Kind | A line that holds and |
 |---|---|
 | Next action | is a stated `next`, `todo` or `follow-up` |
+| Corrected next action | is a stated `supersedes` of stated next actions of this note |
 | Decision | is a stated `decision` |
-| Correction | is a stated `supersedes` whose replaced lines are of different kinds, or not in this note |
+| Corrected decision | is a stated `supersedes` of stated decisions of this note |
+| Correction | is a stated `supersedes` of anything else: a question, a rejected alternative, a guess, lines of different kinds, or a line of another note |
 | Open question | is a stated `question` |
-| Disputed | is an objection (`contradiction`), or has an objection that holds |
+| Disputed | is an objection (`contradiction`), has an objection that holds, or replaces a line that has one without replacing the objection too |
 | Replacement unverified | was replaced only by a line nobody stated, or by a line of another note |
 | Needs review | has no date, no provenance tag, or a pointer that does not resolve. A line that points at another and has no date of its own starts on the day it was written |
 | Affected file | is stated, of another category, and has a code anchor |
 | Rejected | is a stated `rejected` |
 | Unconfirmed | is an inference or a hunch, of any category |
 
-A stated `supersedes` line takes the kind of what it replaces when every replaced line is
-in this note and they agree: a corrected next action is a next action, and its citation
-says which line it replaces. An objection replaced together with its target is settled
-and does not count. A guess is never a next action or a decision, and a guessed
-correction replaces nothing: the stated line stays, marked `Replacement unverified`. An
-endorsement is shown on the line it endorses and promotes nothing. No text is
-interpreted; the kinds come from categories, provenance tags and pointers.
+When several apply, `Disputed` comes first, then `Replacement unverified`, `Needs
+review` and `Unconfirmed`, and only then the line's category. A corrected action is
+kept apart from an action because nothing here reads the words: "do not load test at
+all" replaces an action and is not one. The reader gives both kinds when asked for the
+next action, each under its name. A guess is never an action or a decision, and a
+correction of a guess is only a `Correction`. A guessed correction replaces nothing: the
+stated line stays, marked `Replacement unverified`. One correction that replaces a line
+and the objection to it settles the objection. An endorsement is shown on the line it
+endorses and promotes nothing.
 
 Each item is the line as the file has it, without the list marker. Its id is the first
 12 hex digits of the SHA-256 of exactly those bytes ([contract](../../docs/CONTRACT.md)
-4.4), so the reader can tell a line that was edited after the copy was made. The note's
-checksum names the revision. Time is in the copy three ways: the day asked about, each
-line's own dates, and the day of the copy.
+4.4), so the reader can tell a line whose words were changed after the copy was made,
+and it refuses a copy that was cut short. That is a check against accidents, not a
+signature: a label or a citation edited by hand is taken as written. The note's checksum
+names the revision. Time is in the copy three ways: the day asked about, each line's own
+dates, and the day of the copy.
+
+A line that holds a carriage return or another character that ends a line for some
+reader cannot be quoted whole and inert, so it is left out and its kind is named in the
+report. The reader then says that its answer for that kind is not complete.
 
 ## The byte budget
 
@@ -116,12 +126,20 @@ when the objection itself did not fit.
 |---|---|
 | no `--out` | Shows the preview and the digest of the copy. Writes nothing. |
 | `--out FILE` | Shows the preview, then asks. Only the word `export` writes. |
-| `--out FILE --approve sha256:...` | For scripts and agents: writes only if the copy made now has that digest, so only text someone previewed. After a correction it refuses. |
+| `--out FILE --approve sha256:...` | For scripts and agents: writes only if the copy made now has that digest, so only text someone previewed. After a correction, or on another day, it refuses: the copy names its day. |
 
 The file is new and readable by its owner only (0600). An existing file is never
-replaced, and a write that fails leaves no file. Characters a terminal would hide or
-obey, such as escape sequences and text-direction marks, are spelled out in the preview
-(`\u001b`) and counted, so a line cannot show you less than it writes.
+replaced, and a write that fails leaves no file.
+
+The preview spells out, as `\u{1b}`, and counts every character a terminal would obey or
+draw as nothing: control and format characters such as escape sequences and
+text-direction marks, private-use and unassigned code points, every space but the plain
+one, and the code points Unicode lists as ignorable, such as variation selectors and
+Hangul fillers. It does not catch look-alike letters, and it cannot know how the next
+tool renders text.
+
+The question is a prompt, not a control: a pipe can answer it. It is there so that a
+person does not write by accident.
 
 ## Before this is offered to anyone
 
@@ -135,19 +153,23 @@ decide before any export leaves a prototype:
 3. Should names of sources and people be copied? Here they are, when a copied line holds
    them, and the preview lists them.
 4. May an agent approve a copy, or only a person? `--approve` is satisfied by whoever ran
-   the preview.
+   the preview, and the question by anything that types.
 
 It follows two pieces of work that are still open. The kinds and the budget rule are
-those proposed for the Resume action of a project note (#414), with two differences: a
-line is copied whole, tags included, so that its id can be checked, and a correction takes
-the kind of what it corrects. The preview, the explicit confirmation and the statement of
-what cannot be recalled are what the sharing preview asks for (#421). Neither is needed
-to run this.
+those proposed for the Resume action of a project note (#414). It is not the same
+output. Among the differences: a line is copied whole, tags included, so that its id can
+be checked; a correction of an action or a decision is named as one; an undated line
+that points at another starts on its stamp's day; an objection follows the line that
+replaces its target; and a line with a line break in it is left out. The preview, the
+explicit confirmation and the statement of what cannot be recalled are what the sharing
+preview asks for (#421). Neither is needed to run this.
 
 ## Limits
 
 - One note. A correction or an objection written in another note is not looked for; a
   line replaced from another note is marked `Replacement unverified`.
+- A note is read 2000 lines at a time, and in smaller parts when the server's answer
+  would pass its size cap. One line too long for an answer of its own stops the copy.
 - The reader in this folder is a fixed rule, not a model. It shows that the answer is in
   the text and can be found without the memory, not that a given assistant will find it.
 - A local server believes `--as`. What a caller may read is decided there, not here.
@@ -167,5 +189,7 @@ python3 examples/context-export/access_change.py --binary target/release/exograp
 The tests find what a copy must hold in the fixture's files, by counting lines and
 hashing them, and read every copy back through `reader.py`, which shares no code with
 the exporter. They cover the next action on four days, every way of not confirming, every
-budget from 256 bytes up to the whole copy, and what is left out. The evaluation question
+budget from 256 bytes up to the whole copy, and what is left out. Cases the fixture does
+not hold, such as a guessed correction or a line with an escape sequence, are made by
+changing a recorded answer the way the server would give it. The evaluation question
 is [eval/context-export.md](../../eval/context-export.md). CI runs none of these.

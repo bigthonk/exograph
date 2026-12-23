@@ -88,7 +88,10 @@ def main():
         with open(copy, "rb") as f:
             check("his copy is unchanged and still readable", f.read() == first and actions(copy) == before)
 
-        print("3. Mira corrects the next action in the note")
+        print("3. Mira previews a copy of her own, and then corrects the next action in the note")
+        code, shown = command(args.binary, root, "person:mira")
+        mine = re.search(r"^Digest of the copy: (sha256:[0-9a-f]{64})$", shown, re.M)
+        check("her preview is of her own text, not of his", code == 0 and mine and mine[1] != digest[1], shown)
         with open(os.path.join(root, NOTE), encoding="utf-8", newline="") as f:
             note = f.read()
         current = re.search(r"^- (\[supersedes\] Rehearse a full day offline.*)$", note, re.M)[1]
@@ -97,8 +100,8 @@ def main():
             f.write(note.replace("\n## Relations", added + "\n## Relations"))
         sync(args.binary, root)
         latest = os.path.join(os.path.dirname(root), "mira-context.md")
-        code, shown = command(args.binary, root, "person:mira", "--out", latest, "--approve", digest[1])
-        check("an approval given before the correction writes nothing",
+        code, shown = command(args.binary, root, "person:mira", "--out", latest, "--approve", mine[1])
+        check("her approval from before the correction writes nothing",
               code == 1 and "not what you approved" in shown and not os.path.exists(latest), shown)
         code, shown = command(args.binary, root, "person:mira")
         now = re.search(r"^Digest of the copy: (sha256:[0-9a-f]{64})$", shown, re.M)

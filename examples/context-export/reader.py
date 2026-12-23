@@ -5,9 +5,10 @@
     python3 examples/context-export/reader.py <copy.md> "open question" --json
 
 It stands in for the next tool. It answers from the items of one kind, says when the copy
-itself tells that items of that kind were left out, and checks every line against its id,
-which is a hash of the line's words (contract 4.4). Python standard library only, and
-nothing from the exporter.
+itself tells that items of that kind were left out, and checks the words of every line
+against its id, which is a hash of them (contract 4.4). That catches a line whose words
+were changed and a copy that was cut short. It is no signature: labels and citations are
+taken as written. Python standard library only, and nothing from the exporter.
 """
 
 import argparse
@@ -26,6 +27,7 @@ TEXT = re.compile(r"  (`+) (.*) \1")
 REPORT = re.compile(r"Left out: (?P<left>.*)\. Unresolved above: (?P<unresolved>\d+)\. Not copied: .*\.")
 OVER = re.compile(r"(\d+) over the byte budget(?: \(([A-Za-z, ]+)\))?$")
 UNRESOLVED = ("Open question", "Disputed", "Replacement unverified", "Needs review", "Unconfirmed")
+UNSAFE = re.compile(r"(\d+) holding a line break \(([A-Za-z, ]+)\)")
 THREAD = re.compile(r"(\d+) not tied to the chosen line")
 
 
@@ -69,21 +71,27 @@ def parse(text):
     copy["left_out"] = report["left"]
     copy["unresolved"] = int(report["unresolved"])
     copy["over_budget"] = [k.strip() for k in (over[2] or "").split(",") if k.strip()] if over else None
+    unsafe = UNSAFE.search(report["left"])
+    copy["line_breaks"] = [k.strip() for k in unsafe[2].split(",")] if unsafe else []
     outside = THREAD.search(report["left"])
     copy["outside_scope"] = int(outside[1]) if outside else 0
     return copy
 
 
 def answer(copy, kind):
-    """The items of one kind, and whether the copy can be taken as holding all of them."""
-    wanted = [item for item in copy["items"] if item["kind"].lower() == kind.lower()]
+    """The items of one kind, with those the copy calls corrected ones of that kind, and
+    whether the copy can be taken as holding all of them."""
+    kinds = (kind.lower(), "corrected " + kind.lower())
+    wanted = [item for item in copy["items"] if item["kind"].lower() in kinds]
     altered = [item for item in copy["items"] if not item["intact"]]
-    missing = copy["over_budget"] is None or any(k.lower() == kind.lower() for k in copy["over_budget"])
+    over = copy["over_budget"] is None or any(k.lower() in kinds for k in copy["over_budget"])
+    breaks = any(k.lower() in kinds for k in copy["line_breaks"])
     return {"kind": kind, "as_of": copy["day"], "copied": copy["copied"],
             "note": copy["note"], "vault": copy["vault"], "checksum": copy["checksum"],
             "items": wanted, "kinds": sorted({item["kind"] for item in copy["items"]}),
-            "complete": not missing and not altered and not copy["outside_scope"],
-            "left_out_for_space": missing, "outside_scope": copy["outside_scope"],
+            "complete": not over and not breaks and not altered and not copy["outside_scope"],
+            "left_out_for_space": over, "left_out_for_line_breaks": breaks,
+            "outside_scope": copy["outside_scope"],
             "altered_lines": [item["line"] for item in altered]}
 
 
@@ -108,13 +116,14 @@ def main(argv=None):
               % (args.kind, found["as_of"], found["copied"], found["note"], found["vault"],
                  found["checksum"]))
         for item in found["items"]:
-            print("  L%d #^%s  %s" % (item["line"], item["line_id"], item["text"]))
+            print("  %s: L%d #^%s  %s" % (item["kind"], item["line"], item["line_id"], item["text"]))
             print("    %s%s" % (" · ".join(item["cite"]),
                                 "" if item["intact"] else " · THE WORDS DO NOT MATCH THE ID"))
         if not found["items"]:
             print("  none in this copy, which holds: %s" % (", ".join(found["kinds"]) or "nothing"))
-        if found["left_out_for_space"]:
-            print("  The copy says items of this kind were left out for space. This is not all of them.")
+        if found["left_out_for_space"] or found["left_out_for_line_breaks"]:
+            print("  The copy says items of this kind were left out, for space or because they "
+                  "hold a line break. This is not all of them.")
         open_kinds = [kind for kind in found["kinds"] if kind in UNRESOLVED and kind.lower() != args.kind.lower()]
         if open_kinds:
             print("  Not settled in this copy, whatever they are about: %s." % ", ".join(open_kinds))

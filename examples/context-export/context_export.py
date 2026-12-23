@@ -24,21 +24,32 @@ from tool_client import Replay, Session
 BUDGET = 4096                      # bytes of the whole copy, in UTF-8, unless --budget says otherwise
 BUDGETS = (256, 65536)
 PAGE = 2000                        # lines per read, the most the tool gives
-MAX_PAGES = 64
+MAX_READS = 2000                   # calls for one note, whatever the page
 RESPONSES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "responses.json")
 
 # In the order the copy lists them. When the budget is short, the first kinds are kept.
-KINDS = ("Next action", "Decision", "Correction", "Open question", "Disputed",
-         "Replacement unverified", "Needs review", "Affected file", "Rejected", "Unconfirmed")
+KINDS = ("Next action", "Corrected next action", "Decision", "Corrected decision", "Correction",
+         "Open question", "Disputed", "Replacement unverified", "Needs review", "Affected file",
+         "Rejected", "Unconfirmed")
 UNRESOLVED = ("Open question", "Disputed", "Replacement unverified", "Needs review", "Unconfirmed")
 # What a stated line is, by its category alone. A guess never becomes any of these.
 ROLES = {"decision": "Decision", "question": "Open question", "rejected": "Rejected",
          "next": "Next action", "todo": "Next action", "follow-up": "Next action"}
+# A stated correction of a stated action or decision says so. Of anything else it is a Correction.
+CORRECTED = {"Next action": "Corrected next action", "Decision": "Corrected decision"}
+# What ends a line for some reader of text. A line that holds one cannot be quoted whole
+# and inert, so it is left out and counted.
+BREAKS = "\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"
+# Code points that are drawn as nothing or as a blank though their category says letter, mark
+# or symbol (Unicode's Default_Ignorable_Code_Point, and the Braille blank).
+BLANKS = ((0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C), (0x115F, 0x1160), (0x17B4, 0x17B5),
+          (0x180B, 0x180F), (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x206F), (0x2800, 0x2800),
+          (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8),
+          (0x1BCA0, 0x1BCA3), (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF))
 POINTS = {"supersedes": "replaces", "contradicts": "objects to", "endorses": "endorses"}
 AUTHORS = {"human": "human", "ai": "AI", "mixed": "mixed", "unknown": "unknown author"}
 OWN_END = re.compile(r"@effective\[\d{4}(?:-\d\d){0,2},(\d{4}(?:-\d\d){0,2})\)")
 MENTION = re.compile(r"\[\[([^\[\]]+)\]\]")
-MAX_CHAIN = 64                     # corrections of corrections followed to learn what a line is
 
 WARNING = ("**This copy does not follow the memory.** Later corrections, and changes to who may "
            "read %s, do not reach it. Check a line by its number and id before acting on it.")
@@ -72,13 +83,20 @@ def name(text):
     return quote(text) if "`" in text else "`%s`" % text
 
 
+def unseen(ch):
+    """Whether a terminal shows nothing for a character, or obeys it: control, format,
+    private-use and unassigned code points, every space but the plain one, and the blanks."""
+    return ch != " " and (unicodedata.category(ch)[0] in "CZ"
+                          or any(low <= ord(ch) <= high for low, high in BLANKS))
+
+
 def visible(text):
-    """`text` for a terminal, and how many characters were spelled out: control and format
-    characters and line separators, which could hide or reorder what you are asked to
-    approve. The copy itself keeps them."""
-    hidden = [ch for ch in text if ch != "\n" and unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp")]
+    """`text` for a terminal, and how many characters were spelled out as `\\u{202e}`, so that
+    they can neither hide nor reorder what you are asked to approve. Line feeds stay: the
+    copy's own lines. The copy itself keeps every character."""
+    hidden = [ch for ch in text if ch != "\n" and unseen(ch)]
     for ch in set(hidden):
-        text = text.replace(ch, "\\u%04x" % ord(ch))
+        text = text.replace(ch, "\\u{%x}" % ord(ch))
     return text, len(hidden)
 
 
@@ -132,13 +150,28 @@ class Note:
             self.vault, self.path, self.checksum)
 
 
+class Shortened(ExportError):
+    """The server cut an answer to its byte cap (contract 3.2)."""
+
+
 def read_note(client, note, vault=None, page=PAGE):
-    """The whole note and every observation line in it, or an error. Never part of one."""
+    """The whole note and every observation line in it, or an error. Never part of one.
+    A note with many observations does not fit one answer: it is read again in smaller parts."""
+    while True:
+        try:
+            return read_whole(client, note, vault, page)
+        except Shortened as shortened:
+            if page == 1:
+                raise ExportError("%s; nothing was copied" % shortened) from None
+            page = max(1, page // 4)
+
+
+def read_whole(client, note, vault, page):
     args = {"note": note, "verbosity": "detailed", "max_lines": page}
     if vault:
         args["vault"] = vault
     first, raw, observations = None, {}, []
-    for _ in range(MAX_PAGES):
+    for _ in range(MAX_READS):
         ok, body = client.call("read", args)
         if not ok:
             raise ExportError(refusal(body, note, vault, client.who))
@@ -146,8 +179,8 @@ def read_note(client, note, vault=None, page=PAGE):
         if "note" not in loc or "vault" not in loc:
             raise ExportError("%s is not a note of a schema-2 root" % note)
         if is_cut(body):
-            raise ExportError("the server shortened its answer about %s, so the copy would "
-                              "not be whole; nothing was copied" % loc["note"])
+            raise Shortened("the server shortened its answer about %s, also for one line at a "
+                            "time, so the copy would not be whole" % loc["note"])
         same = ("vault", "note", "checksum")
         if first is None:
             first = loc
@@ -161,7 +194,8 @@ def read_note(client, note, vault=None, page=PAGE):
             return Note(first, raw, observations)
         args = {"note": first["note"], "vault": first["vault"], "verbosity": "detailed",
                 "max_lines": page, "lines": body["next"]}
-    raise ExportError("%s is longer than the %d lines this example reads" % (note, page * MAX_PAGES))
+    raise ExportError("%s takes more than %d reads of %d lines; this example stops there"
+                      % (note, MAX_READS, page))
 
 
 def refusal(body, note, vault, who):
@@ -183,9 +217,8 @@ class Selection:
     def __init__(self, note, day, decision=None):
         self.note, self.day = note, day
         thread = None if decision is None else self.thread(decision)
-        self.outside = self.later = self.past = 0
-        self.other = []                        # categories of lines that hold and are not copied
-        states = {line.number: self.state(line) for line in note.lines}
+        self.outside = self.later = self.past = self.other = 0
+        self.states = states = {line.number: self.state(line) for line in note.lines}
         kept = []
         for line in note.lines:
             state = states[line.number]
@@ -196,7 +229,7 @@ class Selection:
             elif state in ("replaced", "ended"):
                 self.past += 1
             else:
-                kept.append((line, state))
+                kept.append(line)
         # An objection anywhere in the note keeps its target from reading as settled, also
         # when the objection itself is outside the thread or over the budget.
         self.reviews = {}                      # line id -> [(what a line that holds says of it, that line)]
@@ -205,13 +238,30 @@ class Selection:
                 for p in line.obs["pointers"]:
                     if p["type"] in ("contradicts", "endorses"):
                         self.reviews.setdefault(p["line_id"], []).append((p["type"], line))
-        self.disputed = {target for target, reviews in self.reviews.items()
-                         if any(word == "contradicts" for word, _ in reviews)}
-        self.items = []
-        for line, state in kept:
-            kind = self.kind(line, state)
+        # A line that replaces an objected-to line and not the objection is objected to as
+        # well: replacing the target alone settles nothing.
+        self.objections = {target: {by.number for word, by in reviews if word == "contradicts"}
+                           for target, reviews in self.reviews.items()}
+        self.objections = {target: at for target, at in self.objections.items() if at}
+        self.inherited = {}                    # line id -> lines objecting to something it replaces
+        replaced = [(line, self.replaces(line)) for line in note.lines]
+        spreading = True
+        while spreading:
+            spreading = False
+            for line, olds in replaced:
+                for old in olds:
+                    found = self.objections.get(old.id, set()) | self.inherited.get(old.id, set())
+                    if not found <= self.inherited.get(line.id, set()):
+                        self.inherited.setdefault(line.id, set()).update(found)
+                        spreading = True
+        self.roles = {}
+        self.items, self.unsafe = [], []       # what can be copied, and the kinds of what cannot
+        for line in kept:
+            kind = self.kind(line)
             if kind is None:
-                self.other.append(line.obs["category"])
+                self.other += 1
+            elif any(ch in line.text for ch in BREAKS):
+                self.unsafe.append(kind)
             else:
                 self.items.append((kind, line))
         self.items.sort(key=lambda item: (KINDS.index(item[0]), item[1].number))
@@ -234,6 +284,16 @@ class Selection:
                     seen.add(other)
                     todo.append(other)
         return seen
+
+    def replaces(self, line, pointer=None):
+        """The lines of this note that `line` supersedes, by one pointer or by all: those the
+        server lists as superseded by it. An identical line elsewhere has the same id, so the
+        id alone does not tell."""
+        ids = {p["line_id"] for p in line.obs["pointers"]
+               if p["type"] == "supersedes" and p["resolved"] and pointer in (None, p)}
+        return [old for line_id in sorted(ids) for old in self.note.by_id.get(line_id, [])
+                if any(self.note.holds(loc) and (loc.get("lines") or [0])[0] == line.number
+                       for loc in old.obs.get("superseded_by") or [])]
 
     def state(self, line):
         """`later`, `replaced`, `ended`, `unverified` (a replacement nobody stated, or one this
@@ -261,12 +321,12 @@ class Selection:
             return "ended"
         return "holds"
 
-    def kind(self, line, state):
+    def kind(self, line):
         obs = line.obs
-        if state == "unverified":
-            return "Replacement unverified"
-        if obs["category"] == "contradiction" or line.id in self.disputed:
+        if obs["category"] == "contradiction" or line.id in self.objections or line.id in self.inherited:
             return "Disputed"
+        if self.states[line.number] == "unverified":
+            return "Replacement unverified"
         if line.start is None or not obs["provenance"] or not all(p["resolved"] for p in obs["pointers"]):
             return "Needs review"
         if obs["provenance"] != "stated":
@@ -274,25 +334,36 @@ class Selection:
         if obs["category"] == "supersedes":
             if not obs["pointers"]:
                 return "Needs review"
-            return self.role(line) or "Correction"
+            return CORRECTED.get(self.corrects(line), "Correction")
         return ROLES.get(obs["category"]) or ("Affected file" if obs["anchors"] else None)
 
-    def role(self, line, depth=0):
-        """What a correction is: what every line it replaces was. Only lines of this note
-        tell, and only when they agree. An objection it replaces along with its target is
-        settled by it, and says nothing of what it is."""
-        if line.obs["category"] != "supersedes":
-            return ROLES.get(line.obs["category"])
-        roles = set()
-        for p in line.obs["pointers"]:
-            if p["type"] != "supersedes":
-                continue
-            targets = self.note.by_id.get(p["line_id"]) if p["resolved"] else None
-            if not targets or depth >= MAX_CHAIN:
-                return None
-            roles.update(self.role(target, depth + 1) for target in targets
-                         if target.obs["category"] != "contradiction")
-        return roles.pop() if len(roles) == 1 else None
+    def corrects(self, line):
+        """What a stated line is or, for a correction, what the stated lines of this note it
+        replaces all were, directly or as corrections; None when they differ, when one is a
+        guess or when one is elsewhere. An objection replaced along with its target is
+        settled by the correction and says nothing of what it is."""
+        todo = [line]                          # a long chain of corrections is deeper than Python's stack
+        while todo:
+            at = todo[-1]
+            obs = at.obs
+            if self.roles.get(at.number, ...) is not ...:
+                todo.pop()
+            elif obs["provenance"] != "stated":
+                self.roles[at.number] = None
+            elif obs["category"] != "supersedes":
+                self.roles[at.number] = ROLES.get(obs["category"])
+            elif not all(p["resolved"] and self.replaces(at, p) for p in obs["pointers"]):
+                self.roles[at.number] = None
+            else:
+                olds = [old for old in self.replaces(at) if old.obs["category"] != "contradiction"]
+                unknown = [old for old in olds if old.number not in self.roles]
+                if at.number not in self.roles and unknown:
+                    self.roles[at.number] = ...            # being worked out: a circle ends here
+                    todo += unknown
+                else:
+                    roles = {self.roles.get(old.number, ...) for old in olds}
+                    self.roles[at.number] = roles.pop() if len(roles) == 1 and ... not in roles else None
+        return self.roles[line.number]
 
     def cite(self, kind, line):
         """What the server says of a line that the line's own words do not."""
@@ -312,6 +383,8 @@ class Selection:
         for p in obs["pointers"]:
             word = POINTS.get(p["type"], p["type"])
             targets = note.by_id.get(p["line_id"]) if p["resolved"] else None
+            if targets and p["type"] == "supersedes":
+                targets = self.replaces(line, p)
             if targets:
                 parts.append("%s %s" % (word, ", ".join("L%d" % t.number for t in targets)))
             elif p["resolved"]:
@@ -322,6 +395,9 @@ class Selection:
             where = sorted({by.number for kind_of, by in self.reviews.get(line.id, []) if kind_of == word})
             if where:
                 parts.append("%s %s" % (said, ", ".join("L%d" % n for n in where)))
+        if self.inherited.get(line.id):
+            parts.append("replaces a line objected to at %s"
+                         % ", ".join("L%d" % n for n in sorted(self.inherited[line.id])))
         for source in obs["sources"]:
             if not source["resolved"]:
                 parts.append("source not found: %s" % name(source["target"]))
@@ -330,21 +406,12 @@ class Selection:
                 parts.append("code %s" % anchor["drift"])
         if not obs["sources"] and not obs["anchors"] and obs.get("unsourced") is None:
             parts.append("no evidence")
-        if kind == "Replacement unverified":
+        if self.states[line.number] == "unverified":
             parts.append("replaced only by a line nobody stated, or by one outside this note")
         return " · ".join(parts)
 
     def entry(self, kind, line):
         return "- **%s** · %s\n  %s\n" % (kind, self.cite(kind, line), quote(line.text))
-
-
-def counted(names):
-    """Categories `fact, fact, rule` as "2 `fact`, `rule`", in a fixed order."""
-    counts = {}
-    for item in names:
-        counts[item] = counts.get(item, 0) + 1
-    return ", ".join(("%d %s" % (n, name(item))) if n > 1 else name(item)
-                     for item, n in sorted(counts.items()))
 
 
 class Export:
@@ -386,8 +453,9 @@ class Export:
         if not entries:
             least = min((len(chosen.entry(*item).encode()) for item in items), default=None)
             raise Nothing(
-                "no line of %s is a next action, a decision, a question or the like that holds "
-                "on %s (%s)" % (note.path, day, self.left_out(waiting)) if least is None else
+                "no line of %s that can be copied is a next action, a decision, a question or "
+                "the like that holds on %s (%s)" % (note.path, day, self.left_out(waiting))
+                if least is None else
                 "nothing fits in %d bytes: the heading, the warning and the report take %d and "
                 "the smallest item %d" % (budget, self.overhead, least))
         self.text = head + "".join(entries) + self.report(waiting)
@@ -399,8 +467,10 @@ class Export:
         parts = ["%d replaced or ended" % chosen.past, "%d not yet in force" % chosen.later]
         if chosen.outside:
             parts.append("%d not tied to the chosen line" % chosen.outside)
-        parts.append("%d of another kind%s" % (
-            len(chosen.other), " (%s)" % counted(chosen.other) if chosen.other else ""))
+        parts.append("%d of another kind" % chosen.other)
+        if chosen.unsafe:
+            parts.append("%d holding a line break (%s)" % (
+                len(chosen.unsafe), ", ".join(kind for kind in KINDS if kind in chosen.unsafe)))
         kinds = [kind for kind in KINDS if waiting.get(kind)]
         parts.append("%d over the byte budget%s" % (
             sum(waiting.values()), " (%s)" % ", ".join(kinds) if kinds else ""))
@@ -417,7 +487,6 @@ class Export:
         writers = sorted({" > ".join(line.obs["author"].get("chain") or
                                      [line.obs["author"].get("actor", "unknown")]) for line in lines})
         missing = {s["target"] for line in lines for s in line.obs["sources"] if not s["resolved"]}
-        missing |= {p["target"] for line in lines for p in line.obs["pointers"] if not p["resolved"]}
         mentions = sorted({m.split("#^")[0].strip() for line in lines
                            for m in MENTION.findall(line.text)})
         anchors = sorted({a["anchor"] for line in lines for a in line.obs["anchors"]})
@@ -449,7 +518,9 @@ class Export:
                 "loses access",
                 "  to %s, the copy still says this, and whoever holds it can still read it. Give it "
                 "only to" % note.vault,
-                "  people and tools that may read these lines today.",
+                "  people and tools that may read these lines today. Pasting it into a hosted "
+                "assistant gives",
+                "  it to that provider.",
                 "  This command sends nothing anywhere. With --out it writes one local file."]
         return "\n".join(out)
 
@@ -465,7 +536,12 @@ def write(path, text):
     except FileExistsError:
         raise ExportError("%s exists; nothing was written. Choose another name." % path) from None
     try:
-        with os.fdopen(handle, "wb") as f:
+        try:
+            f = os.fdopen(handle, "wb")
+        except BaseException:
+            os.close(handle)
+            raise
+        with f:
             f.write(text.encode())
     except BaseException:
         os.unlink(path)
@@ -550,7 +626,7 @@ def main(argv=None, stdin=None, stdout=None, today=None):
             shown + "---------- end of the copy ----------", "", told, "")
         if hidden:
             say("The copy holds %d character%s that a terminal does not show, or obeys. Above, each "
-                "is spelled \\uXXXX;" % (hidden, "" if hidden == 1 else "s"),
+                "is spelled \\u{...};" % (hidden, "" if hidden == 1 else "s"),
                 "the file will hold them as the note does.", "")
         say("Digest of the copy: %s" % made.digest)
         if not args.out:
@@ -573,7 +649,7 @@ def main(argv=None, stdin=None, stdout=None, today=None):
     except Nothing as nothing:
         print("Nothing was written: %s." % nothing, file=sys.stderr)
         return 1
-    except (ExportError, OSError, RuntimeError, LookupError) as error:
+    except (ExportError, OSError, RuntimeError, LookupError, ValueError, TypeError) as error:
         print("context_export: %s" % error, file=sys.stderr)
         return 2
 

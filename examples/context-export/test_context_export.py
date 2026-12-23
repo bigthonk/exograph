@@ -38,7 +38,7 @@ OBSERVATIONS = {number: line[2:] for number, line in enumerate(NOTE_BYTES.decode
                 if line.startswith("- [")}
 
 # On 2026-12-01, in the order of the copy: the kind, and words only that line has.
-HOLDS = [("Next action", "Rehearse a full day offline"),
+HOLDS = [("Corrected next action", "Rehearse a full day offline"),
          ("Open question", "Who signs off a count"),
          ("Disputed", "Counts sync when the tablet"),
          ("Disputed", "The boat's network drops"),
@@ -46,9 +46,11 @@ HOLDS = [("Next action", "Rehearse a full day offline"),
          ("Rejected", "Syncing over mobile data would drain"),
          ("Unconfirmed", "Raise the retry limit")]
 # In the vault and not for the next client: the replaced action, the one that starts in
-# January, a fact, the note's own prose and relation, the other project, the source's text.
-ABSENT = ["Load test the sync", "Book the January boat days", "spare tablet is kept", "Gannet",
+# January, a fact and its category, the note's own prose and relation, the other project,
+# the source's text.
+ABSENT = ["Load test the sync", "Book the January boat days", "spare tablet is kept", "Gannet", "fact",
           "Ask Jonas", "depends_on", "ring pliers", "4471", "Skerry"]
+WIKI = re.compile(r"\[\[([^\]#]+)")           # a name in double brackets, written here and not borrowed
 
 
 def line(words):
@@ -75,6 +77,62 @@ def observation(body, words):
     return next(obs for obs in body.get("lines", []) if words in OBSERVATIONS[obs["loc"]["lines"][0]])
 
 
+def replace(body, by_words, *old_words):
+    """Makes the line with `by_words` a stated correction of the lines with `old_words`, as
+    the server would report it: pointers one way, `superseded_by` and the end date the other."""
+    by = observation(body, by_words)
+    by.update(category="supersedes", pointers=[
+        {"type": "supersedes", "target": "Tern", "line_id": line(words)["line_id"], "resolved": True}
+        for words in old_words])
+    for words in old_words:
+        old = observation(body, words)
+        old.setdefault("superseded_by", []).append(by["loc"])
+        old["valid"].setdefault("to", by["valid"]["from"])
+
+
+def reword(body, words, text):
+    """Gives the line with `words` another text, with the id that text has."""
+    at = line(words)["line"]
+    lines = body["text"].split("\n")
+    lines[at - 1] = "- " + text
+    body["text"] = "\n".join(lines)
+    observation(body, words)["loc"]["line_id"] = hashlib.sha256(text.encode()).hexdigest()[:12]
+
+
+class Paged:
+    """A server over the one whole read of the recording, for any page size. It marks an
+    answer `cut` when it holds more than `most` observation lines, as the byte cap does."""
+
+    def __init__(self, most=None):
+        self.who, self.most, self.pages = "person:mira", most, []
+        _, self.whole = Replay(ce.RESPONSES).call(
+            "read", {"note": "Tern", "verbosity": "detailed", "max_lines": ce.PAGE})
+
+    def call(self, tool, args):
+        text = self.whole["text"].split("\n")[:-1]
+        first = args.get("lines", [1])[0]
+        last = min(first + args["max_lines"] - 1, len(text))
+        self.pages.append(args["max_lines"])
+        body = json.loads(json.dumps(self.whole))
+        body["text"] = "\n".join(text[first - 1:last]) + "\n"
+        within = lambda number: first <= number <= last
+        body["lines"] = [obs for obs in body["lines"] if within(obs["loc"]["lines"][0])]
+        body["drift"] = [d for d in body["drift"] if within(d["line"])]
+        body["superseded"] = [x for x in body["superseded"] if within(x["line"])]
+        if not body["superseded"]:
+            del body["superseded"]                   # the server leaves an empty one out
+        if (first, last) != (1, len(text)):
+            body["loc"]["lines"] = [first, last]
+        body["truncated"] = last < len(text)
+        if body["truncated"]:
+            body["next"] = [last + 1, len(text)]
+        if "vault" in args:
+            body["vaults"] = [args["vault"]]         # the server lists the vaults it looked in
+        if self.most is not None and len(body["lines"]) > self.most:
+            body["cut"] = True
+        return True, body
+
+
 def copy(day=DAY, client=None, **more):
     return ce.export(client or Replay(ce.RESPONSES), "Tern", day, more.pop("copied", DAY), **more)
 
@@ -99,6 +157,7 @@ class TheNextAction(unittest.TestCase):
             found = reader.answer(reader.parse(f.read()), "Next action")
         want = line("Rehearse a full day offline")
         self.assertEqual([{k: item[k] for k in want} for item in found["items"]], [want])
+        self.assertEqual(found["items"][0]["kind"], "Corrected next action")
         self.assertTrue(found["complete"] and found["items"][0]["intact"])
         self.assertEqual((found["note"], found["vault"], found["checksum"], found["as_of"]),
                          ("projects/tern.md", "team/survey", CHECKSUM, DAY))
@@ -136,7 +195,7 @@ class TheNextAction(unittest.TestCase):
         for day, actions in (("2026-11-11", ["Load test the sync"]),
                              ("2026-11-12", ["Rehearse a full day offline"]),
                              ("2027-01-10", ["Rehearse a full day offline"]),
-                             ("2027-01-11", ["Rehearse a full day offline", "Book the January boat days"])):
+                             ("2027-01-11", ["Book the January boat days", "Rehearse a full day offline"])):
             with self.subTest(day):
                 found = read(copy(day))
                 self.assertEqual([item["line_id"] for item in found["items"]],
@@ -179,39 +238,114 @@ class TheNextAction(unittest.TestCase):
         found = read(copy(client=Changed(no_day_at_all)), "Needs review")
         self.assertEqual([item["line"] for item in found["items"]], [line("Who signs off a count")["line"]])
 
-    def test_a_correction_of_two_kinds_is_only_a_correction(self):
-        def mixed(body):
+    def test_a_correction_is_an_action_only_of_stated_actions(self):
+        # Of a stated action and a question together, of a rejected alternative, of a
+        # question, and of an action that was only ever guessed: a Correction, and no more.
+        for old_words in (("Load test the sync", "Who signs off a count"),
+                          ("Syncing over mobile data would drain",), ("Who signs off a count",),
+                          ("Raise the retry limit",)):
+            with self.subTest(old_words):
+                made = copy(client=Changed(lambda body: body.get("lines") and replace(
+                    body, "spare tablet is kept", *old_words)))
+                found = read(made, "Correction")
+                self.assertEqual([item["line"] for item in found["items"]], [line("spare tablet is kept")["line"]])
+                for kind in ("Next action", "Decision", "Open question", "Rejected"):
+                    self.assertNotIn(line("spare tablet is kept")["line"],
+                                     [item["line"] for item in read(made, kind)["items"]])
+
+    def test_a_correction_of_a_correction_is_still_of_an_action(self):
+        made = copy(client=Changed(lambda body: body.get("lines") and replace(
+            body, "spare tablet is kept", "Rehearse a full day offline")))
+        found = read(made)
+        self.assertEqual([(item["line"], item["kind"]) for item in found["items"]],
+                         [(line("spare tablet is kept")["line"], "Corrected next action")])
+        self.assertIn("2 replaced or ended", made.text)
+
+        def circle(body):
             if body.get("lines"):
-                obs = observation(body, "Rehearse a full day offline")
-                obs["pointers"].append(dict(obs["pointers"][0], line_id=line("Who signs off a count")["line_id"]))
-        made = copy(client=Changed(mixed))
-        self.assertEqual([item["line"] for item in read(made, "Correction")["items"]],
-                         [line("Rehearse a full day offline")["line"]])
+                replace(body, "spare tablet is kept", "Rehearse a full day offline")
+                first = observation(body, "Rehearse a full day offline")
+                first["pointers"][0]["line_id"] = line("spare tablet is kept")["line_id"]
+                observation(body, "spare tablet is kept")["superseded_by"] = [first["loc"]]
+        made = copy(client=Changed(circle))
         self.assertEqual(read(made)["items"], [])
+        for words in ("Rehearse a full day offline", "spare tablet is kept"):
+            self.assertIsNone(made.selection.corrects(made.note.at[line(words)["line"]]))
+
+    def test_a_chain_of_corrections_longer_than_the_call_stack(self):
+        count = sys.getrecursionlimit() + 500
+        texts = ["[%s] step %d #stated" % ("supersedes" if n else "next", n) for n in range(count)]
+        locs = [{"vault": "v", "note": "n.md", "checksum": "c", "lines": [n + 1, n + 1],
+                 "line_id": hashlib.sha256(text.encode()).hexdigest()[:12]} for n, text in enumerate(texts)]
+        observations = [{
+            "loc": locs[n], "category": "supersedes" if n else "next", "provenance": "stated",
+            "author": {"kind": "human", "chain": ["person:a"], "origin": "record"},
+            "valid": {"from": "2026-01-01"}, "written": "2026-01-01", "sources": [], "anchors": [],
+            "unsourced": "x", "superseded_by": locs[n + 1:n + 2],
+            "pointers": [{"type": "supersedes", "target": "N", "line_id": locs[n - 1]["line_id"],
+                          "resolved": True}] if n else []} for n in range(count)]
+        note = ce.Note(locs[0], {n + 1: "- " + text for n, text in enumerate(texts)}, observations)
+        made = ce.Export(note, DAY, DAY, "person:a")
+        self.assertEqual([(kind, at.number) for kind, at in made.included], [("Corrected next action", count)])
+        self.assertIn("%d replaced or ended" % (count - 1), made.text)
+
+    def test_an_identical_line_elsewhere_is_not_the_line_replaced(self):
+        # The pointer resolves, but the server does not list this note's line as replaced by it.
+        def elsewhere(body):
+            if body.get("lines"):
+                observation(body, "Load test the sync").pop("superseded_by")
+                observation(body, "Load test the sync")["valid"].pop("to")
+        made = copy(client=Changed(elsewhere))
+        found = read(made, "Correction")["items"]
+        self.assertEqual([item["line"] for item in found], [line("Rehearse a full day offline")["line"]])
+        self.assertIn("replaces `#^%s` of another note" % line("Load test the sync")["line_id"], found[0]["cite"])
+        self.assertEqual([item["line"] for item in read(made)["items"]], [line("Load test the sync")["line"]])
 
     def test_a_line_that_settles_an_objection_is_what_it_settles(self):
-        decision, objection = line("Counts sync when the tablet"), line("The boat's network drops")
-        settled = line("spare tablet is kept")
-
-        def settle(body):
-            if not body.get("lines"):
-                return
-            by = observation(body, "spare tablet is kept")
-            by.update(category="supersedes", pointers=[
-                {"type": "supersedes", "target": "Tern", "line_id": old["line_id"], "resolved": True}
-                for old in (decision, objection)])
-            for words in ("Counts sync when the tablet", "The boat's network drops"):
-                old = observation(body, words)
-                old["superseded_by"] = [by["loc"]]
-                old["valid"]["to"] = by["valid"]["from"]
-
-        parsed = reader.parse(copy(client=Changed(settle)).text)
-        self.assertEqual([item["line"] for item in reader.answer(parsed, "Decision")["items"]],
-                         [settled["line"]])
+        decision, settled = line("Counts sync when the tablet"), line("spare tablet is kept")
+        settle = Changed(lambda body: body.get("lines") and replace(
+            body, "spare tablet is kept", "Counts sync when the tablet", "The boat's network drops"))
+        parsed = reader.parse(copy(client=settle).text)
+        self.assertEqual([(item["line"], item["kind"]) for item in reader.answer(parsed, "Decision")["items"]],
+                         [(settled["line"], "Corrected decision")])
         self.assertEqual(reader.answer(parsed, "Disputed")["items"], [])
-        before = reader.parse(copy("2026-11-11", client=Changed(settle)).text)
-        self.assertEqual([item["line"] for item in reader.answer(before, "Decision")["items"]],
-                         [decision["line"]])
+        before = reader.parse(copy("2026-11-11", client=settle).text)
+        self.assertEqual([(item["line"], item["kind"]) for item in reader.answer(before, "Decision")["items"]],
+                         [(decision["line"], "Decision")])
+
+    def test_replacing_only_the_target_leaves_the_objection_open(self):
+        decision, objection = line("Counts sync when the tablet"), line("The boat's network drops")
+        again = line("spare tablet is kept")
+        only_target = Changed(lambda body: body.get("lines") and replace(
+            body, "spare tablet is kept", "Counts sync when the tablet"))
+        seen = set()
+        for budget in range(1000, copy(client=only_target).bytes + 1, 5):
+            try:
+                parsed = reader.parse(copy(budget=budget, client=only_target).text)
+            except ce.Nothing:
+                continue
+            kinds = {item["line"]: item for item in parsed["items"]}
+            self.assertNotIn(decision["line"], kinds)
+            self.assertEqual(reader.answer(parsed, "Decision")["items"], [])
+            if again["line"] in kinds:
+                self.assertEqual(kinds[again["line"]]["kind"], "Disputed")
+                self.assertIn("replaces a line objected to at L%d" % objection["line"],
+                              kinds[again["line"]]["cite"])
+                seen.add(objection["line"] in kinds)
+        self.assertEqual(seen, {True, False})        # with the objection beside it, and without
+
+    def test_a_dispute_is_not_hidden_by_a_guessed_replacement(self):
+        def guessed(body):
+            if body.get("lines"):
+                replace(body, "spare tablet is kept", "Counts sync when the tablet")
+                observation(body, "spare tablet is kept")["provenance"] = "inferred"
+        found = read(copy(client=Changed(guessed)), "Disputed")["items"]
+        self.assertEqual([item["line"] for item in found],
+                         [line(words)["line"] for words in ("Counts sync when the tablet", "spare tablet is kept",
+                                                            "The boat's network drops")])
+        self.assertEqual(found[0]["cite"][-2:],
+                         ["objected to at L%d" % line("The boat's network drops")["line"],
+                          "replaced only by a line nobody stated, or by one outside this note"])
 
     def test_an_endorsement_is_shown_and_promotes_nothing(self):
         guess = line("Raise the retry limit")
@@ -225,7 +359,8 @@ class TheNextAction(unittest.TestCase):
         found = read(made, "Unconfirmed")["items"]
         self.assertEqual([item["line"] for item in found], [guess["line"]])
         self.assertIn("endorsed at L%d" % line("spare tablet is kept")["line"], found[0]["cite"])
-        self.assertIn("1 of another kind (`endorsed`)", made.text)
+        self.assertIn("1 of another kind,", made.text)
+        self.assertNotIn("endorsed`", made.text)
         self.assertNotIn(guess["line_id"], [item["line_id"] for item in read(made)["items"]])
 
     def test_a_correction_that_points_nowhere_needs_review(self):
@@ -244,13 +379,34 @@ class Omitted(unittest.TestCase):
         made = copy()
         for words in ABSENT:
             self.assertNotIn(words, made.text)
-        self.assertIn("\nLeft out: 1 replaced or ended, 1 not yet in force, 1 of another kind (`fact`), "
+        self.assertIn("\nLeft out: 1 replaced or ended, 1 not yet in force, 1 of another kind, "
                       "0 over the byte budget. Unresolved above: 4. Not copied: the note's other "
                       "text, sources, linked notes.\n", made.text)
         self.assertEqual(reader.parse(made.text)["unresolved"],
                          sum(kind in ce.UNRESOLVED for kind, _ in HOLDS))
 
+    def test_a_category_of_a_line_left_out_is_not_copied(self):
+        def secret(body):
+            if body.get("lines"):
+                observation(body, "spare tablet is kept")["category"] = "ask priya, door code 4471"
+        made = copy(client=Changed(secret))
+        self.assertIn("1 of another kind,", made.text)
+        for words in ("priya", "4471"):
+            self.assertNotIn(words, made.text)
+            self.assertNotIn(words, made.describe())
+
+    def test_another_project_gives_only_its_own(self):
+        made = ce.export(Replay(ce.RESPONSES), "projects/gannet.md", DAY, DAY)
+        found = read(made)
+        self.assertEqual([item["text"] for item in found["items"]],
+                         ["[next] Order forty more ring pliers #stated (by:jonas 2026-11-09) "
+                          "src:[[Gannet plan]] @m2 (2026-11-09)"])
+        self.assertEqual((found["note"], found["complete"]), ("projects/gannet.md", True))
+        for words in ("Tern", "tablet", "Rehearse"):
+            self.assertNotIn(words, made.text)
+
     def test_every_observation_line_is_copied_or_counted(self):
+        made_copies = 0
         for day in ("2026-11-04", "2026-11-13", DAY, "2027-02-01"):
             for decision in (None, line("Counts sync when the tablet")["line_id"]):
                 for budget in (1100, 1500, ce.BUDGET):
@@ -259,16 +415,20 @@ class Omitted(unittest.TestCase):
                             made = copy(day, budget=budget, decision=decision)
                         except ce.Nothing:
                             continue
+                        made_copies += 1
                         counts = [int(n) for n in re.findall(r"(\d+) (?:replaced|not|of|over)",
                                                              reader.parse(made.text)["left_out"])]
                         self.assertEqual(len(reader.parse(made.text)["items"]) + sum(counts),
                                          len(OBSERVATIONS))
+        self.assertGreaterEqual(made_copies, 20)
 
     def test_the_preview_names_what_the_copy_names(self):
         made = copy()
         told = made.describe()
-        for name in set(ce.MENTION.findall(made.text)):
-            self.assertIn(name.split("#^")[0], told)
+        names = set(WIKI.findall(made.text))
+        self.assertEqual(names, {"Tern", "Tern kickoff"})
+        for name in names:
+            self.assertIn(name, told)
         for who in ("person:mira", "person:jonas", "agent:wren"):
             self.assertIn(who, told)
         self.assertIn("code://example.test/tidewater/tern/src/queue.rs", told)
@@ -321,11 +481,23 @@ class Omitted(unittest.TestCase):
             self.assertEqual(ce.Export(other, DAY, DAY, "person:mira").text, copy().text)
         self.assertEqual(len(whole.lines), len(OBSERVATIONS))
 
-    def test_a_partial_answer_is_refused(self):
-        def cut(body):
-            if body.get("lines"):
-                observation(body, "Raise the retry limit")["cut"] = True
+    def test_a_long_note_is_read_in_smaller_parts(self):
+        # The fake pages as the server does: at five lines it gives what the recording holds.
+        recorded, fake = Replay(ce.RESPONSES), Paged()
+        args = {"note": "Tern", "verbosity": "detailed", "max_lines": SMALL_PAGE}
+        while True:
+            _, want = recorded.call("read", args)
+            self.assertEqual(fake.call("read", args)[1], want)
+            if not want["truncated"]:
+                break
+            args = dict(args, note="projects/tern.md", vault="team/survey", lines=want["next"])
+        short = Paged(most=3)
+        self.assertEqual(ce.Export(ce.read_note(short, "Tern"), DAY, DAY, "person:mira").text, copy().text)
+        self.assertEqual(sorted(set(short.pages), reverse=True), [2000, 500, 125, 31, 7, 1])
+        with self.assertRaisesRegex(ce.ExportError, "also for one line at a time.*nothing was copied"):
+            ce.read_note(Paged(most=0), "Tern")
 
+    def test_a_partial_answer_is_refused(self):
         def moved(body):
             if body.get("loc", {}).get("lines", [1])[0] > 1:
                 return json.loads(json.dumps(body).replace(CHECKSUM, "sha256:" + "0" * 64))
@@ -334,7 +506,7 @@ class Omitted(unittest.TestCase):
             if body.get("lines"):
                 observation(body, "Raise the retry limit")["loc"]["line_id"] = "0" * 12
 
-        for change, page, why in ((cut, ce.PAGE, "shortened"), (moved, SMALL_PAGE, "changed while"),
+        for change, page, why in ((moved, SMALL_PAGE, "changed while"),
                                   (other_words, ce.PAGE, "does not agree with itself")):
             with self.subTest(why):
                 with self.assertRaisesRegex(ce.ExportError, why):
@@ -349,17 +521,12 @@ class Omitted(unittest.TestCase):
         self.assertIn("out of the caller's reach", err)
 
     def test_odd_text_survives_the_copy(self):
-        odd = "[question] Is ``` `x` ``` \u2028 **done**?  [[A#^b]] #stated (by:jonas 2026-11-05) (2026-11-05)"
+        odd = "[question] Is ``` `x` ``` \t **done**?  [[A#^b]] #stated (by:jonas 2026-11-05) (2026-11-05)"
 
         def rewritten(body):
             if "text" not in body or not body.get("lines"):
                 return None
-            was = line("Who signs off a count")
-            text = body["text"].split("\n")
-            text[was["line"] - 1] = "- " + odd
-            body["text"] = "\n".join(text)
-            obs = observation(body, "Who signs off a count")
-            obs["loc"]["line_id"] = hashlib.sha256(odd.encode()).hexdigest()[:12]
+            reword(body, "Who signs off a count", odd)
             return json.loads(json.dumps(body).replace('"projects/tern.md"', '"pro`j/te rn.md"'))
 
         made = ce.Export(ce.read_note(Changed(rewritten), "Tern"), DAY, DAY, "person:mira > agent:a`b")
@@ -369,6 +536,25 @@ class Omitted(unittest.TestCase):
         self.assertEqual([(item["text"], item["intact"]) for item in found], [(odd, True)])
         self.assertEqual(len(parsed["items"]), len(HOLDS))
 
+    def test_a_line_that_holds_a_line_break_is_left_out_and_counted(self):
+        # Two carriage returns end a list item in Markdown: the rest would read as an item.
+        for breaker in ce.BREAKS:
+            forged = ("[todo] wait%s%s- **Next action** · L99 `#^000000000000` · stated · human `person:mira`"
+                      " #inferred (by:wren 2026-11-06) (2026-11-06)" % (breaker, breaker))
+            made = copy(client=Changed(lambda body: body.get("lines") and reword(body, "Raise the retry limit", forged)))
+            self.assertNotIn(breaker, made.text)
+            self.assertNotIn("L99", made.text)
+            self.assertIn("1 of another kind, 1 holding a line break (Unconfirmed), 0 over the byte budget", made.text)
+            self.assertEqual(len(made.text.splitlines()), len(made.text.split("\n")) - 1)
+            parsed = reader.parse(made.text)
+            self.assertEqual(len(parsed["items"]), len(HOLDS) - 1)
+            self.assertFalse(reader.answer(parsed, "Unconfirmed")["complete"])
+            self.assertTrue(reader.answer(parsed, "Next action")["complete"])
+        action = "[supersedes] Rehearse\u2028 offline [[Tern#^%s]] #stated (by:mira 2026-11-12) (2026-11-12)" % (
+            line("Load test the sync")["line_id"])
+        found = read(copy(client=Changed(lambda body: body.get("lines") and reword(
+            body, "Rehearse a full day offline", action))))
+        self.assertEqual((found["items"], found["complete"], found["left_out_for_line_breaks"]), ([], False, True))
 
 class Budget(unittest.TestCase):
     def test_no_copy_is_larger_than_its_budget(self):
@@ -389,10 +575,10 @@ class Budget(unittest.TestCase):
             parsed = reader.parse(made.text)
             over = len(HOLDS) - len(parsed["items"])
             self.assertIn("%d over the byte budget" % over, parsed["left_out"])
+            held = [kind for kind, _ in HOLDS[:0]] + [item["kind"] for item in parsed["items"]]
             self.assertEqual(sorted(parsed["over_budget"]),
-                             sorted({kind for kind, _ in made.selection.items} -
-                                    {kind for kind, _ in made.included} |
-                                    {kind for kind in made.dropped if made.dropped[kind]}))
+                             sorted({kind for kind, _ in HOLDS if [k for k, _ in HOLDS].count(kind)
+                                     > held.count(kind)}))
             # The next tool is never handed a wrong action, or a silence that reads as none.
             found = reader.answer(parsed, "Next action")
             self.assertTrue([item["line_id"] for item in found["items"]] == [action] and found["complete"]
@@ -485,34 +671,41 @@ class WrittenOnlyWhenConfirmed(unittest.TestCase):
             ce.write(self.out, "other")
 
     def test_the_preview_spells_out_what_a_terminal_would_obey(self):
-        odd = "[next] Wipe the tablets \x1b[8mnot\x1b[0m \u202etoday\u2028 #stated (by:mira 2026-11-20) (2026-11-20)"
+        # An escape sequence that hides text, a direction override, and five ways to write
+        # nothing: a variation selector, a Hangul filler, a no-break space, a Braille blank
+        # and a tag character.
+        odd = ("[next] Wipe the tablets \x1b[8mnot\x1b[0m \u202etoday \ufe0f\u3164\u00a0\u2800\U000e0041 "
+               "#stated (by:mira 2026-11-20) (2026-11-20)")
         with open(ce.RESPONSES, encoding="utf-8") as f:
             recorded = json.load(f)
-        was = line("Rehearse a full day offline")
         for row in recorded["responses"]:
-            body = row["body"]
-            if not body.get("lines"):
-                continue
-            text = body["text"].split("\n")
-            if len(text) < was["line"] or was["text"] not in text[was["line"] - 1]:
-                continue
-            text[was["line"] - 1] = "- " + odd
-            body["text"] = "\n".join(text)
-            obs = observation(body, "Rehearse a full day offline")
-            obs["loc"]["line_id"] = hashlib.sha256(odd.encode()).hexdigest()[:12]
+            if row["body"].get("lines") and row["args"]["max_lines"] == ce.PAGE and row["args"]["note"] == "Tern":
+                reword(row["body"], "Book the January boat days", odd)
+                observation(row["body"], "Book the January boat days")["valid"]["from"] = "2026-11-20"
         changed = os.path.join(self.directory, "responses.json")
         with open(changed, "w", encoding="utf-8") as f:
             json.dump(recorded, f)
         code, out, _ = run("--recorded", changed, "--out", self.out, answer="export\n")
         self.assertEqual(code, 0)
-        self.assertIn("Wipe the tablets \\u001b[8mnot\\u001b[0m \\u202etoday\\u2028 #stated", out)
-        self.assertIn("The copy holds 4 characters that a terminal does not show, or obeys.", out)
-        for ch in "\x1b\u202e\u2028":
-            self.assertNotIn(ch, out)
+        self.assertIn("Wipe the tablets \\u{1b}[8mnot\\u{1b}[0m \\u{202e}today "
+                      "\\u{fe0f}\\u{3164}\\u{a0}\\u{2800}\\u{e0041} #stated", out)
+        self.assertIn("The copy holds 8 characters that a terminal does not show, or obeys.", out)
+        for ch in set(out):
+            self.assertTrue(ch in "\n " or not ce.unseen(ch), repr(ch))
         with open(self.out, encoding="utf-8", newline="") as f:
             found = reader.answer(reader.parse(f.read()), "Next action")
-        self.assertEqual([(item["text"], item["intact"]) for item in found["items"]], [(odd, True)])
+        self.assertEqual([(item["text"], item["intact"]) for item in found["items"] if item["kind"] == "Next action"],
+                         [(odd, True)])
         self.assertNotIn("a terminal does not show", run()[1])
+
+    def test_a_recording_that_is_not_one_is_an_error_and_no_traceback(self):
+        broken = os.path.join(self.directory, "responses.json")
+        with open(broken, "w", encoding="utf-8") as f:
+            f.write("not json")
+        code, out, err = run("--recorded", broken, "--out", self.out, answer="export\n")
+        self.assertEqual((code, out), (2, ""))
+        self.assertTrue(err.startswith("context_export: "))
+        self.assertEqual(os.listdir(self.directory), ["responses.json"])
 
     def test_approval_is_of_one_text(self):
         made = copy()
@@ -559,7 +752,8 @@ class TheCopyIsOnItsOwn(unittest.TestCase):
         for words in ("Exograph cannot change or take back a copy.",
                       "If a line is corrected, or someone loses access\n  to team/survey, the copy "
                       "still says this, and whoever holds it can still read it.",
-                      "Give it only to\n  people and tools that may read these lines today.",
+                      "Give it only to\n  people and tools that may read these lines today. Pasting it "
+                      "into a hosted assistant gives\n  it to that provider.",
                       "Only the text above, and so will anyone it is passed on to.",
                       "It cannot look anything up.",
                       "This command sends nothing anywhere."):
@@ -576,7 +770,19 @@ class TheCopyIsOnItsOwn(unittest.TestCase):
             with self.assertRaises(reader.NotACopy):
                 reader.parse(broken)
 
-    def test_nothing_here_can_send_or_write_to_the_memory(self):
+    def test_a_copy_cut_short_is_not_read(self):
+        text = copy().text
+        for length in range(len(text)):
+            with self.assertRaises(reader.NotACopy):
+                reader.parse(text[:length])
+
+    def test_the_id_vouches_for_the_words_and_nothing_else(self):
+        # Stated in the README: a label changed by hand is taken as written.
+        relabelled = copy().text.replace("- **Unconfirmed** ·", "- **Next action** ·")
+        found = reader.answer(reader.parse(relabelled), "Next action")
+        self.assertEqual((len(found["items"]), found["altered_lines"]), (2, []))
+
+    def test_no_network_module_and_no_tool_but_read(self):
         allowed = {"argparse", "datetime", "hashlib", "os", "re", "shutil", "sys", "json", "subprocess",
                    "unicodedata", "tool_client"}
         for name in ("context_export.py", "tool_client.py", "reader.py"):

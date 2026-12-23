@@ -4,7 +4,7 @@ Lines of `projects/tern.md`, vault `team/survey`, revision `sha256:b74eaf0a4ceec
 
 **This copy does not follow the memory.** Later corrections, and changes to who may read `team/survey`, do not reach it. Check a line by its number and id before acting on it.
 
-- **Next action** · L20 `#^aea5d5944a75` · stated · human `person:mira` (no author record) · holds from 2026-11-12 · replaces L16
+- **Corrected next action** · L20 `#^aea5d5944a75` · stated · human `person:mira` (no author record) · holds from 2026-11-12 · replaces L16
   ` [supersedes] Rehearse a full day offline on the spare tablet before any load test [[Tern#^af4ef2ae67c7]] #stated (by:mira 2026-11-12) (unsourced - owner fiat, standup 2026-11-12) (2026-11-12) `
 - **Open question** · L17 `#^f05691c898ea` · stated · human `person:jonas` (no author record) · holds from 2026-11-05
   ` [question] Who signs off a count that was edited after it synced? #stated (by:jonas 2026-11-05) src:[[Tern kickoff]] @m5 (2026-11-05) `
@@ -19,4 +19,4 @@ Lines of `projects/tern.md`, vault `team/survey`, revision `sha256:b74eaf0a4ceec
 - **Unconfirmed** · L19 `#^346264af85d8` · inferred · AI `agent:wren` (no author record) · holds from 2026-11-06
   ` [todo] Raise the retry limit to ten #inferred (by:wren 2026-11-06) src:[[Tern kickoff]] @m3 (2026-11-06) `
 
-Left out: 1 replaced or ended, 1 not yet in force, 1 of another kind (`fact`), 0 over the byte budget. Unresolved above: 4. Not copied: the note's other text, sources, linked notes.
+Left out: 1 replaced or ended, 1 not yet in force, 1 of another kind, 0 over the byte budget. Unresolved above: 4. Not copied: the note's other text, sources, linked notes.
