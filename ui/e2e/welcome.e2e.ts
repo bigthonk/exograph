@@ -3,10 +3,48 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import type { Page } from '@playwright/test';
+
 import { vaultDigest } from './support/disk.ts';
 import { removeRoot, run, startUi, sync, tempRoot, type UiServer } from './support/exograph.ts';
-import { expect, expectAccessible, open, test } from './support/test.ts';
+import { expect, expectAccessible, open, recordApi, test } from './support/test.ts';
 import { CONFIG } from './support/vaults.ts';
+
+const privateNote = /person\/bob|budget\.md|Private budget|Budget approved/i;
+
+async function expectPrivateNoteHidden(page: Page) {
+  await expect(page.locator('body')).not.toContainText(privateNote);
+}
+
+async function trySample(page: Page) {
+  const sample = page.getByRole('button', { name: 'Try the sample' });
+  await expect(sample).toBeVisible();
+  await expectPrivateNoteHidden(page);
+  await expectAccessible(page, 'First run');
+
+  await page.keyboard.press('Tab');
+  await expect(sample).toBeFocused();
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Sample memory' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Change to Wednesday' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(dialog.getByText('Superseded')).toBeVisible();
+  await expect(dialog.getByText('We ship on Thursdays.')).toBeVisible();
+  await expect(dialog.getByText(/We ship on Wednesdays/)).toBeVisible();
+  await expect(dialog.getByText(/Mira · Stated · Release meeting/)).toBeVisible();
+  await expectPrivateNoteHidden(page);
+  await expectAccessible(page, 'Sample correction');
+  await page.keyboard.press('Tab');
+  await expect(dialog.getByRole('button', { name: 'Reset sample' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(dialog.getByText(/We ship on Wednesdays/)).toHaveCount(0);
+  await expect(dialog.getByText(/Mira · Stated · Release meeting/)).toHaveCount(0);
+  await expectPrivateNoteHidden(page);
+  await expect(dialog.getByText('We ship on Thursdays.')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(sample).toBeFocused();
+}
 
 test('a clean install opens the welcome screen through the usual sign-in link', async ({
   page,
@@ -20,6 +58,7 @@ test('a clean install opens the welcome screen through the usual sign-in link', 
     await expect(page.getByRole('heading', { name: 'Welcome to Exograph' })).toBeVisible();
     await expect(page).toHaveURL(/\/atlas$/);
     await expect(page.getByRole('button', { name: 'New note' })).toBeVisible();
+    await trySample(page);
   } finally {
     await server?.stop();
     removeRoot(root);
@@ -44,29 +83,9 @@ test('first run by keyboard, reset leaves real vaults alone, existing memory ope
     expect(before).toHaveProperty(['person/bob/budget.md']);
     const alice = await startUi(root, 'person:alice');
     servers.push(alice);
+    const seen = recordApi(page);
     await open(page, alice, '/');
-    const sample = page.getByRole('button', { name: 'Try the sample' });
-    await expect(sample).toBeVisible();
-    await expect(page.getByText('Private budget')).toHaveCount(0);
-    await expectAccessible(page, 'First run');
-
-    await page.keyboard.press('Tab');
-    await expect(sample).toBeFocused();
-    await page.keyboard.press('Enter');
-    const dialog = page.getByRole('dialog', { name: 'Sample memory' });
-    await expect(dialog).toBeVisible();
-    await expect(dialog.getByRole('button', { name: 'Change to Wednesday' })).toBeFocused();
-    await page.keyboard.press('Enter');
-    await expect(dialog.getByText('Superseded')).toBeVisible();
-    await expect(dialog.getByText('We ship on Thursdays.')).toBeVisible();
-    await expectAccessible(page, 'Sample correction');
-    await page.keyboard.press('Tab');
-    await expect(dialog.getByRole('button', { name: 'Reset sample' })).toBeFocused();
-    await page.keyboard.press('Enter');
-    await expect(dialog.getByText(/We ship on Wednesdays/)).toHaveCount(0);
-    await expect(dialog.getByText('We ship on Thursdays.')).toBeVisible();
-    await page.keyboard.press('Escape');
-    await expect(sample).toBeFocused();
+    await trySample(page);
     expect(vaultDigest(root)).toEqual(before);
 
     await page.keyboard.press('Tab');
@@ -85,11 +104,16 @@ test('first run by keyboard, reset leaves real vaults alone, existing memory ope
     await expect(page.getByRole('heading', { level: 1, name: 'Atlas' })).toBeFocused();
     expect(vaultDigest(root)).toEqual(before);
 
+    await expectPrivateNoteHidden(page);
+    const answers = await seen.answers();
+    expect(answers.some(({ url, body }) => url === '/api/status' && body.length > 0)).toBe(true);
+    for (const { body } of answers) expect(body).not.toMatch(privateNote);
+
     const bob = await startUi(root, 'person:bob');
     servers.push(bob);
     await open(page, bob, '/');
     await expect(page.getByRole('treeitem', { name: /^person\/bob, 1 note/ })).toBeVisible();
-    await expect(sample).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Try the sample' })).toHaveCount(0);
   } finally {
     await Promise.all(servers.map((server) => server.stop()));
     removeRoot(root);

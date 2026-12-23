@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
 
@@ -36,9 +36,13 @@ it('welcome-1: offers three ways to start and a keyboard path back to the Atlas'
   const calls = client.calls.slice();
   await user.keyboard('{Enter}');
   expect(screen.getByText('Superseded')).toBeVisible();
+  expect(screen.getByText(/We ship on Wednesdays/)).toBeVisible();
+  expect(screen.getByText(/Mira · Stated · Release meeting/)).toBeVisible();
   await user.tab();
   await user.keyboard('{Enter}');
   expect(screen.queryByText('Superseded')).toBeNull();
+  expect(screen.queryByText(/We ship on Wednesdays/)).toBeNull();
+  expect(screen.queryByText(/Mira · Stated · Release meeting/)).toBeNull();
   expect(client.calls).toEqual(calls);
   await user.keyboard('{Escape}');
   expect(sample).toHaveFocus();
@@ -63,21 +67,55 @@ it.each([
   expect(screen.queryByText('Try the sample')).toBeNull();
 });
 
-it('waits for a new local catalog before deciding whether the root is empty', async () => {
-  let ready = false;
+it('waits for a slow local catalog retry without superseding its answer', async () => {
+  let attempts = 0;
   const client = graphClient({
     answer: () => {
-      if (!ready) {
-        ready = true;
-        throw new ApiError(409, 'not_indexed', 'Creating the catalog');
-      }
-      return empty;
+      attempts += 1;
+      if (attempts === 1) throw new ApiError(409, 'not_indexed', 'Creating the catalog');
+      // Slower than the next retry delay.
+      return new Promise<typeof empty>((resolve) => setTimeout(() => resolve(empty), 950));
     },
     tools: { status: fresh },
   });
   renderApp(client);
-  expect(await screen.findByText('Try the sample')).toBeVisible();
-  expect(client.graphCalls.length).toBeGreaterThan(1);
+  expect(await screen.findByText('Try the sample', {}, { timeout: 3500 })).toBeVisible();
+  expect(attempts).toBe(2);
+});
+
+it('keeps a refused date visible after falling back to an empty Atlas at Now', async () => {
+  const client = graphClient({
+    answer: (query) => {
+      if (query.as_of) throw new ApiError(400, 'invalid_argument', 'as_of must be a day');
+      return empty;
+    },
+    tools: { status: fresh },
+  });
+  const router = renderApp(client, '/atlas?as_of=main');
+  await waitFor(() => expect(router.state.location.search).toBe(''));
+  expect(await screen.findByText('No notes you can read yet.')).toBeVisible();
+  expect(screen.getByRole('alert')).toHaveTextContent('as_of must be a day');
+  expect(client.calls.some((call) => call.tool === 'status')).toBe(false);
+});
+
+it('checks status afresh when returning from a filtered Atlas', async () => {
+  const client = graphClient({ answer: () => empty, tools: { status: fresh } });
+  const router = renderApp(client);
+  await screen.findByText('Try the sample');
+  await act(() => router.navigate('/atlas?vault=eng'));
+  let resolveStatus: (data: typeof STATUS) => void = () => undefined;
+  const status = new Promise<typeof STATUS>((resolve) => {
+    resolveStatus = resolve;
+  });
+  const call = vi.spyOn(client, 'call').mockReturnValue(status);
+  await act(() => router.navigate('/atlas'));
+  expect(call).toHaveBeenCalled();
+  expect(screen.queryByText('Try the sample')).toBeNull();
+  await act(async () => {
+    resolveStatus(STATUS);
+    await status;
+  });
+  expect(screen.queryByText('Try the sample')).toBeNull();
 });
 
 it('leaves a deep link alone even with no derived notes', async () => {
@@ -96,11 +134,14 @@ it('keeps session failures in the existing sign-in flow', async () => {
 
 it('offers retry, never a sample, while the root is unreachable', async () => {
   const client = graphClient({ answer: () => empty, tools: { status: fresh } });
-  vi.spyOn(client, 'call').mockRejectedValueOnce(new ApiError(0, 'network', 'Offline'));
+  const call = vi.spyOn(client, 'call').mockRejectedValue(new ApiError(0, 'network', 'Offline'));
   renderApp(client);
   const alert = await screen.findByRole('alert');
   expect(alert).toHaveTextContent('Offline');
+  expect(screen.queryByText('No notes you can read yet.')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'New note' })).toBeNull();
   expect(screen.queryByText('Try the sample')).toBeNull();
+  call.mockRestore();
   await userEvent.click(within(alert).getByRole('button', { name: 'Try again' }));
   expect(await screen.findByText('Try the sample')).toBeVisible();
 });

@@ -1,11 +1,14 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
 
+import { useToolQuery } from '../api/hooks';
 import { useReadySession } from '../app/session-context';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
 import { CompassIcon, MonitorIcon, NewNoteIcon } from '../components/icons';
 import { Page } from '../components/Page';
+import { ServerError } from '../components/RetryLater';
+import { LoadingState } from '../components/states';
 import { isSinglePerson } from '../inspector/gate';
 import { useOverlay } from '../keyboard/useOverlay';
 import { Sample } from './Sample';
@@ -91,8 +94,33 @@ function BringNotes() {
   );
 }
 
-/** Mounted inside the signed-in frame on an empty, current Atlas. */
-export function Welcome({ onOpenAtlas }: { onOpenAtlas: () => void }) {
+/** Graph counts derived notes only. Mount a fresh status query on each empty
+ * overview so an earlier visit cannot hide newly indexed sources or repos. */
+export function Welcome({
+  onOpenAtlas,
+  children,
+}: {
+  onOpenAtlas: () => void;
+  children: ReactNode;
+}) {
+  const { data, error, loading, reload } = useToolQuery('status', {});
+  if (error || loading || !data) {
+    return (
+      <Page title="Atlas">
+        {error ? (
+          <ServerError error={error} onRetry={reload} />
+        ) : (
+          <LoadingState label="Checking memory" />
+        )}
+      </Page>
+    );
+  }
+  const { notes, skipped } = data.vault;
+  if (notes || skipped.unreadable || skipped.oversize || data.totals.repos) return children;
+  return <WelcomeScreen onOpenAtlas={onOpenAtlas} />;
+}
+
+function WelcomeScreen({ onOpenAtlas }: { onOpenAtlas: () => void }) {
   const session = useReadySession();
   const navigate = useNavigate();
   const [action, setAction] = useState<Action | null>(null);
