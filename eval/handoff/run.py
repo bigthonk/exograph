@@ -233,6 +233,8 @@ def ask_and_score(binary, case, work):
         expected.answers(control, earlier, days), bare["answers"]).items() for p in ps]
     problems += missed(expected.hits(root, case, days), first["answers"])
     problems += missed(expected.hits(control, earlier, days), bare["answers"])
+    problems += misplaced(expected.superseded(root, case, days), first["answers"])
+    problems += misplaced(expected.superseded(control, earlier, days), bare["answers"])
     problems += ["reader: " + v for v in first["violations"]] + ["control reader: " + v for v in bare["violations"]]
 
     rows = [{"id": a["id"], "text": q["text"], "right": not wrong[a["id"]],
@@ -253,13 +255,19 @@ def missed(want, answers):
             for a in answers if set(want[a["id"]]) - set(a["held"])]
 
 
+def misplaced(want, answers):
+    """Lines the reader came across that are said to be superseded by others than they are."""
+    return ["%s: line %s is superseded by %r, not by %r" % (a["id"], line, want.get(line), by)
+            for a in answers for line, by in a["superseded"].items() if want.get(line) != by]
+
+
 def show(result):
     case = result["case"]
     if "questions" not in result:
         print("%s: not scored" % (case.get("id") if isinstance(case, dict) else "a case that is no object"))
     else:
         print("%s: %d writer sessions, then %s for %s" % (
-            case["id"], len(case["sessions"]), case["reader"]["as"], " > ".join(case["reader"]["for"]) or "itself"))
+            case.get("id"), len(case["sessions"]), case["reader"]["as"], " > ".join(case["reader"]["for"]) or "itself"))
     for r in result.get("questions", []):
         print("  %-5s %-56s %2d calls %7d bytes   control %s" % (
             "right" if r["right"] else "WRONG", r["text"][:56], r["calls"], r["response_bytes"],

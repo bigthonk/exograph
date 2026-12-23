@@ -44,7 +44,7 @@ def holding(case, question):
 
 
 def verbatim(l):
-    """A planted line without what the reader leaves out: links and the stamp."""
+    """A planted line without what the reader leaves out: links, the stamp and what follows."""
     return "[%s] %s #%s" % (l["category"], l["text"].replace("{replaces}", ""), l["provenance"])
 
 
@@ -71,11 +71,14 @@ def check_case(case):
         problems.append("fewer than five questions, or none whose answer is unknown")
     if not any(corrections[0] in q["expect"] for q in case["questions"]):
         problems.append("no question asks for the corrected decision")
+    # The control asks the same questions of the case without its last session.
+    for name, asked_of in (("", case), ("control: ", before_the_correction(case))):
+        for q in asked_of["questions"]:
+            held = current(holding(asked_of, q["text"]), asked_of)
+            if held != set(q["expect"]):
+                problems.append("%s%s: the texts answer %r, the case expects %r" % (
+                    name, q["id"], sorted(held), sorted(q["expect"])))
     for q in case["questions"]:
-        held = current(holding(case, q["text"]), case)
-        if held != set(q["expect"]):
-            problems.append("%s: the texts answer %r, the case expects %r" % (
-                q["id"], sorted(held), sorted(q["expect"])))
         if not q["expect"]:
             asked = set(reader.words(q["text"]))
             stored = {w for l in by_key.values() for w in reader.words(verbatim(l))}
@@ -134,7 +137,8 @@ def planted(root, case, days):
         if "replaces" in l:
             old = out[l["replaces"]]
             text = text.replace("{replaces}", "[[%s#^%s]]" % (note_titles[old["place"]["note"]], old["line_id"]))
-            replaces = [{"line_id": old["line_id"], "place": old["place"]}]
+            replaces = [{"line_id": old["line_id"], "place": old["place"],
+                         "valid": {"from": old["date"], "to": l["date"]}}]
         cited, tail = [], ")"
         for c in l["sources"]:
             source = sources[c["title"]]
@@ -171,6 +175,16 @@ def answers(root, case, days):
     """question id -> the citations a right answer gives; empty for the unknown."""
     lines = planted(root, case, days)
     return {q["id"]: [lines[k] for k in q["expect"]] for q in case["questions"]}
+
+
+def superseded(root, case, days):
+    """line id -> the ids of the lines that supersede it, for every planted line."""
+    lines = planted(root, case, days)
+    out = {l["line_id"]: [] for l in lines.values()}
+    for l in lines.values():
+        for old in l["replaces"]:
+            out[old["line_id"]].append(l["line_id"])
+    return {k: sorted(v) for k, v in out.items()}
 
 
 def hits(root, case, days):

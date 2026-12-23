@@ -89,6 +89,8 @@ class Cases(unittest.TestCase):
         # A second line that answers the first question, and an unknown nothing could tempt.
         refused(lambda c: lines(c, 0)[1].update(text="The Juniper launch day was never Monday"), "current: ")
         refused(lambda c: c["questions"][4].update(text="What is the Juniper launch zebra?"), "nothing tempts")
+        # Fit with the correction and not without it: the control would have no answer.
+        refused(lambda c: lines(c, 0)[0].update(text="We ship Juniper on Thursday"), "control: current: ")
 
 
 class Expected(unittest.TestCase):
@@ -113,10 +115,12 @@ class Expected(unittest.TestCase):
         self.assertEqual(case, public())
 
     def test_links_and_stamps_are_not_a_lines_own_words(self):
-        line = "- [fact] Spruce is late #hunch (by:alice@933df6c9 2026-12-05) src:[[Juniper sync]] @m1"
+        line = ("- [fact] Spruce is late #hunch (by:alice@933df6c9 2026-12-05) src:[[Juniper sync]] @m1 "
+                "src:[[Juniper chat]] @m2 (2026-12-01)")
         self.assertTrue(reader.holds(line, "What about Spruce is only a hunch?"))
         self.assertFalse(reader.holds(line, "Is Juniper late?"))
-        self.assertFalse(reader.holds(line, "Is alice late?"))
+        for word in ("alice", "src", "m1", "m2", "2026", "01"):
+            self.assertFalse(reader.holds(line, "Is %s late?" % word), word)
 
 
 class Score(unittest.TestCase):
@@ -127,6 +131,7 @@ class Score(unittest.TestCase):
             self.want = expected.answers(root, self.case, DAYS)
             self.lines = expected.planted(root, self.case, DAYS)
             self.hits = expected.hits(root, self.case, DAYS)
+            self.superseded = expected.superseded(root, self.case, DAYS)
         self.right = [{"id": q, "lines": copy.deepcopy(lines), "held": self.hits[q], "passed_over": 3}
                       for q, lines in self.want.items()]
 
@@ -153,6 +158,7 @@ class Score(unittest.TestCase):
 
         change("current", lambda l: l.update(line_id=self.lines["decision"]["line_id"]))
         change("current", lambda l: l.update(replaces=[]))
+        change("current", lambda l: l["replaces"][0]["valid"].pop("to"))
         change("current", lambda l: l["by"].update(chain=["person:alice", "agent:claude-code"]))
         change("unresolved", lambda l: l.update(provenance="stated"))
         change("unresolved", lambda l: l["by"].pop("model"))
@@ -184,6 +190,14 @@ class Score(unittest.TestCase):
         self.answer("current")["held"] = [self.lines["decision"]["line_id"]]
         self.assertEqual(self.wrong(), [])
         self.assertEqual(len(run.missed(self.hits, self.right)), 1)
+
+    def test_no_line_met_may_be_called_superseded_by_another_than_its_own(self):
+        old, new, other = (self.lines[k]["line_id"] for k in ("decision", "correction", "other-budget"))
+        self.assertEqual({k: v for k, v in self.superseded.items() if v}, {old: [new]})
+        answer = {"id": "next", "superseded": {old: [new], other: []}}
+        self.assertEqual(run.misplaced(self.superseded, [answer]), [])
+        answer["superseded"][other] = [new]
+        self.assertEqual(len(run.misplaced(self.superseded, [answer])), 1)
 
     def test_a_question_left_out_is_an_error(self):
         with self.assertRaises(RuntimeError):

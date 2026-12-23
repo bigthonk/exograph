@@ -16,8 +16,8 @@ The rule it answers by is fixed and the same for every question:
 
 1. Search the notes for the question's words, without the stop words below.
 2. Keep the observation lines that themselves hold every one of those words. A line's
-   words are its category, its text and its provenance tag; links and the stamp are left
-   out, so citing a note called "Juniper sync" does not make a line about Juniper.
+   words are its category, its text and its provenance tag; links, the stamp and what
+   follows it (sources, date) are left out, so citing a note called "Juniper sync" does not make a line about Juniper.
 3. Where a line has been superseded, go to the line that supersedes it, to the end.
 4. Cite each line that is left: where it is, who wrote it and for whom, its provenance,
    the line it replaced, and the source message behind it, each read from the server.
@@ -39,7 +39,8 @@ import mcp  # noqa: E402
 
 STOP = frozenset("a about an and as at by do does for from has have in is it its of on only or our "
                  "still that the their there this to was we were what when which who why with".split())
-LINK_OR_STAMP = re.compile(r"\[\[.*?\]\]|\(by:[^)]*\)")
+# A canonical line is category, text, provenance, stamp, sources, date (docs/CONTRACT.md 4.2).
+LINK_OR_TAIL = re.compile(r"\[\[.*?\]\]|\(by:[^)]*\).*")
 LIMIT = 120         # seconds for one session: it takes about one
 MAX_PAGES = 20      # of one search; a cursor that never ends is an error
 MAX_LINES = 2000    # the most `read` serves in one answer (docs/contract/tools-v2.json)
@@ -51,7 +52,7 @@ def words(text):
 
 def holds(line, question):
     """Whether an observation line, verbatim, holds every word of the question."""
-    return set(words(question)) <= set(words(LINK_OR_STAMP.sub(" ", line)))
+    return set(words(question)) <= set(words(LINK_OR_TAIL.sub(" ", line)))
 
 
 class Wire:
@@ -144,7 +145,8 @@ class Reader:
         for p in line["pointers"]:
             if p["type"] == "supersedes":
                 old = self.line(loc["vault"], p["target"], p["line_id"]) if p["resolved"] else None
-                replaces.append({"line_id": p["line_id"], "place": self.place(old["loc"]) if old else None})
+                replaces.append({"line_id": p["line_id"], "place": self.place(old["loc"]) if old else None,
+                                 "valid": old.get("valid") if old else None})
         return {
             "line_id": loc["line_id"], "place": self.place(loc), "category": line["category"],
             "provenance": line["provenance"], "by": line["author"],
@@ -172,6 +174,11 @@ class Reader:
                 [self.verbatim(loc["vault"], loc["note"], read["loc"]["lines"][0])]):
             self.disagreements.append("line %s: search says %s, read says %s" % (
                 loc["line_id"], json.dumps(hit), json.dumps(read)))
+
+    def superseded(self):
+        """Every line of the notes read for this question, and the lines said to supersede it."""
+        return {x["loc"]["line_id"]: sorted(l["line_id"] for l in x.get("superseded_by") or [])
+                for body in self.notes.values() for x in body.get("lines") or []}
 
     def answer(self, question):
         """The lines that answer the question, the ids of the lines `search` gave that hold
@@ -221,7 +228,8 @@ def main():
         out = []
         for q in task["questions"]:
             lines, held, passed_over = reader.answer(q)
-            out.append({"lines": lines, "held": held, "passed_over": passed_over, "calls": reader.calls})
+            out.append({"lines": lines, "held": held, "passed_over": passed_over,
+                        "superseded": reader.superseded(), "calls": reader.calls})
     finally:
         code = server.close()
         timer.cancel()
