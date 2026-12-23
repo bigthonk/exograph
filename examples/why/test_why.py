@@ -3,6 +3,7 @@
 import hashlib
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -47,10 +48,16 @@ class GardenWalk(unittest.TestCase):
     def test_cited_and_served(self):
         for options in ([], ["--markdown"]):
             report = self.report("person:alice", *options)
-            for value in ("Water the beds before eight.", self.line, "agent:scout",
-                          "person:alice > agent:scout", "2026-02-04", "inferred",
-                          "schedule.md", self.new):
+            for value in ("Water the beds before eight.", self.line, "schedule.md", self.new):
                 self.assertIn(value, report)
+            stamp = re.search(r"\(by:scout@([a-f0-9]{8}) (\d{4}-\d\d-\d\d)\)", report)
+            self.assertIsNotNone(stamp)
+            rows = [row.strip() for row in report.splitlines()]
+            self.assertIn(f"Author  agent:scout (ai, record, local identity, id {stamp[1]})", rows)
+            self.assertIn("Acting chain  person:alice > agent:scout", rows)
+            self.assertIn("Observation date  2026-02-04", rows)
+            self.assertIn("Written  " + stamp[2], rows)
+            self.assertIn("Provenance  inferred", rows)
             if options:
                 self.assertIn("## Explicit citations", report)
             before, served = report.split("Served to the writer’s session")
@@ -109,6 +116,10 @@ class Pages(unittest.TestCase):
             [dict(self.read, cut=True)],
             [dict(self.read, lines=[dict(self.obs, cut=True)])],
             [dict(self.read, text="different")],
+            [dict(self.read, next=[2, 2])],
+            [dict(self.read, loc=dict(self.loc, lines=[1, 2]))],
+            [dict(self.first, next=[2, 4]),
+             dict(self.first, loc=dict(self.loc, lines=[2, 2]), next=[3, 3], lines=[])],
             [self.first, dict(self.read, loc=dict(self.loc, checksum="b"))],
             [dict(self.first, next=[2, 3]),
              dict(self.read, loc=dict(self.loc, lines=[2, 2]), lines=[])],
@@ -116,6 +127,7 @@ class Pages(unittest.TestCase):
             [self.read, dict(self.links, edges=[wrong])],
             [self.read, {"error": {"code": "cursor_expired"}}],
             [self.read, dict(self.links, more=True)],
+            [self.read, dict(self.links, cursor="next")],
         ]:
             with self.subTest(responses=responses), self.assertRaisesRegex(
                     why.CannotInspect, "Incomplete"):
@@ -154,6 +166,18 @@ class Pages(unittest.TestCase):
         for name, fragment in [("operator #\t%", "operator%20#%09%25"),
                                ("L10", "%4C10"), ("L2-L4", "%4C2-L4")]:
             self.assertEqual(why.location(dict(loc, symbol=name)), prefix + fragment + "@" + commit)
+
+    def test_invisible_path_characters_round_trip(self):
+        commit = "f" * 40
+        file = dict(repo="example.test/team/lib", path="src/a\u200bb.rs", commit=commit)
+        edge = {"from": self.at, "kind": "evidence", "to": file}
+        self.obs["anchors"] = [dict(anchor="code://example.test/team/lib/src/a\u200bb.rs@" + commit,
+                                    drift="none")]
+        for markdown in (False, True):
+            self.answers = iter([self.read, dict(self.links, edges=[edge])])
+            report = why.inspect(self, "org", "plan.md", self.line, markdown)
+            anchor = "code://example.test/team/lib/src/a%E2%80%8Bb.rs@" + commit
+            self.assertEqual(report.count(anchor), 2)
 
     def test_unresolved_and_code(self):
         commit = "a" * 40

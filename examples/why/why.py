@@ -6,6 +6,7 @@ import hashlib
 from pathlib import Path
 import re
 import sys
+from urllib.parse import quote as percent_encode
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "eval"))
 import mcp  # noqa: E402
@@ -47,6 +48,9 @@ def page(server, tool, args):
         raise CannotInspect(f"Incomplete. {tool} failed. Retry the inspection.")
     if was_cut(body):
         raise CannotInspect(f"Incomplete. The server cut the {tool} response.")
+    flag, token = ("truncated", "next") if tool == "read" else ("more", "cursor")
+    if body[flag] != (token in body):
+        raise CannotInspect(f"Incomplete. Inconsistent {tool} pagination.")
     return body
 
 
@@ -124,13 +128,18 @@ def encode(part, symbol=False):
     out = []
     for char in part:
         if char.isspace() or char == "%" or (char == "#" and not symbol):
-            out.extend(f"%{byte:02X}" for byte in char.encode())
+            out.append(percent_encode(char))
         else:
             out.append(char)
     # Disambiguate symbols named like line spans before the parser sees them.
     if symbol and re.fullmatch(r"L[0-9]+(-L[0-9]+)?", part):
         out[0] = "%4C"
     return "".join(out)
+
+
+def printable_anchor(anchor):
+    # Preserve existing escapes. A copied anchor must decode to the same path.
+    return "".join(c if c.isprintable() else percent_encode(c) for c in anchor)
 
 
 def location(loc):
@@ -149,7 +158,7 @@ def location(loc):
     elif "lines" in loc:
         first, last = loc["lines"]
         place += f"#L{first}" if first == last else f"#L{first}-L{last}"
-    return place + "@" + loc["commit"]
+    return printable_anchor(place + "@" + loc["commit"])
 
 
 def sections(obs, quote, sources, served):
@@ -172,7 +181,7 @@ def sections(obs, quote, sources, served):
         state = "" if source["resolved"] else " (unresolved)"
         citations.append(f"src  {source['target']}{at}{state}")
     for anchor in obs["anchors"]:
-        citations.append(f"{anchor['anchor']} (drift {anchor['drift']})")
+        citations.append(f"{printable_anchor(anchor['anchor'])} (drift {anchor['drift']})")
     if "unsourced" in obs:
         citations.append("Marked unsourced  " + obs["unsourced"])
     resolved = {s["target"] for s in obs["sources"] if s["resolved"]}
