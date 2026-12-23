@@ -44,9 +44,9 @@ is refused.
 4. It answers with five hits (`--limit`): first the full matches of the question as asked,
    in the server's order; then the full matches of each other wording in turn; then
    partial matches, by the share of the words they hold. If the question has a name in it,
-   such as `kestrel-api` or `queue_url`, all of its own hits come first. As in the
-   server's `words` search, a full match is a line or title of a note that holds every
-   word.
+   such as `kestrel-api` or `queue_url`, or a quotation, all of its own hits come first.
+   As in the server's `words` search, a full match is a line or title of a note that holds
+   every word.
 
 Each search made is listed under `searches` with what it replaced, and a hit found in
 other words says so in `via`. When full matches of the question fill the answer, nothing
@@ -80,7 +80,8 @@ queries that the set's runner names, "weekly rotation" and "mulberry stipend". W
 [the glossary](holdout/glossary.json) of 60 terms (another session of the same AI model as
 the client's author) was given the notes the caller may read, and neither the questions
 nor the client. The client was finished at `722c2d37d` before the set was run, and nothing
-was changed for the result.
+was changed for the result. (One later change, from review: a quotation counts as a name
+in step 4. No question of the set has one.)
 
 ```sh
 python3 examples/recall-experiment/run.py --binary <exograph> --set eval/paraphrase \
@@ -119,8 +120,10 @@ line first, and one finds the right line second. The four that no search here fi
 
 - **"weekly rotation" still misses.** The glossary leads to the on-call rota from "on call
   schedule" and "pager duty". Its author did not think of this one.
-- "expense receipts" and "delete customer records" are close to terms that are there,
-  "expenses", "receipt" and "delete customer data". A term matches as it is written.
+- "expense receipts" is close to two terms that are there, "expenses" and "receipt". A term
+  matches as it is written.
+- "delete customer records" is close to "delete customer data". Only "customer" matched, and
+  the search for "delete client records" found nothing either.
 - "current beta seats" has no term in it, and finds other lines.
 
 Both questions that found something for no answer still do, and no others were added. The

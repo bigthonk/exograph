@@ -157,7 +157,7 @@ def merge(answers, limit, named=False):
     """The hits of [(body, via)], the question as asked first: its full matches, the full
     matches of the other wordings, then every partial match by the share of words held.
 
-    With a name in the question, all of its own hits come first: a line that holds the name
+    With a name in the question, or a quotation, all of its own hits come first: a line that holds the name
     must not give way to one that holds more of the other words.
     """
     own, full, partial = [], [], []
@@ -214,7 +214,8 @@ def recall(search, args, glossary=None):
             raise RuntimeError("the vaults this caller may read changed: ask again")
         answers.append((body, via))
         searches.append(describe(query, via, body))
-    named = any(NAME.search(word) for word in args["query"].split())
+    named = bool(QUOTED.search(args["query"])
+                 or any(NAME.search(word) for word in args["query"].split()))
     answer["hits"] = merge(answers, limit, named)
     if cut:
         answer["more_expansions"] = True

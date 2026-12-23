@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import recall
 import run
@@ -184,7 +185,8 @@ class Answers(unittest.TestCase):
     def test_a_name_in_the_question_keeps_its_own_hits_first(self):
         def some(note, held, words):
             return {"match": "partial", "words": words, "hits": [hit(note, matched=held)]}
-        for name, order in (("kestrel-api", ["1", "2"]), ("kestrel", ["2", "1"])):
+        for name, order in (("kestrel-api", ["1", "2"]), ('"kestrel"', ["1", "2"]),
+                            ("kestrel", ["2", "1"])):
             _, _, body = ask({name + " x": some("1", 1, 2), name + " y z": some("2", 2, 3)},
                              name + " x", {"x": "y z"})
             self.assertEqual(notes(body), order, name)
@@ -262,6 +264,9 @@ class Runner(unittest.TestCase):
             for line in ("0", "1", "3"):
                 with self.assertRaises(ValueError):
                     pinned(line, "-")
+            for old in ("org/../person/sam/b.md:1", "org//p/a.md:1", "nowhere/a.md:1"):
+                with self.assertRaises(ValueError, msg=old):
+                    pinned("2", old)
             pinned("2", "-")
             def refused(readable, hidden):
                 write("caller.json", json.dumps({"as": "person:alex", "for": [],
@@ -285,6 +290,34 @@ class Runner(unittest.TestCase):
                       for last in "xy")
         self.assertEqual(one["body"], other["body"])
         self.assertNotEqual(one["log"], other["log"])
+
+    def test_a_search_that_differs_the_second_time_is_seen(self):
+        answers = iter("xy")
+
+        class Session(Fake):
+            server = type("Server", (), {"violations": []})
+
+            def __init__(self, *_, **__):
+                super().__init__({"b": list("12345")})
+                self.check = lambda *_: None
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                pass
+
+            def search(self, args):
+                if args["query"] == "c":   # its fifth hit, which the merged answer leaves out
+                    self.answers["c"] = list("6789") + [next(answers)]
+                ok, body = self(args)
+                self.log.append((args, body))
+                return ok, body
+
+        question = {"id": "1", "query": "a", "pin": None, "outdated": None}
+        with mock.patch.object(run, "Session", Session), mock.patch.object(run.subprocess, "run"):
+            with self.assertRaisesRegex(run.Broken, "two answers"):
+                run.evaluate("", "", [question], glossary({"a": ["b", "c"]}), {}, timed=2)
 
 
 class Practice(unittest.TestCase):

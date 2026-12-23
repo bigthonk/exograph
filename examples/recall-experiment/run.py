@@ -47,6 +47,8 @@ def table(folder, name):
 
 
 def line_at(folder, vault, note, number):
+    if not re.fullmatch(VAULT, vault) or not note or {"", ".", ".."} & set(note.split("/")):
+        raise ValueError("%s/%s is not a note of a vault" % (vault, note))
     with open(os.path.join(folder, "vaults", vault, note), encoding="utf-8") as f:
         lines = f.read().splitlines()
     if not 1 <= number <= len(lines):
@@ -72,8 +74,10 @@ def questions(folder):
             raise ValueError("%s: a pin, or the class %s, not both" % (ident, NOWHERE))
         outdated = None
         if (want.get("outdated") or "-") != "-":
-            vault, note, number = re.fullmatch("(%s)/(.+):([0-9]+)" % VAULT,
-                                               want["outdated"]).groups()
+            place = re.fullmatch("(%s)/(.+):([0-9]+)" % VAULT, want["outdated"])
+            if not place:
+                raise ValueError("%s: %r is not vault/note:line" % (ident, want["outdated"]))
+            vault, note, number = place.groups()
             outdated = vault, note, int(number)
             line_at(folder, *outdated)
         out.append(dict(row, pin=pin, outdated=outdated))
@@ -187,7 +191,7 @@ def evaluate(binary, root, asked, glossary, caller, timed=0):
                 for way in WAYS:   # in turn, so that a busy moment slows all three
                     one = ask(session, way, question["query"], glossary)
                     kept = got.setdefault(way, dict(one, ms=[]))
-                    if kept["body"] != one["body"]:
+                    if (kept["body"], kept["log"]) != (one["body"], one["log"]):
                         raise Broken("%r: two answers to one question" % question["query"])
                     kept["ms"].append(one["seconds"] * 1000)
             check_guarantees(session, question["query"], got["words"]["body"],
