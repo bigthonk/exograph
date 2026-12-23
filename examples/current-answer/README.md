@@ -27,7 +27,7 @@ line would hold, not a sentence.
 |---|---|
 | `current` | One line holds on that day. |
 | `disputed` | More than one line holds: one contradicts another, or they match and neither replaces the other. All are shown, and the client picks none. |
-| `previous` | Nothing holds on that day, but something did. |
+| `previous` | Nothing holds on that day, but something did. A change withdrawn before its first day is listed as `withdrawn`. |
 | `unknown` | The record does not settle it. `reason` says why: nothing matches, only an inference matches or replaced the stated line, the line that holds is tied to the match only by an objection or an inference, a line has no date, several projects share the name, or there was too much to read. |
 
 An `unknown` answer can still list lines it found, so read `state` first. Each line comes
@@ -44,11 +44,12 @@ The client calls `search`, `read` and `links` as they are. It never writes.
 2. Keep the lines that, with their note's title, hold every word. A `words` search also
    returns lines holding only one of the words when the note holds them all. Those become leads.
 3. Read each line exactly. Follow back what the matches replaced, object to or endorse, then
-   forward what replaced or objects to any of those, until nothing new turns up.
+   forward what replaced or objects to any of those and what else that replaced, until
+   nothing new turns up.
 4. Sort by date. A line stops holding on the day a replacement starts, not the day the
    replacement was written. A stated line counts. An inference counts once a person has
    endorsed it. Until then it can keep an answer back and never give one: it cannot be the
-   answer, settle a dispute or withdraw a replacement, but marked `[contradiction]` it opens
+   answer, settle a dispute or withdraw a change, but marked `[contradiction]` it opens
    a dispute with a line that holds.
 5. Check that the calls agree: note checksums, the line id against the quote, replacements in
    the search, the read and the links, and the dated search against the dates read. If they
@@ -72,8 +73,9 @@ that line carries its own later `@effective` end date.
 
 ## Fixture and checks
 
-`fixture/` is an invented organisation with hand-dated notes. `cases.json` holds 60
-questions with the expected lines and citations, and `responses.json` what a real server answered.
+`fixture/` is an invented organisation with hand-dated notes. `cases.json` holds 67
+questions with the expected lines and citations, and `responses.json` what a real server
+answered.
 
 ```sh
 python3 examples/current-answer/test_current_answer.py                                      # offline
@@ -83,12 +85,11 @@ python3 examples/current-answer/launch_replay.py --binary target/release/exograp
 python3 examples/current-answer/baseline.py                                                 # the first observation hit alone
 ```
 
-Taking the first observation hit as the answer is right on 11 of the 60, and on 22 with a
-dated search.
+Taking the first observation hit as the answer is right on 11 of the 67, and on 23 with a
+dated search. The cases were chosen to be hard for it, so these are not rates to expect in
+general.
+
 `launch_replay.py` writes the [launch handoff](../../eval/memory.md) and checks both of its
 answer keys: with the correction the answer is Friday, without it Thursday.
-
 `test_properties.py` checks two rules on random vaults: adding an inference never produces an
 answer that was not there, and a line that answers alone holds and has no open objection.
-
-The cases were chosen to be hard for it, so these are not rates to expect in general.

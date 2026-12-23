@@ -18,8 +18,9 @@ from tool_client import Recorder, Replay, Session
 
 DOCUMENT = load_cases()
 CASES = {case["id"]: case for case in DOCUMENT["cases"]}
-# Reviews of a line, which no list shows, and a decision that must not turn up at all.
-NOT_LISTED = {"latency-endorsed", "battery-self-endorsed", "printer-endorsed", "hum-endorsed", "bottles-upstairs"}
+# Reviews of a line, which no list shows, and decisions that must not turn up at all.
+NOT_LISTED = {"latency-endorsed", "battery-self-endorsed", "printer-endorsed", "hum-endorsed", "bottles-upstairs", "crates-inside",
+              "skis-below"}
 
 
 def ask(case, client=None, **more):
@@ -54,7 +55,7 @@ class Answers(unittest.TestCase):
     def test_the_first_hit_alone_does_not_do(self):
         scores = baseline.score(Replay(RESPONSES), DOCUMENT).values()
         self.assertEqual((sum(p for p, _ in scores), sum(d for _, d in scores), len(scores)),
-                         (11, 22, 60))
+                         (11, 23, 67))
 
     def test_receipts_match_the_files(self):
         seen = set()
@@ -65,9 +66,10 @@ class Answers(unittest.TestCase):
                     with open(path, encoding="utf-8") as f:
                         quote = f.read().split("\n")[receipt["line"] - 1]
                     self.assertEqual(receipt["quote"], quote)
-                    stamp = re.search(r"^- \[(\w+)\].* #(\w+) \(by:(\w+) (\S+)\)", quote)
+                    stamp = re.search(r"^- \[(\w+)\].* #(\w+)(?: \(by:(\w+) .*)?$", quote)
                     self.assertEqual((receipt["category"], receipt["provenance"]), stamp.group(1, 2))
-                    by = ("agent:scout", "ai") if stamp.group(3) == "scout" else ("person:" + stamp.group(3), "human")
+                    who = stamp.group(3) or "alice"   # unstamped lines are the note author's
+                    by = ("agent:scout", "ai") if who == "scout" else ("person:" + who, "human")
                     self.assertEqual((receipt["by"]["actor"], receipt["by"]["kind"]), by)
                     for source in receipt["sources"]:
                         if source["file"]:
@@ -128,6 +130,7 @@ class Text(unittest.TestCase):
         self.assertIn("; replaced 2026-12-01", self.text("changed-wording"))
         self.assertIn("; withdrawn 2026-12-04", self.text("withdrawn-change"))
         self.assertIn("; ended 2026-11-15", self.text("ended"))
+        self.assertIn("; withdrawn 2026-12-01", self.text("corrected-the-same-day"))
 
     def test_terminal_escapes_are_shown_not_sent(self):
         self.assertEqual(ca.printable("a\x1b[2Jb\u202ec\u00e9"), "a\\u001b[2Jb\\u202ec\u00e9")
@@ -263,6 +266,12 @@ class Trust(unittest.TestCase):
                 body["edges"] = [e for e in body["edges"] if e["to"]["note"] != "policies/south-desk.md"
                                  or args["note"] == "policies/south-desk.md"]
         self.assert_incomplete(ask(CASES["same-line-in-two-notes"], Changed(change, lenient=True)))
+
+    def test_a_note_that_changed_before_its_name_was_checked_is_refused(self):
+        def change(tool, args, body):
+            if tool == "read" and args["note"] in ("House vote 2026-12-03", "North desk"):
+                body["loc"]["checksum"] = "sha256:" + "0" * 64
+        self.assert_refused("two-sources", change)
 
     def test_a_missing_edge_is_refused(self):
         def without(name):

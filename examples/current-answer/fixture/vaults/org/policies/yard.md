@@ -1,0 +1,31 @@
+---
+title: Building E
+type: project
+derived: true
+author: alice
+created: 2026-10-05
+---
+# Building E
+
+## Observations
+
+- [rule] The shuttle runs hourly #stated (by:alice 2026-10-05) (unsourced - owner fiat, yard call 2026-10-05) (2026-10-05)
+- [supersedes] @effective:2027-02-01 The shuttle runs every half hour [[Building E#^7334027a9127]] #stated (by:bob 2026-11-10) (unsourced - owner fiat, yard call 2026-11-10) (2026-11-10)
+- [supersedes] The February plan looks dropped [[Building E#^cb466a024dcb]] #inferred (by:scout 2026-12-04) (unsourced - owner fiat, yard call 2026-12-04) (2026-12-04)
+- [supersedes] @effective[2027-03-01,2027-04-01) No shuttle during the road works [[Building E#^cb466a024dcb]] #stated (by:bob 2026-12-08) (unsourced - owner fiat, yard call 2026-12-08) (2026-12-08)
+- [rule] Bins are emptied on Monday #stated (by:alice 2026-10-05) (unsourced - owner fiat, yard call 2026-10-05) (2026-10-05)
+- [rule] Bins are emptied on Friday #stated (by:bob 2026-10-06) (unsourced - owner fiat, yard call 2026-10-06)
+- [supersedes] Probably Sunday by now [[Building E#^79dd60c5940e]] #inferred (by:scout 2026-11-10) (unsourced - owner fiat, yard call 2026-11-10) (2026-11-10)
+- [rule] The alarm is tested at seven #stated (by:alice 2026-10-05) (unsourced - owner fiat, yard call 2026-10-05) (2026-10-05)
+- [rule] The siren is tested at nine #stated (by:bob 2026-10-06) (unsourced - owner fiat, yard call 2026-10-06) (2026-10-06)
+- [contradiction] The school asked for no noise after eight [[Building E#^7f62eb453682]] #stated (by:bob 2026-10-20) (unsourced - owner fiat, yard call 2026-10-20) (2026-10-20)
+- [supersedes] One test a day, at noon [[Building E#^965d2bc284ba]] [[Building E#^7f62eb453682]] #stated (by:alice 2026-12-02) (unsourced - owner fiat, yard call 2026-12-02) (2026-12-02)
+- [status] @effective[2026-10-05,2026-11-15) The attic is open to guests #stated (by:alice 2026-10-05) (unsourced - owner fiat, yard call 2026-10-05) (2026-10-05)
+- [rule] Skis are stored below #stated (by:alice 2026-10-05) (unsourced - owner fiat, yard call 2026-10-05) (2026-10-05)
+- [supersedes] @effective:2026-12-01 Top floor and store swap places [[Building E#^6eb86df17b5a]] [[Building E#^fe8210499ccb]] #stated (by:bob 2026-11-10) (unsourced - owner fiat, yard call 2026-11-10) (2026-11-10)
+- [supersedes] The swap is off [[Building E#^ab1ba386db70]] #stated (by:alice 2026-11-20) (unsourced - owner fiat, yard call 2026-11-20) (2026-11-20)
+- [rule] The fan runs all night #stated (by:alice 2026-10-05) (unsourced - owner fiat, yard call 2026-10-05) (2026-10-05)
+- [supersedes] Maybe it stops at ten now [[Building E#^2c111357ba3c]] #inferred
+- [status] @effective[2026-10-05,2026-11-15) The ramp is open to vans #stated (by:alice 2026-10-05) (unsourced - owner fiat, yard call 2026-10-05) (2026-10-05)
+- [rule] Crates are stored inside #stated (by:alice 2026-10-05) (unsourced - owner fiat, yard call 2026-10-05) (2026-10-05)
+- [supersedes] @effective:2027-01-01 The ramp is closed to vans and crates move out [[Building E#^6fcf9f4680b1]] [[Building E#^3290e586d3bd]] #stated (by:bob 2026-12-01) (unsourced - owner fiat, yard call 2026-12-01) (2026-12-01)

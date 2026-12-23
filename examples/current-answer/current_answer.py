@@ -10,6 +10,7 @@ default. README.md says what each state means. Python standard library only.
 
 import argparse
 import datetime
+import functools
 import hashlib
 import json
 import os
@@ -28,7 +29,7 @@ RETRY_WAITS = (0.5, 1, 2, 4)   # the index follows a write within about 5 second
 STATES = {
     "current": "One recorded line holds.",
     "disputed": "More than one line holds. Each is shown; none is chosen.",
-    "previous": "Nothing holds on this date. These lines did.",
+    "previous": "Nothing holds on this date. Earlier lines are below.",
     "unknown": "No answer can be given from the record.",
 }
 REASONS = {
@@ -76,6 +77,17 @@ def line_id(text):
 
 def note_of(loc):
     return "%s:%s" % (loc["vault"], loc["note"])
+
+
+def once(rule):
+    """Works a rule out once per line: a line can be reached along very many paths."""
+    @functools.wraps(rule)
+    def remembered(self, line):
+        key = rule.__name__, line.key
+        if key not in self.known:
+            self.known[key] = rule(self, line)
+        return self.known[key]
+    return remembered
 
 
 class Line:
@@ -240,8 +252,11 @@ class Reader:
     def named(self, name, locs):
         """The one of the notes `locs` that the server knows by this title or path, or None."""
         ok, body = self.client.call("read", {"vault": locs[0]["vault"], "note": name, "lines": [1, 1]})
-        found = {note_of(x) for x in ([body["loc"]] if ok else body["error"].get("candidates", []))}
+        found = {note_of(x): x for x in ([body["loc"]] if ok else body["error"].get("candidates", []))}
         named = [loc for loc in locs if note_of(loc) in found]
+        for loc in named:   # the note may have changed since it was read
+            self.same(loc)
+            self.same(found[note_of(loc)])
         return named[0] if len(named) == 1 else None
 
     def matches(self, hit, words):
@@ -262,7 +277,7 @@ class Answer:
     """The lines of one answer, sorted by what each is on the date."""
 
     def __init__(self, reader, query, where, on, note=None):
-        self.reader, self.on = reader, on
+        self.reader, self.on, self.known = reader, on, {}
         hits, dated = reader.search(query, where), reader.search(query, where, on)
         if note:   # a path is matched as a glob, so keep only the note itself
             hits = [h for h in hits if note_of(h["loc"]) == note]
@@ -285,12 +300,13 @@ class Answer:
             if holds != (line.key in dated) and not self.reader.full:
                 raise Moved(line.key)
 
+    @once
     def void(self, line):
-        """True for a change that was itself replaced before its first day."""
+        """True for a change that a confirmed line replaced before its first day."""
         return line.start is not None and any(
-            other.started(self.on) and other.start < line.start and not self.void(other)
-            for other in self.reader.read_all(line.replaced_by))
+            other.start < line.start and self.confirmed(other) for other in self.replacements(line))
 
+    @once
     def replacements(self, line):
         """The lines that point at this one to replace it, and have started."""
         return [other for other in self.reader.read_all(line.replaced_by)
@@ -319,6 +335,7 @@ class Answer:
     def holds(self, line):
         return line.started(self.on) and self.ended(line) is None and self.replaced(line) is None
 
+    @once
     def endorsers(self, line):
         return [e for e in self.reader.read_all(line.endorsed_by)
                 if self.holds(e) and e.obs["provenance"] == "stated"
@@ -327,10 +344,10 @@ class Answer:
     def confirmed(self, line):
         return line.obs["provenance"] == "stated" or bool(self.endorsers(line))
 
+    @once
     def settled(self, line):
-        """False when every replacement so far, and what replaced those, is unconfirmed."""
-        return any(self.confirmed(other) or (self.replaced(other) and self.settled(other))
-                   for other in self.replacements(line))
+        """True when a confirmed line replaced this one, or replaced its replacement."""
+        return any(self.confirmed(other) or self.settled(other) for other in self.replacements(line))
 
     def closure(self, lines, step):
         """`lines` and all that `step` leads to from them, by key."""
@@ -342,12 +359,18 @@ class Answer:
                 todo += self.reader.read_all(step(line))
         return out
 
+    def undoes(self, line):
+        """What a line replaced. A change to several lines that is still to come, or was
+        withdrawn, does not tie those to each other."""
+        return line.replaces if (line.started(self.on) and not self.void(line)
+                                 or len(line.replaces) == 1) else []
+
     def related(self, seeds):
         """Every line that bears on `seeds`. First back: what they replaced, object to or
         endorse, and so on. Then forward from all of those: what replaced or objects to
-        them, and who endorsed an inference. What else a replacement replaced stays out."""
-        back = self.closure(seeds, lambda x: x.replaces + x.contradicts + x.endorses)
-        return self.closure(back.values(), lambda x: x.replaced_by + x.contradicted_by
+        them, what else that replaced, and who endorsed an inference."""
+        back = self.closure(seeds, lambda x: self.undoes(x) + x.contradicts + x.endorses)
+        return self.closure(back.values(), lambda x: x.replaced_by + x.contradicted_by + self.undoes(x)
                             + ([] if x.obs["provenance"] == "stated" else x.endorsed_by))
 
     def answerable(self, seeds):
@@ -358,25 +381,23 @@ class Answer:
         for line in seeds:
             endorses = line.obs["category"] == "endorsed" and self.holds(line)
             start += self.reader.read_all(line.endorses) if endorses and self.confirmed(line) else [line]
-        back = self.closure(start, lambda x: x.replaces if self.confirmed(x) else [])
+        back = self.closure(start, lambda x: self.undoes(x) if self.confirmed(x) else [])
         return set(self.closure(back.values(), lambda x: x.replaced_by))
 
     def objects(self, line):
         """True for a line that objects to one that counts, or did."""
         return any(self.confirmed(x) for x in self.reader.read_all(line.contradicts))
 
-    def gave_way(self, line):
-        """True for a withdrawn replacement of a line that counts and that no confirmed
-        line has replaced since."""
-        return self.void(line) and any(self.confirmed(x) and not self.settled(x)
-                                       for x in self.reader.read_all(line.replaces))
+    def counts(self, line):
+        """True for a line that bears on the answer until a confirmed line replaces it."""
+        return (self.confirmed(line) or self.objects(line)
+                or line.start is None and bool(line.contradicts or line.replaces))
 
     def _sort(self):
         self.leads += [{"loc": x.obs["loc"]} for x in self.seeds if x.obs["category"] == "endorsed"]
         related = self.related(self.seeds)
-        self.unsettled = [x for x in related.values() if x.started(self.on) and self.replaced(x)
-                          and not self.settled(x)
-                          and (self.confirmed(x) or self.objects(x) or self.gave_way(x))]
+        self.unsettled = [x for x in related.values() if (x.start is None or x.started(self.on))
+                          and self.replaced(x) and not self.settled(x) and self.counts(x)]
         lines = {k: x for k, x in related.items()
                  if x.obs["category"] != "endorsed"}   # a review of a line, not an answer
         holding = {k: x for k, x in lines.items() if self.holds(x)}
@@ -403,7 +424,7 @@ class Answer:
                 return "disputed", "contradiction"
             objects = any(x.contradicts for x in self.current)
             return "disputed", "open_objection" if objects else "no_replacement"
-        if any(self.confirmed(x) or x.contradicts or x.replaces for x in self.undated):
+        if any(self.counts(x) for x in self.undated):
             return "unknown", "undated"
         if self.unsettled:
             return "unknown", "unconfirmed_replacement"
@@ -449,9 +470,10 @@ class Answer:
 
     def how_ended(self, line):
         """How and when a previous line stopped holding."""
-        if self.void(line):
-            return {"how": "withdrawn", "on": self.replaced(line)}
-        ways = [(self.replaced(line), "replaced"), (self.ended(line), "ended")]
+        replaced = self.replaced(line)
+        if line.start and replaced and replaced <= line.start:   # it never held
+            return {"how": "withdrawn", "on": replaced}
+        ways = [(replaced, "replaced"), (self.ended(line), "ended")]
         day, how = min((way for way in ways if way[0]), key=lambda way: way[0])
         return {"how": how, "on": day}
 
