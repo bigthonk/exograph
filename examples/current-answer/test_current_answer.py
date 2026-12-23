@@ -632,7 +632,9 @@ class Trust(unittest.TestCase):
                             ("- [fact] x src:[[Radio|#^0123456789ab]]", False),
                             ("- [fact] x src:[[draft#^unfinished src:[[Radio]]", False), ("- [fact] x src:[[A#^0123456789ab|b]]", True),
                             ("- [fact] x src:[[draft#^0123456789ab|unfinished src:[[Radio]] @m1", False),
-                            ("- [fact] x src:[[A#^0123456789ab|b] src:[[Radio]]", False)):
+                            ("- [fact] x src:[[A#^0123456789ab|b] src:[[Radio]]", False),
+                            ("- [fact] x src:[[#^0123456789ab]] src:[[Radio]]", False),
+                            ("- [fact] x src:[[ #^0123456789ab |y]] src:[[Radio]]", False)):
             made = ca.Line({**line, "pointers": [], "superseded_by": []}, quote, [])
             self.assertEqual((made.edges_agree, made.cites_line), (fits, fits))
 

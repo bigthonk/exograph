@@ -200,15 +200,15 @@ def other_spellings(words):
 
 def plain_pointers(row):
     """The name and line id of what a line that is no observation replaces or contradicts, read
-    as the server does: the first link that has a name counts, and its text after a bar is not the target."""
+    as the server does: the first link that has a name counts, and its text after a bar is not the
+    target. Where an anchor may hold that link, the next can count too."""
     if not re.match(r"\s*- (?:supersed(?:es|ed)|contradicts) \[\[[^\[\]]+\]\]", row):
         return
     for link in re.finditer(r"((?<!\w)src:)?\[\[([^\[\]]+)\]\]", row):
         target = re.fullmatch(r"(.*?)(?:#\^([0-9a-f]{12}))?", link[2].split("|")[0].strip())
         if target[1].strip():
-            if link[1]:   # a citation, and what comes after it is only mentioned
-                return
-            yield target[1], target[2]
+            if not link[1]:   # which makes it a citation
+                yield target[1], target[2]
             if "code://" not in row[:link.end()]:   # a link inside an anchor is none, and the next counts
                 return
 
@@ -293,7 +293,7 @@ class Line:
         self.key = key_of(obs["loc"])
         self.source_notes = []
         # The links leave out a citation of a line (`#^`) that its file does not hold.
-        self.cites_line = bool(re.search(r"(?<!\w)src:\[\[[^\[\]|]*#\^[0-9a-f]{12}\s*(?:\|[^\[\]]*)?\]\]", quote))
+        self.cites_line = bool(re.search(r"(?<!\w)src:\[\[(?!\s*#\^[0-9a-f]{12}\s*[|\]])[^\[\]|]*#\^[0-9a-f]{12}\s*(?:\|[^\[\]]*)?\]\]", quote))
         out = {"supersedes": [], "contradicts": [], "endorses": []}
         into = {"supersedes": [], "contradicts": [], "endorses": []}
         self.about_by_text = False   # another line than an observation replaces or contradicts it
@@ -408,20 +408,24 @@ class Reader:
                     raise Moved(key)
         return hits
 
-    def find(self, query, where, on):
-        """Every line that can match, and those the server says hold on the day `on`. A `words`
+    def find(self, query, where, on, note=None):
+        """Every line that can match, and those the server says hold on the day `on`, of all notes
+        or just of `note`, for a path is matched as a pattern and finds others too. A `words`
         search can miss a line for how a word is spelled in it. So if any text has such a
         spelling, all is searched for in `regex` mode, which looks into every note, without the
         index: then all lines are found by one rule, whatever their spelling."""
+        def hits(*asked):
+            return [h for h in self.search(*asked) if note in (None, note_of(h["loc"]))]
         words, regex = words_of(query), {**where, "mode": "regex", "case_sensitive": True}
         if uncased(query):   # nor can its other spelling be looked for
             self.full = True
-        spelled, every = other_spellings(words), "|".join("".join(any_spelling(word)) for word in words)
-        if spelled and len(every.encode()) > MAX_QUERY:
-            self.full = True   # too long to ask
-        elif any(self.search(one, regex) for one in spelled):
+        every = "|".join("".join(any_spelling(word)) for word in words)
+        if max(len(query.encode()), len(every.encode())) > MAX_QUERY:   # too long to ask
+            self.full = True
+            return [], []
+        if any(hits(one, regex) for one in other_spellings(words)):
             query, where = every, regex
-        return self.search(query, where), self.search(query, where, on)
+        return hits(query, where), hits(query, where, on)
 
     def line(self, loc):
         """The line at `loc`, or None past the limit on lines."""
@@ -645,10 +649,7 @@ class Answer:
 
     def __init__(self, reader, query, where, on, note=None):
         self.reader, self.on, self.known = reader, on, {}
-        hits, dated = reader.find(query, where, on)
-        if note:   # a path is matched as a pattern, so keep only the note itself
-            hits = [h for h in hits if note_of(h["loc"]) == note]
-            dated = [h for h in dated if note_of(h["loc"]) == note]
+        hits, dated = reader.find(query, where, on, note)
         words = words_of(query)
         self.leads = [h for h in hits if not reader.matches(h, words)]
         dated = [h for h in dated if reader.matches(h, words)]

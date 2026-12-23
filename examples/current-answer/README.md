@@ -104,7 +104,8 @@ that line carries its own later `@effective` end date.
   with `mode: "regex"` (step 1) it finds every one.
 - A question of several words can be `unknown` if a note's title has one of them in a spelling
   that the index keeps apart. So is every question with a character newer than this Python's Unicode
-  tables, whose other case it does not know, and a very long one in letters of many spellings.
+  tables, whose other case it does not know, and one of about
+  a thousand letters or more.
 - The tools give no snapshot of a vault. If a note that the answer never names changes back
   and forth in step with the calls, both times can agree on an answer that never held.
 - When the server's end date for a line is also the first day of a replacement that does not
@@ -165,10 +166,9 @@ and the five of [eval/disagreement](../../eval/disagreement/README.md). It check
 text, dates and replacements of each line against the answer keys kept there, and for the
 five its author, provenance, source and objections too. The one endorsement among them is an
 AI's, so the client gives only its place, as a lead.
-`letters_replay.py` first checks against the server's own comparison that the client knows all
-spellings of each letter, but for scripts without case. Then it writes notes with words in each
-spelling, and in one with a single letter changed, and checks that the client finds all of them
-from each.
+`letters_replay.py` first checks against the server's own comparison which spellings each letter
+has, except in scripts without case. Then it writes notes with words in each spelling, and with a
+single letter in another, and checks that the client finds all of them from each, with a date too.
 `test_properties.py` checks six rules on random vaults of two notes, asked in whole words: adding an inference, to which no line points yet, never produces an
 answer that was not there, a line that answers alone holds and nothing disputes it, it is
 still the answer when asked for in words only it holds, no other line in effect, endorsements

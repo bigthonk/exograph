@@ -105,6 +105,10 @@ class Model:
         end = line.end or min(closes, default=None)
         return {"from": line.start, **({"to": end} if end else {})}
 
+    @staticmethod
+    def on(valid, day):
+        return bool(valid) and valid["from"] <= day and ("to" not in valid or day < valid["to"])
+
     def call(self, tool, args):
         found = self.named(args["note"]) if "note" in args else [""]
         if len(found) != 1:
@@ -134,7 +138,7 @@ class Model:
                 partial.append({**itself, "matched": named})
             for at, line in enumerate(rows, 1 + len(self.head(note))):
                 valid, held = self.valid(line), sum(holds(word, line.text) for word in words)
-                if "as_of" in args and not (valid and valid["from"] <= args["as_of"] < valid.get("to", "9")):
+                if "as_of" in args and not (self.on(valid, args["as_of"])):
                     continue
                 hit = {"loc": self.loc(line, at), "text": [line.text], "line": self.observation(at, line),
                        "by": {"actor": line.kind, "kind": line.kind},
@@ -157,7 +161,7 @@ class Model:
                 for at, line in enumerate(rows, 1 + len(self.head(note))):
                     valid = self.valid(line)
                     if pattern.search(line.text) and ("as_of" not in args or (
-                            valid and valid["from"] <= args["as_of"] < valid.get("to", "9"))):
+                            valid and self.on(valid, args["as_of"]))):
                         hits.append({"loc": self.loc(line, at), "text": [line.text], "line": self.observation(at, line),
                                      "by": {"actor": line.kind, "kind": line.kind},
                                      "superseded_by": [self.loc(x) for x in self.into(line, "supersedes")]})
@@ -696,8 +700,9 @@ class Properties(unittest.TestCase):
 
             def search(self, args):
                 return super().search({k: v for k, v in args.items() if k != "path"})
-        nine = Line("fact", "apple stop nine", "stated", "ai", "2026-12-01", None, [])
-        self.assertEqual(ca.current_answer(Wide([nine]), "apple stop", ON, project="n.md", waits=(), settle=0)["state"], "current")
+        for words, state in (("apple stop nine", "current"), ("apple pitstop nine", "unknown")):   # by the index, not found
+            nine = Line("fact", words, "stated", "ai", "2026-12-01", None, [])
+            self.assertEqual(ca.current_answer(Wide([nine]), "apple stop", ON, project="n.md", waits=(), settle=0)["state"], state)
 
     def test_a_long_question_is_asked_in_parts_or_not_at_all(self):
         words = " ".join("\u10d0\u10d1\u10d2\u10d3\u10d4\u10d5\u10d6\u10d7%d" % n for n in range(12))
@@ -706,7 +711,7 @@ class Properties(unittest.TestCase):
         ten = Line("fact", words[:-3] + "\u1c97" + words[-2:], "inferred", "ai", "2026-12-01", None, [], note="m.md")
         self.assertEqual(ask([nine], words)["state"], "current")
         self.assertEqual(ask([nine, ten], words)["state"], "disputed")
-        for long in ("\u10d0" * 700, " ".join(["stop"] + ["%dabcdefgh" % n for n in range(120)])):
+        for long in ("\u10d0" * 700, " ".join(["stop"] + ["%dabcdefgh" % n for n in range(120)]), "s" * 4097, "a" * 4097, "apple" + " " * 4092 + "pie"):
             self.assertEqual(ask([Line("fact", long, "stated", "ai", "2026-12-01", None, [])], long)["reason"], "incomplete")
 
     def test_a_line_in_another_spelling_is_searched_for_by_date_too(self):
@@ -783,6 +788,7 @@ class Properties(unittest.TestCase):
     def test_a_far_year_is_a_date_like_another(self):
         nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
         self.assertEqual(ask([nine, Line("supersedes", "noon", "stated", "ai", "9000-01-01", None, [nine])])["state"], "current")
+        self.assertEqual(ca.current_answer(Model([nine]), "apple", "9000-01-01", waits=(), settle=0)["state"], "current")
 
     def test_a_plain_objection_counts_for_the_line_it_names(self):
         """It is not indexed yet, so only the note read whole has it."""
@@ -796,7 +802,8 @@ class Properties(unittest.TestCase):
                            ("[[n#^%s", "current"), ("[[n#^%s] ]", "current"), ("[[#^%s]]", "current"), ("[[#^" + other + "]] [[n#^%s]]", "unknown"),
                            ("[[#^x]] [[n#^%s]]", "current"), ("[[" + other + "]] [[n#^%s]]", "current"),
                            ("[[m]] [[n#^%s]] code://broken", "current"), ("[[ |x]] src:[[n#^%s]]", "current"),
-                           ("[[ |x]] src:[[m]] [[n#^%s]]", "current"), ("[[ |x]] xsrc:[[n#^%s]]", "unknown"), ("see [[n#^%s]]", "current"),
+                           ("[[ |x]] src:[[m]] [[n#^%s]]", "current"),
+                           ("[[ |x]] src:[[code://a.b/c/d@abcdef0]] [[n#^%s]]", "unknown"), ("[[ |x]] xsrc:[[n#^%s]]", "unknown"), ("see [[n#^%s]]", "current"),
                            ("[[n]] [[n#^%s]]", "current")):
             plain = Line("fact", "", "stated", "ai", "2026-12-01", None, [])
             plain.text = "- contradicts " + row % here.id
