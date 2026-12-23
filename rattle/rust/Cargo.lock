@@ -166,6 +166,9 @@ version = "0.0.0"
 dependencies = [
  "exo_access",
  "exo_cli",
+ "exo_config",
+ "exo_tools",
+ "exo_write",
  "signal-hook",
 ]
 

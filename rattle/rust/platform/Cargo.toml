@@ -17,5 +17,10 @@ exo_access = { path = "../crates/exo_access" }
 exo_cli = { path = "../crates/exo_cli" }
 signal-hook = { version = "0.4.6", default-features = false, features = ["iterator"] }
 
+[dev-dependencies]
+exo_config = { path = "../crates/exo_config" }
+exo_tools = { path = "../crates/exo_tools" }
+exo_write = { path = "../crates/exo_write" }
+
 [lints]
 workspace = true
