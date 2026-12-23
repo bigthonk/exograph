@@ -7,7 +7,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const WAIT: Duration = Duration::from_secs(30);
@@ -68,8 +68,10 @@ impl Sandbox {
         let err = child.stderr.take().unwrap();
         let (send, log) = channel();
         std::thread::spawn(move || {
-            for line in BufReader::new(err).lines().map_while(Result::ok) {
-                let _ = send.send(line);
+            for line in BufReader::new(err).lines() {
+                if send.send(line).is_err() {
+                    break;
+                }
             }
         });
         let mut server = Server {
@@ -93,7 +95,7 @@ impl Drop for Sandbox {
 
 struct Server {
     child: Child,
-    log: Receiver<String>,
+    log: Receiver<std::io::Result<String>>,
     said: Vec<String>,
     addr: String,
 }
@@ -118,7 +120,7 @@ impl Server {
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             let line = match self.log.recv_timeout(left) {
-                Ok(line) => line,
+                Ok(line) => line.unwrap(),
                 Err(e) => panic!("no line {start:?} ({e}) after {:?}", self.said),
             };
             self.said.push(line.clone());
@@ -175,9 +177,13 @@ impl Server {
     fn logged_a_missing_ui(mut self) {
         self.child.kill().unwrap();
         self.child.wait().unwrap();
-        // The reader ends, and with it this loop, when the program's stderr is closed.
-        while let Ok(line) = self.log.recv_timeout(WAIT) {
-            self.said.push(line);
+        // The reader hangs up at the end of the program's stderr, and only there.
+        loop {
+            match self.log.recv_timeout(WAIT) {
+                Ok(line) => self.said.push(line.unwrap()),
+                Err(RecvTimeoutError::Disconnected) => break,
+                Err(RecvTimeoutError::Timeout) => panic!("the log has no end: {:?}", self.said),
+            }
         }
         let times = self
             .said

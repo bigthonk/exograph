@@ -323,11 +323,15 @@ fn a_named_session_is_the_one_asked_for() {
 fn a_draft_keeps_its_write_session_and_a_triage_ends_it() {
     let f = Fixture::hosted();
     let alice = f.token("person:alice");
-    assert_eq!(f.post("/api/status", &alice, &[], "{}").status, 200);
-    let browsing = f.seen()[0].session;
+    // Another write session of the credential, opened first and in use throughout.
+    let other = open(&f, &alice);
+    let to_other = [("exograph-session", other.as_str())];
     for action in ["accept", "correct", "dismiss"] {
         let id = open(&f, &alice);
         let named = [("exograph-session", id.as_str())];
+        for headers in [&[][..], &to_other[..], &named[..]] {
+            assert_eq!(f.post("/api/status", &alice, headers, "{}").status, 200);
+        }
         for _ in 0..2 {
             let draft = f.post("/api/review/draft", &alice, &named, LINE);
             assert_eq!(draft.status, 200, "{}", draft.body);
@@ -343,8 +347,9 @@ fn a_draft_keeps_its_write_session_and_a_triage_ends_it() {
             404,
             "{action}"
         );
+        assert_eq!(f.post("/api/status", &alice, &to_other, "{}").status, 200);
         let seen = f.seen();
-        let [first, second, triage] = &seen[seen.len() - 3..] else {
+        let [browsing, older, own, first, second, triage, still] = &seen[seen.len() - 7..] else {
             panic!("{seen:?}")
         };
         assert_eq!(
@@ -352,12 +357,10 @@ fn a_draft_keeps_its_write_session_and_a_triage_ends_it() {
             ["review/draft"; 2]
         );
         assert_eq!(triage.name, format!("review/{action}"));
-        assert_eq!(
-            [first.session, second.session],
-            [triage.session; 2],
-            "{action}"
-        );
-        assert!(triage.session != browsing, "{action}");
+        let used = [first.session, second.session, triage.session];
+        assert_eq!(used, [own.session; 3], "{action}");
+        assert!(own.session != older.session && own.session != browsing.session);
+        assert_eq!(still.session, older.session);
     }
 }
 
