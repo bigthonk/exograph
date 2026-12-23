@@ -205,18 +205,26 @@ export function buildDigest(loaded: Loaded, window: Window, memory: Memory): Dig
     }
   }
 
+  /** Whether a line is a change of this window: a decision one of whose dates is in it. */
+  const isChange = (line: ObsLine) =>
+    (line.category === 'decision' || line.category === 'supersedes') &&
+    changeKind(line, window) !== undefined;
+
   const itemOf = (group: Group, entry: Indexed): Item => {
     const { note, line, raw } = entry;
     const id = line.loc.line_id ?? '';
     const replaced = replacedBy.get(lineKey(note.path, id)) ?? [];
-    // And what those replaced in their turn: when a chain of replacements is in one
-    // window, only its last line is listed, and it names every line before it.
-    const keyOf = (entry: Indexed) => lineKey(entry.note.path, entry.line.loc.line_id ?? '');
+    // And what those replaced in their turn, where they are changes of this window
+    // themselves: such a line is not listed (its replacement is), so what its own card
+    // would have named is named here. The walk stops at a line that is old news, so a
+    // limit replaced every month does not bring a year of them along.
+    const keyOf = (e: Indexed) => lineKey(e.note.path, e.line.loc.line_id ?? '');
     const chain = [...replaced];
     const met = new Set([lineKey(note.path, id), ...chain.map(keyOf)]);
     for (let at = 0; at < chain.length; at += 1) {
       const earlier = chain[at];
-      for (const before of earlier ? (replacedBy.get(keyOf(earlier)) ?? []) : []) {
+      if (!earlier || !isChange(earlier.line)) continue;
+      for (const before of replacedBy.get(keyOf(earlier)) ?? []) {
         if (met.has(keyOf(before))) continue;
         met.add(keyOf(before));
         chain.push(before);
@@ -302,7 +310,7 @@ export function buildDigest(loaded: Loaded, window: Window, memory: Memory): Dig
   for (const entry of index.values()) {
     const { line } = entry;
     if (line.category !== 'decision' && line.category !== 'supersedes') continue;
-    const kind = changeKind(line, window);
+    const kind = isChange(line) ? changeKind(line, window) : undefined;
     const item = itemOf('change', entry);
     const why = unplacedWhy(line, window);
     if (kind) {
@@ -318,8 +326,8 @@ export function buildDigest(loaded: Loaded, window: Window, memory: Memory): Dig
       cannotPlace.push({ ...item, unplaced: why });
     }
   }
-  // A line whose replacement is listed is told there, as what it replaces: directly, or
-  // through the lines between them, which are dropped for the same reason. One whose
+  // A line whose replacement is a change too is told there, as what it replaces: directly,
+  // or through the lines between them, which are dropped for the same reason. One whose
   // replacement is not listed (another folder or vault, a note not read) stays, as
   // "replaced": the project lost a decision, and nothing else here would say so.
   const changes = [...candidates.values()].filter(

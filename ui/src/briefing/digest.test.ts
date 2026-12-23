@@ -276,7 +276,7 @@ describe('a decision replaced from outside the project', () => {
     const item = digest.groups.change.find((i) => i.line === LINE.scheduled);
     expect(item?.change).toMatchObject({ kind: 'replaced', phase: 'ended' });
     expect(item?.change?.text).toBe(
-      'It stopped applying on 2026-03-11, and a line replaces it. That line is outside what this briefing lists. It was written down on 2026-03-10.',
+      'It stopped applying on 2026-03-11, and a line replaces it. That line is not among the changes listed here. It was written down on 2026-03-10.',
     );
     expect(item?.replacedBy).toHaveLength(1);
   });
@@ -300,6 +300,28 @@ describe('a decision replaced from outside the project', () => {
     expect(ids(digest, 'change')).not.toContain(LINE.late);
     const last = digest.groups.change.find((i) => i.line === LINE.scheduled);
     expect(last?.replaces.map((o) => o.line)).toEqual([LINE.late, LINE.first]);
+  });
+
+  it('does not follow a chain past a line that is old news', async () => {
+    // The same chain on 1 April, in a window from 11 March: the Quay line takes effect,
+    // the 80 euro line it replaces ended before the window, and the 50 euro line that one
+    // replaced long ago is not brought along.
+    const third = { vault: VAULT, note: SHIPPING, checksum: 'sha256:0', line_id: LINE.scheduled };
+    const loaded = withLine(
+      await loadProject(harborClient(), PROJECT),
+      REFUNDS,
+      LINE.late,
+      (l) => ({
+        ...l,
+        valid: { from: '2026-02-16', to: '2026-03-10' },
+        superseded_by: [third],
+      }),
+    );
+    const digest = buildDigest(loaded, { since: '2026-03-11', today: '2026-04-01' }, EMPTY);
+    expect(ids(digest, 'change')).not.toContain(LINE.late);
+    const last = digest.groups.change.find((i) => i.line === LINE.scheduled);
+    expect(last?.change?.kind).toBe('effective');
+    expect(last?.replaces.map((o) => o.line)).toEqual([LINE.late]);
   });
 
   it('tells it under its replacement instead, when that is listed', async () => {

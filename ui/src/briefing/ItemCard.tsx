@@ -211,14 +211,14 @@ export function ItemCard({
               key={`${by.vault}\n${by.note}\n${by.line}`}
               className="min-w-0 text-sm text-fg-muted"
             >
-              Replaced by{' '}
               <Link
                 to={inspectHref({ vault: by.vault, note: by.note, line: by.line })}
                 className={LINK}
               >
-                a line of {by.note}
+                A line of {by.note}
                 {by.vault === item.vault ? '' : ` in ${by.vault}`}
-              </Link>
+              </Link>{' '}
+              replaces it.
             </p>
           ))
         : null}

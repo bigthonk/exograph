@@ -23,6 +23,7 @@
     "more": false,
     "reefs": [],
     "ticks": [
+      "2026-02-01",
       "2026-02-02",
       "2026-02-16",
       "2026-02-20",
@@ -204,11 +205,23 @@
               "note": "sources/meetings/harbor-sync-2026-03-02.md",
               "vault": "team/harbor"
             }
+          },
+          {
+            "from": {
+              "note": "ops/harbor-desk.md",
+              "vault": "team/harbor"
+            },
+            "kind": "citation",
+            "to": {
+              "note": "sources/meetings/harbor-sync-2026-02-02.md",
+              "vault": "team/harbor"
+            }
           }
         ],
         "more": false,
         "reefs": [],
         "ticks": [
+          "2026-02-01",
           "2026-02-02",
           "2026-02-16",
           "2026-02-20",
@@ -288,19 +301,19 @@
                     "drifted": 0,
                     "kinds": {
                       "ai": 1,
-                      "human": 1
+                      "human": 2
                     },
-                    "lines": 2,
+                    "lines": 3,
                     "path": "ops/harbor-desk.md",
                     "prov": {
                       "hunch": 1,
                       "inferred": 0,
                       "none": 0,
-                      "stated": 1
+                      "stated": 2
                     },
                     "superseded": 0,
                     "title": "Harbor desk",
-                    "valid_lines": 2,
+                    "valid_lines": 3,
                     "vault": "team/harbor"
                   }
                 ],
@@ -551,11 +564,22 @@
                 "note": "sources/meetings/harbor-sync-2026-03-02.md",
                 "vault": "team/harbor"
               }
+            },
+            {
+              "from": {
+                "note": "ops/harbor-desk.md",
+                "vault": "team/harbor"
+              },
+              "kind": "citation",
+              "to": {
+                "note": "sources/meetings/harbor-sync-2026-02-02.md",
+                "vault": "team/harbor"
+              }
             }
           ],
           "more": false,
           "reefs": [],
-          "ticks": ["2026-03-10"],
+          "ticks": ["2026-02-01", "2026-03-10"],
           "vaults": [
             {
               "folder_index": [
@@ -578,19 +602,19 @@
                       "drifted": 0,
                       "kinds": {
                         "ai": 1,
-                        "human": 1
+                        "human": 2
                       },
-                      "lines": 2,
+                      "lines": 3,
                       "path": "ops/harbor-desk.md",
                       "prov": {
                         "hunch": 1,
                         "inferred": 0,
                         "none": 0,
-                        "stated": 1
+                        "stated": 2
                       },
                       "superseded": 0,
                       "title": "Harbor desk",
-                      "valid_lines": 2,
+                      "valid_lines": 3,
                       "vault": "team/harbor"
                     }
                   ],
@@ -1079,7 +1103,7 @@
           "category": "decision",
           "date": "2026-03-10",
           "loc": {
-            "checksum": "sha256:ad75be0c1aaafa613f1ee4e72e76c7d184c1c3058a1f4cbdbf78397629d5513f",
+            "checksum": "sha256:364d98e21adaf0928010bedf33849c17f068c94776afc74cce539d214890be02",
             "line_id": "bc0d41b5e9d1",
             "lines": [12, 12],
             "note": "ops/harbor-desk.md",
@@ -1110,7 +1134,7 @@
           "category": "fact",
           "date": "2026-03-10",
           "loc": {
-            "checksum": "sha256:ad75be0c1aaafa613f1ee4e72e76c7d184c1c3058a1f4cbdbf78397629d5513f",
+            "checksum": "sha256:364d98e21adaf0928010bedf33849c17f068c94776afc74cce539d214890be02",
             "line_id": "d061107de966",
             "lines": [13, 13],
             "note": "ops/harbor-desk.md",
@@ -1129,14 +1153,47 @@
             "from": "2026-03-10"
           },
           "written": "2026-03-10"
+        },
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:alice",
+            "chain": ["person:alice"],
+            "id": "8f5c015b",
+            "identity_trust": "local",
+            "kind": "human",
+            "origin": "record",
+            "owners": {}
+          },
+          "category": "fact",
+          "date": "2026-02",
+          "loc": {
+            "checksum": "sha256:364d98e21adaf0928010bedf33849c17f068c94776afc74cce539d214890be02",
+            "line_id": "1da59de7476e",
+            "lines": [14, 14],
+            "note": "ops/harbor-desk.md",
+            "vault": "team/harbor"
+          },
+          "pointers": [],
+          "provenance": "stated",
+          "sources": [
+            {
+              "resolved": true,
+              "target": "Harbor sync 2026-02-02"
+            }
+          ],
+          "valid": {
+            "from": "2026-02-01"
+          },
+          "written": "2026-02-20"
         }
       ],
       "loc": {
-        "checksum": "sha256:ad75be0c1aaafa613f1ee4e72e76c7d184c1c3058a1f4cbdbf78397629d5513f",
+        "checksum": "sha256:364d98e21adaf0928010bedf33849c17f068c94776afc74cce539d214890be02",
         "note": "ops/harbor-desk.md",
         "vault": "team/harbor"
       },
-      "text": "---\ntitle: Harbor desk\ntype: note\nderived: true\nauthor: alice\ncreated: 2026-03-10\n---\n# Harbor desk\n\n## Observations\n\n- [decision] The Harbor desk opens at eight #stated (by:alice@8f5c015b 2026-03-10) (unsourced - owner fiat, desk meeting of 2026-03-10) (2026-03-10)\n- [fact] The desk is busiest on Mondays #hunch (by:scout@501c49ae 2026-03-10) src:[[Harbor sync 2026-03-02]] @m4 (2026-03-10)\n",
+      "text": "---\ntitle: Harbor desk\ntype: note\nderived: true\nauthor: alice\ncreated: 2026-03-10\n---\n# Harbor desk\n\n## Observations\n\n- [decision] The Harbor desk opens at eight #stated (by:alice@8f5c015b 2026-03-10) (unsourced - owner fiat, desk meeting of 2026-03-10) (2026-03-10)\n- [fact] The desk is busiest on Mondays #hunch (by:scout@501c49ae 2026-03-10) src:[[Harbor sync 2026-03-02]] @m4 (2026-03-10)\n- [fact] @effective:2026-02 The desk has had two phones since February #stated (by:alice@8f5c015b 2026-02-20) src:[[Harbor sync 2026-02-02]] (2026-02)\n",
       "truncated": false,
       "vaults": ["team/harbor"]
     }

@@ -37,7 +37,10 @@ was on the 9th.
 
 The notes also hold an open `[question]`, a `[contradiction]` that disputes the courier
 line, an `#inferred` line and a `#hunch` by Scout that nobody endorsed, a hunch in Alice's
-personal vault, and a decision that cites a source note that does not exist.
+personal vault, and a decision that cites a source note that does not exist. One `[fact]`
+of the `ops` folder is dated to a month (`@effective:2026-02`): it is in no group, and
+pins that the server answers an effective month as its first day, which the placing of a
+line in a window rests on.
 
 ## Before: the Atlas home
 

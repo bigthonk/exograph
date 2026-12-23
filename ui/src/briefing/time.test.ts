@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ObsLine } from '../api/generated';
-import { HARBOR, LINE, REFUNDS, SHIPPING, VAULT, WINDOW } from './testing';
+import { DESK, HARBOR, LINE, REFUNDS, SHIPPING, VAULT, WINDOW } from './testing';
 import {
   addDays,
   appliesText,
@@ -137,7 +137,7 @@ describe('why a line is in the window', () => {
     };
     expect(changeKind(replaced, WINDOW)).toBe('replaced');
     expect(changeText('replaced', replaced, WINDOW)).toBe(
-      'It stopped applying on 2026-03-10, and a line replaces it. That line is outside what this briefing lists. It was written down on 2026-01-05.',
+      'It stopped applying on 2026-03-10, and a line replaces it. That line is not among the changes listed here. It was written down on 2026-01-05.',
     );
     // Replaced before the window: old news.
     const before = { ...replaced, valid: { from: '2026-01-05', to: '2026-02-10' } };
@@ -167,6 +167,15 @@ describe('why a line is in the window', () => {
     const march = { written: '2026-02', valid: { from: '2026-03-01' } };
     expect(changeKind(march, window)).toBe('effective');
     expect(unplaced(march, window)).toBe(false);
+  });
+
+  it('rests on the server answering an effective month as its first day', () => {
+    // `@effective:2026-02 ... (2026-02)` in the desk note, as the server answered it. If
+    // this changes, the capture check fails first, and `place` would need the care for an
+    // effective range that it takes for a stamp.
+    const phones = line(DESK, '1da59de7476e');
+    expect(phones.date).toBe('2026-02');
+    expect(phones.valid).toEqual({ from: '2026-02-01' });
   });
 
   it('says that a line no longer applies, whichever date put it in the window', () => {

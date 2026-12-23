@@ -230,10 +230,10 @@ describe('what needs my attention since my last visit (eval/briefing)', () => {
     expect(card.getByText('Replaced')).toBeInTheDocument();
     expect(
       card.getByText(
-        /^It stopped applying on 2026-03-10, and a line replaces it\. That line is outside/,
+        /^It stopped applying on 2026-03-10, and a line replaces it\. That line is not among/,
       ),
     ).toBeInTheDocument();
-    expect(card.getByRole('link', { name: 'a line of ops/labels.md' })).toHaveAttribute(
+    expect(card.getByRole('link', { name: 'A line of ops/labels.md' })).toHaveAttribute(
       'href',
       '/inspect?vault=team%2Fharbor&note=ops%2Flabels.md&line=eeeeeeeeeeee',
     );

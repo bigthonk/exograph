@@ -5,7 +5,7 @@ it) the page lists:
 
 - **Changes**: decisions and replacements that were written down, or started or stopped
   applying, since the last visit. Each says which: written down late, new, in effect from
-  today, or starting later.
+  today, starting later, ended, or replaced.
 - **Unreviewed inferences**: `#inferred` and `#hunch` lines nobody endorsed or replaced.
 - **Open questions**: `[question]` and `[contradiction]` lines that no line has replaced.
 - **Stale evidence**: lines whose code anchor drifted, or whose cited source is missing.

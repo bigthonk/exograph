@@ -192,7 +192,7 @@ export function changeText(kind: ChangeKind, line: Timed, window: Window): strin
       return `It stopped applying on ${to ?? 'a day in this window'}, with no line in its place. ${noted}`;
     case 'replaced':
       // Not "replaced on": the end may be the line's own, with the replacement later.
-      return `It stopped applying on ${to ?? 'a day in this window'}, and a line replaces it. That line is outside what this briefing lists. ${noted}`;
+      return `It stopped applying on ${to ?? 'a day in this window'}, and a line replaces it. That line is not among the changes listed here. ${noted}`;
   }
 }
 
