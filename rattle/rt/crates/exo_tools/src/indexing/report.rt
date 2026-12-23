@@ -99,6 +99,9 @@ impl VaultSync {
 pub struct SyncReport {
     pub repos: Vec<RepoSync>,
     pub vault: VaultSync,
+    /// Why the index of a repository the config no longer lists could not be deleted
+    /// (the reference's `catalog_error`: its catalog pass deletes those).
+    pub catalog_error: Option<String>,
 }
 
 fn optional(text: &Option<String>) -> Value {
@@ -158,7 +161,7 @@ impl SyncReport {
                 return false;
             }
         }
-        self.vault.error.is_none()
+        self.catalog_error.is_none() && self.vault.error.is_none()
     }
 
     /// The notes to print after the report: one per repository that was indexed as it
@@ -196,10 +199,14 @@ impl SyncReport {
             Some(e) => vault = vault.field("error", e.as_str()),
             None => {}
         }
-        ObjectBuilder::new()
+        let mut out = ObjectBuilder::new()
             .field("ok", self.ok())
             .field("repos", Value::Array(repos))
-            .field("vault", vault.build())
-            .build()
+            .field("vault", vault.build());
+        match &self.catalog_error {
+            Some(e) => out = out.field("catalog_error", e.as_str()),
+            None => {}
+        }
+        out.build()
     }
 }

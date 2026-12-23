@@ -89,7 +89,7 @@ struct Followed {
 }
 
 /// Where the text of the config comes from: the file, or what a test says it holds.
-pub(crate) trait ConfigText {
+pub trait ConfigText {
     fn read(&mut self) -> Result<String>;
 }
 
@@ -100,17 +100,7 @@ struct OnDisk<'a> {
 
 impl ConfigText for OnDisk<'_> {
     fn read(&mut self) -> Result<String> {
-        config_text(self.root_dir)
-    }
-}
-
-/// The text of `<root>/exograph.toml`.
-// PLACEHOLDER(#352): `Config::read` of exo_config, once the repo-command stream has landed it.
-fn config_text(root_dir: &Path) -> Result<String> {
-    let path = root_dir.join(exo_config::FILE_NAME);
-    match std::fs::read_to_string(&path) {
-        Ok(text) => Ok(text),
-        Err(e) => Err(exo_access::Error::io(format!("read {}", path.display()), e)),
+        Config::read(self.root_dir)
     }
 }
 
@@ -221,7 +211,9 @@ impl Follow {
         self.refresh_from(&mut file, repos, CONFIG_SETTLE)
     }
 
-    pub(crate) fn refresh_from<F: ConfigText>(
+    /// [`Follow::refresh`], with `file` for the reads and `settle` for the pause before
+    /// the second read of a text that changed.
+    pub fn refresh_from<F: ConfigText>(
         &self,
         file: &mut F,
         repos: &mut Vec<RepoConfig>,

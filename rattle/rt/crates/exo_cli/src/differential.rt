@@ -1784,6 +1784,169 @@ fn differential_follow_matches_the_twin() {
     let _ = std::fs::remove_dir_all(&parent);
 }
 
+/// What a file says at each read of one look: a text, or `None` for a file that cannot
+/// be read. Counts the reads, for both builds.
+struct Reads {
+    left: Vec<Option<String>>,
+    made: usize,
+}
+
+impl Reads {
+    #[partial]
+    #[unconfined]
+    fn of(reads: &[Option<&str>]) -> Reads {
+        Reads { left: reads.iter().rev().map(|r| r.map(String::from)).collect(), made: 0 }
+    }
+
+    #[partial]
+    #[unconfined]
+    fn next(&mut self) -> Option<String> {
+        self.made += 1;
+        self.left.pop().expect("a read the look was not to make")
+    }
+}
+
+/// What a read that fails was doing, as `Config::read` says it, and why it failed.
+const READING: &str = "read /srv/root/exograph.toml";
+const WENT_AWAY: &str = "the file went away";
+
+impl crate::follow::ConfigText for Reads {
+    #[partial]
+    #[unconfined]
+    fn read(&mut self) -> exo_access_rt::Result<String> {
+        match self.next() {
+            Some(text) => Ok(text),
+            None => Err(exo_access_rt::Error::io(READING.to_string(), std::io::Error::other(WENT_AWAY))),
+        }
+    }
+}
+
+impl exo_cli::follow::ConfigText for Reads {
+    #[partial]
+    #[unconfined]
+    fn read(&mut self) -> exo_access::Result<String> {
+        match self.next() {
+            Some(text) => Ok(text),
+            None => Err(exo_access::Error::io(READING.to_string(), std::io::Error::other(WENT_AWAY))),
+        }
+    }
+}
+
+/// One look of each build at the same reads: what it found, the list it left and how
+/// many reads it made, as one line; the two builds must say the same.
+#[partial]
+#[unconfined]
+fn scripted_look(
+    ours: &crate::Follow,
+    theirs: &exo_cli::Follow,
+    our_list: &mut Vec<exo_config_rt::RepoConfig>,
+    their_list: &mut Vec<exo_config::RepoConfig>,
+    reads: &[Option<&str>],
+) -> String {
+    let (mut a, mut b) = (Reads::of(reads), Reads::of(reads));
+    let found = ours.refresh_from(&mut a, our_list, std::time::Duration::ZERO);
+    let twins = theirs.refresh_from(&mut b, their_list, std::time::Duration::ZERO);
+    assert!(same_looked(&found, &twins), "{found:?} {twins:?}");
+    assert!(same_list(our_list, their_list));
+    assert!(a.made == b.made, "{} {}", a.made, b.made);
+    assert!(a.left.is_empty(), "{} read(s) were not made", a.left.len());
+    let ids: Vec<&str> = our_list.iter().map(|r| r.id.as_str()).collect();
+    format!(
+        "{} read(s): +{:?} -{:?} {} {:?} list {:?}",
+        a.made,
+        found.changes.changed,
+        found.changes.removed,
+        if found.current { "current" } else { "not current" },
+        found.refused,
+        ids
+    )
+}
+
+/// The two reads of a changed file, against the twin's: each look is given what the
+/// file says at its first read and at its second, so that the file changes, is put
+/// back or goes away exactly between them. A file on disk cannot be made to do that
+/// ([`differential_follow_matches_the_twin`] has only files that hold still).
+#[test]
+#[partial]
+#[unconfined]
+fn differential_two_reads_of_a_changed_file_match_the_twin() {
+    let minimal = "schema = 2\norganisation = \"acme\"\n";
+    let a = repo_table("a", "[\"HEAD\"]");
+    let b = repo_table("b", "[\"HEAD\"]");
+    let c = repo_table("c", "[\"HEAD\"]");
+    let started = format!("{minimal}{a}");
+    let paced = format!("{minimal}[fetch]\npoll_seconds = 7\n{a}");
+    let x = format!("{minimal}{a}{b}");
+    let y = format!("{minimal}{a}{b}{c}");
+    let z = format!("{minimal}{b}{c}");
+    let w = format!("{minimal}{c}");
+    let bad = format!("{y}[[repo\n");
+    let root = std::path::Path::new("/srv/root");
+    let config = exo_config::Config::parse(&started).unwrap();
+    let native = exo_config_rt::Config::parse(&started).ok().unwrap();
+    let ours = crate::Follow::new(root, &native);
+    let theirs = exo_cli::Follow::new(root, &config);
+    let (mut our_list, mut their_list) = (native.repos.clone(), config.repos.clone());
+    let mut look = |reads: &[Option<&str>]| scripted_look(&ours, &theirs, &mut our_list, &mut their_list, reads);
+
+    // The first look: the same repositories at another pace is the file the server
+    // started with, and is read once.
+    assert_eq!(look(&[Some(&paced)]), "1 read(s): +[] -[] current None list [\"a\"]");
+    // The file is still being written: one text at the first read, more at the second.
+    // Nothing is taken, and nothing is refused.
+    assert_eq!(look(&[Some(&x), Some(&y)]), "2 read(s): +[] -[] not current None list [\"a\"]");
+    // Both reads find the same: taken.
+    assert_eq!(look(&[Some(&y), Some(&y)]), "2 read(s): +[\"b\", \"c\"] -[] current None list [\"a\", \"b\", \"c\"]");
+    assert_eq!(look(&[Some(&y)]), "1 read(s): +[] -[] current None list [\"a\", \"b\", \"c\"]");
+    // An edit that is taken back before the second read: the file in force again.
+    assert_eq!(look(&[Some(&z), Some(&y)]), "2 read(s): +[] -[] current None list [\"a\", \"b\", \"c\"]");
+    // The file goes away between the reads: the list stays, and the reason says why,
+    // without the root.
+    let gone = "Some(\"read <root>/exograph.toml: the file went away\")";
+    assert_eq!(look(&[Some(&z), None]), format!("2 read(s): +[] -[] not current {gone} list [\"a\", \"b\", \"c\"]"));
+    // A file that cannot be read at the first read is not read twice.
+    assert_eq!(look(&[None]), format!("1 read(s): +[] -[] not current {gone} list [\"a\", \"b\", \"c\"]"));
+    // A file that does not parse is refused once both reads found it.
+    let refused = look(&[Some(&bad), Some(&bad)]);
+    assert!(refused.starts_with("2 read(s): +[] -[] not current Some(\"config: exograph.toml: TOML parse error at line "), "{refused}");
+    assert!(refused.ends_with(" list [\"a\", \"b\", \"c\"]"), "{refused}");
+    // The file that was refused, again: known, and read once.
+    assert_eq!(look(&[Some(&bad)]), refused.replacen("2 read(s)", "1 read(s)", 1));
+    // It changes between the reads: looked at later, and the reason is still the one
+    // of the file that was refused.
+    assert_eq!(look(&[Some(&z), Some(&w)]), refused);
+    // The file in force is put back.
+    assert_eq!(look(&[Some(&y)]), "1 read(s): +[] -[] current None list [\"a\", \"b\", \"c\"]");
+    // A bad file that is put right before the second read: nothing is refused.
+    assert_eq!(look(&[Some(&bad), Some(&w)]), "2 read(s): +[] -[] not current None list [\"a\", \"b\", \"c\"]");
+    assert_eq!(look(&[Some(&w), Some(&w)]), "2 read(s): +[] -[\"a\", \"b\"] current None list [\"c\"]");
+    drop(look);
+
+    // A holder that looks for the first time while the file is being written takes what
+    // the server has taken by then.
+    let (mut our_late, mut their_late) = (native.repos.clone(), config.repos.clone());
+    let late = scripted_look(&ours, &theirs, &mut our_late, &mut their_late, &[Some(&z), Some(&y)]);
+    assert_eq!(late, "2 read(s): +[\"c\"] -[\"a\"] not current None list [\"c\"]");
+
+    // The first look of a server knows the list it started with and not the text. So
+    // an edit that is taken back before the second read is not the file in force yet:
+    // it is looked at later, and the next look finds the file the server started with.
+    let ours = crate::Follow::new(root, &native);
+    let theirs = exo_cli::Follow::new(root, &config);
+    let (mut our_list, mut their_list) = (native.repos.clone(), config.repos.clone());
+    let mut look = |reads: &[Option<&str>]| scripted_look(&ours, &theirs, &mut our_list, &mut their_list, reads);
+    assert_eq!(look(&[Some(&x), Some(&started)]), "2 read(s): +[] -[] not current None list [\"a\"]");
+    assert_eq!(look(&[Some(&started)]), "1 read(s): +[] -[] current None list [\"a\"]");
+    // A first look at a file that cannot be read, and then at one with other
+    // repositories.
+    let ours = crate::Follow::new(root, &native);
+    let theirs = exo_cli::Follow::new(root, &config);
+    let (mut our_list, mut their_list) = (native.repos.clone(), config.repos.clone());
+    let mut look = |reads: &[Option<&str>]| scripted_look(&ours, &theirs, &mut our_list, &mut their_list, reads);
+    assert_eq!(look(&[None]), format!("1 read(s): +[] -[] not current {gone} list [\"a\"]"));
+    assert_eq!(look(&[Some(&w), Some(&w)]), "2 read(s): +[\"c\"] -[\"a\"] current None list [\"c\"]");
+}
+
 /// A session's whole config follows the list ([`crate::follow::Follow::refresh_config`]):
 /// the repositories are the file's, and everything else is as the session found it.
 #[test]

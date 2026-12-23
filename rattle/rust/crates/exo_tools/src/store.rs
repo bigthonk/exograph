@@ -731,10 +731,12 @@ impl Views {
         );
         let mut at = self.find(repo_id);
         if let Some(i) = at {
-            // One the config stopped listing is hidden at once, open or not.
+            // One the config stopped listing is hidden at once, open or not. The heads
+            // are compared too, as the reference compares them: a sync can put others
+            // in a state file of the same length within the same second.
             let listed = config.repo(repo_id).is_some();
             let current = match self.repos.get(i) {
-                Some((_, open)) => listed && open.files == files,
+                Some((_, open)) => listed && open.files == files && open.view.is_current(),
                 None => false,
             };
             if !current {

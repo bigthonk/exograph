@@ -68,11 +68,22 @@ pub fn tick_seconds(poll_seconds: u64) -> u64 {
     }
 }
 
+/// The longest `[fetch] poll_seconds` a wait is counted from: a year, which can still
+/// be added to the time it is now.
+pub const LONGEST_POLL_SECONDS: u64 = 31_536_000;
+
 /// How long a repository that has now failed `count + 1` times in a row waits for its
-/// next try: `poll_seconds` times 1, 2, 4, 8, ... up to [`LONGEST_BACKOFF_SECONDS`]
-/// (or `poll_seconds`, if that is longer).
+/// next try (the reference's `Indexer::backoff`): `poll_seconds`, at least 1 and at
+/// most [`LONGEST_POLL_SECONDS`], times 1, 2, 4, 8, ... up to
+/// [`LONGEST_BACKOFF_SECONDS`] (or that `poll_seconds`, if it is longer).
 pub fn backoff_seconds(poll_seconds: u64, count: u32) -> u64 {
-    let poll = if poll_seconds < 1 { 1 } else { poll_seconds };
+    let poll = if poll_seconds < 1 {
+        1
+    } else if poll_seconds > LONGEST_POLL_SECONDS {
+        LONGEST_POLL_SECONDS
+    } else {
+        poll_seconds
+    };
     let longest = if poll > LONGEST_BACKOFF_SECONDS { poll } else { LONGEST_BACKOFF_SECONDS };
     let times: u64 = match count {
         0 => 1,
@@ -186,6 +197,10 @@ pub struct Indexer<L: Lister> {
     failing: Vec<Failing>,
     /// Repositories whose note "indexed as it is on disk" was already logged.
     noted: Vec<String>,
+    /// What passes between the two looks of [`Indexer::confirm_lease`] in the place of
+    /// the pause ([`CONFIG_SETTLE`]), when a test puts an edit of the config there. It
+    /// is handed the root.
+    between_looks: Option<fn(&Path)>,
 }
 
 impl<L: Lister + Drop> Drop for Indexer<L> {
@@ -195,13 +210,20 @@ impl<L: Lister + Drop> Drop for Indexer<L> {
 }
 
 impl<L: Lister> Indexer<L> {
-    #[unconfined]
-    #[partial]
-    pub fn new(root_dir: &Path, config: Config, lease: Option<Lease>, lister: L, log: fn(&str)) -> Indexer<L>
+    /// An indexer of `root_dir` that starts with `config` and follows `follow`, the
+    /// `[[repo]]` list of its process, which its server's sessions follow too.
+    pub fn new(
+        root_dir: &Path,
+        config: Config,
+        lease: Option<Lease>,
+        follow: Arc<Follow>,
+        lister: L,
+        log: fn(&str),
+    ) -> Indexer<L>
     where
         fn(&str): Unconditional,
+        fn(&Path): Unconditional,
     {
-        let follow = Arc::new(Follow::new(root_dir, &config));
         Indexer {
             root_dir: root_dir.to_path_buf(),
             config,
@@ -219,14 +241,8 @@ impl<L: Lister> Indexer<L> {
             unlisted: false,
             failing: Vec::new(),
             noted: Vec::new(),
+            between_looks: None,
         }
-    }
-
-    /// Makes the indexer follow the list its server's sessions follow.
-    #[unconfined]
-    #[partial]
-    pub fn follow(&mut self, follow: Arc<Follow>) {
-        self.follow = follow;
     }
 
     /// The pause between two ticks.
@@ -345,7 +361,10 @@ impl<L: Lister> Indexer<L> {
         }
         let confirmed = match self.confirm_first() {
             Some(list) => {
-                std::thread::sleep(CONFIG_SETTLE);
+                match self.between_looks {
+                    Some(between) => between(&self.root_dir),
+                    None => std::thread::sleep(CONFIG_SETTLE),
+                }
                 self.confirm_second(list.as_slice())
             }
             None => false,
@@ -552,7 +571,9 @@ impl<L: Lister> Indexer<L> {
             self.note_outcome(failed.0.as_str(), true);
         }
         if !polled.behind.is_empty() {
-            self.sync(polled.behind.as_slice(), background);
+            // A pass that could not do all its work leaves a full one owed, as after a
+            // first pass that failed (the reference's `Indexer::poll`).
+            self.synced = self.sync(polled.behind.as_slice(), background);
         }
     }
 
@@ -759,6 +780,17 @@ impl<L: Lister> Indexer<L> {
     #[partial]
     pub(crate) fn has_lease(&self) -> bool {
         self.lease.is_some()
+    }
+
+    /// Puts `between` where the pause between the two looks of a confirmation is.
+    #[cfg(test)]
+    #[unconfined]
+    #[partial]
+    pub(crate) fn set_between_looks(&mut self, between: fn(&Path))
+    where
+        fn(&Path): Unconditional,
+    {
+        self.between_looks = Some(between);
     }
 
     /// Repositories that failed lately and are not due for another try yet.

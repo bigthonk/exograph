@@ -88,7 +88,10 @@ hands it to `start_serving` and to every session (`SessionTools::following`). Be
 each tool call a session asks `Follow::refresh`, and the source's indexer asks at each
 of its ticks: the file is read again, and when its text changed, parses, and a second
 read `CONFIG_SETTLE` (50 ms) later finds the same text, its `[[repo]]` list is in force
-for the whole process. Only that list follows: every other setting stays as it was when
+for the whole process. The file is read through `exo_config`'s `Config::read`, which
+refuses what is not a regular file (a pipe would block the server), and
+`Follow::refresh_from` is `refresh` with the reads and the pause handed in
+(`ConfigText`), for tests of what happens between the two reads. Only that list follows: every other setting stays as it was when
 the server started. A file that cannot be read or does not parse changes nothing, and
 `Looked::refused` says why on one line: at most 500 characters, without the lines of
 the file a TOML error quotes, and with `<root>` for the root's path
@@ -222,13 +225,13 @@ available until shutdown unless the opener fails at startup (difference 16).
 ## Layout
 
 About 7,600 lines without tests, where the conventions ask for about 1,000. It splits
-into three crates, the first two without IO:
+into three crates, the first two without IO but for what the last column says:
 
 | Would-be crate | Modules | Lines | IO |
 |---|---|---|---|
 | arguments and clients | `args`, `clients` | 1,074 | `clients`: the JSON config files, at the edge |
-| answers | `fit`, `status`, `tools`, `follow` | 1,400 | `tools::root_texts` resolves one path; `follow` reads `exograph.toml` |
-| program | `api`, `demo`, `events`, `init`, `serve`, `run`, `lib`, `main` | about 5,400 | everything |
+| answers | `fit`, `status`, `tools` | 1,100 | `tools::root_texts` resolves one path |
+| program | `api`, `demo`, `events`, `follow`, `init`, `serve`, `run`, `lib`, `main` | about 5,700 | everything (`follow` reads `exograph.toml`, sleeps and holds a lock) |
 
 ## Public API
 
@@ -247,8 +250,8 @@ fit::{fit_answer(&mut Value, cap) -> bool, fit_or_size, ANSWER_MAX_BYTES}
 status::{status, run, Session, expand_repos, repo_glob_match, readable_vaults, writable_vaults, VERSION}
 tools::{ToolSet, ToolSource, SyncDone, SessionInfo, NoTools, SessionTools, not_built, tool_error,
         root_texts, without_root, public_error}
-follow::{Follow::{new, refresh}, Looked{changes, refused, current}, RepoChanges{changed, removed},
-         one_line, CONFIG_SETTLE, CONFIG_ERROR_MAX_CHARS}
+follow::{Follow::{new, refresh, refresh_from}, ConfigText, Looked{changes, refused, current},
+         RepoChanges{changed, removed}, one_line, CONFIG_SETTLE, CONFIG_ERROR_MAX_CHARS}
 serve::{serve_stdio, serve_http, HttpServer::{bind, local_addr, stopper, run}, HttpStopper::stop,
         CliHost, Log, StderrLog, Shutdown, NoSignals, bind_addresses, allowed_hosts, now_unix, Prefixed}
 run::{run_main(args, default_root, platform, stdin, &mut out, &mut err) -> u8,
@@ -353,9 +356,16 @@ which the skeleton never is.
     seam for the tools crate"). The reference does since its PR 339, which is after
     the tag: the tag serves the list it started with until it is restarted, and its
     `status` has no `server.config_error`. Against the reference as it is on `main`
-    nothing differs in this crate; what differs in the indexer is `exo_tools`'
-    difference 12. `exograph/tests/follow.rs` runs the reference's scenarios against
-    the program.
+    one thing differs in this crate: a server is handed the parsed file and not its
+    text, so its first look takes a file that lists the repositories it started with
+    for the file it started with at one read, and an edit that is taken back to the
+    starting text between the two reads of that first look is looked at once more, a
+    call or a tick later (`the_first_look_knows_the_file_the_server_started_with`;
+    the edit taken back is in the native build's
+    `differential_two_reads_of_a_changed_file_match_the_twin`, which runs both).
+    What differs in the indexer is `exo_tools`' difference 12.
+    `exograph/tests/follow.rs` runs the reference's scenarios against the program,
+    and `tests/follow_pipe.rs` the one of a config that is a pipe.
 
 ## std APIs
 

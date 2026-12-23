@@ -235,6 +235,28 @@ pub struct Indexer<L: Lister> {
     failing: BTreeMap<String, (u32, Instant)>,
     /// Repositories whose note "indexed as it is on disk" was already logged.
     noted: Vec<String>,
+    /// What passes between the two looks of [`Indexer::confirm`]: [`settle`], the
+    /// pause. It is handed the root, and a test puts an edit of the config there.
+    between_looks: fn(&Path),
+}
+
+/// The pause between the two looks at the config that confirm a lease.
+fn settle(_root_dir: &Path) {
+    std::thread::sleep(CONFIG_SETTLE);
+}
+
+/// The longest `[fetch] poll_seconds` a wait is counted from: a year, which can still
+/// be added to the time it is now.
+pub const LONGEST_POLL_SECONDS: u64 = 365 * 86_400;
+
+/// How long a repository that has now failed `count + 1` times in a row waits for its
+/// next try (the reference's `Indexer::backoff`): `poll_seconds`, at least 1 and at
+/// most [`LONGEST_POLL_SECONDS`], times 1, 2, 4, 8, ... up to
+/// [`LONGEST_BACKOFF_SECONDS`] (or that `poll_seconds`, if it is longer).
+pub fn backoff_seconds(poll_seconds: u64, count: u32) -> u64 {
+    let poll = poll_seconds.clamp(1, LONGEST_POLL_SECONDS);
+    let longest = LONGEST_BACKOFF_SECONDS.max(poll);
+    poll.saturating_mul(1u64 << count.min(10)).min(longest)
 }
 
 impl<L: Lister> Indexer<L> {
@@ -264,6 +286,7 @@ impl<L: Lister> Indexer<L> {
             unlisted: false,
             failing: BTreeMap::new(),
             noted: Vec::new(),
+            between_looks: settle,
         }
     }
 
@@ -410,7 +433,7 @@ impl<L: Lister> Indexer<L> {
             Some(list) => list,
             None => return false,
         };
-        std::thread::sleep(CONFIG_SETTLE);
+        (self.between_looks)(&self.root_dir);
         self.confirm_second(&list)
     }
 
@@ -565,7 +588,9 @@ impl<L: Lister> Indexer<L> {
             self.note_outcome(repo_id, true);
         }
         if !behind.is_empty() {
-            self.sync(&behind);
+            // A pass that could not do all its work leaves a full one owed, as after a
+            // first pass that failed (the reference's `Indexer::poll`).
+            self.synced = self.sync(&behind);
         }
     }
 
@@ -659,20 +684,17 @@ impl<L: Lister> Indexer<L> {
     }
 
     /// Notes which repositories failed and which recovered. One that keeps failing
-    /// is tried less and less often: `poll_seconds` times 2, 4, 8, ... up to
-    /// [`LONGEST_BACKOFF_SECONDS`] (or `poll_seconds`, if that is longer).
+    /// is tried less and less often ([`backoff_seconds`]).
     fn note_outcome(&mut self, repo_id: &str, failed: bool) {
         if !failed {
             self.failing.remove(repo_id);
             return;
         }
-        let poll = self.config.poll_seconds.max(1);
         let count = match self.failing.get(repo_id) {
             Some((count, _)) => *count,
             None => 0,
         };
-        let longest = LONGEST_BACKOFF_SECONDS.max(poll);
-        let wait = poll.saturating_mul(1u64 << count.min(10)).min(longest);
+        let wait = backoff_seconds(self.config.poll_seconds, count);
         let now = Instant::now();
         let retry_at = match now.checked_add(Duration::from_secs(wait)) {
             Some(at) => at,
@@ -713,6 +735,12 @@ impl<L: Lister> Indexer<L> {
     #[cfg(test)]
     pub(crate) fn has_lease(&self) -> bool {
         self.lease.is_some()
+    }
+
+    /// Puts `between` where the pause between the two looks of a confirmation is.
+    #[cfg(test)]
+    pub(crate) fn between_looks(&mut self, between: fn(&Path)) {
+        self.between_looks = between;
     }
 
     /// Repositories that failed lately and are not due for another try yet.

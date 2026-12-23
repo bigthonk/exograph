@@ -3,9 +3,9 @@
 //! ([`crate::tools::status::remote`]). A port of the rest of the twin's `remote.rs`.
 //! Only the lease holder writes it.
 //!
-//! Beside it, `<index dir>/repos/<repo id>/source` says which URL the remote file is
-//! of ([`crate::tools::status::remote::url_mark`]); both writers leave it after they
-//! wrote the remote file.
+//! The file says itself which URL it is of
+//! ([`crate::tools::status::remote::url_mark`]): both writers put the mark in the
+//! record they write, so the answers and the URL they are of are replaced together.
 //!
 //! Two writers, as in the reference:
 //!
@@ -29,9 +29,7 @@ use crate::indexing::report::RepoSync;
 use crate::indexing::sync::Fetcher;
 use crate::shared::err::Result;
 use crate::shared::store::{self, Head};
-use crate::tools::status::remote::{
-    RemoteRef, RemoteState, encode, moved, read, read_source, source_path, url_mark,
-};
+use crate::tools::status::remote::{RemoteRef, RemoteState, encode, moved, read, url_mark};
 
 /// The first line of a message, as Rust's `str::lines` splits it: without its `\n` or
 /// `\r\n`.
@@ -125,39 +123,34 @@ pub fn write(root_dir: &Path, repo_id: &str, state: &RemoteState) -> Result<()> 
     write_replacing(&store::repo_dir(root_dir, repo_id).join("remote"), encode(state).as_bytes())
 }
 
-/// Notes that what the remote file holds from now on is of `url`. Best effort, as the
-/// remote file is.
-#[unconfined]
-#[partial]
-fn write_source(root_dir: &Path, repo_id: &str, url: &str) {
-    let mark = url_mark(url);
-    match read_source(root_dir, repo_id) {
-        Some(recorded) => {
-            if recorded == mark {
-                return;
-            }
-        }
-        None => {}
-    }
-    let mut text = mark;
-    text.push('\n');
-    let _ = write_replacing(&source_path(root_dir, repo_id), text.as_bytes());
-}
-
 /// What a sync of one repository says of its remote, on what was known before.
 ///
 /// A sync that was to fetch, but found a URL this build cannot fetch from and indexed
 /// the mirror as it is (`unfetched`), also clears a failure: it did all this build can
 /// do, where the reference's git would have fetched. It says nothing of the remote.
-pub fn after_sync(before: &RemoteState, done: &RepoSync, heads: &[Head], now: i64) -> RemoteState {
+///
+/// `asked_at` is when the remote answered the fetch, which is what a fetch that worked
+/// was checked at (the reference's `asked_at`); `now`, when the sync ended, stands in
+/// for it when the caller does not say, and is when a failure was seen.
+pub fn after_sync(
+    before: &RemoteState,
+    done: &RepoSync,
+    heads: &[Head],
+    asked_at: Option<i64>,
+    now: i64,
+) -> RemoteState {
     let mut state = before.clone();
     match &done.error {
         Some(message) => fail(&mut state, now, message.as_str()),
         None => {
             if done.fetched {
                 state.error = None;
+                let checked_at = match asked_at {
+                    Some(at) => at,
+                    None => now,
+                };
                 for head in heads.iter() {
-                    saw(&mut state, head.ref_name.as_str(), head.commit, head.commit, now);
+                    saw(&mut state, head.ref_name.as_str(), head.commit, head.commit, checked_at);
                 }
             } else if done.unfetched.is_some() {
                 state.error = None;
@@ -175,28 +168,24 @@ pub fn after_sync(before: &RemoteState, done: &RepoSync, heads: &[Head], now: i6
 ///
 /// `url` is the URL the sync was of. When the sync before it was of another, what the
 /// file held was of that remote and is dropped first: the new one has not been asked
-/// for those refs, and a failure of the old one is not its failure.
+/// for those refs, and a failure of the old one is not its failure. The file that
+/// replaces it says the new URL in the same write; when that write fails the old
+/// record stays, still under the old URL.
 #[unconfined]
 #[partial]
-pub fn record_sync(root_dir: &Path, url: &str, done: &RepoSync, now: i64) {
+pub fn record_sync(root_dir: &Path, url: &str, done: &RepoSync, asked_at: Option<i64>, now: i64) {
     let before = read(root_dir, done.repo_id.as_str());
-    let other = match read_source(root_dir, done.repo_id.as_str()) {
-        Some(recorded) => recorded != url_mark(url),
-        None => false,
-    };
-    let known = if other { RemoteState::default() } else { before.clone() };
+    let mut known = if before.is_of_another(url) { RemoteState::default() } else { before.clone() };
+    known.source = Some(url_mark(url));
     let heads = match store::read_state(root_dir, done.repo_id.as_str()) {
         Some(indexed) => indexed.heads,
         None => Vec::new(),
     };
-    let state = after_sync(&known, done, heads.as_slice(), now);
+    let state = after_sync(&known, done, heads.as_slice(), asked_at, now);
     // A message is one line, so two states are the same when their files are.
     if encode(&state) != encode(&before) {
         let _ = write(root_dir, done.repo_id.as_str(), &state);
     }
-    // After the remote file: until this is written, a reader takes the file for the
-    // other remote's and shows none of it.
-    write_source(root_dir, done.repo_id.as_str(), url);
 }
 
 // ---------------------------------------------------------------------------
@@ -355,10 +344,11 @@ pub fn poll<L: Lister>(root_dir: &Path, config: &Config, _lease: &Lease, skip: &
             Ok(true) => polled.behind.push(repo.id.clone()),
             Ok(false) => {}
             Err(message) => {
+                // Not of another URL: such a repository is behind before it is asked.
                 let mut state = read(root_dir, repo.id.as_str());
                 fail(&mut state, now, message.as_str());
+                state.source = Some(url_mark(repo.url.as_str()));
                 let _ = write(root_dir, repo.id.as_str(), &state);
-                write_source(root_dir, repo.id.as_str(), repo.url.as_str());
                 polled.failed.push((repo.id.clone(), message));
             }
         }
@@ -553,10 +543,11 @@ fn poll_one<L: Lister>(
     }
     state.error = None;
     keep_heads(&mut state, indexed.heads.as_slice());
+    // What was asked is this URL, and a record of another never comes this far.
+    state.source = Some(url_mark(repo.url.as_str()));
     match write(root_dir, repo.id.as_str(), &state) {
         Ok(()) => {}
         Err(e) => return Err(e.message),
     }
-    write_source(root_dir, repo.id.as_str(), repo.url.as_str());
     Ok(behind)
 }

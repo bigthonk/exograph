@@ -867,6 +867,43 @@ fn a_view_that_outlived_a_change_of_the_config_says_what_the_twins_says() {
     let _ = std::fs::remove_dir_all(&f.dir);
 }
 
+/// A session opens a repository anew when its index has other heads, also when the
+/// state file kept its length and its time: the heads are compared too, as the
+/// reference compares them. For both builds.
+#[unconfined]
+#[partial]
+#[test]
+fn a_view_is_opened_anew_when_the_heads_changed_under_the_same_stamp() {
+    let f = fixture("same-stamp", true);
+    let mut ours = shared::store::Views::new();
+    let mut theirs = exo_tools::store::Views::new();
+    let first: Vec<String> =
+        ours.repo(&f.dir, &f.rt_config, TINY).ok().unwrap().heads.iter().map(|h| h.ref_name.clone()).collect();
+    let twin_first: Vec<String> =
+        theirs.repo(&f.dir, &f.config, TINY).unwrap().heads.iter().map(|h| h.ref_name.clone()).collect();
+    assert_eq!(first, twin_first);
+    assert_eq!(first.len(), 2);
+    let path = shared::store::repo_dir(&f.dir, TINY).join("state");
+    let before = std::fs::metadata(&path).unwrap();
+    // The same two heads, the other one first: a file of the same length.
+    let mut state = exo_tools::store::read_state(&f.dir, TINY).unwrap();
+    state.heads.swap(0, 1);
+    exo_tools::store::write_state(&f.dir, TINY, &state).unwrap();
+    let file = std::fs::File::options().write(true).open(&path).unwrap();
+    file.set_modified(before.modified().unwrap()).unwrap();
+    drop(file);
+    let after = std::fs::metadata(&path).unwrap();
+    assert_eq!((after.len(), after.modified().unwrap()), (before.len(), before.modified().unwrap()));
+    let now: Vec<String> =
+        ours.repo(&f.dir, &f.rt_config, TINY).ok().unwrap().heads.iter().map(|h| h.ref_name.clone()).collect();
+    let twin_now: Vec<String> =
+        theirs.repo(&f.dir, &f.config, TINY).unwrap().heads.iter().map(|h| h.ref_name.clone()).collect();
+    assert_eq!(now, twin_now);
+    assert_eq!(now, [first[1].clone(), first[0].clone()], "the view of the heads before");
+    assert_eq!((ours.open_repos(), theirs.open_repos()), (1, 1));
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
 /// Damage to one file of a synced index, in a root of its own.
 #[unconfined]
 #[partial]

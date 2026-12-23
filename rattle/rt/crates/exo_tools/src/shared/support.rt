@@ -255,9 +255,22 @@ pub fn tracked_ref_reaching(view: &mut RepoView, preferred: usize, commit: &Oid)
     // Being indexed says something of these heads only while the index has them: a sync
     // may have put others there since the view was opened (the config can drop a ref of
     // a running server, issue #329). The view's own files may be gone then, so they are
-    // not asked.
-    let same = view.is_current();
-    let indexed = if same { view.commit_indexed(commit)? } else { false };
+    // not asked; and what they said counts only when the index still had these heads
+    // after they were read, where the reference reads both from one snapshot.
+    let mut same = view.is_current();
+    let mut indexed = false;
+    if same {
+        let found = view.commit_indexed(commit);
+        same = view.is_current();
+        match found {
+            Ok(found) => indexed = same && found,
+            Err(e) => {
+                if same {
+                    return Err(e);
+                }
+            }
+        }
+    }
     if indexed || !same {
         if indexed && order.len() == 1 {
             return Ok(Some(preferred));

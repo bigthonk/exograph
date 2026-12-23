@@ -157,8 +157,7 @@ pub fn start(root_dir: &Path, config: &exo_config_rt::Config, follow: &Arc<exo_c
             None
         }
     };
-    let mut indexer = Indexer::new(root_dir, own, lease, Fetcher::new(), log_stderr);
-    indexer.follow(follow.clone());
+    let mut indexer = Indexer::new(root_dir, own, lease, follow.clone(), Fetcher::new(), log_stderr);
     // The process is the indexer from the start when its list is the file's, which it
     // is unless the config changes or goes bad at this moment. Else the first tick
     // asks again.

@@ -310,11 +310,16 @@ impl Server {
 
     /// Waits until a line on standard error holds `part`.
     fn says(&mut self, part: &str) {
+        self.says_times(part, 1);
+    }
+
+    /// Waits until `times` lines on standard error hold `part`.
+    fn says_times(&mut self, part: &str, times: usize) {
         let started = Instant::now();
-        while !self.all_said().iter().any(|line| line.contains(part)) {
+        while self.times_said(part) < times {
             assert!(
                 started.elapsed() < PATIENCE,
-                "it never said {part:?}: {:?}",
+                "it did not say {part:?} {times} time(s): {:?}",
                 self.heard
             );
             std::thread::sleep(Duration::from_millis(50));
@@ -395,6 +400,9 @@ fn running_servers_follow_the_repositories_of_the_config() {
 
     // A file that does not parse changes nothing, and every process says so: on one
     // line, without the lines of the file and without the place of the root.
+    let earlier = servers[holder].times_said("cannot be used");
+    assert!(earlier <= 1, "{:?}", servers[holder].all_said());
+    servers[holder].says_times("exograph.toml can be used again", earlier);
     f.write_config(&bad);
     for server in &mut servers {
         let status = server.status(&named);
@@ -405,10 +413,14 @@ fn running_servers_follow_the_repositories_of_the_config() {
         assert_eq!(number(&status, "/totals/repos"), 2);
         assert_eq!(server.finds("render_quokka"), ["src/page.rs"]);
     }
-    // The indexer says it once on standard error, and once that the file is good again.
-    servers[holder].says("exograph.toml changed and cannot be used, so the last good one stays in force: config: exograph.toml: TOML parse error at line 17, column 8: unclosed array table, expected `]`");
+    // The indexer says it once on standard error while the file stays bad, however many
+    // ticks pass, and once that the file is good again. (It may have said both of the
+    // short while the file was bad before, when a tick fell into it.)
+    let refusal = "exograph.toml changed and cannot be used, so the last good one stays in force: config: exograph.toml: TOML parse error at line 17, column 8: unclosed array table, expected `]`";
+    servers[holder].says_times(refusal, earlier + 1);
     std::thread::sleep(Duration::from_millis(2500));
-    assert_eq!(servers[holder].times_said("cannot be used"), 1);
+    assert_eq!(servers[holder].times_said("cannot be used"), earlier + 1);
+    assert_eq!(servers[holder].times_said("can be used again"), earlier);
 
     // The table is taken out again: gone from every session, open views included.
     f.write_config(&before);
@@ -443,19 +455,26 @@ fn running_servers_follow_the_repositories_of_the_config() {
         "a mirror stays"
     );
     assert!(store::repo_dir(&f.root(), TINY).join("state").is_file());
-    servers[holder].says("exograph.toml can be used again");
+    servers[holder].says_times("exograph.toml can be used again", earlier + 1);
     let roles: Vec<String> = servers.iter_mut().map(Server::role).collect();
     assert_eq!(roles, started_as, "no process was replaced");
+    // Each process has an indexer thread that follows the file at its own ticks.
+    for server in &mut servers {
+        server.says("0 added or changed, 1 removed");
+    }
 
     // `exograph sync` beside them is refused, and says that there is no need for it
     // (contract row 105).
-    let ran = f.exograph(&["sync", "--root", "root"]).output().unwrap();
-    assert_eq!(ran.status.code(), Some(1));
-    assert_eq!(
-        String::from_utf8(ran.stderr).unwrap(),
-        "exograph: another exograph process is indexing this root (it holds index/rattle-v1/sync.lock), so nothing was synced here. If that is a running server, there is no need to: it takes up a change of exograph.toml within seconds, or after the sync it is in, and asks the remotes every 1 seconds, and the `status` tool says how far each repository is. If it is another `exograph sync`, run this again when that has ended\n"
-    );
-    assert!(ran.stdout.is_empty());
+    let refusal = "exograph: another exograph process is indexing this root (it holds index/rattle-v1/sync.lock), so nothing was synced here. If that is a running server, there is no need to: it takes up a change of exograph.toml within seconds, or after the sync it is in, and asks the remotes every 1 seconds, and the `status` tool says how far each repository is. If it is another `exograph sync`, run this again when that has ended\n";
+    // The lease is asked for first, as in the reference: a repository that is not
+    // configured is told the same beside a holder.
+    let none = ["sync", "--root", "root", "--repo", "example.test/acme/none"];
+    for args in [&["sync", "--root", "root"][..], &none[..]] {
+        let ran = f.exograph(args).output().unwrap();
+        assert_eq!(ran.status.code(), Some(1), "{args:?}");
+        assert_eq!(String::from_utf8(ran.stderr).unwrap(), refusal, "{args:?}");
+        assert!(ran.stdout.is_empty(), "{args:?}");
+    }
 
     for (n, server) in servers.into_iter().enumerate() {
         let (ended_well, said) = server.close();

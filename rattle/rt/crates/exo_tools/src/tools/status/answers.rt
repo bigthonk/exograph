@@ -220,7 +220,7 @@ fn root() -> std::path::PathBuf {
         ("example.test/other/stale", vec![seen("refs/heads/trunk", 4, 800, None)], None),
     ];
     for (id, refs, error) in remotes {
-        exo_tools::remote::write(&dir, id, &exo_tools::remote::RemoteState { refs, error }).unwrap();
+        exo_tools::remote::write(&dir, id, &exo_tools::remote::RemoteState { refs, error, source: None }).unwrap();
     }
     dir
 }
@@ -416,14 +416,13 @@ fn status_answers_as_the_twin_on_an_indexed_root() {
     assert!(answered >= 30 && said.matches(&told).count() == answered, "{answered} {said}");
     assert!(said.lines().any(|line| line.starts_with("error ")));
 
-    // The URL the last sync was of (`source`): while the config has another for the
-    // id, nothing of the remote before is shown and the repository is behind. Here
-    // `fails` was synced from elsewhere, `even` from its own URL, and what `stale` has
-    // is no mark.
+    // The URL a remote file is of: while the config has another for the id, nothing of
+    // the remote before is shown and the repository is behind. Here the record of
+    // `fails` is of another URL, that of `even` of its own, and that of `stale` says
+    // none, as one that an earlier build wrote.
     let failing = r#""lag_seconds":null,"ref":"refs/heads/main","repo":"example.test/acme/fails""#;
     let checked = r#""lag_seconds":0,"ref":"refs/heads/main","repo":"example.test/acme/even""#;
     assert!(!plain.contains(failing) && plain.contains(checked), "{plain}");
-    let source = |id: &str| crate::shared::store::repo_dir(&dir, id).join("source");
     let elsewhere = "https://example.test/elsewhere/fails.git";
     let own = "https://example.test/acme/even.git";
     for url in [elsewhere, own, "", "https://user:secret@example.test/acme/even.git"] {
@@ -431,24 +430,56 @@ fn status_answers_as_the_twin_on_an_indexed_root() {
     }
     let mark = super::remote::url_mark(elsewhere);
     assert!(mark.len() == 64 && !mark.contains("example"));
-    std::fs::write(source("example.test/acme/fails"), format!("{mark}\n")).unwrap();
-    std::fs::write(source("example.test/acme/even"), format!("{}\n", super::remote::url_mark(own))).unwrap();
-    std::fs::write(source("example.test/other/stale"), &mark).unwrap();
+    let of = |id: &str, source: Option<String>| {
+        let mut state = exo_tools::remote::read(&dir, id);
+        assert!(!state.refs.is_empty(), "{id}");
+        state.source = source;
+        exo_tools::remote::write(&dir, id, &state).unwrap();
+    };
+    of("example.test/acme/fails", Some(mark.clone()));
+    of("example.test/acme/even", Some(super::remote::url_mark(own)));
+    of("example.test/other/stale", None);
     for id in ["example.test/acme/fails", "example.test/acme/even", "example.test/other/stale", "example.test/acme/absent"] {
         let native = native_config.repo(id).unwrap();
         let twin = config.repo(id).unwrap();
-        assert_eq!(super::remote::read_source(&dir, id), exo_tools::remote::read_source(&dir, id), "{id}");
+        let ours = super::remote::read(&dir, id);
+        let theirs = exo_tools::remote::read(&dir, id);
+        assert_eq!(super::remote::encode(&ours), exo_tools::remote::encode(&theirs), "{id}");
+        assert_eq!(ours.source, theirs.source, "{id}");
+        assert_eq!(ours.is_of_another(native.url.as_str()), theirs.is_of_another(&twin.url), "{id}");
         assert_eq!(super::remote::moved(&dir, native), exo_tools::remote::moved(&dir, twin), "{id}");
         assert_eq!(super::remote::moved(&dir, native), id == "example.test/acme/fails", "{id}");
+        // Against any other URL the two say the same, a record without a mark never.
+        for url in [elsewhere, own, ""] {
+            assert_eq!(ours.is_of_another(url), theirs.is_of_another(url), "{id} {url}");
+            if ours.source.is_none() {
+                assert!(!ours.is_of_another(url), "{id} {url}");
+            }
+        }
     }
-    // What is no whole mark is none, for both.
-    let whole = format!("{mark}\n");
-    for text in ["", "\n", mark.as_str(), &whole[1..], &format!("{mark}\n\n"), &format!("{}g\n", &mark[..63]), &format!("{}\n", mark.to_uppercase())] {
-        std::fs::write(source("example.test/other/stale"), text).unwrap();
-        let ours = super::remote::read_source(&dir, "example.test/other/stale");
-        assert_eq!(ours, exo_tools::remote::read_source(&dir, "example.test/other/stale"), "{text:?}");
-        assert_eq!(ours.is_some(), text == mark.to_uppercase() + "\n", "{text:?}");
+    // The URL is in the record itself, which is replaced whole: no file beside it.
+    assert!(!crate::shared::store::repo_dir(&dir, "example.test/acme/fails").join("source").exists());
+    // What is no whole mark makes the file no file, for both.
+    let record = |source: &str| format!("exo_tools remote 1\nsource {source}\nend\n");
+    let stale = crate::shared::store::repo_dir(&dir, "example.test/other/stale").join("remote");
+    let kept = std::fs::read_to_string(&stale).unwrap();
+    for (source, whole) in [
+        (mark.clone(), true),
+        (String::new(), false),
+        (mark[1..].to_string(), false),
+        (format!("{mark}0"), false),
+        (format!("{}g", &mark[..63]), false),
+        (mark.to_uppercase(), mark.to_uppercase() == mark),
+        (format!("{mark} "), false),
+    ] {
+        std::fs::write(&stale, record(&source)).unwrap();
+        let ours = super::remote::read(&dir, "example.test/other/stale");
+        let theirs = exo_tools::remote::read(&dir, "example.test/other/stale");
+        assert_eq!(ours.source, theirs.source, "{source:?}");
+        assert_eq!(ours.source.is_some(), whole, "{source:?}");
+        assert_eq!(super::remote::is_mark(&source), whole, "{source:?}");
     }
+    std::fs::write(&stale, kept).unwrap();
     let (moved, _, shown) = round_refused(&dir, &config, &native_config, None);
     assert_eq!(moved, [true; 6]);
     assert!(shown.contains(failing) && shown.contains(checked), "{shown}");
@@ -468,5 +499,17 @@ fn status_answers_as_the_twin_on_an_indexed_root() {
         let noted = code == "not_indexed" || code == "internal";
         assert_eq!(ours.message, if noted { format!("{message}; {note}") } else { message.to_string() });
     }
+    // And a `status` that really fails says it, as the twin's does. This build's
+    // `status` reads what it can and counts the rest, so it takes a root that cannot
+    // be resolved to make it fail: one with no name.
+    let nowhere = std::path::Path::new("");
+    let (_, _, failed) = round_refused(nowhere, &config, &native_config, None);
+    let (_, _, noted) = round_refused(nowhere, &config, &native_config, Some(why));
+    assert!(failed.lines().all(|line| line.starts_with("error ")), "{failed}");
+    let internal = failed.lines().filter(|line| line.contains("internal: open the root: ")).count();
+    assert!(internal >= 20, "{failed}");
+    assert!(!failed.contains("not in force"), "{failed}");
+    assert_eq!(noted.matches(&format!("; {note}")).count(), internal, "{noted}");
+    assert_eq!(noted.lines().count(), failed.lines().count());
     let _ = std::fs::remove_dir_all(&dir);
 }

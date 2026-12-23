@@ -260,18 +260,7 @@ struct OnDisk<'a> {
 impl ConfigText for OnDisk<'_> {
     #[unconfined]
     fn read(&mut self) -> Result<String> {
-        config_text(self.root_dir)
-    }
-}
-
-/// The text of `<root>/exograph.toml`.
-// PLACEHOLDER(#352): `Config::read` of exo_config_rt, once the repo-command stream has landed it.
-#[unconfined]
-fn config_text(root_dir: &Path) -> Result<String> {
-    let path = root_dir.join(exo_config_rt::FILE_NAME);
-    match std::fs::read_to_string(&path) {
-        Ok(text) => Ok(text),
-        Err(e) => Err(Error::io(format!("read {}", path.to_string_lossy()), e)),
+        Config::read(self.root_dir)
     }
 }
 

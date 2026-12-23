@@ -476,10 +476,15 @@ organisation built again from the same people and agents) and puts that in the
 session's `Arc`. Should the organisation not build, the call is answered with that
 error; the config it was built from parsed, so it built before.
 
-`differential_follow_matches_the_twin` gives both a scripted file (the same text again,
-a text that changes between the two reads, texts that do not parse, a file that cannot
-be read, lists that add, change, drop and reorder repositories) and compares what each
-`refresh` finds and the list it leaves. `differential_one_line_matches_the_twin` and
+`differential_follow_matches_the_twin` gives both a file on disk that goes through good
+and bad states (the same text again, texts that do not parse, a file that cannot be
+read, lists that add, change, drop and reorder repositories) and compares what each
+`refresh` finds and the list it leaves. A file on disk holds still between the two
+reads of one look, so `differential_two_reads_of_a_changed_file_match_the_twin` hands
+both `refresh_from` the reads themselves (`ConfigText`): a text that changes between
+them, one that is taken back to the file in force, one that goes away, a bad file put
+right, a file that was already refused, and the first look of a server; it compares
+what each look finds, the list it leaves and how many reads it made. `differential_one_line_matches_the_twin` and
 `differential_repo_changes_match_the_twin` compare the two total parts on their own
 inputs, and `a_followed_config_keeps_everything_but_its_repositories` checks
 `with_repos`. `differential_status_matches_the_twin` has sessions that were told a

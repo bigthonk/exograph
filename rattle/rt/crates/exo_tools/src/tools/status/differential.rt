@@ -82,6 +82,23 @@ const FILES: &[&str] = &[
     "exo_tools remote 1\nref 1 + 0101010101010101010101010101010101010101 a\nend\n",
     "exo_tools remote 1\nref 1 - 0101010101010101010101010101010101010101 a b \nend\n",
     "", "\n", "end\n", "exo_tools remote 1", "exo_tools remote 1\n",
+    // Which URL the file is of: one mark of 64 lower-case hex digits, anywhere before
+    // the end.
+    "exo_tools remote 1\nsource 02020202020202020202020202020202020202020202020202020202020202ab\nend\n",
+    "exo_tools remote 1\nsource 02020202020202020202020202020202020202020202020202020202020202ab\nerror 30 git: 02020202020202020202020202020202020202020202020202020202020202abTTP 503: unavailable\nref 90 - 0101010101010101010101010101010101010101 refs/heads/main\nend\n",
+    "exo_tools remote 1\nerror 30 x\nref 90 - 0101010101010101010101010101010101010101 refs/heads/main\nsource 02020202020202020202020202020202020202020202020202020202020202ab\nend\n",
+    "exo_tools remote 1\nsource 02020202020202020202020202020202020202020202020202020202020202ab\nsource 02020202020202020202020202020202020202020202020202020202020202ab\nend\n",
+    "exo_tools remote 1\nsource 02020202020202020202020202020202020202020202020202020202020202ab\nref 1 - 0101010101010101010101010101010101010101 a\nsource 02020202020202020202020202020202020202020202020202020202020202ab\nend\n",
+    "exo_tools remote 1\nsource 020202020202020202020202020202020202020202020202020202020202ab\nend\n",
+    "exo_tools remote 1\nsource 02020202020202020202020202020202020202020202020202020202020202ab0\nend\n",
+    "exo_tools remote 1\nsource 02020202020202020202020202020202020202020202020202020202020202AB\nend\n",
+    "exo_tools remote 1\nsource 02020202020202020202020202020202020202020202020202020202020202ag\nend\n",
+    "exo_tools remote 1\nsource\nend\n",
+    "exo_tools remote 1\nsource \nend\n",
+    "exo_tools remote 1\nsource  02020202020202020202020202020202020202020202020202020202020202ab\nend\n",
+    "exo_tools remote 1\nsource 02020202020202020202020202020202020202020202020202020202020202ab \nend\n",
+    "exo_tools remote 1\nsource 02020202020202020202020202020202020202020202020202020202020202ab x\nend\n",
+    "exo_tools remote 1\nend\nsource 02020202020202020202020202020202020202020202020202020202020202ab\n",
 ];
 
 /// Characters a damaged file is made of.
@@ -182,6 +199,11 @@ fn states(rng: &mut Rng) -> Vec<(remote::RemoteState, twin::RemoteState)> {
                 behind_since,
             });
         }
+        if rng.below(2) == 0 {
+            let url = ["", "https://example.test/acme/tiny.git", "../upstream/é.git"][rng.below(3)];
+            ours.source = Some(remote::url_mark(url));
+            theirs.source = Some(twin::url_mark(url));
+        }
         out.push((ours, theirs));
     }
     out
@@ -253,6 +275,8 @@ fn marked(k: i64) -> twin::RemoteState {
             behind_since: None,
         }],
         error: Some((k, format!("failed {k}"))),
+        // Every other one says which URL it is of.
+        source: if k % 2 == 0 { Some(twin::url_mark(&format!("https://example.test/{k}.git"))) } else { None },
     }
 }
 

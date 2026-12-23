@@ -91,8 +91,10 @@ fn answer(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
         };
         // Indexed from another URL than the config has now: what is known of the remote
         // is of the one before, and the one it has now has not been asked yet.
-        let moved = crate::remote::moved(ctx.root_dir, configured);
-        let remote = if moved { crate::remote::RemoteState::default() } else { crate::remote::read(ctx.root_dir, id) };
+        // The record says itself which URL it is of, so both come from one read.
+        let recorded = crate::remote::read(ctx.root_dir, id);
+        let moved = recorded.is_of_another(&configured.url);
+        let remote = if moved { crate::remote::RemoteState::default() } else { recorded };
         let failing_since = match &remote.error {
             Some((since, _)) => Some(*since),
             None => None,
