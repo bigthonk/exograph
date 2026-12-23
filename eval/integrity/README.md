@@ -39,7 +39,7 @@ python3 eval/integrity/run.py --fixture-binary target/release/exograph \
 | Nothing | baseline | baseline | No loss found |
 | Scout's author record | same | Three lines turn from `record` to `implicit`. Scout stays the author, but that it acted for Alice, its owner and its client are gone, with three write ids and their evidence | 1 record missing, named by 3 writes and 3 lines |
 | One session's write log | same | Authors stay. Two write ids and their evidence are gone | At least 2 writes missing, by number and id. 2 lines without an entry |
-| One cross-vault read line | same | Alice loses one link to her private note. Bob's answers do not change | 0 of 1 left-out notes named for that write |
+| One cross-vault read line | same | Alice loses one link to her private note. Bob's answers do not change | Unexplained: 0 of 1 left-out notes named for that write |
 | The newest write log | same | Authors stay. Bob's write id and its link to the recipe are gone | Unexplained: 1 line without an entry |
 | The newest write log and its note | one note and one line fewer | `not_found` | Nothing. The inventory names both files |
 
@@ -49,21 +49,17 @@ python3 eval/integrity/run.py --fixture-binary target/release/exograph \
 
 | Not there | Evidence | Count given |
 | --- | --- | --- |
-| Author record | A write entry names an author id that no valid record has. The server writes the record first | Writes and lines that name it |
-| Write entries | A gap in the vault's `order`, or a read line in another vault for a write that is not logged | A lower bound: the larger of the two |
-| Cross-vault read lines | An entry counts more left-out notes (`redacted`) than read lines name, and the note's checksum or a later entry proves that the write landed | Notes named, of notes expected |
+| Author record | A write entry names an author id with no record. The server writes the record first | Writes and lines that name it |
+| Write entries | A gap in the vault's `order`, or a read line in another vault for a write that is not logged, in a log with no unfamiliar line | A lower bound: the larger of the two |
 
-A read line can also be absent because its vault had already been removed when the
-write was made. The evidence is incomplete either way, and a backup shows which it was.
+**Seen, but there may be nothing to recover.** The verdict is `REVIEW`.
 
-**Suspicious, but there may be nothing to recover.** The verdict is `REVIEW`.
-
-- A line stamped with an author id that no write entry holds, or whose record is absent
-  when no entry names it. A line edited or pasted by hand looks the same.
-- Too few read lines for a write that may never have finished.
-- A number missing from a session. Sessions number their writes across vaults, and a
-  server may skip a number after a failed write.
-- A log line the server would not take. An append cut short leaves one and lost no write.
+| Seen | Or else |
+| --- | --- |
+| An entry with a line in its note counts more left-out notes (`redacted`) than read lines name. The checker gives both numbers | The write was interrupted before the read line, or the note's vault was already gone |
+| A line stamped with an author id that no write entry holds, or whose record is absent when no entry names it | Someone edited or pasted the line |
+| A number missing from a session. Sessions number their writes across vaults | The server skipped a number after a failed write |
+| A record or log line that is not as a server writes it | An append was cut short and lost no write, or someone reformatted the file |
 
 One lost write can show up in more than one of these.
 
@@ -74,12 +70,14 @@ One lost write can show up in more than one of these.
 - An author record that no entry or stamp names.
 - Whether a line without an entry was logged once or typed by hand.
 - Which evidence a lost entry held, and which vault a lost read line was in.
+- A read line lost for a write whose lines have since been edited out of the note.
 - The end of a vault's log once writing has resumed. The next write takes one more than
   the highest number left, so it uses a lost number again and leaves no gap.
 
-The checker takes a log line, a stamp or a record only where the server does. It does
-not model two rules: a record whose id belongs to someone in `exograph.toml`, which
-`status` counts as rejected, and the server's limits on the total size of the logs.
+The checker is stricter than the server, which also reads some forms it never writes.
+Those come up for review and prove nothing. It cannot see through a forged record or
+entry. `status` also rejects a record whose id belongs to someone in `exograph.toml`,
+which the checker does not look at, so read both.
 
 ## Older notes are not damaged notes
 
@@ -95,7 +93,7 @@ note over 8 MiB is not indexed, so its lines are not looked at.
 
 ## Check a restored root
 
-The checker needs Python 3 and a stopped schema-2 root. It opens files for reading only.
+The checker needs Python 3.10 and a stopped schema-2 root. It opens files for reading only.
 Its output and the inventory hold vault names, note paths and write ids, but no note
 text. Protect them like the most private vault.
 

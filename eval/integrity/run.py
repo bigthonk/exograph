@@ -75,7 +75,7 @@ def seed(binary, root, upstream):
     (org / ".exograph/authors/015ee0e9.md").write_text(RECORD_V1)
     log = org / f".exograph/writes/2026-11/{ENTRY_V1['session']}.jsonl"
     log.parent.mkdir(exist_ok=True)
-    log.write_text(json.dumps(ENTRY_V1) + "\n")
+    log.write_text(json.dumps(ENTRY_V1, separators=(",", ":")) + "\n")
 
     writes = [first]
 
@@ -124,40 +124,43 @@ def observe(binary, root):
     return answers
 
 
+def digest(path):
+    return "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def check_baseline(root, answers, private, writes, anchor):
     """Empty or equally wrong answers on both sides would prove nothing."""
-    ids = [write["written"][0]["line_id"] for write in writes]
-    recipe = (root / "vaults/org" / restore.SOURCE["note"]).read_bytes()
-    recipe = dict(restore.SOURCE, checksum="sha256:" + hashlib.sha256(recipe).hexdigest())
+    org = root / "vaults/org"
+    recipe = dict(restore.SOURCE, checksum=digest(org / restore.SOURCE["note"]))
     trial = dict(restore.PRIVATE, checksum=private["checksum"])
     code = dict(repo=restore.REPO, path="timer.py", lines=[1, 1], commit=anchor.split("@")[1])
+    # What the session of each write was served, in the order of the index.
+    served = {"timing": [[recipe, trial, code], [trial], [trial]], "handover": [[recipe]]}
     for person in ("alice", "bob"):
         seen = answers[person]
         for name, note in NOTES.items():
-            expect(seen[name]["read"]["text"].encode(),
-                   (root / "vaults/org" / note["note"]).read_bytes(), f"{name}: text")
+            text = (org / note["note"]).read_text()
+            expect(seen[name]["read"]["text"], text, f"{name}: text")
             expect(seen[name]["links"]["more"], False, f"{name}: links")
-
-        def credit(name):
-            return [(line["loc"]["line_id"], line.get("write_id"), line["author"])
-                    for line in seen[name]["read"]["lines"]]
-
-        def evidence(name):
-            return [(edge["from"]["line_id"], edge["to"]) for edge in seen[name]["links"]["edges"]]
-
-        expect(credit("timing"), [(line_id, write["write_id"], writes[0]["author"])
-                                  for line_id, write in zip(ids, writes[:3])], "timing")
-        # Each line's evidence is what its session was served, in the order of the index.
-        served = [(ids[0], recipe), (ids[0], trial), (ids[0], code),
-                  (ids[1], trial), (ids[2], trial)]
-        expect(evidence("timing"), [item for item in served if person == "alice"
-                                    or item[1] is not trial], f"evidence for {person}")
-        expect(credit("handover"), [(ids[3], writes[3]["write_id"], writes[3]["author"])],
-               "handover")
-        expect(evidence("handover"), [(ids[3], recipe)], "handover evidence")
-        expect([(write, author["origin"]) for _, write, author in credit("legacy")],
+        for name, of in (("timing", writes[:3]), ("handover", writes[3:])):
+            text = (org / NOTES[name]["note"]).read_text().splitlines()
+            edges = []
+            lines = seen[name]["read"]["lines"]
+            expect(len(lines), len(of), name)
+            for line, write, targets in zip(lines, of, served[name]):
+                at = text.index(write["text"][0]) + 1
+                loc = dict(NOTES[name], checksum=digest(org / NOTES[name]["note"]), lines=[at, at],
+                           line_id=write["written"][0]["line_id"])
+                expect((line["loc"], line["write_id"], line["author"]),
+                       (loc, write["write_id"], write["author"]), name)
+                by = dict(actor=write["author"]["actor"], kind=write["author"]["kind"])
+                edges += [{"kind": "evidence", "depth": 1, "by": by, "from": loc, "to": target}
+                          for target in targets if person == "alice" or target is not trial]
+            expect(seen[name]["links"]["edges"], edges, f"{name}: evidence for {person}")
+        expect([(line.get("write_id"), line["author"]["origin"])
+                for line in seen["legacy"]["read"]["lines"]],
                [(None, "implicit"), (None, "implicit"), (ENTRY_V1["id"], "record")], "legacy")
-        expect(evidence("legacy"), [], "legacy evidence")
+        expect(seen["legacy"]["links"]["edges"], [], "legacy evidence")
         vault = seen["status"]["vault"]
         expect((vault["rejected_authors"], vault["skipped"]["unreadable"]), (0, 0), "status")
     expect(writes[0]["author"]["chain"], ["person:alice", "agent:scout"], "Scout's chain")
@@ -275,7 +278,7 @@ def run(binary, fixture, work):
     lose("author", lambda copy: (copy / record).unlink(),
          without_author(answers, author, writes[:3]),
          missing=[dict(kind="author_record", vault="org", author=author["id"], entries=3, lines=3,
-                       file=record, state="absent")],
+                       file=record)],
          records=[(record, "absent", 12, 0)])
     print("LOSS  Author record: status is unchanged and Scout no longer acts for Alice. "
           "Found: 1 record, 3 writes, 3 lines.")
@@ -297,10 +300,10 @@ def run(binary, fixture, work):
         (copy / reads).write_text(first)
 
     lose("read-line", cut, without_read_line(answers, writes[2]["written"][0]["line_id"]),
-         missing=[dict(kind="read_line", vault="org", write=writes[2]["write_id"],
-                       note="timing.md", named=0, expected=1)],
+         unexplained=[dict(kind="read_line", vault="org", write=writes[2]["write_id"],
+                           note="timing.md", named=0, expected=1)],
          records=[(reads, "changed", 2, 1)])
-    print("LOSS  Cross-vault read line: status and Bob's answers are unchanged, one of Alice's "
+    print("REVIEW  Cross-vault read line: status and Bob's answers are unchanged, one of Alice's "
           "links is gone. Found: 0 of 1 read notes.")
 
     last = log("org", writes[3])

@@ -2,13 +2,13 @@
 """Say which provenance records a local root has lost, as far as its files can tell.
 
 Reads the files of a stopped schema-2 root and changes nothing in it. A finding is
-"missing" when a surviving file proves that a record is not there, and "unexplained" when
-a loss would look like this but so would an edit by hand or an interrupted write. What
-older versions never recorded is counted apart and is not a finding. Nothing here works
-out who wrote a line: a lost record is named by its id and left lost.
+"missing" when a surviving file proves that a record existed and is not there, and
+"unexplained" when a loss would look like this but so would something harmless. What older
+versions never recorded is counted apart and is not a finding. Nothing here works out who
+wrote a line: a lost record is named by its id and left lost.
 
-The rules are those of docs/CONTRACT.md 4.2, 5.1, 5.2 and 7.5, read as the server reads
-them (exo_write::logjson and logline, exo_notes::build).
+Records and log lines are taken only in the exact form a server writes (docs/CONTRACT.md
+5.1, 5.2 and 7.5). Anything else is reported as unfamiliar, and proves nothing.
 """
 
 import argparse
@@ -24,24 +24,34 @@ import sys
 
 MAX_NOTE = 8 << 20          # a larger note is not indexed; `status` counts it as oversize
 MAX_LOG_LINE = 2 * MAX_NOTE
-MAX_PIECES = 1 << 18
+MAX_PIECES = 1 << 18        # of a log line: quotes, commas and opening brackets
 MAX_RECORD = 64 << 10
 
 NAME = "[a-z0-9][A-Za-z0-9-]*"
 STAMP = re.compile(rf"\(by:{NAME}(?:@([0-9a-f]{{8}}))? "
                    r"([0-9]{4})(?:-([0-9]{2})(?:-([0-9]{2}))?)?\)")
 OBSERVATION = re.compile(r"\s*- \[(?!(?:\s*|[xX-])\])[^\]]+\]( .*\S.*)")
-# Tokens inside a link are not read.
-LINK = re.compile(r"\[\[(?=\s*[^\s|])[^\[\]]+\]\]")
+LINK = re.compile(r"\[\[([^\[\]]+)\]\]")
 FENCE = re.compile(r"\s*(`{3,}(?!.*`)|~{3,})(.*)")
-TIME = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})[Tt]([0-9]{2}):([0-9]{2}):([0-9]{2})"
-                  r"(?:\.[0-9]+)?(?:[Zz]|([+-])([0-9]{2}):([0-9]{2}))")
 AUTHOR = re.compile("[0-9a-f]{8}")
-WRITE = re.compile(r"([0-9a-f]{12})\.([1-9][0-9]*)")
-CHECKSUM = re.compile("sha256:[0-9a-f]{64}")
+WRITE = re.compile(r"([0-9a-f]{12})\.([1-9][0-9]{0,18})")
+SHA256 = re.compile("[0-9a-f]{64}")
 VAULT = re.compile(f"org|(?:team|person|agent)/{NAME}")
+CHAIN = re.compile(f"(?:person|agent):{NAME}(?: > (?:person|agent):{NAME})*")
+OWNER = f"agent:{NAME}=(?:person|team):{NAME}"
+OWNERS = re.compile(f"{OWNER}(?:; {OWNER})*")
 RECORD_FILE = re.compile(rf"vaults/(?:{VAULT.pattern})/\.exograph/authors/[^/]+\.md")
 LOG_FILE = re.compile(rf"vaults/(?:{VAULT.pattern})/\.exograph/writes/[^/]+/[^/]+\.jsonl")
+
+# The fields a server writes, in order; "?" marks one it may leave out.
+CLIENT = ["model?", "model_trust?", "harness?", "harness_trust?"]
+RECORD_1 = ["type", "id", "kind", "principal", "agent", *CLIENT, "created"]
+RECORD_2 = ["type", "id", "kind", "actor", "chain", "owners?", "identity_trust", *CLIENT, "salt?",
+            "created"]
+ENTRY = ["v", "id", "order?", "time", "session", "author", "credential?", "vault?", "note",
+         "before", "after", "lines"]
+READ_SET = ["code", "commits", "notes", "redacted?", "tools"]
+READ_LINE = ["v", "write", "time", "vault", "notes"]
 
 RECOVER = {
     "author_record":
@@ -58,14 +68,17 @@ RECOVER = {
     "read_line":
         "Look in the backup for this session's file (*/SESSION.jsonl) in the logs of the "
         "other vaults, and copy back any that is absent or shorter here. The entry does not "
-        "say which vault held the note, so do not infer it. If the backup has no such line, "
-        "none may ever have been written: the vault was gone, or the write was interrupted.",
+        "say which vault held the note, so do not infer it. The line may never have been "
+        "written: the write may have been interrupted, or the note's vault gone by then.",
     "unlogged_lines":
         "Compare with a backup or an earlier inventory. Copy the log back if it is there. If "
         "the lines were copied or edited by hand, there is nothing to recover.",
-    "damaged_log_lines":
+    "unfamiliar_record":
+        "Compare with a backup, and copy the record back if the backup's is another. `status` "
+        "counts it under rejected_authors if Exograph does not take it.",
+    "unfamiliar_log_lines":
         "Compare with a backup. An append cut short by a crash or a full disk leaves such a "
-        "line and lost no write. If the backup's file reads whole, copy it back.",
+        "line and lost no write. If the backup's file has whole lines there, copy it back.",
     "session_number":
         "Compare with a backup or an earlier inventory: the numbers belong to the session, "
         "so the missing write may be in any vault. A server may also have skipped a number.",
@@ -102,15 +115,13 @@ def vaults(root):
     """The vaults on disk, by id."""
     base = Path(root) / "vaults"
     found = {}
-    for top in sorted(base.iterdir()):
+    for top in sorted(base.iterdir()) if base.is_dir() else ():
         inside = [top] if top.name == "org" else (
             sorted(top.iterdir()) if top.name in ("team", "person", "agent") else [])
         for path in inside:
             name = path.relative_to(base).as_posix()
             if VAULT.fullmatch(name) and path.is_dir() and not path.is_symlink():
                 found[name] = path
-    if not found:
-        raise ValueError(f"no vault under {base}")
     return found
 
 
@@ -125,6 +136,12 @@ def is_date(year, month, day):
         return True
     except ValueError:
         return False
+
+
+def blank_link(link):
+    """Tokens inside a link are not read, unless the link has no target."""
+    target = re.sub(r"\s*#\^[0-9a-f]{12}$", "", link[1].split("|")[0].strip())
+    return " " * len(link[0]) if target else link[0]
 
 
 def text_lines(lines):
@@ -155,11 +172,23 @@ def read_note(data):
     for number, line in text_lines(lines):
         found = OBSERVATION.fullmatch(line)
         if found:
-            ids = [stamp[1] or "" for stamp in STAMP.finditer(LINK.sub(" ", found[1]))
+            ids = [stamp[1] or "" for stamp in STAMP.finditer(LINK.sub(blank_link, found[1]))
                    if is_date(*stamp.group(2, 3, 4))]
             stamps[number] = ids[-1] if ids else None
     return dict(checksum="sha256:" + hashlib.sha256(data).hexdigest(), places=places,
                 stamps=stamps)
+
+
+def need(ok):
+    if not ok:
+        raise ValueError("not as a server writes it")
+
+
+def need_fields(value, fields):
+    """`value` is an object with these fields, in this order."""
+    need(isinstance(value, dict))
+    need(list(value) == [name.rstrip("?") for name in fields
+                         if name.rstrip("?") in value or not name.endswith("?")])
 
 
 # ---------------------------------------------------------------------------
@@ -167,173 +196,122 @@ def read_note(data):
 # ---------------------------------------------------------------------------
 
 def record_version(stem, data):
-    """1 or 2 for a record whose id is the hash of its fields (contract 5.1 and 7.5), as
-    the server requires; else None."""
-    if len(data) > MAX_RECORD:
+    """1 or 2 for a record as a server writes it, whose id is the hash of its fields
+    (contract 5.1 and 7.5); else None."""
+    try:
+        need(len(data) <= MAX_RECORD)
+        lines = data.decode().split("\n")
+        need(lines[0] == "---" and lines[-2:] == ["---", ""])
+        fields = {}
+        for line in lines[1:-2]:
+            key, colon, written = line.partition(": ")
+            value = json.loads(written) if written.startswith('"') else written
+            need(colon and value and key not in fields and written == written.strip())
+            fields[key] = value
+        version = 2 if "chain" in fields else 1
+        need_fields(fields, RECORD_2 if version == 2 else RECORD_1)
+        need(fields["type"] == "author" and fields["id"] == stem)
+        need(fields["kind"] in ("human", "ai", "mixed", "unknown"))
+        for trust in ("model_trust", "harness_trust"):
+            need(fields.get(trust, "configured") in ("configured", "client-reported"))
+        hashed = ["kind", "principal", "agent"]
+        if version == 2:
+            hashed = ["kind", "chain", "owners", "identity_trust"]
+            need(CHAIN.fullmatch(fields["chain"]))
+            need(fields["actor"] == fields["chain"].split(" > ")[-1])
+            need("owners" not in fields or OWNERS.fullmatch(fields["owners"]))
+            need(fields["identity_trust"] in ("credential", "local"))
+            need(re.fullmatch("[0-9a-f]{16}", fields.get("salt", "0" * 16)))
+        hashed += [name.rstrip("?") for name in CLIENT] + ["salt"] * ("salt" in fields)
+        block = f"exograph-author/{version}\n" + "".join(
+            f"{name}={fields.get(name, '')}\n" for name in hashed)
+        need(hashlib.sha256(block.encode()).hexdigest()[:8] == stem)
+        return version
+    except (ValueError, TypeError):
         return None
-    lines = [line.rstrip() for line in data.decode("utf-8", "replace").split("\n")]
-    if lines[0] != "---" or "---" not in lines[1:]:
-        return None
-    fields = {}
-    for line in lines[1:lines.index("---", 1)]:
-        key, _, value = line.partition(":")
-        value = value.strip()
-        try:
-            fields[key] = json.loads(value) if value.startswith('"') else value.strip("'")
-        except ValueError:
-            return None
-
-    def block(head, *names):
-        return head + "\n" + "".join(f"{name}={fields.get(name, '')}\n" for name in names)
-
-    client = ("model", "model_trust", "harness", "harness_trust")
-    if fields.get("type") != "author" or fields.get("id") != stem:
-        return None
-    if fields.get("chain"):
-        version = 2
-        text = block("exograph-author/2", "kind", "chain", "owners", "identity_trust", *client)
-        if fields.get("salt"):
-            text += f"salt={fields['salt']}\n"
-        whole = fields.get("identity_trust") in ("credential", "local")
-    else:
-        version = 1
-        text = block("exograph-author/1", "kind", "principal", "agent", *client)
-        whole = fields.get("principal") and fields.get("agent")
-    whole = whole and fields.get("kind") in ("human", "ai", "mixed", "unknown")
-    return version if whole and hashlib.sha256(text.encode()).hexdigest()[:8] == stem else None
 
 
 # ---------------------------------------------------------------------------
 # Log lines
 # ---------------------------------------------------------------------------
 
-DUPLICATES = object()
-
-
-def pairs(items):
-    out = dict(items)
-    out[DUPLICATES] = {key for key, n in Counter(key for key, _ in items).items() if n > 1}
-    return out
-
-
-def need(ok):
-    if not ok:
-        raise ValueError
-
-
-def no_constant(name):
-    raise ValueError(f"{name} is not JSON")
-
-
-def text(value):
-    need(isinstance(value, str))
-    value.encode()  # half a surrogate pair is refused
-    return value
-
-
-def number(value):
-    need(type(value) is int and 0 <= value < 2**64)
-    return value
-
-
-def optional(kind):
-    return lambda value: None if value is None else kind(value)
-
-
-def many(kind):
-    def read(value):
-        need(isinstance(value, list))
-        return [kind(item) for item in value]
-    return read
-
-
-def tools(value):
-    need(isinstance(value, dict))
-    return {key: number(n) for key, n in value.items() if key is not DUPLICATES}
-
-
-def struct(*fields):
-    """A struct of the log, as `serde` reads it: an object by name, in which a field comes
-    once and any other key is skipped, or an array by position."""
-    def read(value):
-        if isinstance(value, list):
-            need(len(value) <= len(fields))
-            value = {names[0]: item for (names, _, _), item in zip(fields, value)}
-        need(isinstance(value, dict))
-        out = {}
-        for names, kind, default in fields:
-            given = [name for name in names if name in value]
-            need(len(given) < 2 and not value.get(DUPLICATES, set()) & set(names))
-            need(given or default is not need)
-            out[names[0]] = kind(value[given[0]]) if given else default
-        return out
-    return read
-
-
-READ_SET = struct(
-    (("code",), many(text), []), (("commits",), many(text), []),
-    (("notes",), many(struct((("vault",), text, ""), (("path",), text, need),
-                             (("checksum",), text, need))), []),
-    (("tools",), tools, {}))
-LINE = struct(
-    (("v",), number, 0), (("id",), text, ""), (("order",), optional(number), None),
-    (("time",), text, ""), (("session",), text, ""), (("author",), text, ""),
-    (("note",), text, ""), (("before",), optional(text), None),
-    (("after",), optional(text), None), (("lines",), many(text), []),
-    (("served", "read_set"), READ_SET, None), (("write",), optional(text), None),
-    (("vault",), text, ""),
-    (("notes",), many(struct((("path",), text, ""), (("checksum",), text, ""),
-                             (("at",), optional(number), None))), []))
-
-
-def unix(time):
-    """Unix seconds of an RFC 3339 time."""
-    found = TIME.fullmatch(time)
-    need(found and is_date(*found.group(1, 2, 3)))
-    year, month, day, hour, minute, second = map(int, found.group(1, 2, 3, 4, 5, 6))
-    offset_hour, offset_minute = int(found[8] or 0), int(found[9] or 0)
-    need(hour < 24 and minute < 60 and second <= 60 and offset_hour < 24 and offset_minute < 60)
-    days = datetime.date(2000 + year % 400, month, day).toordinal() + (year // 400) * 146097
-    offset = (offset_hour * 60 + offset_minute) * (-1 if found[7] == "-" else 1)
-    return ((days * 24 + hour) * 60 + minute - offset) * 60 + second
-
-
 def write_id(value):
     found = WRITE.fullmatch(value)
-    need(found and int(found[2]) < 2**64)
+    need(found)
     return found[1], int(found[2])
 
 
+def texts(values):
+    need(isinstance(values, list) and all(isinstance(value, str) for value in values))
+
+
+def numbers(values, least=1):
+    need(all(type(value) is int and least <= value <= 2**53 for value in values))
+
+
+def checksum(value):
+    need(value.startswith("sha256:") and SHA256.fullmatch(value[7:]))
+
+
 def parse(data):
-    """A log line as ("entry" | "read", fields), or None when the server would not take it."""
+    """A log line as ("entry" | "read", fields), or None when it is not as a server writes
+    it: one compact object, its fields in order, equal to what it is read as."""
     try:
         need(len(data) <= MAX_LOG_LINE and sum(map(data.count, (b'"', b",", b"[", b"{")))
              <= MAX_PIECES)
-        value = json.loads(data.decode().strip(), object_pairs_hook=pairs,
-                           parse_constant=no_constant)
-        line = LINE(value)
-        need(line["v"] == 1)
-        if line["write"] is not None:
+        line = json.loads(data.decode())
+        need(json.dumps(line, ensure_ascii=False, separators=(",", ":")).encode() == data)
+        need(isinstance(line, dict) and type(line.get("v")) is int and line["v"] == 1)
+        need(re.fullmatch("[0-9-]{10}T[0-9:]{8}Z", line["time"]))
+        datetime.datetime.strptime(line["time"], "%Y-%m-%dT%H:%M:%SZ")
+        need(VAULT.fullmatch(line.get("vault", "org")))
+        if "write" in line:
+            need_fields(line, READ_LINE)
             write_id(line["write"])
-            need(VAULT.fullmatch(line["vault"]) and line["notes"])
+            need(line["notes"])
             for note in line["notes"]:
-                need(note["path"] and CHECKSUM.fullmatch(note["checksum"])
-                     and note["at"] is not None)
+                need_fields(note, ["path", "checksum", "at"])
+                texts([note["path"]])
+                checksum(note["checksum"])
+                numbers([note["at"]], least=0)
             return "read", dict(write=line["write"], vault=line["vault"],
                                 places={note["at"] for note in line["notes"]})
+        # Lines from before the freeze name the read-set `read_set`.
+        name = "read_set" if "read_set" in line else "served"
+        need_fields(line, [*ENTRY, name])
+        served = line[name]
+        need_fields(served, READ_SET)
         session, n = write_id(line["id"])
         need(session == line["session"] and AUTHOR.fullmatch(line["author"]) and line["note"])
-        need(line["order"] is None or 0 < line["order"] <= 2**53)
-        # The server does not read `redacted`, so a bad one does not damage the line.
-        served = value.get("served", {}) if isinstance(value, dict) else {}
-        redacted = served.get("redacted", 0) if isinstance(served, dict) else 0
+        texts([line["note"], line.get("credential", "")])
+        for found in (line["before"], line["after"]):
+            if found is not None:
+                checksum(found)
+        for values in (line["lines"], served["code"], served["commits"]):
+            texts(values)
+        for note in served["notes"]:
+            need_fields(note, ["vault?", "path", "checksum"])
+            texts(list(note.values()))
+        redacted = served.get("redacted", 0)
+        numbers([line.get("order", 1), served.get("redacted", 1), *served["tools"].values()])
         return "entry", dict(
-            id=line["id"], n=(session, n), order=line["order"], time=unix(line["time"]),
+            id=line["id"], n=(session, n), order=line.get("order"), time=line["time"],
             author=line["author"], note=line["note"], before=line["before"], after=line["after"],
-            lines=[item.rstrip() for item in line["lines"]],
-            redacted=redacted if type(redacted) is int else 0)
-    except (ValueError, RecursionError):
+            lines=[text.rstrip() for text in line["lines"]], redacted=redacted,
+            served=len(served["notes"]) + redacted)
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         return None
+
+
+def log_lines(path):
+    """The lines of a log that are not blank, never holding more than one of the longest."""
+    with open(path, "rb") as log:
+        while line := log.readline(MAX_LOG_LINE + 2):
+            rest = line
+            while rest and not rest.endswith(b"\n"):
+                rest = log.readline(MAX_LOG_LINE)
+            if line.strip():
+                yield line.removesuffix(b"\n")
 
 
 def write_order(entries):
@@ -350,25 +328,23 @@ def write_order(entries):
 
 def read_vault(name, path):
     """The derived notes of a vault, and its records and log where the server reads them."""
-    vault = dict(notes={}, records={}, entries=[], reads=[], damaged=0, oversize=0)
+    vault = dict(notes={}, records={}, entries=[], reads=[], unfamiliar=0, oversize=0)
+    ids = set()
     for file in walk(path):
         parts = file.relative_to(path).parts
         if parts[:2] == (".exograph", "authors") and len(parts) == 3 and file.suffix == ".md":
-            version = record_version(file.stem, file.read_bytes())
-            if version:
-                vault["records"][file.stem] = version
+            small = file.stat().st_size <= MAX_RECORD
+            vault["records"][file.stem] = small and record_version(file.stem, file.read_bytes())
         elif parts[:2] == (".exograph", "writes") and len(parts) == 4 and file.suffix == ".jsonl":
-            for line in file.read_bytes().split(b"\n"):
-                if not line.strip():
-                    continue
+            for line in log_lines(file):
                 kind, fields = parse(line) or (None, None)
-                if kind == "entry":
+                if kind == "entry" and fields["id"] not in ids:
+                    ids.add(fields["id"])
                     vault["entries"].append(fields)
-                elif kind is None:
-                    vault["damaged"] += 1
-                elif fields["vault"] != name:
-                    # A read line about a write of its own vault adds nothing.
+                elif kind == "read" and fields["vault"] != name:
                     vault["reads"].append(fields)
+                else:
+                    vault["unfamiliar"] += 1
         elif (file.suffix == ".md" and parts[0] != "sources"
               and not any(part.startswith(".") for part in parts[:-1])):
             if file.stat().st_size > MAX_NOTE:
@@ -379,40 +355,37 @@ def read_vault(name, path):
     return vault
 
 
-def landed(vault):
-    """The entries of the writes the server credits, by position, and whether each is
-    proved to have reached its note.
+def credited(vault):
+    """The entries whose write is taken to have reached its note, in write order.
 
     The log line is written first, so an interrupted write leaves an entry with nothing
-    behind it (contract 5.2). The server credits any entry with a line in its note, and
-    such a line may be older than the write. The proof is the checksum the write left: the
-    note's own now, or the one another write found."""
+    behind it (contract 5.2). As the index does, this takes any entry with a line in its
+    note, but for those the checksums rule out and those retried later. That is a choice,
+    not a proof: the line may be older than the write."""
     entries, notes = vault["entries"], vault["notes"]
     befores = {(e["note"], e["before"]) for e in entries if e["before"]}
     groups = defaultdict(list)
-    for position, entry in enumerate(entries):
+    for entry in entries:
         if entry["note"] in notes:
-            groups[entry["note"], entry["before"]].append((position, entry))
-    found = {}
+            groups[entry["note"], entry["before"]].append(entry)
+    found = set()
     for (note, _), group in groups.items():
-        seen = [item for item in group if item[1]["after"]
-                and (item[1]["after"] == notes[note]["checksum"]
-                     or (note, item[1]["after"]) in befores)]
+        seen = [e for e in group if e["after"] and (e["after"] == notes[note]["checksum"]
+                                                    or (note, e["after"]) in befores)]
         rest = seen or group
-        for i, (position, entry) in enumerate(rest):
+        for i, entry in enumerate(rest):
             retried = any(e["after"] == entry["after"] and e["lines"] == entry["lines"]
-                          for _, e in rest[i + 1:])
+                          for e in rest[i + 1:])
             if not retried and any(line in notes[note]["places"] for line in entry["lines"]):
-                found[position] = bool(seen)
-    return found
+                found.add(entry["id"])
+    return [entry for entry in entries if entry["id"] in found]
 
 
-def unlogged(vault, credited):
-    """How many lines of each note carry an author id and belong to no credited write. A
+def unlogged(vault, entries):
+    """How many lines of each note carry an author id and belong to none of these writes. A
     write claims the first copy of a line that no earlier one has."""
     claimed = set()
-    for position in sorted(credited):
-        entry = vault["entries"][position]
+    for entry in entries:
         for line in entry["lines"]:
             for place in vault["notes"][entry["note"]]["places"].get(line, ()):
                 if (entry["note"], place) not in claimed:
@@ -444,29 +417,30 @@ def check(root):
         stamps = Counter(author for note in vault["notes"].values()
                          for author in note["stamps"].values())
         logged = Counter(entry["author"] for entry in vault["entries"])
-        for author in sorted({*filter(None, stamps), *logged} - set(vault["records"])):
-            # The server writes the record before the entry that names it. A stamp alone
-            # may have been typed or pasted.
-            file = Path("vaults", name, ".exograph/authors", author + ".md")
-            (missing if logged[author] else unexplained).append(finding(
-                "author_record", name, author=author, entries=logged[author],
-                lines=stamps[author], file=str(file),
-                state="damaged" if (Path(root) / file).exists() else "absent"))
+        for author in sorted({*filter(None, stamps), *logged, *vault["records"]}):
+            facts = dict(author=author, entries=logged[author], lines=stamps[author],
+                         file=f"vaults/{name}/.exograph/authors/{author}.md")
+            if author not in vault["records"]:
+                # The server writes the record before the entry that names it. A stamp alone
+                # may have been typed or pasted.
+                (missing if logged[author] else unexplained).append(
+                    finding("author_record", name, **facts))
+            elif not vault["records"][author]:
+                unexplained.append(finding("unfamiliar_record", name, **facts))
 
-        credited = landed(vault)
-        for position, proved in sorted(credited.items()):
-            entry = vault["entries"][position]
-            found = len(places.get((name, entry["id"]), ()))
-            if found < entry["redacted"]:
-                (missing if proved else unexplained).append(finding(
-                    "read_line", name, write=entry["id"], note=entry["note"], named=found,
+        writes = credited(vault)
+        for entry in writes:
+            found = {at for at in places.get((name, entry["id"]), ()) if at < entry["served"]}
+            if len(found) < entry["redacted"]:
+                unexplained.append(finding(
+                    "read_line", name, write=entry["id"], note=entry["note"], named=len(found),
                     expected=entry["redacted"]))
-        extra = unlogged(vault, credited)
+        extra = unlogged(vault, writes)
         if extra:
             unexplained.append(finding("unlogged_lines", name, lines=sum(extra.values()),
                                        notes=dict(extra)))
-        if vault["damaged"]:
-            unexplained.append(finding("damaged_log_lines", name, lines=vault["damaged"]))
+        if vault["unfamiliar"]:
+            unexplained.append(finding("unfamiliar_log_lines", name, lines=vault["unfamiliar"]))
 
         counts[name] = dict(
             lines=sum(stamps.values()), author_records=len(vault["records"]),
@@ -487,8 +461,11 @@ def check(root):
         orphans = sorted(write for vault, write in places if vault == name and write not in ids)
         if gaps or orphans:
             lost = sum(end - start + 1 for start, end in gaps)
-            missing.append(finding("write_entry", name, at_least=max(lost, len(orphans)),
-                                   orders=gaps, writes=orphans))
+            # A line that is not understood may be the one that seems to be missing.
+            sure = name not in held or not held[name]["unfamiliar"]
+            (missing if sure else unexplained).append(
+                finding("write_entry", name, at_least=max(lost, len(orphans)), orders=gaps,
+                        writes=orphans))
 
     sessions = defaultdict(set)
     known = {entry["id"] for vault in held.values() for entry in vault["entries"]}
@@ -505,36 +482,53 @@ def check(root):
 # An inventory taken earlier
 # ---------------------------------------------------------------------------
 
-def files(root):
-    return {file.relative_to(root).as_posix(): file.read_bytes()
+def listed(root):
+    return {file.relative_to(root).as_posix(): file
             for path in vaults(root).values() for file in walk(path)}
 
 
-def describe(data):
-    return dict(bytes=len(data), sha256=hashlib.sha256(data).hexdigest(), lines=data.count(b"\n"))
+def describe(path, first=None):
+    """Size, checksum and line count of a file, or of its first bytes."""
+    size, lines, digest = 0, 0, hashlib.sha256()
+    with open(path, "rb") as file:
+        while block := file.read(1 << 20 if first is None else min(1 << 20, first - size)):
+            size += len(block)
+            lines += block.count(b"\n")
+            digest.update(block)
+    return dict(bytes=size, sha256=digest.hexdigest(), lines=lines)
 
 
 def inventory(root):
-    """Size, checksum and line count of every file of every vault, outside `.git`."""
-    return {name: describe(data) for name, data in files(root).items()}
+    """What every file of every vault is, outside `.git`."""
+    return {name: describe(path) for name, path in listed(root).items()}
+
+
+def read_inventory(path):
+    before = json.loads(path.read_text())
+    if not (isinstance(before, dict) and before and all(
+            isinstance(was, dict) and set(was) == {"bytes", "sha256", "lines"}
+            and all(type(was[key]) is int and was[key] >= 0 for key in ("bytes", "lines"))
+            and isinstance(was["sha256"], str) and SHA256.fullmatch(was["sha256"])
+            for was in before.values())):
+        raise ValueError(f"{path} is not an inventory")
+    return before
 
 
 def compare(root, before):
     """What `before`, an inventory, lists and `root` no longer holds as it was: first the
     records and logs, which nothing rewrites, then other files, which people edit. A log
     may have grown: it is only ever appended to."""
-    now = files(root)
+    now = listed(root)
     records, others = [], []
     for name, was in sorted(before.items()):
-        data = now.get(name)
-        kept = data[:was["bytes"]] if data and LOG_FILE.fullmatch(name) else data
-        if data is not None and describe(kept) == was:
+        if name in now and was == describe(now[name],
+                                           was["bytes"] if LOG_FILE.fullmatch(name) else None):
             continue
         fixed = RECORD_FILE.fullmatch(name) or LOG_FILE.fullmatch(name)
         (records if fixed else others).append(finding(
             "inventory_record" if fixed else "inventory_file", None, file=name,
-            state="absent" if data is None else "changed", lines_before=was["lines"],
-            lines_now=data.count(b"\n") if data else 0))
+            state="changed" if name in now else "absent", lines_before=was["lines"],
+            lines_now=describe(now[name])["lines"] if name in now else 0))
     return records, others
 
 
@@ -553,13 +547,13 @@ def verdict(report):
 
 
 def show(report):
-    def listed(counts):
+    def summary(counts):
         return ", ".join(f"{n} {key.replace('_', ' ')}" for key, n in counts.items() if n)
 
     for name, counts in report["vaults"].items():
         counts = dict(counts)
-        old = listed(counts.pop("never_recorded"))
-        print(f"{name}: {listed(counts) or 'no provenance records'}")
+        old = summary(counts.pop("never_recorded"))
+        print(f"{name}: {summary(counts) or 'no provenance records'}")
         if old:
             print(f"  older form, not a loss: {old}")
     for level in ("missing", "unexplained"):
@@ -581,23 +575,22 @@ def main():
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
     try:
+        if not args.root.is_dir() or not (vaults(args.root) or args.previous):
+            raise ValueError(f"{args.root} holds no vault")
         report = check(args.root)
         if args.previous:
-            before = json.loads(args.previous.read_text())
-            if not before:
-                raise ValueError("the inventory lists nothing")
-            records, others = compare(args.root, before)
+            records, others = compare(args.root, read_inventory(args.previous))
             report.update(compared=True, missing=report["missing"] + records,
                           unexplained=report["unexplained"] + others)
         if args.save:
             if args.save.resolve().is_relative_to(args.root.resolve()):
                 raise ValueError("save the inventory outside the root")
-            listed = json.dumps(inventory(args.root), indent=1)
+            saved = json.dumps(inventory(args.root), indent=1)
             # Note paths are private, so the inventory is too.
             with open(os.open(args.save, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as out:
-                out.write(listed + "\n")
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
-        print(f"cannot check this root: {error!r}", file=sys.stderr)
+                out.write(saved + "\n")
+    except (OSError, ValueError) as error:
+        print(f"cannot check this root: {error}", file=sys.stderr)
         return 2
     if args.json:
         print(json.dumps(dict(report, verdict=verdict(report).split("  ")[0]), indent=1))

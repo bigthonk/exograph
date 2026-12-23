@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 import unittest
@@ -22,6 +23,10 @@ def author_id(name):
     block = (f"exograph-author/2\nkind=human\nchain=person:{name}\nowners=\n"
              "identity_trust=local\nmodel=\nmodel_trust=\nharness=\nharness_trust=\n")
     return hashlib.sha256(block.encode()).hexdigest()[:8]
+
+
+def compact(item):
+    return json.dumps(item, separators=(",", ":"), ensure_ascii=False)
 
 
 ALEX, SAM = author_id("alex"), author_id("sam")
@@ -57,14 +62,15 @@ class CheckTest(unittest.TestCase):
 
     def log(self, *items, vault="org", session=SESSION):
         return self.put(f"{vault}/.exograph/writes/2026-12/{session}.jsonl", "".join(
-            (item if isinstance(item, str) else json.dumps(item)) + "\n" for item in items))
+            (item if isinstance(item, str) else compact(item)) + "\n" for item in items))
 
     def entry(self, n, order, *lines, session=SESSION, redacted=0, before=None, after=SUM,
               author=ALEX):
         return dict(v=1, id=f"{session}.{n}", order=order, time="2026-12-02T10:00:00Z",
                     session=session, author=author, vault="org", note="plan.md", before=before,
                     after=after, lines=list(lines),
-                    served=dict(code=[], commits=[], notes=[], redacted=redacted, tools={}))
+                    served=dict(code=[], commits=[], notes=[],
+                                **(dict(redacted=redacted) if redacted else {}), tools={}))
 
     def read(self, n, *places, vault="org", session=SESSION):
         return dict(v=1, write=f"{session}.{n}", time="2026-12-02T10:00:00Z", vault=vault,
@@ -100,10 +106,13 @@ class CheckTest(unittest.TestCase):
     def test_the_last_real_stamp_counts(self):
         self.note(stamped("old") + " (by:claude 2026-10-02)",
                   "- [fact] No such day (by:claude 2026) (by:alex@deadbeef 2026-02-30)",
-                  "- [fact] In a link [[Example (by:alex@deadbeef 2026)]] (by:claude 2026)")
+                  "- [fact] In a link [[Example (by:alex@deadbeef 2026)]] (by:claude 2026)",
+                  "- [fact] Around a link (by:alex@deadbeef[[Example]]2026)")
         self.assertEqual(self.found(), ([], []))
-        self.note(stamped("a") + " (by:claude 2026-02-30)")
-        self.assertEqual(self.found(), ([], ["unlogged_lines"]))
+        for line in (stamped("a") + " (by:claude 2026-02-30)",
+                     f"- [fact] No target [[#^0123456789ab|(by:alex@{ALEX} 2026)]]"):
+            self.note(line)
+            self.assertEqual(self.found(), ([], ["unlogged_lines"]), line)
 
     def test_a_pasted_line_is_unexplained_and_not_missing(self):
         self.note(stamped("pasted", "00000000"))
@@ -119,28 +128,36 @@ class CheckTest(unittest.TestCase):
         self.note(stamped("a", SAM))
         self.log(self.entry(1, 1, stamped("a", SAM), author=SAM))
         self.assertEqual(self.found(), (["author_record"], []))
-        self.assertEqual(self.report["missing"][0]["state"], "absent")
         whole = self.record("sam").read_text()
         self.assertEqual(self.found(), ([], []))
         for bad in ("", whole[:-5], whole.replace("human", "ai"), f"---\nid: {SAM}\n---\n",
-                    whole.replace("kind: human\n", "")):
-            self.record("sam").write_text(bad)
-            self.assertEqual(self.found(), (["author_record"], []), bad)
-            self.assertEqual(self.report["missing"][0]["state"], "damaged")
+                    whole.replace("kind: human\n", ""), whole.replace("\n", "\r\n"),
+                    whole.replace("actor: person:sam", "actor: person:bob"),
+                    whole.replace("created", "principal: sam\ncreated")):
+            self.record("sam").write_bytes(bad.encode())
+            self.assertEqual(self.found(), ([], ["unfamiliar_record"]), bad)
 
     def test_a_quoted_or_salted_record_is_whole(self):
         # The server quotes a value that YAML would read as something else.
-        fields = dict(kind="ai", chain="person:alex > agent:scout",
-                      owners="agent:scout=person:alex", identity_trust="local", model='a: "b"',
-                      model_trust="client-reported", harness="", harness_trust="")
-        block = ("exograph-author/2\n" + "".join(f"{key}={v}\n" for key, v in fields.items())
-                 + "salt=0123456789abcdef\n")
-        name = hashlib.sha256(block.encode()).hexdigest()[:8]
-        fields["model"] = json.dumps(fields["model"])
-        text = "".join(f"{key}: {v}\n" for key, v in fields.items() if v)
-        text = f'---\ntype: author\nid: "{name}"\n{text}salt: 0123456789abcdef\n---\n'
-        self.assertEqual(check.record_version(name, text.encode()), 2)
-        self.assertIsNone(check.record_version(name, text.replace("0123", "0124").encode()))
+        fields = dict(kind="ai", actor="agent:scout", chain="person:alex > agent:scout",
+                      owners="agent:scout=person:alex", identity_trust="local", model="Bakers'",
+                      model_trust="client-reported", salt="0123456789abcdef")
+
+        def record(**changes):
+            now = dict(fields, **changes)
+            block = "exograph-author/2\n" + "".join(f"{key}={now.get(key, '')}\n" for key in (
+                "kind", "chain", "owners", "identity_trust", "model", "model_trust", "harness",
+                "harness_trust", "salt"))
+            name = hashlib.sha256(block.encode()).hexdigest()[:8]
+            if '"' in now["model"]:
+                now["model"] = json.dumps(now["model"])
+            body = "".join(f"{key}: {value}\n" for key, value in now.items())
+            return name, f'---\ntype: author\nid: "{name}"\n{body}created: 2026-12-02\n---\n'
+
+        for changes in ({}, dict(model='a: "b"')):
+            name, text = record(**changes)
+            self.assertEqual(check.record_version(name, text.encode()), 2)
+            self.assertIsNone(check.record_version(name, text.replace("0123", "0124").encode()))
 
     def test_an_interrupted_write_and_its_retry_are_not_a_loss(self):
         # The first entry was logged, then the server stopped before its read line. The
@@ -157,39 +174,39 @@ class CheckTest(unittest.TestCase):
         self.log(self.entry(1, 1, stamped("a"), redacted=2))
         self.assertEqual(self.found(), ([], []))
 
-    def test_an_older_line_does_not_prove_an_interrupted_write(self):
-        # The first line was there before a write of both that stopped before the note.
-        before = self.note(stamped("a"))
-        self.log(self.entry(1, 1, stamped("a"), after=before),
-                 self.entry(2, 2, stamped("a"), stamped("b"), redacted=1, before=before))
+    def test_a_batch_retried_in_parts_is_not_called_missing(self):
+        # A write of two lines stopped before its read line, then each was written alone.
+        before = "sha256:" + "1" * 64
+        after = self.note(stamped("a"), stamped("b"))
+        self.log(self.entry(1, 1, stamped("a"), stamped("b"), redacted=1, before=before,
+                            after=after),
+                 self.entry(2, 2, stamped("a"), before=before),
+                 self.entry(3, 3, stamped("b"), before=SUM, after=after))
+        self.assertEqual(self.found()[0], [])
+
+    def test_a_logged_line_in_a_fence_still_counts(self):
+        self.note("```", stamped("a"), "```")
+        self.log(self.entry(1, 1, stamped("a"), redacted=1))
         self.assertEqual(self.found(), ([], ["read_line"]))
 
-    def test_a_write_is_proved_by_the_next_one(self):
-        self.note(stamped("a"), stamped("b"))
-        self.log(self.entry(1, 1, stamped("a"), redacted=1),
-                 self.entry(2, 2, stamped("b"), before=SUM, after=None))
-        self.assertEqual(self.found(), (["read_line"], []))
-
-    def test_a_logged_line_in_a_fence_still_landed(self):
-        after = self.note("```", stamped("a"), "```")
-        self.log(self.entry(1, 1, stamped("a"), redacted=1, after=after))
-        self.assertEqual(self.found(), (["read_line"], []))
-
     def test_a_read_line_the_server_ignores_does_not_count(self):
-        after = self.note(stamped("a"))
-        self.log(self.entry(1, 1, stamped("a"), redacted=1, after=after), self.read(1, 0))
-        self.assertEqual(self.found(), (["read_line"], []))
-        bad = self.read(1, 0)
-        bad["notes"][0]["checksum"] = "sha256:0"
-        self.log(bad, vault="person/alex")
-        self.assertEqual(self.found(), (["read_line"], ["damaged_log_lines"]))
+        self.note(stamped("a"))
+        self.log(self.entry(1, 1, stamped("a"), redacted=1), self.read(1, 0))
+        self.assertEqual(self.found(), ([], ["read_line", "unfamiliar_log_lines"]))
+        self.log(self.entry(1, 1, stamped("a"), redacted=1))
+        for line in (compact(self.read(1, 0)).replace(SUM, "sha256:0"),
+                     compact(self.read(1, 0)).replace('"at":0', '"at":-0'),
+                     compact(self.read(1, 0)).replace('"at":0', '"at":false')):
+            self.log(line, vault="person/alex")
+            self.assertEqual(self.found(), ([], ["read_line", "unfamiliar_log_lines"]), line)
 
     def test_read_notes_are_counted_by_place(self):
-        after = self.note(stamped("a"))
-        self.log(self.entry(1, 1, stamped("a"), redacted=3, after=after))
-        self.log(self.read(1, 0, 2), self.read(1, 2), vault="person/alex")
-        self.assertEqual(self.found(), (["read_line"], []))
-        item, = self.report["missing"]
+        self.note(stamped("a"))
+        self.log(self.entry(1, 1, stamped("a"), redacted=3))
+        # The read-set has three places, so a fourth is not one of them.
+        self.log(self.read(1, 0, 2), self.read(1, 2, 3), vault="person/alex")
+        self.assertEqual(self.found(), ([], ["read_line"]))
+        item, = self.report["unexplained"]
         self.assertEqual((item["named"], item["expected"]), (2, 3))
 
     def test_a_gap_in_the_write_order_is_missing(self):
@@ -217,28 +234,42 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(self.found(), ([], ["session_number"]))
         self.assertEqual(self.report["unexplained"][0]["writes"], 2)
 
-    def test_a_log_line_is_read_as_the_server_reads_it(self):
+    def test_only_a_line_as_a_server_writes_it_is_taken(self):
         self.note(stamped("a"))
         good = self.entry(1, 1, stamped("a"))
-        text = json.dumps(good)
-        by_position = [1, good["id"], 1, good["time"], SESSION, ALEX, "plan.md", None, SUM,
-                       good["lines"], [[], [], [], {}]]
-        for line in (text, json.dumps(by_position), text[:-1] + ', "x": 1, "x": 2}',
-                     json.dumps(dict(good, time="2026-12-02t10:00:00.5+05:30")),
-                     json.dumps(dict(good, served=dict(redacted="many")))):
+        text = compact(good)
+        old = {key: value for key, value in good.items() if key not in ("order", "vault")}
+        old["read_set"] = old.pop("served")
+        for line in (good, old, text.replace('"vault"', '"credential":"0a","vault"')):
             self.log(line)
             self.assertEqual(self.found(), ([], []), line)
-        for line in (text[:-9], "[1]", '"x"', text[:-1] + ', "v": 1}', text[:-1] + ', "x": NaN}',
-                     text[:-1] + ', "read_set": {}}', json.dumps([*by_position, None, "", [], 0]),
-                     *(json.dumps(dict(good, **bad)) for bad in (
-                         dict(v=True), dict(order=0), dict(order=True), dict(lines=[1]),
-                         dict(time="yesterday"), dict(time="2026-02-30T10:00:00Z"), dict(time=5),
-                         dict(id=f"{SESSION}.0"), dict(id=f"{SESSION}.{2**64}"), dict(author="A"),
-                         dict(served=None), dict(served=dict(notes=[dict(path="p")])),
-                         dict(x=[0] * check.MAX_PIECES)))):
+        for line in (text[:-9], "[1]", '"x"', json.dumps(good), text + "\r", text[:-1] + ',"v":1}',
+                     text[:-1] + ',"x":1}', text[:-1] + ',"x":' + "[" * 9999 + "]" * 9999 + "}",
+                     text.replace('"tools":{}', '"tools":{"read":"bad","read":1}'),
+                     text.replace("#stated", "\\u0023stated"),
+                     *(dict(good, **bad) for bad in (
+                         dict(v=True), dict(v=1.0), dict(order=0), dict(order=True),
+                         dict(lines=[1]), dict(time="yesterday"), dict(time=5),
+                         dict(time="2026-02-30T10:00:00Z"), dict(id=f"{SESSION}.0"),
+                         dict(author="A"), dict(after="sha256:0"), dict(served=None),
+                         dict(served=dict(good["served"], tools={"read": -1})),
+                         dict(served=dict(good["served"], notes=[dict(path="p")])),
+                         dict(note="x," * check.MAX_PIECES)))):
             self.log(line)
-            self.assertEqual(self.found(), ([], ["unlogged_lines", "damaged_log_lines"]),
-                             line[:200])
+            self.assertEqual(self.found(), ([], ["unlogged_lines", "unfamiliar_log_lines"]),
+                             str(line)[:200])
+
+    def test_an_unfamiliar_line_may_be_the_one_that_seems_missing(self):
+        self.note(stamped("a"), stamped("b"))
+        self.log(self.entry(1, 1, stamped("a")), json.dumps(self.entry(2, 2, stamped("b"))),
+                 self.entry(3, 3, stamped("b")))
+        self.assertEqual(self.found(), ([], ["unfamiliar_log_lines", "write_entry",
+                                             "session_number"]))
+
+    def test_a_repeated_write_id_is_not_taken_twice(self):
+        self.note(stamped("a"), stamped("b"))
+        self.log(self.entry(1, 1, stamped("a")), self.entry(1, 2, stamped("b"), before=SUM))
+        self.assertEqual(self.found(), ([], ["unlogged_lines", "unfamiliar_log_lines"]))
 
     def test_a_note_too_large_to_index_is_only_counted(self):
         self.note(stamped("a"), "x" * check.MAX_NOTE)
@@ -261,7 +292,7 @@ class CheckTest(unittest.TestCase):
             return [[(Path(item["file"]).name, item["state"]) for item in found]
                     for found in check.compare(self.root, before)]
 
-        log.write_text(log.read_text() + json.dumps(self.entry(2, 2, stamped("b"))) + "\n")
+        log.write_text(log.read_text() + compact(self.entry(2, 2, stamped("b"))) + "\n")
         self.assertEqual(differs(), [[], []])
         # A source is not a log, and an edited note is no proof of a lost record.
         source.write_text("{}\n{}\n")
@@ -294,9 +325,16 @@ class CheckTest(unittest.TestCase):
         self.assertEqual((code, text.splitlines()[-1][:6]), (1, "REVIEW"))
         code, text = self.main("--previous", saved, "--json")
         self.assertEqual((code, json.loads(text)["verdict"]), (1, "INCOMPLETE"))
-        for bad in ("{}", "[]", "[1]", "{\"a\": 1}", "x"):
+        whole = saved.read_text()
+        for bad in ("{}", "[]", "[1]", '{"a": 1}', '{"a": {"lines": 12}}', "x"):
             saved.write_text(bad)
             self.assertEqual(self.main("--previous", saved)[0], 2, bad)
+        # With the last vault gone, the inventory still knows what was in it.
+        saved.write_text(whole)
+        shutil.rmtree(self.root / "vaults")
+        self.assertEqual(self.main()[0], 2)
+        code, text = self.main("--previous", saved, "--json")
+        self.assertEqual([item["state"] for item in json.loads(text)["missing"]], ["absent"] * 2)
 
     def test_nothing_to_check_is_an_error(self):
         with tempfile.TemporaryDirectory() as empty:
