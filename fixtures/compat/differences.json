@@ -115,9 +115,8 @@
    "not_recorded": "It takes exchanges that overlap."
   },
   "exo_tools/1": {
-   "kind": "gap",
-   "issue": 348,
-   "what": "sync fetches over https and http only, with the password in the URL only: not from a path, a file URL or ssh, and not with a credential helper. What goes wrong is said in other words than git's."
+   "kind": "deliberate",
+   "what": "The Cargo binary lists refs before cloning and reports the failed Git command with a short reason, keeping URLs and helper output out of the report."
   },
   "exo_tools/2": {
    "kind": "deliberate",

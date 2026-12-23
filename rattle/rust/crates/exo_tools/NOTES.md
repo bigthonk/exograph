@@ -169,7 +169,9 @@ passes in, `Source::new().with_vault_git(git)`; cargo's `exograph` passes
 ## Deliberate differences from the reference
 
 1. **Fetching depends on the adapter.** The Cargo binary supplies system Git with
-   `Source::with_git` for sync and polling. The following limitations apply to
+   `Source::with_git` for sync and polling. It lists refs before cloning and
+   reports the failing command with a short reason, keeping URLs and helper
+   output out of diagnostics. The following limitations apply to
    `Source::new()`, the in-process HTTP(S) implementation used by Rattle. With fetching asked for,
    `sync` clones or fetches each mirror through `exo_fetch` (see
    `exograph/NOTES.md`) and reports `cloned` and `fetched` as the reference does. A
