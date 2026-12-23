@@ -1,6 +1,7 @@
 """Negative controls. Use the same arguments as run.py with a working release."""
 
 from contextlib import contextmanager
+from copy import deepcopy
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
@@ -11,6 +12,7 @@ import run
 def reject(label, damage, expected):
     """Change one real reply on the way to the checker. Require that particular failure."""
     original = run.client
+    changed = False
 
     @contextmanager
     def intercept(machine, actor):
@@ -18,8 +20,12 @@ def reject(label, damage, expected):
             call = server.call
 
             def altered(tool, args):
+                nonlocal changed
                 ok, body, seconds = call(tool, args)
-                damage(machine.root, tool, body)
+                before = deepcopy(body)
+                damage(machine.root, actor, tool, args, body)
+                if body != before:
+                    changed = True
                 return ok, body, seconds
 
             with patch.object(server, "call", altered):
@@ -29,66 +35,88 @@ def reject(label, damage, expected):
         try:
             run.main()
         except ValueError as error:
-            if expected not in str(error):
+            if not changed or expected not in str(error):
                 raise
             print(f"rejected {label}")
             return
     raise AssertionError(f"gate accepted {label}")
 
 
-def leak(root, tool, body):
+def leak(root, actor, tool, args, body):
     if tool == "search" and body["hits"] and run.TEAM in body["vaults"]:
         body["hits"][0]["text"] = ["The launch is Friday."]
 
 
-def denial(root, tool, body):
-    error = body.get("error", {})
-    if tool == "read" and "person/alice" in error.get("message", ""):
-        error["message"] += " (one matching note)"
+def denial(root, actor, tool, args, body):
+    if tool == "read" and actor == "person:carol" and args["vault"] == "person/alice":
+        body["error"]["message"] += " (one matching note)"
 
 
-def wrong_receipt(root, tool, body):
-    if tool == "note_append" and body.get("vault") == run.TEAM:
+def wrong_receipt(root, actor, tool, args, body):
+    if tool == "note_append" and actor == "person:bob" and args["vault"] == run.TEAM:
         body["served"]["notes"].append(dict(vault="person/alice", path="sources/checklist.md"))
 
 
-def unindexed(root, tool, body):
+def unindexed(root, actor, tool, args, body):
     if tool == "search" and not body["hits"]:
         body["unindexed"] = {"notes": True}
 
 
-def wrong_author(root, tool, body):
+def wrong_author(root, actor, tool, args, body):
     if tool == "links":
         for edge in body["edges"]:
             if edge["to"]["note"] == "sources/checklist.md":
                 edge["by"] = dict(actor="person:alice", kind="human")
 
 
-def lose_marker(root, tool, body):
+def lose_marker(root, actor, tool, args, body):
     if tool == "read":
         for line in body.get("lines", []):
             if line.get("unsourced") == "planning update":
                 del line["unsourced"]
 
 
-def uncertain(root, tool, body):
+def uncertain(root, actor, tool, args, body):
     if tool == "note_append" and body.get("error", {}).get("code") == "stale_checksum":
         body["error"] = {"code": "internal", "message": "outcome unknown"}
 
 
-def lose_correction(root, tool, body):
+def lose_correction(root, actor, tool, args, body):
     if tool == "read" and body.get("superseded"):
         body["superseded"].clear()
 
 
-def wrong_write(root, tool, body):
+def wrong_write(root, actor, tool, args, body):
     if root.name == "restored" and tool == "read" and body.get("lines"):
         body["lines"][0]["write_id"] = "000000000000.1"
 
 
-def lost_evidence(root, tool, body):
+def lost_evidence(root, actor, tool, args, body):
     if root.name == "restored" and tool == "links":
         body["edges"].clear()
+
+
+def title_leak(root, actor, tool, args, body):
+    if tool == "search" and actor == "person:carol" and args["query"] == "launch":
+        for hit in body["hits"]:
+            if "line_id" not in hit["loc"]:
+                hit["text"] = ["review is still pending."]
+
+
+def stale_hit(root, actor, tool, args, body):
+    if tool == "search" and args["query"] == "thursday":
+        for hit in body["hits"]:
+            hit.pop("superseded_by", None)
+
+
+def wrong_checksum(root, actor, tool, args, body):
+    if tool == "note_append" and actor == "person:bob":
+        body["checksum"] = "sha256:" + "0" * 64
+
+
+def stale_read(root, actor, tool, args, body):
+    if tool == "read" and actor == "agent:scout":
+        body["text"] = ""
 
 
 if __name__ == "__main__":
@@ -112,3 +140,7 @@ if __name__ == "__main__":
     reject("lost correction", lose_correction, "wrong current decision")
     reject("changed write after restore", wrong_write, "bad citation")
     reject("missing evidence after restore", lost_evidence, "wrong evidence edges")
+    reject("private text in title hit", title_leak, "unexpected title")
+    reject("stale concise result", stale_hit, "wrong citation")
+    reject("incorrect team receipt", wrong_checksum, "incorrect append receipt")
+    reject("incorrect writer read", stale_read, "read disagrees with vault")

@@ -18,6 +18,7 @@ from unittest.mock import patch
 REPO = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(REPO / "eval"), str(REPO / "packaging")]
 import mcp  # noqa: E402
+from session import author_id  # noqa: E402
 import test_install as install  # noqa: E402
 
 REPLAY = REPO / "demo/memory/replay-v1.json"
@@ -92,6 +93,13 @@ def client(machine, actor):
         server = mcp.Server(machine.bin, machine.root, flags)
     server.actor = actor
     server.reads = []
+    server.root = machine.root
+    if actor in ("person:bob", "person:carol"):
+        server.allowed = {"org", TEAM, actor.replace(":", "/")}
+    else:
+        config = (machine.root / "exograph.toml").read_text(encoding="utf-8")
+        agents = re.findall(r"^\[agents\.([\w-]+)\]", config, re.MULTILINE)
+        server.allowed = {"org", "person/alice"} | {"agent/" + name for name in agents}
     timeout = Timer(60, server.proc.kill)
     timeout.start()
     try:
@@ -108,6 +116,19 @@ def ordered(notes):
     return sorted(notes, key=lambda n: (n["path"], n["checksum"]))
 
 
+def check_file(root, args, body):
+    """Use the requested path, never a path supplied by a response."""
+    data = (root / "vaults" / args["vault"] / args["note"]).read_bytes()
+    checksum = "sha256:" + hashlib.sha256(data).hexdigest()
+    if "loc" in body:
+        loc = dict(vault=args["vault"], note=args["note"], checksum=checksum)
+        require(body["loc"] == loc and body["text"].encode() == data and not body["truncated"],
+                "read disagrees with vault")
+    else:
+        require(body["note"] == args["note"] and body["checksum"] == checksum
+                and body.get("vault", args["vault"]) == args["vault"], "incorrect append receipt")
+
+
 def invoke(server, tool, args):
     """Inspect every reply, including writer read-sets and stale errors."""
     ok, body, _ = server.call(tool, args)
@@ -117,10 +138,14 @@ def invoke(server, tool, args):
                  else [TEAM, "person:bob", "by:bob", "team meeting", "marigold", "tuesday"])
     text = json.dumps(body).casefold()
     require(not any(word in text for word in forbidden), f"scope leak to {server.actor} in {tool}")
+    require(set(body.get("vaults", [])) <= server.allowed, "inaccessible vault in reply")
     if ok and tool == "read":
+        if args["note"].endswith(".md"):
+            check_file(server.root, args, body)
         loc = body["loc"]
         server.reads.append(dict(vault=loc["vault"], path=loc["note"], checksum=loc["checksum"]))
     if ok and tool == "note_append":
+        check_file(server.root, args, body)
         served = body["served"]
         expected = dict(code=[], commits=[], notes=ordered(server.reads),
                         tools={"read": len(server.reads)} if server.reads else {})
@@ -128,6 +153,12 @@ def invoke(server, tool, args):
     if ok and tool == "search":
         require(not body["more"] and not body.get("unindexed") and not body.get("partial")
                 and not body.get("cut") and not body.get("skipped"), "incomplete search")
+    # The extra receipt vault is a known difference recorded in eval/session.py.
+    checked = body.copy()
+    if tool == "note_append":
+        checked.pop("vault", None)
+    problems = mcp.check(tool, args, ok, checked)
+    require(not problems, f"{tool} contract violations: {problems}")
     return ok, body
 
 
@@ -213,14 +244,25 @@ def race(machine, note, story, receipts):
             receipts.append(body)
 
 
-def check_lines(root, note, read, hits, events, receipts, title):
+def citation(line):
+    by = dict(actor=line["author"]["actor"], kind=line["author"]["kind"])
+    item = dict(loc=line["loc"], scope="notes", by=by)
+    if line.get("superseded_by"):
+        item["superseded_by"] = line["superseded_by"]
+    return item
+
+
+def without_score(hit):
+    return {k: v for k, v in hit.items() if k != "score"}
+
+
+def check_lines(read, hits, events, receipts, title):
     """Check both tools against the file and every intended write, independent of rank."""
-    data = (root / "vaults" / note["vault"] / note["note"]).read_bytes()
-    loc = dict(note, checksum="sha256:" + hashlib.sha256(data).hexdigest())
-    require(read["loc"] == loc and read["text"].encode() == data, "read disagrees with vault")
     lines = read["lines"]
     require(len(lines) == len(events) == len(receipts), "lost or duplicate observation")
-    require(len([h for h in hits if "line_id" in h["loc"]]) == len(events), "wrong search hit count")
+    titles = [without_score(h) for h in hits if "line_id" not in h["loc"]]
+    require(titles == [dict(scope="notes", loc=read["loc"])] and len(hits) == len(events) + 1,
+            "unexpected title or observation hit")
     require(len({line["write_id"] for line in lines}) == len(lines), "duplicate write ID")
     observed = []
     for event, receipt in zip(events, receipts):
@@ -228,11 +270,16 @@ def check_lines(root, note, read, hits, events, receipts, title):
         number = written["line"]
         text = read["text"].splitlines()[number - 1]
         line_id = hashlib.sha256(text[2:].encode()).hexdigest()[:12]
-        place = dict(loc, lines=[number, number], line_id=line_id)
+        place = dict(read["loc"], lines=[number, number], line_id=line_id)
         line, = [item for item in lines if item["loc"] == place]
         author = line["author"]
         actor = event["actor"]
         chain = ["person:alice", actor] if actor.startswith("agent:") else [actor]
+        owners = {actor: "person:alice"} if actor.startswith("agent:") else {}
+        expected_author = dict(actor=actor, kind=event["kind"], chain=chain, owners=owners,
+                               identity_trust="local", origin="record", harness="exograph-eval 0.1",
+                               harness_trust="client-reported")
+        require(author == dict(expected_author, id=author_id(expected_author)), "incorrect author identity")
         sentence = event["text"]
         if "supersedes" in event:
             sentence += f" [[{title}#^{observed[0]['loc']['line_id']}]]"
@@ -244,15 +291,12 @@ def check_lines(root, note, read, hits, events, receipts, title):
         require(line.get("unsourced") == event.get("unsourced") and line["sources"] == sources
                 and text == canonical, "wrong observation evidence")
         require(line_id == written["line_id"] and line["write_id"] and line["write_id"] == receipt["write_id"]
-                and author == receipt["author"] and author["origin"] == "record"
-                and author["actor"] == actor and author["kind"] == event["kind"] and author["chain"] == chain
+                and author == receipt["author"]
                 and line["category"] == event["category"] and line["provenance"] == event["provenance"]
                 and receipt["text"] == [text],
                 f"bad citation for {event}")
         hit, = [h for h in hits if h["loc"] == place]
-        require(hit["line"] == line and hit["text"] == [text]
-                and hit.get("superseded_by", []) == line.get("superseded_by", [])
-                and hit["by"] == dict(actor=event["actor"], kind=event["kind"]), "search disagrees with read")
+        require(without_score(hit) == dict(citation(line), line=line, text=[text]), "search disagrees with read")
         observed.append(line)
     return observed
 
@@ -263,8 +307,9 @@ def check_edges(links, lines, writes):
         by = dict(actor=line["author"]["actor"], kind=line["author"]["kind"])
         for item in receipt["served"]["notes"]:
             target = dict(vault=item["vault"], note=item["path"], checksum=item["checksum"])
-            expected.append((line["loc"], target, by, "evidence"))
-    actual = [(e["from"], e["to"], e["by"], e["kind"]) for e in links["edges"]]
+            expected.append({"from": line["loc"], "to": target, "by": by, "kind": "evidence",
+                             "text": receipt["text"][0], "depth": 1})
+    actual = links["edges"]
     require(not links["more"] and len(actual) == len(expected)
             and all(edge in actual for edge in expected), "wrong evidence edges")
 
@@ -284,16 +329,16 @@ def recall(machine, story, note, receipts, team):
                     f"wrong search scope for {actor}")
             found = dict(vault=hits[0]["loc"]["vault"], note=hits[0]["loc"]["note"])
             read = call(reader, "read", dict(found, verbosity="detailed"))
+            lines = check_lines(read, hits, events, writes, story["title"])
             denied(reader, note, hidden)
             probes = []
-            for term, vault, receipt in [("marigold", TEAM, team), ("thursday", note["vault"], receipts[0])]:
+            for term, vault in [("marigold", TEAM), ("thursday", note["vault"])]:
                 probe = call(reader, "search", dict(scope=["notes"], query=term))
-                expected = [receipt["written"][0]["line_id"]] if vault == visible else []
-                require(visible in probe["vaults"] and [h["loc"]["line_id"] for h in probe["hits"]] == expected
-                        and all(h["loc"]["vault"] == visible for h in probe["hits"]), f"wrong scope for {term}")
+                expected = [citation(lines[0])] if vault == visible else []
+                require(visible in probe["vaults"] and [without_score(h) for h in probe["hits"]] == expected,
+                        f"wrong citation for {term}")
                 probes.append(probe)
             links = call(reader, "links", dict(found, direction="out", kind=["evidence"], verbosity="detailed"))
-            lines = check_lines(machine.root, found, read, hits, events, writes, story["title"])
             check_edges(links, lines, writes)
             answers = dict(search=search, probes=probes, read=read, links=links)
             snapshots.append(answers)
@@ -336,9 +381,11 @@ def exercise(machine, story, new, old=None):
         for before, after in zip(control, upgraded):
             require(before["read"] == after["read"] and before.get("source") == after.get("source"),
                     "changed citations on upgrade")
+        control = upgraded
     race(machine, note, story, receipts)
     sync(machine)
     before = recall(machine, story, note, receipts, team)
+    require(before[0] == control[0], "private edits affected the team reader")
 
     # All processes stopped. Restore the entire working trees, including
     # uncommitted files and both author and write records, into an empty root.

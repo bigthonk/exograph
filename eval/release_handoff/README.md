@@ -27,8 +27,10 @@ and `name` to the exact archive version, `vX.Y.Z` or
 
 - `--release` points to a directory containing
   `exograph-$name-$target.tar.gz`, the versioned `install.sh` and
-  `SHA256SUMS`. The release job supplies these. To finish a local archive
-  directory, use `packaging/checksums.sh "$name" dist`.
+  `SHA256SUMS`. The release job supplies these. For a local archive matching
+  the rewrite workspace version, use `packaging/checksums.sh "$name" dist`.
+  If the root and rewrite versions differ, use the producing workflow's
+  installer and checksums for the root build.
 - `--original` points to a directory containing the published
   `exograph-v0.1.0-$target.tar.gz`. Stage this once **before** going offline,
   for example with
@@ -37,7 +39,8 @@ and `name` to the exact archive version, `vX.Y.Z` or
   This tests the shipped original. The separate compatibility suite uses
   the later `legacy-rust-final` reference.
 - The checkout supplies [the v1 replay](../../demo/memory/replay-v1.json),
-  [the stdio client](../mcp.py), the installer helpers
+  [the stdio client](../mcp.py), [the author ID calculation](../session.py),
+  the installer helpers
   and installer template. No account, model, client registration, existing
   root or credentials are needed. The runner never downloads a missing input.
 
@@ -68,7 +71,8 @@ SHA-256, original version and replay version.
    Relay each find only their own launch, and an explicit read of the
    other vault must fail exactly as for an absent vault. Probe both vaults'
    distinctive terms with both readers. Check this before the correction
-   as a control.
+   as a control. Alice's private edits must leave Carol's answers, including
+   scores, unchanged.
 3. Race Alice's Friday correction against Scout's invitation update on
    one checksum. Require one success and one stale edit. Reread and
    reapply just the stale edit once. Check each writer's read-set against
