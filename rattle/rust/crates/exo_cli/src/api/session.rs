@@ -557,14 +557,15 @@ mod tests {
         };
         age_both(240);
         sessions.reap();
-        assert_eq!(sessions.count("line"), (2, 2));
+        // Inspect the table directly because count() would sweep it again.
+        assert_eq!(lock(&sessions.entries).len(), 2);
         sessions
             .run("one", Some(busy_id), false, Ok(()), tools, |_| {
                 // Both composers were last used five minutes ago. Only this
                 // one's call is still running when the reaper visits.
                 age_both(300);
                 sessions.reap();
-                assert_eq!(sessions.count("line"), (1, 1));
+                assert_eq!(lock(&sessions.entries).len(), 1);
                 assert_eq!(sessions.close("one", idle_id), Err(missing()));
                 Ok(Value::Null)
             })
@@ -572,7 +573,7 @@ mod tests {
         // Ending the read restarts the idle timer. The expired id must not
         // fall back to a new browsing session of the same credential.
         sessions.reap();
-        assert_eq!(sessions.count("line"), (1, 1));
+        assert_eq!(lock(&sessions.entries).len(), 1);
         let write = |id| sessions.run("one", Some(id), true, Ok(()), tools, |_| Ok(Value::Null));
         assert_eq!(write(idle_id), Err((404, missing())));
         assert_eq!(lock(&sessions.entries).len(), 1);
