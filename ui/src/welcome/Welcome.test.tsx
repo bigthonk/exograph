@@ -30,10 +30,11 @@ it('welcome-1: offers three ways to start and a keyboard path back to the Atlas'
   const sample = await screen.findByRole('button', { name: 'Try the sample' });
   expect(screen.getByRole('button', { name: 'Connect a client' })).toBeVisible();
   expect(screen.getByRole('button', { name: 'Bring notes' })).toBeVisible();
+  const calls = client.calls.slice();
+  const sessions = structuredClone(client.sessions);
   sample.focus();
   await user.keyboard('{Enter}');
   expect(screen.getByRole('heading', { name: 'Sample memory' })).toBeVisible();
-  const calls = client.calls.slice();
   await user.keyboard('{Enter}');
   expect(screen.getByText('Superseded')).toBeVisible();
   expect(screen.getByText(/We ship on Wednesdays/)).toBeVisible();
@@ -43,9 +44,10 @@ it('welcome-1: offers three ways to start and a keyboard path back to the Atlas'
   expect(screen.queryByText('Superseded')).toBeNull();
   expect(screen.queryByText(/We ship on Wednesdays/)).toBeNull();
   expect(screen.queryByText(/Mira · Stated · Release meeting/)).toBeNull();
-  expect(client.calls).toEqual(calls);
   await user.keyboard('{Escape}');
   expect(sample).toHaveFocus();
+  expect(client.calls).toEqual(calls);
+  expect(client.sessions).toEqual(sessions);
   await user.click(screen.getByRole('button', { name: 'Open Atlas' }));
   expect(screen.getByRole('heading', { name: 'Atlas', level: 1 })).toBeVisible();
   expect(router.state.location.pathname).toBe('/atlas');
@@ -195,6 +197,87 @@ it('keeps focus on Live firing when toggling it on a repository-only Atlas', asy
   await userEvent.keyboard('{Enter}');
   await screen.findByText('No notes you can read yet.');
   expect(toggle).toHaveFocus();
+});
+
+it('keeps local filters when switching Live firing off clears the URL', async () => {
+  const client = graphClient({ answer: () => empty, tools: { status: fresh } });
+  const router = renderApp(client, '/atlas?live=1');
+  await screen.findByText('No notes you can read yet.');
+  const filters = screen.getByRole('region', { name: 'Atlas filters' });
+  const drifted = within(filters).getByRole('checkbox', { name: 'Drifted code anchors' });
+  await userEvent.click(drifted);
+  const toggle = screen.getByRole('button', { name: 'Live firing' });
+  await userEvent.click(toggle);
+  expect(router.state.location.search).toBe('');
+  expect(toggle).toHaveFocus();
+  expect(drifted).toBeChecked();
+  expect(client.calls.some((call) => call.tool === 'status')).toBe(false);
+});
+
+it('waits for an open vault to refresh after returning from a past date', async () => {
+  let fail: ((error: Error) => void) | undefined;
+  const client = graphClient({
+    answer: (query) => {
+      if (!query.vault || query.as_of) return empty;
+      return new Promise<typeof empty>((_, reject) => {
+        fail = reject;
+      });
+    },
+    tools: { status: fresh },
+  });
+  const router = renderApp(client, '/atlas?vault=eng&as_of=2026-01-01');
+  await waitFor(() =>
+    expect(client.graphCalls).toContainEqual({ vault: 'eng', as_of: '2026-01-01' }),
+  );
+  await screen.findByText('No notes you can read yet.');
+  await act(() => router.navigate('/atlas'));
+  await waitFor(() => expect(fail).toBeDefined());
+  expect(client.calls.some((call) => call.tool === 'status')).toBe(false);
+  expect(screen.queryByText('Try the sample')).toBeNull();
+  fail?.(new ApiError(503, 'internal', 'Refresh refused'));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Refresh refused');
+});
+
+it('honours a status retry delay across Live firing changes', async () => {
+  const client = graphClient({ answer: () => empty, tools: { status: fresh } });
+  const call = vi
+    .spyOn(client, 'call')
+    .mockRejectedValue(
+      new ApiError(429, 'refused', 'Too many requests.', undefined, undefined, 60),
+    );
+  renderApp(client);
+  const retry = await screen.findByRole('button', { name: 'Try again' });
+  const toggle = screen.getByRole('button', { name: 'Live firing' });
+  await userEvent.click(toggle);
+  await userEvent.click(toggle);
+  expect(call).toHaveBeenCalledTimes(1);
+  expect(retry).toBeVisible();
+  expect(retry).toHaveAttribute('aria-disabled', 'true');
+});
+
+it('checks again when the person retries a refused status request', async () => {
+  const client = graphClient({ answer: () => empty, tools: { status: fresh } });
+  const call = vi
+    .spyOn(client, 'call')
+    .mockRejectedValueOnce(new ApiError(503, 'internal', 'Busy'));
+  renderApp(client);
+  await userEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+  expect(await screen.findByText('Try the sample')).toBeVisible();
+  expect(call).toHaveBeenCalledTimes(2);
+});
+
+it('measures the Atlas at the current window height after leaving Welcome', async () => {
+  const client = graphClient({ answer: () => empty, tools: { status: fresh } });
+  renderApp(client);
+  const open = await screen.findByRole('button', { name: 'Open Atlas' });
+  vi.stubGlobal('innerHeight', 440);
+  try {
+    window.dispatchEvent(new Event('resize'));
+    await userEvent.click(open);
+    expect(document.querySelector('[data-atlas-held]')).toHaveStyle({ height: '420px' });
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it('offers hosted guidance without local commands or a write action for a reader', async () => {

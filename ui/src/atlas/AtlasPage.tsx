@@ -59,10 +59,11 @@ import { atlasSearch, inspectorHref, readAtlasLocation, type AtlasLocation } fro
 const READ_MAX_LINES = 2000;
 
 /** Keeps a box as tall as the window allows below its top, less the view's padding. */
-function useFillHeight() {
+function useFillHeight(hidden: boolean) {
   const ref = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState<number | null>(null);
   useLayoutEffect(() => {
+    if (hidden) return;
     const measure = () => {
       const el = ref.current;
       if (!el) return;
@@ -75,7 +76,7 @@ function useFillHeight() {
     return () => {
       window.removeEventListener('resize', measure);
     };
-  }, []);
+  }, [hidden]);
   return { ref, height };
 }
 
@@ -245,7 +246,6 @@ function LiveAtlas() {
   const [treeHasFocus, setTreeHasFocus] = useState(false);
   const canvas = useRef<AtlasCanvasHandle>(null);
   const vaultButton = useRef<HTMLButtonElement>(null);
-  const { ref: frameRef, height } = useFillHeight();
 
   // What making room never drops: the vaults on screen and the focused one.
   const keep = useMemo(
@@ -690,9 +690,11 @@ function LiveAtlas() {
     empty &&
     !snapshot.error &&
     !listing &&
+    ![...snapshot.vaults.values()].some((v) => v.refreshing) &&
     vaultErrors.length === 0 &&
     snapshot.pendingAsOf === undefined;
-  const firstRun = useFirstRun(store, snapshot, !location.search, readyEmpty);
+  const firstRun = useFirstRun(store, snapshot, !location.search && filterCount === 0, readyEmpty);
+  const { ref: frameRef, height } = useFillHeight(firstRun.show);
   if (firstRun.show) return <Welcome onOpenAtlas={firstRun.openAtlas} />;
   // A refusal that asks for time is shown before any other failure, the longest wait
   // first: Try again on it is never offered while the store would still hold back.
@@ -887,7 +889,11 @@ function LiveAtlas() {
         className="flex min-h-[420px] flex-col overflow-hidden rounded-lg border border-line bg-surface shadow-sm"
       >
         <AsOfBanner asOf={asOf} resolved={resolved} />
-        {firstRun.error ? <ServerError error={firstRun.error} onRetry={firstRun.reload} /> : null}
+        {firstRun.error ? (
+          <div hidden={!firstRun.check}>
+            <ServerError error={firstRun.error} onRetry={firstRun.reload} />
+          </div>
+        ) : null}
         {snapshot.error && !firstRun.preparing ? (
           <div className="border-b border-line p-3">
             <ServerError
@@ -951,7 +957,7 @@ function LiveAtlas() {
                 </div>
               </div>
             ) : null}
-            {readyEmpty && !firstRun.error && !firstRun.loading ? (
+            {readyEmpty && !(firstRun.check && firstRun.error) && !firstRun.loading ? (
               <div className="absolute inset-0 grid place-items-center bg-sea">
                 <div className="rounded-lg border border-line bg-surface shadow-md">
                   <EmptyState

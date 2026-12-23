@@ -43,6 +43,8 @@ export interface FolderCount {
 
 export interface VaultState {
   status: 'loading' | 'ready' | 'error';
+  /** A new listing is in flight while the previous one stays visible. */
+  refreshing?: boolean;
   folders: readonly GraphFolder[];
   /**
    * Every top folder of the vault with its count (`folder_index`), held or not, so a
@@ -531,6 +533,7 @@ export class AtlasStore {
     let folderIndex = previous?.folderIndex ?? null;
     // A refresh keeps the old notes on screen until the new ones arrive.
     if (!refresh || !previous) this.putVault(id, emptyVault(total, folder, folderIndex));
+    else this.putVault(id, { ...previous, refreshing: true });
     const folders = new Map<string, GraphFolder>();
     let sources: VaultState['sources'] = [];
     const edges: GraphEdge[] = [];
@@ -622,6 +625,7 @@ export class AtlasStore {
       this.putVault(id, {
         ...(current ?? emptyVault(total, folder, folderIndex)),
         status: 'error',
+        refreshing: false,
         error: this.held(failure),
       });
     }

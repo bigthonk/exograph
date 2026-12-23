@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 
+import type { ApiError } from '../api/client';
 import { useToolQuery } from '../api/hooks';
 import { useReadySession } from '../app/session-context';
 import type { AtlasSnapshot, AtlasStore } from '../atlas/data';
@@ -39,7 +40,16 @@ export function useFirstRun(
   // The graph counts only derived notes. Check for sources and repositories
   // before replacing the Atlas. Keep it mounted while the check is pending.
   const check = enabled && empty && !overview?.cut;
-  const { data, loading, error: statusError, reload } = useToolQuery('status', check ? {} : null);
+  // Keep the same RetryLater countdown across filters and Live toggles.
+  // Only an explicit retry may repeat a refused request.
+  const [refusal, setRefusal] = useState<ApiError>();
+  const {
+    data,
+    loading,
+    error: statusError,
+    reload,
+  } = useToolQuery('status', check && !refusal ? {} : null);
+  if (statusError?.status === 429 || statusError?.status === 503) setRefusal(statusError);
   useEffect(() => {
     // A disabled query keeps its previous answer. Invalidate it without a
     // request so returning from a deep link waits for fresh counts.
@@ -60,7 +70,11 @@ export function useFirstRun(
     },
     preparing,
     loading: preparing || loading,
-    error: statusError,
-    reload,
+    check,
+    error: refusal ?? statusError,
+    reload: () => {
+      setRefusal(undefined);
+      reload();
+    },
   };
 }
