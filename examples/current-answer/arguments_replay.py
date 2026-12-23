@@ -4,12 +4,13 @@
     python3 examples/current-answer/arguments_replay.py --binary target/release/exograph
 
 A value that names nothing, such as one from a variable that is not set, must never be taken for
-none: the command would then answer from more than it was asked about. Each value is refused with
-one line of text, or the answer is `unknown`. The fixture and a question that has an answer are
-used, with one value changed.
+none: the command would then answer from more than it was asked about. Each value is refused, and
+the last line of the output says why, or the answer is `unknown`. The fixture and a question that
+has an answer are used, with one value changed.
 """
 
 import argparse
+import os
 import subprocess
 import sys
 import tempfile
@@ -48,7 +49,7 @@ def main():
     command = str(Path(__file__).resolve().parent / "current_answer.py")
     with fixture_root(binary) as root, tempfile.TemporaryDirectory() as empty:
         def ask(option, value):
-            """The exit code and the output, where a server's own lines are left out."""
+            """The exit code, and what the command printed: also what the server did, if it failed."""
             name, *beside = option.split(" beside ")
             values = {"query": "launch date", "--vault": "team/harbor", "--on": "2026-12-10", "--settle": "0",
                       "--as": "person:alice", "--root": root, "--binary": binary}
@@ -56,8 +57,9 @@ def main():
                 del values["--vault"]
             values.update({"--project": "Launch"} if beside else {}, **{name: value})
             query = values.pop("query")
+            path = {"PATH": empty} if name == "--binary" else {}   # else a program with such a name could be found
             done = subprocess.run([sys.executable, command, *("%s=%s" % pair for pair in values.items()), "--", query],
-                                  cwd=empty, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")
+                                  cwd=empty, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", env={**os.environ, **path})
             if done.returncode:
                 return done.returncode, done.stdout + done.stderr
             return 0, done.stdout

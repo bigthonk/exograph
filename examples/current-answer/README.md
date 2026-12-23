@@ -28,7 +28,7 @@ line would hold, not a sentence.
 | `current` | One line holds on that day. |
 | `disputed` | More than one line holds: one contradicts another, they match and neither replaces the other, or an objection to an earlier line was never settled. All are shown, and the client picks none. |
 | `previous` | Nothing holds on that day, but something did. A change withdrawn before its first day is listed as `withdrawn`. |
-| `unknown` | The record does not settle it. `reason` says why: nothing matches, only an inference matches or replaced the stated line, the line that holds is tied to the match only by an objection, an inference or a planned change, a line has no date, several projects share the name, or not everything could be read and checked. |
+| `unknown` | The record does not settle it. `reason` says why: nothing matches, only an inference holds or replaced the stated line, the line starts later, the line that holds is tied to the match only by an objection, an inference or a planned change, a line has no date, several projects share the name, or not everything could be read and checked. |
 
 An `unknown` answer can still list lines it found, so read `state` first. Each line comes
 with its exact text, vault, file, line number, note checksum, author and dates. A line
@@ -200,7 +200,7 @@ does not find one spelling for another, it also asks in a note that has only tha
 letter by itself and between two others, small or capital. One fixed case has a long s in one
 note and `bus` in another: asked for `s`, the client must find both.
 `arguments_replay.py` runs the command with an empty value, a space, `*`, `/` and a name that is
-nowhere for each option: it must refuse the value or answer `unknown`, not take it for none.
+nowhere for each option that takes one: it must refuse the value or answer `unknown`, not take it for none.
 `test_properties.py` checks six rules on random vaults of two notes, asked in whole words: adding an inference, to which no line points yet, never produces an
 answer that was not there, a line that answers alone holds and nothing disputes it, it is
 still the answer when asked for in words only it holds, no other line in effect, endorsements

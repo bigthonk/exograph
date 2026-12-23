@@ -42,15 +42,15 @@ STATES = {
 REASONS = {
     "contradiction": "a line explicitly contradicts another",
     "open_objection": "an objection to an earlier line was never settled",
-    "no_replacement": "several lines match and none replaces the others",
+    "no_replacement": "several lines hold and none replaces the others",
     "no_evidence": "nothing matches",
     "no_vault": "this caller can read no such vault; check --as and --vault",
-    "leads_only": "no recorded line matches every word; what does match is listed as leads",
-    "unconfirmed": "only lines nobody stated or endorsed match",
+    "leads_only": "what matches is no answer by itself; it is listed as leads",
+    "unconfirmed": "no line that was stated, or endorsed by a human, holds on that day",
     "unconfirmed_replacement": "a line that counts was replaced only by one nobody stated or endorsed",
     "indirect": "the one line that holds is tied to the match only by an objection, an inference or a planned change",
-    "undated": "a matching line does not say when it holds",
-    "not_yet": "the matching lines start later",
+    "undated": "a line that bears on the answer does not say when it holds",
+    "not_yet": "no line that was found holds on that day, and at least one starts later",
     "same_name": "several notes have this name; choose one with --vault or its path",
     "no_such_project": "no readable note has this name",
     "incomplete": "not everything could be read and checked; a narrower question may do",
@@ -994,9 +994,10 @@ class Answer:
         return out
 
     def sole(self, line, targets):
-        """`targets`, if a confirmed line was written about just one other line. The lines
-        that one change or one endorsement of several names are separate matters."""
-        return targets if len(line.obs["pointers"]) == 1 and self.confirmed(line) else []
+        """`targets`, if a confirmed line was written about just one other line, however often it
+        points at it. The lines that one change or one endorsement of several names are separate matters."""
+        about = {key_of(x) for x in line.replaces + line.contradicts + line.endorses}
+        return targets if len(about) == 1 and all(p["resolved"] for p in line.obs["pointers"]) and self.confirmed(line) else []
 
     def answerable(self, seeds):
         """The keys of the lines that can answer alone: the matches, the one line that a
@@ -1360,8 +1361,11 @@ def main():
                         help="as `exograph serve --for`")
     parser.add_argument("--binary", default=shutil.which("exograph"), help="default: exograph on PATH")
     parser.add_argument("--replay", action="store_true",
-                        help="ask the recorded example responses instead of a server")
+                        help="ask the recorded example responses, made as person:alice, instead of a server")
     args = parser.parse_args()
+
+    if args.replay and (args.root is not None or args.as_ is not None or args.for_):
+        parser.error("--replay asks the recorded responses, as person:alice: it takes no --root, --as or --for")
 
     def ask(client, settle):
         return current_answer(client, args.query, args.on, args.project, args.vault, settle=settle)

@@ -11,6 +11,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
 import unittest
 
@@ -684,6 +685,29 @@ class Trust(unittest.TestCase):
             ca.Session, ca.time.sleep, sys.argv, sys.stdout = real
         self.assertEqual(slept, [7, 0])
 
+    def test_a_server_that_ended_is_named_as_that(self):
+        for early in (True, False):   # before it is asked, or when it is
+            with self.subTest(early=early):
+                session = Session.__new__(Session)
+                session.proc, session.last_id = subprocess.Popen(
+                    [sys.executable, "-c", "import sys; %s; sys.exit(3)" % ("0" if early else "sys.stdin.readline()")],
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE), 0
+                if early:
+                    session.proc.wait()
+                with session, self.assertRaisesRegex(RuntimeError, r"exograph serve ended \(exit code 3\)"):
+                    session.call("read", {"note": "x"})
+
+    def test_recorded_responses_take_no_identity(self):
+        real = sys.argv, sys.stderr
+        try:
+            for more in (["--as", ""], ["--as", "person:nobody"], ["--for", "org"], ["--root", ""]):
+                sys.argv, sys.stderr = ["current_answer.py", self.case["query"], "--replay", *more], io.StringIO()
+                with self.subTest(more), self.assertRaises(SystemExit):
+                    ca.main()
+                self.assertIn("--replay asks the recorded responses", sys.stderr.getvalue())
+        finally:
+            sys.argv, sys.stderr = real
+
     def test_the_command_says_why_there_is_no_server(self):
         """And it gives the server every identity it was given, also an empty one, which the server refuses."""
         given, real = [], (ca.Session, sys.argv)
@@ -755,6 +779,8 @@ class Trust(unittest.TestCase):
     def test_a_refused_read_is_asked_for_again(self):
         class Refused:   # as both builds answer for a line that a note does not have
             def call(self, tool, args):
+                if "lines" not in args:
+                    return False, {"error": {"code": "invalid_argument", "field": "max_lines", "message": "max_lines: must be at least 1"}}
                 return False, {"error": {"code": "invalid_argument", "field": "lines",
                                          "message": 'lines: note "a.md" has 0 lines; line 1 is past its end'}}
         for name in (" a.md", "old.md", "\x1cold.md"):

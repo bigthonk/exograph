@@ -336,7 +336,7 @@ class Truth:
         and what replaced any of it."""
         out, todo = [], [x for x in self.lines if all(holds(word, x.text) for word in words_in(words))]
         for line in list(todo):
-            if (line.category == "endorsed" and len(line.targets) == 1
+            if (line.category == "endorsed" and len({x.key for x in line.targets}) == 1
                     and self.confirmed(line) and self.holds(line)):
                 todo += line.targets
         while todo:
@@ -344,7 +344,7 @@ class Truth:
             if line in out:
                 continue
             out.append(line)
-            if line.category == "supersedes" and self.confirmed(line) and len(line.targets) == 1:
+            if line.category == "supersedes" and self.confirmed(line) and len({x.key for x in line.targets}) == 1:
                 todo += line.targets
         for line in out:   # grows as it goes
             out += [x for x in self.pointing(line, "supersedes") if x not in out]
@@ -624,6 +624,18 @@ class Properties(unittest.TestCase):
             rows = [Line("fact", word, "stated", "ai", "2026-12-02", None, [], note="a.md") for word in ("plum", "apple ten")]
             with self.assertRaisesRegex(LookupError, "reads the name ' a.md' as the note 'a.md'"):   # the other note has the row
                 ca.current_answer(Spaced(first + [nine] + rows), "apple", ON, waits=(0,), settle=0)
+
+    def test_a_pointer_written_twice_says_no_more_than_one(self):
+        old = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
+        guess = Line("fact", "apple", "inferred", "ai", "2026-12-01", None, [])
+        for line, category in ((old, "supersedes"), (guess, "endorsed")):
+            for start in ("2026-12-02", "2026-12-20"):   # it holds, or is planned
+                once, twice = (ask([line, Line(category, "pear", "stated", "human", start, None, [line] * n)], "pear") for n in (1, 2))
+                with self.subTest(category=category, start=start):
+                    self.assertEqual((once["state"], once["reason"], [x["category"] for x in once["current"]]),
+                                     (twice["state"], twice["reason"], [x["category"] for x in twice["current"]]))
+            if category == "supersedes":
+                self.assertEqual(twice["state"], "current")   # what the plan is to replace holds until then
 
     def test_a_plan_that_never_began_is_no_previous_answer(self):
         """An inferred line replaced it and is over by now, but nobody confirmed that one."""
