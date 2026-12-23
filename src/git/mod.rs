@@ -812,8 +812,6 @@ pub(crate) fn write_git_bomb(
 mod tests {
     use super::*;
 
-    /// GC-7: a new vault is created with no hooks and no fsmonitor, as every other
-    /// git call runs.
     /// Giving up waits for a commit that has begun, and none begins after it.
     #[test]
     fn work_that_is_given_up_keeps_nothing_from_then_on() {
@@ -835,6 +833,8 @@ mod tests {
         assert_eq!(keep(|| ()), None);
     }
 
+    /// GC-7: a new vault is created with no hooks and no fsmonitor, as every other
+    /// git call runs.
     #[test]
     fn a_vault_is_initialised_without_hooks_or_fsmonitor() {
         let tmp = tempfile::tempdir().unwrap();

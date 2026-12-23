@@ -791,7 +791,7 @@ impl Handler {
                 None => run_tool_prepared(&shared, &tool, &arguments, |ctx| {
                     // Over HTTP the config is read for each request; here for each call.
                     // The indexer thread logs what changed.
-                    ctx.root.refresh_repos();
+                    ctx.follow_repos();
                     if let Some(client) = &client {
                         ctx.set_client(client);
                     }
@@ -1128,9 +1128,6 @@ struct Indexer {
     /// True when `exograph.toml` stopped listing a repository whose rows and shard may
     /// still be in the index.
     unlisted: bool,
-    /// Repositories `exograph.toml` stopped listing whose shard is still to be deleted,
-    /// also when it lists them again by now.
-    dropped: BTreeSet<String>,
 }
 
 /// The longest a repository that keeps failing waits for its next try.
@@ -1223,12 +1220,10 @@ impl Indexer {
                 Ok(None) => {
                     // Its holder catches up; a full pass comes first if this process
                     // ever takes over.
-                    self.dropped.clear();
                     self.caught_up();
                     return;
                 }
                 Err(e) => {
-                    self.dropped.clear();
                     self.caught_up();
                     log(format!("could not ask for the indexer lease: {e}"));
                     return;
@@ -1238,7 +1233,7 @@ impl Indexer {
         let Some(lease) = self.lease.clone() else {
             return;
         };
-        self.delete_dropped();
+        self.collect_retry(&lease);
         if !self.synced {
             // A first pass that failed is tried again at the pace of the poll, not at
             // every tick: it fetches every repository.
@@ -1251,7 +1246,6 @@ impl Indexer {
             }
             return;
         }
-        self.collect_retry(&lease);
         self.sync_changed(&lease);
         if self.poll_due() {
             self.poll(&lease);
@@ -1297,7 +1291,6 @@ impl Indexer {
             self.given_up.give_up();
         }
         self.unlisted |= !removed.is_empty();
-        self.dropped.extend(removed);
         self.changed.extend(changed);
     }
 
@@ -1312,23 +1305,6 @@ impl Indexer {
         let retried = self.being_retried().cloned();
         self.changed.retain(|id| Some(id) == retried.as_ref());
         self.unlisted = false;
-    }
-
-    /// Deletes the shards of the repositories the config stopped listing, before any
-    /// pass: the pass that drops their rows may fail, and the id may be listed again,
-    /// for another repository, by the time one succeeds. One that cannot be deleted is
-    /// tried again at each tick, until its id has been synced anew ([`Self::note_outcome`]).
-    fn delete_dropped(&mut self) {
-        for id in std::mem::take(&mut self.dropped) {
-            // A retry of a new entry may be writing the new shard.
-            let busy = self.being_retried() == Some(&id) && !self.given_up.given_up();
-            if busy {
-                self.dropped.insert(id);
-            } else if let Err(e) = crate::store::db::remove_shard(&self.root, &id) {
-                log(format!("could not remove the index of {id}: {e}"));
-                self.dropped.insert(id);
-            }
-        }
     }
 
     /// Syncs what `exograph.toml` added or changed, and drops from the index what it no
@@ -1469,7 +1445,6 @@ impl Indexer {
     /// time does not take a share of every pass.
     fn note_outcome(&mut self, repo_id: &str, failed: bool) {
         if !failed {
-            self.dropped.remove(repo_id);
             self.failing.remove(repo_id);
             return;
         }
@@ -1722,7 +1697,6 @@ pub(crate) fn start_background(root: Root, ctx: Ctx) -> Result<Background> {
         given_up: Arc::default(),
         changed: BTreeSet::new(),
         unlisted: false,
-        dropped: BTreeSet::new(),
     };
     let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
     std::thread::Builder::new()
@@ -2436,7 +2410,6 @@ mod tests {
             given_up: Arc::default(),
             changed: BTreeSet::new(),
             unlisted: false,
-            dropped: BTreeSet::new(),
         };
         (indexer, shared, signal)
     }
@@ -2584,7 +2557,6 @@ mod tests {
             given_up: Arc::default(),
             changed: BTreeSet::new(),
             unlisted: false,
-            dropped: BTreeSet::new(),
         };
         indexer.run();
         stopped.tick();
@@ -2824,9 +2796,8 @@ mod tests {
         assert_eq!(refs("x/two"), 0);
         assert_eq!(indexer.failing["x/two"].0, 1, "only the new entry failed");
 
-        // One is removed when the catalog cannot be written. Its shard goes all the
-        // same, so it does not come back when the id is listed again, with a URL that
-        // does not answer. That pass waits for the poll, unless the list changes again.
+        // One is removed when the catalog cannot be written. That pass waits for the
+        // poll, unless the list changes again. A retry that ends meanwhile is seen.
         write(format!("{head}{more}{second}"));
         indexer.tick();
         assert_eq!(refs("x/two"), 1);
@@ -2836,17 +2807,22 @@ mod tests {
         write(format!("{head}{more}"));
         indexer.tick();
         assert!(!indexer.synced && !indexer.poll_due());
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        indexer.retrying = Some(("x/one".into(), done_rx));
+        drop(done_tx);
+        indexer.tick();
+        assert!(indexer.retrying.is_none() && !indexer.synced);
+        indexer.failing.clear();
         std::fs::remove_dir(&catalog).unwrap();
         std::fs::rename(&aside, &catalog).unwrap();
         indexer.tick();
-        assert!(!indexer.synced);
-        write(format!("{head}{more}{elsewhere}"));
+        assert!(!indexer.synced, "waits for the poll");
+        write(format!("{head}{more}{second}"));
         indexer.tick();
-        assert!(indexer.synced);
-        assert_eq!(refs("x/two"), 0);
         write(format!("{head}{more}"));
         indexer.tick();
-        assert!(indexer.failing.is_empty() && indexer.dropped.is_empty());
+        assert!(indexer.synced && indexer.failing.is_empty());
+        assert_eq!(refs("x/two"), 0);
 
         // One is changed while a retry of its old entry runs: the old entry's result
         // counts for nothing, and the new entry is synced once the retry ends.
@@ -2892,9 +2868,6 @@ mod tests {
         indexer.tick();
         assert!(indexer.root.config.repo("x/one").is_some());
         assert!(indexer.changed.is_empty() && !indexer.unlisted);
-        std::fs::write(t.root.config_path(), config).unwrap();
-        indexer.tick();
-        assert!(indexer.dropped.is_empty());
     }
 
     /// `rm -rf index/` under a running server takes the lock file with it. The holder

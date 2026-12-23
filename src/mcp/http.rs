@@ -253,7 +253,7 @@ pub(crate) fn run_call(
         ctx.commits = access.as_ref().map(|a| a.pending.clone());
         match access {
             Some(access) => {
-                ctx.root.refresh_repos();
+                ctx.follow_repos();
                 ctx.root.use_identities(&access.config);
                 ctx.caller = Some(access.caller);
             }
@@ -305,7 +305,7 @@ pub(crate) fn run_prepared(
         ctx.commits = access.as_ref().map(|a| a.pending.clone());
         match access {
             Some(access) => {
-                ctx.root.refresh_repos();
+                ctx.follow_repos();
                 ctx.root.use_identities(&access.config);
                 ctx.caller = Some(access.caller);
             }
