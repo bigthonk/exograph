@@ -34,7 +34,8 @@ read the vault can read the copies, so choose the vault with that in mind.
   `.import-<random>.tmp` beside the note, which a killed run leaves; it knows that one by
   the form of the name.
 - **It writes nothing to the originals.** On Linux it also reads the list of mounts, and
-  stops when the collection and the vault, or anything mounted in them, are one place.
+  stops when the collection and the vault, or anything mounted in them, are one place, or
+  when something is mounted inside `sources/<name>/`.
 - **It copies what was planned.** A file is compared with its checksum in the plan
   before it is accepted, and again when it is copied. A file that changed or went away since
   is refused. A file added since is not in the plan and not in the report: plan again.

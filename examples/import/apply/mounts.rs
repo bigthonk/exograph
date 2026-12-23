@@ -3,24 +3,41 @@
 //! nothing says that a write to one lands in the other. Linux lists all mounts, so there
 //! the places on the file systems themselves are compared.
 
+#[cfg(target_os = "linux")]
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 /// Two paths, one in each directory or the directory itself, that are one place or one in
 /// the other. An error when it cannot be told.
 #[cfg(target_os = "linux")]
 pub fn meeting(collection: &Path, vault: &Path) -> Result<Option<(PathBuf, PathBuf)>, String> {
-    const TABLE: &str = "/proc/self/mountinfo";
-    let table = std::fs::read(TABLE)
-        .map_err(|e| format!("{TABLE}: {e}; without it a mount could join the two directories"))?;
-    Table::parse(&table)
-        .and_then(|table| table.meeting(collection, vault))
-        .ok_or_else(|| format!("{TABLE} could not be understood"))
+    let table = Table::read()?;
+    table.meeting(collection, vault).ok_or_else(odd)
+}
+
+/// Something mounted below a directory, but not on it.
+#[cfg(target_os = "linux")]
+pub fn below(dir: &Path) -> Result<Option<PathBuf>, String> {
+    Ok(Table::read()?.points_below(dir).next().cloned())
 }
 
 /// Other systems, such as macOS, have no bind mounts.
 #[cfg(not(target_os = "linux"))]
 pub fn meeting(_: &Path, _: &Path) -> Result<Option<(PathBuf, PathBuf)>, String> {
     Ok(None)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn below(_: &Path) -> Result<Option<PathBuf>, String> {
+    Ok(None)
+}
+
+#[cfg(target_os = "linux")]
+const TABLE: &str = "/proc/self/mountinfo";
+
+#[cfg(target_os = "linux")]
+fn odd() -> String {
+    format!("{TABLE} could not be understood")
 }
 
 /// A line of the mount table: `root`, a directory or file of the file system `device`, is
@@ -44,20 +61,51 @@ struct Table(Vec<Mount>);
 
 #[cfg(target_os = "linux")]
 impl Table {
-    /// `None` when a line has another form than proc_pid_mountinfo(5) gives.
+    fn read() -> Result<Table, String> {
+        let table = std::fs::read(TABLE).map_err(|e| {
+            format!("{TABLE}: {e}; without it a mount could join the two directories")
+        })?;
+        Table::parse(&table).ok_or_else(odd)
+    }
+
+    /// `None` when a line has another form than proc_pid_mountinfo(5) gives, or hangs from
+    /// a mount that is not there. Only the mount at `/` may, as its parent is out of sight.
     fn parse(table: &[u8]) -> Option<Table> {
         let lines = table.split(|b| *b == b'\n').filter(|line| !line.is_empty());
         let mounts = lines.map(|line| {
-            let mut fields = line.split(|b| *b == b' ');
-            Some(Mount {
-                id: fields.next()?.to_vec(),
-                parent: fields.next()?.to_vec(),
-                device: fields.next()?.to_vec(),
-                root: unescaped(fields.next()?),
-                point: unescaped(fields.next()?),
+            let fields: Vec<&[u8]> = line.split(|b| *b == b' ').collect();
+            // Six fields, any number of optional ones, a dash, and three more.
+            let [id, parent, device, root, point, _, rest @ ..] = &fields[..] else {
+                return None;
+            };
+            let dash = rest.iter().position(|field| *field == b"-")?;
+            let number = |field: &[u8]| !field.is_empty() && field.iter().all(u8::is_ascii_digit);
+            let point = unescaped(point);
+            let sound = rest.len() == dash + 4
+                && number(id)
+                && number(parent)
+                && device.split(|b| *b == b':').map(number).eq([true, true])
+                && point.is_absolute();
+            sound.then(|| Mount {
+                id: id.to_vec(),
+                parent: parent.to_vec(),
+                device: device.to_vec(),
+                root: unescaped(root),
+                point,
             })
         });
-        mounts.collect::<Option<Vec<Mount>>>().map(Table)
+        let mounts = mounts.collect::<Option<Vec<Mount>>>()?;
+        let ids: HashSet<&[u8]> = mounts.iter().map(|m| &m.id[..]).collect();
+        let sound = ids.len() == mounts.len()
+            && mounts
+                .iter()
+                .all(|m| m.point == Path::new("/") || ids.contains(&m.parent[..]));
+        sound.then_some(Table(mounts))
+    }
+
+    fn points_below<'a>(&'a self, dir: &'a Path) -> impl Iterator<Item = &'a PathBuf> {
+        let points = self.0.iter().map(|mount| &mount.point);
+        points.filter(move |point| *point != dir && point.starts_with(dir))
     }
 
     /// The mount a path leads to. The way there starts at `/` and changes to another mount
@@ -98,11 +146,9 @@ impl Table {
     /// A directory and every mount point in it, with their places.
     fn places<'a>(&'a self, dir: &'a Path) -> Option<Vec<(&'a Path, Place<'a>)>> {
         let mut places = vec![(dir, self.place(dir)?)];
-        for mount in &self.0 {
-            // A mount that another hides gives the place that is seen there instead.
-            if mount.point != dir && mount.point.starts_with(dir) {
-                places.push((&mount.point, self.place(&mount.point)?));
-            }
+        // A mount that another hides gives the place that is seen there instead.
+        for point in self.points_below(dir) {
+            places.push((point, self.place(point)?));
         }
         Some(places)
     }
@@ -239,9 +285,41 @@ mod tests {
     fn names_in_the_table_are_read_as_they_are_escaped() {
         let field = br"/a\040b\134040\011c\9";
         assert_eq!(unescaped(field), Path::new("/a b\\040\tc\\9"));
-        assert!(Table::parse(b"1 0 8:1 /\n").is_none());
-        let no_root = Table::parse(b"2 1 8:1 / /home rw - ext4 /dev/sda rw\n").unwrap();
-        assert!(no_root.meeting(Path::new("/a"), Path::new("/b")).is_none());
+    }
+
+    #[test]
+    fn a_table_that_makes_no_sense_is_not_used() {
+        let good = "1 0 8:1 / / rw - ext4 /dev/sda rw\n";
+        let parse = |line: &str| Table::parse(format!("{good}{line}").as_bytes());
+        assert!(parse("2 1 0:4 net:[1] /run/n rw shared:1 master:2 - nsfs nsfs rw").is_some());
+        for line in [
+            "2 1 8:1 /home/notes /vau",
+            "2 1 8:1 /home/notes /vault rw",
+            "2 1 8:1 /home/notes /vault rw - ext4 /dev/sda",
+            "2 1 8:1 /home/notes /vault rw - ext4 /dev/sda rw more",
+            "x 1 8:1 /home/notes /vault rw - ext4 /dev/sda rw",
+            "2  8:1 /home/notes /vault rw - ext4 /dev/sda rw",
+            "2 1 8 /home/notes /vault rw - ext4 /dev/sda rw",
+            "2 1 8:1:1 /home/notes /vault rw - ext4 /dev/sda rw",
+            "2 1 8:1 /home/notes vault rw - ext4 /dev/sda rw",
+            // Its parent is not there; its number is taken.
+            "2 9 8:1 /home/notes /vault rw - ext4 /dev/sda rw",
+            "1 1 8:1 /home/notes /vault rw - ext4 /dev/sda rw",
+        ] {
+            assert!(parse(line).is_none(), "{line}");
+        }
+        let empty = Table::parse(b"").unwrap();
+        assert!(empty.meeting(Path::new("/a"), Path::new("/b")).is_none());
+    }
+
+    #[test]
+    fn a_mount_below_a_directory_is_found() {
+        let table = "1 0 8:1 / / rw - ext4 /dev/sda rw
+2 1 8:1 /v/n/a.md /v/n/.import-0123456789abcdef.tmp rw - ext4 /dev/sda rw";
+        let table = Table::parse(table.as_bytes()).unwrap();
+        let below = |dir: &str| table.points_below(Path::new(dir)).count();
+        assert_eq!([below("/v"), below("/v/n"), below("/v/other")], [1, 1, 0]);
+        assert_eq!(below("/v/n/.import-0123456789abcdef.tmp"), 0);
     }
 
     #[test]

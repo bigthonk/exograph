@@ -148,11 +148,22 @@ struct Checks<'a> {
 
 impl<'a> Checks<'a> {
     fn new(plan: &'a Plan, collection: &Path, vault: &Path) -> Result<Checks<'a>, String> {
+        // The paths were compared, but a file system can take two spellings for one name.
+        if is_or_holds(collection, vault)? || is_or_holds(vault, collection)? {
+            return Err("the collection and the vault must not contain one another".to_string());
+        }
         if let Some((ours, theirs)) = mounts::meeting(collection, vault)? {
             return Err(format!(
                 "{} and {} are one place, or one is in the other, through a mount; a copy could write to the originals",
                 ours.display(),
                 theirs.display()
+            ));
+        }
+        // A mount can also pass for a file of an earlier run.
+        if let Some(point) = mounts::below(&vault.join(&plan.subtree))? {
+            return Err(format!(
+                "{} is a mount in the place of the import",
+                point.display()
             ));
         }
         let mut listings = Listings::default();
@@ -366,6 +377,29 @@ pub fn read_source(file: &PlannedFile, collection: &Path) -> Result<Vec<u8>, Str
         return Err("it changed since the plan was made; plan again".to_string());
     }
     Ok(bytes)
+}
+
+/// Whether `inner` is the directory `outer`, or in it, by the device and inode of each
+/// directory on the way.
+#[cfg(unix)]
+fn is_or_holds(outer: &Path, inner: &Path) -> Result<bool, String> {
+    use std::os::unix::fs::MetadataExt;
+    let id = |dir: &Path| {
+        let meta = fs::metadata(dir).map_err(|e| at(dir, &e))?;
+        Ok::<_, String>((meta.dev(), meta.ino()))
+    };
+    let outer = id(outer)?;
+    for dir in inner.ancestors() {
+        if id(dir)? == outer {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+#[cfg(not(unix))]
+fn is_or_holds(outer: &Path, inner: &Path) -> Result<bool, String> {
+    Ok(inner.starts_with(outer))
 }
 
 /// Whether a file has a hard link that this program did not make. The other name may be an

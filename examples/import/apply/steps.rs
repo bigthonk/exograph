@@ -138,15 +138,24 @@ fn a_note_that_was_already_there_is_looked_at_again() {
     }
 }
 
-/// mounts.rs tests the mounts themselves; tests cannot make one. It finds two directories
-/// that meet without a mount as well, and `check` stops there.
-#[cfg(target_os = "linux")]
+/// A file system that ignores the case of letters gives a directory a second path. A test
+/// cannot count on one, but `check` follows a symbolic link, which `directories` refuses.
 #[test]
-fn directories_that_meet_are_not_checked_further() {
+fn directories_that_are_one_under_two_names_are_not_checked_further() {
     let desk = Desk::new();
     let plan = desk.plan();
-    for collection in [desk.vault.parent().unwrap(), &desk.imported("")] {
-        let error = copy::check(&plan, collection, &desk.vault).err().unwrap();
-        assert!(error.contains("one is in the other"), "{error}");
+    desk.copy(|| {}).unwrap();
+    let base = desk.vault.parent().unwrap();
+    let alias = base.join("alias");
+    for (real, inside) in [
+        (base, ""),
+        (&*desk.vault, ""),
+        (&*desk.vault, "sources/notebook/field"),
+    ] {
+        std::os::unix::fs::symlink(real, &alias).unwrap();
+        let collection = alias.join(inside);
+        let error = copy::check(&plan, &collection, &desk.vault).err().unwrap();
+        assert!(error.contains("must not contain one another"), "{error}");
+        fs::remove_file(&alias).unwrap();
     }
 }
