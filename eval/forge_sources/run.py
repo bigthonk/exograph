@@ -8,7 +8,8 @@ Python standard library and git. No model, no network, no account: the forge is 
 in `fixture/`, the repository a `git fast-import` stream beside them. README.md has the
 story and what the result does not show.
 
-In a temporary root, for each reading of the forge in turn (`case.json`):
+In a temporary root, for each reading of the forge in turn (`case.json`), the mirror's
+main branch is first put where it was on that day, and then:
 
 1. `render.py` turns the export into a Markdown collection, and `examples/import/plan` and
    `examples/import/apply` copy it into `sources/forge/` of the team's vault. The copy
@@ -16,12 +17,13 @@ In a temporary root, for each reading of the forge in turn (`case.json`):
 2. the same export is rendered and copied again, which must change nothing at all;
 3. the linker (`link.py`) records the stage's lines for a person, as her assistant, and is
    run again, which must write nothing; the note may only have grown at its end;
-4. `engineer.py`, another process and another person, is given the questions as text.
-   Each answer must be exactly the citation `expected.py` works out from the files: the
-   line, its author, the file of the one wording of the one comment it rests on, the
-   line it replaced with the wording that one rested on, and the commit it is pinned to;
-5. the lines of each category, the source files that hold a phrase, and which commits the
-   mirror has, are compared with the case.
+4. `engineer.py`, another process and another person, is given the questions as text and
+   nothing else. Each answer must be exactly the citation `expected.py` works out from
+   the files: the line, its author, the file of the one wording of the one comment it
+   rests on, the line it replaced with the wording that one rested on, and the commit it
+   is pinned to with the code there;
+5. a further process asks for the lines of each category, the source files that hold a
+   phrase and whether the mirror has a commit, and these are compared with the case.
 
 After the last reading the index is deleted and rebuilt and the engineer must get the same
 answers; the answers given after the first reading must be wrong by the last one's key
@@ -88,12 +90,22 @@ def config(case):
 
 
 def history(directory):
-    """The whole of fixture/history.fi as a bare repository: name -> commit id."""
+    """The whole of fixture/history.fi as a bare repository: name -> commit id. Each named
+    commit also gets a ref, `refs/reading/<name>`, so that a fetch can ask for it."""
     os.makedirs(directory)
     git(directory, "init", "-q", "--bare", "-b", "main", "--object-format=sha1")
     with open(os.path.join(HERE, "fixture", "history.fi"), "rb") as stream:
         git(directory, "fast-import", "--quiet", "--done", stdin=stream)
-    return {name: git(directory, "rev-parse", ref).strip() for name, ref in REFS.items()}
+    ids = {name: git(directory, "rev-parse", ref).strip() for name, ref in REFS.items()}
+    for name, commit in ids.items():
+        git(directory, "update-ref", "refs/reading/" + name, commit)
+    return ids
+
+
+def fetch(mirror, whole, name):
+    """Put the mirror's main branch where a fetch on the day of a reading would leave it.
+    Only what that commit reaches comes along, as with a clone of the branch."""
+    git(mirror, "fetch", "-q", whole, "+refs/reading/%s:refs/heads/main" % name)
 
 
 def sync(binary, root):
@@ -104,8 +116,9 @@ def sync(binary, root):
 
 
 def start(binary, work, case):
-    """A root with the team's empty vault and a mirror that holds what a clone would: the
-    main branch. The pull request's two heads are not in it."""
+    """A root with the team's empty vault and an empty mirror, and the whole history beside
+    it to fetch from. The mirror only ever gets the main branch, as a clone would, so the
+    pull request's two heads are never in it."""
     root = os.path.join(work, "root")
     os.makedirs(vault_of(root, case))
     with open(os.path.join(root, "exograph.toml"), "w") as f:
@@ -117,9 +130,7 @@ def start(binary, work, case):
     mirror = os.path.join(root, "mirrors", *(case["repository"] + ".git").split("/"))
     os.makedirs(mirror)
     git(mirror, "init", "-q", "--bare", "-b", "main", "--object-format=sha1")
-    git(mirror, "fetch", "-q", whole, "refs/heads/main:refs/heads/main")
-    sync(binary, root)
-    return root, mirror
+    return root, mirror, whole
 
 
 def vault_of(root, case):
@@ -212,22 +223,27 @@ def write(binary, root, case, stages, blind=False):
             raise RuntimeError("the linker's server exited with status %r" % code)
 
 
-def ask(binary, root, case):
-    """A new process with a new server, given what to ask as text."""
-    task = dict(case["reader"], questions=[q["text"] for q in case["questions"]], kinds=case["kinds"],
-                phrases=sorted({f["phrase"] for f in case["facts"]}
-                               | {p for s in case["stages"] for p in s["source_hits"]}),
-                repository=case["repository"], commits=sorted(case["commits"].values()))
+def engineer_process(binary, root, task):
     done = subprocess.run([sys.executable, os.path.join(HERE, "engineer.py"), "--binary", binary, "--root", root],
                           input=json.dumps(task), capture_output=True, text=True)
     if done.returncode != 0:
         raise RuntimeError("the engineer failed: %s" % done.stderr[-2000:])
-    out = json.loads(done.stdout)
+    return json.loads(done.stdout)
+
+
+def ask(binary, root, case):
+    """Two new processes, each with a new server. The first gets who it is and the questions
+    as text, and nothing else. The second, which answers no question, gets the probes: the
+    categories, the phrases and the commits to look for."""
+    out = engineer_process(binary, root, dict(case["reader"], questions=[q["text"] for q in case["questions"]]))
     if len(out["answers"]) != len(case["questions"]):
         raise RuntimeError("%d questions, %d answers" % (len(case["questions"]), len(out["answers"])))
     for q, a in zip(case["questions"], out["answers"]):
         a["id"] = q["id"]
-    return out
+    probes = engineer_process(binary, root, dict(case["reader"], probes={
+        "kinds": case["kinds"], "repository": case["repository"], "commits": sorted(case["commits"].values()),
+        "phrases": sorted({f["phrase"] for f in case["facts"]} | {p for s in case["stages"] for p in s["source_hits"]})}))
+    return dict(probes, answers=out["answers"], violations=out["violations"] + probes["violations"])
 
 
 # ---- the score ----
@@ -261,13 +277,12 @@ def score_all(want, answers):
 
 
 def in_git(mirror, phrase):
-    """The commits of a repository whose message or diff holds a phrase, whatever its case:
-    what `git log -p` shows, and so all that Git alone can give back."""
-    found = []
-    for commit in git(mirror, "log", "--all", "--format=%H").split():
-        if phrase.lower() in git(mirror, "show", "--format=%B", commit).lower():
-            found.append(commit)
-    return sorted(found)
+    """The commits of a repository whose message holds a phrase, and those whose diff does,
+    whatever its case: what `git log -p` shows, and so all that Git alone can give back."""
+    commits = git(mirror, "log", "--all", "--format=%H").split()
+    said = {"messages": lambda c: git(mirror, "log", "-1", "--format=%B", c),
+            "diffs": lambda c: git(mirror, "show", "--format=", c)}
+    return {where: sorted(c for c in commits if phrase.lower() in text(c).lower()) for where, text in said.items()}
 
 
 def has(mirror, commit):
@@ -285,17 +300,21 @@ def judge(root, mirror, case, exports, at, days, out):
     problems += ["%s: search left out %r" % (a["id"], sorted(set(promised[a["id"]]) - set(a["held"])))
                  for a in out["answers"] if set(promised[a["id"]]) - set(a["held"])]
     problems += ["kinds: " + d for d in differences(expected.kinds(root, case, exports, at, days), out["kinds"])]
-    for phrase, count in stage["source_hits"].items():
-        got = out["phrases"][phrase]["sources"]
-        if len(got) != count:
-            problems.append("%r is in %d source files, expected %d: %r" % (phrase, len(got), count, got))
+    problems += misplaced(expected.source_hits(root, case, exports, at), out["phrases"])
     for name, commit in case["commits"].items():
-        there = name in case["in_the_mirror"]
+        there = name in stage["in_the_mirror"]
         if out["commits"][commit] != there or has(mirror, commit) != there:
             problems.append("the %s commit %s: the case says the mirror %s it, the server says %r, git says %r" % (
                 name, commit[:12], "has" if there else "lacks", out["commits"][commit], has(mirror, commit)))
     problems += ["engineer: " + v for v in out["violations"]]
     return problems, wrong
+
+
+def misplaced(want, phrases):
+    """Phrases that `search` finds in other source files than the ones that hold them. A file
+    copied twice, or one the index lost, shows here."""
+    return ["%r is in the source files %r, search finds it in %r" % (phrase, paths, phrases[phrase]["sources"])
+            for phrase, paths in want.items() if phrases[phrase]["sources"] != paths]
 
 
 def compare_with_git(mirror, case, out):
@@ -305,8 +324,9 @@ def compare_with_git(mirror, case, out):
     for f in case["facts"]:
         answer = json.dumps(answers[f["question"]]["lines"], ensure_ascii=False).lower()
         linked = f["phrase"].lower() in answer
-        want = sorted(case["commits"][name] for name in f["git"])
-        served, plain = out["phrases"][f["phrase"]]["commits"], in_git(mirror, f["phrase"])
+        want = {where: sorted(case["commits"][name] for name in f["git"][where]) for where in ("messages", "diffs")}
+        served = {where: out["phrases"][f["phrase"]][where] for where in ("messages", "diffs")}
+        plain = in_git(mirror, f["phrase"])
         if not linked:
             problems.append("fact %s: %r is not in the answer to %r" % (f["id"], f["phrase"], f["question"]))
         if served != want or plain != want:
@@ -336,7 +356,7 @@ def run(binary, tools, work):
 def score_case(binary, tools, work, case, exports, report):
     problems, stages = report["problems"], report["stages"]
     linked, outs, days = [], [], {str(datetime.date.today())}
-    root, mirror = start(binary, work, case)
+    root, mirror, whole = start(binary, work, case)
     vault = vault_of(root, case)
     note = os.path.join(vault, *case["note"]["path"].split("/"))
 
@@ -348,6 +368,7 @@ def score_case(binary, tools, work, case, exports, report):
 
     for at, stage in enumerate(case["stages"]):
         name, export = "reading %d (%s)" % (at + 1, stage["export"]), exports[stage["export"]]
+        fetch(mirror, whole, stage["main"])
         found, added, manifests, current = refresh(tools, case, export, os.path.join(work, "collection-%d" % at), vault)
         problems += ["%s: %s" % (name, p) for p in found]
         new = sorted(item_in(p, case, export) for p in added)
@@ -385,7 +406,7 @@ def score_case(binary, tools, work, case, exports, report):
                            "cites": [s["target"] for l in a["lines"] for s in l["sources"]],
                            "calls": len(a["calls"]), "response_bytes": sum(c["bytes"] for c in a["calls"])}
                           for q, a in zip(case["questions"], out["answers"])],
-            "kinds": out["kinds"]["counts"]})
+            "kinds": out["kinds"]["counts"], "engineer": out})
 
     last = len(case["stages"]) - 1
     rebuild(binary, root)
@@ -423,8 +444,7 @@ def score_case(binary, tools, work, case, exports, report):
                         "the check for duplicates was not put to the test" % (wrote, len(twice), total))
 
     report.update(same_after_rebuild=same, kept=kept, facts=facts, blind_duplicates=len(twice),
-                  commits={name: has(mirror, c) for name, c in case["commits"].items()},
-                  answers=outs[last]["answers"])
+                  commits={name: has(mirror, c) for name, c in case["commits"].items()})
 
 
 def show(result):
@@ -443,9 +463,9 @@ def show(result):
         print("the rationale, linked and from Git alone (%s after rebuilding the index):" % (
             "the same answers" if result["same_after_rebuild"] else "DIFFERENT ANSWERS"))
         for f in result["facts"]:
+            git_has = ["the %s of %s" % (where[:-1], c[:12]) for where in ("messages", "diffs") for c in f["git"][where]]
             print("  %-44s %-28r linked: %-3s git: %s" % (
-                f["what"], f["phrase"], "yes" if f["linked"] else "NO",
-                ", ".join(c[:12] for c in f["git"]) or "nowhere"))
+                f["what"], f["phrase"], "yes" if f["linked"] else "NO", ", ".join(git_has) or "nowhere"))
         print("in the mirror: %s" % ", ".join("%s %s" % (n, "yes" if there else "no")
                                                for n, there in result["commits"].items()))
         print("kept in the vault after the forge dropped it: %s" % ", ".join(result["kept"]))
@@ -459,7 +479,7 @@ def main():
     parser.add_argument("--binary", default=os.path.join(REPO_ROOT, "rattle", "rust", "target", "debug", "exograph"))
     parser.add_argument("--tools", default=os.path.join(REPO_ROOT, "target", "debug", "examples"),
                         help="the directory with the built examples `import` and `import-apply`")
-    parser.add_argument("--out", help="write the report, with every call and answer, as JSON")
+    parser.add_argument("--out", help="write the report as JSON, with all the engineer was served at each reading")
     parser.add_argument("--keep", help="work in this new directory and leave it there")
     args = parser.parse_args()
     binary, tools = os.path.abspath(args.binary), os.path.abspath(args.tools)

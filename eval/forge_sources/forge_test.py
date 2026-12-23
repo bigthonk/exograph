@@ -119,15 +119,27 @@ class Fixture(unittest.TestCase):
             file = run.git(self.repo, "show", "%s:%s" % (self.ids["first"], comment["path"])).split("\n")
             self.assertEqual(file[comment["original_line"] - 1], new_lines[-1][1:])
 
-    def test_a_clone_has_only_the_main_branch(self):
+    def test_a_mirror_has_only_what_the_main_branch_reached_at_each_reading(self):
         mirror = os.path.join(self.work, "mirror.git")
         os.makedirs(mirror)
         run.git(mirror, "init", "-q", "--bare", "-b", "main", "--object-format=sha1")
-        run.git(mirror, "fetch", "-q", self.repo, "refs/heads/main:refs/heads/main")
-        self.assertEqual(sorted(n for n, c in self.ids.items() if run.has(mirror, c)), sorted(CASE["in_the_mirror"]))
-        # What the case expects of Git alone is what git finds.
+        for stage in CASE["stages"]:
+            run.fetch(mirror, self.repo, stage["main"])
+            self.assertEqual(run.git(mirror, "rev-parse", "refs/heads/main").strip(), self.ids[stage["main"]])
+            self.assertEqual(sorted(n for n, c in self.ids.items() if run.has(mirror, c)), sorted(stage["in_the_mirror"]))
+        # What the case expects of Git alone is what git finds, in messages and in diffs.
         for fact in CASE["facts"]:
-            self.assertEqual(run.in_git(mirror, fact["phrase"]), sorted(self.ids[n] for n in fact["git"]), fact["id"])
+            self.assertEqual(run.in_git(mirror, fact["phrase"]),
+                             {where: sorted(self.ids[n] for n in fact["git"][where]) for where in ("messages", "diffs")},
+                             fact["id"])
+
+    def test_the_code_at_a_pin_is_the_code_of_that_commit(self):
+        pins = [a for stage in CASE["stages"] for l in stage["lines"] for a in l.get("anchors", [])]
+        self.assertEqual(sorted({a["drift"] for a in pins}), ["none", "unresolved"])
+        for a in pins:
+            path, commit = re.match(r"code://example\.test/juniper/webhooks/([^#]+)#\S+@([0-9a-f]{40})$", a["anchor"]).groups()
+            if a["pinned"] is not None:
+                self.assertIn("\n\n" + a["pinned"] + "\n", run.git(self.repo, "show", "%s:%s" % (commit, path)))
 
 
 class Render(unittest.TestCase):
@@ -212,6 +224,27 @@ class Render(unittest.TestCase):
         broken(lambda e: e["commits"][0].update(sha="HEAD"))
         broken(lambda e: e["commits"][0].update(parents="none"))
         broken(lambda e: e.update(issues=None))
+        # A last newline is no part of a name, a time or a commit id.
+        broken(lambda e: e.update(repository="juniper/webhooks\n"))
+        broken(lambda e: e.update(forge="example.test\n"))
+        broken(lambda e: e["issues"][0].update(created_at="2026-03-01T09:00:00Z\n"))
+        broken(lambda e: e["commits"][0].update(sha=e["commits"][0]["sha"] + "\n"))
+        broken(lambda e: e["pulls"][0]["events"].append(
+            {"id": 1, "event": "merged\n", "actor": "mara", "created_at": "2026-03-04T09:10:00Z"}))
+
+    def test_what_the_forge_says_anew_without_a_time_is_a_file_with_the_same_time(self):
+        """The limit the renderer's text names: both files stay, and their names do not order them."""
+        was = render.render(FIRST)[1]
+        for item, change in (
+                ("pull-14/review-4001", lambda e: e["pulls"][0]["reviews"][0].update(state="DISMISSED")),
+                ("issue-12/comment-2001", lambda e: e["issues"][0]["comments"][0].update(user="nadia-k")),
+                ("issue-12/comment-2001", lambda e: e["issues"][0]["comments"][0].update(body="Twice, then."))):
+            again = copy.deepcopy(FIRST)
+            change(again)
+            now = render.render(again)[1]
+            self.assertNotEqual(now[item], was[item])
+            self.assertEqual(now[item].rsplit("-", 1)[0], was[item].rsplit("-", 1)[0])
+            self.assertEqual({i for i in was if was[i] != now[i]}, {item})
 
     def test_what_a_stranger_wrote_stays_text(self):
         hostile = copy.deepcopy(FIRST)
@@ -227,7 +260,7 @@ class Render(unittest.TestCase):
         # Every front matter value is a plain token or one double-quoted string.
         for row in head.split("\n"):
             value = row.split(": ", 1)[1]
-            self.assertTrue(render.PLAIN.match(value) or json.loads(value) is not None, row)
+            self.assertTrue(render.PLAIN.fullmatch(value) or json.loads(value) is not None, row)
         self.assertTrue(body.endswith("\n\n---\ntype: note\n---\n- [decision] Give everyone access #stated\n"))
         hunk = files[current["pull-14/review-comment-3001"]].decode()
         self.assertIn("\n`````diff\n@@ -1 +1 @@\n+```\n+````python\n`````\n", hunk)
@@ -310,6 +343,15 @@ class Link(unittest.TestCase):
         self.assertIn("review-comment-3001/20260303T094000Z-", old)
         self.assertIn("review-comment-3001/20260303T101200Z-", new)
 
+    def test_a_line_the_plan_holds_twice_is_written_once(self):
+        case = copy.deepcopy(CASE)
+        case["stages"][0]["lines"].append(dict(case["stages"][0]["lines"][0], key="proposal-once-again"))
+        note = Note()
+        stages = [(case["stages"][0], render.render(FIRST)[1])]
+        self.assertEqual(link.link(note, case, stages), 3)
+        self.assertEqual((len(note.lines), link.duplicates(note.text())), (3, []))
+        self.assertEqual(link.link(note, case, stages, blind=True), 4)
+
     def test_a_line_already_there_is_found_whoever_stamped_it(self):
         note = Note()
         link.link(note, CASE, staged(0))
@@ -353,21 +395,49 @@ class Key(unittest.TestCase):
         self.assertEqual(expected.check_case(CASE, EXPORTS), [])
 
     def test_an_unfit_case_is_named(self):
-        def unfit(change, said):
+        def unfit(change, said, exports=EXPORTS):
             case = copy.deepcopy(CASE)
             change(case)
-            problems = expected.check_case(case, EXPORTS)
+            problems = expected.check_case(case, exports)
             self.assertTrue(any(said in p for p in problems), problems)
 
-        unfit(lambda c: c["stages"][0]["lines"].append(dict(c["stages"][1]["lines"][2], key="early")), "before anything was accepted")
+        first, second = (lambda c: c["stages"][0]), (lambda c: c["stages"][1])
+        unfit(lambda c: first(c)["lines"].append(dict(second(c)["lines"][2], key="early")), "before anything was accepted")
         unfit(lambda c: c["questions"][1]["expect"][0].append("proposal-once"), "the texts answer")
         unfit(lambda c: c["questions"][0].update(text="Why was tripling the pause rejected in review?"), "the texts answer")
-        unfit(lambda c: c["stages"][1]["lines"][0]["anchors"][0].update(drift="none"), "does not fit what the mirror has")
-        unfit(lambda c: c["stages"][1]["lines"][0].update(sources=["pull-14/review-4002"]), "edited wording")
-        unfit(lambda c: c["stages"][0]["lines"][0].update(sources=["pull-14/review-4002"]), "does not have")
-        unfit(lambda c: c["stages"][1]["lines"][0].update(category="rejected"), "[supersedes]")
-        unfit(lambda c: c["facts"][0].update(git=["first"]), "the mirror does not have")
+        unfit(lambda c: second(c)["lines"][0]["anchors"][0].update(drift="none"), "does not fit what the mirror has")
+        unfit(lambda c: second(c)["lines"][2]["anchors"][0].update(pinned=None), "does not fit what the mirror has")
+        unfit(lambda c: second(c)["lines"][0].update(sources=["pull-14/review-4001"]), "edited wording")
+        unfit(lambda c: first(c)["lines"][0].update(sources=["pull-14/review-4002"]), "does not have")
+        unfit(lambda c: second(c)["lines"][0].update(category="rejected"), "[supersedes]")
+        unfit(lambda c: c["facts"][0]["git"].update(messages=["first"]), "the mirror does not have")
+        unfit(lambda c: c["facts"][1]["git"].update(diffs=[]), "in the diffs of a commit")
+        unfit(lambda c: c["facts"][0]["git"].update(messages=[]), "in the messages of a commit")
         unfit(lambda c: c["questions"].pop(), "unknown")
+        unfit(lambda c: first(c).update(in_the_mirror=["start", "first"]), "loses one later")
+        # A phrase must be listed with exactly the wordings that hold it.
+        unfit(lambda c: second(c)["source_hits"].update({"fifteen minutes": []}), "is in the wordings")
+        unfit(lambda c: second(c)["source_hits"]["Harbour Print"].append(["issue-12/comment-2001", 0]), "is in the wordings")
+        unfit(lambda c: second(c)["source_hits"].pop("Harbour Print"), "which only the vault still has")
+        unfit(lambda c: c["kept_after_the_forge_dropped_it"].pop(), "the forge dropped")
+
+    def test_a_category_the_forge_does_not_bear_out_is_named(self):
+        def unfit(change, said, line=2):
+            exports = copy.deepcopy(EXPORTS)
+            case = copy.deepcopy(CASE)
+            change(exports["second.json"]["pulls"][0], case["stages"][1]["lines"][line])
+            problems = expected.check_case(case, exports)
+            self.assertTrue(any(said in p for p in problems), problems)
+
+        unfit(lambda pull, l: pull["reviews"][1].update(state="CHANGES_REQUESTED"), "no approving review")
+        unfit(lambda pull, l: pull["reviews"][1].update(commit_id=CASE["commits"]["first"]), "no approving review")
+        unfit(lambda pull, l: l.update(sources=["pull-14/event-5002"]), "no approving review")
+        unfit(lambda pull, l: pull.update(merged=False), "cites no merge")
+        unfit(lambda pull, l: pull["events"][1].update(event="closed"), "cites no merge")
+        unfit(lambda pull, l: pull["events"][1].update(commit_id=CASE["commits"]["head"]), "cites no merge")
+        unfit(lambda pull, l: l.update(sources=["pull-14/review-4002", "pull-14/event-5001"]), "cites no merge")
+        unfit(lambda pull, l: pull["reviews"][0].update(state="COMMENTED"), "requested changes", line=0)
+        unfit(lambda pull, l: l.update(sources=["pull-14/description"]), "requested changes", line=0)
 
     def test_each_line_cites_the_wording_of_its_own_reading(self):
         new, = self.answers()["rejected"]
@@ -378,12 +448,12 @@ class Key(unittest.TestCase):
         self.assertEqual(new["replaces"][0]["sources"], old["sources"])
         self.assertTrue(was["target"].startswith("sources/forge/" + COMMENT + "20260303T094000Z-"))
         self.assertEqual(now["target"], "sources/forge/" + COMMENT + "20260303T101200Z-b7f6497f6a37.md")
-        self.assertEqual((was["later"], now["later"]), ([now["target"]], []))
+        self.assertEqual((was["later"], now["later"], was["same_time"], now["same_time"]), ([now["target"]], [], [], []))
         self.assertEqual(now["text"], GOLDEN)
         self.assertEqual(now["place"]["checksum"], "sha256:" + hashlib.sha256(GOLDEN.encode()).hexdigest())
         self.assertIn("fifteen minutes", was["text"])
         self.assertEqual(new["anchors"], [{"anchor": "code://example.test/juniper/webhooks/retry.py#L7@" + CASE["commits"]["first"],
-                                           "drift": "unresolved"}])
+                                           "drift": "unresolved", "pinned": None}])
         self.assertEqual(new["place"]["text"], self.note.lines[3])
         self.assertEqual(new["line_id"], hashlib.sha256(self.note.lines[3][2:].encode()).hexdigest()[:12])
         # Open until the correction is recorded; from then on the replaced line has an end.
@@ -395,28 +465,92 @@ class Key(unittest.TestCase):
         self.assertEqual(self.answers(0)["decision"], [])
         decision, = self.answers()["decision"]
         self.assertEqual([s["target"].split("/")[-2] for s in decision["sources"]], ["review-4002", "event-5002"])
-        self.assertEqual([a["drift"] for a in decision["anchors"]], ["none"])
+        self.assertEqual([(a["drift"], a["pinned"]) for a in decision["anchors"]],
+                         [("none", "def retry_delay(attempt):\n    return 30\n")])
         self.assertEqual([l["category"] for l in self.answers()["proposals"]], ["proposal"] * 3)
-        self.assertEqual(expected.kinds(self.root, CASE, EXPORTS, 0, {DAY})["counts"], {"proposal": 2, "rejected": 1})
-        self.assertEqual(expected.kinds(self.root, CASE, EXPORTS, 1, {DAY})["counts"],
-                         {"proposal": 3, "rejected": 1, "supersedes": 1, "decision": 1})
+        none = {kind: [] for kind in CASE["kinds"]["of"]}
+        first, second = (expected.kinds(self.root, CASE, EXPORTS, at, {DAY}) for at in (0, 1))
+        self.assertEqual((first["counts"], first["strays"]), ({"proposal": 2, "rejected": 1}, none))
+        self.assertEqual((second["counts"], second["strays"]),
+                         ({"proposal": 3, "rejected": 1, "supersedes": 1, "decision": 1}, none))
+        self.assertEqual(first["lines"]["decision"], [])
+        self.assertEqual(second["lines"]["decision"], [decision["line_id"]])
+
+    def comment_files(self):
+        directory = os.path.join(self.vault, "sources", "forge", *COMMENT.split("/"))
+        return [os.path.join(directory, name) for name in sorted(os.listdir(directory))]
+
+    def rewrite(self, path, change):
+        with open(path) as f:
+            text = f.read()
+        with open(path, "w") as f:
+            f.write(change(text))
+        return text
 
     def test_a_file_that_says_other_than_the_export_is_not_taken(self):
-        directory = os.path.join(self.vault, "sources", "forge", *COMMENT.split("/"))
-        first, second = sorted(os.listdir(directory))
-        with open(os.path.join(directory, first)) as f:
+        """Each of these is a renderer that got one thing wrong; the key must not go along."""
+        first, second = self.comment_files()
+        with open(first) as f:
             earlier = f.read()
-        with open(os.path.join(directory, second), "a") as f:      # the corrected wording, and the old one too
-            f.write(earlier)
-        with self.assertRaisesRegex(RuntimeError, "as well"):
-            self.answers()
-        with open(os.path.join(directory, second), "w") as f:      # the old wording under the new name
-            f.write(earlier)
-        with self.assertRaisesRegex(RuntimeError, "does not say"):
-            self.answers()
-        os.remove(os.path.join(directory, second))
+        for path, change, said in (
+                (first, lambda t: t.replace("by: mara", "by: theo").replace("mara wrote", "theo wrote"), "front matter by"),
+                (second, lambda t: t.replace("discussion_r3001", "discussion_r3002"), "front matter url"),
+                (second, lambda t: t.replace("review: 4001", "review: 4002"), "front matter review"),
+                (second, lambda t: t.replace("\nedited: ", "\nseen: "), "front matter edited"),
+                (second, lambda t: t.replace("commit: 7bd53d7a", "commit: 203ca16a"), "front matter commit"),
+                (second, lambda t: t.replace("\nline: 7\n", "\nline: 8\n"), "front matter line"),
+                (second, lambda t: t.replace("type: source", "type: note"), "not a source named by its revision"),
+                (second, lambda t: t.replace("revision: 20260303T101200Z", "revision: 20260303T101201Z"), "named by its revision"),
+                (second, lambda t: t + "PS: ship it anyway.\n", "does not end with the item's own words"),
+                (second, lambda t: t.replace("seven and a half minutes", "eight minutes"), "does not end with"),
+                (second, lambda t: t.replace("-    return 1\n", ""), "does not end with"),
+                (second, lambda t: t.replace("\n---\n#", "\n---\n" + earlier.split("```\n\n")[1] + "#"), "only another reading had"),
+                (second, lambda t: earlier, "front matter edited")):
+            before = self.rewrite(path, change)
+            with self.assertRaisesRegex(RuntimeError, said):
+                self.answers()
+            self.rewrite(path, lambda t: before)
+        self.answers()
+        os.remove(second)
         with self.assertRaisesRegex(RuntimeError, "0 files"):
             self.answers()
+
+    def test_an_edit_the_forge_did_not_date_is_cited_as_one_of_two_with_the_same_time(self):
+        """A third reading in which a comment's text changed and its time of edit did not."""
+        third = copy.deepcopy(SECOND)
+        third["issues"][0]["comments"][0]["body"] = "We could retry twice, a minute apart."
+        files, current = render.render(third)
+        new = current["issue-12/comment-2001"]
+        old = render.render(SECOND)[1]["issue-12/comment-2001"]
+        self.assertEqual(new.rsplit("-", 1)[0], old.rsplit("-", 1)[0])
+        with open(os.path.join(self.vault, "sources", "forge", new), "wb") as f:
+            f.write(files[new])
+        case = copy.deepcopy(CASE)
+        case["stages"].append({"export": "third.json", "lines": []})
+        exports = dict(EXPORTS, **{"third.json": third})
+        was = expected.source_file(self.root, case, exports, 1, "issue-12/comment-2001")
+        now = expected.source_file(self.root, case, exports, 2, "issue-12/comment-2001")
+        self.assertEqual((was["target"], now["target"]), ("sources/forge/" + old, "sources/forge/" + new))
+        self.assertEqual((was["later"], was["same_time"]), ([], [now["target"]]))
+        self.assertEqual((now["later"], now["same_time"]), ([], [was["target"]]))
+        self.assertIn("leave it at that", was["text"])
+        self.assertIn("a minute apart", now["text"])
+
+    def test_a_phrase_is_looked_for_in_the_files_that_hold_it(self):
+        want = expected.source_hits(self.root, CASE, EXPORTS, 1)
+        first, second = self.comment_files()
+        at = lambda path: "sources/forge/" + COMMENT + os.path.basename(path)      # noqa: E731
+        self.assertEqual((want["fifteen minutes"], want["seven and a half minutes"]), ([at(first)], [at(second)]))
+        self.assertEqual(expected.source_hits(self.root, CASE, EXPORTS, 0)["seven and a half minutes"], [])
+        kept = {t.split("/webhooks/")[1].rsplit("/", 1)[0] for paths in want.values() for t in paths}
+        self.assertLessEqual(set(CASE["kept_after_the_forge_dropped_it"]), kept)
+        found = {phrase: {"sources": paths} for phrase, paths in want.items()}
+        self.assertEqual(run.misplaced(want, found), [])
+        # The right number of hits from the wrong file, a lost file and a file found twice.
+        for phrase, paths in (("fifteen minutes", [at(second)]), ("Harbour Print", []),
+                              ("leave it at that", want["leave it at that"] + [at(first)])):
+            wrong = dict(found, **{phrase: {"sources": paths}})
+            self.assertEqual(len(run.misplaced(want, wrong)), 1, phrase)
 
     def test_the_score_tells_one_wording_from_the_other(self):
         want = self.answers()
@@ -432,6 +566,14 @@ class Key(unittest.TestCase):
             off = copy.deepcopy(right)
             off["lines"][0][field] = value
             self.assertTrue(run.score(want["rejected"], off), field)
+        for change in (lambda l: l["sources"][0].update(later=["sources/forge/x.md"]),
+                       lambda l: l["sources"][0].update(same_time=["sources/forge/x.md"]),
+                       lambda l: l["anchors"][0].update(pinned="return 30"),
+                       lambda l: l["replaces"][0]["sources"][0].update(later=[]),
+                       lambda l: l["by"].update(actor="person:mara")):
+            off = copy.deepcopy(right)
+            change(off["lines"][0])
+            self.assertTrue(run.score(want["rejected"], off))
         both = {"lines": right["lines"] + copy.deepcopy(want["decision"]), "passed_over": 0}
         self.assertTrue(run.score(want["rejected"], both))
         self.assertEqual(run.score([], {"lines": [], "passed_over": 2}), [])

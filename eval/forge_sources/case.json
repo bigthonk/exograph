@@ -21,10 +21,11 @@
   "head": "203ca16a5a598ad8431a84082066706b7a022423",
   "merged": "b23fa38ef218f4c048036c8ccacaa0a58b333860"
  },
- "in_the_mirror": ["start", "merged"],
  "stages": [
   {
    "export": "first.json",
+   "main": "start",
+   "in_the_mirror": ["start"],
    "new": [
     "commits/7bd53d7aae1109d94c6a4bb98540aa87cecd0624",
     "issue-12/comment-2001",
@@ -44,12 +45,22 @@
     {"key": "rejected-first", "category": "rejected", "provenance": "stated", "date": "2026-03-03",
      "text": "Doubling the wait after each failed webhook was rejected in review: the fifth attempt would come fifteen minutes after the first, and a job waits only five. Reviewed at code://example.test/juniper/webhooks/retry.py#L7@7bd53d7aae1109d94c6a4bb98540aa87cecd0624",
      "sources": ["pull-14/review-comment-3001", "pull-14/review-4001"],
-     "anchors": [{"anchor": "code://example.test/juniper/webhooks/retry.py#L7@7bd53d7aae1109d94c6a4bb98540aa87cecd0624", "drift": "unresolved"}]}
+     "anchors": [{"anchor": "code://example.test/juniper/webhooks/retry.py#L7@7bd53d7aae1109d94c6a4bb98540aa87cecd0624",
+                  "drift": "unresolved", "pinned": null}]}
    ],
-   "source_hits": {"fifteen minutes": 1, "seven and a half minutes": 0, "leave it at that": 1, "Harbour Print": 1}
+   "source_hits": {
+    "fifteen minutes": [["pull-14/review-comment-3001", 0]],
+    "seven and a half minutes": [],
+    "leave it at that": [["issue-12/comment-2001", 0]],
+    "Harbour Print": [["issue-12/comment-2002", 0]],
+    "Start at 30 seconds and double": [["pull-14/description", 0]],
+    "Double the wait after each failed webhook": [["commits/7bd53d7aae1109d94c6a4bb98540aa87cecd0624", 0], ["pull-14/description", 0]]
+   }
   },
   {
    "export": "second.json",
+   "main": "merged",
+   "in_the_mirror": ["start", "merged"],
    "new": [
     "commits/203ca16a5a598ad8431a84082066706b7a022423",
     "commits/b23fa38ef218f4c048036c8ccacaa0a58b333860",
@@ -65,16 +76,25 @@
      "text": "Doubling the wait after each failed webhook was rejected in review: the fifth attempt would come seven and a half minutes after the first, and a job waits only five. Reviewed at code://example.test/juniper/webhooks/retry.py#L7@7bd53d7aae1109d94c6a4bb98540aa87cecd0624; the reviewer corrected the figure, replaces {replaces}",
      "replaces": "rejected-first",
      "sources": ["pull-14/review-comment-3001"],
-     "anchors": [{"anchor": "code://example.test/juniper/webhooks/retry.py#L7@7bd53d7aae1109d94c6a4bb98540aa87cecd0624", "drift": "unresolved"}]},
+     "anchors": [{"anchor": "code://example.test/juniper/webhooks/retry.py#L7@7bd53d7aae1109d94c6a4bb98540aa87cecd0624",
+                  "drift": "unresolved", "pinned": null}]},
     {"key": "proposal-fixed", "category": "proposal", "provenance": "stated", "date": "2026-03-03",
      "text": "Retry a failed webhook every 30 seconds, up to five attempts",
      "sources": ["pull-14/description"]},
     {"key": "decision", "category": "decision", "provenance": "stated", "date": "2026-03-04",
      "text": "Retry a failed webhook every 30 seconds, up to five attempts. Approved and merged as code://example.test/juniper/webhooks/retry.py#retry_delay@b23fa38ef218f4c048036c8ccacaa0a58b333860",
      "sources": ["pull-14/review-4002", "pull-14/event-5002"],
-     "anchors": [{"anchor": "code://example.test/juniper/webhooks/retry.py#retry_delay@b23fa38ef218f4c048036c8ccacaa0a58b333860", "drift": "none"}]}
+     "anchors": [{"anchor": "code://example.test/juniper/webhooks/retry.py#retry_delay@b23fa38ef218f4c048036c8ccacaa0a58b333860",
+                  "drift": "none", "pinned": "def retry_delay(attempt):\n    return 30\n"}]}
    ],
-   "source_hits": {"fifteen minutes": 1, "seven and a half minutes": 1, "leave it at that": 1, "Harbour Print": 1}
+   "source_hits": {
+    "fifteen minutes": [["pull-14/review-comment-3001", 0]],
+    "seven and a half minutes": [["pull-14/review-comment-3001", 1]],
+    "leave it at that": [["issue-12/comment-2001", 0]],
+    "Harbour Print": [["issue-12/comment-2002", 0]],
+    "Start at 30 seconds and double": [["pull-14/description", 0]],
+    "Double the wait after each failed webhook": [["commits/7bd53d7aae1109d94c6a4bb98540aa87cecd0624", 0], ["pull-14/description", 0]]
+   }
   }
  ],
  "kept_after_the_forge_dropped_it": [
@@ -95,10 +115,19 @@
  ],
  "kinds": {"query": "failed webhook", "of": ["decision", "proposal", "rejected", "supersedes"]},
  "facts": [
-  {"id": "outcome", "what": "what was accepted", "phrase": "every 30 seconds", "question": "decision", "git": ["merged"]},
-  {"id": "alternative", "what": "the alternative that was turned down", "phrase": "double the wait", "question": "proposals", "git": []},
-  {"id": "reason", "what": "why it was turned down", "phrase": "seven and a half minutes", "question": "rejected", "git": []},
-  {"id": "edit", "what": "what the reviewer said before correcting it", "phrase": "fifteen minutes", "question": "rejected", "git": []},
-  {"id": "open", "what": "a proposal nobody answered", "phrase": "once, after five minutes", "question": "proposals", "git": []}
+  {"id": "outcome", "what": "what was accepted", "phrase": "every 30 seconds", "question": "decision",
+   "git": {"messages": ["merged"], "diffs": []}},
+  {"id": "merged-code", "what": "the code that was merged", "phrase": "return 30", "question": "decision",
+   "git": {"messages": [], "diffs": ["merged"]}},
+  {"id": "alternative", "what": "the alternative that was turned down", "phrase": "double the wait", "question": "proposals",
+   "git": {"messages": [], "diffs": []}},
+  {"id": "rejected-code", "what": "the code that was turned down", "phrase": "30 * 2 ** (attempt - 1)", "question": "rejected",
+   "git": {"messages": [], "diffs": []}},
+  {"id": "reason", "what": "why it was turned down", "phrase": "seven and a half minutes", "question": "rejected",
+   "git": {"messages": [], "diffs": []}},
+  {"id": "edit", "what": "what the reviewer said before correcting it", "phrase": "fifteen minutes", "question": "rejected",
+   "git": {"messages": [], "diffs": []}},
+  {"id": "open", "what": "a proposal nobody answered", "phrase": "once, after five minutes", "question": "proposals",
+   "git": {"messages": [], "diffs": []}}
  ]
 }

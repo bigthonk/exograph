@@ -78,5 +78,7 @@ def link(server, case, stages, blind=False):
                 raise RuntimeError("note_append: %s" % json.dumps(answer))
             checksum = answer["checksum"]
             pointers[l["key"]] = "[[%s#^%s]]" % (note["title"], answer["written"][0]["line_id"])
+            if not blind:
+                have[key] = answer["written"][0]["line_id"]     # the plan may hold the same line twice
             written += 1
     return written

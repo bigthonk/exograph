@@ -17,18 +17,26 @@ one repository as they were at `fetched_at`. Each text in it becomes one file:
     <forge>/<repository>/pull-14/event-5002/<revision>.md
     <forge>/<repository>/commits/<sha>/<revision>.md
 
+A file is one item as one reading gave it: its text, and what the forge says of the text
+(who wrote it and when, when it was last edited, and for a review its state and commit).
 A revision is `<time>-<hash>`: when the text got this wording (its last edit, or else when
-it was written), and the first 12 hex digits of the SHA-256 of what the file is made
-from. So the result depends on the export alone:
+it was written), and the first 12 hex digits of the SHA-256 of everything the file is
+made from. So the result depends on the export alone, and a name always means the same
+bytes:
 
-- the same text read again is the same file with the same bytes, and the copy leaves it;
-- an edited text is another file beside the first, and both stay;
+- an item the forge gives again unchanged is the same file, and the copy leaves it;
+- an edited text is another file beside the first, with a later time, and both stay;
 - a text the forge no longer returns is simply not in the new collection, and the copy
   made earlier stays in the vault.
 
-Only what belongs to a wording goes into its file. Whether an issue is open, where a
-branch points and when the export was read change without any text changing, so they are
-left out; the forge says such things as events, and each event is a file of its own.
+When the forge changes what it says of an item without a new time of edit, the next
+reading has a second file with the same time: a review that was dismissed, a text by
+somebody whose login was changed, an edit the forge did not date. Both files stay, and
+which is the later one cannot be told from their names.
+
+What is no part of an item is left out. Whether an issue is open, where a branch points
+and when the export was read change without any item changing; the forge says such
+things as events, and each event is a file of its own.
 
 An export is refused when it has a field this does not know, so that nothing is dropped
 in silence, or a value that could not be a path or a line of front matter.
@@ -40,12 +48,13 @@ import os
 import re
 import sys
 
-TIME = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
-SHA = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")
-HOST = re.compile(r"^[a-z0-9][a-z0-9.-]*$")
-SEGMENT = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]*$")
-EVENT = re.compile(r"^[a-z][a-z0-9_]*$")
-PLAIN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_./-]*$")
+# Each is matched against the whole value (`fullmatch`): `$` would let a last newline through.
+TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
+SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+HOST = re.compile(r"[a-z0-9][a-z0-9.-]*")
+SEGMENT = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
+EVENT = re.compile(r"[a-z][a-z0-9_]*")
+PLAIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_./-]*")
 CONTROL = re.compile(r"[\x00-\x1f\x7f\u2028\u2029]")
 
 # The fields of each kind of item: all of them are needed, and no other is taken.
@@ -100,7 +109,7 @@ def text(value, where):
 
 
 def time(value, where):
-    need(isinstance(value, str) and TIME.match(value), "%s is not a time like 2026-03-03T10:12:00Z" % where)
+    need(isinstance(value, str) and TIME.fullmatch(value), "%s is not a time like 2026-03-03T10:12:00Z" % where)
     return value
 
 
@@ -109,14 +118,14 @@ def edited(value, where):
 
 
 def sha(value, where):
-    need(isinstance(value, str) and SHA.match(value), "%s is not a full commit id" % where)
+    need(isinstance(value, str) and SHA.fullmatch(value), "%s is not a full commit id" % where)
     return value
 
 
 def scalar(value):
     """A front matter value: plain when nothing in it could be read as YAML syntax."""
     value = str(value)
-    return value if PLAIN.match(value) else json.dumps(value, ensure_ascii=False)
+    return value if PLAIN.fullmatch(value) else json.dumps(value, ensure_ascii=False)
 
 
 def fence(block):
@@ -129,10 +138,10 @@ class Collection:
     def __init__(self, export):
         take(export, "the export", ("forge", "repository", "fetched_at", "issues", "pulls", "commits"), ("about",))
         self.forge = export["forge"]
-        need(isinstance(self.forge, str) and HOST.match(self.forge), "forge is not a host name")
+        need(isinstance(self.forge, str) and HOST.fullmatch(self.forge), "forge is not a host name")
         self.repository = export["repository"]
         need(isinstance(self.repository, str) and self.repository
-             and all(SEGMENT.match(s) for s in self.repository.split("/")), "repository is not a path of plain names")
+             and all(SEGMENT.fullmatch(s) for s in self.repository.split("/")), "repository is not a path of plain names")
         time(export["fetched_at"], "fetched_at")
         self.base = "%s/%s" % (self.forge, self.repository)
         self.url = "https://" + self.base
@@ -223,7 +232,7 @@ class Collection:
             take(e, at, EVENT_FIELDS, EVENT_COMMITS)
             ident, by = number(e["id"], at + ": id"), line(e["actor"], at + ": actor")
             when = time(e["created_at"], at + ": created_at")
-            need(isinstance(e["event"], str) and EVENT.match(e["event"]), at + ": event is not a name")
+            need(isinstance(e["event"], str) and EVENT.fullmatch(e["event"]), at + ": event is not a name")
             commits = [(k, sha(e[k], "%s: %s" % (at, k))) for k in EVENT_COMMITS if k in e]
             self.add("%s/event-%d" % (name, ident), "event", dict(e), when,
                      [("id", ident), ("url", "%s#event-%d" % (url, ident)), ("by", by), ("written", when),

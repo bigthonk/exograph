@@ -4,30 +4,35 @@
     python3 eval/forge_sources/engineer.py --binary <exograph> --root <root> < task.json > answers.json
 
 Python standard library only, no model. `run.py` starts this as a process of its own and
-gives it, on stdin, who it is and what to ask, as text:
+gives it, on stdin, who it is and the questions as text:
 
     {"as": "person:ines", "for": [], "client": {"name": ..., "version": ...},
-     "questions": ["Why was doubling the wait rejected in review?", ...],
-     "kinds": {"query": "failed webhook", "of": ["decision", "proposal"]},
-     "phrases": ["seven and a half minutes", ...], "repository": "example.test/juniper/webhooks",
-     "commits": ["7bd53d7a...", ...]}
+     "questions": ["Why was doubling the wait rejected in review?", ...]}
 
-It is not given the case, the exports, a line id or a path.
+It is not given the case, the exports, a line id, a path or a commit.
 
-**Questions** are answered by the rule of the cold handoff (`eval/handoff/reader.py`),
+The questions are answered by the rule of the cold handoff (`eval/handoff/reader.py`),
 whose code this runs: search the notes for the question's words, keep the lines that hold
 every one of them, follow each replaced line to the line that replaces it, and cite what
 is left. No such line means unknown. Two things are cited differently here:
 
-- a source is a whole file, one wording of one comment, so it is cited by its path and
-  checksum and returned whole, with the later wordings of the same comment that the
-  vault holds, and the same is done for the sources of a replaced line;
-- the commits a line is pinned to are cited with the drift the server reports for them.
+- a source is a whole file, one wording of one comment. It is cited by its path and
+  checksum and returned whole, with the other wordings of the same comment that the vault
+  holds: the later ones, and those with the same time, whose order is not known. The same
+  is done for the sources of a replaced line;
+- the commits a line is pinned to are cited with the drift the server reports for them
+  and with the code at the pin, where the mirror has the commit.
 
-**Kinds** asks `search` for the lines of one category at a time, and for the count of
-each. **Phrases** asks for each phrase, literally, in the notes and then in the commit
-messages and diffs of the mirror, which is all that Git alone has. **Commits** asks
-whether the mirror has a commit.
+A second process is given **probes** instead of questions, by the same person:
+
+    {"as": ..., "probes": {"kinds": {"query": "failed webhook", "of": ["decision", "proposal"]},
+     "phrases": ["seven and a half minutes", ...], "repository": "example.test/juniper/webhooks",
+     "commits": ["7bd53d7a...", ...]}}
+
+`kinds` asks `search` for the lines of one category at a time, and for the count of each.
+`phrases` asks for each phrase, literally, in the notes, in the commit messages of the
+mirror and in its diffs, which together are all that Git alone has. `commits` asks whether
+the mirror has a commit. A search that says it did not look at everything is an error.
 """
 
 import argparse
@@ -63,21 +68,31 @@ class Engineer(handoff.Reader):
             body = self.note(vault, cited["target"])
             out["place"] = {k: body["loc"][k] for k in ("vault", "note", "checksum")}
             out["text"] = body["text"]
-            out["later"] = self.later(vault, body["loc"]["note"])
+            out.update(self.beside(vault, body["loc"]["note"]))
         return out
 
-    def later(self, vault, note):
-        """The later wordings of the item a source file is one wording of: the files beside
-        it whose names come after its own. A name starts with the time of the wording."""
-        if (vault, note) not in self.beside:
+    def beside(self, vault, note):
+        """The other wordings of the item a source file is one wording of: the files in its
+        directory. A file's name starts with the time of its wording, so a later time is a
+        later wording. Of two with the same time, nothing says which came first."""
+        if (vault, note) not in self.siblings:
             hits = self.pages({"query": "^revision: ", "mode": "regex", "scope": ["notes"], "vault": [vault],
                                "path": note.rsplit("/", 1)[0], "limit": 50})
-            self.beside[vault, note] = sorted({h["loc"]["note"] for h in hits if h["loc"]["note"] > note})
-        return self.beside[vault, note]
+            time = lambda path: path.rsplit("/", 1)[1].split("-", 1)[0]      # noqa: E731
+            others = sorted({h["loc"]["note"] for h in hits} - {note})
+            self.siblings[vault, note] = {"later": [o for o in others if time(o) > time(note)],
+                                          "same_time": [o for o in others if time(o) == time(note)]}
+        return self.siblings[vault, note]
 
-    def answer(self, question):
-        self.beside = {}        # like the notes, read again for each question
-        return super().answer(question)
+    def pinned(self, anchor):
+        """The code at a pin, or None when the server cannot show it: it says why, and here
+        that is always that the commit is not in the mirror."""
+        ok, body, _ = self.server.call("read", {"anchor": anchor["anchor"]})
+        self.calls.append({"tool": "read", "args": {"anchor": anchor["anchor"]}, "ok": ok,
+                           "bytes": self.wire.last, "body": body})
+        if not ok and anchor["drift"] != "unresolved":
+            raise RuntimeError("read of %s: %s" % (anchor["anchor"], json.dumps(body)))
+        return {"anchor": anchor["anchor"], "drift": anchor["drift"], "pinned": body["text"] if ok else None}
 
     def cite(self, line):
         loc = line["loc"]
@@ -95,14 +110,22 @@ class Engineer(handoff.Reader):
             "written": line.get("written"), "date": line.get("date"), "valid": line.get("valid"),
             "replaces": replaces,
             "sources": [self.source(loc["vault"], s) for s in line["sources"]],
-            "anchors": [{"anchor": a["anchor"], "drift": a["drift"]} for a in line["anchors"]],
+            "anchors": [self.pinned(a) for a in line["anchors"]],
         }
 
+    def answer(self, question):
+        self.siblings = {}      # like the notes, asked for again with each question
+        return super().answer(question)
+
     def pages(self, args):
-        """Every hit of one search."""
+        """Every hit of one search that looked at everything it was asked to."""
         hits = []
         for _ in range(handoff.MAX_PAGES):
             body = self.call("search", args)
+            short = [k for k in ("partial", "unindexed", "skipped", "match") if body.get(k)]
+            if short:
+                raise RuntimeError("search %s was not complete: %s" % (
+                    json.dumps(args), json.dumps({k: body[k] for k in short})))
             hits += body["hits"]
             if not body["more"]:
                 return hits
@@ -110,25 +133,35 @@ class Engineer(handoff.Reader):
         raise RuntimeError("search still had more after %d pages: %s" % (handoff.MAX_PAGES, json.dumps(args)))
 
     def kinds(self, query, of):
-        """category -> the ids of the lines of that category that hold the query's words, and
-        the server's own count of each category."""
-        found = {kind: sorted(h["loc"]["line_id"] for h in self.pages(
-            {"query": query, "scope": ["notes"], "kind": [kind], "limit": 50}) if "line_id" in h["loc"])
-            for kind in of}
+        """For each category: the ids of the lines the server gives for it that hold the
+        query's words, and whatever else it gives, which should be nothing. Then the
+        server's own count of each category."""
+        lines, strays = {}, {}
+        for kind in of:
+            hits = self.pages({"query": query, "scope": ["notes"], "kind": [kind], "verbosity": "detailed",
+                               "limit": 50})
+            typed = [h for h in hits if "line_id" in h["loc"] and h["line"]["category"] == kind]
+            lines[kind] = sorted(h["loc"]["line_id"] for h in typed)
+            strays[kind] = sorted(json.dumps(h["loc"], sort_keys=True) for h in hits if h not in typed)
         body = self.call("search", {"query": query, "scope": ["notes"], "group_by": "kind"})
         # Hits in source files have no category; their group has the empty key.
-        return {"lines": found, "counts": {g["key"]: g["count"] for g in body["groups"] if g["key"]}}
+        return {"lines": lines, "strays": strays,
+                "counts": {g["key"]: g["count"] for g in body["groups"] if g["key"]}}
 
     def phrase(self, phrase, repository):
         """Where a phrase is, word for word: in which source files and note lines, and in
-        which commits of the mirror, by message or by diff."""
+        which commits of the mirror, by message and by diff."""
         notes = self.pages({"query": phrase, "mode": "literal", "scope": ["notes"], "limit": 50})
-        git = self.pages({"query": phrase, "mode": "literal", "scope": ["commits", "diffs"],
-                          "repo": [repository], "limit": 50})
+        git = {scope: self.pages({"query": phrase, "mode": "literal", "scope": [scope], "repo": [repository],
+                                  "limit": 50}) for scope in ("commits", "diffs")}
+        places = [json.dumps(h["loc"], sort_keys=True) for h in notes]
+        if len(set(places)) != len(places):
+            raise RuntimeError("search gave one place twice for %r: %s" % (phrase, sorted(places)))
         return {
-            "sources": sorted(h["loc"]["note"] for h in notes if h["loc"]["note"].startswith("sources/")),
+            "sources": sorted({h["loc"]["note"] for h in notes if h["loc"]["note"].startswith("sources/")}),
             "lines": sorted(h["loc"]["line_id"] for h in notes if "line_id" in h["loc"]),
-            "commits": sorted({h["loc"]["commit"] for h in git}),
+            "messages": sorted({h["loc"]["commit"] for h in git["commits"]}),
+            "diffs": sorted({h["loc"]["commit"] for h in git["diffs"]}),
         }
 
     def has_commit(self, repository, commit):
@@ -150,15 +183,19 @@ def main():
     try:
         server.handshake(task["client"]["name"], task["client"]["version"])
         engineer = Engineer(server)
-        answers = []
-        for q in task["questions"]:
-            lines, held, passed_over = engineer.answer(q)
-            answers.append({"lines": lines, "held": held, "passed_over": passed_over, "calls": engineer.calls})
-        engineer.calls = []
-        out = {"answers": answers,
-               "kinds": engineer.kinds(task["kinds"]["query"], task["kinds"]["of"]),
-               "phrases": {p: engineer.phrase(p, task["repository"]) for p in task["phrases"]},
-               "commits": {c: engineer.has_commit(task["repository"], c) for c in task["commits"]}}
+        out = {}
+        if "questions" in task:
+            out["answers"] = []
+            for q in task["questions"]:
+                lines, held, passed_over = engineer.answer(q)
+                out["answers"].append({"lines": lines, "held": held, "passed_over": passed_over,
+                                       "calls": engineer.calls})
+        if "probes" in task:
+            probes = task["probes"]
+            engineer.calls, engineer.notes = [], {}
+            out["kinds"] = engineer.kinds(probes["kinds"]["query"], probes["kinds"]["of"])
+            out["phrases"] = {p: engineer.phrase(p, probes["repository"]) for p in probes["phrases"]}
+            out["commits"] = {c: engineer.has_commit(probes["repository"], c) for c in probes["commits"]}
     finally:
         code = server.close()
         timer.cancel()
