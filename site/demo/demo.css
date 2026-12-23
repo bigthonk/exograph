@@ -33,7 +33,6 @@ section { padding: clamp(20px, 3vw, 32px); }
   border-radius: 18px;
   display: flex;
   flex-direction: column;
-  container-type: inline-size;
 }
 .switch { display: flex; padding: 4px; border-radius: 12px; background: var(--code); }
 .switch button { flex: 1; font-size: 14px; padding: 0 4px; }
@@ -46,7 +45,7 @@ section { padding: clamp(20px, 3vw, 32px); }
 }
 #answer { padding: 28px 0; }
 #context { color: var(--thread); }
-#day { font-size: min(76px, 17cqi); margin: 4px 0; }
+#day { font-size: 2.75rem; overflow-wrap: anywhere; margin: 4px 0; }
 .reason {
   margin-top: 24px;
   border-top: 1px dashed var(--thread);

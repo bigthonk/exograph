@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { test } from 'node:test';
 
 const require = createRequire(new URL('../../ui/package.json', import.meta.url));
-const { chromium } = require('@playwright/test');
+const { chromium, expect } = require('@playwright/test');
 const { default: AxeBuilder } = require('@axe-core/playwright');
 const demo = new URL('index.html', import.meta.url);
 const home = new URL('../index.html', demo);
@@ -40,8 +40,10 @@ for (const [width, height, colorScheme] of [
       if (!assets.has(r.url())) errors.push(r.url());
     });
     await page.goto(demo.href);
+    const homeLink = page.getByRole('link', { name: 'Exograph', exact: true });
+    assert.ok(await homeLink.isVisible());
     const brand = await identity(page);
-    await page.getByRole('link', { name: 'Exograph', exact: true }).click();
+    await homeLink.click();
     assert.equal(page.url(), home.href);
     assert.deepEqual(brand, await identity(page));
     await page.getByRole('link', { name: 'Try it in your browser' }).first().click();
@@ -119,9 +121,24 @@ for (const [width, height, colorScheme] of [
     await install.click();
     assert.equal(page.url(), home.href + '#install');
     assert.ok(await page.locator('section#install').isVisible());
+    await expect(page.locator('section#install h2')).toBeInViewport();
     assert.deepEqual(errors, []);
   });
 }
+
+test('the launch day stays legible as the viewport narrows', async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ offline: true, viewport: { width: 640, height: 800 } });
+  await page.goto(demo.href);
+  const day = page.locator('#day');
+  const size = () => day.evaluate(el => getComputedStyle(el).fontSize);
+  const initial = await size();
+  // At 200% browser zoom a 640px window has a 320 CSS pixel viewport.
+  await page.setViewportSize({ width: 320, height: 400 });
+  assert.equal(await size(), initial);
+  assert.ok(await day.evaluate(el => el.scrollWidth <= el.clientWidth));
+});
 
 test('an incomplete copy shows recovery instructions', async t => {
   const browser = await chromium.launch();
