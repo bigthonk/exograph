@@ -67,8 +67,8 @@ class Answers(unittest.TestCase):
                         rows = f.read().split("\n")
                     quote = rows[receipt["line"] - 1]
                     self.assertEqual(receipt["quote"], quote)
-                    self.assertEqual([receipt["line"]] + receipt["copies"],
-                                     [n for n, row in enumerate(rows, 1) if row == quote])
+                    self.assertEqual([(x["line"], x["quote"]) for x in [receipt] + receipt["copies"]],
+                                     [(n, row) for n, row in enumerate(rows, 1) if row.strip() == quote.strip()])
                     stamp = re.search(r"^- \[(\w+)\].* #(\w+)(?: \(by:(\w+) .*)?$", quote)
                     self.assertEqual((receipt["category"], receipt["provenance"]), stamp.group(1, 2))
                     who = stamp.group(3) or "alice"   # unstamped lines are the note author's
@@ -146,6 +146,7 @@ class Answers(unittest.TestCase):
             answer = ask(CASES[name])
             for receipt in answer["current"] + answer["previous"]:
                 self.assertEqual(len(receipt["copies"]), 1)
+                self.assertEqual(receipt["copies"][0]["quote"].strip(), receipt["quote"])
                 self.assertTrue(receipt["has_source"])
             self.assertEqual(answer["previous"][0]["replaced_by"], [answer["current"][0]["id"]])
             self.assertIn("line 22, and the same again on line 23", "\n".join(ca.show(answer)))
@@ -267,23 +268,62 @@ class Trust(unittest.TestCase):
         with self.assertRaises(ca.Moved):
             ask(self.case, Changed(change), waits=(0, 0))
 
-    def test_places_that_do_not_hold_the_line_are_refused(self):
-        def nowhere(tool, args, body):
-            if tool == "search" and args.get("mode") == "literal":
-                body["hits"] = []
+    def assert_whole_note_refused(self, change):
+        """Refused when `change` is made to the lines that a whole note is read to hold."""
+        def whole(tool, args, body):
+            if tool == "read" and "max_lines" in args and args["note"].endswith("quay.md"):
+                change(body)
+        self.assert_refused("line-written-twice", whole)
 
-        def moved(tool, args, body):
-            if tool == "search" and args.get("mode") == "literal":
-                for hit in body["hits"]:
-                    hit["loc"]["checksum"] = "sha256:" + "0" * 64
-        self.assert_refused("changed-wording", nowhere)
-        self.assert_refused("changed-wording", moved)
+    def test_a_whole_note_that_disagrees_with_the_lines_read_is_refused(self):
+        def daily(body):
+            return [x for x in body["lines"] if x["loc"]["lines"][0] in (22, 23)]
 
-    def test_a_search_for_places_that_is_cut_short(self):
-        def change(tool, args, body):
-            if tool == "search" and args.get("mode") == "literal":
-                body.update(hits=[], partial=True)
-        self.assert_incomplete(ask(self.case, Changed(change)))
+        def without_a_place(body):   # the search saw the line there
+            body["lines"].remove(daily(body)[1])
+
+        def another_place(body):
+            body["lines"].append({**daily(body)[0], "loc": {**daily(body)[0]["loc"], "lines": [24, 24]}})
+
+        def no_replacement(body):
+            for line in daily(body):
+                line.pop("superseded_by")
+
+        def moved(body):
+            body["loc"]["checksum"] = "sha256:" + "0" * 64
+        for change in (without_a_place, another_place, no_replacement, moved):
+            with self.subTest(change.__name__):
+                self.assert_whole_note_refused(change)
+
+    def test_a_long_note_is_read_in_pages(self):
+        class Paged:
+            """Whole notes come `size` lines at a time; more lines than that are cut short."""
+            replay, asked = Replay(RESPONSES), []
+
+            def __init__(self, size):
+                self.size = size
+
+            def call(self, tool, args):
+                if "max_lines" not in args:
+                    return self.replay.call(tool, args)
+                self.asked.append(args["max_lines"])
+                rest = {k: v for k, v in args.items() if k != "lines"}
+                ok, body = self.replay.call(tool, {**rest, "max_lines": ca.NOTE_LINES})
+                if args["max_lines"] > self.size:
+                    return ok, {**body, "text": "", "lines": [], "cut": True}
+                rows = body["text"].split("\n")
+                first = args.get("lines", [1])[0]
+                last = first + args["max_lines"] - 1
+                if last < len(rows):
+                    body.update(truncated=True, next=[last + 1, len(rows)])
+                body.update(text="\n".join(rows[first - 1:last]) + "\n", lines=[
+                    x for x in body["lines"] if first <= x["loc"]["lines"][0] <= last])
+                return ok, body
+        case = CASES["line-written-twice"]
+        self.assertEqual(ask(case, Paged(12)), ask(case))
+        self.assertEqual(ask(case, Paged(400)), ask(case))
+        self.assert_incomplete(ask(case, Paged(0)))
+        self.assert_incomplete(ask(case, Paged(1)))   # more pages than the limit
 
     def test_a_quote_that_is_not_the_line_is_refused(self):
         def change(tool, args, body):

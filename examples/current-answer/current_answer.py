@@ -23,6 +23,7 @@ from tool_client import Replay, Session
 
 PAGE = 50          # hits per page: detailed hits of long lines stay under the answer cap
 MAX_PAGES = 20     # pages read of one search
+NOTE_LINES = 400   # lines per page of a note read whole; fewer when they are long
 MAX_LINES = 200    # observation lines read for one answer
 RETRY_WAITS = (0.5, 1, 2, 4)   # the index follows a write within about 5 seconds
 
@@ -40,7 +41,7 @@ REASONS = {
     "no_vault": "this caller can read no such vault; check --as and --vault",
     "leads_only": "no recorded line matches every word; what does match is listed as leads",
     "unconfirmed": "only lines nobody stated or endorsed match",
-    "unconfirmed_replacement": "a stated line was replaced only by one nobody stated or endorsed",
+    "unconfirmed_replacement": "a line that counts was replaced only by one nobody stated or endorsed",
     "indirect": "the one line that holds is tied to the match only by an objection, an inference or a planned change",
     "undated": "a matching line does not say when it holds",
     "not_yet": "the matching lines start later",
@@ -158,6 +159,8 @@ class Reader:
         self.lines = {}
         self.checksums = dict(checksums)
         self.titles = {}
+        self.notes = {}
+        self.seen_at = {}
         self.replaced_in_search = {}
         self.full = False
         self.vaults = None
@@ -169,6 +172,8 @@ class Reader:
         return body
 
     def same(self, loc):
+        if "line_id" in loc:
+            self.seen_at.setdefault(key_of(loc), set()).add(loc["lines"][0])
         known = self.checksums.setdefault(note_of(loc), loc["checksum"])
         if known != loc["checksum"]:
             raise Moved(note_of(loc))
@@ -246,21 +251,39 @@ class Reader:
         self.lines[key] = line
         return line
 
+    def observations(self, loc):
+        """(line number, exact text, line) for each observation line of a note."""
+        if note_of(loc) not in self.notes:
+            found, size = [], NOTE_LINES
+            args = {"vault": loc["vault"], "note": loc["note"], "verbosity": "detailed"}
+            for _ in range(MAX_PAGES):
+                body = self.call("read", {**args, "max_lines": size})
+                self.same(body["loc"])
+                if body.get("cut") and size > 1:   # too much for one answer
+                    size //= 2
+                    continue
+                rows = dict(enumerate(body["text"].split("\n"), args.get("lines", [1])[0]))
+                found += [(o["loc"]["lines"][0], rows.get(o["loc"]["lines"][0], "").rstrip("\r"), o)
+                          for o in body.get("lines") or []]
+                if body.get("cut") or not body["truncated"]:
+                    self.full |= bool(body.get("cut"))
+                    break
+                args["lines"] = body["next"]
+            else:
+                self.full = True
+            self.notes[note_of(loc)] = found
+        return self.notes[note_of(loc)]
+
     def places(self, line):
-        """Every line number the line is written at. Equal lines of a note share an id, and
-        what is said of one is said of each (contract 4.4), but links name only the first."""
-        loc = line.obs["loc"]
-        hits, whole = self.pages("search", {
-            "query": re.sub(r"^\s*- ", "", line.quote).rstrip(), "mode": "literal", "case_sensitive": True,
-            "scope": ["notes"], "vault": [loc["vault"]], "path": loc["note"], "limit": PAGE}, "hits")
-        self.full |= not whole
-        found = [hit["loc"] for hit in hits if "line_id" in hit["loc"] and key_of(hit["loc"]) == line.key]
-        for same in found:
-            self.same(same)
-        numbers = sorted({same["lines"][0] for same in found})
-        if whole and loc["lines"][0] not in numbers:
+        """(line number, exact text) wherever the line is written. The lines of a note that
+        are equal but for space at their ends share an id, and what is said of one is said
+        of each (contract 4.4), but links name only the first."""
+        found = [(at, text, o) for at, text, o in self.observations(line.obs["loc"]) if key_of(o["loc"]) == line.key]
+        if any(line_id(text) != o["loc"]["line_id"] or {**o, "loc": 0} != {**line.obs, "loc": 0} for _, text, o in found):
             raise Moved(line.key)
-        return numbers or loc["lines"][:1]
+        if not self.full and not self.seen_at[line.key] <= {at for at, _, _ in found}:
+            raise Moved(line.key)
+        return [(at, text) for at, text, _ in found]
 
     def read_all(self, locs):
         return [line for line in map(self.line, locs) if line]
@@ -445,12 +468,12 @@ class Answer:
                 or line.start is None and bool(line.contradicts or line.replaces))
 
     def rivals(self, claims):
-        """The keys of the matches that, stated or not, claim something else than `claims`,
-        the confirmed lines that hold. They share a category with one of `claims` that the
-        matches lead to, or with a line it goes back to, and are none of these."""
+        """The keys of the lines that, stated or not, dispute `claims`, the confirmed lines
+        that hold, if they hold too. They are the lines that one of `claims` the matches lead
+        to goes back to by replacements, and the matches of the same category as any of these."""
         history = self.closure([x for x in claims if x.key in self.answers], lambda x: x.replaces)
         kinds = {x.obs["category"] for x in history.values()}
-        return {x.key for x in self.seeds if x.obs["category"] in kinds and x.key not in history}
+        return set(history) | {x.key for x in self.seeds if x.obs["category"] in kinds}
 
     def _sort(self):
         self.leads += [{"loc": x.obs["loc"]} for x in self.seeds if x.obs["category"] == "endorsed"]
@@ -512,11 +535,12 @@ class Answer:
     def receipt(self, line):
         obs, loc = line.obs, line.obs["loc"]
         sources = list(self.sources(line))
-        places = self.reader.places(line)
+        places = self.reader.places(line) or [(loc["lines"][0], line.quote)]   # none when cut short
         anchors = [{"anchor": a["anchor"], "drift": a["drift"]} for a in obs["anchors"]]
         return {
-            "id": line.key, "vault": loc["vault"], "note": loc["note"], "line": places[0], "copies": places[1:],
-            "checksum": loc["checksum"], "quote": line.quote, "category": obs["category"],
+            "id": line.key, "vault": loc["vault"], "note": loc["note"], "line": places[0][0],
+            "copies": [{"line": at, "quote": text} for at, text in places[1:]],
+            "checksum": loc["checksum"], "quote": places[0][1], "category": obs["category"],
             "provenance": obs["provenance"],
             "by": {k: obs["author"][k] for k in ("actor", "kind", "chain")},
             "written": obs.get("written"), "from": line.start, "to": self.last(line),
@@ -644,7 +668,7 @@ def show_line(receipt, indent):
         said += ", endorsed by %s" % by["actor"]
     place = "%(vault)s:%(note)s line %(line)d" % receipt
     if receipt["copies"]:
-        place += ", and the same again on line %s" % ", ".join(map(str, receipt["copies"]))
+        place += ", and the same again on line %s" % ", ".join(str(x["line"]) for x in receipt["copies"])
     rows = [receipt["quote"],
             "  at: " + place,
             "  by: %s (%s), %s; %s" % (receipt["by"]["actor"], receipt["by"]["kind"], said, span)]

@@ -5,7 +5,8 @@
 
 eval/current asks which policy applies on a day, eval/disagreement whether anyone replaced
 a decision. Each has its own fixture and its own answer key, and neither knows this client.
-Every line of a key must turn up in the right list, with its exact place, text and dates.
+Every line of a key must turn up in the right list, with its exact place, text, dates and
+replacements, and for eval/disagreement all else the key says of it that a receipt holds.
 """
 
 import argparse
@@ -30,8 +31,8 @@ LISTS = ("current", "previous", "upcoming", "unconfirmed", "undated")
 
 def cited(answer, name):
     """The lines of one list, an entry for each place the line is written at."""
-    return sorted(((x["vault"] + "/" + x["note"], line, x["checksum"], x["quote"], x["from"], x["to"])
-                   for x in answer[name] for line in [x["line"]] + x["copies"]))
+    return sorted((x["vault"] + "/" + x["note"], at["line"], x["checksum"], at["quote"], x["from"], x["to"])
+                  for x in answer[name] for at in [x] + x["copies"])
 
 
 def check(label, got, want):
@@ -61,14 +62,25 @@ def ask_current(session):
             label = "%s on %s" % (case["query"], on)
             check(label + " key", sorted("%s:%d" % x[:2] for x in want["current"]),
                   sorted(row.get("conflict") or row["effective"]))
-            check_lists(label, current_answer(session, case["query"], on),
-                        "disputed" if "conflict" in row else "current", want)
+            answer = current_answer(session, case["query"], on)
+            check_lists(label, answer, "disputed" if "conflict" in row else "current", want)
+            receipts = [x for name in LISTS for x in answer[name]]
+            place = {x["id"]: "%(vault)s/%(note)s:%(line)d" % x for x in receipts}
+            check(label + " replacements", {place[x["id"]]: [place[by] for by in x["replaced_by"]]
+                                            for x in receipts if x["replaced_by"]}, case["superseded_by"])
             asked += 1
     return asked
 
 
 def ask_disagreement(session, key):
-    """The five ferries. An endorsement is a review of a line, so it is a lead, not a claim."""
+    """The five ferries. An endorsement is no claim, and an agent's confirms nothing, so the
+    client gives only the place of the one there is, as a lead."""
+    def ids(locs):
+        return ["%s:%s#^%s" % (x["vault"], x["note"], x["line_id"]) for x in locs]
+
+    def points(x, name):
+        return ids(edge["to"] for edge in x["edges"] if edge["name"] == name)
+
     def row(x):
         return ("org/" + x["loc"]["note"], x["loc"]["lines"][0], x["loc"]["checksum"], x["quote"],
                 x["valid"]["from"], x["valid"].get("to"))
@@ -79,10 +91,15 @@ def ask_disagreement(session, key):
         known = {x["quote"]: x for name in ("current", "previous") for x in want[name]}
         for receipt in answer["current"] + answer["previous"]:
             line = known[receipt["quote"]]
-            check(ferry + " author", receipt["by"]["actor"], line["author"]["actor"])
-            check(ferry + " source", receipt["sources"], [
-                {"target": x["target"], "at": x["at"], "resolved": True,
-                 "file": {k: line["source"][k] for k in ("vault", "note", "checksum")}} for x in line["sources"]])
+            told = {
+                "id": ids([line["loc"]])[0], "category": line["category"], "provenance": line["provenance"],
+                "by": {k: line["author"][k] for k in ("actor", "kind", "chain")}, "written": line["written"],
+                "replaces": points(line, "supersedes"), "contradicts": points(line, "contradicts"),
+                "replaced_by": ids(line.get("superseded_by", [])), "endorsed_by": [], "has_source": True,
+                "sources": [{"target": x["target"], "at": x["at"], "resolved": True,
+                             "file": {k: line["source"][k] for k in ("vault", "note", "checksum")}}
+                            for x in line["sources"]]}
+            check(ferry + " receipt", {k: receipt[k] for k in told}, told)
         for review in want["reviews"]:
             check(ferry + " review", review["loc"] in answer["leads"], True)
     return len(key)

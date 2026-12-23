@@ -69,18 +69,20 @@ class Model:
         return {"hits": hits, "more": False, "vaults": ["org"]}
 
     def read(self, args):
-        at = args["lines"][0]
-        line = self.rows[at - 1]
+        span = args.get("lines") or [1, len(self.rows)]
+        rows = [(at, self.rows[at - 1]) for at in range(span[0], span[1] + 1)]
+        return {"loc": {"vault": "org", "note": "n.md", "checksum": "c", "lines": span}, "truncated": False,
+                "text": "".join(line.text + "\n" for _, line in rows),
+                "lines": [self.observation(at, line) for at, line in rows]}
+
+    def observation(self, at, line):
         points = POINTS.get(line.category)
-        return {"loc": {k: v for k, v in self.loc(line, at).items() if k != "line_id"},
-                "text": line.text + "\n", "truncated": False, "lines": [{
-                    "loc": self.loc(line, at), "category": line.category, "provenance": line.provenance,
-                    "author": {"actor": line.kind, "kind": line.kind, "chain": [line.kind]},
-                    "written": line.start, "valid": self.valid(line),
-                    "sources": [], "anchors": [],
-                    "pointers": [{"type": points, "target": "N", "line_id": t.id, "resolved": True}
-                                 for t in line.targets],
-                    "superseded_by": [self.loc(x) for x in self.into(line, "supersedes")]}]}
+        return {"loc": self.loc(line, at), "category": line.category, "provenance": line.provenance,
+                "author": {"actor": line.kind, "kind": line.kind, "chain": [line.kind]},
+                "written": line.start, "valid": self.valid(line), "sources": [], "anchors": [],
+                "pointers": [{"type": points, "target": "N", "line_id": t.id, "resolved": True}
+                             for t in line.targets],
+                "superseded_by": [self.loc(x) for x in self.into(line, "supersedes")]}
 
     def links(self, args):
         line = next(x for x in self.lines if x.id == args["line_id"])
@@ -217,7 +219,8 @@ class Properties(unittest.TestCase):
                     self.assertFalse(truth.confirmed(other) and "apple" in other.text,
                                      self.vault + "\nagainst\n" + other.text)
                     history = truth.history(alone)
-                    if "apple" in other.text and "apple" in alone.text and other not in history:
+                    self.assertNotIn(other, history, self.vault + "\nagainst\n" + other.text)
+                    if "apple" in other.text and "apple" in alone.text:
                         self.assertNotIn(other.category, [x.category for x in history],
                                          self.vault + "\nagainst\n" + other.text)
                         beside += 1
@@ -230,8 +233,9 @@ class Properties(unittest.TestCase):
             twice = ask(lines, again=again)
             for name in ("current", "previous", "upcoming", "unconfirmed", "undated"):
                 for receipt in twice[name]:
-                    self.assertEqual(receipt["copies"], [len(lines) + n for n, x in enumerate(again, 1)
-                                                         if receipt["id"].endswith(x.id)], self.vault)
+                    self.assertEqual(receipt["copies"], [
+                        {"line": len(lines) + n, "quote": x.text} for n, x in enumerate(again, 1)
+                        if receipt["id"].endswith(x.id)], self.vault)
                     receipt["copies"] = []
             self.assertEqual({**twice, "leads": None}, {**answer, "leads": None}, self.vault)
 
@@ -256,14 +260,15 @@ class Properties(unittest.TestCase):
                         self.assertEqual(ids, [alone.id], self.vault + "\nasked for\n" + line.text)
         self.assertGreater(seen, VAULTS // 20)
 
-    def test_what_is_no_rival(self):
+    def test_what_is_a_rival(self):
         def line(category, words, provenance, day, *targets):
             return Line(category, words, provenance, "ai", "2026-12-0%d" % day, None, list(targets))
-        first = line("fact", "apple", "inferred", 1)   # a line the answer goes back to
+        first = line("fact", "apple", "inferred", 1)
         planned = line("supersedes", "pear", "inferred", 7, first)
         withdrawn = line("supersedes", "apple", "stated", 5, planned)
-        answer = ask([first, planned, withdrawn])
-        self.assertEqual((answer["state"], len(answer["unconfirmed"])), ("current", 1))
+        for words in ("apple", withdrawn.words):   # the first line holds again, whatever the words
+            answer = ask([first, planned, withdrawn], words)
+            self.assertEqual((answer["state"], len(answer["current"])), ("disputed", 2))
         seen = line("endorsed", "plum", "stated", 2, first)   # a line that the matches do not lead to
         other = line("fact", "pear", "stated", 2)
         joint = line("supersedes", "pear", "stated", 3, seen, other)
