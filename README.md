@@ -80,12 +80,12 @@ what it rests on: a source, or, as here, a plain note that there is none beyond 
 word. [How to read a line](docs/GUIDE.md#read-a-line) has examples with sources and code.
 
 - **Your data stays on your disk,** in `~/exograph` unless you chose another folder, as
-  Markdown in git repositories. There is no account, no hosted service and no model inside. The search index is a cache you can
-  delete and rebuild.
+  Markdown in git repositories. There is no account, no hosted service and no model inside.
+  The search index is a cache you can delete and rebuild.
 - **Your assistant sees what it reads.** What Exograph returns goes to that assistant's
   model provider, like the rest of your conversation.
-- **Commits are yours to make.** The server writes the files and, on your own machine,
-  never commits them.
+- **Commits are yours to make.** Set up by `init`, the server writes the files and
+  never commits them. Only [hosted mode](docs/GUIDE.md#the-eight-tools) commits.
 
 ## Try it in your browser
 
