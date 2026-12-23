@@ -835,6 +835,14 @@ def depart(binary, root, seen, callers):
           "a later member reads them, identical after rebuild")
 
 
+def check_rewritten(label, page, shown, first, second):
+    """The rewritten line as a reader is served it: one line of that id, which is the
+    line as previewed, whole, with nothing added to it and the FIRST write's id."""
+    check(f"{label} reads the one line as the first write's",
+          [line for line in page["lines"] if line["loc"]["line_id"] == shown.line_id],
+          [expected_line(shown, {**second, "write_id": first["write_id"]})])
+
+
 def written_twice(binary, root):
     """Why the preview blocks a line the write log already holds. Today a line that
     was written in a working session, edited out by hand and written again in a
@@ -894,11 +902,9 @@ def written_twice(binary, root):
     for chain in readers:
         with session(binary, root, chain) as server:
             page = read_team(server)
-            # The line as previewed, whole, with nothing added to it but the first
-            # write's id in place of the second's.
-            check(f"{chain} reads the one line as the first write's",
-                  [line for line in page["lines"] if line["loc"]["line_id"] == shown.line_id],
-                  [expected_line(shown, {**second, "write_id": first["write_id"]})])
+            check_rewritten(chain, page, shown, first, second)
+            if chain == ("bob",):
+                bobs = page
             check(f"{chain} reads the note whole", (page["text"].encode(), page["truncated"]),
                   (edited + written, False))
             links = call(server, "links", {"vault": TEAM, "note": NOTE, "direction": "out",
@@ -920,9 +926,16 @@ def written_twice(binary, root):
     # a source of the line, are caught.
     must_fail("a cut answer", lambda: check_uncut("control", [{"edges": [], "more": False,
                                                               "cut": True}]), "nothing cut")
-    served = expected_line(shown, {**second, "write_id": first["write_id"]})
-    must_fail("a private source on the line", lambda: check("control", [{**served, "sources": [
-        {"target": "person/alice/" + NOTE, "resolved": False}]}], [served]), "control")
+    # The same check, on Bob's own answer with one thing changed in the line.
+    for change in ({"sources": [{"target": "person/alice/" + NOTE, "resolved": False}]},
+                   {"write_id": second["write_id"]}, {"unsourced": "one-to-one with Dana"}):
+        wrong = {**bobs, "lines": [{**line, **change} if line["loc"]["line_id"] == shown.line_id
+                                   else line for line in bobs["lines"]]}
+        must_fail("a rewritten line that is not the one previewed", lambda: check_rewritten(
+            "control", wrong, shown, first, second), "control reads the one line")
+    must_fail("the rewritten line twice", lambda: check_rewritten("control", {
+        **bobs, "lines": bobs["lines"] + bobs["lines"][-1:]}, shown, first, second),
+        "control reads the one line")
     print("  written twice: a line edited out and written again is served as the first "
           "write's, which the preview blocks")
 

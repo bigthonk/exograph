@@ -452,7 +452,11 @@ class Destination(Root):
         for text in (entry[:-5], "\ufeff" + entry, json.dumps({"lines": [" " + LINE]}),
                      json.dumps({"lines": LINE}), json.dumps({"order": (1 << 53) - 1}),
                      json.dumps(LINE), "12", "null",
-                     '{"padding": ' + "7" * 5000 + ', "lines": ["- [a] x"]}'):
+                     '{"padding": ' + "7" * 5000 + ', "lines": ["- [a] x"]}',
+                     # Not JSON to its end: nothing in it counts, the line and the
+                     # order included.
+                     entry + "junk", entry + entry, '{"order": 9007199254740992}junk',
+                     '{"a": ' + entry + ", junk}"):
             # A torn line and a line after a byte-order mark are no JSON, and the
             # server takes neither as a write. Space before a line is another line.
             log.write_text(text + "\n")
@@ -501,8 +505,17 @@ class Destination(Root):
                 # Closed above the author records too, it is the record check that blocks.
                 self.assertIn("already holds an author record" if closed == internal
                               else "is not the write log the server keeps", shown.blocks[0])
-            # `.exograph` with no `writes` and no `authors` in it at all.
+            # `writes` with nothing in it, under an open `.exograph`.
             log.parent.rmdir()
+            log.parent.parent.chmod(0o600)
+            self.assertEqual((os.access(internal, os.X_OK), os.listdir(log.parent.parent)),
+                             (True, []))
+            shown = preview(self.root, DRAFT)
+            log.parent.parent.chmod(0o700)
+            self.assertEqual((shown.ok, shown.request), (False, None))
+            self.assertIn("is not the write log the server keeps", shown.blocks[0])
+            self.assertEqual(preview(self.root, DRAFT).line, LINE, "the control: open again")
+            # `.exograph` with no `writes` and no `authors` in it at all.
             log.parent.parent.rmdir()
             shutil.rmtree(internal / "authors")
             self.assertEqual((os.listdir(internal), preview(self.root, DRAFT).line), ([], LINE))

@@ -473,9 +473,10 @@ def logged(root, vault):
     the server keeps (a link, a pipe, a file where it keeps a directory, a directory
     that cannot be entered, a name that differs only in case, bytes that are not
     UTF-8), so that it may read another log than this or refuse the write; a line that
-    is a JSON list, which the server can read as an entry with its fields in order; or
-    a write order with no number left. A line that is no JSON is no write to the server
-    either. A number too long to be a write order is read as the largest one."""
+    is a JSON list, which the server can read as an entry with its fields in order; a
+    write order with no number left; or a line nested deeper than this reader follows.
+    A line that is not JSON to its end is no write to the server either, and nothing
+    in it counts. A number too long to be a write order is read as the largest one."""
     held = directory_of(root, "vaults", *vault.split("/"))
     for name in (".exograph", "writes"):
         if held is None or not os.access(held, os.R_OK | os.X_OK):
@@ -490,13 +491,8 @@ def logged(root, vault):
         return None
     lines = set()
 
-    def take(pairs):
-        for key, value in pairs:
-            if key == "lines" and isinstance(value, list):
-                lines.update(line.rstrip(SPACE) for line in value if isinstance(line, str))
-            if key == "order" and isinstance(value, (int, float)) and value >= MAX_ORDER:
-                raise OverflowError
-        return None
+    class Pairs(list):
+        """A JSON object, as its pairs: a name given twice is kept twice."""
 
     try:
         with os.scandir(held) as months:
@@ -511,14 +507,31 @@ def logged(root, vault):
                         for entry in read_file(file).decode("utf-8").split("\n"):
                             try:
                                 value = json.loads(
-                                    entry.strip(SPACE), object_pairs_hook=take,
+                                    entry.strip(SPACE), object_pairs_hook=Pairs,
                                     parse_int=lambda digits: (
                                         int(digits) if len(digits) < 18 else MAX_ORDER))
                             except json.JSONDecodeError:
                                 continue  # The server takes no such line as a write.
-                            if isinstance(value, list):
+                            if not isinstance(value, (Pairs, list)):
+                                continue  # Nor a number, a string or null.
+                            if not isinstance(value, Pairs):
                                 return None
-    except (OSError, ValueError, OverflowError, RecursionError):
+                            # Only a line that is JSON to its end is looked into.
+                            parts = [value]
+                            while parts:
+                                part = parts.pop()
+                                if not isinstance(part, Pairs):
+                                    parts += part if isinstance(part, list) else []
+                                    continue
+                                for key, held in part:
+                                    if key == "lines" and type(held) is list:
+                                        lines.update(line.rstrip(SPACE) for line in held
+                                                     if isinstance(line, str))
+                                    if (key == "order" and isinstance(held, (int, float))
+                                            and held >= MAX_ORDER):
+                                        return None
+                                    parts.append(held)
+    except (OSError, ValueError, RecursionError):
         return None
     return lines
 
