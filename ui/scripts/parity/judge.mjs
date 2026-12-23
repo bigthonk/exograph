@@ -1,9 +1,42 @@
 // What a parity run means: the evidence in the binary's own bytes (the commit and the
 // platform it was built for), and the verdict on each journey of ui/e2e/parity.json.
 // No processes and no files here; ../parity.mjs runs them, judge.test.mjs checks this.
+//
+// A report is committed, so it holds no text of a program or a browser: only text of the
+// matrix and of this file, counts, commits, and versions of a fixed form.
 
 /** The two ways a person reaches the UI, as Playwright's projects name them. */
 export const MODES = ['local', 'hosted'];
+
+/** The test file in tests/ whose tests run the binary as a process. */
+export const ACCEPTANCE = 'ui_acceptance';
+
+/** Why a check did not pass. A report says the code; docs/ui/PARITY.md explains each. */
+export const REASONS = /** @type {const} */ ([
+  'failed',
+  'timed-out',
+  'no-result',
+  'odd-exit',
+  'not-started',
+  'other-program',
+  'not-in-suite',
+  'list-unreadable',
+]);
+
+/** What can be wrong with a run besides its checks. */
+export const PROBLEMS = {
+  'dirty-checkout': 'the checkout has uncommitted changes',
+  'unknown-target': 'the target is not in ui/e2e/parity.json',
+  'unknown-mode': 'a journey in ui/e2e/parity.json has a mode that does not exist',
+  'omission-over': 'an omission is over, remove it',
+  'list-unreadable': 'the suite does not say which tests it holds',
+  'not-in-matrix': 'tests of the suite that ui/e2e/parity.json lacks',
+  'not-in-suite': 'ui/e2e/parity.json names a test the suite does not hold',
+  'setup-failed': 'the binary does not serve the whole UI in this mode',
+  'no-report': 'the browser journeys left no report',
+  'browser-error': 'errors of Playwright outside a journey',
+  'browser-exit': 'Playwright ended in a way no journey explains',
+};
 
 /**
  * @typedef {{ file: string, title: string, areas: string[], mode?: string }} Journey
@@ -16,9 +49,22 @@ export const MODES = ['local', 'hosted'];
  *   missing: Array<{ area: string, what: string, checked_by: string }>,
  *   omissions: Omission[],
  * }} Matrix
- * @typedef {{ status: 'passed' | 'failed' | 'not run', reason?: string }} Outcome
- * @typedef {Outcome & { key: string, name: string, how: string, areas: string[], omission?: Omission }} Item
- * @typedef {{ items: Item[], failed: Item[], omitted: Item[], problems: string[] }} Verdict
+ * @typedef {(typeof REASONS)[number]} Reason
+ * @typedef {{ status: 'passed' } | { status: 'failed' | 'not run', reason: Reason }} Outcome
+ * @typedef {{ code: keyof typeof PROBLEMS, of?: string | number }} Problem `of` is a suite, a
+ *   mode, a count, or text of the matrix: never what a program or a browser said
+ * @typedef {Outcome & { name: string, how: string, areas: string[], omission?: Omission }} Item
+ * @typedef {{ items: Item[], failed: Item[], omitted: Item[], problems: Problem[] }} Verdict
+ * @typedef {{ status: number | null, stdout: string | null }} Done what `spawnSync` returns;
+ *   no `stdout` for a program that could not be started
+ * @typedef {{
+ *   original: boolean, triple: string, revision: string, head: string, clean: boolean,
+ *   acceptOmissions: boolean, version: string, node: string,
+ *   scenarioList: Done | null,
+ *   scenarioRuns: Map<string, { done: Done, starts: string[] }>,
+ *   browserList: Done | null,
+ *   browser: { status: number | null, report: string | null } | null,
+ * }} Raw what a run saw, as it saw it
  */
 
 /** The key of a journey: what an omission names and a result is matched by. */
@@ -79,47 +125,101 @@ export function tripleOf(bytes) {
 }
 
 /**
- * The outcome of every journey of a Playwright JSON report, by mode and key, and what
- * went wrong outside a journey (the setup, a worker).
- * @param {any} report
+ * The tests a test program says it holds (`--list`), or null when it does not say.
+ * @param {Done | null} done
  */
-export function readPlaywright(report) {
+export function listedTests(done) {
+  if (!done || done.status !== 0 || done.stdout === null) return null;
+  return Array.from(done.stdout.matchAll(/^(.+): test$/gm), (m) => m[1] ?? '');
+}
+
+/**
+ * Every test of a Playwright JSON report, with the titles that lead to it.
+ * @param {any} report
+ * @returns {Array<{ project: string, key: string, test: any }>}
+ */
+function testsOf(report) {
+  /** @type {(suite: any, titles: string[]) => Array<{ project: string, key: string, test: any }>} */
+  const walk = (suite, titles) => [
+    ...(suite.specs ?? []).flatMap((/** @type {any} */ spec) =>
+      spec.tests.map((/** @type {any} */ test) => ({
+        project: String(test.projectName),
+        key: journeyKey(spec.file, [...titles, spec.title].join(' › ')),
+        test,
+      })),
+    ),
+    ...(suite.suites ?? []).flatMap((/** @type {any} */ s) => walk(s, [...titles, s.title])),
+  ];
+  // The outermost suites are the files.
+  return (report.suites ?? []).flatMap((/** @type {any} */ file) => walk(file, []));
+}
+
+/** `setup <mode>` starts the UI in that mode before its journeys (mode.setup.ts). */
+const isSetup = (/** @type {string} */ project) => project.startsWith('setup ');
+
+/**
+ * The journeys Playwright says it holds (`--list --reporter=json`), each as
+ * `<mode> <key>`, or null when it does not say.
+ * @param {Done | null} done
+ */
+export function listedJourneys(done) {
+  if (!done || done.status !== 0 || done.stdout === null) return null;
+  try {
+    const report = JSON.parse(done.stdout);
+    if (report.errors.length > 0) return null;
+    const tests = testsOf(report).filter((t) => !isSetup(t.project));
+    return tests.map((t) => `${t.project} ${t.key}`);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * How a test of a Playwright report ended.
+ * @param {any} test @returns {Outcome}
+ */
+function journeyOutcome(test) {
+  const result = test.results.at(-1);
+  if (result === undefined || result.status === 'skipped') {
+    return { status: 'not run', reason: 'no-result' };
+  }
+  // `expected` alone is no pass: a test marked to fail is `expected` when it fails.
+  if (test.status === 'expected' && result.status === 'passed') return { status: 'passed' };
+  return { status: 'failed', reason: result.status === 'timedOut' ? 'timed-out' : 'failed' };
+}
+
+/**
+ * The outcome of every journey, by `<mode> <key>`, and what went wrong outside one.
+ * @param {{ status: number | null, report: string | null }} browser
+ */
+export function readBrowser(browser) {
   /** @type {Map<string, Outcome>} */
   const outcomes = new Map();
-  /** @type {string[]} */
-  const errors = [];
-  const setups = new Set();
-  /** @param {any} suite @param {string[]} titles */
-  const walk = (suite, titles) => {
-    for (const spec of suite.specs ?? []) {
-      const key = journeyKey(spec.file, [...titles, spec.title].join(' › '));
-      for (const test of spec.tests) {
-        const result = test.results.at(-1);
-        // `expected` alone is no pass: a test marked to fail is `expected` when it fails.
-        const passed = test.status === 'expected' && result?.status === 'passed';
-        const ran = result !== undefined && result.status !== 'skipped';
-        const why = result?.error?.message ?? test.annotations?.at(-1)?.description;
-        // `setup <mode>` starts the UI in that mode before its journeys (mode.setup.ts).
-        if (test.projectName.startsWith('setup ')) {
-          setups.add(test.projectName);
-          if (!passed) errors.push(`${test.projectName}: ${why ?? 'did not run'}`);
-          continue;
-        }
-        outcomes.set(`${test.projectName} ${key}`, {
-          status: passed ? 'passed' : ran ? 'failed' : 'not run',
-          ...(passed || !why ? {} : { reason: String(why) }),
-        });
-      }
+  /** @type {Problem[]} */
+  const problems = [];
+  let version = '';
+  try {
+    const report = JSON.parse(browser.report ?? '');
+    version = String(report.config.version);
+    const setups = new Set();
+    for (const { project, key, test } of testsOf(report)) {
+      const outcome = journeyOutcome(test);
+      if (!isSetup(project)) outcomes.set(`${project} ${key}`, outcome);
+      else if (outcome.status === 'passed') setups.add(project);
     }
-    for (const inner of suite.suites ?? []) walk(inner, [...titles, inner.title]);
-  };
-  // The outermost suites are the files.
-  for (const file of report.suites ?? []) walk(file, []);
-  for (const mode of MODES) {
-    if (!setups.has(`setup ${mode}`)) errors.push(`setup ${mode}: did not run`);
+    for (const mode of MODES) {
+      if (!setups.has(`setup ${mode}`)) problems.push({ code: 'setup-failed', of: mode });
+    }
+    const errors = report.errors?.length ?? 0;
+    if (errors > 0) problems.push({ code: 'browser-error', of: errors });
+  } catch {
+    problems.push({ code: 'no-report' });
   }
-  for (const e of report.errors ?? []) errors.push(String(e.message ?? e.value));
-  return { outcomes, errors };
+  // Status 1 is Playwright's word for a test that failed.
+  const failed = [...outcomes.values()].some((o) => o.status === 'failed');
+  const explained = browser.status === 1 && (failed || problems.length > 0);
+  if (browser.status !== 0 && !explained) problems.push({ code: 'browser-exit' });
+  return { outcomes, problems, version };
 }
 
 /**
@@ -128,152 +228,82 @@ export function readPlaywright(report) {
  * test that started another, or passed with none, says nothing about the binary under
  * test. One that failed before it started any is a failure, and so is one whose program
  * did not end as its result says.
- * @param {string} name
- * @param {{ status: number | null, stdout: string | null }} done `stdout` is null when the
- *   program could not be started
- * @param {string[]} starts
+ * @param {string} name @param {Done} done @param {string[]} starts
  * @returns {Outcome}
  */
 export function scenarioOutcome(name, done, starts) {
-  const result = (done.stdout ?? '')
-    .split('\n')
-    .find((l) => l.startsWith(`test ${name} ... `))
-    ?.slice(`test ${name} ... `.length);
-  if (result === undefined) {
-    return { status: 'failed', reason: `the test did not run (status ${done.status})` };
-  }
+  if (done.stdout === null) return { status: 'failed', reason: 'not-started' };
+  const said = `test ${name} ... `;
+  const line = done.stdout.split('\n').find((l) => l.startsWith(said));
+  if (line === undefined) return { status: 'failed', reason: 'no-result' };
+  const result = line.slice(said.length);
   // How libtest ends after each result. Any other end is one that no started program explains.
   const end = result === 'ok' ? 0 : result === 'FAILED' ? 101 : undefined;
-  if (done.status !== end) {
-    return { status: 'failed', reason: `it ended with status ${done.status} after "${result}"` };
-  }
+  if (done.status !== end) return { status: 'failed', reason: 'odd-exit' };
   const passed = result === 'ok';
   if (starts.includes('other') || (passed && !starts.includes('given'))) {
-    const reason = 'it does not run only the binary in EXOGRAPH_UI_TEST_BIN';
-    return { status: 'not run', reason };
+    return { status: 'not run', reason: 'other-program' };
   }
-  return { status: passed ? 'passed' : 'failed' };
+  return passed ? { status: 'passed' } : { status: 'failed', reason: 'failed' };
 }
 
 /**
- * The tests a test program says it holds (`--list`), or null when it does not say.
- * @param {{ status: number | null, stdout: string | null }} done
- */
-export function listedTests(done) {
-  if (done.status !== 0 || done.stdout === null) return null;
-  return Array.from(done.stdout.matchAll(/^(.+): test$/gm), (m) => m[1] ?? '');
-}
-
-/**
- * What is wrong with how Playwright ended, if no journey that failed and no error it
- * reported explains it.
- * @param {{ status: number | null, signal: string | null }} end
- * @param {Item[]} items @param {string[]} errors
- */
-export function playwrightEnd(end, items, errors) {
-  if (end.status === 0) return [];
-  const failed = items.some((i) => i.how !== 'process' && i.status === 'failed');
-  if (end.status === 1 && (failed || errors.length > 0)) return [];
-  return [
-    `Playwright ended with ${end.signal ?? `status ${end.status}`}, not explained by a journey`,
-  ];
-}
-
-/** Whether a path is one the UI's server answers. */
-const isUi = (/** @type {string} */ path) =>
-  /^\/(api|assets|mcp|atlas|search|inspect|activity|review|status)\b/.test(path);
-
-/**
- * The first line of a message, and the next if it ends in a colon, as a report may hold
- * it: without colours and without the credentials, hosts and file paths it recognises.
- * A message is free text, so this is no guarantee (docs/ui/PARITY.md). Paths of the UI's
- * own server stay.
- * @param {string} text
- */
-export function clean(text) {
-  const lines = text
-    // eslint-disable-next-line no-control-regex -- Playwright colours its messages.
-    .replace(/\u001b\[[0-9;]*m/g, '')
-    .split('\n')
-    .map((l) => l.trim())
-    .filter((l) => l !== '');
-  // A line that ends in a colon says what comes next.
-  const line = lines.slice(0, lines[0]?.endsWith(':') ? 2 : 1).join(' ');
-  const out = line
-    // Nothing after a credential's label stays: what follows can take any form.
-    .replace(/(\b(?:bearer|basic)\b\s*|token["']?\s*[=:]\s*).+/is, '$1<redacted>')
-    .replace(/\b(ENOTFOUND|EAI_AGAIN)\s+\S+/g, '$1 <host>')
-    // An IPv6 address: `::` somewhere, or all eight groups.
-    .replace(
-      /\[?(?<![\w:])(?=[\da-f:]*::|(?:[\da-f]{1,4}:){7})[\da-f:]{2,}[\da-f.]*(%\w+)?(?![\w:])\]?/gi,
-      '<host>',
-    )
-    .replace(/\b(?!127\.0\.0\.1\b)\d{1,3}(\.\d{1,3}){3}\b/g, '<host>')
-    .replace(/\bexg(ui)?_\w+/g, '<redacted>')
-    // A path in quotes may hold spaces; any other ends at one. Only a loopback URL stays.
-    .replace(/(["'`])(?:file:\/\/)?[/~](?!\w+\1)[^"'`]*\1/g, (all) =>
-      isUi(all.slice(1)) ? all : '<path>',
-    )
-    .replace(/(\w+:\/\/[^\s"'`]+)|(?<![\w<>.-]|<\/)(-\w+)?[/~][^\s"'`,;)]+/g, (all, url, flag) => {
-      if (url) return /^http:\/\/127\.0\.0\.1[:/]/.test(url) ? all : '<url>';
-      return isUi(all) ? all : `${flag ?? ''}<path>`;
-    });
-  return out.length > 300 ? `${out.slice(0, 300)}…` : out;
-}
-
-/**
- * Holds the outcomes against the matrix. A journey of the matrix that did not pass is a
- * failure, unless an omission recorded for the target covers it. A result the matrix does
- * not list, and an omission whose journeys all pass, are problems: the matrix is wrong.
+ * Holds what the suites hold, and how it ended, against the matrix. A check of the matrix
+ * that did not pass is a failure, unless an omission recorded for the target covers it. A
+ * suite whose list cannot be read fails whole. A list that differs from the matrix, and an
+ * omission whose checks all pass, are problems: the matrix is wrong.
  * @param {Matrix} matrix @param {string} target
- * @param {Map<string, Outcome>} outcomes @param {string[]} problems
+ * @param {{ process: string[] | null, browser: string[] | null }} lists the checks of each
+ *   suite, as `<how> <key>`
+ * @param {Map<string, Outcome>} outcomes @param {Problem[]} [others]
  * @returns {Verdict}
  */
-export function judge(matrix, target, outcomes, problems) {
-  problems = [...problems];
-  if (!matrix.targets.includes(target)) {
-    problems.push(`${target} is not a target of ui/e2e/parity.json`);
-  }
+export function judge(matrix, target, lists, outcomes, others = []) {
+  const problems = [...others];
+  if (!matrix.targets.includes(target)) problems.push({ code: 'unknown-target' });
   const omissions = matrix.omissions.filter((o) => o.targets.includes(target));
+  /** @param {Omission} o @param {{ how: string, name: string }} item */
+  const names = (o, { how, name }) =>
+    typeof o.journeys === 'string'
+      ? (o.journeys === 'process') === (how === 'process')
+      : o.journeys.includes(name);
+
   /** @type {Item[]} */
   const items = [];
-  const add = (
-    /** @type {string} */ how,
-    /** @type {string} */ key,
-    /** @type {string[]} */ areas,
-  ) => {
-    const outcome = outcomes.get(`${how} ${key}`) ?? { status: 'not run' };
-    const omission = omissions.find((o) =>
-      typeof o.journeys === 'string'
-        ? // Excuses what could not run, never a journey that ran and failed.
-          outcome.status === 'not run' && (o.journeys === 'process') === (how === 'process')
-        : o.journeys.includes(key),
+  /** @type {(how: string, name: string, areas: string[]) => void} */
+  const add = (how, name, areas) => {
+    const list = how === 'process' ? lists.process : lists.browser;
+    /** @type {Outcome} */
+    let outcome = outcomes.get(`${how} ${name}`) ?? { status: 'not run', reason: 'no-result' };
+    if (list === null) outcome = { status: 'failed', reason: 'list-unreadable' };
+    else if (!list.includes(`${how} ${name}`)) {
+      outcome = { status: 'failed', reason: 'not-in-suite' };
+      problems.push({ code: 'not-in-suite', of: `${how} ${name}` });
+    }
+    // A blanket omission excuses what could not run, never a check that ran and failed.
+    const omission = omissions.find(
+      (o) => names(o, { how, name }) && (Array.isArray(o.journeys) || outcome.status === 'not run'),
     );
-    items.push({
-      ...outcome,
-      key: `${how} ${key}`,
-      name: key,
-      how,
-      areas,
-      ...(omission && { omission }),
-    });
+    items.push({ ...outcome, name, how, areas, ...(omission && { omission }) });
   };
   for (const j of matrix.journeys) {
-    const key = journeyKey(j.file, j.title);
+    const name = journeyKey(j.file, j.title);
     const modes = j.mode === undefined ? MODES : MODES.filter((m) => m === j.mode);
-    if (modes.length === 0) problems.push(`its mode is not ${MODES.join(' or ')}: ${key}`);
-    for (const mode of modes) add(mode, key, j.areas);
+    if (modes.length === 0) problems.push({ code: 'unknown-mode', of: name });
+    for (const mode of modes) add(mode, name, j.areas);
   }
   for (const s of matrix.scenarios) add('process', scenarioKey(s.test, s.name), s.areas);
 
-  const listed = new Set(items.map((i) => i.key));
-  for (const key of outcomes.keys()) {
-    if (!listed.has(key)) problems.push(`not in ui/e2e/parity.json: ${clean(key)}`);
+  const known = new Set(items.map((i) => `${i.how} ${i.name}`));
+  for (const suite of /** @type {const} */ (['browser', 'process'])) {
+    const list = lists[suite];
+    if (list === null) problems.push({ code: 'list-unreadable', of: suite });
+    const more = (list ?? []).filter((key) => !known.has(key)).length;
+    if (more > 0) problems.push({ code: 'not-in-matrix', of: `${suite}, ${more}` });
   }
   for (const omission of omissions) {
-    const covered = items.filter((i) => i.omission === omission);
-    if (covered.every((i) => i.status === 'passed')) {
-      problems.push(`an omission recorded for ${target} is over, remove it: ${omission.why}`);
+    if (items.filter((i) => names(omission, i)).every((i) => i.status === 'passed')) {
+      problems.push({ code: 'omission-over', of: omission.why });
     }
   }
   const missed = items.filter((i) => i.status !== 'passed');
@@ -300,10 +330,52 @@ export function passes(verdict, acceptOmissions) {
 }
 
 /**
+ * The first group of `form` in what a program said, which has to be all it said.
+ * @param {string} text @param {RegExp} form
+ */
+const only = (text, form) => form.exec(text.trim())?.[1] ?? 'unrecognised';
+
+/**
+ * The verdict on a run, and its report: everything from what the run saw to what may be
+ * committed goes through here.
+ * @param {Matrix} matrix @param {Raw} raw
+ */
+export function assess(matrix, raw) {
+  const tests = listedTests(raw.scenarioList);
+  const lists = {
+    process: tests && tests.map((name) => `process ${scenarioKey(ACCEPTANCE, name)}`),
+    browser: listedJourneys(raw.browserList),
+  };
+  const browser = raw.browser && readBrowser(raw.browser);
+  /** @type {Map<string, Outcome>} */
+  const outcomes = new Map(browser?.outcomes);
+  for (const [name, { done, starts }] of raw.scenarioRuns) {
+    outcomes.set(`process ${scenarioKey(ACCEPTANCE, name)}`, scenarioOutcome(name, done, starts));
+  }
+  const target = `${raw.original ? 'original' : 'rewrite'}-${raw.triple}`;
+  const verdict = judge(matrix, target, lists, outcomes, [
+    ...(raw.clean ? [] : [/** @type {const} */ ({ code: 'dirty-checkout' })]),
+    ...(browser?.problems ?? []),
+  ]);
+  const ok = passes(verdict, raw.acceptOmissions);
+  const commit = /^([0-9a-f]{40})$/;
+  const run = {
+    target,
+    original: raw.original,
+    accept_omissions: raw.acceptOmissions,
+    revision: only(raw.revision, commit),
+    harness: only(raw.head, commit),
+    exograph: only(raw.version, /^exograph (\d{1,4}\.\d{1,4}\.\d{1,4})$/),
+    node: only(raw.node, /^v(\d{1,4}\.\d{1,4}\.\d{1,4})$/),
+    playwright: only(browser?.version ?? '', /^(\d{1,4}\.\d{1,4}\.\d{1,4})$/),
+  };
+  return { ok, run, verdict, markdown: markdown(matrix, run, verdict, ok) };
+}
+
+/**
  * @typedef {{
- *   target: string, when: string, file: string, bytes: number, sha256: string,
- *   version: string, revision: string, evidence: string, harness: string, host: string,
- *   tools: string, command: string,
+ *   target: string, original: boolean, accept_omissions: boolean, revision: string,
+ *   harness: string, exograph: string, node: string, playwright: string,
  * }} Run
  */
 
@@ -311,12 +383,11 @@ export function passes(verdict, acceptOmissions) {
  * The report of a run, in Markdown.
  * @param {Matrix} matrix @param {Run} run @param {Verdict} verdict @param {boolean} ok
  */
-export function markdown(matrix, run, verdict, ok) {
+function markdown(matrix, run, verdict, ok) {
   const count = (/** @type {Item[]} */ list) =>
     list.length === 0
       ? '—'
       : `${list.filter((i) => i.status === 'passed').length} of ${list.length}`;
-  const cell = (/** @type {string} */ text) => text.replaceAll('|', '\\|').replaceAll('\n', ' ');
   const rows = matrix.areas.map((area) => {
     const of = verdict.items.filter((i) => i.areas.includes(area));
     const by = [...MODES, 'process'].map((how) => count(of.filter((i) => i.how === how)));
@@ -327,25 +398,26 @@ export function markdown(matrix, run, verdict, ok) {
     /** @type {Map<string, string[]>} */
     const hows = new Map();
     for (const i of list) {
-      const text = `${i.name} (${i.status})${i.reason ? `: ${i.reason}` : ''}`;
+      const text = i.status === 'passed' ? i.name : `${i.name} (${i.status}: \`${i.reason}\`)`;
       hows.set(text, [...(hows.get(text) ?? []), i.how]);
     }
     return [...hows].map(([text, how]) => `- **${how.join(', ')}** ${text}`);
   };
+  const options = [
+    run.original ? '--original' : '--binary <path>',
+    ...(run.accept_omissions ? ['--accept-omissions'] : []),
+  ].join(' ');
   const out = [
     `# UI parity: ${run.target}`,
     '',
-    `**${ok ? 'Passed' : 'Not passed'}.** ${count(verdict.items)} checks passed, ${verdict.failed.length} failed, ${verdict.omitted.length} omitted. Written by \`ui/scripts/parity.mjs\` (docs/ui/PARITY.md).`,
+    `**${ok ? 'Passed' : 'Not passed'}.** ${count(verdict.items)} checks passed, ${verdict.failed.length} failed, ${verdict.omitted.length} omitted. Written by \`ui/scripts/parity.mjs\` (docs/ui/PARITY.md, which explains the codes).`,
     '',
     '| | |',
     '|---|---|',
-    `| When | ${run.when} |`,
-    `| Command | \`${cell(run.command)}\` |`,
-    `| Binary | ${cell(run.file)}, ${run.bytes} bytes, SHA-256 \`${run.sha256}\` |`,
-    `| Says it is | ${cell(run.version)} |`,
-    `| Revision | \`${run.revision}\` (${run.evidence}) |`,
-    `| Journeys from | ${run.harness} |`,
-    `| Machine | ${run.host}; ${run.tools} |`,
+    `| Command | \`npm run parity -- ${options}\` |`,
+    `| Revision | \`${run.revision}\` (${run.original ? 'built from it by this run' : 'read from the binary'}) |`,
+    `| Journeys from | \`${run.harness}\` |`,
+    `| Versions | exograph ${run.exograph}, Node ${run.node}, Playwright ${run.playwright} |`,
     '',
     '| Area | Local (`exograph ui`) | Hosted (`serve --http --ui`) | Process scenarios |',
     '|---|---|---|---|',
@@ -354,7 +426,10 @@ export function markdown(matrix, run, verdict, ok) {
     'A check can count in several areas.',
   ];
   if (verdict.problems.length) {
-    out.push('', '## Problems', '', ...verdict.problems.map((p) => `- ${p}`));
+    const said = verdict.problems.map(
+      ({ code, of }) => `- ${PROBLEMS[code]}${of === undefined ? '' : `: ${of}`}`,
+    );
+    out.push('', '## Problems', '', ...said);
   }
   if (verdict.failed.length) out.push('', '## Failed', '', ...lines(verdict.failed));
   for (const omission of new Set(verdict.omitted.map((i) => i.omission))) {

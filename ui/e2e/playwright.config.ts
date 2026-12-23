@@ -41,8 +41,8 @@ export default defineConfig({
     {
       name,
       dependencies: [`setup ${name}`],
-      // The Setup page connects a local root; hosted, it only says whom to ask.
-      ...(name === 'hosted' && { testIgnore: 'setup.e2e.ts' }),
+      // Setup connects a local root. Hosted, no page leads to it, and it only says whom to ask.
+      ...(name === 'hosted' && { testIgnore: 'setup.e2e.ts', grepInvert: /an empty root/ }),
     },
   ]),
   use: {

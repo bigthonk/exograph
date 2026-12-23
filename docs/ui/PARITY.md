@@ -22,10 +22,26 @@ npm run parity -- --original                        # the original, built here f
 | `--record` | Also writes the report to `docs/ui/parity/<target>.md`, to commit |
 
 Each run has a folder of its own, `target/ui-parity/original-*/` or `rewrite-*/`, with `report.md` and the
-same in `report.json`. A report keeps the first line of each error, or two when it ends in
-a colon, and takes out the forms of credentials, hosts and file paths it knows. An error
-can say anything, so read a report before you commit it. The traces, HTML report and raw
-output beside it may hold sign-in tokens (`ui/e2e/README.md`): do not share those.
+same in `report.json`.
+
+A report is made to be committed, so it holds no text of a program or a browser: only the
+names and texts of the matrix, how each check ended, counts, commits, the target, and
+versions of the form `1.2.3`. A check that did not pass has one of these codes:
+
+| Code | The check |
+|---|---|
+| `failed` | ran and failed |
+| `timed-out` | ran out of time |
+| `no-result` | gave no result: it was skipped, or its mode does not serve the UI |
+| `odd-exit` | ended with another exit status than its result has |
+| `not-started` | could not be started |
+| `other-program` | did not run only the binary under test |
+| `not-in-suite` | is in the matrix, but the suite holds no such test |
+| `list-unreadable` | is of a suite that does not say which tests it holds |
+
+What the programs and the browser said is in `raw.log` in the same folder; the runner
+prints its path. It, the traces and the HTML report may hold sign-in tokens
+(`ui/e2e/README.md`): do not share or commit those.
 
 ## The binary has to say what it is
 
@@ -55,15 +71,17 @@ The runner exits 0 only when every journey passed. It fails, and says why, when:
 - the page is not built in, or an asset the page names is missing;
 - a journey failed, was skipped or did not run;
 - a journey was omitted, unless `--accept-omissions` is given;
-- the matrix is out of date: a journey or a scenario it does not list, a `mode` other
-  than `local` or `hosted`, or an omission that is over;
+- a suite does not say which tests it holds: all its checks fail, and the others still run;
+- the matrix is out of date: it lacks a test that a suite holds, names one that none holds
+  or a `mode` other than `local` or `hosted`, or has an omission that is over;
 - the checkout has uncommitted changes, or Playwright ended in a way no journey explains.
 
 ## The matrix
 
 `ui/e2e/parity.json` lists the targets, every journey with the areas it covers, and:
 
-- **`scenarios`**: tests in `tests/` that run the binary as a process. Each runs by
+- **`scenarios`**: the tests of `tests/ui_acceptance.rs`, which run the binary as a process.
+  The runner asks the built test program for its list. Each runs by
   itself, and gets in `EXOGRAPH_UI_TEST_BIN` a launcher that notes its start and becomes
   the binary. The binary cargo builds for the tests is replaced by one that only notes its
   start: a scenario that runs it, or never runs the given one, counts as not run.
@@ -73,12 +91,12 @@ The runner exits 0 only when every journey passed. It fails, and says why, when:
   omission is removed when its journeys pass; the runner fails until it is.
 - **`missing`**: journeys nobody has written, and the test that covers each meanwhile.
 
-Every journey runs twice, unless its line in the matrix names one `mode`: the Setup page
-connects a local root only. `local` is `exograph ui`, one person's own server. `hosted` is
+Every journey runs twice, unless its line in the matrix names one `mode`: those to the
+Setup page, which connects a local root only. `local` is `exograph ui`, one person's own server. `hosted` is
 `exograph serve --http --ui`, one server where each person is signed in with their own
 credential. Each mode is checked first to serve the page and its assets; a mode that does
-not leaves the other's journeys to run. A new journey in `ui/e2e/` needs its line in the matrix: `npm test` fails
-without it.
+not leaves the other's journeys to run. A new journey in `ui/e2e/` needs its line in the
+matrix: `npm test` compares it with Playwright's own list. The runner compares both lists.
 
 ## Where each target stands
 

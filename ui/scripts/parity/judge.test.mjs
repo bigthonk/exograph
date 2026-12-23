@@ -16,15 +16,17 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import {
+  ACCEPTANCE,
   MODES,
-  clean,
+  PROBLEMS,
+  REASONS,
+  assess,
   journeyKey,
   judge,
+  listedJourneys,
   listedTests,
-  markdown,
   passes,
-  playwrightEnd,
-  readPlaywright,
+  readBrowser,
   revisionsOf,
   scenarioKey,
   scenarioOutcome,
@@ -92,322 +94,398 @@ describe('the evidence in a binary', () => {
   });
 });
 
+const target = 'rewrite-x86_64-unknown-linux-musl';
+const journey = { file: 'a.e2e.ts', title: 'group › does it', areas: ['search'] };
+const key = journeyKey(journey.file, journey.title);
+const works = `process ${scenarioKey(ACCEPTANCE, 'works')}`;
+/** @type {import('./judge.mjs').Matrix} */
+const matrix = {
+  targets: [target],
+  areas: ['search'],
+  journeys: [journey],
+  scenarios: [{ test: ACCEPTANCE, name: 'works', areas: ['search'] }],
+  missing: [],
+  omissions: [],
+};
+
 describe('the verdict', () => {
-  const target = 'rewrite-x86_64-unknown-linux-musl';
-  const journey = { file: 'a.e2e.ts', title: 'group › does it', areas: ['search'] };
-  const key = journeyKey(journey.file, journey.title);
-  /** @type {import('./judge.mjs').Matrix} */
-  const matrix = {
-    targets: [target],
-    areas: ['search'],
-    journeys: [journey],
-    scenarios: [{ test: 'ui_x', name: 'works', areas: ['search'] }],
-    missing: [],
-    omissions: [],
-  };
-  /** @returns {Map<string, import('./judge.mjs').Outcome>} */
-  const allPass = () =>
-    new Map([
-      [`local ${key}`, { status: 'passed' }],
-      [`hosted ${key}`, { status: 'passed' }],
-      [`process ${scenarioKey('ui_x', 'works')}`, { status: 'passed' }],
-    ]);
+  const lists = { browser: [`local ${key}`, `hosted ${key}`], process: [works] };
+  const every = [...lists.browser, ...lists.process];
+  /** @typedef {import('./judge.mjs').Outcome} Outcome */
+  /** @returns {Map<string, Outcome>} */
+  const allPass = () => new Map(every.map((k) => [k, { status: 'passed' }]));
+  /** @type {Outcome} */
+  const failed = { status: 'failed', reason: 'failed' };
+  /** @type {(journeys: 'browser' | 'process' | string[]) => import('./judge.mjs').Omission} */
+  const omit = (journeys) => ({ targets: [target], journeys, why: 'later.', issues: [1] });
+  const blanket = [omit('browser'), omit('process')];
+  const codes = (/** @type {import('./judge.mjs').Verdict} */ v) => v.problems.map((p) => p.code);
 
   it('passes when every journey passed in every mode', () => {
-    expect(passes(judge(matrix, target, allPass(), []), false)).toBe(true);
+    expect(passes(judge(matrix, target, lists, allPass()), false)).toBe(true);
   });
 
   it('fails when a journey did not run, in one mode or at all', () => {
     const outcomes = allPass();
     outcomes.delete(`hosted ${key}`);
-    const verdict = judge(matrix, target, outcomes, []);
-    expect(verdict.failed.map((i) => [i.how, i.status])).toEqual([['hosted', 'not run']]);
+    const verdict = judge(matrix, target, lists, outcomes);
+    expect(verdict.failed).toMatchObject([{ how: 'hosted', reason: 'no-result' }]);
     expect(passes(verdict, true)).toBe(false);
-    expect(passes(judge(matrix, target, new Map(), []), true)).toBe(false);
+    expect(passes(judge(matrix, target, lists, new Map()), true)).toBe(false);
   });
 
   it('asks for a journey of one mode in that mode only', () => {
     const local = { ...matrix, journeys: [{ ...journey, mode: 'local' }] };
-    const outcomes = allPass();
-    expect(judge(local, target, outcomes, []).problems).toHaveLength(1);
-    outcomes.delete(`hosted ${key}`);
-    expect(passes(judge(local, target, outcomes, []), false)).toBe(true);
+    const one = { ...lists, browser: [`local ${key}`] };
+    expect(passes(judge(local, target, one, allPass()), false)).toBe(true);
+    // The suite holds it in the other mode too.
+    expect(codes(judge(local, target, lists, allPass()))).toEqual(['not-in-matrix']);
     // No value of `mode` takes a journey out of the check, whatever is omitted.
-    const omissions = /** @type {const} */ (['browser', 'process']).map((journeys) => ({
-      targets: [target],
-      journeys,
-      why: 'x',
-      issues: [1],
-    }));
     for (const mode of ['', 'locale', 'process']) {
       const extra = { file: 'b.e2e.ts', title: 'missing', areas: ['search'], mode };
-      const odd = { ...matrix, journeys: [journey, extra], omissions };
-      const verdict = judge(odd, target, allPass(), []);
-      expect(verdict.problems, mode).toContainEqual(expect.stringContaining('its mode is not'));
+      const odd = { ...matrix, journeys: [journey, extra], omissions: blanket };
+      const verdict = judge(odd, target, lists, allPass());
+      expect(codes(verdict), mode).toContain('unknown-mode');
       expect(passes(verdict, true), mode).toBe(false);
     }
-    outcomes.delete(`local ${key}`);
-    expect(passes(judge(local, target, outcomes, []), true)).toBe(false);
   });
 
-  it('fails on a problem, an unlisted journey and an unknown target', () => {
-    expect(passes(judge(matrix, target, allPass(), ['no report']), true)).toBe(false);
-    const more = allPass().set('local ui/e2e/b.e2e.ts: new', { status: 'passed' });
-    expect(judge(matrix, target, more, []).problems).toHaveLength(1);
-    expect(judge(matrix, 'rewrite-other', allPass(), []).problems).toHaveLength(1);
+  it('fails on a problem and on an unknown target', () => {
+    const dirty = judge(matrix, target, lists, allPass(), [{ code: 'dirty-checkout' }]);
+    expect(passes(dirty, true)).toBe(false);
+    expect(codes(judge(matrix, 'rewrite-other', lists, allPass()))).toEqual(['unknown-target']);
+  });
+
+  it('fails when a suite holds other tests than the matrix lists, whatever is omitted', () => {
+    const omitted = { ...matrix, omissions: blanket };
+    for (const suite of /** @type {const} */ (['browser', 'process'])) {
+      const more = { ...lists, [suite]: [...lists[suite], 'local new', 'local newer'] };
+      const extra = judge(omitted, target, more, allPass());
+      expect(extra.problems).toContainEqual({ code: 'not-in-matrix', of: `${suite}, 2` });
+      expect(passes(extra, true)).toBe(false);
+      const less = judge(omitted, target, { ...lists, [suite]: [] }, new Map());
+      expect(codes(less)).toContain('not-in-suite');
+      expect(less.failed[0]).toMatchObject({ reason: 'not-in-suite' });
+      expect(passes(less, true)).toBe(false);
+    }
+  });
+
+  it('fails a suite whose list cannot be read, and only that one', () => {
+    const omitted = { ...matrix, omissions: blanket };
+    const verdict = judge(omitted, target, { ...lists, process: null }, allPass());
+    expect(verdict.problems).toContainEqual({ code: 'list-unreadable', of: 'process' });
+    expect(verdict.failed).toMatchObject([{ how: 'process', reason: 'list-unreadable' }]);
+    expect(verdict.items.filter((i) => i.status === 'passed')).toHaveLength(2);
+    expect(passes(verdict, true)).toBe(false);
   });
 
   it('reports an omission, which stops a release unless it is accepted', () => {
-    const omission = { targets: [target], journeys: [key], why: 'later.', issues: [1] };
-    const known = { ...matrix, omissions: [omission] };
-    const outcomes = allPass().set(`local ${key}`, { status: 'failed', reason: 'no route' });
-    const verdict = judge(known, target, outcomes, []);
+    const known = { ...matrix, omissions: [omit([key])] };
+    const outcomes = allPass().set(`local ${key}`, failed);
+    const verdict = judge(known, target, lists, outcomes);
     expect(verdict.failed).toEqual([]);
     expect(verdict.omitted).toHaveLength(1);
     expect(passes(verdict, false)).toBe(false);
     expect(passes(verdict, true)).toBe(true);
     // Another journey is not excused by it, and it must go once its journeys pass.
-    outcomes.set(`process ${scenarioKey('ui_x', 'works')}`, { status: 'failed' });
-    expect(passes(judge(known, target, outcomes, []), true)).toBe(false);
-    expect(judge(known, target, allPass(), []).problems).toHaveLength(1);
+    expect(passes(judge(known, target, lists, outcomes.set(works, failed)), true)).toBe(false);
+    expect(codes(judge(known, target, lists, allPass()))).toEqual(['omission-over']);
   });
 
   it('excuses by a blanket omission what could not run, not what ran and failed', () => {
-    const all = {
-      targets: [target],
-      journeys: /** @type {const} */ ('browser'),
-      why: 'x',
-      issues: [1],
-    };
-    const outcomes = allPass().set(`local ${key}`, { status: 'failed' });
+    const outcomes = allPass().set(`local ${key}`, failed);
     outcomes.delete(`hosted ${key}`);
-    const verdict = judge({ ...matrix, omissions: [all] }, target, outcomes, []);
+    const known = { ...matrix, omissions: [omit('browser')] };
+    const verdict = judge(known, target, lists, outcomes);
     expect(verdict.failed.map((i) => i.how)).toEqual(['local']);
     expect(verdict.omitted.map((i) => i.how)).toEqual(['hosted']);
+    // It is over when its checks pass, not when they fail.
+    expect(codes(judge(known, target, lists, allPass()))).toEqual(['omission-over']);
+    outcomes.set(`hosted ${key}`, failed);
+    expect(codes(judge(known, target, lists, outcomes))).toEqual([]);
   });
 
   it('never passes a run in which nothing passed, whatever is omitted', () => {
-    const all = {
-      targets: [target],
-      journeys: /** @type {const} */ ('browser'),
-      why: 'x',
-      issues: [1],
-    };
-    const verdict = judge({ ...matrix, omissions: [all] }, target, new Map(), []);
-    expect(verdict.failed.map((i) => i.how)).toEqual(['process']);
-    expect(verdict.omitted.map((i) => i.how)).toEqual(['local', 'hosted']);
-    const both = { ...all, journeys: /** @type {const} */ ('process') };
-    const none = judge({ ...matrix, omissions: [all, both] }, target, new Map(), []);
+    const none = judge({ ...matrix, omissions: blanket }, target, lists, new Map());
     expect(none.failed).toEqual([]);
+    expect(none.omitted).toHaveLength(3);
     expect(passes(none, true)).toBe(false);
-  });
-
-  it('writes what was omitted and why', () => {
-    const omission = { targets: [target], journeys: [key], why: 'later.', issues: [7] };
-    const outcomes = allPass().set(`local ${key}`, { status: 'failed', reason: 'no route' });
-    const verdict = judge({ ...matrix, omissions: [omission] }, target, outcomes, []);
-    const run = {
-      target,
-      when: '2026-12-23',
-      file: 'given',
-      bytes: 1,
-      sha256: 'f',
-      version: 'exograph 0.1.0',
-      revision: 'abc',
-      evidence: 'read from the binary',
-      harness: 'abc',
-      host: 'linux x64',
-      tools: 'Node',
-      command: 'npm run parity',
-    };
-    const text = markdown(matrix, run, verdict, false);
-    expect(text).toContain('**Not passed.**');
-    expect(text).toContain('| search | 0 of 1 | 1 of 1 | 1 of 1 |');
-    expect(text).toContain('## Omitted: later.');
-    expect(text).toContain(`- **local** ${key} (failed): no route`);
   });
 });
 
-describe('the reports it reads', () => {
+/** A Playwright test as its JSON report writes it. */
+const played = (
+  /** @type {string} */ projectName,
+  /** @type {string} */ status,
+  /** @type {object[]} */ results,
+) => ({ projectName, status, results, annotations: [] });
+const setupsPass = {
+  title: 'mode.setup.ts',
+  specs: [
+    {
+      file: 'mode.setup.ts',
+      title: 'serves',
+      tests: MODES.map((m) => played(`setup ${m}`, 'expected', [{ status: 'passed' }])),
+    },
+  ],
+};
+/** @param {object[]} suites @param {object[]} [errors] */
+const report = (suites, errors = []) =>
+  JSON.stringify({ config: { version: '1.66.1' }, suites, errors });
+
+describe('what the suites say', () => {
   it('takes only a test that ran and passed as passed', () => {
-    const test = (/** @type {string} */ status, /** @type {object[]} */ results) => ({
-      projectName: 'local',
-      status,
-      results,
-      annotations: [],
-    });
     const spec = (/** @type {string} */ title, /** @type {object} */ t) => ({
       file: 'a.e2e.ts',
       title,
       tests: [t],
     });
-    const { outcomes, errors } = readPlaywright({
+    const suite = {
+      title: 'a.e2e.ts',
+      specs: [spec('top', played('local', 'expected', [{ status: 'passed' }]))],
       suites: [
         {
-          title: 'a.e2e.ts',
-          specs: [spec('top', test('expected', [{ status: 'passed' }]))],
-          suites: [
-            {
-              title: 'group',
-              specs: [
-                spec('fixme', test('skipped', [{ status: 'skipped' }])),
-                spec('meant to fail', test('expected', [{ status: 'failed' }])),
-                spec('bad', test('unexpected', [{ status: 'failed', error: { message: 'why' } }])),
-                spec('never', test('skipped', [])),
-              ],
-            },
+          title: 'group',
+          specs: [
+            spec('fixme', played('local', 'skipped', [{ status: 'skipped' }])),
+            spec('meant to fail', played('local', 'expected', [{ status: 'failed' }])),
+            spec('slow', played('local', 'unexpected', [{ status: 'timedOut' }])),
+            spec('never', played('local', 'skipped', [])),
           ],
         },
       ],
-      errors: [{ message: 'setup' }],
-    });
+    };
+    const { outcomes, problems } = readBrowser({ status: 1, report: report([setupsPass, suite]) });
     expect([...outcomes]).toEqual([
       ['local ui/e2e/a.e2e.ts: top', { status: 'passed' }],
-      ['local ui/e2e/a.e2e.ts: group › fixme', { status: 'not run' }],
-      ['local ui/e2e/a.e2e.ts: group › meant to fail', { status: 'failed' }],
-      ['local ui/e2e/a.e2e.ts: group › bad', { status: 'failed', reason: 'why' }],
-      ['local ui/e2e/a.e2e.ts: group › never', { status: 'not run' }],
+      ['local ui/e2e/a.e2e.ts: group › fixme', { status: 'not run', reason: 'no-result' }],
+      ['local ui/e2e/a.e2e.ts: group › meant to fail', { status: 'failed', reason: 'failed' }],
+      ['local ui/e2e/a.e2e.ts: group › slow', { status: 'failed', reason: 'timed-out' }],
+      ['local ui/e2e/a.e2e.ts: group › never', { status: 'not run', reason: 'no-result' }],
     ]);
-    expect(errors).toEqual(['setup local: did not run', 'setup hosted: did not run', 'setup']);
+    expect(problems).toEqual([]);
   });
 
   it('wants a setup that passed in each mode, and lists none as a journey', () => {
-    const setup = (
-      /** @type {string} */ mode,
-      /** @type {string} */ status,
-      /** @type {object} */ r,
-    ) => ({
-      projectName: `setup ${mode}`,
-      status,
-      results: [r],
-    });
-    const read = (/** @type {object[]} */ ...tests) =>
-      readPlaywright({
-        suites: [{ title: 'mode.setup.ts', specs: [{ file: 'mode.setup.ts', title: 'x', tests }] }],
+    const setup = (/** @type {object[]} */ ...tests) =>
+      readBrowser({
+        status: 1,
+        report: report([{ specs: [{ file: 'mode.setup.ts', title: 'x', tests }] }]),
       });
-    const good = setup('local', 'expected', { status: 'passed' });
-    const bad = { status: 'failed', error: { message: 'no UI' } };
-    expect(read(good, setup('hosted', 'expected', { status: 'passed' })).errors).toEqual([]);
-    expect(read(good, setup('hosted', 'unexpected', bad)).errors).toEqual(['setup hosted: no UI']);
-    const skipped = setup('hosted', 'skipped', { status: 'skipped' });
-    expect(read(good, skipped).errors).toEqual(['setup hosted: did not run']);
-    expect(read(good).errors).toEqual(['setup hosted: did not run']);
-    expect(read(good).outcomes.size).toBe(0);
+    const good = played('setup local', 'expected', [{ status: 'passed' }]);
+    const missing = [{ code: 'setup-failed', of: 'hosted' }];
+    const bad = played('setup hosted', 'unexpected', [{ status: 'failed' }]);
+    expect(setup(good, bad).problems).toEqual(missing);
+    const skipped = played('setup hosted', 'skipped', [{ status: 'skipped' }]);
+    expect(setup(good, skipped).problems).toEqual(missing);
+    expect(setup(good).problems).toEqual(missing);
+    expect(setup(good).outcomes.size).toBe(0);
+  });
+
+  it('reports an end of Playwright that nothing explains', () => {
+    const run = (/** @type {number | null} */ status, /** @type {string | null} */ text) =>
+      readBrowser({ status, report: text }).problems.map((p) => p.code);
+    const local = (/** @type {string} */ status) => ({
+      specs: [
+        { file: 'a.e2e.ts', title: 'a', tests: [played('local', 'unexpected', [{ status }])] },
+      ],
+    });
+    expect(run(0, report([setupsPass]))).toEqual([]);
+    expect(run(1, report([setupsPass]))).toEqual(['browser-exit']);
+    expect(run(1, report([setupsPass, local('skipped')]))).toEqual(['browser-exit']);
+    expect(run(1, report([setupsPass, local('failed')]))).toEqual([]);
+    expect(run(null, report([setupsPass, local('failed')]))).toEqual(['browser-exit']);
+    expect(run(1, report([setupsPass], [{ message: 'x' }]))).toEqual(['browser-error']);
+    for (const text of [null, '', '{}', 'no JSON']) expect(run(1, text)).toEqual(['no-report']);
   });
 
   it('counts a scenario only when it started the binary it was given, and no other', () => {
     const ran = (
-      /** @type {number} */ status,
-      /** @type {string} */ stdout,
+      /** @type {number | null} */ status,
+      /** @type {string | null} */ stdout,
       /** @type {string[]} */ starts = ['given', ''],
-    ) => scenarioOutcome('a', { status, stdout }, starts).status;
+    ) => {
+      const outcome = scenarioOutcome('a', { status, stdout }, starts);
+      return outcome.status === 'passed' ? 'passed' : outcome.reason;
+    };
     expect(ran(0, 'running 1 test\ntest a ... ok\n')).toBe('passed');
-    expect(ran(0, 'test a ... ok\n', [''])).toBe('not run');
-    expect(ran(0, 'test a ... ok\n', ['given', 'other', ''])).toBe('not run');
-    expect(ran(101, 'test a ... FAILED\n', ['other', ''])).toBe('not run');
+    expect(ran(0, 'test a ... ok\n', [''])).toBe('other-program');
+    expect(ran(0, 'test a ... ok\n', ['given', 'other', ''])).toBe('other-program');
+    expect(ran(101, 'test a ... FAILED\n', ['other', ''])).toBe('other-program');
     expect(ran(101, 'test a ... FAILED\n')).toBe('failed');
     expect(ran(101, 'test a ... FAILED\n', [''])).toBe('failed');
-    expect(ran(101, 'test a ... ok\n')).toBe('failed');
-    expect(ran(101, 'test a ... ok\n', [''])).toBe('failed');
     // Another program explains a test that failed, not a test program that ended oddly.
-    expect(ran(101, 'test a ... ok\n', ['other', ''])).toBe('failed');
-    expect(ran(134, 'test a ... FAILED\n', ['other', ''])).toBe('failed');
-    expect(ran(0, 'test a ... FAILED\n', ['other', ''])).toBe('failed');
-    for (const result of ['ok', 'FAILED']) {
-      const killed = { status: null, stdout: `test a ... ${result}\n` };
-      expect(scenarioOutcome('a', killed, ['other']).status).toBe('failed');
+    for (const starts of [['given', ''], ['other', ''], ['']]) {
+      expect(ran(101, 'test a ... ok\n', starts)).toBe('odd-exit');
+      expect(ran(134, 'test a ... FAILED\n', starts)).toBe('odd-exit');
+      expect(ran(0, 'test a ... FAILED\n', starts)).toBe('odd-exit');
+      expect(ran(null, 'test a ... ok\n', starts)).toBe('odd-exit');
     }
-    expect(ran(0, 'running 0 tests\n')).toBe('failed');
+    expect(ran(0, 'running 0 tests\n')).toBe('no-result');
+    expect(ran(null, null)).toBe('not-started');
   });
 
-  it('takes the tests of a program from a listing that succeeded', () => {
+  it('reads the lists of the suites, or says that it cannot', () => {
     const stdout = 'a: test\nin::b: test\nc: benchmark\n\n2 tests, 1 benchmark\n';
     expect(listedTests({ status: 0, stdout })).toEqual(['a', 'in::b']);
-    expect(listedTests({ status: 127, stdout: '' })).toBeNull();
-    expect(listedTests({ status: null, stdout })).toBeNull();
-    // As spawnSync answers for a program that cannot be started.
-    const never = { status: null, stdout: null };
-    expect(listedTests(never)).toBeNull();
-    expect(scenarioOutcome('a', never, ['']).status).toBe('failed');
-  });
-
-  it('reports an end of Playwright that no journey explains', () => {
-    const item = { key: 'k', name: 'k', areas: [] };
-    /** @type {import('./judge.mjs').Item[]} */
-    const items = [
-      { ...item, how: 'local', status: 'passed' },
-      { ...item, how: 'process', status: 'not run' },
-    ];
-    expect(playwrightEnd({ status: 0, signal: null }, items, [])).toEqual([]);
-    expect(playwrightEnd({ status: 1, signal: null }, items, [])).toHaveLength(1);
-    expect(playwrightEnd({ status: 1, signal: null }, items, ['setup'])).toEqual([]);
-    items.push({ ...item, how: 'hosted', status: 'not run' });
-    expect(playwrightEnd({ status: 1, signal: null }, items, [])).toHaveLength(1);
-    items.push({ ...item, how: 'hosted', status: 'failed' });
-    expect(playwrightEnd({ status: 1, signal: null }, items, [])).toEqual([]);
-    expect(playwrightEnd({ status: null, signal: 'SIGKILL' }, items, [])).toHaveLength(1);
-  });
-
-  it('keeps credentials and file paths out of a message', () => {
-    const red = '\u001b[31m';
-    expect(clean(`\n${red}Command failed: /opt/company/build/exograph ui\nmore`)).toBe(
-      'Command failed: <path> ui',
-    );
-    expect(clean('ui exited (2):\nunknown command\nusage')).toBe('ui exited (2): unknown command');
-    expect(clean('Authorization: Bearer sample-credential')).toBe(
-      'Authorization: Bearer <redacted>',
-    );
-    expect(clean('goto http://127.0.0.1:1/atlas#token=abc failed')).toBe(
-      'goto http://127.0.0.1:1/atlas#token=<redacted>',
-    );
-    expect(clean('exgui_12ab at file:///x/y and ~/z')).toBe('<redacted> at <url> and <path>');
-    expect(clean('error:/Users/example/private/file.rs')).toBe('error:<path>');
-    expect(clean("open '/Users/example/My Files/a b.rs' failed")).toBe('open <path> failed');
-    expect(clean('linker failed: -L/Users/example/private/lib')).toBe('linker failed: -L<path>');
-    expect(clean('failed: -isystem/Users/example/include')).toBe('failed: -isystem<path>');
-    expect(clean('getaddrinfo ENOTFOUND box.example.test')).toBe('getaddrinfo ENOTFOUND <host>');
-    expect(clean('ECONNREFUSED 192.0.2.10:8080')).toBe('ECONNREFUSED <host>:8080');
-    // Whatever form a credential takes after its label, none of it stays.
-    for (const label of ['Bearer', 'Basic', 'token=', 'access_token: ', '"token":', "'token': "]) {
-      for (const value of ['opaque-1', '"opaque-1"', "'an opaque-1' x", 'Bearer opaque-1']) {
-        const text = clean(`sign-in ${label} ${value}`);
-        expect(text).toMatch(/^sign-in .*<redacted>$/);
-        expect(text).not.toContain('opaque');
-      }
+    const suite = {
+      title: 'a.e2e.ts',
+      specs: [{ file: 'a.e2e.ts', title: 'a', tests: MODES.map((m) => played(m, 'skipped', [])) }],
+    };
+    const list = report([setupsPass, suite]);
+    expect(listedJourneys({ status: 0, stdout: list })).toEqual([
+      'local ui/e2e/a.e2e.ts: a',
+      'hosted ui/e2e/a.e2e.ts: a',
+    ]);
+    // An exit by a program that cannot load, a signal, and one that cannot be started.
+    for (const read of [listedTests, listedJourneys]) {
+      expect(read({ status: 127, stdout: '' })).toBeNull();
+      expect(read({ status: null, stdout: list })).toBeNull();
+      expect(read({ status: null, stdout: null })).toBeNull();
+      expect(read(null)).toBeNull();
     }
-    for (const end of ['\r', '\u2028', '\u2029']) {
-      expect(clean(`token=first${end}access_token=opaque-1`)).toBe('token=<redacted>');
-    }
-    expect(clean('Invalid Bearer "token": "opaque-1"')).toBe('Invalid Bearer <redacted>');
-    expect(clean("Invalid Basic access_token: 'opaque-1'")).toBe('Invalid Basic <redacted>');
-    expect(clean('ECONNREFUSED [2001:db8::10]:8080')).toBe('ECONNREFUSED <host>:8080');
-    for (const host of ['2001:db8::10:8080', 'fe80::1%eth0', '::ffff:192.0.2.1']) {
-      expect(clean(`connect ECONNREFUSED ${host} - Local`)).toBe(
-        'connect ECONNREFUSED <host> - Local',
-      );
-    }
-    expect(clean('ECONNREFUSED 2001:db8:0:0:0:0:0:10')).toBe('ECONNREFUSED <host>');
-    // Neither a time nor a Rust path is an address.
-    expect(clean('at 12:30:45 in exo_cli::add::bar')).toBe('at 12:30:45 in exo_cli::add::bar');
-    expect(clean('get https://build.example.test/x failed')).toBe('get <url> failed');
-    expect(clean("goto '/atlas?vault=org' and /api/read")).toBe(
-      "goto '/atlas?vault=org' and /api/read",
-    );
-    expect(clean('lacks an asset of its own page: /assets/a.js')).toContain('/assets/a.js');
+    expect(listedJourneys({ status: 0, stdout: 'no JSON' })).toBeNull();
+    expect(listedJourneys({ status: 0, stdout: report([suite], [{ message: 'x' }]) })).toBeNull();
   });
 });
 
-/**
- * The tests a Rust test file holds, whatever other attributes they have. It reads text, so
- * that `npm test` needs no build; parity.mjs asks the built program.
- */
-function testsOf(/** @type {string} */ source) {
-  // Raw strings, strings, characters and comments: none of them holds a test.
-  const inert =
-    /\br(#*)"[\s\S]*?"\1|"(?:\\[\s\S]|[^"\\])*"|'(?:\\.|[^'\\])'|\/\*[\s\S]*?\*\/|\/\/.*/g;
-  const code = source.replace(inert, ' ');
-  return [...code.matchAll(/#\[test\][\s\S]*?\bfn (\w+)/g)].map((m) => m[1]);
-}
+describe('the report', () => {
+  /**
+   * A run in which every program and the browser say `text` wherever they can say anything.
+   * @param {string} text @returns {import('./judge.mjs').Raw}
+   */
+  const saying = (text) => {
+    // A listing has a test a line, and no space in a name.
+    const more = `more-${text.replace(/\s/g, '-')}`;
+    const said = {
+      status: 'failed',
+      error: { message: text, stack: text, value: text },
+      errors: [{ message: text }],
+      stdout: [{ text }],
+      attachments: [{ name: text, path: text }],
+    };
+    const note = [{ type: text, description: text }];
+    const failing = { ...played('local', 'unexpected', [said]), annotations: note };
+    const suites = [
+      {
+        title: 'mode.setup.ts',
+        specs: [
+          {
+            file: 'mode.setup.ts',
+            title: text,
+            tests: [{ ...failing, projectName: 'setup local' }],
+          },
+        ],
+      },
+      {
+        title: 'a.e2e.ts',
+        suites: [
+          { title: 'group', specs: [{ file: 'a.e2e.ts', title: 'does it', tests: [failing] }] },
+          {
+            title: text,
+            specs: [
+              { file: text, title: text, tests: [failing, { ...failing, projectName: text }] },
+            ],
+          },
+        ],
+      },
+    ];
+    const browser = JSON.stringify({
+      config: { version: text },
+      suites,
+      errors: [{ message: text }],
+    });
+    const list = JSON.stringify({ suites, errors: [] });
+    return {
+      original: false,
+      triple: 'x86_64-unknown-linux-musl',
+      revision: 'a'.repeat(40),
+      head: 'b'.repeat(40),
+      clean: false,
+      acceptOmissions: false,
+      version: `exograph ${text}`,
+      node: text,
+      scenarioList: { status: 0, stdout: `works: test\n${more}: test\n${text}\n` },
+      scenarioRuns: new Map([
+        [
+          'works',
+          {
+            done: { status: 101, stdout: `${text}\ntest works ... FAILED\n${text}` },
+            starts: [text],
+          },
+        ],
+        [more, { done: { status: 1, stdout: text }, starts: [text] }],
+      ]),
+      browserList: { status: 0, stdout: list },
+      browser: { status: 7, report: browser },
+    };
+  };
+  const written = (/** @type {import('./judge.mjs').Raw} */ raw) => {
+    const { markdown, ...rest } = assess(matrix, raw);
+    return `${markdown}\n${JSON.stringify(rest)}`;
+  };
+
+  it('is the same whatever the programs and the browser say', () => {
+    const plain = written(saying('a-marker'));
+    expect(plain).not.toContain('a-marker');
+    for (const text of [
+      'token=opaque-1',
+      'Bearer opaque-1',
+      '/home/someone/file: no\r\nsuch file',
+      '`|<b>x</b>\u2028',
+      '1.2.3 and more',
+      '1.2.3\n1.2.3',
+    ]) {
+      expect(written(saying(text)), text).toBe(plain);
+    }
+    // And everything they said was looked at.
+    for (const code of /** @type {const} */ ([
+      'not-in-matrix',
+      'setup-failed',
+      'browser-error',
+      'browser-exit',
+    ])) {
+      expect(plain).toContain(PROBLEMS[code]);
+    }
+  });
+
+  it('takes a version only in its own form', () => {
+    const run = (/** @type {string} */ version) =>
+      assess(matrix, { ...saying('x'), version }).run.exograph;
+    expect(run('exograph 0.1.0\n')).toBe('0.1.0');
+    for (const text of [
+      '0.1.0',
+      'exograph 0.1.0 /home/x',
+      'exograph 0.1.0-token',
+      '',
+      'exograph',
+    ]) {
+      expect(run(text)).toBe('unrecognised');
+    }
+  });
+
+  it('names what failed and what was omitted, each with its code', () => {
+    const omissions = [{ targets: [target], journeys: [key], why: 'later.', issues: [7] }];
+    const { markdown } = assess({ ...matrix, omissions }, saying('x'));
+    expect(markdown).toContain('**Not passed.**');
+    expect(markdown).toContain('| search | 0 of 1 | 0 of 1 | 0 of 1 |');
+    expect(markdown).toContain('## Omitted: later.');
+    expect(markdown).toContain(`- **local** ${key} (failed: \`failed\`)`);
+    expect(markdown).toContain(
+      `- **process** ${scenarioKey(ACCEPTANCE, 'works')} (failed: \`failed\`)`,
+    );
+  });
+
+  it('has every code explained in the guide', () => {
+    const guide = readFileSync(join(UI, '..', 'docs', 'ui', 'PARITY.md'), 'utf8');
+    for (const code of REASONS) expect(guide).toContain(`| \`${code}\` |`);
+  });
+
+  it('leaves what was said in a folder that git ignores', () => {
+    const args = ['check-ignore', '-q', 'target/ui-parity/original-x/raw.log'];
+    expect(spawnSync('git', args, { cwd: join(UI, '..') }).status).toBe(0);
+  });
+});
 
 describe('ui/e2e/parity.json', () => {
   it('lists each journey of the suite once, and only those', { timeout: 60_000 }, () => {
@@ -416,15 +494,14 @@ describe('ui/e2e/parity.json', () => {
     delete env['E2E_FRAME_P95_MS'];
     const cli = join(UI, 'node_modules', '@playwright', 'test', 'cli.js');
     const args = [cli, 'test', '-c', 'e2e/playwright.config.ts', '--list', '--reporter=json'];
-    const done = spawnSync(process.execPath, args, { cwd: UI, encoding: 'utf8', env });
-    const suite = [...readPlaywright(JSON.parse(done.stdout)).outcomes.keys()];
-    const listed = real.journeys.flatMap((j) =>
-      (j.mode === undefined ? MODES : [j.mode]).map(
-        (mode) => `${mode} ${journeyKey(j.file, j.title)}`,
-      ),
+    const suite = listedJourneys(
+      spawnSync(process.execPath, args, { cwd: UI, encoding: 'utf8', env }),
     );
-    expect(suite.length).toBeGreaterThan(0);
-    expect(listed.sort()).toEqual(suite.sort());
+    const listed = real.journeys.flatMap((j) =>
+      (j.mode === undefined ? MODES : [j.mode]).map((m) => `${m} ${journeyKey(j.file, j.title)}`),
+    );
+    expect(suite?.length).toBeGreaterThan(0);
+    expect(listed.sort()).toEqual(suite?.sort());
   });
 
   it('covers every area the issue names in both modes, and records omissions by target', () => {
@@ -442,34 +519,9 @@ describe('ui/e2e/parity.json', () => {
     }
     for (const omission of real.omissions) {
       expect(omission.issues.length).toBeGreaterThan(0);
-      for (const target of omission.targets) expect(real.targets).toContain(target);
+      for (const t of omission.targets) expect(real.targets).toContain(t);
     }
     expect(MODES).toEqual(['local', 'hosted']);
-  });
-
-  it('lists every scenario of tests/ui_acceptance.rs, and no other', () => {
-    const source = `//! Uses #[test].
-      fn no() {}
-      /* As #[test] */ fn no() {} // #[test]
-      /*
-      #[test]
-      fn no() {}
-      */
-      const NO: (&str, &str, char) = ("#[test] /*", r#"a " #[test]"#, '"');
-      #[test]
-      #[allow(unused)]
-      fn a() {}
-      fn no() {}
-      #[cfg(unix)] #[test]
-      fn b() {}
-      #[cfg(unix)] /* Unix only */ #[test] // why
-      fn c() {}`;
-    expect(testsOf(source)).toEqual(['a', 'b', 'c']);
-    // Named here, not taken from the matrix: a matrix without scenarios is wrong too.
-    const written = testsOf(readFileSync(join(UI, '..', 'tests', 'ui_acceptance.rs'), 'utf8'));
-    expect(written.length).toBeGreaterThan(0);
-    const listed = real.scenarios.map((s) => scenarioKey(s.test, s.name));
-    expect(listed.sort()).toEqual(written.map((n) => scenarioKey('ui_acceptance', n)).sort());
   });
 });
 

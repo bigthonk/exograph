@@ -11,34 +11,33 @@
 //
 // Exit 0 only when the binary is the one asked for and every journey passed. A missing
 // binary, one of another commit or of none it can name, a binary without the UI, and a
-// journey that did not run are failures; the report says which.
+// journey that did not run are failures; the report says which, by name and code. What the
+// programs and the browser said goes to `raw.log` beside it, which is not for committing.
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   accessSync,
+  closeSync,
   constants,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   rmSync,
   writeFileSync,
+  writeSync,
 } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 import {
-  clean,
-  judge,
+  ACCEPTANCE,
+  assess,
+  listedJourneys,
   listedTests,
-  markdown,
-  passes,
-  playwrightEnd,
-  readPlaywright,
   revisionsOf,
-  scenarioKey,
-  scenarioOutcome,
   tripleOf,
 } from './parity/judge.mjs';
 
@@ -91,9 +90,6 @@ const harnessClean =
     ...APART.map((p) => `:!${p}`),
   ]) === '';
 const head = git(['rev-parse', 'HEAD']);
-/** @type {string[]} */
-const problems = [];
-if (!harnessClean) problems.push('the checkout has uncommitted changes');
 
 /** The commit asked for, in full. */
 let revision = head;
@@ -112,6 +108,15 @@ process.on('exit', () => {
   for (const name of ['cargo', 'exograph'])
     rmSync(join(RUN, name), { recursive: true, force: true });
 });
+/** Everything the programs and the browser said. It may hold sign-in tokens. */
+const RAW = join(RUN, 'raw.log');
+const raw = openSync(RAW, 'a', 0o600);
+const shown = (/** @type {string} */ path) => relative(REPO, path);
+/** @param {string} what @param {...unknown} said */
+const keep = (what, ...said) => {
+  writeSync(raw, `\n== ${what}\n${said.map((x) => x ?? '').join('\n')}\n`);
+};
+console.error(`parity: what the programs say goes to ${shown(RAW)}`);
 /** Cargo builds there too, so that it replaces no program of the checkout. */
 const BUILD = {
   CARGO_TARGET_DIR: join(RUN, 'cargo'),
@@ -128,7 +133,7 @@ function cargoBuilt(args, env = {}) {
     cwd: REPO,
     encoding: 'utf8',
     env: { ...process.env, ...env },
-    stdio: ['ignore', 'pipe', 'inherit'],
+    stdio: ['ignore', 'pipe', raw],
     maxBuffer: 1 << 28,
   });
   return said
@@ -142,10 +147,16 @@ function cargoBuilt(args, env = {}) {
 function buildOriginal() {
   // It carries no commit of its own: it is known by being built from a clean checkout.
   if (!harnessClean) fail('--original needs a checkout without uncommitted changes');
-  execFileSync('npm', ['run', 'build'], { cwd: UI, stdio: ['ignore', 2, 2] });
-  const args = ['build', '--release', '--locked', '--features', 'ui', '--bin', 'exograph'];
-  const built = cargoBuilt(args, BUILD).find((m) => m.target.name === 'exograph');
-  return built ? String(built.executable) : fail('cargo names no executable it built');
+  console.error('parity: building the original');
+  try {
+    execFileSync('npm', ['run', 'build'], { cwd: UI, stdio: ['ignore', raw, raw] });
+    const args = ['build', '--release', '--locked', '--features', 'ui', '--bin', 'exograph'];
+    const built = cargoBuilt(args, BUILD).find((m) => m.target.name === 'exograph');
+    if (built) return String(built.executable);
+  } catch (error) {
+    keep('building the original', error);
+  }
+  return fail(`the original does not build: ${shown(RAW)}`);
 }
 
 /** The bytes under test: read once, and everything below is about them. */
@@ -182,21 +193,21 @@ if (opts.binary !== undefined) {
   }
 }
 // A copy of those bytes, which nothing else replaces.
-const target = `${opts.original ? 'original' : 'rewrite'}-${triple}`;
 const binary = join(RUN, 'exograph');
 writeFileSync(binary, bytes, { mode: 0o755 });
 
 const started = spawnSync(binary, ['--version'], { encoding: 'utf8', timeout: 30_000 });
+keep(
+  `exograph --version, ${bytes.length} bytes, SHA-256 ${createHash('sha256').update(bytes).digest('hex')}`,
+  started.error,
+  started.stdout,
+  started.stderr,
+);
 if (started.status !== 0) {
   fail(
-    `the binary (${triple}) does not start on this machine (${process.platform} ${process.arch})`,
+    `the binary (${triple}) does not start on this machine (${process.platform} ${process.arch}): ${shown(RAW)}`,
   );
 }
-
-/** @type {import('./parity/judge.mjs').Matrix} */
-const matrix = JSON.parse(readFileSync(join(UI, 'e2e', 'parity.json'), 'utf8'));
-/** @type {Map<string, import('./parity/judge.mjs').Outcome>} */
-const outcomes = new Map();
 
 // The scenarios are built in this run's folder. The binary under test goes to them as a
 // launcher that notes its start, and cargo's own binary, which a test may run instead,
@@ -206,110 +217,105 @@ const launcher = join(RUN, 'launcher');
 const note = (/** @type {string} */ which, /** @type {string} */ then) =>
   `#!/bin/sh\necho ${which} >> "$PARITY_STARTS"\n${then}\n`;
 writeFileSync(launcher, note('given', 'exec "$PARITY_BINARY" "$@"'), { mode: 0o755 });
-/** @type {Map<string, string>} */
-const programs = new Map();
-if (matrix.scenarios.length > 0) {
+
+/** The built scenario program, or null when it does not build. @returns {string | null} */
+function buildScenarios() {
   console.error('parity: building the process scenarios');
-  const tests = [...new Set(matrix.scenarios.map((s) => s.test))].flatMap((t) => ['--test', t]);
+  let program = null;
   try {
-    const built = cargoBuilt(['test', '--no-run', '--locked', ...tests], BUILD);
+    const built = cargoBuilt(['test', '--no-run', '--locked', '--test', ACCEPTANCE], BUILD);
     for (const m of built) {
-      if (m.target.kind.includes('test')) programs.set(m.target.name, m.executable);
+      if (m.target.kind.includes('test')) program = String(m.executable);
       // Removed first: cargo links it to another file it keeps.
       else if (m.target.kind.includes('bin') && !m.profile.test) {
         rmSync(m.executable);
         writeFileSync(m.executable, note('other', 'exit 97'), { mode: 0o755 });
       }
     }
-  } catch {
-    problems.push('the process scenarios do not build');
+  } catch (error) {
+    keep('building the process scenarios', error);
+    return null;
   }
+  return program;
 }
-const scenarios = [...programs].flatMap(([test, program]) => {
-  const names = matrix.scenarios.filter((s) => s.test === test).map((s) => s.name);
-  // And every other test the program holds: judge() reports one the matrix does not list.
-  const held = listedTests(spawnSync(program, ['--list'], { encoding: 'utf8' }));
-  if (held === null) problems.push(`tests/${test}.rs does not say which tests it holds`);
-  return [...new Set([...names, ...(held ?? [])])].map((name) => ({ test, program, name }));
-});
-for (const { test, program, name } of scenarios) {
-  console.error(`parity: tests/${test}.rs: ${name}`);
+
+/** Runs a program to its end and keeps what it said. @param {string} what @param {string} program @param {string[]} args @param {import('node:child_process').SpawnSyncOptions} options */
+function finish(what, program, args, options) {
+  const done = spawnSync(program, args, { ...options, encoding: 'utf8', maxBuffer: 1 << 28 });
+  keep(what, `status ${done.status}`, done.error, done.stdout, done.stderr);
+  return done;
+}
+
+const scenarios = buildScenarios();
+const scenarioList =
+  scenarios === null ? null : finish('the list of scenarios', scenarios, ['--list'], {});
+/** @type {import('./parity/judge.mjs').Raw['scenarioRuns']} */
+const scenarioRuns = new Map();
+for (const name of listedTests(scenarioList) ?? []) {
+  console.error(`parity: tests/${ACCEPTANCE}.rs: ${name}`);
   writeFileSync(starts, '');
-  const done = spawnSync(program, ['--exact', name], {
+  const done = finish(name, String(scenarios), ['--exact', name], {
     cwd: REPO,
-    encoding: 'utf8',
     env: {
       ...process.env,
       EXOGRAPH_UI_TEST_BIN: launcher,
       PARITY_BINARY: binary,
       PARITY_STARTS: starts,
     },
-    maxBuffer: 1 << 28,
   });
-  const outcome = scenarioOutcome(name, done, readFileSync(starts, 'utf8').split('\n'));
-  if (outcome.status === 'failed') console.error(done.stdout, done.stderr);
-  outcomes.set(`process ${scenarioKey(test, name)}`, outcome);
+  scenarioRuns.set(name, { done, starts: readFileSync(starts, 'utf8').split('\n') });
 }
-console.error('parity: the browser journeys, local and hosted');
+
 /** @type {NodeJS.ProcessEnv} */
 const env = { ...process.env, EXOGRAPH_BIN: binary, E2E_STRICT: '1', E2E_OUT: RUN };
 // The budget of the design spec, whatever the caller's shell loosened it to.
 delete env['E2E_FRAME_P95_MS'];
 const cli = join(UI, 'node_modules', '@playwright', 'test', 'cli.js');
-const journeys = spawnSync(process.execPath, [cli, 'test', '-c', 'e2e/playwright.config.ts'], {
-  cwd: UI,
-  stdio: ['ignore', 'inherit', 'inherit'],
-  env,
-});
-let playwright = 'no Playwright report';
-/** @type {string[]} */
-let errors = [];
-try {
-  const report = JSON.parse(readFileSync(join(RUN, 'results.json'), 'utf8'));
-  playwright = `Playwright ${report.config.version}`;
-  const read = readPlaywright(report);
-  for (const [key, outcome] of read.outcomes) outcomes.set(key, outcome);
-  errors = read.errors.map(clean);
-  problems.push(...errors);
-} catch {
-  problems.push('the browser journeys left no report');
+const playwright = [cli, 'test', '-c', 'e2e/playwright.config.ts'];
+const list = [...playwright, '--list', '--reporter=json'];
+const browserList = finish('the list of journeys', process.execPath, list, { cwd: UI, env });
+let browser = null;
+if (listedJourneys(browserList) !== null) {
+  console.error('parity: the browser journeys, local and hosted; this takes minutes');
+  const { status } = spawnSync(process.execPath, playwright, {
+    cwd: UI,
+    stdio: ['ignore', raw, raw],
+    env,
+  });
+  let report = null;
+  try {
+    report = readFileSync(join(RUN, 'results.json'), 'utf8');
+  } catch (error) {
+    keep('the report of the journeys', error);
+  }
+  browser = { status, report };
 }
+closeSync(raw);
 
-for (const outcome of outcomes.values()) {
-  if (outcome.reason !== undefined) outcome.reason = clean(outcome.reason);
-}
-const verdict = judge(matrix, target, outcomes, problems);
-verdict.problems.push(...playwrightEnd(journeys, verdict.items, errors));
-const ok = passes(verdict, opts['accept-omissions']);
-
-const command = [
-  'npm run parity --',
-  opts.original ? '--original' : '--binary <path>',
-  ...(opts.revision === undefined ? [] : [`--revision ${revision}`]),
-  ...(opts['accept-omissions'] ? ['--accept-omissions'] : []),
-].join(' ');
-const run = {
-  target,
-  when: new Date().toISOString().slice(0, 10),
-  file: opts.original ? 'built by this run' : 'given with --binary',
-  bytes: bytes.length,
-  sha256: createHash('sha256').update(bytes).digest('hex'),
-  version: clean(started.stdout),
+/** @type {import('./parity/judge.mjs').Matrix} */
+const matrix = JSON.parse(readFileSync(join(UI, 'e2e', 'parity.json'), 'utf8'));
+const { ok, run, verdict, markdown } = assess(matrix, {
+  original: opts.original,
+  triple,
   revision,
-  evidence: opts.original ? 'built from it by this run' : 'read from the binary',
-  harness: `\`${head}\`${harnessClean ? '' : ' with uncommitted changes'}`,
-  host: `${process.platform} ${process.arch}`,
-  tools: `Node ${process.version}, ${playwright}`,
-  command,
-};
-const text = markdown(matrix, run, verdict, ok);
-writeFileSync(join(RUN, 'report.md'), text);
+  head,
+  clean: harnessClean,
+  acceptOmissions: opts['accept-omissions'],
+  version: started.stdout,
+  node: process.version,
+  scenarioList,
+  scenarioRuns,
+  browserList,
+  browser,
+});
+writeFileSync(join(RUN, 'report.md'), markdown);
 writeFileSync(join(RUN, 'report.json'), `${JSON.stringify({ ok, run, ...verdict }, null, 2)}\n`);
 if (opts.record) {
   const kept = join(REPO, 'docs', 'ui', 'parity');
   mkdirSync(kept, { recursive: true });
-  writeFileSync(join(kept, `${target}.md`), text);
+  writeFileSync(join(kept, `${run.target}.md`), markdown);
 }
-console.log(text);
-console.error(`parity: ${ok ? 'passed' : 'NOT passed'}: ${relative(REPO, join(RUN, 'report.md'))}`);
+console.log(markdown);
+console.error(`parity: ${ok ? 'passed' : 'NOT passed'}: ${shown(join(RUN, 'report.md'))}`);
+console.error(`parity: what the programs and the browser said: ${shown(RAW)}`);
 process.exit(ok ? 0 : 1);

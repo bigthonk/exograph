@@ -109,6 +109,18 @@
       "areas": ["accessibility"]
     },
     {
+      "file": "journeys.e2e.ts",
+      "title": "an empty root › by keyboard alone, from the first screen to Setup and back, at 1280px",
+      "mode": "local",
+      "areas": ["keyboard", "accessibility"]
+    },
+    {
+      "file": "journeys.e2e.ts",
+      "title": "an empty root › by keyboard alone, from the first screen to Setup and back, at 390px",
+      "mode": "local",
+      "areas": ["keyboard", "accessibility"]
+    },
+    {
       "file": "keyboard.e2e.ts",
       "title": "keyboard only › the skip link is the first stop and lands on the content",
       "areas": ["keyboard"]
