@@ -648,6 +648,7 @@ pub(crate) fn test_ctx<'a>(
         session_started: tools.session_started,
         writes: &mut tools.writes,
         root_state: &tools.root_state,
+        pending: tools.pending.as_deref(),
     }
 }
 
