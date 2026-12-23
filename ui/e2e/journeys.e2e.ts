@@ -13,7 +13,7 @@ const NOTE = `vault=${HANDBOOK.vault}&note=${encodeURIComponent(HANDBOOK.path)}`
 /** Its second line: the Inspector never comes to it without being told which line. */
 const LINE = /A deploy needs one approving review/;
 /** The source that line cites, at the page only it names. */
-const SOURCE = /Release notes\s*page 2/;
+const SOURCE = /Release notes\s*page 2(?!\d)/;
 
 /** The line's address in the Inspector, with the line named. */
 const INSPECTED = new RegExp(`/inspect\\?${NOTE.replace(/[.]/g, '\\.')}&line=[^&]+$`);
@@ -279,7 +279,7 @@ test.describe('an empty root', () => {
 
         // Still nothing to read, so Back is the first screen again, without the dialog.
         await page.goBack();
-        await expect(heading(page, 'Welcome to Exograph')).toBeVisible();
+        await expect(heading(page, 'Welcome to Exograph')).toBeFocused();
         await expect(connect).toHaveCount(0);
         await page.keyboard.press('g');
         await page.keyboard.press('c');
