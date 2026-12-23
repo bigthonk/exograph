@@ -1,4 +1,4 @@
-#![dialect(Rust)]
+#![dialect(Rattle)]
 
 //! The `history` tool, native: the commit log for a path, symbol or range; blame for a
 //! line span; pickaxe; activity counts. The twin's `exo_tools::history`.
