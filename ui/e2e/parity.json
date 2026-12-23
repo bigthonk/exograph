@@ -396,31 +396,5 @@
       "checked_by": "`tests/ui_api.rs`"
     }
   ],
-  "omissions": [
-    {
-      "targets": [
-        "rewrite-x86_64-unknown-linux-gnu",
-        "rewrite-x86_64-unknown-linux-musl",
-        "rewrite-aarch64-unknown-linux-musl",
-        "rewrite-aarch64-apple-darwin",
-        "rewrite-x86_64-apple-darwin"
-      ],
-      "journeys": "browser",
-      "why": "the rewrite has no `exograph ui` and no `serve --http --ui` yet.",
-      "issues": [356, 357, 358, 359, 360, 361, 362, 363]
-    },
-    {
-      "targets": [
-        "original-x86_64-unknown-linux-gnu",
-        "rewrite-x86_64-unknown-linux-gnu",
-        "rewrite-x86_64-unknown-linux-musl",
-        "rewrite-aarch64-unknown-linux-musl",
-        "rewrite-aarch64-apple-darwin",
-        "rewrite-x86_64-apple-darwin"
-      ],
-      "journeys": "process",
-      "why": "`tests/ui_acceptance.rs` runs only the binary cargo builds, not one it is given.",
-      "issues": [350]
-    }
-  ]
+  "omissions": []
 }

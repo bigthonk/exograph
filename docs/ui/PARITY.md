@@ -54,11 +54,12 @@ carries its commit when it is built with the feature `revision`, which does not 
 without a full commit id:
 
 ```sh
+(cd ui && npm ci && npm run build)   # the files the feature `ui` puts into the program
 cd rattle/rust
-EXOGRAPH_REVISION=$(git rev-parse HEAD) cargo build --release --locked -p exograph --features revision
+EXOGRAPH_REVISION=$(git rev-parse HEAD) cargo build --release --locked -p exograph --features revision,ui
 ```
 
-A build with the UI adds its `ui` feature, once the rewrite has one (issue 358). The
+The
 stamp is what the builder said: a release has to be built from a clean checkout of that
 commit. The feature also writes the C library of a Linux build, `musl` or `gnu`, because
 the header of a static program does not name it: one that does not say is refused. No
