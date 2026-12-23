@@ -103,7 +103,8 @@ that line carries its own later `@effective` end date.
   is not found, and disputes nothing.
 - The search finds a word inside a longer one only in a note that also has a word beginning
   with it, accents aside: `apple` finds `pineapple` only beside an `apple` or `ápple`. When it searches
-  with `mode: "regex"` (step 1) it finds every one.
+  with `mode: "regex"` (step 1) it finds every one. So a new line with the word, even an inference,
+  can bring to light a stated line that had it only inside a longer word, and with it an answer.
 - A question of several words can be `unknown` if a note's title has one of them in a spelling
   that the index keeps apart. So is every question with a character newer than this Python's Unicode
   tables, or one that got another case in Unicode 16 or 17, which the server may not know.

@@ -190,6 +190,9 @@ def kept_apart(c):
             and (x != c or not c.isalpha())]
 
 
+ONCE_MARKS = "\u19b0-\u19c0\u19c8\u19c9\u1cf2\u1cf3"   # letters that older versions of Unicode, as in the index, had as marks
+
+
 def other_spellings(words):
     """Regular expressions, as few as the limit on a query allows, for the words with a letter in
     a spelling that a `words` search can miss."""
@@ -200,7 +203,8 @@ def other_spellings(words):
             if kept_apart(c):
                 found["".join(letters[:at] + [one_of(kept_apart(c))] + letters[at + 1:])] = True
         # The server may take a sign such as `🅰` or a mark for a letter, and ask its index, which does not.
-        if not any(map(str.isalnum, word)) and any(unicodedata.category(c)[0] == "M" or unicodedata.category(c) == "So" for c in word):
+        rest = re.sub("[%s]" % ONCE_MARKS, "\u0301", word)
+        if not any(map(str.isalnum, rest)) and any(unicodedata.category(c)[0] == "M" or unicodedata.category(c) == "So" for c in rest):
             found["".join(letters)] = True
     out = []
     for one in found:
@@ -217,7 +221,7 @@ def anchors_in(row):
     in the run, and is none if that is too long, after a letter, or if a part of its path is empty."""
     for run in re.finditer("[^%s]+" % SPACE, row):
         first = run[0].find("code://")
-        ends = [first + x.end() for x in re.finditer("@[0-9a-f]{7}", run[0][first:])] if first >= 0 else []
+        ends = [first + x.end() for x in re.finditer("@[0-9a-f]{7,}", run[0][first:])] if first >= 0 else []
         if ends:
             place, _, commit = run[0][first:].rpartition("@")
             sure = (re.fullmatch(r"code://[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*", place)
@@ -672,7 +676,7 @@ class Reader:
             if line and said(o) != said(line.obs):
                 raise Moved(line.key)
         self.check_replaced()
-        for key, at in self.seen:   # what a line points at, each copy of it does
+        for (_, at), key in self.known_places().items():   # what a line points at, each copy of it does
             line = self.lines.get(key)
             if line and any((name, (key, at), other) not in line.edges for name, one, other in line.edges if one[0] == key):
                 raise Moved(key)
@@ -683,13 +687,18 @@ class Reader:
             if any(ends_of(edge) not in self.lines[end[0]].edges for end in ends_of(edge)[1:] if end[0] in self.lines):
                 raise Moved(one)   # the links of either end have it
 
-    def check_replaced(self):
-        """What replaces a line must be one thing in every answer: said of any place where the line
-        is written, and of the lines that replace it."""
-        told, known = {}, {(note_of(loc), at): key for (key, at), loc in self.seen.items()}
+    def known_places(self):
+        """The line at each place, note and row, that any answer showed to hold one."""
+        known = {(note_of(loc), at): key for (key, at), loc in self.seen.items()}
         for note, at, by in self.replaced:
             if by:   # what looks like a line can be in a code fence, but not if it is replaced
                 known.setdefault((note, at), self.ids.get((note, at)))
+        return known
+
+    def check_replaced(self):
+        """What replaces a line must be one thing in every answer: said of any place where the line
+        is written, and of the lines that replace it."""
+        told, known = {}, self.known_places()
         for note, at, by in self.replaced:
             key = known.get((note, at))
             if key:

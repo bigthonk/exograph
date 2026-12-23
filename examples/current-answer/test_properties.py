@@ -81,15 +81,15 @@ def words_in(query):
 
 def indexed(word, text):
     """Whether the full-text index has `word`: its parts in a row, the last of them a start. It is not
-    asked for a word without a letter or a digit. Letters in a circle are letters to the server, which
-    asks for them, and none to the index, which never has them."""
+    asked for a word without a letter or a digit. Letters in a circle and some marks are letters to the
+    server, which asks for them, and none to the index, which never has them."""
     def tokens(text):   # without accents, unlike the comparison that follows, and with an old idea of case
         text = "".join(c.lower() if unicodedata.ucd_3_2_0.category(c) == unicodedata.category(c) else c for c in text)
         text = unicodedata.normalize("NFD", text)
-        return re.findall(r"[^\W_]+", re.sub("[\u0300-\u036f]", "", text))
+        return re.findall(r"[^\W_\u19b0-\u19c0\u19c8\u19c9\u1cf2\u1cf3]+", re.sub("[\u0300-\u036f]", "", text))
     has, parts = tokens(text), tokens(word)
     if not parts:
-        return not re.search("[\u24b6-\u24e9\U0001f130-\U0001f149\U0001f150-\U0001f169\U0001f170-\U0001f189]", word)
+        return not re.search("[\u0345\u093e\u0e4d\u19b0-\u19c0\u19c8\u19c9\u1cf2\u1cf3\u24b6-\u24e9\U0001f130-\U0001f149\U0001f150-\U0001f169\U0001f170-\U0001f189]", word)
     return any(has[at:at + len(parts) - 1] == parts[:-1] and has[at + len(parts) - 1].startswith(parts[-1])
                for at in range(len(has) - len(parts) + 1))
 
@@ -350,7 +350,7 @@ class Properties(unittest.TestCase):
 
     def only(self, line, lines):
         """True when no other line holds all the words of `line`."""
-        return not any(all(word in x.text for word in words_in(line.words)) for x in lines if x is not line)
+        return not any(all(holds(word, x.text) for word in words_in(line.words)) for x in lines if x is not line)
 
     def test_an_inference_can_keep_an_answer_back_and_never_give_one(self):
         kept = held_back = 0
@@ -418,7 +418,7 @@ class Properties(unittest.TestCase):
         for lines, answer, alone in self.answers():
             if alone and self.only(alone, lines):
                 seen += 1
-                again = ask(lines, " ".join(reversed(alone.words.upper().split())))
+                again = ask(lines, " ".join(reversed(words_in(alone.words.upper()))))
                 self.assertEqual((again["state"], again["current"]), ("current", answer["current"]),
                                  self.vault + "\nasked for\n" + alone.text)
         self.assertGreater(seen, VAULTS // 10)
@@ -727,6 +727,14 @@ class Properties(unittest.TestCase):
         for query in ("stop", "\u017ftop"):
             self.assertEqual(ask([odd, even], query)["state"], "disputed")
         self.assertEqual(ask([even], "stop")["reason"], "no_evidence")
+
+    def test_a_word_inside_a_longer_one_can_come_to_light(self):
+        """The README says so: with a line that has the word itself, whatever that line is worth."""
+        nine = Line("fact", "pitstop nine", "stated", "ai", "2026-12-01", None, [])
+        self.assertEqual(ask([nine], "stop")["reason"], "no_evidence")
+        for words, note, found in (("stop ten", "n.md", True), ("\u017ftop ten", "m.md", True), ("stop ten", "m.md", False)):
+            answer = ask([nine, Line("reason", words, "inferred", "ai", "2026-12-02", None, [], note=note)], "stop")
+            self.assertEqual([x["id"] for x in answer["current"]], [nine.key] * found, (words, note))
 
     def test_the_title_of_a_note_not_asked_for_changes_nothing(self):
         """A path is a pattern, and finds it too."""
@@ -1355,7 +1363,8 @@ class Properties(unittest.TestCase):
             self.assertEqual(Truth([line]).may_answer(query), [line])
 
     def test_the_index_never_has_a_sign_that_it_is_asked_for(self):
-        for sign, found in (("\u24d0", False), ("\U0001f170", False), ("\u2603", True), ("q\u24d0q", True)):
+        for sign, found in (("\u24d0", False), ("\U0001f170", False), ("\u0345", False), ("\u093e", False), ("\u0e4d", False),
+                            ("\u19b0", False), ("\u1cf3\u093e", False), ("\u0301", True), ("\u2603", True), ("q\u24d0q", True), ("\u1980\u19b0", True)):
             line = Line("fact", sign, "stated", "ai", "2026-12-01", None, [])
             model = Model([line])
             self.assertEqual([hit["loc"] for hit in model.search({"query": sign})["hits"]], [model.loc(line)] * found, ascii(sign))
@@ -1367,7 +1376,8 @@ class Properties(unittest.TestCase):
             self.assertEqual(bool(list(ca.plain_pointers("- %s [[n#^0123456789ab]]" % name))), any_, name)
 
     def test_a_copy_known_only_from_a_link_points_at_the_same(self):
-        """An endorsement is written twice, and only a link to the first of them shows that one."""
+        """An endorsement is written twice, and only a link to the first of them shows that one, or
+        a list of what is replaced."""
         nine = Line("fact", "apple", "inferred", "ai", "2026-12-01", None, [])
         seal = Line("endorsed", "fine", "stated", "human", "2026-12-02", None, [nine], note="m.md")
         both = Model([nine, seal], [seal])
@@ -1386,6 +1396,30 @@ class Properties(unittest.TestCase):
                 reader.check_ends()
             else:
                 self.assertRaises(ca.Moved, reader.check_ends)
+        later = Line("supersedes", "pear", "stated", "human", "2026-12-20", None, [seal])
+
+        def second(kind):
+            """Its links lead to the second copy, so that they do not show the first."""
+            class Second(kind):
+                def links(self, args):
+                    body = super().links(args)
+                    return {**body, "edges": [{**e, "to": self.loc(seal, 2)} if e["to"]["note"] == "m.md" else e for e in body["edges"]]}
+            return Second
+        for kind, fine in ((second(Model), True), (second(Less), False)):
+            reader = ca.Reader(kind([nine, seal, later], [seal]))
+            reader.read_all([reader.client.loc(nine), reader.client.loc(seal, 2)])
+            reader.seen.pop((seal.key, 1), None)   # the links of a copy show each copy that has some
+            reader.ask("read", {"note": "m.md"})
+            self.assertNotIn((seal.key, 1), reader.seen)
+            if fine:
+                reader.check_ends()
+            else:
+                self.assertRaises(ca.Moved, reader.check_ends)
+
+    def test_an_anchor_ends_with_its_commit(self):
+        for commit, sure in (("abcdef0", True), ("abcdef012345", True), ("a" * 64, True), ("a" * 65, False)):
+            row = "x code://a/b/c@%s, y" % commit
+            self.assertEqual([(row[at:end], ok) for at, end, ok in ca.anchors_in(row)], [("code://a/b/c@" + commit, sure)])
 
     def test_all_answers_list_the_same_replacements_of_a_line(self):
         """Also of one that is only shown."""
