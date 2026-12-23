@@ -1132,7 +1132,7 @@ fn the_cache_directory_keeps_one_file_per_content() {
     let file = root.join(format!("r{}", crate::codec::RULES_VERSION)).join(&hex[..2]).join(&hex[2..]);
     assert_eq!(std::fs::read(&file).unwrap(), bytes);
     assert_eq!(std::fs::read_dir(file.parent().unwrap()).unwrap().count(), 1);
-    // The cache is its owner's alone, whatever the umask: directories 0700, records 0600.
+    // The cache is its owner's alone, however open the umask: directories 0700, records 0600.
     #[cfg(unix)]
     {
         assert_eq!(mode_of(&file), 0o600);

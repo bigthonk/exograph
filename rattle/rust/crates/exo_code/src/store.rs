@@ -7,7 +7,7 @@
 //!
 //! A record is written to `<name>.tmp` and renamed into place, so a reader sees a whole
 //! record or none. The cache is part of a root's index, so the directories made here
-//! are open to their owner only (0700) and the records too (0600), whatever the umask
+//! are open to their owner only (0700) and the records too (0600), however open the umask
 //! (`docs/CONTRACT.md`, section 1). A file that does not decode, or holds another id,
 //! is a miss and is written again. Records of other rule versions sit in their own
 //! directory and can be deleted with it.

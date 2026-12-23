@@ -77,7 +77,7 @@ both off; every test of results runs both ways and demands the same answer.
 `exo_code::blob_id`; documents no file of the commit has are removed. `sync_text_dir`
 commits it to a `TrigramDir` and merges once more than `max_runs` runs have gathered.
 The directory, and those above it that are missing, are made open to their owner only
-(0700), whatever the umask: the index of a root is its user's alone (`docs/CONTRACT.md`,
+(0700), however open the umask: the index of a root is its user's alone (`docs/CONTRACT.md`,
 section 1). `exo_text` makes the files in it 0600. The call that sets the mode is
 under `cfg(unix)`.
 

@@ -1385,7 +1385,7 @@ fn the_cache_directory_keeps_one_file_per_content() {
         left += 1;
     }
     assert!(left == 1);
-    // The cache is its owner's alone, whatever the umask: directories 0700, records 0600.
+    // The cache is its owner's alone, however open the umask: directories 0700, records 0600.
     assert!(mode_of(&file) == 0o600);
     assert!(mode_of(file.parent().unwrap()) == 0o700);
     assert!(mode_of(&root.join(format!("r{}", RULES_VERSION))) == 0o700);

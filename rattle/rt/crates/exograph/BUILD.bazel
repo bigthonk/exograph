@@ -94,12 +94,26 @@ _CASES = [
 _STEP = ('  env -i HOME="$T/s/home" USER=dan PATH="$T/s/empty" "$T/s/x/exograph" ' +
          '>>"$T/$1.out" 2>>"$T/$1.err" </dev/null %s; echo $? >>"$T/$1.codes"')
 
-# After the steps of this case, the report lists the kinds and modes found under the
-# index of each program. The script runs under umask 022, and the index is open to its
-# owner only all the same (docs/CONTRACT.md, section 1): directories 0700, files 0600.
+# After the steps of this case, the report lists what is under the index of each
+# program, with its kind and mode. The script runs under umask 022, and the index is
+# open to its owner only all the same (docs/CONTRACT.md, section 1): directories 0700,
+# files 0600. The root has no repository (nothing here can make a mirror), so this is
+# the lease and the vault's pair. `find -printf` is GNU's: the native program is built
+# for Linux only.
 _MODES_CASE = "sync"
-_MODES = '  echo "modes: $1: $(find r/index -printf "%y%m\\n" | sort -u | tr "\\n" " " | sed "s/ $//")" >>"$REPORT"'
-_EXPECTED_MODES = "modes: rt: d700 f600\nmodes: rust: d700 f600\n"
+_MODES = '  find r/index -printf "modes: $1: %y%m %p\\n" | LC_ALL=C sort >>"$REPORT"'
+_EXPECTED_MODES = "".join([
+    "modes: %s: %s\n" % (program, entry)
+    for program in ["rt", "rust"]
+    for entry in [
+        "d700 r/index",
+        "d700 r/index/rattle-v1",
+        "d700 r/index/rattle-v1/vault",
+        "f600 r/index/rattle-v1/sync.lock",
+        "f600 r/index/rattle-v1/vault/index",
+        "f600 r/index/rattle-v1/vault/stamp",
+    ]
+])
 
 # One shell function a case: `case_N rt|rust BINARY` runs its steps.
 _CASE_LINES = [

@@ -119,7 +119,7 @@ pub fn now_unix() -> i64 {
 /// `rm -rf index/` two processes can write the same file at once (`Lease::still_held`).
 /// Processes in two containers can have one id. Then a rename can fail, and a session
 /// still takes only the index that the stamp names. The directories it has to make are
-/// open to their owner only (0700), and so is the file (0600), whatever the umask
+/// open to their owner only (0700), and so is the file (0600), however open the umask
 /// (`docs/CONTRACT.md`, section 1).
 pub fn write_replacing(path: &Path, bytes: &[u8]) -> Result<()> {
     use std::io::Write as _;
@@ -159,21 +159,26 @@ fn new_private_file(path: &Path) -> std::io::Result<std::fs::File> {
 
 /// Copies the file `from` to a new file `to` that only its owner can read and write
 /// (0600), whatever the mode of `from`. What is at `to` already is left as it is, and
-/// the copy fails.
+/// the copy fails. A copy that fails part way leaves no file.
 pub fn copy_private(from: &Path, to: &Path) -> std::io::Result<()> {
     let mut source = std::fs::File::open(from)?;
     let mut file = exo_write::fsio::new_private_file(to)?;
-    std::io::copy(&mut source, &mut file)?;
+    if let Err(e) = std::io::copy(&mut source, &mut file) {
+        // Part of a copy, in a file this call made: none is better.
+        let _ = std::fs::remove_file(to);
+        return Err(e);
+    }
     Ok(())
 }
 
-/// The permission bits of `path` when it is a directory, and not a link to one.
-fn own_dir_mode(path: &Path) -> Option<u32> {
-    use std::os::unix::fs::PermissionsExt as _;
+/// The permission bits and the owner of `path` when it is a directory (or, with
+/// `file`, a file), and not a link to one.
+fn bits_and_owner(path: &Path, file: bool) -> Option<(u32, u32)> {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
     match std::fs::symlink_metadata(path) {
         Ok(meta) => {
-            if meta.is_dir() {
-                Some(meta.permissions().mode() & 0o7777)
+            if (file && meta.is_file()) || (!file && meta.is_dir()) {
+                Some((meta.permissions().mode() & 0o7777, meta.uid()))
             } else {
                 None
             }
@@ -182,33 +187,60 @@ fn own_dir_mode(path: &Path) -> Option<u32> {
     }
 }
 
-/// Closes the index of an earlier build, which left its modes to the umask (0755 under
-/// 022): `index/` and `index/rattle-v1/` lose what they grant to their group and to
-/// everyone else. No other bit changes, and none is ever added.
+/// The user that a file this process makes in `dir` belongs to, which is the user of
+/// the process as the file system there sees it: the standard library has no call
+/// that tells it. The file is `owner.<process id>.tmp`, made for its owner only and
+/// removed again. `None` when the process can make no file there.
+pub(crate) fn user_in(dir: &Path) -> Option<u32> {
+    use std::os::unix::fs::MetadataExt as _;
+    let probe = dir.join(format!("owner.{}.tmp", std::process::id()));
+    let made = match new_private_file(&probe) {
+        Ok(made) => made,
+        Err(_) => return None,
+    };
+    let user = match made.metadata() {
+        Ok(meta) => Some(meta.uid()),
+        Err(_) => None,
+    };
+    drop(made);
+    let _ = std::fs::remove_file(&probe);
+    user
+}
+
+/// Closes the index of an earlier build, which left its modes to the umask (0755 and
+/// 0644 under 022): `index/` and `index/rattle-v1/` lose what they grant to their group
+/// and to everyone else. No other bit changes, and none is ever added.
 ///
-/// An index is an earlier build's when both are directories, neither is a link, and
-/// `index/rattle-v1/` grants something to the group or to the others: this build makes
-/// it 0700, so only an earlier one left it so. Any other `index/` is taken as the
-/// owner's or the reference's and keeps its mode (`docs/CONTRACT.md`, section 1), with
-/// this build's directory closed inside it. Nothing is changed through a link. The
-/// system lets only the owner and root change a mode; a change it refuses is not an
-/// error, since what is written below is private either way.
+/// An index is an earlier build's when `index/` and `index/rattle-v1/` are directories,
+/// the lease's lock file is a file, none of them is a link, and both
+/// `index/rattle-v1/` and the lock file grant something to the group or to the others.
+/// This build makes them 0700 and 0600, so only an earlier one left them so. Each of
+/// the two directories is then closed if this process's user owns it. Any other
+/// `index/` is taken as the owner's or the reference's and keeps its mode
+/// (`docs/CONTRACT.md`, section 1), with this build's directory closed inside it. A
+/// change the system refuses is not an error: what is written below is private either
+/// way.
 pub(crate) fn close_earlier_index(root_dir: &Path) {
     use std::os::unix::fs::PermissionsExt as _;
     let index = root_dir.join("index");
     let own = index_dir(root_dir);
-    let (index_mode, own_mode) = match (own_dir_mode(&index), own_dir_mode(&own)) {
-        (Some(index_mode), Some(own_mode)) => (index_mode, own_mode),
-        _ => return,
-    };
-    if own_mode & 0o077 == 0 {
+    let (outer, inner, lock) =
+        match (bits_and_owner(&index, false), bits_and_owner(&own, false), bits_and_owner(&lease_path(root_dir), true)) {
+            (Some(outer), Some(inner), Some(lock)) => (outer, inner, lock),
+            _ => return,
+        };
+    if inner.0 & 0o077 == 0 || lock.0 & 0o077 == 0 {
         return;
     }
-    // `index/` first: were it refused half way, the next process would try again.
-    for (dir, mode) in [(&index, index_mode), (&own, own_mode)] {
-        if mode & 0o077 != 0 {
-            let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode & 0o7700));
-        }
+    let user = match user_in(&own) {
+        Some(user) => user,
+        None => return,
+    };
+    if outer.1 == user && outer.0 & 0o077 != 0 {
+        let _ = std::fs::set_permissions(&index, std::fs::Permissions::from_mode(outer.0 & 0o7700));
+    }
+    if inner.1 == user {
+        let _ = std::fs::set_permissions(&own, std::fs::Permissions::from_mode(inner.0 & 0o7700));
     }
 }
 

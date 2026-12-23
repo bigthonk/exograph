@@ -1,6 +1,6 @@
 //! The modes of the index the program makes, with the umask set to 022 by the shell that
 //! starts it (`docs/CONTRACT.md`, section 1 and row 88: directories 0700, files 0600,
-//! whatever the umask). Cargo only: these tests start `/bin/sh`, `git` and the program,
+//! however open the umask). Cargo only: these tests start `/bin/sh`, `git` and the program,
 //! and a test cannot set its own umask with the standard library alone.
 
 use std::os::unix::fs::PermissionsExt as _;

@@ -190,10 +190,10 @@ fn move_main(root: &mut TestRoot) -> exo_git::Oid {
 }
 
 /// docs/CONTRACT.md, section 1 and row 88: the index is open to the server's user
-/// only, directories 0700 and files 0600, whatever the umask. Under the usual umask
-/// (022) a build that left the modes to it made them 0755 and 0644.
+/// only, directories 0700 and files 0600. Under the usual umask (022) a build that
+/// left the modes to it made them 0755 and 0644.
 #[test]
-fn the_index_is_its_owners_alone_whatever_the_umask() {
+fn everything_made_under_the_index_is_its_owners_alone() {
     let mut root = testkit::root("modes");
     let config = Config::load(&root.dir).unwrap();
     let index = root.dir.join("index");
@@ -305,16 +305,27 @@ fn an_index_of_an_earlier_build_is_closed_and_nothing_is_opened_further() {
     }
     assert_same_modes(&owners, &owners_modes(&root));
 
-    // Only what the group and the others had is taken: a directory that its owner
-    // cannot write stays so, and a bit above the nine stays.
+    // Only what the group and the others had is taken, and a bit above the nine stays.
     let old = testkit::temp_dir("closing");
-    let (index, own) = (old.join("index"), store::index_dir(&old));
+    let index = old.join("index");
+    let own = store::index_dir(&old);
+    let lock = store::lease_path(&old);
     std::fs::create_dir_all(&own).unwrap();
-    for (given, kept) in [(0o755, 0o700), (0o711, 0o700), (0o570, 0o500), (0o1777, 0o1700)] {
+    std::fs::write(&lock, b"").unwrap();
+    chmod(&lock, 0o644);
+    for (given, kept) in [(0o755, 0o700), (0o711, 0o700), (0o775, 0o700), (0o1777, 0o1700)] {
         chmod(&own, given);
         chmod(&index, given);
         store::close_earlier_index(&old);
         assert_eq!((mode_of(&index), mode_of(&own)), (kept, kept), "{given:o}");
+    }
+    // A directory the process can make no file in is left: it cannot tell whose it
+    // is. (Root can make one anywhere.)
+    chmod(&own, 0o570);
+    chmod(&index, 0o755);
+    if store::user_in(&own).is_none() {
+        store::close_earlier_index(&old);
+        assert_eq!((mode_of(&index), mode_of(&own)), (0o755, 0o570));
     }
     // An `index/` whose directory of this build is closed is the owner's to choose.
     for (given, inner) in [(0o755, 0o700), (0o750, 0o700), (0o711, 0o500), (0o1777, 0o700)] {
@@ -323,9 +334,22 @@ fn an_index_of_an_earlier_build_is_closed_and_nothing_is_opened_further() {
         store::close_earlier_index(&old);
         assert_eq!((mode_of(&index), mode_of(&own)), (given, inner), "{given:o}");
     }
+    // Without the lock file of an earlier build it is no earlier build's: a lock file
+    // this build made (0600), none at all, and a link in its place.
+    chmod(&own, 0o755);
+    chmod(&index, 0o750);
+    chmod(&lock, 0o600);
+    store::close_earlier_index(&old);
+    std::fs::rename(&lock, old.join("lock")).unwrap();
+    chmod(&old.join("lock"), 0o644);
+    store::close_earlier_index(&old);
+    std::os::unix::fs::symlink(old.join("lock"), &lock).unwrap();
+    store::close_earlier_index(&old);
+    assert_eq!((mode_of(&index), mode_of(&own)), (0o750, 0o755));
+    std::fs::remove_file(&lock).unwrap();
+    std::fs::rename(old.join("lock"), &lock).unwrap();
     // Nothing is changed through a link, be it `index` or the directory in it, and a
     // lease taken through one changes nothing either.
-    chmod(&own, 0o755);
     chmod(&index, 0o755);
     let linked = testkit::temp_dir("closing-link");
     std::os::unix::fs::symlink(&index, linked.join("index")).unwrap();
@@ -338,19 +362,28 @@ fn an_index_of_an_earlier_build_is_closed_and_nothing_is_opened_further() {
     drop(store::Lease::try_acquire(&linked).unwrap().unwrap());
     drop(store::Lease::try_acquire(&inner).unwrap().unwrap());
     assert_eq!((mode_of(&index), mode_of(&own), mode_of(&inner.join("index"))), (0o755, 0o755, 0o755));
-    assert_eq!(mode_of(&store::lease_path(&old)), 0o600);
+    // The process's user is read off a file it makes, and the file is gone again.
+    use std::os::unix::fs::MetadataExt as _;
+    assert_eq!(store::user_in(&own), Some(std::fs::metadata(&own).unwrap().uid()));
+    assert_eq!(std::fs::read_dir(&own).unwrap().count(), 1);
+    assert_eq!(store::user_in(&old.join("none")), None);
 
-    // An `index/` that the owner made, with nothing of this build in it, keeps its
-    // mode, on the first lease and on the ones after it.
-    let bare = testkit::temp_dir("bare");
-    std::fs::create_dir(bare.join("index")).unwrap();
-    chmod(&bare.join("index"), 0o750);
-    for _ in 0..2 {
-        let lease = store::Lease::try_acquire(&bare).unwrap().unwrap();
-        assert_eq!(mode_of(&bare.join("index")), 0o750);
-        assert_eq!(mode_of(&store::index_dir(&bare)), 0o700);
-        assert_eq!(mode_of(&store::lease_path(&bare)), 0o600);
-        drop(lease);
+    // What the owner made keeps its mode, on the first lease and on the ones after
+    // it: an `index/` with nothing in it, and one with an empty `rattle-v1/`.
+    for (name, inner) in [("bare", 0o700), ("bare-inner", 0o755)] {
+        let bare = testkit::temp_dir(name);
+        std::fs::create_dir_all(bare.join("index")).unwrap();
+        if inner != 0o700 {
+            std::fs::create_dir(store::index_dir(&bare)).unwrap();
+            chmod(&store::index_dir(&bare), inner);
+        }
+        chmod(&bare.join("index"), 0o750);
+        for _ in 0..2 {
+            drop(store::Lease::try_acquire(&bare).unwrap().unwrap());
+            assert_eq!(mode_of(&bare.join("index")), 0o750, "{name}");
+            assert_eq!(mode_of(&store::index_dir(&bare)), inner, "{name}");
+            assert_eq!(mode_of(&store::lease_path(&bare)), 0o600, "{name}");
+        }
     }
 }
 
@@ -377,6 +410,9 @@ fn a_copy_is_private_and_replaces_nothing() {
     assert_eq!(std::fs::read(&owners).unwrap(), b"the owner's");
     assert!(store::copy_private(&dir.join("none"), &dir.join("new")).is_err());
     assert!(!dir.join("new").exists());
+    // A copy that fails part way (a directory opens, and cannot be read) leaves no file.
+    assert!(store::copy_private(&dir, &dir.join("half")).is_err());
+    assert!(!dir.join("half").exists());
 }
 
 #[test]

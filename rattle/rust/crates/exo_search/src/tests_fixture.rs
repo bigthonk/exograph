@@ -1023,7 +1023,7 @@ fn the_index_directory_follows_commits() {
     let (opened_dir, stats) = sync_text_dir(&text_dir, &inputs, &mut blobs, 8).unwrap();
     assert_eq!((stats.added, stats.removed, stats.failed.len()), (5, 0, 0), "six files, five contents");
     assert_eq!(opened_dir.run_count(), 1);
-    // The directories made on the way are their owner's alone (0700), whatever the umask.
+    // The directories made on the way are their owner's alone (0700), however open the umask.
     #[cfg(unix)]
     for made in [&text_dir, &dir.join("deep"), &dir] {
         use std::os::unix::fs::PermissionsExt as _;

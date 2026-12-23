@@ -126,7 +126,7 @@ pub fn sync_text_dir<B: BlobSource>(
     source: &mut B,
     max_runs: u64,
 ) -> Result<(TrigramDir, BuildStats), RepoError> {
-    // The index is its owner's alone: 0700 on Unix, whatever the umask
+    // The index is its owner's alone: 0700 on Unix, however open the umask
     // (docs/CONTRACT.md, section 1).
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
