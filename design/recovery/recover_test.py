@@ -833,22 +833,68 @@ class RecoverTest(unittest.TestCase):
             self.assertFalse(dest.exists(), why)
         self.assertEqual(other.read_text(), "mine\n")
         self.assertTrue(recover.verify(self.backup)["ok"])
-        os.chmod(self.backup, 0o500)
-        self.addCleanup(os.chmod, self.backup, 0o700)
-        said = self.refused(recover.restore, self.backup, dest, self.binary())
-        self.assertIn("Name a file for it with --receipts", said)
-        self.assertFalse(dest.exists())
+        self.assertIn("is not a backup", self.refused(
+            recover.restore, self.work / "no-such-backup", dest, self.binary()))
+        if os.geteuid():  # the superuser may write where the mode says nobody may
+            os.chmod(self.backup, 0o500)
+            self.addCleanup(os.chmod, self.backup, 0o700)
+            said = self.refused(recover.restore, self.backup, dest, self.binary())
+            self.assertIn("Name a file for it with --receipts", said)
+            self.assertFalse(dest.exists())
         # A program is found on the path by its name, as a shell would.
         with mock.patch.dict(os.environ, PATH=f"{self.work}{os.pathsep}{os.environ['PATH']}"):
             report = recover.restore(self.backup, dest, self.binary().name,
                                      receipts=self.work / "receipts.jsonl")
         self.assertTrue(report["ok"], report)
 
+    def test_the_program_is_the_one_that_was_named(self):
+        self.made()
+        here = self.work / "here"
+        here.mkdir()
+        shutil.copy(self.binary(), here / "exograph")
+        # Another program of that name on the path: it answers every status otherwise.
+        decoy = self.work / "decoy"
+        decoy.mkdir()
+        (decoy / "exograph").write_text("#!/bin/sh\nFAKE=other exec " + str(self.binary())
+                                        + ' "$@"\n')
+        (decoy / "exograph").chmod(0o755)
+        first = recover.rehearse(self.backup, self.binary())
+        self.assertTrue(first["ok"])
+        back = os.getcwd()
+        self.addCleanup(os.chdir, back)
+        os.chdir(here)
+        with mock.patch.dict(os.environ, PATH=f"{decoy}{os.pathsep}{os.environ['PATH']}"):
+            code, said = self.cli("rehearse", self.backup, "--binary", "./exograph")
+            self.assertEqual(code, 0, said)
+            self.assertIn("RECOVERY VERIFIED", said)
+            code, said = self.cli("rehearse", self.backup, "--binary", "exograph")
+            self.assertEqual(code, 1, said)
+            self.assertIn("differ from the first measured recovery", said)
+
+    def test_a_receipt_starts_on_a_line_of_its_own(self):
+        self.made()
+        elsewhere = self.work / "receipts.jsonl"
+        self.assertTrue(recover.rehearse(self.backup, self.binary(), receipts=elsewhere)["ok"])
+        # The file lost its last line end on the way, as a copy through a shell can.
+        elsewhere.write_bytes(elsewhere.read_bytes().rstrip(b"\n"))
+        self.assertTrue(recover.rehearse(self.backup, self.binary(), receipts=elsewhere)["ok"])
+        shown = recover.status(self.backup, receipts=elsewhere)
+        self.assertEqual((shown["recoveries"], shown["other_receipts"]), (2, 0))
+
     def test_a_note_that_is_not_utf8_is_compared_as_it_is_served(self):
         (self.root / "vaults/org/odd.md").write_bytes(b"# Odd \xff\xfe bytes\n")
-        self.made()
+        # A file whose name is not UTF-8 is no note to Exograph: it is not asked about.
+        (Path(os.fsdecode(os.fsencode(self.root / "vaults/org") + b"/caf\xe9.md"))
+         ).write_text("# Odd name\n")
+        manifest = self.made()
+        self.assertEqual(len([path for path in manifest["files"] if path.endswith(".md")
+                              and recover.kind_of(path) == "notes"]), 4)
+        self.assertEqual(len(recover.newest_notes(self.root, manifest)), 3)
         report = recover.rehearse(self.backup, self.binary())
         self.assertEqual((report["ok"], report["measured"]["compared"]), (True, 5), report)
+        restored = self.work / "dest"
+        self.assertTrue(recover.restore(self.backup, restored)["ok"])
+        self.assertIn(b"caf\xe9.md", os.listdir(os.fsencode(restored / "vaults/org")))
 
     def test_a_receipt_counts_for_its_own_manifest_only(self):
         self.made()

@@ -146,7 +146,8 @@ the write logs, then by vault and path, so it depends on the files alone.
 A receipt has no name of a machine, a user or a path. The keys of `answers` do hold vault
 names and note paths, and the file sits beside a copy of every note: protect it as the
 backup. `--receipts FILE` writes it somewhere else, for a backup on a disk that cannot be
-written to. That file may not lie inside a root. The backup's own file is read as well,
+written to. That file may not lie inside a root, the
+destination or the backup, and a file that holds something else is not added to. The backup's own file is read as well,
 so the first measured recovery stays the one all later ones are compared with, and a
 line that both files hold counts once.
 

@@ -178,7 +178,7 @@ def write_tree(source, target, dirs, files, links, modes=True):
     if CONFIG in files:
         try:
             copy(CONFIG)
-        except OSError:
+        except BaseException:
             with contextlib.suppress(OSError):
                 os.unlink(join(target, CONFIG))
             raise
@@ -733,13 +733,23 @@ def ask(binary, root, identity, tool, args):
     return answer
 
 
+def utf8(text):
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def newest_notes(top, manifest):
     """The derived notes as (vault, path), those written last first, as the write logs
     say. The order depends on the files alone, so every machine asks about the same ones."""
     notes, written = [], {}
     for path in manifest["files"]:
         kind, found = kind_of(path), VAULT_FILE.fullmatch(path)
-        if kind == "notes":
+        if kind == "notes" and utf8(path):
+            # A file whose name is not UTF-8 is no note to Exograph, and cannot be named
+            # in a question.
             notes.append((found[1], found[2]))
         elif kind == "write_logs":
             with open(join(top, path), "rb") as log:
@@ -993,7 +1003,7 @@ def ready(binary, backup, target, receipts, max_notes):
             if not known:
                 raise Refused(f"{receipts} holds something else than receipts, and is not "
                               "added to. Nothing was written.")
-    if not (os.access(path, os.W_OK) if os.path.lexists(path)
+    if not (os.access(path, os.R_OK | os.W_OK) if os.path.lexists(path)
             else os.access(path.parent, os.W_OK | os.X_OK)):
         raise Refused(f"A receipt could not be written to {path}, so a recovery would be "
                       "measured and not recorded. Name a file for it with --receipts. "
@@ -1007,6 +1017,7 @@ def restore(backup, target, binary=None, expect=None, max_notes=25, receipts=Non
     compare it with the manifest. With `binary`, measure the recovery too and leave a
     receipt. Returns a report; `ok` says whether the folder is the root that was backed up."""
     backup, target = Path(backup), Path(os.path.abspath(target))
+    load(backup)
     if binary:
         binary = ready(binary, backup, target, receipts, max_notes)
     fresh(target, backup)
@@ -1071,9 +1082,15 @@ def restore(backup, target, binary=None, expect=None, max_notes=25, receipts=Non
             answers=answers)
         try:
             if receipt:
-                with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600),
-                          "a") as out:
-                    out.write(json.dumps(receipt, sort_keys=True) + "\n")
+                with open(os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600),
+                          "rb+") as out:
+                    # On a line of its own, also after a file whose last line was cut.
+                    size, cut = out.seek(0, os.SEEK_END), False
+                    if size:
+                        out.seek(size - 1)
+                        cut = out.read(1) != b"\n"
+                    out.write((("\n" if cut else "") + json.dumps(receipt, sort_keys=True)
+                               + "\n").encode())
                 report["receipt"] = {key: value for key, value in receipt.items()
                                      if key != "answers"}
         except OSError as error:
@@ -1463,7 +1480,8 @@ def main(argv=None):
         parsers[name].add_argument("--id", metavar="ID",
                                    help="the backup id, or its first digits")
     for name in ("rehearse", "restore"):
-        parsers[name].add_argument("--binary", type=Path, required=name == "rehearse",
+        # Kept as typed: `./exograph` is the one here, `exograph` the one on the path.
+        parsers[name].add_argument("--binary", required=name == "rehearse",
                                    metavar="EXOGRAPH",
                                    help="the Exograph to measure the recovery with")
         parsers[name].add_argument("--notes", type=int, default=25, metavar="N",

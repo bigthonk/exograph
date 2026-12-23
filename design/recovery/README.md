@@ -16,7 +16,7 @@ in the product is listed for the owner in [`MANIFEST.md`](MANIFEST.md).
 | [`MANIFEST.md`](MANIFEST.md) | The proposed manifest and receipt, and the decisions they need |
 | [`baseline.py`](baseline.py) | What is open without the prototype, measured with a real binary |
 | [`run.py`](run.py) | The drill: lose the root, recover it, then rehearse each failure |
-| [`recover_test.py`](recover_test.py) | 30 cases that need git and no binary |
+| [`recover_test.py`](recover_test.py) | 32 cases that need git and no binary |
 
 It builds on two evaluations. [`eval/restore`](../../eval/restore/README.md) (#382) showed
 that a full copy of a stopped root restores the uncommitted note, its author and its
@@ -237,9 +237,11 @@ the folder before and after. Only a backup's own folder gains its receipts.
 | Exograph answers otherwise than at the rehearsal, fetches, misses a ref or a repository, indexes another commit, changes a file, answers a read with an error, serves a note to a person who does not read its vault, or leaves every note unread | `RECOVERY NOT VERIFIED`, and no receipt (`recover_test.py`, with a stand-in for the binary) |
 | A manifest names a path outside the destination | Refused before anything is created (`recover_test.py`) |
 
-An empty folder that exists is accepted as a destination. A restore that stops halfway,
-or whose files do not match afterwards, leaves a folder without `exograph.toml`, which
-is not a root.
+An empty folder that exists is accepted as a destination. A restore that stops halfway
+with an error or from the keyboard, or whose files do not match afterwards, leaves a
+folder without `exograph.toml`, which is not a root. One that is killed or loses power
+while it reads the files back can leave the config in a folder that was never compared:
+a restored folder counts only once `restore` has said `RESTORED` or `RECOVERY VERIFIED`.
 
 ## Limits
 
@@ -261,8 +263,11 @@ is not a root.
 - **The first measured recovery sets the baseline.** It compares note text with the
   files and counts the rest: a build that served no write id at all would pass, and
   later recoveries would be compared with that. Read the numbers of the rehearsal.
-- **Notes that are not UTF-8** are served with a mark in place of each bad byte, and are
-  compared in that form. Their bytes are compared in full like every file's.
+- **Notes that are not UTF-8** are served with a mark in place of what is not, and are
+  compared in that form: the file decoded with Python's `replace`, which equalled what
+  both builds served for the one note tried by hand. Their bytes are compared in full
+  like every file's. A file whose name is not UTF-8 is no note to Exograph. It is copied
+  and compared, and not asked about.
 - **What is preserved:** bytes, names, permission bits, links and file times. Owners,
   ACLs, extended attributes, hard links and the times of folders are not. On a file
   system that folds case or changes the form of names, the restore fails its comparison
@@ -292,7 +297,8 @@ is not a root.
   says it left out may go unserved.
 - **The receipts travel with the backup.** A copy of the backup shows the recovery that
   was measured from the original. With `--receipts FILE` a new receipt goes to that file,
-  never into a root, and the backup's own receipts are still read: a restore from a disk
+  and the backup's own receipts are still read. The file may not lie in a root, in the
+  destination or in the backup, and may hold nothing but receipts: a restore from a disk
   that can no longer be written to is compared with the rehearsal on it. `status` checks sizes and does not read the files, so
   run `verify` on a copy.
 - **A rehearsal holds every note in the clear** in the temporary directory, in a folder
