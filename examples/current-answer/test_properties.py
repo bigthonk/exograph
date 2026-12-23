@@ -79,7 +79,8 @@ class Model:
         points = POINTS.get(line.category)
         return {"loc": self.loc(line, at), "category": line.category, "provenance": line.provenance,
                 "author": {"actor": line.kind, "kind": line.kind, "chain": [line.kind]},
-                "written": line.start, "valid": self.valid(line), "sources": [], "anchors": [],
+                "written": line.start, "valid": self.valid(line), "sources": [],
+                "write_id": "w%d" % at, "anchors": [{"anchor": "code://a", "drift": "none", "line": at}],
                 "pointers": [{"type": points, "target": "N", "line_id": t.id, "resolved": True}
                              for t in line.targets],
                 "superseded_by": [self.loc(x) for x in self.into(line, "supersedes")]}
@@ -220,7 +221,7 @@ class Properties(unittest.TestCase):
                                      self.vault + "\nagainst\n" + other.text)
                     history = truth.history(alone)
                     self.assertNotIn(other, history, self.vault + "\nagainst\n" + other.text)
-                    if "apple" in other.text and "apple" in alone.text:
+                    if "apple" in other.text:
                         self.assertNotIn(other.category, [x.category for x in history],
                                          self.vault + "\nagainst\n" + other.text)
                         beside += 1
@@ -265,10 +266,11 @@ class Properties(unittest.TestCase):
             return Line(category, words, provenance, "ai", "2026-12-0%d" % day, None, list(targets))
         first = line("fact", "apple", "inferred", 1)
         planned = line("supersedes", "pear", "inferred", 7, first)
-        withdrawn = line("supersedes", "apple", "stated", 5, planned)
-        for words in ("apple", withdrawn.words):   # the first line holds again, whatever the words
+        withdrawn = line("supersedes", "fig", "stated", 5, planned)
+        for words in ("apple", "pear", "fig"):   # the first line holds again, whatever the words
             answer = ask([first, planned, withdrawn], words)
-            self.assertEqual((answer["state"], len(answer["current"])), ("disputed", 2))
+            self.assertEqual((answer["state"], {x["id"].split("^")[1] for x in answer["current"]}),
+                             ("disputed", {first.id, withdrawn.id}))
         seen = line("endorsed", "plum", "stated", 2, first)   # a line that the matches do not lead to
         other = line("fact", "pear", "stated", 2)
         joint = line("supersedes", "pear", "stated", 3, seen, other)

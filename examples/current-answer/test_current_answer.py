@@ -291,9 +291,39 @@ class Trust(unittest.TestCase):
 
         def moved(body):
             body["loc"]["checksum"] = "sha256:" + "0" * 64
-        for change in (without_a_place, another_place, no_replacement, moved):
+
+        def one_line_moved(body):
+            daily(body)[1]["loc"]["checksum"] = "sha256:" + "0" * 64
+
+        def no_marker(body):   # at the last line, which only this read shows
+            before, _, after = body["text"].rpartition("- [supersedes]")
+            body["text"] = before + "[supersedes]" + after
+
+        def another_indent(body):
+            body["text"] = body["text"].replace("- [rule] The island", " - [rule] The island")
+        for change in (without_a_place, another_place, no_replacement, moved, one_line_moved, no_marker, another_indent):
             with self.subTest(change.__name__):
                 self.assert_whole_note_refused(change)
+
+    def test_an_endorsement_withdrawn_while_its_note_is_read_again_is_refused(self):
+        withdrawal = DOCUMENT["lines"]["mail-1y"]
+        endorsement = DOCUMENT["lines"]["latency-endorsed"].split("^")[1]
+
+        def change(tool, args, body):
+            if tool == "read" and "max_lines" in args:
+                for line in body["lines"]:
+                    if line["loc"]["line_id"] == endorsement:
+                        line["superseded_by"] = [{"vault": "org", "note": "policies/retention.md", "lines": [1, 1],
+                                                  "checksum": "sha256:1", "line_id": withdrawal.split("^")[1]}]
+        self.assert_refused("endorsed-inference", change)
+
+    def test_a_place_only_a_replacement_names_is_checked(self):
+        def change(tool, args, body):
+            if tool == "search":
+                for hit in body["hits"]:
+                    for loc in hit.get("superseded_by", []):
+                        loc["lines"] = [999, 999]
+        self.assert_refused("line-written-twice", change)
 
     def test_a_long_note_is_read_in_pages(self):
         class Paged:

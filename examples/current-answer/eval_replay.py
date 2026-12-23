@@ -44,6 +44,8 @@ def check_lists(label, answer, state, want):
     check(label + " state", answer["state"], state)
     for name in LISTS:
         check("%s %s" % (label, name), cited(answer, name), sorted(want.get(name, [])))
+    for receipt in answer["previous"]:   # in both evaluations a line ends only by a replacement
+        check(label + " ended", receipt["ended"], {"how": "replaced", "on": receipt["to"]})
 
 
 def ask_current(session):
@@ -68,12 +70,14 @@ def ask_current(session):
             place = {x["id"]: "%(vault)s/%(note)s:%(line)d" % x for x in receipts}
             check(label + " replacements", {place[x["id"]]: [place[by] for by in x["replaced_by"]]
                                             for x in receipts if x["replaced_by"]}, case["superseded_by"])
+            check(label + " replaced", sorted((place[old], place[x["id"]]) for x in receipts for old in x["replaces"]),
+                  sorted((old, new) for old, by in case["superseded_by"].items() for new in by))
             asked += 1
     return asked
 
 
 def ask_disagreement(session, key):
-    """The five ferries. An endorsement is no claim, and an agent's confirms nothing, so the
+    """The five ferries. An endorsement is no claim, and an AI's confirms nothing, so the
     client gives only the place of the one there is, as a lead."""
     def ids(locs):
         return ["%s:%s#^%s" % (x["vault"], x["note"], x["line_id"]) for x in locs]

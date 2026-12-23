@@ -80,6 +80,12 @@ def note_of(loc):
     return "%s:%s" % (loc["vault"], loc["note"])
 
 
+def shared(obs):
+    """What the server says of an observation line wherever in its note it is written: all
+    but the place, and the write and the anchors, which have a place of their own."""
+    return {k: v for k, v in obs.items() if k not in ("loc", "write_id", "anchors")}
+
+
 def each_once(locs):
     """`locs` without repeats: links name the ends of a line written twice more than once."""
     return list({key_of(loc) if "line_id" in loc else note_of(loc): loc for loc in reversed(locs)}.values())[::-1]
@@ -202,6 +208,8 @@ class Reader:
         for hit in hits:
             self.same(hit["loc"])
             if "line_id" in hit["loc"]:
+                for loc in hit.get("superseded_by") or []:
+                    self.same(loc)
                 by = {key_of(loc) for loc in hit.get("superseded_by") or []}
                 if self.replaced_in_search.setdefault(key_of(hit["loc"]), by) != by:
                     raise Moved(key_of(hit["loc"]))
@@ -226,7 +234,8 @@ class Reader:
                 raise Moved(key) from error
             raise
         self.full |= not whole
-        self.same(body["loc"])
+        for read in [body["loc"]] + [o["loc"] for o in body.get("lines") or []]:
+            self.same(read)
         for edge in edges:
             self.same(edge["from"])
             self.same(edge["to"])
@@ -271,6 +280,13 @@ class Reader:
                 args["lines"] = body["next"]
             else:
                 self.full = True
+            for at, text, o in found:   # what was read before, line by line, must still be so
+                self.same(o["loc"])
+                line = self.lines.get(key_of(o["loc"]))
+                if (not re.match(r"\s*- ", text) or line_id(text) != o["loc"]["line_id"]
+                        or line and (shared(o) != shared(line.obs)
+                                     or at == line.obs["loc"]["lines"][0] and text != line.quote)):
+                    raise Moved(key_of(o["loc"]))
             self.notes[note_of(loc)] = found
         return self.notes[note_of(loc)]
 
@@ -278,12 +294,10 @@ class Reader:
         """(line number, exact text) wherever the line is written. The lines of a note that
         are equal but for space at their ends share an id, and what is said of one is said
         of each (contract 4.4), but links name only the first."""
-        found = [(at, text, o) for at, text, o in self.observations(line.obs["loc"]) if key_of(o["loc"]) == line.key]
-        if any(line_id(text) != o["loc"]["line_id"] or {**o, "loc": 0} != {**line.obs, "loc": 0} for _, text, o in found):
+        found = [(at, text) for at, text, o in self.observations(line.obs["loc"]) if key_of(o["loc"]) == line.key]
+        if not self.full and not self.seen_at[line.key] <= {at for at, _ in found}:
             raise Moved(line.key)
-        if not self.full and not self.seen_at[line.key] <= {at for at, _, _ in found}:
-            raise Moved(line.key)
-        return [(at, text) for at, text, _ in found]
+        return found
 
     def read_all(self, locs):
         return [line for line in map(self.line, locs) if line]

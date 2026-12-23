@@ -51,13 +51,14 @@ The client calls `search`, `read` and `links` as they are. It never writes.
    new turns up. Two things do not tie the lines they name to each other: a change
    of several lines that is still to come, and one endorsement of several lines.
 4. Sort by date. A line stops holding on the day a replacement starts, not the day the
-   replacement was written. A stated line counts. An inference counts once a person has
-   endorsed it. Until then it can keep an answer back and never give one: it cannot be the
-   answer, settle a dispute or withdraw a change. It does open a dispute with a line that
-   holds when it is marked `[contradiction]`, or when it matches your words too and has the
-   category of that line or of one it goes back to by replacements. So does a line it goes
-   back to that holds again because its replacement was withdrawn. An inferred `[decision]`
-   disputes a stated `[decision]`, and an inferred `[reason]` beside it does not.
+   replacement was written. A stated line counts. An inference counts once a human has
+   endorsed it: a person, or an author whose `kind` the root gives as `human`. Until then it
+   can keep an answer back and never give one: it cannot be the answer, settle a dispute or
+   withdraw a change. It does open a dispute with a line that holds when it is marked
+   `[contradiction]`, or when it matches your words too and has the category of that line or
+   of one it goes back to by replacements. So does a line it goes back to that holds again
+   because its replacement was withdrawn. An inferred `[decision]` disputes a stated
+   `[decision]`, and an inferred `[reason]` beside it does not.
 5. Read the whole note of each line shown, to cite every place the line is written.
 6. Check that the calls agree: note checksums, the line id against the quote, replacements in
    the search, the reads and the links, and the dated search against the dates read. If they
@@ -105,7 +106,7 @@ answer keys: with the correction the answer is Friday, without it Thursday.
 and the five of [eval/disagreement](../../eval/disagreement/README.md). It checks the place,
 text, dates and replacements of each line against the answer keys kept there, and for the
 five its author, provenance, source and objections too. The one endorsement among them is an
-agent's, so the client gives only its place, as a lead.
+AI's, so the client gives only its place, as a lead.
 `test_properties.py` checks five rules on random vaults: adding an inference never produces an
 answer that was not there, a line that answers alone holds and nothing disputes it, it is
 still the answer when asked for in its own words, no other line in effect, endorsements
