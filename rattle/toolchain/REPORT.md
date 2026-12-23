@@ -270,7 +270,7 @@ each. `proof_report_test.py` loads both and compares the text.
 - `runs/interrupted.json`, `runs/interrupted.txt`: the same command, interrupted with
   Ctrl-C (SIGINT) while Bazel was building.
 
-Both were made on 2026-12-23 at Exograph `32990dbd0f8dd40641d8a681105a83ffeb24f30c` and
+Both were made on 2026-12-23 at Exograph `5c45c7646c96aa8bbc53b85e30eb862394bc4857` and
 Rattle `3237c1496bb7566637d2bacf51c67d8c984d4e56`, with Bazel 9.3.1 on x86-64 Linux and the
 compiler `f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0`, by
 
@@ -282,29 +282,29 @@ python3 toolchain/proof_report.py run --out REPORT.json \
 
 The interrupted run came first, after a `bazel clean`. The complete run followed it, so
 Bazel still had what the first had built. `--nocache_test_results` makes Bazel run every
-test instead of taking results from its cache. Most of the other actions were hits in
-the disk cache, as `build.actions` shows; it counts actions of every kind and does not
-say which of them were proofs.
+test instead of taking results from its cache. `build.actions` shows how
+many actions were hits in the disk cache and how many ran in the sandbox. It counts
+actions of every kind and does not say which of them were proofs.
 
 | | `complete` | `interrupted` |
 |---|---|---|
 | Verdict | `passed with exceptions` | `incomplete` |
 | Exit code of `run` | 4 | 3 |
 | Bazel's exit code | 0 | 8 |
-| Targets built | 522 of 522 | 315 of 522; 207 `not run` |
-| Tests | 74 `passed` | 25 `passed`, 49 `not run` |
+| Targets built | 522 of 522 | 408 of 522; 114 `not run` |
+| Tests | 74 `passed` | 26 `passed`, 48 `not run` |
 
 The complete run is not all clear for the reasons given above: eight harnesses with proving
-off and four crates that leave test modules unproved. The interrupted run was stopped 32
-seconds in, when 25 tests had passed. Every target Bazel had not finished is in it as
+off and four crates that leave test modules unproved. The interrupted run was stopped five
+minutes in, when 26 tests had passed. Every target Bazel had not finished is in it as
 `not run`, and what had finished keeps its result:
 
 ```console
-$ python3 toolchain/proof_report.py cite toolchain/runs/interrupted.json //rt/crates/exo_hash:exo_hash_rt //rt/crates/exo_tools:exo_tools_rt
-report sha256:f1d55426dc850dcf50a40961f44712784fec086141998d5129813cae5e1b5191 (interrupted, incomplete)
-exograph 32990dbd0f8dd40641d8a681105a83ffeb24f30c, rattle 3237c1496bb7566637d2bacf51c67d8c984d4e56
+$ python3 toolchain/proof_report.py cite toolchain/runs/interrupted.json //rt/crates/exo_hash:exo_hash_rt //rt/crates/exograph:exograph_rt
+report sha256:423b58e738e93d7c8eb80292823b974a7f728644f52a4e8f88f80d2c1a0a266e (interrupted, incomplete)
+exograph 5c45c7646c96aa8bbc53b85e30eb862394bc4857, rattle 3237c1496bb7566637d2bacf51c67d8c984d4e56
 //rt/crates/exo_hash:exo_hash_rt: proved
-//rt/crates/exo_tools:exo_tools_rt: not run
+//rt/crates/exograph:exograph_rt: not run
 ```
 
 That commit is the one before these files were added, so the reports name sources that do

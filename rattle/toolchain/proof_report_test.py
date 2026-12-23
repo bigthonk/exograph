@@ -1558,7 +1558,9 @@ class ThisRepository(unittest.TestCase):
         # The citations that the document shows.
         by_label = {t["label"]: t for t in cut["targets"]}
         self.assertEqual(proof_report.evidence(cut, by_label["//rt/crates/exo_hash:exo_hash_rt"]), "proved")
-        self.assertEqual(proof_report.evidence(cut, by_label["//rt/crates/exo_tools:exo_tools_rt"]), "not run")
+        self.assertEqual(proof_report.evidence(cut, by_label["//rt/crates/exograph:exograph_rt"]), "not run")
+        for label, evidence in (("//rt/crates/exo_hash:exo_hash_rt", "proved"), ("//rt/crates/exograph:exograph_rt", "not run")):
+            self.assertIn(f"\n{label}: {evidence}\n", text)
 
 
 if __name__ == "__main__":

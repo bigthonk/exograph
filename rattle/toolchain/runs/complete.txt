@@ -1,4 +1,4 @@
-Rattle proof report sha256:38f664a21300b3f4696a830be3eed79d7686873519bc1d2903a03307bb76bb0c
+Rattle proof report sha256:59b7efb6099c5ae678edb48990129989bbd744b8080096e06738b607c6d028c3
 Format: exograph-rattle-proof-report/1
 
 Verdict: PASSED WITH EXCEPTIONS
@@ -7,15 +7,15 @@ Verdict: PASSED WITH EXCEPTIONS
   - 4 tests run on a harness whose proving is not fully on: //rust/crates/exo_config:exo_config_test, //rust/crates/exo_graph:exo_graph_test, //rust/crates/exo_notes:exo_notes_test, //rust/crates/exo_syntax:exo_syntax_test
 
 What ran:    the proved build and the tests (bazel test)
-Run:         started 2026-12-23T08:57:18Z, finished 2026-12-23T09:07:20Z
-Exograph:    32990dbd0f8dd40641d8a681105a83ffeb24f30c (legacy-rust-final-564-g32990dbd0), no uncommitted changes
+Run:         started 2026-12-23T09:31:24Z, finished 2026-12-23T09:39:51Z
+Exograph:    5c45c7646c96aa8bbc53b85e30eb862394bc4857 (legacy-rust-final-566-g5c45c7646), no uncommitted changes
 Rattle:      3237c1496bb7566637d2bacf51c67d8c984d4e56, no uncommitted changes
 Compiler:    build/rattle, SHA-256 f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0
 Bazel:       9.3.1 (.bazelversion 9.3.1), exit code 0 SUCCESS
 Machine:     Linux x86_64, AVX2 yes
 Asked for:   //...
 Options:     --incompatible_strict_action_env --nosandbox_default_allow_network --keep_going --test_output=errors --test_timeout=600,1800,10800,10800 --override_module=rattle=$RATTLE --disk_cache=~/.cache/bazel-disk-cache --experimental_disk_cache_gc_max_size=100G --local_resources=cpu=8 --local_resources=memory=16384 --cache_test_results=0
-Actions:     752 in all (381 disk cache hit, 149 internal, 296 processwrapper-sandbox)
+Actions:     328 in all (37 disk cache hit, 113 internal, 252 processwrapper-sandbox)
 Rules check: 37 native crates, 0 problems (rt/check.py reads the BUILD files; it proves nothing)
 
 Not in this report: what cargo builds and tests (ordinary CI). A proved Rattle build
