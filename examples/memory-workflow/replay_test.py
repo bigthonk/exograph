@@ -8,7 +8,9 @@
 writers, a search cut short, and the command on each client's page. EXOGRAPH_BINARY names
 another binary.
 """
+import contextlib
 import copy
+import io
 import json
 import os
 import re
@@ -105,6 +107,16 @@ class Broken(unittest.TestCase):
         found = self.patched("remember", lambda client, item: {"outcome": real(client, item)["outcome"]})
         self.assertIn("rehearsal: the user was not told where it is", found)
 
+    def test_a_write_reported_in_someone_elses_vault(self):
+        real = replay.Client.remember
+
+        def remember(client, item):
+            told = real(client, item)
+            if client.chain == BOB and item["id"] == "rehearsal":
+                told["loc"] = dict(told["loc"], vault="person/alice")
+            return told
+        self.assertIn("rehearsal: the user was not told where it is", self.patched("remember", remember))
+
     def test_an_answer_with_the_wrong_place(self):
         real = replay.Client.read_line
 
@@ -168,7 +180,7 @@ class Works(unittest.TestCase):
             alice.call = late
             outcome = alice.remember(copy.deepcopy(item))["outcome"]
             self.assertEqual(first, ["written to team/juniper"])
-        return outcome, len([l for _, l in replay.on_disk(self.root) if item["line"]["text"] in l])
+        return outcome, sum(text.count(item["line"]["text"]) for text in replay.on_disk(self.root).values())
 
     def test_two_writers_at_once_leave_one_line(self):
         for before in ("read", "note_append"):
@@ -183,6 +195,9 @@ class Works(unittest.TestCase):
         full = copy.deepcopy(FULL)
         other = copy.deepcopy(next(i for i in full["memory"]["lines"] if i["id"] == "correction"))
         other["line"]["text"] = "It moved to Monday; replaces {old}"
+        other["line"]["sources"][0]["at"] = "m3"
+        other["source_says"] = "Juniper goes out on Monday"
+        full["memory"]["sources"][1]["messages"].append("Alice: or no, Juniper goes out on Monday.")
         full["memory"]["lines"].append(dict(other, id="other"))
         for expect in full["expect"]["team"]:
             expect["answers"]["current"] = ["correction", "other"]
@@ -191,18 +206,53 @@ class Works(unittest.TestCase):
     def test_a_source_longer_than_one_read(self):
         full = copy.deepcopy(FULL)
         long = full["memory"]["sources"][1]
-        long["messages"] += ["Alice: nothing new."] * 500 + ["Alice: Friday is final."]
+        long["messages"] += ["Alice: nothing new."] * 500 + ["Alice: Juniper goes out on Friday instead, final."]
         next(i for i in full["memory"]["lines"] if i["id"] == "correction")["line"]["sources"][0]["at"] = "m503"
         self.assertEqual(problems(full), "")
 
     def test_a_line_that_says_the_opposite_is_not_the_same_line(self):
         self.seed()
-        opposite = copy.deepcopy(SUPPORT)
-        opposite["line"]["text"] = "It is false that " + SUPPORT["line"]["text"]
+        opposite = dict(SUPPORT["line"], text="It is false that " + SUPPORT["line"]["text"])
         with replay.Client(BINARY, self.root, ALICE) as client:
             client.identify(ALICE)
-            for item in (opposite, SUPPORT):
-                self.assertEqual(client.remember(copy.deepcopy(item))["outcome"], "written to team/juniper")
+            self.assertTrue(client.add(SUPPORT["vault"], SUPPORT["note"], None, opposite)[0])
+            self.assertEqual(client.remember(SUPPORT)["outcome"], "written to team/juniper")
+
+    def test_a_line_in_another_note_is_found_by_the_search(self):
+        self.seed()
+        with replay.Client(BINARY, self.root, ALICE) as client:
+            client.identify(ALICE)
+            self.assertTrue(client.add(SUPPORT["vault"], "decisions/other.md", "Other", SUPPORT["line"])[0])
+            told = client.remember(SUPPORT)
+        self.assertEqual((told["outcome"], told["loc"]["note"]), ("already in team/juniper", "decisions/other.md"))
+
+    def test_a_refused_write_is_reported_and_not_sent_again(self):
+        self.seed()
+        with replay.Client(BINARY, self.root, ALICE) as client:
+            client.identify(ALICE)
+            call, sent = client.call, []
+
+            def refuse(tool, **args):
+                if tool != "note_append":
+                    return call(tool, **args)
+                sent.append(args)
+                return False, {"error": {"code": "refused", "message": "no"}}
+            client.call = refuse
+            self.assertEqual(client.remember(SUPPORT)["outcome"], "refused: no")
+        self.assertEqual(len(sent), 1)
+
+    def test_more_to_come_without_a_cursor_is_not_a_finished_search(self):
+        self.seed()
+        with replay.Client(BINARY, self.root, BOB) as client:
+            client.call = lambda tool, **args: (True, {"hits": [], "more": True, "vaults": []})
+            self.assertEqual(client.answer("Juniper launch budget"), {"lines": [], "complete": False})
+
+    def test_a_proposal_shows_all_the_user_would_agree_to(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            replay.show(replay.replay(BINARY, FULL)[0], FULL)
+        self.assertIn("proposed: Every region gets Juniper on the same day  [inferred, from Juniper sync 2026-12-01 m4, "
+                      "for team/juniper decisions/juniper-launch.md]", out.getvalue())
 
     def test_the_command_on_each_clients_page(self):
         subprocess.run([BINARY, "init", "--root", self.root, "--name", "alice", "--no-clients"],

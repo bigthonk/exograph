@@ -61,7 +61,7 @@ It then runs the script on the empty memory that `exograph init` makes, as two a
 of one person. No question has an answer, the first one's note is found by the second, and
 the line for the team is not written, because there is no team.
 
-The answers, and every line of every note and source in the vaults, are compared with what
+The answers, and the whole text of every note and source in the vaults, are compared with what
 script.json expects. The files are read directly, not through the server. The author ids
 and days it stamps are left out, and so are its own records under `.exograph/`.
 
@@ -75,8 +75,9 @@ and days it stamps are left out, and so are its own records under `.exograph/`.
 | Cursor | **Not run.** Its page follows the published documentation |
 | Any client on macOS | **Not run** |
 
-`replay_test.py` also starts the server with the exact command on each client's page and
-checks who it says is calling. That tests the command, not the client.
+`replay_test.py` also starts the server the way each client's page tells the client to, and
+checks who it says is calling. That tests the server's arguments, not the client or its
+registration command.
 
 So nothing here measures how well a model follows WORKFLOW.md. To try yours on the replay's
 memory, make it with `replay.py --seed <new folder>`, register that folder with
