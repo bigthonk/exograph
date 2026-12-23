@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 mod copy;
+mod mounts;
 mod plan;
 mod report;
 mod survey;

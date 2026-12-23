@@ -655,6 +655,14 @@ fn a_manifest_that_is_not_as_it_was_written_stops_the_import() {
         desk.fails(why);
         fs::remove_file(desk.imported(&name)).unwrap();
     }
+    // A good one, but with a name in the collection too.
+    let archived = desk.collection.join("record.json");
+    fs::write(&path, &good).unwrap();
+    desk.apply(&[]).unwrap();
+    fs::hard_link(&path, &archived).unwrap();
+    desk.fails("it has another name somewhere");
+    fs::remove_file(&archived).unwrap();
+    fs::remove_file(&path).unwrap();
     // A good one, but reached through a link; a directory; a pipe, which is not waited on.
     let away = desk.root.with_file_name("away.json");
     fs::write(&away, &good).unwrap();
@@ -744,7 +752,7 @@ fn refuses_a_hard_link(other: &Path) {
     desk.plan();
     fs::create_dir_all(desk.imported("")).unwrap();
     fs::hard_link(&other, desk.imported("index.md")).unwrap();
-    desk.refuses("index.md: the vault has the original itself there");
+    desk.refuses("index.md: the vault's file there has another name somewhere");
 }
 
 #[test]
@@ -759,6 +767,11 @@ fn a_run_killed_after_it_placed_a_note_is_finished_by_the_next() {
     desk.copy();
     assert_eq!(desk.manifests().len(), 1);
     assert!(left.exists());
+    // One, not two.
+    let more = desk.imported(".import-fedcba9876543210.tmp");
+    fs::hard_link(&left, &more).unwrap();
+    desk.refuses("index.md: the vault's file there has another name somewhere");
+    fs::remove_file(&more).unwrap();
     // Any other name counts.
     fs::rename(&left, desk.imported(".import-mine.tmp")).unwrap();
     desk.refuses("index.md: the vault's file there has another name somewhere");
@@ -1149,6 +1162,37 @@ fn a_refused_note_is_not_a_directory() {
     let left_out = section(&report, "The file is not copied");
     assert!(
         left_out.contains(&"links.md:1 [[.trash/Leaf]] -> .trash"),
+        "{report}"
+    );
+}
+
+#[test]
+fn a_heading_goes_before_a_file_name_with_a_number_sign() {
+    let desk = Desk::new();
+    desk.write("Weir.md", "# The weir\n## Repairs\n");
+    desk.write("Weir#Repairs", "Not a note.\n");
+    desk.write("C# notes.md", "# Sharp\n");
+    desk.write("links.md", "[[Weir#Repairs]] [[C# notes]]\n");
+    desk.plan();
+    let (report, _) = desk.apply(&[]).unwrap();
+    assert!(!report.contains("links.md:1 [["), "{report}");
+}
+
+#[test]
+fn a_directory_that_could_not_be_listed_is_not_a_note() {
+    let desk = Desk::new();
+    desk.write("archive/Pond.md", "# A pond\n");
+    desk.write("links.md", "[[Pond]] [[Pond.md/Leaf]]\n");
+    let mut plan = desk.plan();
+    // The planner says so when a listing breaks off, which a test cannot bring about.
+    let ignored = json!({"source": "Pond.md", "reason": "unreadable_entry"});
+    plan["ignored"].as_array_mut().unwrap().push(ignored);
+    fs::write(&desk.plan, plan.to_string()).unwrap();
+    let (report, _) = desk.apply(&[]).unwrap();
+    assert!(!report.contains("[[Pond]]"), "{report}");
+    let left_out = section(&report, "The file is not copied");
+    assert!(
+        left_out.contains(&"links.md:1 [[Pond.md/Leaf]] -> Pond.md"),
         "{report}"
     );
 }

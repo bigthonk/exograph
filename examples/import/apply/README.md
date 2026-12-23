@@ -29,10 +29,12 @@ read the vault can read the copies, so choose the vault with that in mind.
   and so is a name that differs from a neighbour's only in letter case, or in how Unicode
   spells the same letter.
 - **It takes only a copy for a copy.** A note already in the vault that has a second name
-  on the disk (a hard link), or that is the original itself through a hard link or a
-  mount, is refused: an edit under the other name would change it. The one second name it
-  allows is the `.import-<random>.tmp` beside the note that a killed run leaves, which it
-  knows by the form of the name.
+  on the disk (a hard link) is refused: it may be the original itself, and an edit under
+  the other name would change it. The one second name it allows is a
+  `.import-<random>.tmp` beside the note, which a killed run leaves; it knows that one by
+  the form of the name.
+- **It writes nothing to the originals.** On Linux it also reads the list of mounts, and
+  stops when the collection and the vault, or anything mounted in them, are one place.
 - **It copies what was planned.** A file is compared with its checksum in the plan
   before it is accepted, and again when it is copied. A file that changed or went away since
   is refused. A file added since is not in the plan and not in the report: plan again.
@@ -114,14 +116,15 @@ and text written like a link is taken for one.
 
 ## Limits
 
-Linux and macOS, on a file system with hard links. The vault must exist, and
-neither directory may be named through a symbolic link.
+Linux and macOS, on a file system with hard links. The vault must exist, and neither
+directory may be named through a symbolic link. A directory that is shared under two
+identities, as over a network or with bindfs, cannot be told from two directories.
 
 ## Tests
 
 ```sh
 cargo build --example import --example import-apply
-cargo test --test import_apply --test import_apply_steps
+cargo test --example import-apply --test import_apply --test import_apply_steps
 cargo build --bin exograph && python3 eval/import_apply.py
 ```
 

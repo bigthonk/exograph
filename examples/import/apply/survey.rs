@@ -115,16 +115,16 @@ pub fn survey(plan: &Plan, work: &Work, collection: &Path, vault: &Path, limit: 
     }
     names.add_vault(vault);
     for ignored in &plan.ignored {
-        names.collection.add(&ignored.source, None);
-        // A link can be to a directory; the plan does not say.
-        if [
-            "hidden_directory",
-            "symlink",
-            "unreadable",
-            "unreadable_entry",
-        ]
-        .contains(&ignored.reason.as_str())
-        {
+        // An entry that could not be read, or a symbolic link, can be a file or a directory.
+        let (file, directory) = match ignored.reason.as_str() {
+            "hidden_directory" | "unreadable_entry" => (false, true),
+            "symlink" | "unreadable" => (true, true),
+            _ => (true, false),
+        };
+        if file {
+            names.collection.add(&ignored.source, None);
+        }
+        if directory {
             names.collection.add_directory(&ignored.source);
         }
     }
@@ -292,7 +292,10 @@ impl Files {
     }
 
     fn other(&self, name: &str) -> Option<Lead<'_>> {
-        self.others.get(name).map(Lead::LeftOut)
+        let other = self.others.get(name);
+        other
+            .or_else(|| self.directories.get(name))
+            .map(Lead::LeftOut)
     }
 
     /// A directory that is not copied, with the file in it.
@@ -411,8 +414,11 @@ impl Names {
                 .map(Notes::One)
                 .or_else(|| notes.map(Notes::of))
         });
-        // What the link names in the collection goes before all that the server finds.
-        let meant = targets()
+        // What the link names in the collection goes before all that the server finds. In
+        // Obsidian a '#' always starts a heading.
+        let meant = [before, Some(bare)]
+            .into_iter()
+            .flatten()
             .filter_map(named)
             .find_map(|name| self.collection.find(&name.to_lowercase()));
         match (meant, server) {

@@ -11,6 +11,7 @@ use serde_json::json;
 
 #[expect(dead_code, reason = "these tests use only part of it")]
 mod copy;
+mod mounts;
 #[expect(dead_code, reason = "these tests use only part of it")]
 mod plan;
 
@@ -137,41 +138,15 @@ fn a_note_that_was_already_there_is_looked_at_again() {
     }
 }
 
-/// A mount gives a directory a second path, and its files a link count of one. Tests
-/// cannot mount, but `check` sees the same when it is given such a path itself.
+/// mounts.rs tests the mounts themselves; tests cannot make one. It finds two directories
+/// that meet without a mount as well, and `check` stops there.
+#[cfg(target_os = "linux")]
 #[test]
-fn a_directory_of_the_collection_in_the_vault_is_refused() {
+fn directories_that_meet_are_not_checked_further() {
     let desk = Desk::new();
     let plan = desk.plan();
-    for (collection, why) in [
-        (
-            "vault/sources/notebook",
-            "\"notebook\" in the vault is a directory of the collection",
-        ),
-        (
-            "vault/sources",
-            "\"sources\" in the vault is a directory of the collection",
-        ),
-    ] {
-        let collection = desk.vault.with_file_name("").join(collection);
-        for (source, text) in NOTES {
-            write(&desk.imported(source), text);
-            write(&collection.join(source), text);
-        }
-        let work = copy::check(&plan, &collection, &desk.vault).unwrap();
-        for outcome in &work.outcomes {
-            let copy::Outcome::Refused(reason) = outcome else {
-                panic!("{outcome:?}");
-            };
-            assert!(reason.contains(why), "{reason}");
-        }
-    }
-    // The vault is in the collection, or is one of its directories.
-    for collection in [desk.vault.parent().unwrap(), &desk.vault] {
+    for collection in [desk.vault.parent().unwrap(), &desk.imported("")] {
         let error = copy::check(&plan, collection, &desk.vault).err().unwrap();
-        assert!(
-            error.contains("the vault is a directory of the collection"),
-            "{error}"
-        );
+        assert!(error.contains("one is in the other"), "{error}");
     }
 }
