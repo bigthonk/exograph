@@ -18,9 +18,8 @@ from tool_client import Recorder, Replay, Session
 
 DOCUMENT = load_cases()
 CASES = {case["id"]: case for case in DOCUMENT["cases"]}
-# Reviews of a line, which no list shows, and decisions that must not turn up at all.
-NOT_LISTED = {"latency-endorsed", "battery-self-endorsed", "printer-endorsed", "hum-endorsed", "bottles-upstairs", "crates-inside",
-              "skis-below"}
+# Reviews of a line, which no list shows, and a decision that must not turn up at all.
+NOT_LISTED = {"latency-endorsed", "battery-self-endorsed", "printer-endorsed", "hum-endorsed", "bottles-upstairs"}
 
 
 def ask(case, client=None, **more):
@@ -55,7 +54,7 @@ class Answers(unittest.TestCase):
     def test_the_first_hit_alone_does_not_do(self):
         scores = baseline.score(Replay(RESPONSES), DOCUMENT).values()
         self.assertEqual((sum(p for p, _ in scores), sum(d for _, d in scores), len(scores)),
-                         (11, 23, 67))
+                         (11, 25, 72))
 
     def test_receipts_match_the_files(self):
         seen = set()
@@ -96,6 +95,17 @@ class Answers(unittest.TestCase):
             receipt = ask(CASES[name])["previous"][0]
             self.assertEqual((receipt["to"], receipt["ended"]["on"]), (to, to))
         self.assertEqual(ask(CASES["future-replacement"])["current"][0]["to"], "2027-01-01")
+
+    def test_an_inference_is_not_reported_as_having_ended_a_line(self):
+        ended = {x["id"]: x["ended"] for name in ("inferred-withdrawal-of-an-old-plan",
+                                                "inference-cannot-withdraw-a-replacement")
+                 for x in ask(CASES[name])["previous"]}
+        for name, want in (("shuttle-hourly", ("replaced", "2027-02-01")),
+                           ("shuttle-half", ("replaced", "2027-03-01")),
+                           ("parcels-desk", ("unconfirmed replacement", "2026-12-06"))):
+            self.assertEqual(tuple(ended[DOCUMENT["lines"][name]].values()), want)
+        plan = ask(CASES["inferred-withdrawal-of-an-old-plan"])["previous"][1]
+        self.assertEqual((plan["id"], plan["to"]), (DOCUMENT["lines"]["shuttle-half"], "2027-03-01"))
 
     def test_a_line_that_goes_on_after_a_withdrawn_change_shows_no_end(self):
         answer = ask(CASES["withdrawn-change-on-its-day"])
@@ -269,9 +279,22 @@ class Trust(unittest.TestCase):
 
     def test_a_note_that_changed_before_its_name_was_checked_is_refused(self):
         def change(tool, args, body):
-            if tool == "read" and args["note"] in ("House vote 2026-12-03", "North desk"):
+            if tool == "read" and args["note"] == "House vote 2026-12-03":
                 body["loc"]["checksum"] = "sha256:" + "0" * 64
         self.assert_refused("two-sources", change)
+
+    def test_a_candidate_that_changed_before_its_name_was_checked_is_refused(self):
+        loc = {"vault": "org", "note": "a.md", "checksum": "old"}
+
+        class Ambiguous:
+            def call(self, tool, args):
+                return False, {"error": {"code": "ambiguous", "message": "", "candidates": [
+                    {**loc, "note": "b.md"}, {**loc, "checksum": now}]}}
+        now = "old"
+        self.assertEqual(ca.Reader(Ambiguous()).named("A", [loc]), loc)
+        now = "new"
+        with self.assertRaises(ca.Moved):
+            ca.Reader(Ambiguous()).named("A", [loc])
 
     def test_a_missing_edge_is_refused(self):
         def without(name):

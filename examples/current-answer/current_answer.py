@@ -80,13 +80,24 @@ def note_of(loc):
 
 
 def once(rule):
-    """Works a rule out once per line: a line can be reached along very many paths."""
+    """Works a rule out once per line, the newest lines first. What a line is depends on what
+    replaced or endorsed it, along very many paths and deeper than Python's call stack."""
+    known = rule.__name__
+
     @functools.wraps(rule)
     def remembered(self, line):
-        key = rule.__name__, line.key
-        if key not in self.known:
-            self.known[key] = rule(self, line)
-        return self.known[key]
+        todo = [line]
+        while todo:
+            at = todo[-1]
+            newer = [] if (known, at.key) in self.known else [
+                x for x in self.reader.read_all(at.replaced_by + at.endorsed_by)
+                if (known, x.key) not in self.known]
+            todo += newer
+            if not newer:
+                todo.pop()
+                if (known, at.key) not in self.known:
+                    self.known[known, at.key] = rule(self, at)
+        return self.known[known, line.key]
     return remembered
 
 
@@ -313,19 +324,23 @@ class Answer:
                 if other.started(self.on) and not self.void(other)]
 
     def replaced(self, line):
-        """The first day of a replacement, or None."""
-        return min((other.start for other in self.replacements(line)), default=None)
+        """The first day of a replacement, or None: of a confirmed one if there is any."""
+        started = self.replacements(line)
+        sure = [other for other in started if self.confirmed(other)]
+        return min((other.start for other in sure or started), default=None)
 
     def end(self, line):
-        """The day the line stops, or None. The server also ends a line on the first day
-        of a replacement that was withdrawn; that end does not count."""
-        withdrawn = [other.start for other in self.reader.read_all(line.replaced_by) if self.void(other)]
-        return None if line.end in withdrawn and not line.end_written else line.end
+        """The day the line itself says it stops, or None. The server also ends a line on
+        the first day of any replacement; which of those count is for `replaced` to say."""
+        starts = [other.start for other in self.reader.read_all(line.replaced_by)]
+        return None if line.end in starts and not line.end_written else line.end
 
     def last(self, line):
         """The day the line stops or is to stop, by its own end or a replacement, or None."""
-        days = [other.start for other in self.reader.read_all(line.replaced_by)
-                if other.start and not self.void(other)]
+        coming = [other for other in self.reader.read_all(line.replaced_by)
+                  if other.start and not self.void(other)]
+        sure = [other for other in coming if self.confirmed(other)]
+        days = [other.start for other in sure or coming]
         return min(days + ([self.end(line)] if self.end(line) else []), default=None)
 
     def ended(self, line):
@@ -359,30 +374,39 @@ class Answer:
                 todo += self.reader.read_all(step(line))
         return out
 
-    def undoes(self, line):
-        """What a line replaced. A change to several lines that is still to come, or was
-        withdrawn, does not tie those to each other."""
-        return line.replaces if (line.started(self.on) and not self.void(line)
-                                 or len(line.replaces) == 1) else []
-
     def related(self, seeds):
-        """Every line that bears on `seeds`. First back: what they replaced, object to or
-        endorse, and so on. Then forward from all of those: what replaced or objects to
-        them, what else that replaced, and who endorsed an inference."""
-        back = self.closure(seeds, lambda x: self.undoes(x) + x.contradicts + x.endorses)
-        return self.closure(back.values(), lambda x: x.replaced_by + x.contradicted_by + self.undoes(x)
-                            + ([] if x.obs["provenance"] == "stated" else x.endorsed_by))
+        """Every line that bears on `seeds`, wherever in its history the match was.
+
+        From a match, a line goes on to all it points at and all that points at it. So does
+        each line found, but one: a replacement that has not started, and was found from what
+        it is to replace, does not lead to the other lines it is to replace."""
+        out, seen = {}, set()
+        todo = [(x, True) for line in seeds for x in [line] + self.reader.read_all(line.endorses)]
+        while todo:
+            line, back = todo.pop()
+            if (line.key, back) in seen:
+                continue
+            seen.add((line.key, back))
+            out[line.key] = line
+            if back:
+                todo += [(x, True) for x in self.reader.read_all(line.replaces + line.contradicts)]
+            newer = line.replaced_by + line.contradicted_by
+            newer = newer + ([] if line.obs["provenance"] == "stated" else line.endorsed_by)
+            todo += [(x, x.started(self.on)) for x in self.reader.read_all(newer)]
+        return out
 
     def answerable(self, seeds):
         """The keys of the lines that can answer alone: the matches, what the stated or
         endorsed ones among those replaced, and every replacement of any of them. Any
         other line can keep an answer back, and cannot be one."""
+        def replaced(line):   # the targets of a joint change still to come are separate matters
+            joint = sum(x["type"] == "supersedes" for x in line.obs["pointers"]) > 1
+            return line.replaces if self.confirmed(line) and (line.started(self.on) or not joint) else []
         start = []
         for line in seeds:
             endorses = line.obs["category"] == "endorsed" and self.holds(line)
             start += self.reader.read_all(line.endorses) if endorses and self.confirmed(line) else [line]
-        back = self.closure(start, lambda x: self.undoes(x) if self.confirmed(x) else [])
-        return set(self.closure(back.values(), lambda x: x.replaced_by))
+        return set(self.closure(self.closure(start, replaced).values(), lambda x: x.replaced_by))
 
     def objects(self, line):
         """True for a line that objects to one that counts, or did."""
@@ -471,9 +495,10 @@ class Answer:
     def how_ended(self, line):
         """How and when a previous line stopped holding."""
         replaced = self.replaced(line)
-        if line.start and replaced and replaced <= line.start:   # it never held
+        sure = any(self.confirmed(other) for other in self.replacements(line))
+        if sure and line.start and replaced <= line.start:   # it never held
             return {"how": "withdrawn", "on": replaced}
-        ways = [(replaced, "replaced"), (self.ended(line), "ended")]
+        ways = [(replaced, "replaced" if sure else "unconfirmed replacement"), (self.ended(line), "ended")]
         day, how = min((way for way in ways if way[0]), key=lambda way: way[0])
         return {"how": how, "on": day}
 

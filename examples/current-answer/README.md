@@ -43,9 +43,9 @@ The client calls `search`, `read` and `links` as they are. It never writes.
    `as_of`, for what the server says holds that day.
 2. Keep the lines that, with their note's title, hold every word. A `words` search also
    returns lines holding only one of the words when the note holds them all. Those become leads.
-3. Read each line exactly. Follow back what the matches replaced, object to or endorse, then
-   forward what replaced or objects to any of those and what else that replaced, until
-   nothing new turns up.
+3. Read each line exactly. Follow its pointers both ways, from line to line, until nothing
+   new turns up. Only a change of several lines that is still to come does not tie one
+   of them to the others.
 4. Sort by date. A line stops holding on the day a replacement starts, not the day the
    replacement was written. A stated line counts. An inference counts once a person has
    endorsed it. Until then it can keep an answer back and never give one: it cannot be the
@@ -73,7 +73,7 @@ that line carries its own later `@effective` end date.
 
 ## Fixture and checks
 
-`fixture/` is an invented organisation with hand-dated notes. `cases.json` holds 67
+`fixture/` is an invented organisation with hand-dated notes. `cases.json` holds 72
 questions with the expected lines and citations, and `responses.json` what a real server
 answered.
 
@@ -85,11 +85,12 @@ python3 examples/current-answer/launch_replay.py --binary target/release/exograp
 python3 examples/current-answer/baseline.py                                                 # the first observation hit alone
 ```
 
-Taking the first observation hit as the answer is right on 11 of the 67, and on 23 with a
+Taking the first observation hit as the answer is right on 11 of the 72, and on 25 with a
 dated search. The cases were chosen to be hard for it, so these are not rates to expect in
 general.
 
 `launch_replay.py` writes the [launch handoff](../../eval/memory.md) and checks both of its
 answer keys: with the correction the answer is Friday, without it Thursday.
-`test_properties.py` checks two rules on random vaults: adding an inference never produces an
-answer that was not there, and a line that answers alone holds and has no open objection.
+`test_properties.py` checks three rules on random vaults: adding an inference never produces an
+answer that was not there, a line that answers alone holds and has no open objection, and it
+is still the answer when asked for in its own words.

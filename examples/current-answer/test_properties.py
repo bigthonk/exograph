@@ -21,7 +21,7 @@ POINTS = {"supersedes": "supersedes", "contradiction": "contradicts", "endorsed"
 class Line:
     def __init__(self, category, words, provenance, kind, start, end, targets, dated=True):
         self.category, self.provenance, self.kind, self.dated = category, provenance, kind, dated
-        self.start, self.end, self.targets = start, end, targets
+        self.start, self.end, self.targets, self.words = start, end, targets, words
         span = "@effective[%s,%s) " % (start, end) if end else ""
         points = "".join(" [[N#^%s]]" % t.id for t in targets)
         self.text = "- [%s] %s%s%s #%s (by:%s %s)%s" % (
@@ -108,8 +108,33 @@ def random_vault(rng):
     return lines
 
 
-def ask(lines):
-    return ca.current_answer(Model(lines), "apple", ON, waits=())
+def ask(lines, query="apple"):
+    return ca.current_answer(Model(lines), query, ON, waits=())
+
+
+class Truth:
+    """What counts on the day, worked out from the whole vault, apart from the client."""
+
+    def __init__(self, lines):
+        self.lines = lines
+
+    def pointing(self, line, category):
+        return [x for x in self.lines if x.category == category and line in x.targets]
+
+    def confirmed(self, line):
+        return line.provenance == "stated" or any(
+            x.provenance == "stated" and x.kind == "human" and self.holds(x)
+            for x in self.pointing(line, "endorsed"))
+
+    def replacements(self, line):
+        """Those that took effect: started, and not replaced earlier by a confirmed line."""
+        return [x for x in self.pointing(line, "supersedes") if x.start <= ON and not any(
+            y.start < x.start and self.confirmed(y) for y in self.replacements(x))]
+
+    def holds(self, line):
+        dated = line.dated or line.targets   # a line about another starts when it was written
+        return bool(dated and line.start <= ON and (line.end is None or ON < line.end)
+                    and not self.replacements(line))
 
 
 class Properties(unittest.TestCase):
@@ -149,35 +174,46 @@ class Properties(unittest.TestCase):
                 continue
             seen += 1
 
-            def replacing(x):   # today, whether or not that was withdrawn since
-                return [y for y in lines if y.category == "supersedes" and x in y.targets and y.start <= ON]
-
-            def plain(x):   # holds by its own dates, and nothing at all has replaced it
-                return x.dated and x.start <= ON and (x.end is None or ON < x.end) and not replacing(x)
-            self.assertTrue(alone.dated or alone.targets, self.vault)
-            self.assertLessEqual(alone.start, ON, self.vault)
-            self.assertTrue(alone.end is None or ON < alone.end, self.vault)
-            self.assertTrue(alone.provenance == "stated" or any(
-                x.category == "endorsed" and alone in x.targets and x.provenance == "stated"
-                and x.kind == "human" and x.start <= ON and (x.end is None or ON < x.end)
-                and not any(not replacing(y) for y in replacing(x)) for x in lines), self.vault)
-            for y in replacing(alone):   # each was itself replaced before its first day
-                self.assertTrue(any(z.start < y.start for z in replacing(y)), self.vault)
+            truth = Truth(lines)
+            self.assertTrue(truth.confirmed(alone) and truth.holds(alone), self.vault)
             for other in lines:
-                if other is alone or not plain(other):
+                if other is alone or other.category == "endorsed":
                     continue
-                self.assertFalse(alone in other.targets and other.category != "endorsed",
-                                 self.vault + "\nagainst\n" + other.text)
-                self.assertFalse(other.provenance == "stated" and other.category != "endorsed"
-                                 and "apple" in other.text, self.vault + "\nagainst\n" + other.text)
+                undated = not other.dated and not other.targets and not truth.replacements(other)
+                if truth.holds(other) or undated:
+                    self.assertNotIn(alone, other.targets, self.vault + "\nagainst\n" + other.text)
+                    self.assertFalse(truth.confirmed(other) and "apple" in other.text,
+                                     self.vault + "\nagainst\n" + other.text)
         self.assertGreater(seen, VAULTS // 10)
 
-    def test_a_long_history_is_answered_quickly(self):
-        lines = [Line("fact", "apple", "stated", "human", "2026-01-01", None, [])]
+    def test_an_answer_stays_the_answer_when_asked_in_its_own_words(self):
+        seen = 0
+        for lines, answer, alone in self.answers():
+            if alone:
+                seen += 1
+                again = ask(lines, alone.words)
+                self.assertEqual((again["state"], again["current"]), ("current", answer["current"]),
+                                 self.vault + "\nasked for\n" + alone.text)
+        self.assertGreater(seen, VAULTS // 10)
+
+    def test_a_long_history_is_answered(self):
+        """Quickly, and without deep recursion: older Pythons stop at 1,000 calls."""
+        def day(n):
+            return "2026-%02d-%02d" % (2 + n // 28, 1 + n % 28)
+        old = Line("fact", "apple", "stated", "human", "2026-01-01", None, [])
+        revised, endorsed = [old], [old]
         for n in range(ca.MAX_LINES - 1):   # each revision replaces the two before it
-            day = "2026-%02d-%02d" % (2 + n // 28, 1 + n % 28)
-            lines.append(Line("supersedes", "pear", "inferred", "ai", day, None, lines[-2:]))
-        self.assertEqual(ask(lines)["reason"], "unconfirmed_replacement")
+            revised.append(Line("supersedes", "pear", "inferred", "ai", day(n), None, revised[-2:]))
+        for n in range(ca.MAX_LINES // 2 - 1):   # each revision is endorsed, and replaces the endorsement too
+            endorsed.append(Line("supersedes", "pear", "inferred", "ai", day(n), None, endorsed[-2:]))
+            endorsed.append(Line("endorsed", "plum", "stated", "human", day(n), None, endorsed[-1:]))
+        limit = sys.getrecursionlimit()
+        sys.setrecursionlimit(250)
+        try:
+            self.assertEqual(ask(revised)["reason"], "unconfirmed_replacement")
+            self.assertEqual(ask(endorsed)["state"], "current")
+        finally:
+            sys.setrecursionlimit(limit)
 
 
 if __name__ == "__main__":
