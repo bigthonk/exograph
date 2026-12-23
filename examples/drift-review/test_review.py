@@ -31,10 +31,10 @@ class ReviewTest(unittest.TestCase):
         sample.isolate_git(work.name)
         self.root = sample.seed(BINARY, Path(work.name).resolve() / "root", "doubled")
 
-    def cli(self, *args):
+    def cli(self, *args, identity="person:ines"):
         return subprocess.check_output([
             sys.executable, HERE / "review.py", "--root", self.root.path, "--binary", BINARY,
-            "--as", "person:ines", *args], encoding="utf-8")
+            "--as", identity, *args], encoding="utf-8")
 
     def report(self, *args):
         return json.loads(self.cli("--json", *args))
@@ -174,6 +174,17 @@ class ReviewTest(unittest.TestCase):
         self.root.index(rev)
         self.assertEqual(self.report(), result)
 
+    def test_private_decision(self):
+        self.root.call("mara", "note_append", vault="person/mara", note="private.md",
+                       title="Private", observations=[{
+                           "category": "decision", "provenance": "stated",
+                           "text": "Keep a private copy of " + EXPECTED["decision"]["anchor"],
+                       }])
+        self.root.index(sample.REVISIONS["doubled"])
+        self.assertIn("person/mara/private.md", self.cli(identity="person:mara"))
+        self.assertNotIn("private.md", self.cli())
+        self.assertNotIn("Keep a private copy", self.cli("--json"))
+
     def test_bounds(self):
         args = argparse.Namespace(vault=None, path=None, cursor=None, limit=2, allow_skip=False,
                                   binary=BINARY, root=self.root.path, identity="person:ines")
@@ -211,6 +222,16 @@ class ReviewTest(unittest.TestCase):
                                         "text": 'return r"\\t"\nreturn r"\t"\n'})
         self.assertEqual(output.getvalue().splitlines()[1:],
                          ['       6 | return r"\\\\t"', '       7 | return r"\\t"'])
+        for text in ("retry", "retry\n"):
+            output = StringIO()
+            with redirect_stdout(output):
+                review.show_code("current", {"loc": {"path": "jobs"}, "truncated": False,
+                                             "text": text})
+            self.assertEqual("No newline" in output.getvalue(), text == "retry")
+
+    def test_ascii_terminal(self):
+        with patch.dict(os.environ, PYTHONIOENCODING="ascii"):
+            self.assertIn("INCOMPLETE", self.cli("--limit", "1"))
 
     def test_oversized_decision(self):
         # The second hit alone exceeds a one-anchor budget.

@@ -4,6 +4,7 @@ import argparse
 import json
 from pathlib import Path
 import subprocess
+import sys
 
 BINARY = Path(__file__).resolve().parents[2] / "rattle/rust/target/debug/exograph"
 GROUP = {"changed": "changed", "gone": "missing", "unresolved": "unresolved"}
@@ -141,6 +142,8 @@ def show_code(label, result):
         print(f"    {number:4} | " + display(line))
     if result["truncated"] or result.get("cut"):
         print("    … excerpt shortened")
+    elif result["text"] and not result["text"].endswith("\n"):
+        print(r"    \ No newline at end of excerpt")
 
 
 def show(report):
@@ -203,4 +206,5 @@ def main():
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(errors="backslashreplace")
     main()
