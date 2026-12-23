@@ -28,8 +28,7 @@ The [small client](client.py) calls `read` twice using
 [recorded MCP replies](../../examples/current-answer/responses.json).
 Compare `result["text"]` with the [Markdown](../../examples/current-answer/fixture/vaults/org/policies/on-call.md).
 Try printing `line["sources"]` inside the loop. Which meeting did Bob cite?
-Replay only knows the recorded requests. To try a different observation
-line, use the local server below.
+Replay only knows the recorded requests.
 
 ## Run the launch demo from source
 
@@ -61,6 +60,10 @@ python3 docs/contributing/client.py --binary "${CARGO_TARGET_DIR:-target}/debug/
   indexes a temporary [fixture copy](../../examples/current-answer/fixture)
   with `sync --no-fetch`, then [speaks MCP over stdio](../../examples/current-answer/tool_client.py)
   as Alice. Both the demo and the client remove their temporary roots.
+
+To try another note, change `policies/on-call.md` to `policies/expenses.md`
+in the client and repeat the live call. Lines 12 and 13 now show receipt
+thresholds of 50 and 25 euros. Undo the edit when you're done.
 
 The [Larkspur tour setup](../../demo/README.md#run-the-tour) downloads public repositories.
 You can skip it for this exercise.

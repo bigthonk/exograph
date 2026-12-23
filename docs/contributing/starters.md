@@ -45,8 +45,9 @@ before starting. Each draft has room for one contributor and can land alone.
 
 Before offering a task, repeat the [quickstart](README.md) in a clean checkout.
 Compare the two client outputs and check the demo and test results. Copy one
-draft into the template below as a dry run. Verify its file links, reproduce
-the starting point and confirm its acceptance check works independently.
+draft into the template below as a dry run. Replace relative file links with
+full GitHub URLs before copying to an issue. Verify the links, reproduce the
+starting point and confirm its acceptance check works independently.
 Record the revision, results and any gaps on the coordinating PR. Check for
 overlap with open work and agree on a contributor and reviewer before assigning.
 This template stays in docs, separate from the [draft bug and feature forms](../launch/github/README.md).
