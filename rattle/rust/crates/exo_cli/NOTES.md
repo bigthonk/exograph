@@ -116,13 +116,13 @@ has indexed it is not, and the tools crate answers `status` itself through the s
   }
   ```
 
-  `serve_http` calls `listen` once, when the server is bound and before it starts any
-  work; no other command does, so a signal ends them on the spot. `HttpServer::run`
+  `serve_http` calls `listen` once, right after the server is bound; no other command
+  does, so a signal ends them on the spot. `HttpServer::run`
   gives `wait` a thread; when it returns a name, the line `<name>: stopping` is logged
   and `Hosted::shutdown` runs (refuse new requests, wait up to 35 s for calls in flight,
   with a line that says so, end the accept loop), then `serve` returns and the exit code
   is 0. The program cargo builds has `exo_platform::StopSignals` here, and stops as the
-  reference does. `NoSignals` returns `None`: the default disposition of SIGTERM and
+  reference does but for difference 13. `NoSignals` returns `None`: the default disposition of SIGTERM and
   SIGINT then ends the process on the spot, without that grace. A Rattle binary would
   get the reference's behaviour with a `main` that makes the `Signals` first:
 
@@ -152,7 +152,7 @@ editing their JSON file, which needs none. Claude Code and Codex are registered 
 running `claude mcp add ...` and `codex mcp add ...`; that goes through
 
 ```rust
-pub trait Runner { fn run(&mut self, program: &Path, args: &[String]) -> Result<RunOutput, String>; }
+pub trait Runner { fn run(&mut self, program: &Path, args: &[OsString]) -> Result<RunOutput, String>; }
 ```
 
 The program cargo builds gives it `exo_platform::Programs` (`std::process::Command`, no
@@ -252,7 +252,8 @@ the four that differ are differences 1, 3 and 8 below (three `serve` lines and o
    them all.
 5. **In a Rattle build `claude` and `codex` are not started** (`NoRunner`), and
    SIGTERM and SIGINT end an HTTP server on the spot (`NoSignals`). The program cargo
-   builds has neither difference. Over stdio a signal ends the process on the spot in
+   builds registers both clients, and stops an HTTP server as difference 13 says. Over
+   stdio a signal ends the process on the spot in
    both, where the reference waits for the calls it has read.
 6. **Claude Desktop's directory** is chosen by `std::env::consts::OS == "macos"` at run
    time where the reference uses `cfg!(target_os = "macos")`: the same directory on each
@@ -270,6 +271,12 @@ the four that differ are differences 1, 3 and 8 below (three `serve` lines and o
     `exo_json` refuses it; the message is `serde_json`'s words from
     `exo_mcp::serde_text::error_text`, and `exo_json`'s own only if that has none.
 12. `write_replacing` removes its temporary file also when writing it failed.
+13. **While an HTTP server stops** (cargo's build), a new connection is answered `503`,
+    where the reference has closed its listener and the connection is refused; a write
+    that has not begun when the 35 seconds are over is not stopped from beginning, and
+    one under way is not waited for longer; and no last vault commit is made
+    (difference 10). The answer of the last call is written before the exit, where the
+    reference can exit as soon as the call is over.
 
 ## std APIs
 

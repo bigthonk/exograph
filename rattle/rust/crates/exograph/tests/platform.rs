@@ -52,7 +52,11 @@ impl Sandbox {
     }
 
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(EXOGRAPH);
+        self.command_of(Path::new(EXOGRAPH), args)
+    }
+
+    fn command_of(&self, program: &Path, args: &[&str]) -> Command {
+        let mut command = Command::new(program);
         command
             .args(args)
             .current_dir(&self.dir)
@@ -116,6 +120,23 @@ fn init_registers_claude_code_and_codex_with_their_own_commands() {
     let there = "already has a server named exograph, left as it is";
     assert_eq!(client_line(&report, "Claude Code"), format!("{there} (user scope)"));
     assert_eq!(client_line(&report, "Codex"), format!("{there} (~/.codex/config.toml)"));
+}
+
+/// The program's own path reaches the client's command byte for byte.
+#[cfg(target_os = "linux")]
+#[test]
+fn init_registers_a_path_that_is_not_utf8() {
+    use std::os::unix::ffi::OsStrExt;
+    let sandbox = Sandbox::new("init-bytes");
+    sandbox.install("claude", "echo Added");
+    let exe = sandbox.dir.join(std::ffi::OsStr::from_bytes(b"caf\xe9"));
+    // Another process copies it, as in `install`.
+    assert!(Command::new("/bin/cp").arg(EXOGRAPH).arg(&exe).status().unwrap().success());
+    let ran = sandbox.command_of(&exe, &["init", "--root", "r"]).output().unwrap();
+    assert_eq!(ran.status.code(), Some(0), "{}{}", text(&ran.stdout), text(&ran.stderr));
+    let args = std::fs::read(sandbox.path("claude.args")).unwrap();
+    let line = args.split(|b| *b == b'\n').nth(6).unwrap();
+    assert_eq!(line, exe.as_os_str().as_bytes());
 }
 
 #[test]
@@ -294,10 +315,10 @@ fn a_signal_stops_an_idle_http_server_with_exit_code_0() {
 }
 
 /// The call in flight at the signal waits for the root's write lock, which the test
-/// holds. The server waits for it, serves no new request meanwhile, takes a second
-/// signal calmly, and exits once the call is made and answered.
+/// holds. The server waits for it, takes a second signal calmly, and exits once the call
+/// is made and answered.
 #[test]
-fn a_signal_waits_for_the_call_in_flight_and_refuses_new_requests() {
+fn a_signal_waits_for_the_call_in_flight() {
     let sandbox = Sandbox::new("in-flight");
     let mut server = Server::start(&sandbox);
     let session = server.open_session();
@@ -310,9 +331,6 @@ fn a_signal_waits_for_the_call_in_flight_and_refuses_new_requests() {
 
     server.signal("TERM");
     server.wait_for("exograph: waiting up to 35 seconds for 1 running tool call(s) to finish");
-    let refused = read_all(server.send(Some(&session), &append(3, "late.md")));
-    assert!(refused.starts_with("HTTP/1.1 503 "), "{refused}");
-    assert!(refused.ends_with("the server is stopping"), "{refused}");
     server.signal("INT");
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(server.child.try_wait().unwrap(), None, "the server left a call behind");
@@ -325,10 +343,30 @@ fn a_signal_waits_for_the_call_in_flight_and_refuses_new_requests() {
     assert_eq!(said.iter().filter(|line| line.ends_with(": stopping")).count(), 1, "{said:?}");
     let vault = sandbox.path("r/vaults/person/dan");
     assert!(std::fs::read_to_string(vault.join("last.md")).unwrap().contains("Written at a stop"));
-    assert!(!vault.join("late.md").exists());
 }
 
-/// Only a server catches the signals: a one-shot command is ended by one on the spot.
+/// A stopping server still answers a new connection, with `503`, where the reference has
+/// closed its listener by then.
+#[test]
+fn a_stopping_server_refuses_new_requests() {
+    let sandbox = Sandbox::new("late");
+    let mut server = Server::start(&sandbox);
+    let session = server.open_session();
+    let held = write_lock(&sandbox.path("r"));
+    let mut call = server.send(Some(&session), &append(2, "last.md"));
+    call.read_exact(&mut [0u8; 15]).unwrap();
+    server.signal("TERM");
+    server.wait_for("exograph: waiting up to 35 seconds for 1 running tool call(s) to finish");
+    let refused = read_all(server.send(Some(&session), &append(3, "late.md")));
+    assert!(refused.starts_with("HTTP/1.1 503 "), "{refused}");
+    assert!(refused.ends_with("the server is stopping"), "{refused}");
+    drop(held);
+    assert_eq!(server.ended().0, Some(0));
+    assert!(!sandbox.path("r/vaults/person/dan").join("late.md").exists());
+}
+
+/// Only an HTTP server catches the signals: any other command, a stdio server too, is
+/// ended by one on the spot.
 #[test]
 fn a_signal_ends_a_stdio_server_as_before() {
     use std::os::unix::process::ExitStatusExt;

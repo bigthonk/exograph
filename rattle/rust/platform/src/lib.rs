@@ -10,6 +10,7 @@
 //! `exo_cli::run_process_with`, and `crates/exograph/src/main.rs`, the program Rattle
 //! builds, does not name them.
 
+use std::ffi::OsString;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -24,7 +25,7 @@ use signal_hook::iterator::Signals;
 pub struct Programs;
 
 impl Runner for Programs {
-    fn run(&mut self, program: &Path, args: &[String]) -> std::result::Result<RunOutput, String> {
+    fn run(&mut self, program: &Path, args: &[OsString]) -> std::result::Result<RunOutput, String> {
         match Command::new(program).args(args).stdin(Stdio::null()).output() {
             Ok(output) => {
                 Ok(RunOutput { success: output.status.success(), stdout: output.stdout, stderr: output.stderr })
@@ -36,8 +37,8 @@ impl Runner for Programs {
 
 /// SIGTERM and SIGINT, as what stops a server.
 ///
-/// Nothing changes until [`Shutdown::listen`]: a command that is not a server is still
-/// ended by either signal on the spot. From then on both are caught for the rest of the
+/// Nothing changes until [`Shutdown::listen`], which only an HTTP server calls: any other
+/// command is still ended by either signal on the spot. From then on both are caught for the rest of the
 /// process, so a second signal does not cut the first one's stop short.
 #[derive(Debug, Default)]
 pub struct StopSignals {
@@ -76,14 +77,14 @@ mod tests {
     use super::*;
 
     fn sh(script: &str) -> std::result::Result<RunOutput, String> {
-        Programs.run(Path::new("/bin/sh"), &["-c".to_string(), script.to_string()])
+        Programs.run(Path::new("/bin/sh"), &["-c".into(), script.into()])
     }
 
     #[test]
     fn a_program_is_run_with_its_arguments_and_no_input() {
         let ran = Programs.run(
             Path::new("/bin/sh"),
-            &["-c".to_string(), "cat; printf '%s|' \"$@\"; echo said >&2".to_string(), "sh".to_string(), "a b".to_string(), "".to_string(), "'c'".to_string()],
+            &["-c", "cat; printf '%s|' \"$@\"; echo said >&2", "sh", "a b", "", "'c'"].map(OsString::from),
         );
         assert_eq!(ran, Ok(RunOutput { success: true, stdout: b"a b||'c'|".to_vec(), stderr: b"said\n".to_vec() }));
     }

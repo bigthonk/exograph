@@ -639,19 +639,25 @@ fn a_stop_waits_for_the_answers_and_lets_no_request_in_behind_it() {
     let (ticket, request) = admitted();
     let Body::Events(mut call) = fixture.hosted.handle(ticket, request, peer()).body else { panic!() };
     let (late, late_request) = admitted();
+    let bytes = request_bytes("POST", "/credential/exchange", &headers[..1], br#"{"agent":"helper"}"#);
+    let (exchange, _) = exo_http::parse::parse_request(&bytes, Limits::standard(), usize::MAX).unwrap().unwrap();
+    let Admission::Accept { ticket: exchange_ticket, .. } = fixture.hosted.admit(&exchange.head, peer()) else { panic!() };
 
     let hosted = fixture.hosted.clone();
     let server = exo_http::Server::bind("127.0.0.1:0".parse().unwrap()).unwrap();
     let stopper = server.stopper();
     let stopping = std::thread::spawn(move || hosted.shutdown(&stopper));
     let line = "waiting up to 35 seconds for 1 running tool call(s) to finish".to_string();
+    let asked = Instant::now();
     while !fixture.logged().contains(&line) {
+        assert!(asked.elapsed() < Duration::from_secs(20), "{:?}", fixture.logged());
         std::thread::sleep(Duration::from_millis(5));
     }
     // Admitted before the stop, and handled after it began.
     let refused = fixture.hosted.handle(late, late_request, peer());
     assert_eq!(refused.status, 503);
     assert!(matches!(refused.body, Body::Full(bytes) if bytes == b"the server is stopping"));
+    assert_eq!(fixture.hosted.handle(exchange_ticket, exchange, peer()).status, 503);
 
     assert!(matches!(call.next(Duration::ZERO), Next::Event(_)), "the priming event");
     assert!(matches!(call.next(Duration::ZERO), Next::Event(_)), "the call runs during the stop");

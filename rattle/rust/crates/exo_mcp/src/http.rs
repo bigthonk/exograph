@@ -188,26 +188,32 @@ struct Gate {
 #[derive(Default)]
 struct Passing {
     in_flight: usize,
+    /// How many of them are tool calls: what a stop says it waits for.
+    calls: usize,
     /// Set when the server stops: no request is counted, or served, after it. It is
     /// under the lock of the count, so none slips in behind a stop that saw 0.
     closed: bool,
 }
 
-/// One request in flight, until its answer is written; gives its place back when
-/// dropped.
+/// One request in flight, from when it is handled; gives its place back when dropped.
+/// The stream of a tool call holds it until its end is written.
 struct InFlight {
     gate: Arc<Gate>,
+    is_call: bool,
 }
 
 impl InFlight {
     /// `None` once the server is stopping.
-    fn enter(gate: &Arc<Gate>) -> Option<InFlight> {
+    fn enter(gate: &Arc<Gate>, is_call: bool) -> Option<InFlight> {
         let mut passing = lock(&gate.passing);
         if passing.closed {
             return None;
         }
         passing.in_flight = passing.in_flight.saturating_add(1);
-        Some(InFlight { gate: gate.clone() })
+        if is_call {
+            passing.calls = passing.calls.saturating_add(1);
+        }
+        Some(InFlight { gate: gate.clone(), is_call })
     }
 }
 
@@ -215,6 +221,9 @@ impl Drop for InFlight {
     fn drop(&mut self) {
         let mut passing = lock(&self.gate.passing);
         passing.in_flight = passing.in_flight.saturating_sub(1);
+        if self.is_call {
+            passing.calls = passing.calls.saturating_sub(1);
+        }
         if passing.in_flight == 0 {
             self.gate.idle.notify_all();
         }
@@ -602,7 +611,7 @@ impl<H: Host> Hosted<H> {
         }
     }
 
-    /// Waits until no call is in flight, at most `grace`. True when none is left.
+    /// Waits until no request is in flight, at most `grace`. True when none is left.
     pub fn wait_idle(&self, grace: Duration) -> bool {
         let started = Instant::now();
         let mut passing = lock(&self.gate.passing);
@@ -625,7 +634,7 @@ impl<H: Host> Hosted<H> {
     /// for [`CALLS_GRACE`], then end the accept loop. True when every call finished.
     pub fn shutdown(&self, stopper: &exo_http::Stopper) -> bool {
         self.begin_stop();
-        let running = lock(&self.gate.passing).in_flight;
+        let running = lock(&self.gate.passing).calls;
         if running > 0 {
             self.host.log(&format!(
                 "waiting up to {} seconds for {running} running tool call(s) to finish",
@@ -863,7 +872,11 @@ impl<H: Host> Hosted<H> {
         let caller = ticket.credential.caller();
         // A stop that began since `admit` waits for the requests counted before it and
         // for no other, so this one is not served.
-        let Some(in_flight) = InFlight::enter(&self.gate) else {
+        let is_call = match &message {
+            Incoming::Request(request) => request.method == "tools/call",
+            _ => false,
+        };
+        let Some(in_flight) = InFlight::enter(&self.gate, is_call) else {
             return Ok(Response::text(503, STOPPING));
         };
         let per_request = checks::has_per_request_version(Some(&message));
@@ -1002,6 +1015,9 @@ impl<H: Host> Hosted<H> {
 
     /// `POST /credential/exchange`, its limiter already passed.
     fn exchange(&self, ticket: &Ticket, body: &[u8]) -> Answered<H> {
+        let Some(_in_flight) = InFlight::enter(&self.gate, false) else {
+            return Response::text(503, STOPPING);
+        };
         let agent = match exchange_agent(body) {
             Ok(agent) => agent,
             Err(why) => {

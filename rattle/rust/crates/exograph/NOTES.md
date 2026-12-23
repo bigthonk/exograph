@@ -29,7 +29,8 @@ file can do both. `exo_platform` (`rattle/rust/platform/`, cargo only) holds the
 that need more than the dialect, and the second `main` is all that names it. With it
 `init` registers Claude Code and Codex with their own commands, and SIGTERM and SIGINT
 stop an HTTP server as they stop the reference's: `SIGTERM: stopping`, no new requests,
-up to 35 seconds for the calls in flight, exit code 0. cargo compiles `src/main.rs` as
+up to 35 seconds for the calls in flight, exit code 0. What still differs in that stop is
+difference 13 of `../exo_cli/NOTES.md`. cargo compiles `src/main.rs` as
 the test target `rattle_main`, so a change that breaks it fails `cargo test` too.
 
 ## The binaries
