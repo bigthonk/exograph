@@ -208,8 +208,9 @@ def anchors_in(row):
     without a space, and whether it surely does. An anchor goes on to the last `@` with a commit
     in the run, and is none if that is too long, after a letter, or if a part of its path is empty."""
     for run in re.finditer("[^%s]+" % SPACE, row):
-        first, ends = run[0].find("code://"), [x.end() for x in re.finditer("@[0-9a-f]{7}", run[0])]
-        if first >= 0 and ends:
+        first = run[0].find("code://")
+        ends = [first + x.end() for x in re.finditer("@[0-9a-f]{7}", run[0][first:])] if first >= 0 else []
+        if ends:
             place, _, commit = run[0][first:].rpartition("@")
             sure = (re.fullmatch(r"code://[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*", place)
                     and re.match(r"[0-9a-f]{7,64}(?![0-9a-f])", commit) and re.fullmatch(r"|[^\w\x80-\U0010ffff]", run[0][:first][-1:]))
@@ -227,11 +228,11 @@ def links_of(row):
         over = [sure for start, _, sure in itertools.takewhile(lambda x: x[0] < link.end(), anchors[at:at + len(link[0])])]
         target = re.fullmatch(r"(.*?)(?:#\^([0-9a-f]{12}))?", link[1].split("|")[0].strip(SPACE), re.DOTALL)
         before = row[max(0, link.start() - 5):link.start()]
-        cites = bool(re.search(r"(?<!\w)src:$", before))
-        # the server takes more characters for letters than Python does, and after one `src:` is none
+        cites = bool(re.search("(?<![A-Za-z0-9_])src:$", before))
+        # after a letter `src:` is none, and which characters are letters depends on the Unicode version
         doubtful = bool(over) or cites and not before[:-4].isascii()
         if target[1].strip(SPACE) and not any(over):
-            yield target[1], target[2], cites, not doubtful
+            yield target[1].strip(SPACE), target[2], cites, not doubtful
 
 
 def plain_pointers(row):
@@ -379,7 +380,7 @@ class Reader:
         self.full = False
         self.vaults = None
         # What one reader learns of a note can bear on the answer of another `beside` it.
-        for shared in ("checksums", "notes", "seen", "replaced_in_search", "told", "observed", "written_titles"):
+        for shared in ("checksums", "notes", "seen", "replaced_in_search", "told", "observed", "texts", "written_titles"):
             setattr(self, shared, getattr(beside, shared) if beside else {})
 
     def call(self, tool, args):
@@ -482,6 +483,8 @@ class Reader:
             raise Moved(key)
         line = Line(found[0], quote, edges)
         self.full |= line.about_by_text   # nobody can be said to have stated that
+        if "\ufffd" in quote:   # which can stand for bytes that are not UTF-8
+            self.whole(loc)
         if whole and not line.edges_agree:
             raise Moved(key)
         by = {key_of(x) for x in line.replaced_by}
@@ -511,6 +514,8 @@ class Reader:
                 continue
             text += body["text"]
             found.update((o["loc"]["lines"][0], o) for o in body.get("lines") or [])
+            self.texts[note_of(loc)] = text   # what is read counts, even if the rest cannot be
+            self.observed.update((key_of(o["loc"]), o) for o in body.get("lines") or [])
             if body.get("cut"):
                 break
             if not body["truncated"]:
@@ -558,16 +563,15 @@ class Reader:
         by_id = {}
         for line in self.lines.values():
             by_id.setdefault((line.obs["loc"]["vault"], line.obs["loc"]["line_id"]), []).append(line)
-        whole = [o for _, found in filter(None, self.notes.values()) for o in found.values()]
-        for o in [*self.told.values(), *self.observed.values(), *whole]:
+        for o in [*self.told.values(), *self.observed.values()]:
             for pointer in o["pointers"]:
                 for line in by_id.get((o["loc"]["vault"], pointer["line_id"]), []):
                     if not pointer["resolved"]:   # its name can be too new for the server to know
                         self.full |= self.may_mean(pointer["target"], line.obs["loc"])
                     elif key_of(o["loc"]) not in map(key_of, line.into[pointer["type"]]):
                         self.line(o["loc"])   # its own links say whether another note's line is meant
-        for name, note in self.notes.items():   # a plain line can be too new to be among the links
-            for target, at in (x for row in (note[0].values() if note else []) for x in plain_pointers(row)):
+        for name, text in self.texts.items():   # a plain line can be too new to be among the links
+            for target, at in (x for row in text.split("\n") for x in plain_pointers(row)):
                 self.full |= any(self.may_mean(target, line.obs["loc"])
                                  for line in by_id.get((name.split(":")[0], at), []))
         for line in self.lines.values():

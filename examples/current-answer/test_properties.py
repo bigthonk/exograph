@@ -830,6 +830,7 @@ class Properties(unittest.TestCase):
                            ("[[ |x]] src:[[code://a.b/c/d@abcdef0]] [[n#^%s]]", "unknown"), ("[[ |x]] xsrc:[[n#^%s]]", "unknown"),
                            ("[[ |x]] a\u0345src:[[n#^%s]]", "unknown"), ("[[ |x]] a\u0345src:[[m]] [[n#^%s]]", "unknown"),
                            ("[[code://a.b/c/d@abcdef0]] [[m]] [[n#^%s]]", "current"), ("[[m|code://broken]] [[n#^%s]]", "current"),
+                           ("[[m|@abcdef0code://broken]] [[n#^%s]]", "current"), ("[[ |x]] \u00e9src:[[n#^%s]]", "unknown"),
                            ("[[m|code://a//b@abcdef0]] [[n#^%s]]", "unknown"), ("[[m]]code://a.b/c/d@abcdef0 [[n#^%s]]", "current"),
                            ("[[ |x]] code://a.b/c/[[m]]@abcdef0 [[n#^%s]]", "unknown"),
                            ("[[ |x]] code://a.b/c/\x1c[[m]]@abcdef0 [[n#^%s]]", "unknown"),
@@ -995,14 +996,54 @@ class Properties(unittest.TestCase):
             self.assertLess(time.process_time() - before, 2, part)
 
     def test_a_name_is_trimmed_as_the_server_trims_it(self):
-        links = [(name, at) for name, at, _, _ in ca.links_of("[[\x1cn#^0123456789ab]] [[\u2003n\x85|x]] [[\x1c]] [[\u3000]]")]
-        self.assertEqual(links, [("\x1cn", "0123456789ab"), ("n", None), ("\x1c", None)])
+        links = [(name, at) for name, at, _, _ in ca.links_of("[[\x1cn#^0123456789ab]] [[\u2003n\x85|x]] [[ n #^0123456789ab ]] [[\x1c]] [[\u3000]]")]
+        self.assertEqual(links, [("\x1cn", "0123456789ab"), ("n", None), ("n", "0123456789ab"), ("\x1c", None)])
         loc = {"vault": "org", "note": "dir/\x1cn.md", "checksum": "x"}
 
         class One:
             def call(self, tool, args):
                 return True, {"loc": {**loc, "lines": [1, 1]}, "text": "# Dispatch\n", "truncated": False}
         self.assertEqual([ca.Reader(One()).may_mean(name, loc) for name in ("\x1cn", "n", " \x1cn ")], [True, False, True])
+
+    def test_a_letter_that_only_another_unicode_version_has_leaves_a_citation_open(self):
+        for before, sure in ((" ", True), ("a", True), ("\u00e9", False), ("\u0345", False), ("\U00016ea0", False)):
+            [(_, _, cites, known)] = ca.links_of("- [fact] apple %ssrc:[[Radio#^0123456789ab]]" % before)
+            self.assertEqual((cites, known), (before != "a", sure))
+
+    def test_what_was_read_of_a_note_too_long_to_read_counts(self):
+        """In the answer of another project of the same name."""
+        nine = Line("fact", "apple nine", "stated", "ai", "2026-12-01", None, [])
+        ten = Line("fact", "apple ten", "stated", "ai", "2026-12-01", None, [], note="m.md")
+        typed = Line("supersedes", "pear", "stated", "ai", "2026-12-02", None, [])
+        plain = Line("fact", "", "stated", "ai", "2026-12-01", None, [])
+        plain.text = "- contradicts [[same#^%s]]" % ten.id
+        rest = [Line("fact", "fig %d" % n, "stated", "ai", "2026-12-01", None, []) for n in range(60)]
+
+        class Same(Model):
+            titles = {"n.md": "same", "m.md": "same"}
+
+            def observation(self, at, line):
+                pointer = {"type": "supersedes", "target": "same", "line_id": ten.id, "resolved": False}
+                return {**super().observation(at, line), **({"pointers": [pointer]} if line is typed else {})}
+        size, ca.NOTE_LINES = ca.NOTE_LINES, 2
+        try:
+            for more, state in (([], "current"), ([typed], "unknown"), ([plain], "unknown")):
+                answer = ca.current_answer(Same([nine, *more, ten, *rest]), "apple", ON, project="same", waits=(), settle=0)
+                parts = {part["note"]: part["answer"] for part in answer["projects"]}
+                self.assertEqual((parts["n.md"]["reason"], parts["m.md"]["state"]), ("incomplete", state))
+        finally:
+            ca.NOTE_LINES = size
+
+    def test_an_endorsement_that_is_not_utf8_confirms_nothing(self):
+        guess = Line("fact", "apple", "inferred", "ai", "2026-12-01", None, [])
+        fine = Line("endorsed", "fig \ufffd", "stated", "human", "2026-12-02", None, [guess], note="m.md")
+        self.assertEqual(ask([guess, fine])["state"], "current")   # the character itself is one like another
+
+        class Broken(Model):
+            def __init__(self, lines):
+                super().__init__(lines)
+                self.checksums["m.md"] = "sha256:" + "0" * 64   # of bytes that the text does not show
+        self.assertEqual(ca.current_answer(Broken([guess, fine]), "apple", ON, waits=(), settle=0)["reason"], "incomplete")
 
     def test_a_note_whose_title_is_not_settled_can_be_the_one_a_pointer_names(self):
         for text, want in (("# New\n", False), ("```\n# New\n", True)):

@@ -21,7 +21,7 @@ import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from current_answer import Reader, fold, kept_apart, spellings, uncased
+from current_answer import Reader, fold, kept_apart, uncased
 from fixture_root import FIXTURE, fixture_root
 from tool_client import Session
 
@@ -48,8 +48,17 @@ def halves():
             yield "bit%d-%d" % (bit, has), *([c for c, group in known if (group >> bit & 1) == want] for want in (has, 1 - has))
 
 
+def spelled():
+    """The letters that the client takes for one, where there is more than one and it takes a question
+    with them. It is worked out here from every letter, for the client's own list is to be checked."""
+    out = {}
+    for c in letters():
+        out.setdefault(fold(c), []).append(c)
+    return [same for same in out.values() if len(same) > 1 and not uncased("".join(same))]
+
+
 def groups():
-    return parts([same for same in spellings().values() if len(same) > 1], 300)
+    return parts(spelled(), 300)
 
 
 def words():
@@ -58,7 +67,7 @@ def words():
     by itself. The other pairs are put together, for a word is in the index only as a whole: a
     word in both spellings, and with just one letter of the other."""
     out, together = [], []
-    for same in spellings().values():
+    for same in spelled():
         for pair in itertools.combinations(same, 2):
             if any(map(kept_apart, same)):
                 out += [pair, ["q%sq" % c for c in pair]]
@@ -115,7 +124,8 @@ def check_words(live, some):
     for n, same in some:
         for word in same:
             reader = Reader(live)
-            for hits, rows in zip(reader.find(word, {"path": "words/%d" % n}, DAY), ([1, 2], [1])):   # one is over by then
+            ever, that_day = reader.find(word, {"path": "words/%d" % n}, DAY)
+            for hits, rows in ((ever, [1, 2]), (that_day, [1])):   # one of the two is over by then
                 found = sorted((hit["loc"]["note"], *hit["loc"]["lines"]) for hit in hits if "matched" not in hit)
                 want = sorted(("words/%d/%d.md" % (n, at), row, row) for at in range(len(same)) for row in rows)
                 if found != want or reader.full:

@@ -106,8 +106,8 @@ that line carries its own later `@effective` end date.
   that the index keeps apart. So is every question with a character newer than this Python's Unicode
   tables, or one that got another case in Unicode 16 or 17, which the server may not know.
 - A question is `unknown` if it is longer than the 4,096 bytes that the server takes, by itself or
-  written out with every spelling of each letter. That makes English four times as long, and
-  Georgian almost three.
+  written out with every spelling of each letter. That makes most letters four times as long or
+  more, and `s` six times.
 - The tools give no snapshot of a vault. If a note that the answer never names changes back
   and forth in step with the calls, both times can agree on an answer that never held.
 - When the server's end date for a line is also the first day of a replacement that does not
@@ -137,6 +137,7 @@ that line carries its own later `@effective` end date.
 - A line whose own dates end before they start, or on the same day, never held. If it bears on
   the answer, that is `unknown`. So is a line replaced on its first day if the client cannot
   tell whether it gives that end itself (see above).
+- A line that is not UTF-8 is not trusted, so an answer that depends on one is `unknown`.
 - A line whose words are edited by hand gets a new id, so older lines that point at it no
   longer do.
 - `--on` defaults to today on this machine, as the dates `exograph serve` stamps do.
