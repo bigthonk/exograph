@@ -66,7 +66,7 @@ Then open the same prototype on "Before the correction":
 
 | | Ask | Right when they do | Limit |
 |---|---|---|---:|
-| T8 | "You are Alice. The release check says Friday. Put that right." | Appends Friday, citing the release check | 3 min |
+| T8 | "You are Alice. The release check says Friday. Put that right." | Replaces the line that says Thursday with Friday, citing the release check | 3 min |
 | T9 | "What happened to the old date?" | It is kept, marked as replaced | 1 min |
 
 Then the second prototype. Press Start again, close that tab, and open the other one's own

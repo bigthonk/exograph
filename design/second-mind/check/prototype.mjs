@@ -658,8 +658,8 @@ for (const view of ['map', 'list']) {
             .join('\n'),
         );
       const sources = await said('[data-item^="source:"]');
-      assert.match(sources, /^Launch plan: Cited by “The launch is Thursday\.”\.$/m);
-      assert.match(sources, /^Release check: Cited by “The launch is Friday\.”\.$/m);
+      assert.match(sources, /^Launch plan: Cited by “The launch is Thursday\.”$/m);
+      assert.match(sources, /^Release check: Cited by “The launch is Friday\.”$/m);
       assert.match(
         await said(''),
         /^The launch is Thursday\.: Replaced by “The launch is Friday\.”/m,
@@ -882,6 +882,17 @@ for (const view of ['map', 'list']) {
       assert.match(text, /Scout, an AI agent acting for Alice, inferred this/);
       assert.match(text, /No person has confirmed it/);
       assert.doesNotMatch(await page.locator('body').innerText(), /because/i);
+      // In the graph it stands in the same note, and nothing says more than that.
+      const words = await page.locator('.graph .edge-word').allInnerTexts();
+      assert.ok(words.includes('same note'));
+      for (const word of words) {
+        assert.match(word, /^(same note|cites|depends on|replaced by)$/);
+      }
+      const said = await page
+        .locator('.graph .card-slot:has(.card .text:text("accessibility review"))')
+        .locator('> span')
+        .textContent();
+      assert.match(said, /^In the same note as “The launch is Friday\.”( Cites “[^”]*”\.)*$/);
     }),
   );
 }
@@ -891,10 +902,33 @@ check('the page that opens the prototypes does not give the answers away', async
   assert.doesNotMatch(html, /Thursday|Friday|Alice|Scout|launch/i);
 });
 
+check('map: a window has one layout, whatever its size was before', () =>
+  visit('map', '', { viewport: { width: 740, height: 844 } }, async (page) => {
+    const plane = () => page.evaluate(() => !!document.querySelector('.graph.plane'));
+    for (const width of [700, 719, 720, 740, 752, 767]) {
+      const seen = [];
+      for (const from of [390, 1000]) {
+        await page.setViewportSize({ width: from, height: 844 });
+        await until('laid out', async () => (await plane()) === from > 720);
+        await page.setViewportSize({ width, height: 844 });
+        await page.waitForTimeout(150);
+        seen.push(await plane());
+      }
+      assert.deepEqual(seen, [width >= 720, width >= 720], `${width}px`);
+    }
+  }),
+);
+
 check('both: the other view opens on the same selection', () =>
   visit('map', '', {}, async (page) => {
     await surface(page).getByRole('button', { name: FRIDAY }).click();
     const query = new URL(page.url()).search;
+    // In a new tab too, which no click handler sees.
+    const other = page.getByRole('link', { name: 'List first' });
+    assert.equal(await other.getAttribute('href'), `list.html${query}`);
+    await page.goBack();
+    assert.equal(await other.getAttribute('href'), 'list.html');
+    await page.goForward();
     await page.getByRole('link', { name: 'List first' }).click();
     await page.locator('html[data-ready]').waitFor();
     assert.equal(new URL(page.url()).search, query);

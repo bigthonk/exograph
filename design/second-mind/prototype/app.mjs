@@ -138,11 +138,7 @@ function bar() {
       {
         href: `${view}.html`,
         'aria-current': VIEW === view ? 'page' : null,
-        // The same selection in the other view: that is the point of the shared state.
-        onclick: (/** @type {MouseEvent} */ event) => {
-          /** @type {HTMLAnchorElement} */ (event.currentTarget).href =
-            `${view}.html${location.search}`;
-        },
+        'data-view': view,
       },
       words,
     );
@@ -549,6 +545,11 @@ function draw(travel) {
       cancel: closeDraft,
     }),
   );
+  // The same selection in the other view: that is the point of the shared state.
+  for (const el of document.querySelectorAll('.bar a[data-view]')) {
+    const link = /** @type {HTMLAnchorElement} */ (el);
+    link.href = `${link.dataset['view']}.html${location.search}`;
+  }
   const over = covered();
   for (const el of [main, ...document.querySelectorAll('.bar, .skip')]) {
     /** @type {HTMLElement} */ (el).inert = over;

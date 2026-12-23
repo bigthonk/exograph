@@ -98,11 +98,12 @@ export class GraphView {
       .filter((e) => e.from === n.key || e.to === n.key)
       .map((e) => {
         const [here, there] = e.from === n.key ? [0, e.to] : [1, e.from];
-        const other = this.scene.nodes.find((o) => o.key === there)?.text ?? '';
+        const text = this.scene.nodes.find((o) => o.key === there)?.text ?? '';
+        const other = `“${text}”${/[.!?…]$/.test(text) ? '' : '.'}`;
         const changes = e.changes ?? 1;
         // Not the next line, so neither replaced the other.
-        if (changes > 1) return `${changes} changes ${here === 0 ? 'before' : 'after'} “${other}”.`;
-        return `${SAYS[e.kind][here]} “${other}”.`;
+        if (changes > 1) return `${changes} changes ${here === 0 ? 'before' : 'after'} ${other}`;
+        return `${SAYS[e.kind][here]} ${other}`;
       })
       .join(' ');
     if (said.textContent) card.setAttribute('aria-describedby', said.id);
@@ -143,7 +144,11 @@ export class GraphView {
       this.words.replaceChildren();
       return;
     }
-    const wide = width >= WIDE;
+    // Stacked cards have margins and the plane has none: count them, or the same window
+    // would show one or the other by what it showed before.
+    const { marginLeft, marginRight } = getComputedStyle(this.el);
+    const room = width + Number.parseFloat(marginLeft) + Number.parseFloat(marginRight);
+    const wide = room >= WIDE;
     this.el.classList.toggle('plane', wide);
     if (!wide) {
       this.camera = null;
@@ -159,7 +164,7 @@ export class GraphView {
       li.hidden = false;
       this.heights.set(n.key, /** @type {HTMLElement} */ (li.lastElementChild).offsetHeight);
     });
-    const to = this.fit(width, this.el.clientHeight);
+    const to = this.fit(this.el.clientWidth, this.el.clientHeight);
     // Taller than its place, it scrolls there.
     if (to.need > this.el.clientHeight) this.el.style.minHeight = `${to.need}px`;
     this.size = this.measure();
