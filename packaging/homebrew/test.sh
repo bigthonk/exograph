@@ -19,7 +19,8 @@ tap="exograph-test/run-$$"
 version=$("$here/../version.sh")
 
 export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_ANALYTICS=1
-if brew list --formula 2>/dev/null | grep -qx exograph; then
+have=$(brew list --formula)
+if printf '%s\n' "$have" | grep -qx exograph; then
     echo "$0: exograph is already installed with Homebrew" >&2
     exit 1
 fi
@@ -31,12 +32,14 @@ fi
 
 tmp=$(mktemp -d)
 tapped=
+installed=
 cleanup() {
-    if [ -n "$tapped" ]; then
-        brew uninstall --force "$tap/exograph" >/dev/null 2>&1 || true
-        brew untap --force "$tap" >/dev/null 2>&1 || true
-    fi
+    status=$?
+    trap - EXIT
+    if [ -n "$installed" ]; then brew uninstall --force "$tap/exograph" || status=1; fi
+    if [ -n "$tapped" ]; then brew untap --force "$tap" || status=1; fi
     rm -rf "$tmp"
+    exit "$status"
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM
@@ -48,14 +51,15 @@ ln -s "$dir" "$tmp/download/$name"
 brew tap-new --no-git "$tap"
 tapped=yes
 formula="$(brew --repository "$tap")/Formula/exograph.rb"
-EXOGRAPH_DOWNLOAD_URL="file://$tmp" "$here/formula.sh" "$name" "$dir/SHA256SUMS" > "$formula"
+EXOGRAPH_DOWNLOAD_URL="file://$tmp" "$here/formula.sh" "$name" "$dir/SHA256SUMS" "$version" > "$formula"
+installed=yes
 brew install --formula "$tap/exograph"
 brew test --verbose "$tap/exograph"
 
-installed="$(brew --prefix "$tap/exograph")/bin/exograph"
-reported=$("$installed" --version)
+bin="$(brew --prefix "$tap/exograph")/bin/exograph"
+reported=$("$bin" --version)
 [ "$reported" = "exograph $version" ] || {
-    echo "$0: $installed reports \"$reported\", not \"exograph $version\"" >&2
+    echo "$0: $bin reports \"$reported\", not \"exograph $version\"" >&2
     exit 1
 }
 echo "Homebrew installed $reported"

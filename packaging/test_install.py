@@ -74,6 +74,7 @@ class Machine:
     def __init__(self, base):
         self.home = base / "home"
         self.home.mkdir(parents=True)
+        (base / "tmp").mkdir()
         self.bin = self.home / ".local/bin/exograph"
         self.root = self.home / "exograph"
         # Nothing of the caller's environment but PATH, so no EXOGRAPH_ or GIT_ setting
@@ -82,6 +83,7 @@ class Machine:
             "HOME": str(self.home),
             "PATH": "%s:%s" % (self.bin.parent, os.environ["PATH"]),
             "USER": "alice",
+            "TMPDIR": str(base / "tmp"),
             "GIT_CONFIG_NOSYSTEM": "1",
         }
 
@@ -118,9 +120,11 @@ class Machine:
     def sync(self, *flags):
         check(json.loads(self.run("exograph", "sync", *flags))["ok"], "sync is not ok")
 
-    def must_find(self, query, scope):
+    def must_find(self, query, scope, file):
+        """The one hit for `query` must be in `file`, of the vault or of the repository."""
         hits = self.call("search", query=query)["hits"]
-        check(any(h["scope"] == scope for h in hits), "no", scope, "hit for", query, "in", hits)
+        found = [(h["scope"], h["loc"].get("note", h["loc"].get("path"))) for h in hits]
+        check(found == [(scope, file)], query, "is found in", found, "not in", (scope, file))
 
 
 def clean_install(base, new):
@@ -130,7 +134,7 @@ def clean_install(base, new):
     check(m.call("status")["server"]["version"] == new.version, "status reports another version")
     m.write("harbour.md", "Harbour", "The harbour crane is painted teal.")
     m.sync()
-    m.must_find("teal", "notes")
+    m.must_find("teal", "notes", "harbour.md")
 
 
 def upgrade(base, old, new):
@@ -146,8 +150,8 @@ def upgrade(base, old, new):
     m.run("exograph", "init", "--name", "alice", "--no-clients", "--repo", code)
     m.write("harbour.md", "Harbour", "The harbour crane is painted teal.")
     m.sync()
-    m.must_find("teal", "notes")
-    m.must_find("larkspur_total", "code")
+    m.must_find("teal", "notes", "harbour.md")
+    m.must_find("larkspur_total", "code", "lib.rs")
     kept = [m.root / "exograph.toml", *(m.root / "vaults").rglob("harbour.md")]
     check(len(kept) == 2, "one note should be on disk:", kept)
     before = [p.read_bytes() for p in kept]
@@ -155,15 +159,17 @@ def upgrade(base, old, new):
     m.install(new)
     check(m.digest() != original, "the original's executable is still installed")
     check([p.read_bytes() for p in kept] == before, "installing changed the root")
-    # The root is used as it is: no init, and no step between the two versions.
+    # The root is used as it is: no init, and no step between the two versions. The rewrite
+    # keeps an index of its own beside the original's, so notes are read at once and
+    # searches wait for the first index, which `sync` or a running server makes.
     check(m.call("status")["server"]["version"] == new.version, "status reports another version")
-    m.sync("--no-fetch")
-    m.must_find("teal", "notes")
-    m.must_find("larkspur_total", "code")
     check("teal" in json.dumps(m.call("read", note="harbour.md")), "the original's note is not read")
+    m.sync("--no-fetch")
+    m.must_find("teal", "notes", "harbour.md")
+    m.must_find("larkspur_total", "code", "lib.rs")
     m.write("quay.md", "Quay", "The quay is closed on Mondays.")
     m.sync("--no-fetch")
-    m.must_find("Mondays", "notes")
+    m.must_find("Mondays", "notes", "quay.md")
     check([p.read_bytes() for p in kept] == before, "the new version changed the original's files")
 
 
@@ -191,6 +197,7 @@ def main():
     ap.add_argument("--original", type=pathlib.Path, help="a directory with the archive of " + ORIGINAL)
     a = ap.parse_args()
     version = subprocess.run([str(HERE / "version.sh")], check=True, capture_output=True, text=True).stdout.strip()
+    subprocess.run([str(HERE / "version.sh"), "--check", a.name], check=True)
     with tempfile.TemporaryDirectory(prefix="exograph-install-") as tmp:
         base = pathlib.Path(tmp).resolve()
         new = Release(base / "new", a.name, version)

@@ -7,8 +7,8 @@
 #   packaging/build.sh x86_64-unknown-linux-musl "$(packaging/version.sh --name)" dist
 #
 # The machine must be able to run the target's programs: the binary is started and has to
-# report the version of packaging/version.sh. A Linux binary has to be static, so that it
-# runs on any distribution.
+# report the version of packaging/version.sh. A musl binary, as releases have for Linux,
+# has to be static, so that it runs on any distribution.
 
 set -eu
 
@@ -24,6 +24,7 @@ fail() {
     exit 1
 }
 
+"$root/packaging/version.sh" --check "$name"
 manifest="$root/rattle/rust/Cargo.toml"
 # Named here, so that no setting of cargo's puts the binary somewhere else than $bin.
 build="$root/rattle/rust/target"

@@ -3,6 +3,9 @@
 #
 #   packaging/homebrew/formula.sh v0.1.0 SHA256SUMS > Formula/exograph.rb
 #
+# A third argument is the version, where it is not the tag without its v: the builds that
+# packaging/homebrew/test.sh installs can be named after a commit.
+#
 # The formula installs the prebuilt archives of .github/workflows/release.yml, so
 # `brew install` downloads one binary and builds nothing. .github/workflows/publish.yml
 # runs this when a release is published and pushes the result to the tap,
@@ -12,16 +15,14 @@
 
 set -eu
 
-[ $# -eq 2 ] || { echo "usage: $0 <tag> <SHA256SUMS>" >&2; exit 2; }
+{ [ $# -eq 2 ] || [ $# -eq 3 ]; } || { echo "usage: $0 <tag> <SHA256SUMS> [<version>]" >&2; exit 2; }
 tag=$1
 sums=$2
 case "$tag" in
     v[0-9]*) ;;
     *) echo "$0: the tag must look like v0.1.0, not $tag" >&2; exit 2 ;;
 esac
-# A build that is not of a tag is named v<version>-dev.<12 digits of the commit>
-# (packaging/version.sh). A tag such as v0.2.0-dev.1 is a version of its own.
-version=$(printf '%s\n' "${tag#v}" | sed 's/-dev\.[0-9a-f]\{12\}$//')
+version=${3:-${tag#v}}
 base="${EXOGRAPH_DOWNLOAD_URL:-https://github.com/bigthonk/exograph/releases}/download/$tag"
 
 # sha <target>: the checksum of that target's archive.

@@ -6,6 +6,9 @@
 #   packaging/version.sh --name   the name a release's files carry. On a tag v*, the tag,
 #                                 which must be v<version>; otherwise v<version>-dev.<commit>.
 #                                 Read from GITHUB_REF_TYPE, GITHUB_REF_NAME and GITHUB_SHA.
+#   packaging/version.sh --check <name>
+#                                 fails when <name> is neither v<version> nor
+#                                 v<version>-dev.<12 digits of a commit>
 
 set -eu
 
@@ -30,5 +33,14 @@ case "${1:-}" in
             printf 'v%s-dev.%.12s\n' "$version" "$commit"
         fi
         ;;
-    *) echo "usage: $0 [--name]" >&2; exit 2 ;;
+    --check)
+        [ $# -eq 2 ] || { echo "usage: $0 --check <name>" >&2; exit 2; }
+        [ "$2" = "v$version" ] && exit 0
+        commit=${2#"v$version-dev."}
+        if [ "$commit" = "$2" ] || ! printf '%s\n' "$commit" | grep -Eqx '[0-9a-f]{12}'; then
+            echo "$0: $2 is not a name for a build of version $version" >&2
+            exit 1
+        fi
+        ;;
+    *) echo "usage: $0 [--name | --check <name>]" >&2; exit 2 ;;
 esac
