@@ -2,7 +2,7 @@
 //! With `--open`, a private redirect page holds the link until shutdown or launch failure.
 use super::Inspector;
 use crate::serve::{CliHost, Log, Shutdown, StderrLog, contract_catalog, server_info};
-use crate::{OpenRoot, Platform, Runner, ToolSet, ToolSource};
+use crate::{BrowserOpener, OpenRoot, Platform, Runner, ToolSet, ToolSource};
 use exo_access::{Caller, Error, OsRandom, Result};
 use exo_http::Server;
 use exo_mcp::http::{Hosted, Settings};
@@ -45,7 +45,7 @@ pub(crate) fn serve<S: ToolSource, R: Runner, D: Shutdown>(
             ),
         ));
     }
-    let Platform { tools: source, mut runner, mut shutdown } = platform;
+    let Platform { tools: source, runner, mut shutdown } = platform;
     shutdown.listen()?;
     let server = bind(port)?;
     let addr = server.local_addr();
@@ -69,7 +69,7 @@ pub(crate) fn serve<S: ToolSource, R: Runner, D: Shutdown>(
     ));
     let link = format!("http://{addr}/#token={token}");
     StderrLog.line(&format!("open this link to use the UI: {link}"));
-    let file = if open { open_browser(&link, &mut runner) } else { None };
+    let file = if open { open_browser(&link, runner.browser_opener()) } else { None };
     drop(link);
     drop(token);
     let stopping = hosted.clone();
@@ -92,8 +92,12 @@ pub(crate) fn serve<S: ToolSource, R: Runner, D: Shutdown>(
 // Rattle's std has no process launcher. Cargo builds can use the platform opener.
 // The file name, never the secret, is passed to the process.
 #[cfg(feature = "browser")]
-fn open_browser<R: Runner>(link: &str, runner: &mut R) -> Option<std::path::PathBuf> {
+fn open_browser(link: &str, opener: Option<BrowserOpener>) -> Option<std::path::PathBuf> {
     use std::io::Write;
+    let Some(opener) = opener else {
+        StderrLog.line("this build cannot launch a browser; open the link above");
+        return None;
+    };
     let name = match exo_write::fsio::random_hex(&mut OsRandom, 8) {
         Ok(name) => name,
         Err(e) => {
@@ -129,7 +133,7 @@ fn open_browser<R: Runner>(link: &str, runner: &mut R) -> Option<std::path::Path
         ));
         return None;
     }
-    if runner.open_browser(&path).is_err() {
+    if opener(&path).is_err() {
         let _ = std::fs::remove_file(path);
         StderrLog.line("could not open a browser; open the link above");
         return None;
@@ -140,7 +144,7 @@ fn open_browser<R: Runner>(link: &str, runner: &mut R) -> Option<std::path::Path
 }
 
 #[cfg(not(feature = "browser"))]
-fn open_browser<R: Runner>(_link: &str, _runner: &mut R) -> Option<std::path::PathBuf> {
+fn open_browser(_link: &str, _opener: Option<BrowserOpener>) -> Option<std::path::PathBuf> {
     StderrLog.line("this build cannot launch a browser; open the link above");
     None
 }
@@ -148,6 +152,11 @@ fn open_browser<R: Runner>(_link: &str, _runner: &mut R) -> Option<std::path::Pa
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_build_without_a_runner_has_no_browser_handoff() {
+        assert!(crate::NoRunner.browser_opener().is_none());
+    }
 
     #[test]
     fn only_an_implicit_port_can_fall_back() {

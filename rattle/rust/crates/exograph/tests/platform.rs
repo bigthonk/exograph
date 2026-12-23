@@ -199,7 +199,7 @@ fn member(json: &str, key: &str) -> String {
 
 const INITIALIZE: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}"#;
 
-/// A running `serve --http` of the root `r`, and what it has said on standard error.
+/// A running `serve --http` or `ui` on the root `r`, and its standard error.
 struct Server {
     child: Child,
     addr: String,
@@ -391,8 +391,8 @@ fn write_lock(root: &Path) -> std::fs::File {
 
 #[test]
 fn hosted_ui_is_opt_in_alongside_mcp_and_stops_on_signals() {
-    for ui in [false, true] {
-        let sandbox = Sandbox::new(&format!("hosted-ui-{ui}"));
+    for (ui, signal) in [(false, "INT"), (true, "INT"), (true, "TERM")] {
+        let sandbox = Sandbox::new(&format!("hosted-ui-{ui}-{signal}"));
         init(&sandbox);
         let server = Server::start_on(&sandbox, ui);
         let session = server.session();
@@ -403,10 +403,10 @@ fn hosted_ui_is_opt_in_alongside_mcp_and_stops_on_signals() {
             assert!(session.starts_with("HTTP/1.1 404 "));
         }
         assert!(!server.open_session().is_empty());
-        server.signal("INT");
+        server.signal(signal);
         let (code, said) = server.ended();
         assert_eq!(code, Some(0));
-        assert!(said.iter().any(|line| line == "exograph: SIGINT: stopping"));
+        assert!(said.contains(&format!("exograph: SIG{signal}: stopping")));
     }
 }
 
@@ -434,24 +434,39 @@ fn local_ui_keeps_the_printed_link_usable_if_the_browser_cannot_start() {
 }
 
 #[test]
-fn local_ui_removes_the_private_browser_redirect_at_shutdown() {
+fn local_ui_serves_while_the_opener_runs_and_removes_its_page_at_shutdown() {
     use std::os::unix::fs::PermissionsExt;
-    let sandbox = Sandbox::new("opener");
-    sandbox.install(OPENER, "exit 0");
-    let server = Server::local(&sandbox);
-    let args = sandbox.path(&format!("{OPENER}.args"));
-    assert!(eventually(|| std::fs::read_to_string(&args).is_ok_and(|line| line.ends_with('\n'))));
-    let line = std::fs::read_to_string(&args).unwrap();
-    assert_eq!(line.lines().count(), 1);
-    assert!(!line.contains(&server.token));
-    let file = PathBuf::from(line.trim_end());
-    assert_eq!(file.parent(), Some(sandbox.dir.as_path()));
-    assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
-    let page = std::fs::read_to_string(&file).unwrap();
-    assert!(page.contains(&format!("http://{}/#token={}", server.addr, server.token)));
-    server.signal("INT");
-    assert_eq!(server.ended().0, Some(0));
-    assert!(!file.exists());
+    for (signal, finish) in [("INT", "exit 0"), ("TERM", "kill -TERM $$")] {
+        let sandbox = Sandbox::new(&format!("opener-{signal}"));
+        // Wait for the first HTTP request before exiting. On a failed test the
+        // sandbox disappears, so the opener also stops without a release file.
+        sandbox.install(OPENER, &format!(
+            "echo $$ > opener.pid\nwhile [ -d \"$TMPDIR\" ] && [ ! -f release ]; do /bin/sleep 0.05; done\n{finish}"
+        ));
+        let server = Server::local(&sandbox);
+        let pid = sandbox.path("opener.pid");
+        assert!(eventually(|| std::fs::read_to_string(&pid).is_ok_and(|s| s.ends_with('\n'))));
+        let pid = std::fs::read_to_string(pid).unwrap();
+        let alive = || Command::new("kill").args(["-0", pid.trim()]).output().unwrap().status.success();
+        let line = std::fs::read_to_string(sandbox.path(&format!("{OPENER}.args"))).unwrap();
+        assert_eq!(line.lines().count(), 1);
+        assert!(!line.contains(&server.token));
+        let file = PathBuf::from(line.trim_end());
+        assert_eq!(file.parent(), Some(sandbox.dir.as_path()));
+        assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        let page = std::fs::read_to_string(&file).unwrap();
+        assert!(page.contains(&format!("http://{}/#token={}", server.addr, server.token)));
+        assert!(server.session().starts_with("HTTP/1.1 200 "));
+        assert!(alive());
+        std::fs::write(sandbox.path("release"), "").unwrap();
+        assert!(eventually(|| !alive()), "the opener was not reaped");
+        assert!(file.exists());
+        server.signal(signal);
+        let (code, said) = server.ended();
+        assert_eq!(code, Some(0));
+        assert!(!said.iter().any(|line| line.contains("open the link above")));
+        assert!(!file.exists());
+    }
 }
 
 #[test]

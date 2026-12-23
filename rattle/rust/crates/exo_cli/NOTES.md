@@ -32,8 +32,9 @@ library has `const_eval = True` for its `Duration` constant and its test static.
 
 See the [Brain Inspector decision](../../../../docs/decisions/2026-12-23-brain-inspector-rewrite.md)
 for the Cargo asset feature, the API-only build and the event store.
-The browser opener uses the default Cargo feature `browser`. Rattle builds keep
-the printed link and skip launching another program.
+Opening a browser requires both the default Cargo feature `browser` and an opener
+from `Runner`. Rattle builds and the Cargo skeleton print the link without writing
+a redirect page or launching another program.
 
 ## The seam for the tools crate
 
@@ -161,11 +162,11 @@ running `claude mcp add ...` and `codex mcp add ...` (after `codex mcp get`, dif
 15); that goes through
 
 ```rust
+pub type BrowserOpener = fn(&Path) -> std::io::Result<()>;
+
 pub trait Runner {
     fn run(&mut self, program: &Path, args: &[OsString]) -> Result<RunOutput, String>;
-    fn open_browser(&mut self, _page: &Path) -> std::io::Result<()> {
-        Err(std::io::Error::other(NO_RUNNER))
-    }
+    fn browser_opener(&self) -> Option<BrowserOpener> { None }
 }
 ```
 
@@ -180,11 +181,10 @@ makes the root, registers the JSON clients, and exits 1 for the one it could not
 the command's answers (`command_outcome`, "already exists" included, and
 `codex_outcome`) are pure functions and are tested.
 
-For `ui --open`, the launcher prints the sign-in link first. It gives `Runner::open_browser`
+For `ui --open`, the launcher prints the sign-in link first. It gives the opener
 only the path of a private redirect page so the link stays out of process arguments.
-`Programs` starts the opener and waits for it on a separate thread. A failed launch
-or a nonzero exit removes the page and directs the user to the printed link.
-After a successful launch the page stays available until the server stops.
+`Programs` starts the opener and waits for it on a separate thread. The page stays
+available until shutdown unless the opener fails at startup (difference 16).
 
 ## Other duties from exo_mcp's NOTES.md
 
@@ -310,6 +310,12 @@ which the skeleton never is.
     gives the README's first prompt, which names Exograph (`init::FIRST_PROMPT`,
     `tests/first_prompt.rs`), where the reference ends with "ask it to remember
     something": Claude Code took that for its own memory.
+16. **Browser handoff.** The reference keeps the redirect until shutdown even
+    when the opener cannot start. It never waits for the opener. The Cargo product
+    removes the page and points to the printed link on a spawn error or a nonzero
+    exit in the first five seconds. A signal or later exit can simply mean the
+    browser closed, so the page stays until shutdown. This adapter uses `open` on
+    macOS and `xdg-open` on other Unix systems. The reference also supports Windows.
 
 ## std APIs
 
@@ -319,8 +325,8 @@ File::set_permissions}`, `path::{Path, PathBuf, absolute}` (through `exo_write`)
 `io::{Read, Write, stdin, stdout, stderr}`, `net::{SocketAddr, ToSocketAddrs for &str}`,
 `thread::spawn` and `JoinHandle::join`, `sync::{Arc, Mutex, Condvar::wait_timeout}`,
 `time::{SystemTime, UNIX_EPOCH, Instant, Duration}`, `process::ExitCode`. Each was found
-in Rattle's library. The tests also use `net::TcpStream` and `sync::mpsc`; the Cargo browser adapter and
-`tests/reference.rs` use `process::Command`.
+in Rattle's library. The tests also use `net::TcpStream` and `sync::mpsc`.
+The Cargo browser opener uses `process::Command` in `exo_platform`.
 
 Recursion: the three walks of `fit` recurse over a JSON value and stop at depth 128
 (`fit::MAX_DEPTH`). The live activity recorder's `Found::walk` also descends through
