@@ -5,8 +5,8 @@
 | | |
 |---|---|
 | Command | `npm run parity -- --binary <path>` |
-| Revision | `f32e3880ef72f5a30afe7e6ff6a39fb56cfefdd1` (read from the binary) |
-| Journeys from | `f32e3880ef72f5a30afe7e6ff6a39fb56cfefdd1` |
+| Revision | `e3b3e093cfd0f5e48acc49fc25998537f7d94b75` (read from the binary) |
+| Journeys from | `e3b3e093cfd0f5e48acc49fc25998537f7d94b75` |
 | Versions | exograph 0.1.0, Node 26.15.1, Playwright 1.66.1 |
 
 | Area | Local (`exograph ui`) | Hosted (`serve --http --ui`) | Process scenarios |
@@ -64,7 +64,7 @@ Tracked in #356, #357, #358, #359, #360, #361, #362, #363. 127 checks:
 - **local, hosted** ui/e2e/live.e2e.ts: live agent activity › an HTTP agent’s calls show in the trace drawer within 500ms (not run: `no-result`)
 - **local, hosted** ui/e2e/live.e2e.ts: live agent activity › an agent’s calls through /api always show; the viewer’s own only when asked for (not run: `no-result`)
 - **local, hosted** ui/e2e/live.e2e.ts: live agent activity › watching does not slow MCP calls, over stdio or HTTP (not run: `no-result`)
-- **local, hosted** ui/e2e/live.e2e.ts: live agent activity › the atlas fires live: the Live firing toggle, l, lights the notes an agent touches (not run: `no-result`)
+- **local, hosted** ui/e2e/live.e2e.ts: live agent activity › the atlas fires live: l turns the Live firing toggle on (not run: `no-result`)
 - **local, hosted** ui/e2e/live.e2e.ts: evidence trails › a write on the atlas runs trails back to its evidence, looked up as the viewer (not run: `no-result`)
 - **local, hosted** ui/e2e/motion-a11y.e2e.ts: reduced motion › the system setting sets every duration to 0 and nothing on any view moves (not run: `no-result`)
 - **local, hosted** ui/e2e/motion-a11y.e2e.ts: reduced motion › the Motion switch reduces motion when the system does not, and is remembered (not run: `no-result`)
@@ -112,7 +112,7 @@ Tracked in #350. 3 checks:
 
 ## Journeys nobody has written
 
-- **live activity**: A note that an agent touches lights up on the atlas: the journey to Live firing only turns it on. Checked by `ui/src/atlas/live/pulse.test.ts` and `useLiveFiring.test.ts`.
+- **live activity**: A note that an agent touches lights up on the atlas. The journey to Live firing only turns it on. Checked by `ui/src/atlas/live/pulse.test.ts` and `useLiveFiring.test.ts`.
 - **editing**: A correction of a note that changed after the composer opened (`stale_checksum`): the page reloads the note, keeps the draft and asks again. Checked by `ui/src/compose/Composer.test.tsx`.
 - **live activity**: The event stream is cut and Retry reconnects. Checked by `ui/src/live/live.test.tsx`.
 - **review**: A drift item: a line whose `code://` anchor no longer matches the code. Checked by `tests/ui_api_review.rs`.
