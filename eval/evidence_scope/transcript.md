@@ -15,8 +15,8 @@ served to it.
 
 > `- [decision] Forty minutes at most code://example.test/garden/pump/pump.py#L1@<commit> #inferred src:[[Frost log]] (2026-02-04)`
 
-A fresh session of the same caller asks `links` what the first line's session was served,
-then writes.
+A fresh session of the same caller asks `links` what the first line's session was served
+and which code the second line cites, then writes.
 
 > `- [decision] Start with the far bed. #inferred src:[[Garden walk]] (2026-02-04)`
 
@@ -29,7 +29,7 @@ then writes.
 | `pump.py#water_beds` | served, not cited | served, not cited | unknown | unknown | served, not cited |
 | `pump.py#L1` | unknown | cited and served | unknown | unknown | unknown |
 | `sources/frost.md`, without "water" | unknown | cited, not recorded as served | unknown | cited, serving not recorded | unknown |
-| *calls counted* | search 2 | note_append 1, read 1, search 2 | links 1 | no record | in the log only |
+| *calls counted* | search 2 | note_append 1, read 1, search 2 | links 2 | no record | in the log only |
 
 "By hand" is a line typed into a note. "To Bob" is the first line again, reviewed by
 someone who may not read Alice's vault: her note is missing, and no tool says so.

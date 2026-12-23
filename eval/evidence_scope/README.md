@@ -35,8 +35,9 @@ What not to conclude:
 ## What counts as served
 
 - A concise hit counts, though it holds a location and no text.
-- A hit that the size limit (256 KiB) drops from an answer does not count. A hit that stays
-  counts, though its text may be shortened.
+- A hit that the size limit (256 KiB) drops from an answer adds nothing. Its place may still
+  be recorded for another hit or an earlier answer. A hit that stays counts, though its text
+  may be shortened.
 - **Served is a location, not every byte of it.** A file whose text is cut at the size limit
   is recorded as the whole file, and the record does not say the text was cut. A read of
   code that `max_lines` stopped short is recorded with the lines sent. A note is always

@@ -27,7 +27,8 @@ import mcp  # noqa: E402
 
 REPO = "example.test/garden/pump"
 SCOUT = ["--as", "agent:scout", "--for", "person:alice"]
-CAP = 256 * 1024  # contract 3.2, "Cuts"
+CAP = 256 * 1024  # contract 3.2, "Cuts": the most bytes an answer holds,
+KEEPS = 256  # and the fewest a shortened text keeps.
 BEDS = 40
 GAUGE = [f"{n:04} {'x' * 300}\n" for n in range(1, 1001)]
 
@@ -95,11 +96,12 @@ def seed(binary, work):
     mirror = root / "mirrors" / f"{REPO}.git"
     mirror.parent.mkdir(parents=True)
     git(work, "clone", "-q", "--bare", upstream, mirror)
-    (root / "exograph.toml").write_text(
-        # A JSON string is a TOML basic string.
+    # Without escapes for characters outside ASCII, a JSON string is a TOML string.
+    url = json.dumps(str(upstream), ensure_ascii=False)
+    (root / "exograph.toml").write_bytes((
         'schema = 2\norganisation = "garden"\n[people.alice]\n[people.bob]\n'
         '[agents.scout]\nowner = "person:alice"\n'
-        f'[[repo]]\nid = "{REPO}"\nurl = {json.dumps(str(upstream))}\nrefs = ["main"]\n')
+        f'[[repo]]\nid = "{REPO}"\nurl = {url}\nrefs = ["main"]\n').encode())
 
     code = f"code://{REPO}/pump.py"
     # Many anchors make a detailed hit too long for all the beds to fit one answer.
@@ -158,6 +160,9 @@ def loc_key(loc):
 
 def served_keys(served):
     """The places of a read-set as `note_append` answers it. None is listed twice."""
+    # An anchor with a path belongs under `code`, one without under `commits`.
+    expect([a for a in served["code"] if not a.startswith(f"code://{REPO}/")], [], "code")
+    expect([a for a in served["commits"] if not a.startswith(f"code://{REPO}@")], [], "commits")
     keys = served["code"] + served["commits"] + [
         note_key(f"{n['vault']}/{n['path']}", n["checksum"]) for n in served["notes"]]
     expect(len(keys), len(set(keys)), "places listed once")
@@ -212,8 +217,27 @@ class HttpSession(mcp.Server):
         self._post({"jsonrpc": "2.0", "method": method})
 
 
-def stdio(binary, root, caller, check_shapes=False):
-    server = mcp.Server(binary, str(root), caller, check_shapes)
+class Reviewer(mcp.Server):
+    """A person over stdio. Every answer must have the contract's shape, so that a field
+    saying something was held back would fail, and may name only vaults in their reach."""
+
+    # Contract 7.3. Alice owns the agent.
+    REACH = {"alice": {"org", "person/alice", "agent/scout"}, "bob": {"org", "person/bob"}}
+
+    def __init__(self, binary, root, name):
+        super().__init__(binary, str(root), ["--as", f"person:{name}"], check_shapes=True)
+        self.reach = self.REACH[name]
+        self.handshake()
+
+    def call(self, tool, args):
+        ok, body, took = super().call(tool, args)
+        expect(self.violations, [], "the shape of an answer")
+        expect(set(body["vaults"]) - self.reach, set(), "vaults named out of reach")
+        return ok, body, took
+
+
+def stdio(binary, root, caller):
+    server = mcp.Server(binary, str(root), caller)
     server.handshake()
     return server
 
@@ -256,11 +280,12 @@ def check_log(root, answer, private, label):
 
 # ---- the reviewer: what the public tools say of one line ----
 
-def review(server, note, line_id=None):
+def review(server, note, line_id=None, write_id=None):
     """The places a line cites and those its session was served. The second is None
     when the line has no write id: nothing recorded what its author was served."""
     answer = ask(server, "read", {"vault": "org", "note": note, "verbosity": "detailed"})
     line, = [x for x in answer["lines"] if line_id in (None, x["loc"]["line_id"])]
+    expect(line.get("write_id"), write_id, "the write of the line")
     anchors = {a["anchor"] for a in line["anchors"]}
     expect([x["resolved"] for x in line["sources"]], [True] * len(line["sources"]), "sources")
     sources = set()
@@ -274,6 +299,8 @@ def review(server, note, line_id=None):
             "direction": "out", "kind": [kind], "limit": 200}, "edges")
         expect({(edge["kind"], edge.get("name")) for edge in edges} - {(kind, name)}, set(),
                f"edges that are not {kind} {name or ''}")
+        expect([edge["from"] for edge in edges], [line["loc"]] * len(edges),
+               f"{kind} edges start at the line")
         return [loc_key(edge["to"]) for edge in edges]
 
     expect(set(ends("anchor")), anchors, "links and read agree on anchors")
@@ -281,7 +308,7 @@ def review(server, note, line_id=None):
     cited = anchors | sources
     served = ends("evidence")
     expect(len(served), len(set(served)), "places listed once")
-    if "write_id" not in line:
+    if write_id is None:
         expect(served, [], "evidence edges without a write")
         return cited, None
     return cited, set(served)
@@ -314,7 +341,9 @@ def one_session(binary, root, at):
         first = write(session, "watering.md", "Water the beds before eight.", "Garden walk")
         check_served(first, broad, {"search": 2}, "first write")
 
-        ask(session, "read", {"repo": REPO, "path": "pump.py", "lines": [1, 1]})
+        line = ask(session, "read", {"repo": REPO, "path": "pump.py", "lines": [1, 1]})
+        expect((loc_key(line["loc"]), line["text"]),
+               (at["limit"], PUMP.splitlines(True)[0]), "the line read")
         second = write(session, "watering.md", f"Forty minutes at most {at['limit']}",
                        "Frost log", before=first["checksum"])
         # The session keeps what it was served; its own first line is not among it.
@@ -326,9 +355,10 @@ def one_session(binary, root, at):
     return first, second
 
 
-def fresh_session(binary, root, first, second):
+def fresh_session(binary, root, at, first, second):
     """Another process for the same caller. It looks up what the first line's session was
-    served, and that is not served to it: only the line it asked about is."""
+    served and which code the second line cites. Neither is served to it by that: only the
+    note that holds the lines is."""
     session = stdio(binary, root, SCOUT)
     try:
         edges, _ = mcp.paged(session, "links", {
@@ -336,8 +366,13 @@ def fresh_session(binary, root, first, second):
             "direction": "out", "kind": ["evidence"]}, "edges")
         expect({loc_key(edge["to"]) for edge in edges}, served_keys(first["served"]),
                "evidence edges of the first line")
+        edges, _ = mcp.paged(session, "links", {
+            "vault": "org", "note": "watering.md", "line_id": second["written"][0]["line_id"],
+            "direction": "out", "kind": ["anchor"]}, "edges")
+        expect([loc_key(edge["to"]) for edge in edges], [at["limit"]],
+               "anchor edges of the second line")
         fresh = write(session, "morning.md", "Start with the far bed.", "Garden walk")
-        check_served(fresh, {note_key("org/watering.md", second["checksum"])}, {"links": 1},
+        check_served(fresh, {note_key("org/watering.md", second["checksum"])}, {"links": 2},
                      "fresh session")
         return fresh
     finally:
@@ -367,7 +402,8 @@ def sessions_of_one_server(binary, root, at):
         timer.cancel()
         old, new = (HttpSession(address, issued["token"]) for _ in range(2))
         old.handshake()
-        ask(old, "search", {"query": "balloons", "scope": ["notes"]})
+        hits = ask(old, "search", {"query": "balloons", "scope": ["notes"]})["hits"]
+        expect([loc_key(hit["loc"]) for hit in hits], [at["party"]], "hits for balloons")
         new.handshake()
         expect(old.session != new.session, True, "two sessions")
         beside = write(new, "beside.md", "Rinse the can.", "Garden walk")
@@ -375,7 +411,9 @@ def sessions_of_one_server(binary, root, at):
         searched = write(old, "searched.md", "Fill the can.", "Garden walk")
         check_served(searched, [at["party"]], {"search": 1}, "session that searched")
         # A call of its own must add its own place and no other session's.
-        ask(new, "read", {"vault": "org", "note": "sources/frost.md"})
+        frost = ask(new, "read", {"vault": "org", "note": "sources/frost.md"})
+        expect((loc_key(frost["loc"]), frost["text"]),
+               (at["frost"], NOTES["org/sources/frost.md"]), "the note read")
         later = write(new, "beside.md", "Dry the can.", "Garden walk", before=beside["checksum"])
         check_served(later, [at["frost"]], {"read": 1, "note_append": 1}, "its second write")
         return searched, beside, later
@@ -387,6 +425,10 @@ def sessions_of_one_server(binary, root, at):
 
 def size(body):
     return len(json.dumps(body, separators=(",", ":"), ensure_ascii=False).encode())
+
+
+def shortened(text, whole):
+    return whole.startswith(text) and KEEPS <= len(text.encode()) < len(whole.encode())
 
 
 def cut_answers(binary, root, at):
@@ -405,7 +447,7 @@ def cut_answers(binary, root, at):
         # A hit that stays is served though its text is shortened.
         for hit in cut["hits"]:
             line, (text,) = at["bed lines"][loc_key(hit["loc"])], hit["text"]
-            expect((hit["cut"], line.startswith(text), len(text) < len(line)), (True,) * 3,
+            expect((hit["cut"], shortened(text, line)), (True, True),
                    "a hit's text is the start of its line")
         first = write(session, "cut.md", "Straw in March.", "Garden walk")
         check_served(first, kept, {"search": 1}, "after the cut answer")
@@ -434,11 +476,10 @@ def cut_answers(binary, root, at):
         check_served(part, [at["gauge part"]], {"read": 1}, "after the first 20 lines")
 
         text = ask(session, "read", dict(gauge, max_lines=2000))
-        everything = "".join(GAUGE)
         expect((text["cut"], size(text) <= CAP, loc_key(text["loc"])),
                (True, True, at["gauge"]), "the cut file")
-        expect((everything.startswith(text["text"]), len(text["text"]) < len(everything)),
-               (True, True), "the cut text is the start of the file")
+        expect(shortened(text["text"], "".join(GAUGE)), True,
+               "the cut text is the start of the file")
         whole = write(session, "gauge.md", "Write the reading down.", "Garden walk",
                       before=part["checksum"])
         check_served(whole, [at["gauge part"], at["gauge"]], {"read": 2, "note_append": 1},
@@ -467,21 +508,21 @@ EXPECTED = {
 }
 
 
+def place(answer):
+    """Where `review` finds the line a write added."""
+    return answer["note"], answer["written"][0]["line_id"], answer["write_id"]
+
+
 def reviews(binary, root, at, writes):
     """What a reviewer finds of each line, by the names of EXPECTED. Alice may read all
     of it; Bob may not read her private vault."""
-    # Every answer to them must have the contract's shape: a field that says something was
-    # held back from Bob would be one the contract does not list.
-    alice = stdio(binary, root, ["--as", "person:alice"], check_shapes=True)
-    bob = stdio(binary, root, ["--as", "person:bob"], check_shapes=True)
+    alice = Reviewer(binary, root, "alice")
+    bob = Reviewer(binary, root, "bob")
     try:
         found = {"By hand": review(alice, "rules.md")}
         for title, answer in writes.items():
-            line = answer["note"], answer["written"][0]["line_id"]
-            found[title] = review(alice, *line)
-        found["First write, to Bob"] = review(
-            bob, "watering.md", writes["First write"]["written"][0]["line_id"])
-        expect(alice.violations + bob.violations, [], "shapes of the answers")
+            found[title] = review(alice, *place(answer))
+        found["First write, to Bob"] = review(bob, *place(writes["First write"]))
     finally:
         alice.close()
         bob.close()
@@ -522,7 +563,7 @@ def transcript(found, at, writes):
     def line(title):
         """The line as stored, without the author stamp and with the commit shortened."""
         text = re.sub(r" \(by:[^)]*\)", "", writes[title]["text"][0])
-        return "> `" + re.sub(r"@[0-9a-f]{40}", "@<commit>", text) + "`"
+        return "> `" + re.sub(r"@(?:[0-9a-f]{64}|[0-9a-f]{40})\b", "@<commit>", text) + "`"
 
     main = ["First write", "Second write", "Fresh session", "By hand", "First write, to Bob"]
     beside = ["Searched", "Opened beside it", "Its second write"]
@@ -545,8 +586,8 @@ served to it.
 
 {line("Second write")}
 
-A fresh session of the same caller asks `links` what the first line's session was served,
-then writes.
+A fresh session of the same caller asks `links` what the first line's session was served
+and which code the second line cites, then writes.
 
 {line("Fresh session")}
 
@@ -582,7 +623,7 @@ file, not the part that was sent.
 def run(binary, work):
     root, at = seed(binary, work)
     first, second = one_session(binary, root, at)
-    fresh = fresh_session(binary, root, first, second)
+    fresh = fresh_session(binary, root, at, first, second)
     searched, beside, later = sessions_of_one_server(binary, root, at)
     kept, after = cut_answers(binary, root, at)
     writes = {
