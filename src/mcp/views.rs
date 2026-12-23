@@ -94,13 +94,12 @@ impl Views {
             stamp(&root.shard_path(repo_id)),
             stamp(&root.mirror_path(repo_id).join("HEAD")),
         );
-        // A repository the config stopped listing is not served from a view opened before.
-        let listed = root.config.repo(repo_id).is_some();
-        let current = listed
-            && self.repos.get(repo_id).is_some_and(|open| {
-                open.files == files
-                    && heads(&open.view.conn).is_ok_and(|now| now == open.view.heads)
-            });
+        // Repositories the config stopped listing are closed, whichever is asked for: an
+        // open file keeps its space on the disk after it was deleted.
+        self.repos.retain(|id, _| root.config.repo(id).is_some());
+        let current = self.repos.get(repo_id).is_some_and(|open| {
+            open.files == files && heads(&open.view.conn).is_ok_and(|now| now == open.view.heads)
+        });
         if !current {
             self.repos.remove(repo_id);
             let view = RepoView::open(root, repo_id)?;

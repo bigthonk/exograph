@@ -111,6 +111,9 @@ impl Followed {
             std::thread::sleep(CONFIG_SETTLE);
             let again = file();
             if again.as_ref().is_ok_and(|now| now != text) {
+                if again.is_ok_and(|now| now == self.text) {
+                    self.refused = None;
+                }
                 return;
             }
             read = again;
@@ -853,7 +856,10 @@ mod tests {
             let mut followed = Followed {
                 text: MINIMAL.to_string(),
                 repos: Vec::new(),
-                refused: None,
+                refused: Some(RefusedConfig {
+                    text: None,
+                    why: "an earlier one".to_string(),
+                }),
             };
             let new = format!("{MINIMAL}{}", repo_table("a", "[\"HEAD\"]"));
             let mut reads = vec![second, Ok(new)];
@@ -863,11 +869,13 @@ mod tests {
         };
         let new = format!("{MINIMAL}{}", repo_table("a", "[\"HEAD\"]"));
         assert_eq!(look(Ok(new.clone())), (1, None));
+        let still = Some("an earlier one".to_string());
         assert_eq!(
             look(Ok(format!("{new}# more"))),
-            (0, None),
+            (0, still),
             "looked at later"
         );
+        assert_eq!(look(Ok(MINIMAL.to_string())), (0, None), "put back");
         let (repos, why) = look(Err(Error::internal("the file went away")));
         assert_eq!(repos, 0);
         assert!(why.is_some_and(|why| why.contains("the file went away")));

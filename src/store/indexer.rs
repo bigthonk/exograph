@@ -444,13 +444,8 @@ fn index_into(
         let total = (db::meta_count(&tx, key)? + added).saturating_sub(removed);
         db::meta_set(&tx, key, &total.to_string())?;
     }
-    if crate::git::given_up() {
-        // The config dropped or replaced the repository meanwhile. Whoever gave the
-        // work up removes the shard after that, so it is either rolled back here or
-        // already committed to a file that goes.
-        return Err(Error::internal("the sync was given up"));
-    }
-    tx.commit()?;
+    // Not when the config dropped or replaced the repository meanwhile.
+    crate::git::keep(|| tx.commit()).ok_or_else(|| Error::internal("the sync was given up"))??;
     Ok(())
 }
 

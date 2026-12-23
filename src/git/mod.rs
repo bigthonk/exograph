@@ -455,13 +455,13 @@ const NO_PROMPT_ENV: [(&str, &str); 4] = [
 const SSH_COMMAND: &str =
     "ssh -oBatchMode=yes -oConnectTimeout=20 -oServerAliveInterval=15 -oServerAliveCountMax=4";
 
-type Flag = std::cell::RefCell<Option<Arc<AtomicBool>>>;
-
 thread_local! {
     /// Set by a thread that wants its git subprocesses ended early: see [`cancel_when`].
-    static CANCEL: Flag = const { std::cell::RefCell::new(None) };
+    static CANCEL: std::cell::RefCell<Option<Arc<AtomicBool>>> =
+        const { std::cell::RefCell::new(None) };
     /// Set by a thread whose work may be given up: see [`give_up_when`].
-    static GIVE_UP: Flag = const { std::cell::RefCell::new(None) };
+    static GIVE_UP: std::cell::RefCell<Option<Arc<GiveUp>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// From now on, every git subprocess this thread starts is killed soon after `flag`
@@ -471,27 +471,52 @@ pub fn cancel_when(flag: Arc<AtomicBool>) {
     CANCEL.with(|slot| *slot.borrow_mut() = Some(flag));
 }
 
-/// As [`cancel_when`], for work that nobody wants any more once `flag` is true: what this
-/// thread has under way is then also not to be kept ([`given_up`]).
-pub(crate) fn give_up_when(flag: Arc<AtomicBool>) {
-    GIVE_UP.with(|slot| *slot.borrow_mut() = Some(flag));
+/// Work on another thread that nobody may want any more before it is done: see
+/// [`give_up_when`].
+#[derive(Debug, Default)]
+pub(crate) struct GiveUp(std::sync::Mutex<bool>);
+
+impl GiveUp {
+    /// From when this returns, the work keeps nothing it had not kept before: it waits
+    /// for a [`keep`] that has begun, and later ones do not run.
+    pub(crate) fn give_up(&self) {
+        *self.lock() = true;
+    }
+
+    pub(crate) fn given_up(&self) -> bool {
+        *self.lock()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, bool> {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
 }
 
-/// Whether the work of this thread was given up ([`give_up_when`]).
-pub(crate) fn given_up() -> bool {
-    is_set(&GIVE_UP)
+/// As [`cancel_when`], for work that is given up through `work`: git subprocesses end,
+/// and [`keep`] keeps nothing.
+pub(crate) fn give_up_when(work: Arc<GiveUp>) {
+    GIVE_UP.with(|slot| *slot.borrow_mut() = Some(work));
+}
+
+/// Runs `commit`, the step that makes this thread's work last, unless the work was
+/// given up. `None` when it was.
+pub(crate) fn keep<T>(commit: impl FnOnce() -> T) -> Option<T> {
+    let work = GIVE_UP.with(|slot| slot.borrow().clone());
+    let given_up = work.as_ref().map(|work| work.lock());
+    if given_up.as_deref() == Some(&true) {
+        return None;
+    }
+    Some(commit())
 }
 
 fn cancelled() -> bool {
-    is_set(&CANCEL) || given_up()
-}
-
-fn is_set(flag: &'static std::thread::LocalKey<Flag>) -> bool {
-    flag.with(|slot| {
+    CANCEL.with(|slot| {
         slot.borrow()
             .as_ref()
             .is_some_and(|flag| flag.load(Ordering::Relaxed))
-    })
+    }) || GIVE_UP.with(|slot| slot.borrow().as_ref().is_some_and(|work| work.given_up()))
 }
 
 /// True when `url` is fetched over ssh: `ssh://...`, or the `user@host:path` form.
@@ -789,6 +814,27 @@ mod tests {
 
     /// GC-7: a new vault is created with no hooks and no fsmonitor, as every other
     /// git call runs.
+    /// Giving up waits for a commit that has begun, and none begins after it.
+    #[test]
+    fn work_that_is_given_up_keeps_nothing_from_then_on() {
+        let work = Arc::new(GiveUp::default());
+        give_up_when(work.clone());
+        let (said, heard) = std::sync::mpsc::channel();
+        let giving_up = keep(|| {
+            let work = work.clone();
+            let thread = std::thread::spawn(move || {
+                work.give_up();
+                said.send(()).unwrap();
+            });
+            let early = heard.recv_timeout(Duration::from_millis(100));
+            assert!(early.is_err(), "given up in the middle of a commit");
+            thread
+        });
+        giving_up.expect("not given up yet").join().unwrap();
+        assert!(cancelled());
+        assert_eq!(keep(|| ()), None);
+    }
+
     #[test]
     fn a_vault_is_initialised_without_hooks_or_fsmonitor() {
         let tmp = tempfile::tempdir().unwrap();
