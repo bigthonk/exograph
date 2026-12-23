@@ -73,7 +73,9 @@ def observation(server, target, line_id):
         if (first != start or last != first + len(text) - 1
                 or (end is not None and not body["truncated"] and last != end)):
             raise CannotInspect("Incomplete. The returned span skips or repeats lines.")
-        for obs in body.get("lines", []):
+        if "lines" not in body:
+            raise CannotInspect("Incomplete. Detailed observation data unavailable.")
+        for obs in body["lines"]:
             at = obs["loc"]
             if at["line_id"] != line_id:
                 continue
@@ -100,25 +102,30 @@ def observation(server, target, line_id):
     raise CannotInspect("Incomplete. Reached the read page limit.")
 
 
-def links(server, loc):
+def links(server, obs):
     """Keep historical checksums separate from current citation targets."""
+    loc = obs["loc"]
+    by = {key: obs["author"][key] for key in ("actor", "kind")}
     args = {key: loc[key] for key in ("vault", "note", "line_id")}
     args.update(direction="out", depth=1, kind=["relation", "evidence"], limit=LINK_LIMIT)
     sources = []
     served = []
+    cursors = set()
     for _ in range(MAX_PAGES):
         body = page(server, "links", args)
         for edge in body["edges"]:
-            if edge["from"] != loc:
+            if (edge["from"] != loc or edge.get("by") != by or edge["depth"] != 1
+                    or edge["kind"] not in args["kind"]):
                 raise CannotInspect("Incomplete. Links do not match the complete observation.")
             if edge["kind"] == "evidence":
                 served.append(edge["to"])
-            elif edge["kind"] == "relation" and edge["name"] == "src":
+            elif edge["name"] == "src":
                 sources.append(edge["to"])
         if not body["more"]:
             return sources, served
-        if not body.get("cursor") or body["cursor"] == args.get("cursor"):
+        if not body.get("cursor") or body["cursor"] in cursors:
             raise CannotInspect("Incomplete. Missing or repeated links cursor.")
+        cursors.add(body["cursor"])
         args["cursor"] = body["cursor"]
     raise CannotInspect("Incomplete. Reached the links page limit.")
 
@@ -185,14 +192,16 @@ def sections(obs, quote, sources, served):
     if "unsourced" in obs:
         citations.append("Marked unsourced  " + obs["unsourced"])
     resolved = {s["target"] for s in obs["sources"] if s["resolved"]}
-    if len(sources) < len(resolved):
+    current = {(s["vault"], s["note"]): s["checksum"] for s in sources}
+    if len(current) > len(resolved) or (resolved and not current):
+        raise CannotInspect("Incomplete. Source resolution changed between read and links.")
+    if len(current) < len(resolved):
         citations.append("Fewer targets than resolved titles. Titles may share a target "
                          "or a target may have become unavailable.")
     citations.extend("Current target  " + location(s) for s in sources)
     yield "Explicit citations", citations or ["None recorded."]
     yield "Superseded by", [location(s) for s in obs.get("superseded_by", [])] or ["None returned."]
 
-    current = {(s["vault"], s["note"]): s["checksum"] for s in sources}
     items = []
     for item in served:
         row = location(item)
@@ -214,9 +223,7 @@ def printable(row):
 
 def inspect(server, vault, note, line_id, markdown=False):
     obs, quote = observation(server, {"vault": vault, "note": note}, line_id)
-    sources, served = links(server, obs["loc"])
-    if any(s["resolved"] for s in obs["sources"]) != bool(sources):
-        raise CannotInspect("Incomplete. Source resolution changed between read and links.")
+    sources, served = links(server, obs)
     report = []
     for title, rows in sections(obs, quote, sources, served):
         # Indented code blocks keep Markdown and HTML in note text inert.

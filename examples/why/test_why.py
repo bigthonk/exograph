@@ -93,6 +93,10 @@ class Pages(unittest.TestCase):
         self.first = dict(self.read, loc=dict(self.loc, lines=[1, 1]), truncated=True,
                           next=[2, 2])
         self.links = dict(edges=[], more=False)
+        self.by = dict(actor="person:alex", kind="unknown")
+
+    def edge(self, target, kind="evidence", **fields):
+        return {"from": self.at, "by": self.by, "depth": 1, "kind": kind, "to": target, **fields}
 
     def call(self, tool, args):
         self.assertIn(tool, ("read", "links"))
@@ -110,8 +114,14 @@ class Pages(unittest.TestCase):
             self.inspect(self.first, dict(self.read, loc=dict(self.loc, lines=[2, 2]),
                                           lines=[other]))
 
+    def test_note_changed(self):
+        second = dict(loc=dict(self.loc, lines=[2, 2], checksum="b"), truncated=False,
+                      text="A different line.", lines=[])
+        with self.assertRaisesRegex(why.CannotInspect, "note changed between reads"):
+            self.inspect(self.first, second, self.links)
+
     def test_incomplete(self):
-        wrong = {"kind": "evidence", "from": dict(self.at, checksum="b"), "to": self.loc}
+        wrong = {**self.edge(self.loc), "from": dict(self.at, checksum="b")}
         for responses in [
             [dict(self.read, cut=True)],
             [dict(self.read, lines=[dict(self.obs, cut=True)])],
@@ -120,11 +130,19 @@ class Pages(unittest.TestCase):
             [dict(self.read, loc=dict(self.loc, lines=[1, 2]))],
             [dict(self.first, next=[2, 4]),
              dict(self.first, loc=dict(self.loc, lines=[2, 2]), next=[3, 3], lines=[])],
-            [self.first, dict(self.read, loc=dict(self.loc, checksum="b"))],
+            [self.first, dict(loc=dict(self.loc, lines=[2, 2]), text=self.quote,
+                              truncated=False), self.links],
             [dict(self.first, next=[2, 3]),
              dict(self.read, loc=dict(self.loc, lines=[2, 2]), lines=[])],
             [self.read, dict(self.links, cut=True)],
             [self.read, dict(self.links, edges=[wrong])],
+            [self.read, dict(self.links, edges=[self.edge(
+                self.loc, by=dict(self.by, actor="person:bob"))])],
+            [self.read, dict(self.links, edges=[self.edge(
+                self.loc, by=dict(self.by, kind="ai"))])],
+            [self.read, dict(self.links, edges=[self.edge(self.loc, depth=2)])],
+            [self.read, dict(self.links, more=True, cursor="again"),
+             dict(self.links, more=True, cursor="again")],
             [self.read, {"error": {"code": "cursor_expired"}}],
             [self.read, dict(self.links, more=True)],
             [self.read, dict(self.links, cursor="next")],
@@ -151,13 +169,16 @@ class Pages(unittest.TestCase):
     def test_multiple_titles_and_one_target(self):
         self.obs["sources"] = [dict(target="Overview", at="p.41", resolved=True),
                                dict(target="Budget", at="2026-01-01", resolved=True)]
-        edge = {"from": self.at, "kind": "relation", "name": "src",
-                "to": dict(self.loc, note="sources/budget.md")}
+        edge = self.edge(dict(self.loc, note="sources/budget.md"), "relation", name="src")
         report = self.inspect(self.read, dict(self.links, edges=[edge]))
         self.assertIn("Overview p.41", report)
         self.assertIn("Budget @2026-01-01", report)
         self.assertIn("Fewer targets than resolved titles", report)
         self.assertIn("org:sources/budget.md", report)
+        self.obs["sources"][1]["resolved"] = False
+        extra = self.edge(dict(self.loc, note="sources/overview.md"), "relation", name="src")
+        with self.assertRaisesRegex(why.CannotInspect, "Source resolution changed"):
+            self.inspect(self.read, dict(self.links, edges=[edge, extra]))
 
     def test_anchor_encoding(self):
         commit = "f" * 40
@@ -170,7 +191,7 @@ class Pages(unittest.TestCase):
     def test_invisible_path_characters_round_trip(self):
         commit = "f" * 40
         file = dict(repo="example.test/team/lib", path="src/a\u200bb.rs", commit=commit)
-        edge = {"from": self.at, "kind": "evidence", "to": file}
+        edge = self.edge(file)
         self.obs["anchors"] = [dict(anchor="code://example.test/team/lib/src/a\u200bb.rs@" + commit,
                                     drift="none")]
         for markdown in (False, True):
@@ -187,7 +208,7 @@ class Pages(unittest.TestCase):
         repo = dict(repo="example.test/team/lib", commit=commit)
         locations = [repo, dict(repo, path="lib.rs", symbol="run"),
                      dict(repo, path="lib.rs", lines=[2, 4]), {"repo": "example.test/other"}]
-        edges = [{"from": self.at, "kind": "evidence", "to": loc} for loc in locations]
+        edges = [self.edge(loc) for loc in locations]
         cited, served = self.inspect(self.read, dict(self.links, edges=edges)).split(
             "Served to the writer’s session")
         self.assertIn("Missing note (unresolved)", cited)
