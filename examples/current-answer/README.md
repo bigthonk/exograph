@@ -79,11 +79,15 @@ questions with the expected lines and citations, and `responses.json` what a rea
 python3 examples/current-answer/test_current_answer.py                                      # offline
 python3 examples/current-answer/test_properties.py                                          # random vaults, offline
 python3 examples/current-answer/record.py --binary target/release/exograph --check          # a real server
+python3 examples/current-answer/launch_replay.py --binary target/release/exograph           # the launch handoff
 python3 examples/current-answer/baseline.py                                                 # the first observation hit alone
 ```
 
 Taking the first observation hit as the answer is right on 11 of the 60, and on 22 with a
 dated search.
+`launch_replay.py` writes the [launch handoff](../../eval/memory.md) and checks both of its
+answer keys: with the correction the answer is Friday, without it Thursday.
+
 `test_properties.py` checks two rules on random vaults: adding an inference never produces an
 answer that was not there, and a line that answers alone holds and has no open objection.
 
