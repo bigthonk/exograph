@@ -164,21 +164,40 @@ class Broken(Root):
         self.assertRegex(found, "(?m)^agent:release-bot: what a detailed search gives: got .*, notes/plans.md in person/alice")
         self.assertNotRegex(found, "(?m)^agent:release-bot: .* a (concise search|concise read|detailed read)")
 
-    def test_a_line_that_only_the_concise_search_leaves_out(self):
-        """Also when the detailed search quotes it in the hit of another line of the note."""
+    def left_out(self, form):
+        """The concise search leaves the decision out, and the search of one form quotes it in
+        another field of every hit of the same note."""
         text, ids = LINES["the decision"][5], set()
 
         def leak(tool, args, ok, body):
             if tool != "search":
                 return ok, body
             ids.update(hit["loc"]["line_id"] for hit in body["hits"] if text in hit.get("text", [""])[0])
-            if args["verbosity"] == "detailed":
-                return ok, dict(body, hits=[dict(hit, extra=text) if hit["loc"]["note"] == "decisions/deploys.md" else hit
-                                            for hit in body["hits"]])
-            return ok, dict(body, hits=[hit for hit in body["hits"] if hit["loc"].get("line_id") not in ids])
+            hits = body["hits"]
+            if args["verbosity"] == "concise":
+                hits = [hit for hit in hits if hit["loc"].get("line_id") not in ids]
+            if args["verbosity"] == form:
+                hits = [dict(hit, extra=text) if hit["loc"]["note"] == "decisions/deploys.md" else hit for hit in hits]
+            return ok, dict(body, hits=hits)
         found = self.leaky(leak)
         self.assertRegex(found, "(?m)^agent:release-bot: what a concise search gives: got bob's addition, the bot's own, ")
         self.assertNotRegex(found, "(?m)^agent:release-bot: .* a (detailed search|concise read|detailed read)")
+
+    def test_a_line_left_out_and_quoted_by_the_detailed_search(self):
+        self.left_out("detailed")
+
+    def test_a_line_left_out_and_quoted_by_the_concise_search(self):
+        self.left_out("concise")
+
+    def test_a_read_that_only_quotes_the_line(self):
+        text = LINES["the decision"][5]
+
+        def leak(tool, args, ok, body):
+            if tool == "read" and ok and args["note"] == "decisions/deploys.md" and args.get("verbosity") == "concise":
+                body = dict(body, text=body["text"].replace(text, "?"), extra=text)
+            return ok, body
+        found = self.leaky(leak)
+        self.assertRegex(found, "(?m)^agent:release-bot: what a concise read gives: got bob's addition, the bot's own, ")
 
     def test_an_error_that_quotes_the_callers_own_line(self):
         def leak(tool, args, ok, body):

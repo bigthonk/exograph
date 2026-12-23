@@ -179,6 +179,13 @@ def names(place, answer):
             for name, known in LINES.items() if known[5] in text}
 
 
+def told(place, answer, text):
+    """What an answer about a note gives: the note's own lines, from its text alone, and the
+    lines that belong elsewhere, from any of its fields. So a line of the note that is only
+    quoted in another field does not count as given."""
+    return names(place, text) & set(LINES), names(place, answer) - set(LINES)
+
+
 def searched(session, detail, known):
     """The lines that one search of all a caller may read gives, and the vaults it names.
     `known` keeps which line each place is, for a concise search, which gives no text."""
@@ -189,17 +196,16 @@ def searched(session, detail, known):
     for hit in body["hits"]:
         loc = hit["loc"]
         place = loc["vault"], loc["note"]
-        found |= names(place, hit)
+        here, leaked = told(place, hit, hit.get("text"))
+        found |= leaked
         if "line_id" not in loc:
             titles.add(place)
             continue
-        # The line that is this hit is in its text. One quoted in another field is not it.
-        here = names(place, hit.get("text")) & set(LINES)
         if detail == "detailed":
             known[place, loc["line_id"]] = here
         else:
             here = known.get((place, loc["line_id"]), set())
-        found |= here or {"%s in %s" % place[::-1]}
+        found |= here if len(here) == 1 else {"%s in %s" % place[::-1]}      # a hit is one line
     # A hit on a title alone is right only where the caller finds a line as well.
     found |= {"%s in %s" % place[::-1] for place in titles - {LINES[n][3:5] for n in found if n in LINES}}
     return found, set(body["vaults"])
@@ -210,16 +216,16 @@ def opened(session, detail):
     found = set()
     for vault, note in {known[3:5] for known in LINES.values()}:
         ok, body = session.call("read", vault=vault, note=note, verbosity=detail)
-        lines = names((vault, note), body)
         if ok:
-            found |= lines
+            lines, leaked = told((vault, note), body, body["text"])
+            found |= lines | leaked
             if not lines or body["loc"]["vault"] != vault or body["vaults"] != [vault]:
                 found.add("%s in %s" % (note, vault))
             continue
         # Refused: as for a vault that is not there, and with nobody's line in it.
         nobody = vault.split("/")[0] + "/nobody"
         other = session.call("read", vault=nobody, note=note, verbosity=detail)[1]
-        if lines or body["error"]["code"] != "not_found" or json.loads(json.dumps(body).replace(vault, nobody)) != other:
+        if names((vault, note), body) or body["error"]["code"] != "not_found" or json.loads(json.dumps(body).replace(vault, nobody)) != other:
             found.add("%s in %s (%s)" % (note, vault, body["error"]["message"]))
     return found
 
