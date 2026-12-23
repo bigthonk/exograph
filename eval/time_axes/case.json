@@ -1,0 +1,69 @@
+{
+ "about": "An invented team sets a refund limit on 2 February 2026. On a call on the 13th it raises the limit from the 16th, and nobody writes that down until 10 March.",
+ "caller": ["--as", "person:alice"],
+ "vault": "team/harbor",
+ "note": "decisions/harbor-refunds.md",
+ "correction": {
+  "line": "- [supersedes] @effective:2026-02-16 The Harbor refund limit is 80 euros; replaces [[Harbor refunds#^0ca6a6b41913]] #stated (by:alice 2026-03-10) src:[[Harbor call 2026-02-13]] @m1 (2026-02-13)",
+  "append": {
+   "category": "supersedes", "provenance": "stated", "date": "2026-02-13", "effective_from": "2026-02-16",
+   "text": "The Harbor refund limit is 80 euros; replaces [[Harbor refunds#^0ca6a6b41913]]",
+   "sources": [{"title": "Harbor call 2026-02-13", "at": "m1"}]
+  }
+ },
+ "lines": {
+  "first": {
+   "about": "the limit is 50 euros", "line_id": "0ca6a6b41913",
+   "date": "2026-02-02", "written": "2026-02-02",
+   "before": {"valid": {"from": "2026-02-02"}, "superseded_by": []},
+   "after": {"valid": {"from": "2026-02-02", "to": "2026-02-16"}, "superseded_by": ["late"]}
+  },
+  "late": {
+   "about": "the limit is 80 euros: said on 13 February, applied from the 16th, written on 10 March", "line_id": "c850201323f6",
+   "date": "2026-02-13", "written": "2026-03-10",
+   "before": null,
+   "after": {"valid": {"from": "2026-02-16"}, "superseded_by": []}
+  },
+  "undated": {
+   "about": "the box supplier: written, but with no date it was said and no effective range", "line_id": "e30d5c67b961",
+   "date": null, "written": "2026-02-05",
+   "before": {"valid": null, "superseded_by": []},
+   "after": {"valid": null, "superseded_by": []}
+  },
+  "unstamped": {
+   "about": "the courier: dated, but with no stamp, so nothing says when it was written", "line_id": "f746d9d115f5",
+   "date": "2026-02-02", "written": null,
+   "before": {"valid": {"from": "2026-02-02"}, "superseded_by": []},
+   "after": {"valid": {"from": "2026-02-02"}, "superseded_by": []}
+  }
+ },
+ "questions": [
+  {"id": "applied-jan-20", "ask": "Which refund limit applied on 20 January?", "axis": "effective",
+   "call": {"query": "refund limit", "as_of": "2026-01-20"}, "before": [], "after": []},
+  {"id": "applied-feb-10", "ask": "Which refund limit applied on 10 February?", "axis": "effective",
+   "call": {"query": "refund limit", "as_of": "2026-02-10"}, "before": ["first"], "after": ["first"]},
+  {"id": "applied-feb-14", "ask": "Which refund limit applied on 14 February, after the call and before the change?", "axis": "effective",
+   "call": {"query": "refund limit", "as_of": "2026-02-14"}, "before": ["first"], "after": ["first"]},
+  {"id": "applied-feb-20", "ask": "Which refund limit applied on 20 February?", "axis": "effective",
+   "call": {"query": "refund limit", "as_of": "2026-02-20"}, "before": ["first"], "after": ["late"]},
+  {"id": "said-by-feb-14", "ask": "What had been said about the refund limit by 14 February?", "axis": "observation",
+   "call": {"query": "refund limit", "until": "2026-02-14"}, "before": ["first"], "after": ["first", "late"]},
+  {"id": "supplier", "ask": "Who supplies the boxes, whatever the date?", "axis": "none",
+   "call": {"query": "box supplier"}, "before": ["undated"], "after": ["undated"]},
+  {"id": "supplier-feb-20", "ask": "Who supplied the boxes on 20 February?", "axis": "effective",
+   "call": {"query": "box supplier", "as_of": "2026-02-20"}, "before": [], "after": []},
+  {"id": "known-feb-20", "ask": "On 20 February, which refund limit did the notes give for that day?", "axis": "written",
+   "on": "2026-02-20", "query": "refund limit", "before": ["first"], "after": ["first"],
+   "nearest": [
+    {"call": {"query": "refund limit", "as_of": "2026-02-20"}, "before": ["first"], "after": ["late"]},
+    {"call": {"query": "refund limit", "until": "2026-02-20"}, "before": ["first"], "after": ["first", "late"]}
+   ]},
+  {"id": "recorded-since-mar-1", "ask": "What was written about the refund limit since 1 March?", "axis": "written",
+   "since": "2026-03-01", "query": "refund limit", "before": [], "after": ["late"],
+   "nearest": [
+    {"call": {"query": "refund limit", "since": "2026-03-01"}, "before": [], "after": []}
+   ]}
+ ],
+ "refused": {"as_of": "2026-02-20", "code": "invalid_argument", "field": "as_of"},
+ "skipped": {"query": "refund limit", "as_of": "main"}
+}

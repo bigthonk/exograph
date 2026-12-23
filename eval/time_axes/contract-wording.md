@@ -1,0 +1,17 @@
+# Proposed wording for the next contract review
+
+**A proposal, not a decision.** It changes no behaviour, argument or answer, and nothing in
+`docs/CONTRACT.md` or `docs/contract/tools-v2.json` has been edited. Each row describes what
+the server does today, as `run.py` checks unless the row says otherwise.
+
+| Where | Now | Proposed | Why |
+|---|---|---|---|
+| `CONTRACT.md` 3, filter table, `since`, `until` for notes | the line's own date | the line's observation date, else its stamp date | "Own date" does not say which of three dates it is. A line said in February and written in March is not found by `since` 1 March |
+| `CONTRACT.md` 3, filter table, `as_of` for notes | lines valid on that date | lines valid on that date, by the vault as it is now | The present wording can be read as the vault as it was on that date |
+| `CONTRACT.md` 3.1, a new item after "Points in history" | | **Dates of a note line.** A line has an observation date (`date`), an effective range (`valid`) and a write date (`written`). `since` and `until` select by the first, or by the third on a line without the first, and `as_of` by the second. No argument selects by the write date of every line: what the notes said on an earlier day is not a question a tool answers. | The three are defined in 4.2, but nowhere does it say which argument reads which |
+| `CONTRACT.md` 3.1, `read` | The lines that replace a superseded line hold from their own date. | The lines that replace a superseded line hold from the start of their own validity, else from their stamp date. `as_of` does not apply to a note and is refused with `invalid_argument`: the server keeps no earlier versions of a note. | "Their own date" again; and the refusal is only in `docs/ASSUMPTIONS.md`. The stamp fallback is read from `supersedes_from` in `src/vault/index.rs`; `run.py` does not check it |
+| `CONTRACT.md` 4.2, Validity | else the start of the first line that supersedes this one (section 4.4), else open | else the earliest start among the lines that supersede this one (section 4.4), whenever they were written, else open | A correction written later changes `valid.to` of an older line. "First" could mean first written; the earliest start is read from the same file, and `run.py` has only one correction |
+| `CONTRACT.md` 4.4, after "whatever the superseding line's own date" | | So an answer for an earlier `as_of` can name a line that was written after that day, or that was not yet in force on it. | A reader can take the pointer for something known at the time |
+| `tools-v2.json`, `search`, after "the response states the commit it resolved to." | | For notes, as_of selects by effective date and since/until by observation date, not by when a line was written. | It is the only text a model sees. It adds to every client's context on every turn, so measure the cost (`docs/decisions/2026-12-17-shorter-tool-descriptions.md`) before taking it |
+
+A search by write time would be a new argument. #397 specifies it first.
