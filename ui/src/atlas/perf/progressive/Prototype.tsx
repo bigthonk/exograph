@@ -183,10 +183,13 @@ export function Prototype({ api, readable, initialVault, pollSeconds }: Prototyp
   const pickVault = useCallback(
     (id: string) => {
       setFocused(id);
+      // Picked again after its listing failed: the effect does not run for a vault
+      // that is already focused, and the store lists it only if it has nothing.
+      store.focus(id);
       setSelected(null);
       frameForDetail(id);
     },
-    [frameForDetail],
+    [frameForDetail, store],
   );
   const pickNote = useCallback((key: string | null) => {
     setSelected(key);

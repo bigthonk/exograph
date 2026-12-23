@@ -75,4 +75,31 @@ describe('the prototype page', () => {
     expect(listingsOf(queries, 'eng')).toBe(2);
     expect(screen.queryByText(/Broken\./)).not.toBeInTheDocument();
   });
+
+  it('lists a failed vault again when the person picks it again', async () => {
+    let broken = true;
+    const { api, queries } = client((query) => {
+      if (broken && query.vault === 'eng') throw new ApiError(500, 'internal', 'Broken.');
+    });
+    render(<Prototype api={api} readable={READABLE} initialVault="eng" pollSeconds={0} />);
+    // The status says what failed and how to try again.
+    expect(
+      await screen.findByText('eng could not be listed: Broken. Check for changes tries again.'),
+    ).toBeInTheDocument();
+    expect(listingsOf(queries, 'eng')).toBe(1);
+
+    // The vault is focused already, so picking it changes nothing the page keeps.
+    broken = false;
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime.bind(vi) });
+    const row = screen
+      .getAllByRole('button')
+      .find((button) => button.getAttribute('aria-current') === 'true');
+    if (!row) throw new Error('no row of the focused vault');
+    await user.click(row);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    expect(listingsOf(queries, 'eng')).toBe(2);
+    expect(screen.queryByText(/Broken\./)).not.toBeInTheDocument();
+  });
 });

@@ -66,8 +66,9 @@ the page is the production build it embeds, and the browser is headless Chromium
   (`?perf`) as the engine fills them, and counts the discs a frame painted by counting
   the disc-sized circles put on a path. Which frame ends a timing is decided by
   `frames.ts`, which has its own tests. The script changes nothing the page draws. Its
-  cost: a counter for each arc put on a path; three wrapped `push` calls and one
-  callback in the browser's next frame for each frame of the engine; an observer of
+  cost: a counter for each arc put on a path; two wrapped `push` calls (one of them on
+  painted frames only) and one callback in the browser's next frame for each frame of
+  the engine; an observer of
   every change of the document's elements, which looks up four selectors each time; a
   listener of clicks and focus; and a larger buffer of resource timings.
 - A timing that ends when the map **settles** ends with the first such frame at or after

@@ -125,7 +125,7 @@ export interface Scenarios {
       zoomInterval: Stat;
       paintedInterval: Stat;
       /** What followed each frame slow enough for the engine to keep its picture. */
-      afterSlow: AfterSlow;
+      afterSlow?: AfterSlow;
     }>;
   };
   write?: Failed & {
@@ -589,25 +589,30 @@ export function bottlenecks(results: Results): string[] {
     // when the page hands it new inputs.
     let ran = 0;
     let painted = 0;
-    const kept: AfterSlow = { slow: 0, reused: 0, afterUpdate: 0, other: 0 };
+    // Null when a level does not say (results written before the benchmark counted it).
+    let kept: AfterSlow | null = { slow: 0, reused: 0, afterUpdate: 0, other: 0 };
     for (const size of sizes) {
       for (const level of size.scenarios.frames?.levels ?? []) {
         ran += level.interval?.n ?? 0;
         painted += level.paintedInterval?.n ?? 0;
-        kept.slow += level.afterSlow.slow;
-        kept.reused += level.afterSlow.reused;
-        kept.afterUpdate += level.afterSlow.afterUpdate;
-        kept.other += level.afterSlow.other;
+        if (!level.afterSlow) kept = null;
+        else if (kept) {
+          kept.slow += level.afterSlow.slow;
+          kept.reused += level.afterSlow.reused;
+          kept.afterUpdate += level.afterSlow.afterUpdate;
+          kept.other += level.afterSlow.other;
+        }
       }
     }
     const times = (count: number) => (count === 1 ? 'once' : `${int(count)} times`);
-    const followed =
-      kept.slow === 0
-        ? 'On that clock no frame of the drives or of the rests between them took more than 8 ms, so it kept no picture.'
-        : `On that clock ${kept.slow === 1 ? 'one frame' : `${int(kept.slow)} frames`} of the drives and of the rests between them took more than 8 ms. The frame after was a moved picture ${times(kept.reused)}; it was painted afresh ${times(kept.afterUpdate)} after the page had handed the engine new inputs, which drops the kept picture (\`update\` in \`engine.ts\`; the canvas hands them over with every render of the page, and the page renders when the engine reports a new whole percent of zoom or other vaults in view), and ${times(kept.other)} otherwise (the camera at rest, or no frame followed).`;
+    const followed = !kept
+      ? ''
+      : kept.slow === 0
+        ? ' No frame of the drives or of the rests between them took more than 8 ms to plan and paint, so it kept no picture.'
+        : ` ${kept.slow === 1 ? 'One frame' : `${int(kept.slow)} frames`} of the drives and of the rests between them took more than 8 ms to plan and paint. The frame after was a moved picture ${times(kept.reused)}. It was painted afresh ${times(kept.afterUpdate)} with new inputs from the page in between, and new inputs drop the kept picture (\`update\` in \`engine.ts\`; the canvas hands them over with every render of the page, and the page renders when the engine reports a new whole percent of zoom or other vaults in view). It was painted afresh ${times(kept.other)} without them, or no frame followed: the engine also paints afresh when the camera has come to rest, the picture is older than 200 ms, the zoom has since doubled or halved, or a pulse is on the map.`;
     const reuse =
       ran > 0
-        ? ` The engine goes by the same clock when it decides whether to move its last picture instead of painting while the camera moves (it keeps one after a frame that took more than 8 ms to plan and paint): in the drives of the frame table it painted ${int(painted)} of ${int(ran)} frames afresh. ${followed}`
+        ? ` While the camera moves the engine may move its last picture instead of painting, and it keeps a picture for that only after a frame that took more than 8 ms to plan and paint, a part of the script the same clock times: in the drives of the frame table it painted ${int(painted)} of ${int(ran)} frames afresh.${followed}`
         : '';
     lines.push(
       `- **The engine's frame clock stops before the browser draws.** One frame with titles and edges, the camera on the middle of the island: ${raster}. The frame probe (\`?perf\`) therefore reads far under what such a frame costs; the frame table's times to the browser's next frame hold the drawing too.${reuse} This browser draws in software, so a machine with a GPU will draw faster.`,
@@ -796,6 +801,7 @@ function frames(results: Results): string[] {
         int(level.discs),
         pair(level.all),
         ms(level.all?.max),
+        ms(level.crisp?.max),
         `${pair(level.dragInterval)} (${String(level.dragInterval?.n ?? 0)})`,
         `${pair(level.zoomInterval)} (${String(level.zoomInterval?.n ?? 0)})`,
         ms(level.interval?.max),
@@ -805,7 +811,7 @@ function frames(results: Results): string[] {
   return [
     '## Frames while the camera moves',
     '',
-    `Dragging and zooming at each level of detail. Each level starts from the fit view, wheeled to a zoom that leaves room inside the level (the first level stays as far out as the camera goes, or at 0.20 on a small world). The camera is dragged there and back, then zoomed in by a factor of 1.62 and back out; the run fails if the zoom leaves the level. The Zoom column gives the zooms it went between, and the next the most discs one frame painted. The zoom is driven from inside the page with a wheel step on every frame, so that a slow frame delays the next; the drag is driven from outside the page, about one step in three frames, so its frames do not follow each other so closely. The engine's clock is the time a frame's script took, with the slowest beside it. A frame's whole cost is taken from its start to when the browser's next frame ran, for every frame the engine ran while the camera was driven (the engine's frames at rest after each leg, and browser frames in which the map did nothing, are not counted); the number of frames is in brackets. That holds the browser's drawing, and whatever else the page did between the two frames, such as its own render when the engine reports a new zoom: the benchmark does not tell these apart. The budget is ${String(BUDGETS.frame)} ms on the frames of both drives together, and a p95 within ${String(FRAME_SLACK)} ms of it is not listed as over.`,
+    `Dragging and zooming at each level of detail. Each level starts from the fit view, wheeled to a zoom that leaves room inside the level (the first level stays as far out as the camera goes, or at 0.20 on a small world). The camera is dragged there and back, then zoomed in by a factor of 1.62 and back out; the run fails if the zoom leaves the level. The Zoom column gives the zooms it went between, and the next the most discs one frame painted. The zoom is driven from inside the page with a wheel step on every frame, so that a slow frame delays the next; the drag is driven from outside the page, about one step in three frames, so its frames do not follow each other so closely. The engine's clock is the time a frame's script took: planning and painting the scene, then copying the picture if the engine keeps it, and telling the page of a new view. The slowest script is beside it, and the slowest plan and paint alone, which is what the engine's rule for keeping a picture (more than 8 ms) goes by. A frame's whole cost is taken from its start to when the browser's next frame ran, for every frame the engine ran while the camera was driven (the engine's frames at rest after each leg, and browser frames in which the map did nothing, are not counted); the number of frames is in brackets. That holds the browser's drawing, and whatever else the page did between the two frames, such as its own render when the engine reports a new zoom: the benchmark does not tell these apart. The budget is ${String(BUDGETS.frame)} ms on the frames of both drives together, and a p95 within ${String(FRAME_SLACK)} ms of it is not listed as over.`,
     '',
     ...table(
       [
@@ -814,8 +820,9 @@ function frames(results: Results): string[] {
         'Zoom',
         'Notes held',
         'Most discs in a frame',
-        "Engine's clock",
-        "Engine's clock, slowest",
+        "Engine's clock: the script",
+        'The script, slowest',
+        'Its plan and paint, slowest',
         'A frame while dragging, to the next (frames)',
         'A frame while zooming, to the next (frames)',
         'Longest',

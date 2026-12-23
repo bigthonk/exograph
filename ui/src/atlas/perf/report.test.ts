@@ -353,7 +353,7 @@ describe('the report', () => {
       '| 1,000 | 150 (3 requests) | 60 (1 request) | 18 / 30 | 2.0 / 3.0 | 5 | 0 | 800 |',
     );
     expect(text).toContain(
-      '| 1,000 | discs | 0.40 to 0.65 | 1,000 | 412 | 1.0 / 1.5 | 1.5 | 17 / 17 (5) | 33 / 50 (5) | 17 |',
+      '| 1,000 | discs | 0.40 to 0.65 | 1,000 | 412 | 1.0 / 1.5 | 1.5 | 1.5 | 17 / 17 (5) | 33 / 50 (5) | 17 |',
     );
     expect(text).toContain('| 9.0 / 10 | 35 / 43 | 140 / 170 (the overview and 3 pages) |');
     expect(text).toContain(
@@ -607,9 +607,11 @@ describe('the report', () => {
     // Each size's one level ran five frames and painted them all, and says what
     // followed its three slow frames.
     expect(lines[6]).toContain(
-      'in the drives of the frame table it painted 10 of 10 frames afresh. On that clock 6 frames of the drives and of the rests between them took more than 8 ms. The frame after was a moved picture 2 times; it was painted afresh 4 times after the page had handed the engine new inputs, which drops the kept picture',
+      'in the drives of the frame table it painted 10 of 10 frames afresh. 6 frames of the drives and of the rests between them took more than 8 ms to plan and paint. The frame after was a moved picture 2 times. It was painted afresh 4 times with new inputs from the page in between, and new inputs drop the kept picture',
     );
-    expect(lines[6]).toContain('and 0 times otherwise (the camera at rest, or no frame followed).');
+    expect(lines[6]).toContain(
+      'It was painted afresh 0 times without them, or no frame followed: the engine also paints afresh when the camera has come to rest, the picture is older than 200 ms, the zoom has since doubled or halved, or a pulse is on the map. This browser draws in software',
+    );
     expect(
       bottlenecks(
         results([
@@ -617,6 +619,23 @@ describe('the report', () => {
         ]),
       ),
     ).toEqual([]);
+  });
+
+  it('reads results written before the benchmark counted what followed slow frames', () => {
+    const small = size(1000, 1);
+    const levels = (small.scenarios.frames?.levels ?? []).map(({ afterSlow, ...level }) => {
+      expect(afterSlow).toBeDefined();
+      return level;
+    });
+    const lines = bottlenecks(
+      results([
+        { ...small, scenarios: { ...small.scenarios, frames: { budgetMs: 16.7, levels } } },
+      ]),
+    );
+    // The count it has, and nothing about what it does not know.
+    expect(lines.at(-1)).toContain(
+      'it painted 5 of 5 frames afresh. This browser draws in software',
+    );
   });
 
   it('says so when no frame was slow enough for the engine to keep its picture', () => {
@@ -631,7 +650,7 @@ describe('the report', () => {
       ]),
     );
     expect(lines.at(-1)).toContain(
-      'it painted 5 of 5 frames afresh. On that clock no frame of the drives or of the rests between them took more than 8 ms, so it kept no picture. This browser draws in software',
+      'it painted 5 of 5 frames afresh. No frame of the drives or of the rests between them took more than 8 ms to plan and paint, so it kept no picture. This browser draws in software',
     );
   });
 

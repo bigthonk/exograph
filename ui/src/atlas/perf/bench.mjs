@@ -112,7 +112,7 @@ const log = (text) => console.error(`[bench] ${text}`);
  *   there. The other circles put on a path are wider (a vault's ground, 30 and up) or
  *   smaller (the mark of a line of the selected note, under 5).
  *
- * Its cost: a counter for each arc put on a path, three wrapped `push` calls and one
+ * Its cost: a counter for each arc put on a path, two wrapped `push` calls and one
  * callback in the browser's next frame for each frame of the engine, an observer of
  * every change of the document's elements that looks up four selectors each time, a
  * listener of clicks and focus, and a larger buffer of resource timings.

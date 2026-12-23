@@ -60,9 +60,16 @@ export interface AfterSlow {
   slow: number;
   /** Of those, how many were followed by a moved copy of the picture. */
   reused: number;
-  /** Followed by a painted frame, the page having handed the engine an update between. */
+  /**
+   * Followed by a painted frame, the page having handed the engine an update between:
+   * an update drops the kept picture, whatever else would have had it painted afresh.
+   */
   afterUpdate: number;
-  /** Followed by a painted frame with no update between, or by no frame. */
+  /**
+   * Followed by a painted frame with no update between (the engine also paints afresh
+   * when the camera rests, the picture is older than 200 ms, the zoom has doubled or
+   * halved since, or a pulse is live), or by no frame.
+   */
   other: number;
 }
 

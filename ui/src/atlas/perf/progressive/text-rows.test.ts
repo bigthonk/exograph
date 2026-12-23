@@ -138,10 +138,10 @@ describe('the status line', () => {
     );
     const broken = new ApiError(500, 'internal', 'Broken.');
     expect(vaultStatus(A, state(0, { status: 'error', error: broken }), 2000)).toBe(
-      `${A} could not be listed: Broken.`,
+      `${A} could not be listed: Broken. Check for changes tries again.`,
     );
     expect(vaultStatus(A, state(3, { stale: true, error: broken }), 2000)).toBe(
-      `${A}: 120 of 120 notes shown. Some notes shown may be out of date. The last listing failed: Broken.`,
+      `${A}: 120 of 120 notes shown. Some notes shown may be out of date. The last listing failed: Broken. Check for changes tries again.`,
     );
   });
 });

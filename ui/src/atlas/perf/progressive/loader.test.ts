@@ -419,6 +419,80 @@ describe('the progressive loader', () => {
     expect(await settled(store, A)).toMatchObject({ loaded: 450, stale: false, error: null });
   });
 
+  it('does not ask with the cursor of a vault whose listing failed', async () => {
+    const source = world({ [A]: 120, [B]: 120 });
+    const { store } = await open(source, A);
+    store.focus(B);
+    await settled(store, B);
+    source.write('org', ['decisions/elsewhere.md']);
+    source.before = (query) => {
+      // A's pages after its first, of the listing made after the write.
+      if (query.vault === A && query.cursor?.startsWith('1:')) {
+        throw new ApiError(500, 'internal', 'Broken.');
+      }
+    };
+    // The look finds the change and lists both again: A fails on its second page.
+    await store.refresh();
+    expect(await settled(store, A)).toMatchObject({ status: 'ready', stale: true });
+    expect((await settled(store, A)).error?.message).toBe('Broken.');
+    expect(await settled(store, B)).toMatchObject({ loaded: 120, stale: false, error: null });
+    source.before = () => undefined;
+    // From here on nothing changes. A's cursor is from before the write: asked again
+    // it would be refused at every look, and B listed whole each time.
+    for (let look = 0; look < 2; look++) {
+      const from = source.queries.length;
+      await store.refresh();
+      expect(source.queries.slice(from)).toEqual([{ vault: B, cursor: '1:1' }]);
+    }
+    // The person asks: A is listed again, whole.
+    await store.refresh(true);
+    expect(await settled(store, A)).toMatchObject({ loaded: 120, stale: false, error: null });
+  });
+
+  it('keeps a look the person asks for while another is under way', async () => {
+    const source = world({ [A]: 120 });
+    const { store } = await open(source, A);
+    source.delayMs = 20;
+    const from = source.queries.length;
+    const timer = store.refresh();
+    // The timer's second look is dropped; the person's is not.
+    void store.refresh();
+    void store.refresh(true);
+    await timer;
+    const asked = source.queries.slice(from);
+    // The timer's one question, then the person's look: the overview and the vault whole.
+    expect(asked[0]).toEqual({ vault: A, cursor: '0:1' });
+    expect(asked.slice(1, 3)).toEqual([{}, { vault: A }]);
+    expect(asked.filter((q) => q.vault === undefined)).toHaveLength(1);
+    expect(await settled(store, A)).toMatchObject({ loaded: 120, stale: false });
+  });
+
+  it('lets the person look while the server asked to be left alone, after the wait', async () => {
+    const source = world({ [A]: 120 });
+    const { store } = await open(source, A);
+    let refusedAt = 0;
+    source.before = () => {
+      if (refusedAt > 0) return;
+      refusedAt = performance.now();
+      throw new ApiError(429, 'internal', 'Slow down.', undefined, undefined, 0.1);
+    };
+    await store.refresh();
+    const from = source.queries.length;
+    // The timer's look is skipped while the server asked for time.
+    await store.refresh();
+    expect(source.queries.slice(from)).toEqual([]);
+    const sent: number[] = [];
+    const graph = source.graph.bind(source);
+    source.graph = (query, options) => {
+      sent.push(performance.now());
+      return graph(query, options);
+    };
+    await store.refresh(true);
+    expect(sent.length).toBeGreaterThan(0);
+    for (const at of sent) expect(at - refusedAt).toBeGreaterThanOrEqual(90);
+    expect(await settled(store, A)).toMatchObject({ loaded: 120, error: null });
+  });
+
   it('shows a failed look and asks nothing more', async () => {
     const source = world({ [A]: 120 });
     const { store } = await open(source, A);

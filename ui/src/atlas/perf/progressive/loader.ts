@@ -172,6 +172,8 @@ export class ProgressiveStore {
   private holdUntil = 0;
   /** A look for changes is under way. */
   private looking = false;
+  /** The person asked for a look while one was under way: it follows. */
+  private asked = false;
   private readonly cap: number;
   private inFlight = 0;
   /** Requests waiting for one in flight to end, oldest first. */
@@ -318,16 +320,29 @@ export class ProgressiveStore {
    * oldest listing that left a cursor; otherwise those listed before it, and any that
    * kept changing while it was listed. Without `all`, a vault whose listing failed is
    * left as it is.
+   *
+   * Without `all` (the timer) a look is skipped while another is under way or the
+   * server asked to be left alone. With `all` (the person) it is never dropped: it
+   * follows the look under way, and its requests wait out what the server asked.
    */
   async refresh(all = false): Promise<void> {
-    // Not while the server asked to be left alone, and not twice at once: a look that
-    // takes longer than the timer's step is not followed by another on its heels.
-    if (this.looking || Date.now() < this.holdUntil) return;
+    if (this.looking) {
+      // Not twice at once: a look that takes longer than the timer's step is not
+      // followed by another on its heels, unless the person asked.
+      if (all) this.asked = true;
+      return;
+    }
+    if (!all && Date.now() < this.holdUntil) return;
     this.looking = true;
     try {
       await this.look(all);
+      while (this.asked && !this.signal().aborted) {
+        this.asked = false;
+        await this.look(true);
+      }
     } finally {
       this.looking = false;
+      this.asked = false;
     }
   }
 
@@ -336,16 +351,18 @@ export class ProgressiveStore {
       [...this.snapshot.vaults]
         .filter(([, state]) => state.status !== 'loading' && !state.refreshing)
         .map(([id]) => id);
-    const looked = all ? 'changed' : await this.unchangedSince(held());
-    // The question itself failed: nothing more is asked, and what is shown stays.
-    if (looked === 'failed') return;
     // A vault whose listing failed waits for the person, as in production: `focus`, or
-    // a look asked for with `all`. The timer's look does not try it again.
+    // a look asked for with `all`. The timer's look does not try it again, and does
+    // not ask with its cursor either: that cursor is as old as the failure, so once
+    // anything is written it would be refused at every look.
     // Failed: with nothing to show, or part-way with what it had kept.
     const failed = (id: string) => {
       const state = this.snapshot.vaults.get(id);
       return state?.status === 'error' || (state !== undefined && state.error !== null);
     };
+    const looked = all ? 'changed' : await this.unchangedSince(held().filter((id) => !failed(id)));
+    // The question itself failed: nothing more is asked, and what is shown stays.
+    if (looked === 'failed') return;
     if (looked === 'changed') {
       if (!(await this.load())) return;
       await Promise.all(
@@ -362,8 +379,8 @@ export class ProgressiveStore {
       const made = this.listed.get(id);
       // A listing is as old as its cursor, or with no cursor as its question.
       const from = made?.issued ?? made?.asked;
-      // One that kept changing is tried again.
       if (failed(id)) return false;
+      // Listed before the cursor that vouches, or one that kept changing: tried again.
       return from === undefined || from < looked.since || state?.stale === true;
     });
     if (again.length === 0) return;

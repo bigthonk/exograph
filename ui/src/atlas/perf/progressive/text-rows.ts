@@ -100,7 +100,9 @@ const num = (value: number) => value.toLocaleString('en-US');
 /** What the page says of the focused vault: how much is shown, and what is not. */
 export function vaultStatus(id: string, state: ProgressiveVault | undefined, cap: number): string {
   if (!state) return `${id}: not listed yet.`;
-  if (state.error && state.loaded === 0) return `${id} could not be listed: ${state.error.message}`;
+  if (state.error && state.loaded === 0) {
+    return `${id} could not be listed: ${state.error.message} Check for changes tries again.`;
+  }
   const shown = `${id}: ${num(state.loaded)} of ${num(state.total)} notes shown`;
   const parts: string[] = [];
   if (state.status === 'loading') {
@@ -122,6 +124,6 @@ export function vaultStatus(id: string, state: ProgressiveVault | undefined, cap
   if (state.stale) parts.push('Some notes shown may be out of date.');
   if (state.cut) parts.push('The server cut an answer at its size limit; some notes are missing.');
   if (state.error && state.loaded > 0)
-    parts.push(`The last listing failed: ${state.error.message}`);
+    parts.push(`The last listing failed: ${state.error.message} Check for changes tries again.`);
   return parts.join(' ');
 }
