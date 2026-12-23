@@ -2,8 +2,8 @@
 
 The rewrite (`rattle/rust/`) replaces the original only when a person can do with it what
 they do in the web UI today (issues 350 and 364). One command holds an installed
-`exograph` against the journeys in `docs/ui/ACCEPTANCE.md` and says, journey by journey,
-what passed, what failed and what is known to be missing.
+`exograph` against the journeys in `docs/ui/ACCEPTANCE.md`. Its report counts what passed
+in each area and names every journey that failed or is known to be missing.
 
 ## Run it
 
@@ -21,7 +21,7 @@ npm run parity -- --original                        # the original, built here f
 | `--accept-omissions` | Exits 0 although journeys recorded as omitted did not pass |
 | `--record` | Also writes the report to `docs/ui/parity/<target>.md`, to commit |
 
-Each run has a folder of its own, `target/ui-parity/<target>-*/`, with `report.md` and the
+Each run has a folder of its own, `target/ui-parity/original-*/` or `rewrite-*/`, with `report.md` and the
 same in `report.json`. A report keeps the first line of each error, or two when it ends in
 a colon, with credentials and file paths taken out. The traces, HTML
 report and raw output beside it may hold sign-in tokens (`ui/e2e/README.md`): do not
@@ -41,7 +41,8 @@ EXOGRAPH_REVISION=$(git rev-parse HEAD) cargo build --release --locked -p exogra
 
 A build with the UI adds its `ui` feature, once the rewrite has one (issue 358). The
 stamp is what the builder said: a release has to be built from a clean checkout of that
-commit. No command prints it, so `exograph --version` stays what the original prints. The
+commit. A static Linux program is taken for a musl build unless it holds the names of
+glibc's settings; no static glibc build is released. No command prints the commit, so `exograph --version` stays what the original prints. The
 original carries no commit; `--original` builds it, from a checkout without changes.
 
 ## What fails

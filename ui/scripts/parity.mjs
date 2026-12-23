@@ -24,7 +24,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
@@ -81,7 +81,14 @@ function options() {
 
 const opts = options();
 const harnessClean =
-  git(['status', '--porcelain', '--', '.', ...APART.map((p) => `:!${p}`)]) === '';
+  git([
+    'status',
+    '--porcelain',
+    '--untracked-files=all',
+    '--',
+    '.',
+    ...APART.map((p) => `:!${p}`),
+  ]) === '';
 const head = git(['rev-parse', 'HEAD']);
 /** @type {string[]} */
 const problems = [];
@@ -96,6 +103,20 @@ if (opts.revision !== undefined) {
     fail(`--revision ${opts.revision} names no commit of this repository`);
   }
 }
+
+mkdirSync(OUT, { recursive: true });
+/** This run's own folder. Two runs at once never read each other's files. */
+const RUN = mkdtempSync(join(OUT, opts.original ? 'original-' : 'rewrite-'));
+process.on('exit', () => {
+  for (const name of ['cargo', 'exograph'])
+    rmSync(join(RUN, name), { recursive: true, force: true });
+});
+/** Cargo builds there too, so that it replaces no program of the checkout. */
+const BUILD = {
+  CARGO_TARGET_DIR: join(RUN, 'cargo'),
+  CARGO_INCREMENTAL: '0',
+  CARGO_PROFILE_DEV_DEBUG: '0',
+};
 
 /**
  * The executables `cargo <args>` builds, as cargo names them.
@@ -122,7 +143,7 @@ function buildOriginal() {
   if (!harnessClean) fail('--original needs a checkout without uncommitted changes');
   execFileSync('npm', ['run', 'build'], { cwd: UI, stdio: ['ignore', 2, 2] });
   const args = ['build', '--release', '--locked', '--features', 'ui', '--bin', 'exograph'];
-  const built = cargoBuilt(args).find((m) => m.target.name === 'exograph');
+  const built = cargoBuilt(args, BUILD).find((m) => m.target.name === 'exograph');
   return built ? String(built.executable) : fail('cargo names no executable it built');
 }
 
@@ -132,7 +153,9 @@ if (opts.binary === undefined) {
   bytes = readFileSync(buildOriginal());
 } else {
   // npm runs this in ui/; a relative path is the caller's.
-  const path = resolve(process.env['INIT_CWD'] ?? process.cwd(), opts.binary);
+  // Joined as text: `..` after a symbolic link is the file system's to resolve.
+  const from = process.env['INIT_CWD'] ?? process.cwd();
+  const path = isAbsolute(opts.binary) ? opts.binary : `${from}/${opts.binary}`;
   try {
     accessSync(path, constants.X_OK);
     bytes = readFileSync(path);
@@ -153,11 +176,8 @@ if (opts.binary !== undefined) {
     fail(`the binary was built from ${built[0]}, not from ${revision}`);
   }
 }
-// This run's own files: a copy of those bytes, which nothing else replaces, and what the
-// tests write. Two runs at once never read each other's.
-mkdirSync(OUT, { recursive: true });
+// A copy of those bytes, which nothing else replaces.
 const target = `${opts.original ? 'original' : 'rewrite'}-${triple}`;
-const RUN = mkdtempSync(join(OUT, `${target}-`));
 const binary = join(RUN, 'exograph');
 writeFileSync(binary, bytes, { mode: 0o755 });
 
@@ -187,11 +207,7 @@ if (matrix.scenarios.length > 0) {
   console.error('parity: building the process scenarios');
   const tests = [...new Set(matrix.scenarios.map((s) => s.test))].flatMap((t) => ['--test', t]);
   try {
-    const built = cargoBuilt(['test', '--no-run', '--locked', ...tests], {
-      CARGO_TARGET_DIR: join(RUN, 'cargo'),
-      CARGO_INCREMENTAL: '0',
-      CARGO_PROFILE_DEV_DEBUG: '0',
-    });
+    const built = cargoBuilt(['test', '--no-run', '--locked', ...tests], BUILD);
     for (const m of built) {
       if (m.target.kind.includes('test')) programs.set(m.target.name, m.executable);
       // Removed first: cargo links it to another file it keeps.
@@ -224,8 +240,6 @@ for (const { test, name } of matrix.scenarios) {
   if (outcome.status === 'failed') console.error(done.stdout, done.stderr);
   outcomes.set(`process ${scenarioKey(test, name)}`, outcome);
 }
-rmSync(join(RUN, 'cargo'), { recursive: true, force: true });
-
 console.error('parity: the browser journeys, local and hosted');
 /** @type {NodeJS.ProcessEnv} */
 const env = { ...process.env, EXOGRAPH_BIN: binary, E2E_STRICT: '1', E2E_OUT: RUN };
@@ -287,6 +301,5 @@ if (opts.record) {
   writeFileSync(join(kept, `${target}.md`), text);
 }
 console.log(text);
-rmSync(binary);
 console.error(`parity: ${ok ? 'passed' : 'NOT passed'}: ${relative(REPO, join(RUN, 'report.md'))}`);
 process.exit(ok ? 0 : 1);

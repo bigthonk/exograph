@@ -1,5 +1,13 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -262,6 +270,10 @@ describe('the reports it reads', () => {
     expect(ran(101, 'test a ... FAILED\n')).toBe('failed');
     expect(ran(101, 'test a ... FAILED\n', [''])).toBe('failed');
     expect(ran(101, 'test a ... ok\n')).toBe('failed');
+    expect(ran(101, 'test a ... ok\n', [''])).toBe('failed');
+    expect(
+      scenarioOutcome('a', { status: null, stdout: 'test a ... ok\n' }, ['other']).status,
+    ).toBe('failed');
     expect(ran(0, 'running 0 tests\n')).toBe('failed');
   });
 
@@ -298,6 +310,10 @@ describe('the reports it reads', () => {
     expect(clean('error:/Users/example/private/file.rs')).toBe('error:<path>');
     expect(clean("open '/Users/example/My Files/a b.rs' failed")).toBe('open <path> failed');
     expect(clean('linker failed: -L/Users/example/private/lib')).toBe('linker failed: -L<path>');
+    expect(clean('failed: -isystem/Users/example/include')).toBe('failed: -isystem<path>');
+    expect(clean('sign-in: {"token":"opaque-1"}')).toBe('sign-in: {"token":"<redacted>"}');
+    expect(clean('getaddrinfo ENOTFOUND box.example.test')).toBe('getaddrinfo ENOTFOUND <host>');
+    expect(clean('ECONNREFUSED 192.0.2.10:8080')).toBe('ECONNREFUSED <host>:8080');
     expect(clean('get https://build.example.test/x failed')).toBe('get <url> failed');
     expect(clean("goto '/atlas?vault=org' and /api/read")).toBe(
       "goto '/atlas?vault=org' and /api/read",
@@ -342,10 +358,12 @@ describe('ui/e2e/parity.json', () => {
     expect(MODES).toEqual(['local', 'hosted']);
   });
 
-  it('names scenarios that exist', () => {
-    for (const s of real.scenarios) {
-      const source = readFileSync(join(UI, '..', 'tests', `${s.test}.rs`), 'utf8');
-      expect(source).toContain(`fn ${s.name}()`);
+  it('lists every scenario of the test files it names', () => {
+    for (const test of new Set(real.scenarios.map((s) => s.test))) {
+      const source = readFileSync(join(UI, '..', 'tests', `${test}.rs`), 'utf8');
+      const written = [...source.matchAll(/#\[test\]\s+fn (\w+)\(\)/g)].map((m) => m[1]);
+      const listed = real.scenarios.filter((s) => s.test === test).map((s) => s.name);
+      expect(listed.sort()).toEqual(written.sort());
     }
   });
 });
@@ -375,6 +393,17 @@ describe('npm run parity', () => {
       err: expect.stringContaining('no program at missing'),
     });
     expect(run('--binary', '.').status).toBe(1);
+  });
+
+  it('follows a link before the .. after it', () => {
+    mkdirSync(join(dir, 'v3', 'bin'), { recursive: true });
+    symlinkSync(join('v3', 'bin'), join(dir, 'current'));
+    program('exograph', elf(62, null));
+    program(
+      join('v3', 'exograph'),
+      Buffer.concat([elf(62, null), Buffer.from('exograph-revision=v3;')]),
+    );
+    expect(run('--binary', 'current/../exograph').err).toContain('built from v3');
   });
 
   it('fails on a binary that names no commit, or another one', () => {

@@ -135,11 +135,13 @@ export function scenarioOutcome(name, done, starts) {
     return { status: 'failed', reason: `the test did not run (status ${done.status})` };
   }
   const other = starts.includes('other');
-  if (other || (result === 'ok' && !starts.includes('given'))) {
+  const passed = result === 'ok' && done.status === 0;
+  // A test program that ended by a signal has no status: that no program explains.
+  if ((other && done.status !== null) || (passed && !starts.includes('given'))) {
     const reason = 'it does not run only the binary in EXOGRAPH_UI_TEST_BIN';
     return { status: 'not run', reason };
   }
-  return { status: result === 'ok' && done.status === 0 ? 'passed' : 'failed' };
+  return { status: passed ? 'passed' : 'failed' };
 }
 
 /**
@@ -176,14 +178,16 @@ export function clean(text) {
   // A line that ends in a colon says what comes next.
   const line = lines.slice(0, lines[0]?.endsWith(':') ? 2 : 1).join(' ');
   const out = line
-    .replace(/token=[^\s"'&]+/gi, 'token=<redacted>')
+    .replace(/\b(token"?\s*[=:]\s*"?)[^\s"'&,}]+/gi, '$1<redacted>')
+    .replace(/\b(ENOTFOUND|EAI_AGAIN)\s+\S+/g, '$1 <host>')
+    .replace(/\b(?!127\.0\.0\.1\b)\d{1,3}(\.\d{1,3}){3}\b/g, '<host>')
     .replace(/\b(bearer|basic)\s+[^\s"']+/gi, '$1 <redacted>')
     .replace(/\bexg(ui)?_\w+/g, '<redacted>')
     // A path in quotes may hold spaces; any other ends at one. Only a loopback URL stays.
     .replace(/(["'`])(?:file:\/\/)?[/~](?!\w+\1)[^"'`]*\1/g, (all) =>
       isUi(all.slice(1)) ? all : '<path>',
     )
-    .replace(/(\w+:\/\/[^\s"'`]+)|(?<![\w<>.-]|<\/)(-\w)?[/~][^\s"'`,;)]+/g, (all, url, flag) => {
+    .replace(/(\w+:\/\/[^\s"'`]+)|(?<![\w<>.-]|<\/)(-\w+)?[/~][^\s"'`,;)]+/g, (all, url, flag) => {
       if (url) return /^http:\/\/127\.0\.0\.1[:/]/.test(url) ? all : '<url>';
       return isUi(all) ? all : `${flag ?? ''}<path>`;
     });
@@ -234,7 +238,7 @@ export function judge(matrix, target, outcomes, problems) {
 
   const listed = new Set(items.map((i) => i.key));
   for (const key of outcomes.keys()) {
-    if (!listed.has(key)) problems.push(`not in ui/e2e/parity.json: ${key}`);
+    if (!listed.has(key)) problems.push(`not in ui/e2e/parity.json: ${clean(key)}`);
   }
   for (const omission of omissions) {
     const covered = items.filter((i) => i.omission === omission);

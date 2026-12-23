@@ -7,14 +7,14 @@ const PAGE = `<script src="/app.js"></script><link rel=stylesheet href=/app.css>
   <link rel='icon' href='./icon.svg'>`;
 
 /** A server that has `files`, and answers any other path with the page, as the UI's does. */
-function serve(files: string[], page = PAGE, policy = "script-src 'self'") {
+function serve(files: string[], page = PAGE, policy = "script-src 'self'", html = 'Text/HTML') {
   vi.stubGlobal('fetch', (url: string) => {
     const { pathname } = new URL(url);
     const found = files.includes(pathname);
     return Promise.resolve(
       new Response(found ? 'body' : page, {
         headers: {
-          'content-type': found ? 'text/plain' : 'text/html',
+          'content-type': found ? 'text/plain' : html,
           'content-security-policy': policy,
         },
       }),
@@ -45,7 +45,7 @@ describe('the built UI', () => {
     const redirects: unknown[] = [];
     const answer = globalThis.fetch as (url: string) => Promise<Response>;
     vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
-      if (new URL(url).pathname !== '/') redirects.push(init?.redirect);
+      redirects.push(init?.redirect);
       return answer(url);
     });
     await expect(expectBuiltUi(ORIGIN)).rejects.toThrow();
