@@ -383,10 +383,11 @@ mod tests {
         let _status = calls.admit_ui("status").unwrap();
         assert!(calls.admit_ui("graph").is_none());
         assert_eq!(*lock(&calls.reads.used), 2);
+        drop(permits);
+        assert_eq!(*lock(&calls.writes.used), 0);
         let _unknown = calls.admit_tool("graph");
         let _unknown_write = calls.admit_tool("review/accept");
         assert_eq!(*lock(&calls.reads.used), 4);
-        drop(permits);
         assert_eq!(*lock(&calls.writes.used), 0);
     }
 

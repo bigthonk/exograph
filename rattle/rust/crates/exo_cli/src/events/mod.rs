@@ -267,7 +267,8 @@ impl Stream {
             }
             None => (0, false),
         };
-        let mut bytes = 0usize;
+        // Match EventHub's row boundary. Even trailing hidden rows have
+        // been consumed if ownership changes after the last visible frame.
         let mut count = 0;
         let mut visited = 0;
         for line in file.lines().rev() {
@@ -284,13 +285,12 @@ impl Stream {
             }
             resume = true;
             last = row.seq;
-            bytes = bytes.saturating_add(row.line.len());
             if let Some(data) = self.viewer.event(&row) {
                 self.pending
                     .push_back(frame("call", Some(head.id(row.seq)), data));
             }
             count += 1;
-            if count == 256 || bytes >= 1024 * 1024 {
+            if count == 256 {
                 break;
             }
         }

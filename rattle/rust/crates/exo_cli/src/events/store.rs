@@ -40,7 +40,6 @@ pub(super) fn millis() -> u64 {
 }
 
 pub(super) struct Row<'a> {
-    pub line: &'a str,
     pub seq: u64,
     pub time: u64,
     pub session: &'a str,
@@ -51,7 +50,6 @@ impl<'a> Row<'a> {
     pub fn parse(line: &'a str) -> Option<Self> {
         let mut parts = line.splitn(4, '\t');
         Some(Self {
-            line,
             seq: parts.next()?.parse().ok()?,
             time: parts.next()?.parse().ok()?,
             session: parts.next()?,

@@ -191,13 +191,16 @@ impl Viewer {
             let vault = text(write, "vault")?;
             let note = text(write, "note")?;
             let ids = write.get("line_ids")?.as_array()?;
-            if !ids.iter().all(|item| {
-                item.as_str()
-                    .is_some_and(|id| id.len() == 12 && exo_hash::is_lower_hex(id))
-            }) {
-                return None;
+            // The stored record requires strings. Only IDs actually sent to
+            // the browser must also meet the API's canonical hex format.
+            let visible = self.reads(&stored["vault"]);
+            for item in ids {
+                let id = item.as_str()?;
+                if visible && (id.len() != 12 || !exo_hash::is_lower_hex(id)) {
+                    return None;
+                }
             }
-            if self.reads(&stored["vault"]) {
+            if visible {
                 event.insert(
                     "write",
                     ObjectBuilder::new()

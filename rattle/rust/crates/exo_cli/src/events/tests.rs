@@ -579,7 +579,6 @@ fn projection_drops_unknown_fields_even_inside_places_and_writes() {
     let dir = root();
     let viewer = Viewer::load(&dir, &caller("person:alice"), None, false).unwrap();
     let row = store::Row {
-        line: "",
         seq: 1,
         time: 1000,
         session: r#""first""#,
@@ -593,6 +592,18 @@ fn projection_drops_unknown_fields_even_inside_places_and_writes() {
     assert_eq!(event["touched"][0]["note"].as_str(), Some("a.md"));
     assert_eq!(event["write"]["line_ids"][0].as_str(), Some("abcdef012345"));
     assert!(!event.to_string().contains("extra"));
+    let hidden = row
+        .body
+        .replace("org", "team/private")
+        .replace("abcdef012345", "one");
+    let filtered = viewer
+        .event(&store::Row {
+            body: &hidden,
+            ..row
+        })
+        .unwrap();
+    assert!(filtered.get("write").is_none());
+    assert_eq!(filtered["subject"]["repo"].as_str(), Some("sample"));
     for bad in [
         row.body.replace("abcdef012345", "one"),
         row.body
@@ -607,11 +618,12 @@ fn projection_drops_unknown_fields_even_inside_places_and_writes() {
 
 #[test]
 fn a_new_viewer_does_not_replay_previously_filtered_calls() {
-    check_filtered_tail(false);
-    check_filtered_tail(true);
+    check_filtered_tail(false, 0);
+    check_filtered_tail(true, 0);
+    check_filtered_tail(false, 100);
 }
 
-fn check_filtered_tail(poll_before_transfer: bool) {
+fn check_filtered_tail(poll_before_transfer: bool, hidden_reads: u64) {
     let dir = root();
     fs::write(
         dir.join("exograph.toml"),
@@ -620,6 +632,15 @@ fn check_filtered_tail(poll_before_transfer: bool) {
     .unwrap();
     let mut stream = open(&dir, &Map::new(), None);
     call(&dir, "person:alice", "http", "status", "{}", "{}");
+    // A batch over 1 MiB still consumes the hidden agent at its end.
+    let args = ObjectBuilder::new()
+        .field("repo", "sample")
+        .field("path", "x".repeat(12_000))
+        .build()
+        .to_string();
+    for _ in 0..hidden_reads {
+        call(&dir, "person:bob", "http", "read", &args, "{}");
+    }
     call(&dir, "agent:bot", "http", "map", "{}", "{}");
     flush();
     assert_eq!(data(next(&mut stream))["tool"].as_str(), Some("status"));
@@ -629,6 +650,7 @@ fn check_filtered_tail(poll_before_transfer: bool) {
         assert_eq!(stream.next(Duration::ZERO), Next::Idle);
     }
     let position = stream.cursor.clone();
+    assert_eq!(position.as_ref().unwrap().seq, hidden_reads + 2);
     fs::write(dir.join("exograph.toml"), ORG).unwrap();
     call(&dir, "person:alice", "http", "read", "{}", "{}");
     flush();
