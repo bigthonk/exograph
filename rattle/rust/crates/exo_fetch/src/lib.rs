@@ -1,5 +1,5 @@
-//! exo_fetch: clones and fetches bare mirrors over git's smart HTTP protocol, in
-//! process, for `exograph sync` (issue #7). It does what the reference does with system
+//! exo_fetch: clones and fetches bare mirrors over smart HTTP in process or through
+//! the Cargo binary's [`Git`] adapter. It does what the reference does with system
 //! git in `src/git/mirror.rs`: `Mirror::ensure` (`git clone --bare --no-local` with the
 //! remote's notes) and `Mirror::fetch_tracking` (`git fetch --prune` of branches, tags
 //! and notes, tracked refs elsewhere on their own, every other ref dropped, HEAD
@@ -122,6 +122,12 @@ pub fn ensure<C: Connector>(
     tracked: &[String],
     options: &Options,
 ) -> Result<bool> {
+    clone_with(path, |tmp| {
+        update(tmp, url, connector, tracked, options, true)
+    })
+}
+
+fn clone_with<F: FnOnce(&Path) -> Result<()>>(path: &Path, fill: F) -> Result<bool> {
     if path.join("HEAD").exists() {
         return Ok(false);
     }
@@ -140,7 +146,7 @@ pub fn ensure<C: Connector>(
     remove_clone_leftovers(parent, name)?;
     let tmp = parent.join(format!("{name}.cloning-{}", std::process::id()));
     init_bare(&tmp)?;
-    if let Err(e) = update(&tmp, url, connector, tracked, options, true) {
+    if let Err(e) = fill(&tmp) {
         let _ = std::fs::remove_dir_all(&tmp);
         return Err(e);
     }
@@ -290,6 +296,72 @@ fn missing_object(id: &Oid) -> Error {
     ))
 }
 
+fn as_strs(names: &[String]) -> Vec<&str> {
+    let mut out = Vec::with_capacity(names.len());
+    for name in names {
+        out.push(name.as_str());
+    }
+    out
+}
+
+/// The Cargo binary delegates listing and pack transfer to system git.
+/// A transfer must return a self-contained pack without installing it in the
+/// mirror. Both paths check connectivity before publishing refs. Only a server
+/// supplies a stop signal. A foreground sync shares the terminal's signals.
+pub trait Git: Sync {
+    fn list(
+        &self,
+        url: &str,
+        prefixes: &[&str],
+        cloning: bool,
+        stopped: Option<&dyn Fn() -> bool>,
+    ) -> core::result::Result<Vec<exo_smart::RemoteRef>, String>;
+    fn fetch_pack(
+        &self,
+        dir: &Path,
+        url: &str,
+        wants: &[String],
+        limit: u64,
+        stopped: Option<&dyn Fn() -> bool>,
+    ) -> core::result::Result<Vec<u8>, String>;
+}
+
+/// Clone or update through the process adapter. Returns whether this was a clone.
+pub fn sync_with_git(
+    path: &Path,
+    url: &str,
+    tracked: &[String],
+    git: &dyn Git,
+    stopped: Option<&dyn Fn() -> bool>,
+) -> Result<bool> {
+    let update = |dir: &Path, cloning: bool| {
+        layout::check(dir)?;
+        repack::merge_small_packs(dir, &Options::DEFAULT)?;
+        let mut repo = Repo::open(dir).map_err(Error::Git)?;
+        let asked = prefixes(tracked);
+        let listed = git
+            .list(url, &as_strs(&asked), cloning, stopped)
+            .map_err(Error::Refused)?;
+        let wanted = choose(&listed, tracked)?;
+        let wants = missing(&mut repo, &wanted, cloning)?;
+        if !wants.is_empty() {
+            // Never let a mirror's config supply commands, helpers or remotes.
+            layout::write_new(dir, &dir.join("config"), layout::BARE_CONFIG)?;
+            let options = Options::DEFAULT;
+            let pack = git
+                .fetch_pack(dir, url, &hex_ids(&wants), options.max_pack_bytes, stopped)
+                .map_err(Error::Refused)?;
+            install_pack(dir, &mut repo, &wants, pack, &options)?;
+        }
+        publish(dir, &mut repo, wanted, cloning)
+    };
+    let cloned = clone_with(path, |tmp| update(tmp, true))?;
+    if !cloned {
+        update(path, false)?;
+    }
+    Ok(cloned)
+}
+
 /// One fetch into the mirror at `git_dir`. `cloning`: the mirror was just made, so an
 /// unborn default branch of the remote is taken for HEAD, as `git clone` takes it.
 fn update<C: Connector>(
@@ -305,13 +377,54 @@ fn update<C: Connector>(
     let mut repo = Repo::open(git_dir).map_err(Error::Git)?;
     let mut remote = Remote::open(connector, url).map_err(Error::Fetch)?;
     let asked = prefixes(tracked);
-    let mut asked_refs: Vec<&str> = Vec::new();
-    for p in &asked {
-        asked_refs.push(p.as_str());
-    }
-    let listed = remote.ls_refs(&asked_refs).map_err(Error::Fetch)?;
-    let mut wanted = choose(&listed, tracked)?;
+    let listed = remote.ls_refs(&as_strs(&asked)).map_err(Error::Fetch)?;
+    let wanted = choose(&listed, tracked)?;
 
+    let wants = missing(&mut repo, &wanted, cloning)?;
+    if !wants.is_empty() {
+        let haves = haves(&mut repo)?;
+        let mut pack = Vec::new();
+        remote
+            .fetch(&hex_ids(&wants), &haves, &mut pack, options.max_pack_bytes)
+            .map_err(Error::Fetch)?;
+        install_pack(git_dir, &mut repo, &wants, pack, options)?;
+    }
+    publish(git_dir, &mut repo, wanted, cloning)
+}
+
+fn hex_ids(wants: &[Oid]) -> Vec<String> {
+    let mut out = Vec::with_capacity(wants.len());
+    for oid in wants {
+        out.push(oid.to_hex());
+    }
+    out
+}
+
+fn install_pack(
+    git_dir: &Path,
+    repo: &mut Repo,
+    wants: &[Oid],
+    pack: Vec<u8>,
+    options: &Options,
+) -> Result<()> {
+    let indexed = index_pack(&pack, &options.pack).map_err(Error::Pack)?;
+    let written = write_pack(git_dir, &pack, &indexed)?;
+    drop(pack);
+    let checked = match repo.refresh() {
+        Ok(_) => connect::check(repo, &indexed, wants),
+        Err(e) => Err(Error::Git(e)),
+    };
+    if let Err(e) = checked {
+        if let Some((pack_path, idx_path)) = written {
+            let _ = std::fs::remove_file(idx_path);
+            let _ = std::fs::remove_file(pack_path);
+        }
+        return Err(e);
+    }
+    Ok(())
+}
+
+fn missing(repo: &mut Repo, wanted: &Wanted, cloning: bool) -> Result<Vec<Oid>> {
     // A new clone takes a detached HEAD's object too, as `git clone --bare` does.
     let mut tips: Vec<Oid> = Vec::new();
     for (_, oid, _) in &wanted.refs {
@@ -329,37 +442,16 @@ fn update<C: Connector>(
             wants.push(oid);
         }
     }
-    if !wants.is_empty() {
-        let haves = haves(&mut repo)?;
-        let mut want_hex: Vec<String> = Vec::new();
-        for w in &wants {
-            want_hex.push(w.to_hex());
-        }
-        let mut pack = Vec::new();
-        remote
-            .fetch(&want_hex, &haves, &mut pack, options.max_pack_bytes)
-            .map_err(Error::Fetch)?;
-        let indexed = index_pack(&pack, &options.pack).map_err(Error::Pack)?;
-        let written = write_pack(git_dir, &pack, &indexed)?;
-        drop(pack);
-        let checked = match repo.refresh() {
-            Ok(_) => connect::check(&mut repo, &indexed, &wants),
-            Err(e) => Err(Error::Git(e)),
-        };
-        if let Err(e) = checked {
-            if let Some((pack_path, idx_path)) = written {
-                let _ = std::fs::remove_file(idx_path);
-                let _ = std::fs::remove_file(pack_path);
-            }
-            return Err(e);
-        }
-    }
+    Ok(wants)
+}
+
+fn publish(git_dir: &Path, repo: &mut Repo, mut wanted: Wanted, cloning: bool) -> Result<()> {
     for r in wanted.refs.iter_mut() {
-        r.2 = peel(&mut repo, &r.1)?;
+        r.2 = peel(repo, &r.1)?;
     }
     // HEAD follows the remote's default branch when the mirror has it (the reference's
     // `point_head_at`), or, in a new clone, when the remote's is unborn; a new clone of a
-    // remote whose HEAD is detached gets that object, as `git clone --bare` gives it.
+    // remote whose HEAD has no matching branch gets the detached object.
     let mut head: Option<&str> = None;
     let detached;
     if let Some(branch) = &wanted.head {

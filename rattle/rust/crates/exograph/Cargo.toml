@@ -16,17 +16,20 @@ name = "rattle_main"
 path = "src/main.rs"
 
 [features]
+default = ["browser"]
+browser = ["exo_cli/browser"]
 ui = ["exo_cli/ui"]
 
 [dependencies]
-exo_cli = { path = "../exo_cli" }
+exo_cli = { path = "../exo_cli", default-features = false }
 # Cargo only, and used by cargo/main.rs alone: not in BUILD.bazel.
 exo_platform = { path = "../../platform" }
 exo_tools = { path = "../exo_tools" }
 
-# For tests/reference.rs alone, which only cargo builds.
+# For the files of tests/ alone, which only cargo builds.
 [dev-dependencies]
 exo_compat = { path = "../../compat" }
+exo_inflate = { path = "../exo_inflate" }
 exo_json = { path = "../exo_json" }
 
 [lints]

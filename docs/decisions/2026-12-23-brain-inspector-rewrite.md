@@ -7,17 +7,26 @@ apply to both implementations. No change to the eight MCP tools is required.
 
 ## Build modes
 
-Build the assets once, then compile them into the executable. From the checkout root
-run
+One command builds the assets and compiles them into the executable. From the checkout
+root run
 
 ```sh
-(cd ui && npm ci && npm run build)
-cargo build --manifest-path rattle/rust/Cargo.toml --locked --release -p exograph --features ui
+packaging/build-ui.sh --release   # further arguments, such as --target, go to cargo build
 ```
 
 Distribute `rattle/rust/target/release/exograph`. It needs neither Node nor a
 checkout at runtime. The generated manifest names its files relative to itself, so
-both Cargo products embed the same bytes. Missing files fail a requested UI build.
+both Cargo products embed the same bytes. The command builds the assets twice and fails
+if any byte differs. A requested UI build also fails when a listed file or the list is
+missing. A list without the index page is refused where it is written and, in the
+rewrite, again at compile time. To start the binary alone in a new folder and check what it
+serves, run
+
+```sh
+cargo test --manifest-path rattle/rust/Cargo.toml --locked -p exograph --features ui --test ui_package
+```
+
+`EXOGRAPH_UI_TEST_BIN=<absolute path>` checks another binary, such as the release.
 Cargo without `ui` and the Rattle build of the dialect serve the API and a page
 explaining how to build the frontend. The separate native implementation under
 `rattle/rt` is outside this decision.
@@ -29,6 +38,29 @@ works if there is no opener or the build cannot spawn processes.
 Use `exograph serve --root <dir> --http <addr> --ui` for hosted access with an
 issued credential. Omitting `--ui` leaves the MCP server and credential exchange
 alone.
+
+## Cargo-only edges
+
+Rattle compiles only `src/**`, with every Cargo feature off, and its std starts no
+processes. These parts of the Inspector therefore exist only in the Cargo build:
+
+| Edge | Cargo feature | Without it |
+|---|---|---|
+| The frontend's files, taken by `include!` and `include_bytes!` from `ui/dist/embed.rs` | `ui`, off by default | a `GET` or `HEAD` of `/index.html`, or of a path whose last part has no dot, answers with a page that says how to build the UI (not under `/api`, `/mcp` or `/credential`); other files are not found; the log says so at startup, and the API is served in full |
+| Starting the platform's browser opener for `--open` | `browser`, on by default | the log says that this build cannot launch a browser, and the printed link works |
+| Stopping on a signal, from `rattle/rust/platform` (the [two mains](../../rattle/rust/crates/exograph/NOTES.md)) | none | a signal ends the process at once, without the server's own shutdown |
+| Tests that start the built program (`crates/exograph/tests/ui.rs`, and the root's `tests/ui_*.rs` through `EXOGRAPH_UI_TEST_BIN`) | none | the routes are still tested in `src/`, over the fixture host |
+
+Building with `ui` before `ui/dist/embed.rs` exists is a compile error that names the
+file. `cargo build -p exograph --no-default-features` leaves the opener out. The two
+features are independent.
+
+## Testing a handler
+
+`exo_cli/src/api/fixture.rs` is a host for one handler: a root with two people and an
+agent, issued credentials, and tools that record who called them and in which session.
+It opens no socket and indexes nothing. It sends a request through the dispatcher, as
+`exograph ui` or as `serve --http --ui`, so a route is tested with its admission.
 
 ## Integration
 

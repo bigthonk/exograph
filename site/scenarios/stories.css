@@ -1,0 +1,99 @@
+.band {
+  max-width: 960px;
+  padding-block: clamp(24px, 5vw, 48px);
+}
+
+.top {
+  gap: 6px;
+  padding-block: 12px;
+}
+
+.top .button {
+  min-height: 44px;
+  padding-inline: 14px;
+}
+
+nav {
+  margin-block: 22px;
+  gap: 0 24px;
+}
+
+nav a[aria-current="true"] {
+  color: var(--ink);
+  font-weight: 700;
+  text-decoration: underline 4px var(--thread);
+}
+
+article {
+  padding: clamp(20px, 5vw, 44px);
+  border-radius: 16px;
+}
+
+#by {
+  margin-top: 1.6rem;
+  color: var(--thread);
+  font-weight: 700;
+}
+
+blockquote {
+  margin: 12px 0 0;
+  padding: 16px 20px;
+  background: var(--paper);
+  color: var(--on-paper);
+  border-radius: 8px;
+  border-left: 6px solid var(--thread);
+  font-size: 1.15rem;
+  overflow-wrap: anywhere;
+}
+
+.actions {
+  align-items: center;
+}
+
+button {
+  cursor: pointer;
+  font: inherit;
+}
+
+.field [hidden] {
+  display: none;
+}
+
+input {
+  margin-top: 12px;
+  width: 100%;
+  padding: 10px;
+  font: inherit;
+}
+
+@media (max-width: 540px) {
+  body, blockquote {
+    font-size: 1rem;
+  }
+
+  h1 {
+    font-size: 2rem;
+  }
+
+  h2 {
+    font-size: 1.55rem;
+  }
+
+  nav {
+    margin-block: 12px;
+    gap: 0 16px;
+  }
+
+  .small, #by {
+    font-size: 0.87rem;
+  }
+
+  p, #by, .actions {
+    margin-top: 12px;
+  }
+
+  .field .button {
+    min-height: 44px;
+    padding: 6px 12px;
+  }
+}
