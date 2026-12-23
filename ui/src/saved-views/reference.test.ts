@@ -20,6 +20,8 @@ const view: View = {
     folder: topFolder(focus.path),
     note: focus.path,
     line: '0123456789ab',
+    compare: null,
+    source: null,
     asOf: '2026-12-10T00:00:00Z',
     live: true,
   },

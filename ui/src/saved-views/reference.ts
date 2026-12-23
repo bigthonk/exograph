@@ -259,6 +259,8 @@ async function resolveOnce(
       folder: vaults.has(vaultKey) && folder ? folder : null,
       note: note?.path ?? null,
       line: lineId,
+      compare: null,
+      source: null,
       asOf,
       live: p.get('live') === '1',
     },

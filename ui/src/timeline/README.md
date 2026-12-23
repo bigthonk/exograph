@@ -116,5 +116,7 @@ what could have been known is specified, not built, in
 - A note longer than one `read` (2,000 lines) is compared over what was read, and the sheet
   says so: a change whose earlier line is further down is not listed. A replacement
   further down, of a line that was read, is read from its own lines.
+- A saved view (`src/saved-views`) is of the map: it holds no comparison, and opening one
+  closes the sheet.
 - While the sheet is open the map and its panels are inert. Close it to choose another note
   or line; the next and previous change are in the sheet.

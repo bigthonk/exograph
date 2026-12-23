@@ -826,6 +826,9 @@ function LiveAtlas({ restored }: { restored: Restored | null }) {
               folder: loc.folder,
               note: selected?.note.path ?? null,
               line: selectedLine,
+              // A saved view is of the map: it holds no comparison (src/timeline).
+              compare: null,
+              source: null,
               asOf,
               live,
             },
