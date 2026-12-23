@@ -1,0 +1,13 @@
+[package]
+name = "exo_compat"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Plays and records the compatibility fixtures (fixtures/compat/). Only cargo builds it."
+
+[dependencies]
+exo_hash = { path = "../crates/exo_hash" }
+exo_json = { path = "../crates/exo_json" }
+
+[lints]
+workspace = true

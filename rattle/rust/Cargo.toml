@@ -1,11 +1,12 @@
 # The Rust-dialect rewrite. Every crate in crates/ is written in Rattle's Rust dialect
 # (.rs files, std only), so cargo can build and test it on any machine, and Bazel with the
 # Rattle compiler builds it proved on x86-64 Linux (MODULE.bazel). platform/ is cargo only:
-# what the program cargo builds can do and Rattle's std cannot (CONVENTIONS.md). This
-# workspace is separate from the Rust implementation at the repository root.
+# what the program cargo builds can do and Rattle's std cannot (CONVENTIONS.md). So is
+# compat/, which compares the programs with fixtures/compat/; it starts them, and needs
+# Linux and git. This workspace is separate from the Rust implementation at the repository root.
 [workspace]
 resolver = "3"
-members = ["crates/*", "platform"]
+members = ["compat", "crates/*", "platform"]
 
 # The version of Exograph, in this one place for everything cargo builds: `exograph
 # --version`, `serverInfo` and `status` (exo_cli's VERSION), and the archives of

@@ -1,0 +1,301 @@
+blob
+mark :1
+data 261
+#include "checksum.h"
+
+static unsigned step(unsigned sum, char c) {
+    return sum * 31 + (unsigned char)c;
+}
+
+unsigned checksum(const char *text) {
+    unsigned sum = CHECKSUM_SEED;
+    while (*text) {
+        sum = step(sum, *text++);
+    }
+    return sum;
+}
+
+blob
+mark :2
+data 161
+#ifndef CHECKSUM_H
+#define CHECKSUM_H
+
+#define CHECKSUM_SEED 7
+
+typedef struct {
+    unsigned value;
+} checksum_t;
+
+unsigned checksum(const char *text);
+
+#endif
+
+blob
+mark :3
+data 395
+#include <vector>
+#include "../c/checksum.h"
+
+namespace acme {
+
+template <typename T>
+class Pool {
+public:
+    void put(T item) { items_.push_back(item); }
+    std::size_t size() const { return items_.size(); }
+
+private:
+    std::vector<T> items_;
+};
+
+unsigned fingerprint(const char *name) {
+    Pool<int> pool;
+    pool.put(1);
+    return checksum(name) + pool.size();
+}
+
+}  // namespace acme
+
+blob
+mark :4
+data 339
+using System;
+
+namespace Acme.Billing
+{
+    public interface IInvoice { decimal Total { get; } }
+
+    public record Invoice(decimal Net) : IInvoice
+    {
+        public decimal Total => Net * 1.2m;
+    }
+
+    public static class Printer
+    {
+        public static void Print(IInvoice invoice) => Console.WriteLine(invoice.Total);
+    }
+}
+
+blob
+mark :5
+data 211
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><PackageId>Acme.Billing</PackageId></PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Grpc.Net.Client" Version="2.62.0" />
+  </ItemGroup>
+</Project>
+
+blob
+mark :6
+data 134
+module example.test/acme/services/go
+
+go 1.22
+
+require (
+	github.com/spf13/cobra v1.8.0
+	google.golang.org/grpc v1.63.0 // indirect
+)
+
+blob
+mark :7
+data 516
+package main
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+
+	"google.golang.org/grpc"
+)
+
+// Client posts entries to the ledger.
+type Client struct {
+	conn *grpc.ClientConn
+	Name string
+}
+
+// Post sends one entry.
+func (c *Client) Post(ctx context.Context, cents int64) error {
+	return c.conn.Invoke(ctx, "/acme.ledger.v1.Ledger/PostEntry", cents, nil)
+}
+
+func health(w http.ResponseWriter, r *http.Request) {
+	fmt.Fprintln(w, "ok")
+}
+
+func main() {
+	http.HandleFunc("/status", health)
+	http.ListenAndServe(":9090", nil)
+}
+
+blob
+mark :8
+data 313
+<project>
+  <groupId>test.example.acme</groupId>
+  <artifactId>statements</artifactId>
+  <version>3.1.0</version>
+  <dependencies>
+    <dependency>
+      <groupId>org.springframework</groupId>
+      <artifactId>spring-web</artifactId>
+      <version>6.1.0</version>
+    </dependency>
+  </dependencies>
+</project>
+
+blob
+mark :9
+data 505
+package acme;
+
+import java.util.List;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+public class Statements {
+    private final Printer printer = new Printer();
+
+    @GetMapping("/statements/{id}")
+    public String one(String id) {
+        return printer.print(List.of(id));
+    }
+
+    static class Printer {
+        String print(List<String> ids) {
+            return String.join("\n", ids);
+        }
+    }
+}
+
+blob
+mark :10
+data 104
+syntax = "proto3";
+package acme.mailer.v1;
+import "proto/ledger.proto";
+message Mail { string to = 1; }
+
+blob
+mark :11
+data 117
+Gem::Specification.new do |s|
+  s.name = "acme_mailer"
+  s.version = "0.3.0"
+  s.add_dependency "mail", "~> 2.8"
+end
+
+blob
+mark :12
+data 312
+require "net/http"
+require_relative "template"
+
+module Acme
+  class Mailer
+    LEDGER = "http://ledger.example.test"
+
+    def deliver(account)
+      body = Net::HTTP.get(URI("#{LEDGER}/api/entries"))
+      Template.new(body).render(account)
+    end
+
+    def self.default
+      @default ||= new
+    end
+  end
+end
+
+blob
+mark :13
+data 152
+module Acme
+  class Template
+    def initialize(text)
+      @text = text
+    end
+
+    def render(name)
+      "Dear #{name}: #{@text}"
+    end
+  end
+end
+
+reset refs/heads/main
+commit refs/heads/main
+mark :14
+author Ben Okoro <ben@example.test> 1771200000 +0000
+committer Ben Okoro <ben@example.test> 1771200000 +0000
+data 26
+Gather the small services
+M 100644 :1 c/checksum.c
+M 100644 :2 c/checksum.h
+M 100644 :3 cpp/pool.cpp
+M 100644 :5 csharp/Billing.csproj
+M 100644 :4 csharp/Billing.cs
+M 100644 :6 go/go.mod
+M 100644 :7 go/main.go
+M 100644 :8 java/pom.xml
+M 100644 :9 java/src/main/java/acme/Statements.java
+M 100644 :10 proto/mailer.proto
+M 100644 :11 ruby/acme_mailer.gemspec
+M 100644 :12 ruby/lib/mailer.rb
+M 100644 :13 ruby/lib/template.rb
+
+blob
+mark :15
+data 261
+#include "checksum.h"
+
+static unsigned step(unsigned sum, char c) {
+    return sum * 33 + (unsigned char)c;
+}
+
+unsigned checksum(const char *text) {
+    unsigned sum = CHECKSUM_SEED;
+    while (*text) {
+        sum = step(sum, *text++);
+    }
+    return sum;
+}
+
+commit refs/heads/main
+mark :16
+author Ada Fixture <ada@example.test> 1771462801 +0000
+committer Ada Fixture <ada@example.test> 1771462801 +0000
+data 41
+Use 33 as every other checksum here does
+from :14
+M 100644 :15 c/checksum.c
+
+blob
+mark :17
+data 153
+module Acme
+  class Template
+    def initialize(text)
+      @text = text
+    end
+
+    def render(name)
+      "Hello #{name}: #{@text}"
+    end
+  end
+end
+
+commit refs/heads/main
+mark :18
+author Cleo Marsh <cleo@example.test> 1771725602 +0000
+committer Cleo Marsh <cleo@example.test> 1771725602 +0000
+data 46
+Greet less stiffly
+
+assisted-by: aider:gpt-4o
+from :16
+M 100644 :17 ruby/lib/template.rb
+
