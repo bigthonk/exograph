@@ -114,6 +114,16 @@
    "what": "Exchanges are checked and counted under one lock.",
    "not_recorded": "It takes exchanges that overlap."
   },
+  "exo_mcp/11": {
+   "kind": "deliberate",
+   "what": "A tool panic in a Cargo build ends stdio or returns a generic internal error over HTTP.",
+   "not_recorded": "No fixture makes a tool panic."
+  },
+  "exo_mcp/12": {
+   "kind": "deliberate",
+   "what": "For duplicate request IDs, cancellation selects the last matching request retained for replay.",
+   "not_recorded": "No fixture has two outstanding requests with the same ID."
+  },
   "exo_tools/1": {
    "kind": "gap",
    "issue": 348,
