@@ -1,0 +1,560 @@
+#!/usr/bin/env python3
+"""Save one decision from the terminal: look, confirm, write, read back.
+
+    python3 examples/capture/capture.py --root <root> --as person:<you> \\
+        --note decisions/launch.md --title "Juniper launch" \\
+        --i-decided "planning call, 21 December" The Juniper launch moves to Friday
+
+The client starts `exograph serve` and calls `status`, `read` and `note_append` as they
+are. It shows who is writing, where the line goes, its category, what it rests on and
+the line itself, and writes only after a typed `yes`. Then a second server process
+reads the line back. README.md says what each step is for.
+
+Python 3.9 or later, standard library only.
+"""
+import argparse
+import datetime
+import difflib
+import json
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+CLIENT = {"name": "capture-example", "version": "1"}
+REVIEWS = ("supersedes", "superseded", "endorsed", "contradiction")   # they point at a line someone wrote
+SHOWN = 20          # lines of a changed note shown before the question is asked again
+PAGE = 400          # lines of a note asked for at once: `read`'s own default
+
+
+class Stop(Exception):
+    """This client did not write, and says why."""
+
+
+class NoAnswer(Exception):
+    """The server gave no usable answer: it ended, hung, or sent something else."""
+
+
+class Session:
+    """One MCP session with `exograph serve` over stdio, as one person. A request with no
+    answer within `timeout` seconds stops the server."""
+
+    def __init__(self, binary, root, who, timeout):
+        self.timeout, self.last_id = timeout, 0
+        self.errors = tempfile.TemporaryFile()
+        try:
+            # An argument array: no shell reads the root, the name or anything else.
+            self.proc = subprocess.Popen([binary, "serve", "--root", root, "--as", who],
+                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.errors)
+        except OSError as why:
+            self.errors.close()
+            raise NoAnswer("cannot start %s: %s" % (binary, why)) from None
+        try:
+            self._request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": CLIENT})
+            self._send({"method": "notifications/initialized"})
+        except BaseException:
+            self.stop()
+            raise
+
+    def _send(self, message):
+        self.proc.stdin.write(json.dumps({"jsonrpc": "2.0", **message}).encode() + b"\n")
+        self.proc.stdin.flush()
+
+    def _request(self, method, params):
+        self.last_id += 1
+        timer = threading.Timer(self.timeout, self.proc.kill)
+        timer.start()
+        try:
+            self._send({"id": self.last_id, "method": method, "params": params})
+            for line in iter(self.proc.stdout.readline, b""):
+                answer = json.loads(line)
+                if isinstance(answer, dict) and answer.get("id") == self.last_id and "method" not in answer:
+                    if not isinstance(answer.get("result"), dict):
+                        raise NoAnswer("%s: %s" % (method, json.dumps(answer.get("error"))))
+                    return answer["result"]
+        except (OSError, ValueError) as why:
+            raise NoAnswer("%s: %s" % (method, why)) from None
+        finally:
+            timer.cancel()
+        self.errors.seek(0)
+        said = self.errors.read().decode(errors="replace").strip().splitlines()
+        raise NoAnswer("exograph serve ended%s" % (": " + said[-1] if said else ""))
+
+    def call(self, tool, **args):
+        """(ok, body): the tool's structured answer, never its text."""
+        result = self._request("tools/call", {"name": tool, "arguments": args})
+        body, ok = result.get("structuredContent"), not result.get("isError", False)
+        if not isinstance(body, dict) or (not ok and not isinstance(body.get("error"), dict)):
+            raise NoAnswer("%s: an answer with no structured content" % tool)
+        return ok, body
+
+    def close(self):
+        """Ends the session as a client does, by closing the server's input."""
+        try:
+            self.proc.stdin.close()
+            self.proc.wait(timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        self.stop()
+
+    def stop(self):
+        """Ends the server now. Nothing it was doing goes on afterwards."""
+        self.proc.kill()
+        self.proc.wait()
+        for pipe in (self.proc.stdin, self.proc.stdout, self.errors):
+            try:
+                pipe.close()
+            except OSError:
+                pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, *_):
+        # After an error or an interrupt the server is not waited for.
+        self.close() if kind is None else self.stop()
+
+
+def read(session, wait, **args):
+    """One `read`. None when there is no such note. A root's first index takes a moment."""
+    deadline = time.monotonic() + wait
+    while True:
+        ok, body = session.call("read", **args)
+        if ok:
+            return body
+        error = body["error"]
+        if error.get("code") == "not_found":
+            return None
+        if error.get("code") != "not_indexed" or time.monotonic() > deadline:
+            raise Stop("read %s: %s" % (args["note"], error.get("message")))
+        time.sleep(0.2)
+
+
+def lines_of(text):
+    """The lines of a text as the server numbers them: ended by a line feed, nothing else."""
+    lines = text.split("\n")
+    return lines[:-1] if lines[-1] == "" else lines
+
+
+def whole(session, wait, vault, note):
+    """A whole note: its path, checksum and text by line. None if there is none. The text
+    is asked for alone, page by page, and in smaller pages when one comes shortened."""
+    args, text, size, end, checksum = {"note": note}, [], PAGE, None, None
+    while True:
+        body = read(session, wait, vault=vault, **args)
+        if body is None and checksum is None:
+            return None
+        if body is None or checksum not in (None, body["loc"]["checksum"]):
+            raise Stop("%s changed while it was being read; try again" % note)
+        path, checksum = body["loc"]["note"], body["loc"]["checksum"]
+        if body.get("cut"):
+            size //= 2
+            if size == 0:
+                raise Stop("line %d of %s is too long for this client to read" % (len(text) + 1, path))
+        else:
+            text += lines_of(body["text"])
+            if body["truncated"]:
+                end = body["next"][1]
+            served = body["loc"].get("lines")       # absent when the answer is the whole note
+            if served and len(text) != served[1]:
+                raise Stop("%s did not come line by line as its numbers say" % path)
+            if end is None or len(text) >= end:
+                return {"path": path, "vault": body["loc"]["vault"], "checksum": checksum, "text": text}
+        # Until an answer says where the note ends, it is asked for from the top in fewer lines.
+        args = {"note": path, "max_lines": size} if end is None else {
+            "note": path, "lines": [len(text) + 1, min(len(text) + size, end)]}
+
+
+def typed(session, wait, note, number):
+    """The typed line at one line number of a note that was just read, or None."""
+    if not 1 <= number <= len(note["text"]):
+        return None
+    body = read(session, wait, vault=note["vault"], note=note["path"], lines=[number, number], verbosity="detailed")
+    if body is None or body["loc"]["checksum"] != note["checksum"]:
+        return None
+    for line in body.get("lines") or []:
+        if line["loc"]["lines"][0] == number:
+            return dict(line, text=note["text"][number - 1])
+    return None
+
+
+def note_at(session, wait, vault, path):
+    """The note at exactly this path, or None. `read` also takes titles; a path is asked for."""
+    note = whole(session, wait, vault, path)
+    return note if note and note["path"] == path and note["vault"] == vault else None
+
+
+# ---- what the person is shown before anything is written
+
+
+def identify(session, who):
+    """Who the server says is writing, and where they may write."""
+    ok, body = session.call("status", verbosity="detailed")
+    if not ok:
+        raise Stop("status: %s" % body["error"].get("message"))
+    server, author = body["server"], body.get("author") or {}
+    if server.get("chain") != [who] or author.get("chain") != [who] or author.get("kind") != "human":
+        raise Stop("the server says this session is %s, not %s alone"
+                   % (" > ".join(server.get("chain") or ["nobody"]), who))
+    return {"author": author, "write_vaults": server.get("write_vaults") or []}
+
+
+def destination(me, who, asked):
+    """The vault to write to: the person's own unless they named another."""
+    vault = asked or "person/" + who.split(":")[1]
+    if vault not in me["write_vaults"]:
+        raise Stop("%s cannot write to %s. Vaults you can write to: %s"
+                   % (who, vault, ", ".join(me["write_vaults"]) or "none"))
+    return vault
+
+
+def shared_with(vault):
+    kind = vault.split("/")[0]
+    if kind == "person":
+        return "your private vault"
+    return "SHARED with %s" % ("the whole organisation" if kind == "org" else "everyone who reads %s" % vault)
+
+
+def evidence(session, wait, vault, args):
+    """What the line rests on: a source of that vault, read now, or the person's own word."""
+    if args.i_decided is not None:
+        return {"unsourced": args.i_decided}
+    deadline = time.monotonic() + wait
+    while True:
+        source = whole(session, wait, vault, args.source)
+        # A title is looked up in the index, which a new root is still building. A path is not.
+        if source is not None or args.source.endswith(".md") or time.monotonic() > deadline:
+            break
+        time.sleep(0.2)
+    if source is None:
+        raise Stop("no source %r in %s. A source is a file under sources/ of the vault the line goes to"
+                   % (args.source, vault))
+    if not source["path"].startswith("sources/"):
+        raise Stop("%s is a note, not a source: a source is a file under sources/, which nothing edits"
+                   % source["path"])
+    said = [l for l in source["text"] if args.at and re.match(re.escape(args.at) + r"\b", l)]
+    if args.at and not said:
+        raise Stop("%s has no line that starts with %s" % (source["path"], args.at))
+    return {"source": {"title": args.source, **({"at": args.at} if args.at else {})},
+            "path": source["path"], "said": said, "length": len(source["text"])}
+
+
+def rendered(author, plan, day):
+    """The line as contract 4.2 writes it; the server's own copy is compared with it afterwards."""
+    if "unsourced" in plan["evidence"]:
+        proof = " (unsourced - owner fiat, %s)" % plan["evidence"]["unsourced"]
+    else:
+        source = plan["evidence"]["source"]
+        proof = " src:[[%s]]%s" % (source["title"], " @" + source["at"] if "at" in source else "")
+    return "- [%s] %s #stated (by:%s@%s %s)%s (%s)" % (
+        plan["category"], plan["text"], author["actor"].split(":")[1], author["id"], day, proof, plan["date"])
+
+
+def show(say, who, me, plan, note, title):
+    author, proof = me["author"], plan["evidence"]
+    say("")
+    say("  Acting as    %s (%s), author id %s" % (who, author["kind"], author["id"]))
+    say("               The server takes this name from --as on this machine: identity %s, no login."
+        % author["identity_trust"])
+    say("  Destination  %s, %s" % (plan["vault"], shared_with(plan["vault"])))
+    if note is None:
+        say("  Note         %s, a new note titled \"%s\"" % (plan["note"], title))
+    else:
+        say("  Note         %s, an existing note of %d lines (%s)" % (plan["note"], len(note["text"]), note["checksum"][:19]))
+        say("               The line is added to its observations. No existing line changes.")
+        if title:
+            say("               --title is not used: the note is already there.")
+    say("  Category     %s" % plan["category"])
+    if "unsourced" in proof:
+        say("  Source       none: your own decision, on your word. Said at: %s" % proof["unsourced"])
+    else:
+        at = proof["source"].get("at")
+        say("  Source       %s in %s%s" % (proof["path"], plan["vault"],
+                                           ", at %s:" % at if at else ", %d lines, no place cited" % proof["length"]))
+        for line in proof["said"]:
+            say("               %s" % line)
+    say("  Line         %s" % plan["line"])
+    say("")
+
+
+def show_change(say, path, before, after):
+    """What is in the note now that was not there when the person said yes."""
+    say("")
+    say("%s changed after you were shown it. Nothing was written." % path)
+    if after is None:
+        say("It is no longer there.")
+        return
+    diff = [l for l in difflib.unified_diff(before["text"] if before else [], after["text"], n=0, lineterm="")
+            if not l.startswith(("---", "+++", "@@"))]
+    say("It is there now, with these lines:" if before is None else "What changed ('+' added, '-' removed):")
+    if not diff:
+        say("  (no line reads differently: only line ends or the end of the file changed)")
+    for line in diff[:SHOWN]:
+        say("  %s %s" % (line[0], line[1:]))
+    if len(diff) > SHOWN:
+        say("  ... and %d more lines" % (len(diff) - SHOWN))
+
+
+def confirmed(say, question):
+    """True only for a typed `yes`. The end of the input is not a yes."""
+    say("%s Type yes to write it, anything else to cancel: " % question, end="")
+    return sys.stdin.readline().strip() == "yes"
+
+
+# ---- the write, and the look afterwards
+
+
+def request(plan, note, title):
+    line = {"category": plan["category"], "text": plan["text"], "provenance": "stated", "date": plan["date"]}
+    if "unsourced" in plan["evidence"]:
+        line["unsourced"] = plan["evidence"]["unsourced"]
+    else:
+        line["sources"] = [plan["evidence"]["source"]]
+    args = {"vault": plan["vault"], "note": plan["note"], "observations": [line], "verbosity": "detailed"}
+    # The checksum is that of the note the person was shown: a note changed since then is refused.
+    args.update({"title": title} if note is None else {"expected_checksum": note["checksum"]})
+    return args
+
+
+def moved(error, note):
+    """Whether a refusal says the note is not as it was shown: changed, made meanwhile, or gone."""
+    code = error.get("code")
+    return (code == "stale_checksum" or (note is None and code == "invalid_argument" and error.get("field") == "title")
+            or (note is not None and code == "not_found"))
+
+
+def unstamped(line):
+    """A line without the author id and the day of its stamp, which are the server's to choose."""
+    return re.sub(r"\(by:([a-z0-9-]+)@[0-9a-f]{8} \d{4}-\d\d-\d\d\)", r"(by:\1)", line)
+
+
+def locate(after, before, plan, answer):
+    """The number of the line just written, in a note's text as another client read it.
+    With an answer it is the number the server gave. Without one, it is the last line that
+    is the line confirmed, if the note has one more of those than it had."""
+    text = after["text"] if after else []
+    if answer is not None:
+        number = answer["written"][0]["line"]
+        return number if isinstance(number, int) and 1 <= number <= len(text) else None
+    want, old = unstamped(plan["line"]), before["text"] if before else []
+    same = [n for n, line in enumerate(text, 1) if unstamped(line) == want]
+    return same[-1] if len(same) > sum(unstamped(line) == want for line in old) else None
+
+
+def read_back(args, plan, before, answer):
+    """The line as a second client finds it, typed and with its text: another server
+    process as the same person, started after the first one ended. None only when the
+    write got no answer and the note's text does not hold the line. Stops when it cannot
+    tell, as when the text has the line and the index does not have it yet."""
+    deadline = time.monotonic() + args.wait
+    while True:
+        with Session(args.binary, args.root, args.who, args.timeout) as second:
+            after = note_at(second, args.wait, plan["vault"], plan["note"])
+            number = locate(after, before, plan, answer)
+            line = typed(second, args.wait, after, number) if number else None
+        if line and answer is not None and line["loc"].get("line_id") != answer["written"][0]["line_id"]:
+            line = None
+        if line:
+            return line
+        if number is None and answer is None:
+            return None
+        if time.monotonic() > deadline:
+            raise Stop("it finds no line %s in %s with %s" % (
+                number or answer["written"][0]["line"], plan["note"],
+                "the id the server answered with" if answer else "an id, though the text is there"))
+        time.sleep(0.5)
+
+
+def receipt(args, plan, author, line, answer):
+    """What was written, from the second client's reading, and how it differs from what
+    the server answered and from what the person confirmed."""
+    loc = line["loc"]
+    out = {"outcome": "written", "answered": answer is not None, "vault": loc["vault"], "note": loc["note"],
+           "line": loc["lines"][0], "line_id": loc["line_id"], "write_id": line.get("write_id"),
+           "author": line["author"], "text": line["text"], "read_back": {"as": args.who}}
+    differs = []
+    if answer is not None:
+        told = {"vault": answer.get("vault"), "note": answer.get("note"), "author": answer.get("author"),
+                "text": (answer.get("text") or [None])[0], "write_id": answer.get("write_id")}
+        differs += ["the %s the server answered with is not the one read back" % k for k, v in told.items() if out[k] != v]
+    if (loc["vault"], loc["note"]) != (plan["vault"], plan["note"]):
+        differs.append("it is in %s %s, not where you were shown" % (loc["vault"], loc["note"]))
+    if line["author"].get("chain") != [args.who] or line["author"].get("id") != author["id"]:
+        differs.append("its author is %s (%s), not the one you were shown"
+                       % (" > ".join(line["author"].get("chain") or []), line["author"].get("id")))
+    if unstamped(line["text"]) != unstamped(plan["line"]):
+        differs.append("its text is not the line you were shown")
+    return dict(out, differs=differs)
+
+
+def run(args, say, progress):
+    who, title = args.who, args.title
+    with Session(args.binary, args.root, who, args.timeout) as first:
+        me = identify(first, who)
+        plan = {"vault": destination(me, who, args.vault), "note": args.note, "category": args.category,
+                "text": args.text, "date": args.date or datetime.date.today().isoformat()}
+        plan["evidence"] = evidence(first, args.wait, plan["vault"], args)
+        note = note_at(first, args.wait, plan["vault"], plan["note"])
+        question = "Write this line?"
+        say("Nothing is written until you type yes.")
+        while True:
+            if note is None and not title:
+                raise Stop("there is no note %s in %s. Give --title to make it" % (plan["note"], plan["vault"]))
+            plan["line"] = rendered(me["author"], plan, datetime.date.today().isoformat())
+            show(say, who, me, plan, note, title)
+            try:
+                if not confirmed(say, question):
+                    say("\nCancelled. Nothing was written.")
+                    return 1, {"outcome": "cancelled"}
+            except KeyboardInterrupt:
+                say("\nCancelled. Nothing was written.")
+                return 1, {"outcome": "cancelled"}
+            answer = None
+            progress["sent"] = True
+            try:
+                ok, body = first.call("note_append", **request(plan, note, title))
+                if ok and len(body.get("written") or []) != 1:
+                    raise NoAnswer("an answer without the one line it wrote")
+            except (NoAnswer, KeyboardInterrupt) as why:
+                first.stop()        # so that nothing is written after the look below
+                say("\nNo answer to the write (%s). Looking at the note with a second client." % (str(why) or "interrupted"))
+                break
+            if ok:
+                answer = body
+                break
+            if not moved(body["error"], note):
+                # Every refusal with a contract code comes before anything is written; `internal` may not.
+                if body["error"].get("code") == "internal":
+                    first.stop()
+                    say("\nThe server failed during the write: %s. Looking at the note with a second client."
+                        % body["error"].get("message"))
+                    break
+                progress["sent"] = False
+                raise Stop("you were asked, and the server refused the line: %s" % body["error"].get("message"))
+            progress["sent"] = False
+            was, note = note, note_at(first, args.wait, plan["vault"], plan["note"])
+            if (was is None) == (note is None) and (note is None or note["checksum"] == was["checksum"]):
+                raise Stop("the server refused the write (%s), but the note reads as it did"
+                           % body["error"].get("message"))
+            show_change(say, plan["note"], was, note)
+            question = "Write this line to the note as it is now?"
+    try:
+        line = read_back(args, plan, note, answer)
+    except (Stop, NoAnswer, KeyboardInterrupt) as why:
+        say("\nIt is not known whether the line can be read: a second client could not confirm it (%s)."
+            % (str(why) or "interrupted"))
+        if answer is not None:
+            say("The server answered that it wrote line %d of %s in %s, line id %s."
+                % (answer["written"][0]["line"], answer.get("note"), answer.get("vault"), answer["written"][0]["line_id"]))
+        say("Read %s in %s before you try again." % (plan["note"], plan["vault"]))
+        return 3, {"outcome": "unknown", "reason": str(why) or "interrupted", "answer": answer}
+    if line is None:
+        say("The second client read the note, and the line is not in it. Nothing was written.")
+        return 1, {"outcome": "not_written", "reason": "no answer to the write, and the line is not in the note"}
+    out = receipt(args, plan, me["author"], line, answer)
+    author = out["author"]
+    say("\nWritten%s, and read back by a second client." % ("" if out["answered"] else " (the write itself got no answer)"))
+    say("")
+    say("  Author       %s (%s), author id %s, identity %s"
+        % (" > ".join(author["chain"]), author["kind"], author["id"], author["identity_trust"]))
+    say("  Vault        %s" % out["vault"])
+    say("  Note         %s, line %d" % (out["note"], out["line"]))
+    say("  Line id      %s" % out["line_id"])
+    say("  Write id     %s" % out["write_id"])
+    say("  Line         %s" % out["text"])
+    say("  Read back    by a new session as %s, %s" % (
+        who, "by the line id the server answered with" if out["answered"] else "as the one new line with this text"))
+    for difference in out["differs"]:
+        say("  DIFFERENT    %s" % difference)
+    return (3 if out["differs"] else 0), out
+
+
+def arguments(argv):
+    p = argparse.ArgumentParser(
+        description="Save one decision as yourself: shown first, written only after a typed yes, then read back.",
+        epilog="The line is always #stated, by you. Nothing is added to your words.")
+    p.add_argument("--root", required=True, help="the Exograph root")
+    p.add_argument("--as", dest="who", required=True, metavar="person:<name>", help="who you are, as the root's config names you")
+    p.add_argument("--binary", default="exograph", help="the exograph program (default: exograph on PATH)")
+    p.add_argument("--vault", help="where the line goes (default: your private vault, person/<name>); "
+                                   "a shared vault only if you name it")
+    p.add_argument("--note", required=True, help="the note's path in the vault, such as decisions/launch.md")
+    p.add_argument("--title", help="the title of the note, to make a new one")
+    p.add_argument("--category", default="decision", help="decision (the default), rule, fact, ...")
+    proof = p.add_mutually_exclusive_group()
+    proof.add_argument("--source", metavar="TITLE", help="a source under sources/ of that vault that says so")
+    proof.add_argument("--i-decided", metavar="WHERE", help="it is your own decision or rule, with no source: where you said it")
+    p.add_argument("--at", metavar="m<number>", help="the message of the source that says so; it is shown to you")
+    p.add_argument("--date", help="when it was said or became true (default: today)")
+    p.add_argument("--json", action="store_true", help="print the outcome as one JSON object; what you are shown goes to standard error")
+    p.add_argument("--timeout", type=float, default=60, help="seconds to wait for one answer of the server (default: 60)")
+    p.add_argument("--wait", type=float, default=10, help="seconds to wait for a new root's index (a source's title is looked up there), and for the line to be read back (default: 10)")
+    p.add_argument("text", nargs="+", help="the line, in your words")
+    args = p.parse_args(argv)
+    args.text = " ".join(args.text).strip()
+    for name in ("title", "source", "i_decided"):
+        if getattr(args, name) is not None:
+            setattr(args, name, getattr(args, name).strip())
+    if not re.fullmatch(r"person:[a-z0-9][a-z0-9-]*", args.who):
+        p.error("--as takes person:<name>: this client writes for a person at the terminal, not for an agent")
+    if args.vault and not re.fullmatch(r"org|(team|person|agent)/[a-z0-9][a-z0-9-]*", args.vault):
+        p.error("--vault takes org, team/<name> or person/<name>")
+    parts = args.note.split("/")
+    if (not args.note.endswith(".md") or "\\" in args.note or parts[0] == "sources"
+            or any(part in ("", ".", "..") or part.startswith((".", "-")) for part in parts)):
+        p.error("--note takes a path inside the vault that ends in .md, such as decisions/launch.md, "
+                "with no '.', '..' or empty part, and not under sources/")
+    if not re.fullmatch(r"[a-z][a-z0-9_-]*", args.category) or args.category == "x":
+        p.error("--category takes a lowercase word, such as decision, rule or fact")
+    if args.category in REVIEWS:
+        p.error("--category %s reviews a line someone wrote, and this client does not say who agrees "
+                "with whom. Use note_append itself, or the web UI" % args.category)
+    if args.source is None and args.i_decided is None:
+        p.error("give --source or --i-decided: a line needs a source that says so, or your word that you decided it")
+    if args.i_decided is not None and args.category not in ("decision", "rule"):
+        p.error("--i-decided is for a decision or rule of your own; a %s needs a --source" % args.category)
+    if args.at and (args.source is None or not re.fullmatch(r"m[0-9]+", args.at)):
+        p.error("--at takes m<number>, a message of --source")
+    if args.date and not re.fullmatch(r"[0-9]{4}(-[0-9]{2}(-[0-9]{2})?)?", args.date):
+        p.error("--date takes YYYY, YYYY-MM or YYYY-MM-DD")
+    if args.i_decided is not None and re.search(r"[()\[\]]", args.i_decided):
+        p.error("--i-decided takes where you said it, without brackets")
+    for name, value in (("the text", args.text), ("--title", args.title), ("--source", args.source), ("--i-decided", args.i_decided)):
+        if value is not None and (not value or "\n" in value or "\r" in value):
+            p.error("%s is one line, and not empty" % name)
+    return args
+
+
+def main(argv=None):
+    args = arguments(argv)
+
+    def say(text, end="\n"):
+        # Notes, sources and error messages hold what anyone wrote: nothing in them reaches
+        # the terminal as a control or an invisible character.
+        text = "".join(c if c.isprintable() or c == "\n" else c.encode("unicode_escape").decode() for c in text)
+        print(text, end=end, file=sys.stderr if args.json else sys.stdout, flush=True)
+    progress = {"sent": False}      # true from the moment the write is sent until it is refused
+    try:
+        code, out = run(args, say, progress)
+    except (Exception, KeyboardInterrupt) as why:
+        if not progress["sent"] and not isinstance(why, (Stop, NoAnswer, KeyboardInterrupt)):
+            raise       # an answer out of its contract, before anything was sent
+        if progress["sent"]:
+            say("\nStopped after the write was sent (%s). It is not known whether the line was written: "
+                "read the note before you try again." % (str(why) or "interrupted"))
+            code, out = 3, {"outcome": "unknown", "reason": str(why) or "interrupted"}
+        elif isinstance(why, KeyboardInterrupt):
+            say("\nInterrupted. Nothing was written.")
+            code, out = 1, {"outcome": "cancelled"}
+        else:
+            say("\nNot written: %s. Nothing was written." % why)
+            code, out = 1, {"outcome": "not_written", "reason": str(why)}
+    if args.json:
+        print(json.dumps(out, indent=1))
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
