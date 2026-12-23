@@ -106,6 +106,50 @@ class Texts(unittest.TestCase):
         self.assertEqual(draft.observation(item, {}, "Launch")["category"], "supersedes")
         self.assertEqual(draft.observation(item, {}, "Launch")["text"], "Support is back [[Launch#^ba9876543210]]")
 
+    def test_what_is_shown_is_compared_whole(self):
+        want = ["Decision  Friday", "  reason  not recorded", "  before    Thursday ^ID", "    reason    Support is back"]
+        text = "Decision  Friday\n  reason  not recorded\n  before    Thursday ^0123456789ab  \n    reason    Support is back\n"
+        self.assertEqual(run.whole("x", text, want), [])
+        # Thursday's reason shown under Friday too: every line asked for is still there, in order.
+        twice = text.replace("  reason  not", "  reason    Support is back\n  reason  not")
+        self.assertEqual(run.shown("x", twice, ["Decision Friday", "reason not recorded", "reason Support is back"]), [])
+        self.assertEqual(len(run.whole("x", twice, want)), 1)
+
+    def test_a_pin_in_a_text(self):
+        commit = "f70b2196e42f9d4929242d6da20b4a80449b0650"
+        scoped = "code://example.test/juniper/webhooks/src/@scope/retry.py@" + commit
+        self.assertEqual(draft.pin_of(scoped), (scoped, commit))        # an @ in the path is part of the path
+        self.assertEqual(draft.pin_of(scoped + ")."), (scoped, commit))
+        self.assertEqual(draft.pin_of("code://x/y/z/a.py@abc1234def."), ("code://x/y/z/a.py@abc1234def", "abc1234def"))
+        self.assertEqual(draft.pin_of("code://x/y/z/a.py@abc123)."), ("code://x/y/z/a.py@abc123", None))
+        self.assertEqual(draft.pin_of("code://x/y/z/a.py"), ("code://x/y/z/a.py", None))
+
+    def test_a_code_location(self):
+        """Shown as the anchor of 4.3, and compared field by field."""
+        commit = "f70b2196e42f9d4929242d6da20b4a80449b0650"
+        file = {"repo": "example.test/juniper/webhooks", "path": "src/a#b", "commit": commit}
+        symbol = {"repo": "example.test/juniper/webhooks", "path": "src/a", "symbol": "b", "commit": commit}
+        self.assertEqual(record.where(file), "code://example.test/juniper/webhooks/src/a%23b@" + commit)
+        self.assertEqual(record.where(symbol), "code://example.test/juniper/webhooks/src/a#b@" + commit)
+        self.assertEqual(record.where(dict(file, path="my dir/100%.py", lines=[6, 7])),
+                         "code://example.test/juniper/webhooks/my%20dir/100%25.py#L6-L7@" + commit)
+        self.assertNotEqual(record.served(file)[0], record.served(symbol)[0])
+        self.assertEqual(record.served(dict(file, lines=[6, 7])), record.served(dict(file, lines=[6, 7])))
+        self.assertEqual(len({record.served(file), record.served(symbol)} - {record.served(file)}), 1)
+
+    def test_a_stated_reason_is_borne_out_or_not(self):
+        def entry(words, **more):
+            return dict({"words": words, "unsourced": None, "cites": []}, **more)
+        cite = {"target": "Juniper sync 2026-12-01", "at": "m3", "resolved": True, "says": "Alice: not Wednesday, please."}
+        self.assertIsNone(record.not_borne_out(entry("Finance required it", unsourced="call with Alice")))
+        self.assertIsNone(record.not_borne_out(entry("Not Wednesday", cites=[cite])))
+        self.assertEqual(record.not_borne_out(entry("Finance required it")), "it cites no message")
+        self.assertEqual(record.not_borne_out(entry("Finance required it", cites=[cite])),
+                         "Juniper sync 2026-12-01 m3 does not say it")
+        self.assertEqual(record.not_borne_out(entry("Finance required it", cites=[
+            dict(cite, at="m999", says=None), {"target": "Budget", "resolved": False, "says": None}])),
+            "Juniper sync 2026-12-01 m999 is no message to look up; Budget is no source here")
+
     def test_what_is_shown_is_checked_in_order(self):
         text = "Decision  Friday\n  reason  not recorded\n  before    Thursday\n    reason    Support is back\n"
         self.assertEqual(run.shown("x", text, ["Decision Friday", "reason not recorded", "before Thursday", "reason Support is back"]), [])
@@ -116,9 +160,14 @@ class Texts(unittest.TestCase):
         self.assertEqual(run.shown("x", text, lacks=["reason Support"]), ["x, as shown: it says 'reason Support'"])
 
     def test_the_words_a_record_holds(self):
-        def found(*lines):
-            return {"records": [{"decision": {"now": [{"words": l} for l in lines], "was": []}, "question": [], "options": [],
-                                 "rejected": [], "next": [], "other": []}]}
+        def found(*lines, elsewhere=()):
+            entries = [{"words": l, "vault": "v", "note": "n.md"} for l in lines] \
+                + [{"words": l, "vault": "v", "note": "other.md"} for l in elsewhere]
+            return {"vault": "v", "note": "n.md", "records": [{"decision": {"now": entries, "was": []}, "question": [],
+                                                              "options": [], "rejected": [], "next": [], "other": []}]}
+        # The words of a record are those of its lines in the note that was found: the search looks there.
+        apart = found("Ship Thursday", elsewhere=["Rehearse rollback"])
+        self.assertEqual((record.holding(apart, "ship thursday"), record.holding(apart, "Ship rollback")), ([1], []))
         note = found("Juniper goes out on Thursday.", "Not Wednesday, please")
         self.assertEqual(record.holding(note, "juniper THURSDAY wednesday"), [1])
         self.assertEqual(record.holding(note, "Juniper Thursday-Wednesday"), [])    # one word, as whitespace makes it
@@ -136,15 +185,17 @@ class Texts(unittest.TestCase):
             def call(self, tool, **args):
                 self.log.append((tool, args.get("lines"), args.get("limit"), args.get("cursor")))
                 if tool == "read":
-                    first, last = args.get("lines") or [1, len(lines)]
-                    last = min(last, first + 9)             # a page is ten lines at most
+                    first, end = args.get("lines") or [1, len(lines)]
+                    if first > len(lines):
+                        return False, {"error": {"code": "invalid_argument", "field": "lines", "message": "past its end"}}
+                    end = min(end, len(lines))
+                    last = min(end, first + 9)              # a page is ten lines at most
                     body = {"loc": {"vault": "v", "note": "n.md", "checksum": "sha256:c", "lines": [first, last]},
-                            "text": "\n".join(lines[first - 1:last]), "truncated": last < (args.get("lines") or [1, len(lines)])[1],
-                            "lines": []}
-                    if body["truncated"]:
-                        body["next"] = [last + 1, (args.get("lines") or [1, len(lines)])[1]]
-                    if last - first + 1 > 3:                # and more than three lines do not fit the cap
-                        body.update(text=body["text"][:5], cut=True)
+                            "text": "\n".join(lines[first - 1:last]), "truncated": last < end, "lines": []}
+                    if last - first + 1 > 3:                # more than three lines do not fit the cap,
+                        body.update(text=body["text"][:5], cut=True)    # and a cut answer need not say what is next
+                    elif body["truncated"]:
+                        body["next"] = [last + 1, end]
                     return True, body
                 start = int(args.get("cursor") or 0)
                 page = list(range(40))[start:start + args["limit"]]
@@ -302,6 +353,19 @@ class Works(unittest.TestCase):
             self.assertEqual(code, 2, out)
             self.assertIn("(the draft is not for the scenario's note, team/juniper decisions/juniper-launch.md)", out)
             self.assertEqual(run.on_disk(where), before)
+            # Nor is the scenario's path with another note at it, for a draft that leaves the title out.
+            target = os.path.join(where, "vaults", NOTE[0], NOTE[1])
+            os.makedirs(os.path.dirname(target))
+            with open(target, "w") as f:
+                f.write("---\ntitle: Production budget\ntype: decision\n---\n# Production budget\n\n## Observations\n\n")
+            with open(other, "w") as f:
+                json.dump({k: v for k, v in FIRST["draft"].items() if k != "title"}, f)
+            code, out = cli("draft", other, "--write")
+            self.assertEqual(code, 2, out)
+            self.assertIn("(vaults/team/juniper/decisions/juniper-launch.md is not the scenario's note as its "
+                          "assistants write it)", out)
+            shutil.rmtree(os.path.dirname(target))
+            self.assertEqual(run.on_disk(where), before)
             # A root of one's own with a file of the mark's name in it is not the scenario.
             own = os.path.join(root, "own")
             os.makedirs(own)
@@ -336,6 +400,16 @@ class Works(unittest.TestCase):
             self.assertIn("Wrote 9 lines to team/juniper decisions/juniper-launch.md", out)
             expected = run.load("expected.json")["scenario"]["file"]
             self.assertEqual(run.note_file(where, expected, ["first"])[0], [])
+            # The note as the assistants wrote it is still the scenario's; with a line of prose in it, it is not.
+            self.assertIsNone(run.not_the_scenario(where, FIRST["draft"]))
+            with open(target) as f:
+                as_written = f.read()
+            with open(target, "a") as f:
+                f.write("Production notes follow.\n")
+            self.assertEqual(run.not_the_scenario(where, FIRST["draft"]),
+                             "vaults/team/juniper/decisions/juniper-launch.md is not the scenario's note as its assistants write it")
+            with open(target, "w") as f:
+                f.write(as_written)
             code, out = cli("show", "--find", SECOND["find"])
             self.assertEqual(code, 0, out)
             self.assertIn("Decision  Juniper goes out on Thursday", out)
@@ -510,9 +584,157 @@ class Edits(unittest.TestCase):
                 self.assertEqual((entry["reasons"], [p["now"][0]["words"] for p in entry["unbacked"]]), ([], ["Finance required it"]))
                 text = record.render(found).split("Rejected  Juniper goes out on Wednesday")[1].split("Rejected")[0]
                 self.assertIn("reason  not recorded", text)
-                self.assertIn("stated with nothing behind it, so not taken as the reason: Finance required it", text)
-                self.assertNotIn("reasons", [r for r in record.as_draft(found).get("reasons", []) if r["about"] == "option-1"])
+                self.assertIn("stated, and not borne out: Finance required it", text)
+                self.assertIn("not taken as the reason: it cites no message", text)
+                self.assertEqual([r for r in record.as_draft(found).get("reasons", []) if r["about"] == "option-1"], [])
                 self.assertEqual(draft.check(client, record.as_draft(found))["missing"], ["option-1"])
+
+    def test_a_stated_reason_that_its_source_does_not_say(self):
+        """A reason written by hand may say `stated` and cite a real source that says
+        nothing of the kind. A new line like it would be refused. Read, it is shown, and
+        is not the reason; and a draft cannot list it as one."""
+        with written() as where:
+            with run.session(BINARY, where, FIRST) as client:
+                wednesday = record.read_note(client, *NOTE)["records"][0]["rejected"][0]["now"][0]
+            with open(os.path.join(where, "vaults", NOTE[0], NOTE[1]), "a") as f:
+                for words, place in (("Finance required it", "m3"), ("Finance asked for it", "m999"), ("Not Wednesday", "m3")):
+                    f.write("- [reason] %s [[Juniper launch#^%s]] #stated src:[[Juniper sync 2026-12-01]] @%s (2026-12-01)\n"
+                            % (words, wednesday["line_id"], place))
+            run.sync(BINARY, where)
+            with run.session(BINARY, where, FIRST) as client:
+                found = record.read_note(client, *NOTE)
+                entry = found["records"][0]["rejected"][0]["now"][0]
+                self.assertEqual([p["now"][0]["words"] for p in entry["reasons"]], ["Not Wednesday"])
+                self.assertEqual([(p["now"][0]["words"], p["now"][0]["lacks"]) for p in entry["unbacked"]], [
+                    ("Finance required it", "Juniper sync 2026-12-01 m3 does not say it"),
+                    ("Finance asked for it", "Juniper sync 2026-12-01 m999 is no message to look up")])
+                outline = record.outline(found)["records"][0]["rejected"][0]["now"][0]
+                self.assertEqual(outline["unbacked"][0]["now"][0]["not_the_reason"], "Juniper sync 2026-12-01 m3 does not say it")
+                exported = record.as_draft(found)
+                self.assertEqual([r["text"] for r in exported["reasons"] if r["about"] == "option-1"], ["Not Wednesday"])
+                listed = copy.deepcopy(exported)
+                bare = entry["unbacked"][0]["now"][0]
+                listed["reasons"].append({"about": "option-1", "line": "^" + bare["line_id"]})
+                self.assertEqual([p["problem"] for p in draft.check(client, listed)["problems"]], [
+                    "^%s says it is stated, and is not borne out: Juniper sync 2026-12-01 m3 does not say it" % bare["line_id"]])
+
+    def test_a_reason_with_only_its_date_changed_stays_with_its_line(self):
+        """An option is said again in other words, and its reason keeps its words and gets
+        another date. The reason is corrected where it is. It was given for the old line."""
+        with written() as where, run.session(BINARY, where, SECOND, may_write=True) as client:
+            edited = record.as_draft(record.read_note(client, *NOTE))
+            option = next(o for o in edited["options"] if o["text"] == "Juniper goes out one region after another")
+            option["text"] = "Juniper goes out region by region"
+            reason = next(r for r in edited["reasons"] if r["about"] == option["key"])
+            reason["date"] = "2026-12-03"
+            checked = draft.check(client, edited)
+            self.assertEqual(checked["problems"], [])
+            item = next(i for i in checked["items"] if i["role"] == "reason" and i["about"] == option["key"])
+            self.assertEqual((item["state"], item["points"]), ("replace", []))
+            self.assertEqual(checked["missing"], ["option-1", option["key"]])
+            draft.write(client, checked)
+            part = next(p for p in record.read_note(client, *NOTE)["records"][0]["rejected"]
+                        if p["now"][0]["words"] == "Juniper goes out region by region")
+            self.assertEqual(part["now"][0]["reasons"], [])
+            self.assertEqual([[(e["words"], e["date"]) for e in r["now"]] for r in part["was"][0]["reasons"]],
+                             [[("Support covers one region at a time", "2026-12-03")]])
+
+    def test_a_reason_turned_into_a_guess_is_no_reason(self):
+        with written() as where, run.session(BINARY, where, SECOND, may_write=True) as client:
+            edited = record.as_draft(record.read_note(client, *NOTE))
+            reason = next(r for r in edited["reasons"] if r["about"] == "option-2")
+            edited["reasons"].remove(reason)
+            edited["guesses"].append(dict(reason, provenance="inferred"))
+            checked = draft.check(client, edited)
+            self.assertEqual((checked["problems"], checked["missing"]), ([], ["option-1", "option-2"]))
+            self.assertIn("turning down 'Juniper goes out one region after another' (guess-2 is written as a guess, "
+                          "not as the reason)", draft.render(checked))
+            draft.write(client, checked)
+            found = record.read_note(client, *NOTE)
+            regions = found["records"][0]["rejected"][1]["now"][0]
+            self.assertEqual((regions["reasons"], len(regions["guesses"])), ([], 1))
+            self.assertEqual(draft.check(client, record.as_draft(found))["missing"], ["option-1", "option-2"])
+
+    def test_the_same_words_in_another_record(self):
+        """Identical lines share an id, so a part found by its words alone may be another
+        record's line. It is then refused, with how to say which is meant."""
+        def a_draft(question, decision="Thursday", at="m2", title="Juniper sync 2026-12-01"):
+            return {"vault": "team/juniper", "note": "decisions/ships.md", "title": "Ships",
+                    "question": {"text": question, "sources": [{"title": "Juniper sync 2026-12-01", "at": "m1"}], "date": "2026-12-01"},
+                    "decision": {"text": decision, "sources": [{"title": title, "at": at}], "date": "2026-12-01"}}
+        with written() as where, run.session(BINARY, where, FIRST, may_write=True) as client:
+            draft.write(client, draft.check(client, a_draft("When does Juniper ship?")))
+            again = draft.check(client, a_draft("When does Juniper ship?"))
+            self.assertEqual((again["problems"], again["steps"]), ([], []))
+            found = record.read_note(client, "team/juniper", "decisions/ships.md")
+            decision = found["records"][0]["decision"]["now"][0]
+            other = draft.check(client, a_draft("When does Spruce ship?"))
+            self.assertEqual([(p["part"], p["problem"]) for p in other["problems"]], [
+                ("decision", "line 13 of decisions/ships.md says this already, as the decision of a record without question")])
+            self.assertIn("\"line\": \"^%s\"" % decision["line_id"], other["problems"][0]["fix"])
+            # A new decision does not take the other record's question either.
+            third = draft.check(client, a_draft("When does Juniper ship?", "Friday", "m1", "Juniper thread 2026-12-03"))
+            self.assertEqual([(p["part"], p["problem"]) for p in third["problems"]], [
+                ("question", "line 12 of decisions/ships.md says this already, in the record of another decision: Thursday")])
+            # Said in words of its own, the second record is a second record.
+            draft.write(client, draft.check(client, a_draft("When does Spruce ship?", "Spruce ships on Thursday")))
+            found = record.read_note(client, "team/juniper", "decisions/ships.md")
+            self.assertEqual([[p["now"][0]["words"] for p in r["question"]] for r in found["records"]],
+                             [["When does Juniper ship?"], ["When does Spruce ship?"]])
+
+    def test_a_path_that_is_only_another_notes_title(self):
+        """`read` takes a title where no path fits. A draft for a path means that path."""
+        with written() as where:
+            with open(os.path.join(where, "vaults", "team", "juniper", "decisions", "old.md"), "w") as f:
+                f.write("---\ntitle: decisions/new.md\ntype: decision\n---\n# decisions/new.md\n\n## Observations\n\n"
+                        "- [decision] Old #stated (by:alice 2026-12-01) src:[[Juniper sync 2026-12-01]] @m2 (2026-12-01)\n")
+            run.sync(BINARY, where)
+            with run.session(BINARY, where, FIRST) as client:
+                self.assertEqual(client.must("read", vault="team/juniper", note="decisions/new.md")["loc"]["note"], "decisions/old.md")
+                checked = draft.check(client, {"vault": "team/juniper", "note": "decisions/new.md", "decision": {
+                    "text": "Thursday", "sources": [{"title": "Juniper sync 2026-12-01", "at": "m2"}]}})
+                self.assertEqual([(p["part"], p["problem"]) for p in checked["problems"]], [
+                    ("note", "team/juniper has no note at decisions/new.md: that is the title of decisions/old.md")])
+
+    def test_a_line_with_no_label_is_left_as_it_is(self):
+        """The index keeps a line with no label (4.2). A draft names it and cannot say it again."""
+        with written() as where:
+            with open(os.path.join(where, "vaults", "team", "juniper", "decisions", "bare.md"), "w") as f:
+                f.write("---\ntitle: Bare\ntype: decision\n---\n# Bare\n\n## Observations\n\n"
+                        "- [decision] Juniper keeps its name (by:alice 2026-12-01) src:[[Juniper sync 2026-12-01]] @m2 (2026-12-01)\n")
+            run.sync(BINARY, where)
+            with run.session(BINARY, where, FIRST) as client:
+                found = record.read_note(client, "team/juniper", "decisions/bare.md")
+                line = found["records"][0]["decision"]["now"][0]
+                self.assertIsNone(line["label"])
+                exported = record.as_draft(found)
+                self.assertEqual(exported["decision"], {"line": "^" + line["line_id"]})
+                checked = draft.check(client, exported)
+                self.assertEqual((checked["problems"], checked["steps"]), ([], []))
+
+    def test_the_length_of_a_line_is_counted_as_it_is_written(self):
+        """A line is at most 65,536 bytes with its stamp (3.1). No text, place and sources the
+        tool takes add up to that, so the count is checked against a line as the server
+        wrote it: with that length as the limit the draft passes, and with one byte less it
+        does not. The place is 500 characters of two bytes each, the most the server takes."""
+        def a_draft(note, date=None):
+            decision = {"text": "Thursday \u00e9", "unsourced": "\u00e9" * 500}
+            return {"vault": "team/juniper", "note": "decisions/%s.md" % note, "title": note,
+                    "decision": dict(decision, date=date) if date else decision}
+        with written() as where, run.session(BINARY, where, FIRST, may_write=True) as client:
+            for note, date in (("dated", "2026-12-01"), ("undated", None)):
+                draft.write(client, draft.check(client, a_draft(note, date)))
+                line = run.on_disk(where)["team/juniper/decisions/%s.md" % note].splitlines()[-1]
+                self.assertIn("(unsourced - owner fiat, %s)" % ("\u00e9" * 500), line)
+                with mock.patch.object(draft, "LINE_BYTES", len(line.encode())):
+                    self.assertEqual(draft.check(client, a_draft(note + "-2", date))["problems"], [])
+                with mock.patch.object(draft, "LINE_BYTES", len(line.encode()) - 1):
+                    self.assertEqual([p["problem"] for p in draft.check(client, a_draft(note + "-2", date))["problems"]],
+                                     ["the line would be longer than the %d bytes a line may have" % (len(line.encode()) - 1)])
+            ok, body = client.call("note_append", vault="team/juniper", note="decisions/long.md", title="Long", type="decision",
+                                   observations=[{"category": "decision", "text": "Thursday", "provenance": "stated",
+                                                  "unsourced": "x" * 501}])
+            self.assertFalse(ok, "the server took a place of 501 characters")
 
     def test_a_reason_replaced_two_ways(self):
         """Two lines replace one reason, one stated and one a hunch. Each is what it is."""
@@ -529,6 +751,9 @@ class Edits(unittest.TestCase):
             self.assertEqual([[e["words"] for e in p["now"]] for p in entry["guesses"]], [["Thursday may suit the regions"]])
             self.assertEqual([[e["words"] for e in p["was"]] for p in entry["reasons"] + entry["guesses"]],
                              [[reason["words"]], []])
+            # Two lines hold at once for one reason: that is settled before the record is edited as a draft.
+            with self.assertRaisesRegex(record.Stop, "a reason: 2 lines hold at once"):
+                record.as_draft(record.read_note(client, *NOTE))
 
     def test_two_revisions_of_a_note_served_to_one_session(self):
         """What a session was served is a revision of a note (contract 5.2), and two are two."""
@@ -706,9 +931,29 @@ class Edits(unittest.TestCase):
                     ({"decision": {"text": "Thursday code://example.test/juniper/app/run.py@%s." % ("a" * 65), "sources": source}},
                      "decision", "the pin code://example.test/juniper/app/run.py@%s does not name its whole commit" % ("a" * 65)),
                     ({"decision": {"text": "Thursday", "quote": "Juniper goes out on Thursday", "unsourced": "call with Alice"}},
-                     "decision", "a quote needs a source, and the place in it, to be looked up")):
+                     "decision", "a quote needs a source, and the place in it, to be looked up"),
+                    ({"decision": {"text": "Thursday", "unsourced": "first line\nsecond line"}},
+                     "decision", "where and when a decision was said is one line of at most 500 characters, without brackets"),
+                    ({"decision": {"text": "Thursday", "unsourced": "call (the long one)"}},
+                     "decision", "where and when a decision was said is one line of at most 500 characters, without brackets"),
+                    ({"decision": {"text": "Thursday", "unsourced": "call [the long one]"}},
+                     "decision", "where and when a decision was said is one line of at most 500 characters, without brackets"),
+                    ({"decision": {"text": "Thursday", "unsourced": "x" * 501}},
+                     "decision", "where and when a decision was said is one line of at most 500 characters, without brackets"),
+                    ({"decision": {"text": "Thurs\u200bday", "sources": source}},
+                     "decision", "the text must be one line, without pointers, labels, stamps, citations or a closing date"),
+                    ({"decision": {"text": "Thursday", "provenance": "hunch", "unsourced": "call with Alice"}},
+                     "decision", "what someone said directly is stated; this line is labelled hunch"),
+                    ({"decision": {"text": "Thursday", "sources": source, "date": "\uff12\uff10\uff12\uff16-12-01"}},
+                     "decision", "the date '\uff12\uff10\uff12\uff16-12-01' is not YYYY, YYYY-MM or YYYY-MM-DD"),
+                    ({"decision": {"text": "Thursday", "sources": source, "date": "2026-12-01\n"}},
+                     "decision", "the date '2026-12-01\\n' is not YYYY, YYYY-MM or YYYY-MM-DD")):
                 found = draft.check(client, dict(base, **change))["problems"]
                 self.assertEqual([(p["part"], p["problem"]) for p in found][:1], [(part, problem)], change)
+            # An @ in a path is part of the path (4.3): such a pin is looked up, not turned away for its form.
+            scoped = "code://example.test/juniper/webhooks/src/@scope/retry.py@f70b2196e42f9d4929242d6da20b4a80449b0650"
+            found = draft.check(client, dict(base, decision={"text": "Thursday " + scoped, "sources": source}))["problems"]
+            self.assertEqual([p["problem"][:len(scoped) + 28] for p in found], ["the anchor %s does not resolve" % scoped])
 
     def test_a_draft_that_is_not_in_the_form(self):
         with written() as where, run.session(BINARY, where, FIRST) as client:
@@ -851,7 +1096,8 @@ class Broken(unittest.TestCase):
                     for l in real(name, entry, held)]
         with mock.patch.object(record, "_lines", lines):
             found = problems()
-        self.assertIn("the record as the second assistant reads it, as shown: it says 'cites team/juniper'", found)
+        self.assertIn("the record as the second assistant reads it, as shown:", found)
+        self.assertRegex(found, r'\+\s+"\s+cites team/juniper sources/meetings/spruce-sync-2026-11-28.md')
         self.assertNotIn("the record as the second assistant reads it:", found)
 
     def test_a_reader_that_shows_a_guess_as_the_reason(self):
@@ -861,7 +1107,19 @@ class Broken(unittest.TestCase):
             return real("reason" if name.startswith("a guess") else name, a_part, motive)
         with mock.patch.object(record, "_part", part):
             found = problems()
-        self.assertIn("as shown: it says 'reason The gateway'", found)
+        self.assertIn("the record as the second assistant reads it, as shown", found)
+        self.assertRegex(found, r'\+\s+"  reason\s+The gateway')
+
+    def test_a_reader_that_shows_the_old_reason_under_both_decisions(self):
+        """Every line asked for is still there, in order. Only the whole text tells."""
+        real, old = record.render, "  reason  not recorded as a line of its own\n"
+
+        def render(found):
+            return real(found).replace(old, "  reason    Thursday is the first day the support lead is back\n" + old)
+        with mock.patch.object(record, "render", render):
+            found = problems()
+        self.assertIn("the record after the correction, as shown", found)
+        self.assertNotIn("the record as the second assistant reads it", found)
 
     def test_a_preview_that_leaves_out_a_line(self):
         real = draft.render
@@ -880,7 +1138,10 @@ class Broken(unittest.TestCase):
         self.assertIn("refused the old decision's reason put under the line that replaced it", found)
 
     def test_a_check_that_takes_a_summary_for_the_reason(self):
-        with mock.patch.object(draft, "plain", lambda words: ""):
+        self.assertFalse(draft.in_own_words("Support is stretched thin", "support covers one region at a time"))
+        self.assertTrue(draft.in_own_words("Support covers one region at a time.", "support covers one region at a time"))
+        self.assertTrue(draft.in_own_words("Support covers one region at a time", None))
+        with mock.patch.object(draft, "in_own_words", lambda text, quote: True):
             found = problems()
         for case in ("a reason in the assistant's own words", "a reason made up, with one true word for its quote"):
             self.assertIn("refused %s" % case, found)

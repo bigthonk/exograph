@@ -121,10 +121,34 @@ def key_of(loc):
     return loc["vault"], loc["note"], loc["line_id"]
 
 
-def backed(entry):
-    """Whether a line has what `note_append` asks of one: a source that is there, a pin, or
-    the mark of what its owner said directly."""
-    return bool(entry["unsourced"] or entry["pins"] or any(c["resolved"] for c in entry["cites"]))
+EDGES = " .,;:!?\"'()"
+
+
+def words_in(text):
+    """The words of a text, whatever their case and the punctuation around each."""
+    return [word for word in (w.strip(EDGES).casefold() for w in text.split()) if word]
+
+
+def says(said, quote):
+    """Whether a message holds the words quoted: whole words, in a row."""
+    asked, there = words_in(quote), words_in(said)
+    return bool(asked) and any(there[n:n + len(asked)] == asked for n in range(len(there) - len(asked) + 1))
+
+
+def not_borne_out(entry):
+    """None for a stated reason that has what the check of a draft asks of a new one: the
+    mark of what its owner said directly, or a cited message that holds its words. Else
+    what it lacks. `entry` is a line with what each of its citations says."""
+    if entry["unsourced"]:
+        return None
+    lacks = []
+    for cite in entry["cites"]:
+        name = "%s%s" % (cite["target"], " %s" % cite["at"] if cite.get("at") else "")
+        if cite.get("says") and says(cite["says"], entry["words"]):
+            return None
+        lacks.append("%s is no source here" % cite["target"] if not cite["resolved"] else
+                     "%s does not say it" % name if cite.get("says") else "%s is no message to look up" % name)
+    return "; ".join(lacks) or "it cites no message"
 
 
 def was_cut(thing):
@@ -135,8 +159,11 @@ def was_cut(thing):
 
 
 def served(loc):
-    """A location and, for a note, which revision of it."""
-    return where(loc), loc.get("checksum")
+    """A location as it is compared, and as it is shown: (what it is, field by field; for a
+    note, which revision of it; its name). Two locations are one only if every field is."""
+    what = tuple((k, tuple(loc[k]) if isinstance(loc[k], list) else loc[k])
+                 for k in ("vault", "note", "repo", "path", "symbol", "lines", "commit") if k in loc)
+    return what, loc.get("checksum"), where(loc)
 
 
 def at_line(loc):
@@ -147,12 +174,14 @@ def at_line(loc):
 def where(loc):
     """A location as one string: a note by vault and path, code as the anchor of 4.3, at
     the granularity it was served or pinned."""
+    def coded(text, path=False):    # whitespace and % everywhere, and # inside the path (4.3)
+        return re.sub(r"[\s%#]" if path else r"[\s%]", lambda m: "".join("%%%02X" % b for b in m.group(0).encode()), text)
     if "note" in loc:
         return "%s %s" % (loc["vault"], loc["note"])
     if "path" not in loc:
-        return "code://%s@%s" % (loc["repo"], loc["commit"])
-    part = "#%s" % loc["symbol"] if "symbol" in loc else "#L%d-L%d" % tuple(loc["lines"]) if "lines" in loc else ""
-    return "code://%s/%s%s@%s" % (loc["repo"], loc["path"], part, loc["commit"])
+        return "code://%s@%s" % (coded(loc["repo"]), loc["commit"])
+    part = "#%s" % coded(loc["symbol"]) if "symbol" in loc else "#L%d-L%d" % tuple(loc["lines"]) if "lines" in loc else ""
+    return "code://%s/%s%s@%s" % (coded(loc["repo"]), coded(loc["path"], True), part, loc["commit"])
 
 
 def title_of(text):
@@ -200,18 +229,32 @@ class Memory:
 
         A page comes whole or `truncated`, with the span that is `next`. An answer over
         the byte cap comes `cut` instead (contract 3.2): its span is then asked for again
-        in two halves, down to one line."""
+        in two halves, down to one line. A cut answer need not say what is `next`: what
+        follows its span is then asked for by line number, to the end of what was asked."""
         loc, text, typed, todo = None, [], [], [None]
         while todo:
             span = todo.pop(0)
-            body = self._read(verbosity="detailed", **(args if loc is None else {
-                "vault": loc["vault"], "note": loc["note"], "lines": span}))
+            if span is not None and span[1] is None:        # the rest of the note, however long
+                ok, body = self.client.call("read", verbosity="detailed", vault=loc["vault"], note=loc["note"],
+                                            lines=[span[0], span[0] + 10 ** 6])
+                if not ok and body["error"].get("field") == "lines":
+                    continue                                # nothing follows
+                if not ok:
+                    raise Stop("read: %s" % body["error"]["message"])
+            else:
+                body = self._read(verbosity="detailed", **(args if loc is None else {
+                    "vault": loc["vault"], "note": loc["note"], "lines": span}))
             if body is None and loc is None:
                 return None
             if body is None or loc is not None and body["loc"]["checksum"] != loc["checksum"]:
                 raise Stop("%s changed while it was read" % loc["note"])
             loc = loc or body["loc"]
-            later = [body["next"]] if body["truncated"] else []
+            later = []
+            if body["truncated"] and "next" in body:
+                later = [body["next"]]
+            elif body["truncated"]:
+                end = span[1] if span is not None else None
+                later = [[body["loc"]["lines"][1] + 1, end]] if end is None or body["loc"]["lines"][1] < end else []
             if was_cut(body):
                 first, last = body["loc"]["lines"]
                 if first >= last:
@@ -391,27 +434,31 @@ class Memory:
             left = set().union(*(note["context"].get(k, set()) for k in (l["line"], l["line_id"]))) - cited
             # A note is one revision of it (5.2): another revision of a note the line cites
             # was still only served, and two revisions served are two things.
-            many = collections.Counter(name for name, _ in left) + collections.Counter({name for name, _ in cited})
-            return sorted(name if many[name] == 1 else "%s at revision %s" % (name, (revision or "unknown")[7:19])
-                          for name, revision in left)
+            many = collections.Counter(what for what, _, _ in left) + collections.Counter({what for what, _, _ in cited})
+            return sorted(name if many[what] == 1 else "%s at revision %s" % (name, (revision or "unknown")[7:19])
+                          for what, revision, name in left)
         out["context"] = context(line)
         out["copies"] = [{"line": c["line"], "context": context(c)} for c in line["copies"]]
         if reasons:
             given = [self.part(self.chain(l), claimed, reasons=False)
                      for l in self.tied(line) if l["category"] == "reason" and self.points_at(l, line)]
-            # A reason is one that is stated, and has something behind it. Anything else
-            # about a motive is a guess, and stays one however it is worded. A stated line
-            # with nothing behind it (a defect the index keeps, 4.2) is shown as that. Each
-            # latest version is taken for what it is itself.
+            # A reason is one that is stated, and borne out: said directly by its owner, or
+            # in the words of a message it cites, which is what the check asks of a new one.
+            # Anything else about a motive is a guess, and stays one however it is worded. A
+            # stated line that is not borne out (the index keeps such lines, 4.2) is shown
+            # as that. Each latest version is taken for what it is itself, and `latest`
+            # keeps how many there are, so that a fork still reads as one.
             out["reasons"], out["guesses"], out["unbacked"] = [], [], []
             for part in given:
-                stated = [e for e in part["now"] if e["label"] == "stated" and backed(e)]
-                bare = [e for e in part["now"] if e["label"] == "stated" and not backed(e)]
+                for e in part["now"]:
+                    e["lacks"] = not_borne_out(e) if e["label"] == "stated" else None
+                stated = [e for e in part["now"] if e["label"] == "stated" and not e["lacks"]]
+                bare = [e for e in part["now"] if e["label"] == "stated" and e["lacks"]]
                 other = [e for e in part["now"] if e["label"] != "stated"]
                 history = part["was"]       # shown once, with the first kind the part has
                 for name, now in (("reasons", stated), ("guesses", other), ("unbacked", bare)):
                     if now or name == "guesses" and not part["now"]:
-                        out[name].append({"now": now, "was": history})
+                        out[name].append({"now": now, "was": history, "latest": len(part["now"])})
                         history = []
         return out
 
@@ -504,14 +551,18 @@ def entries_of(rec):
 
 
 def holding(found, query):
-    """The records of a note whose lines, together, hold every word asked for: counted
-    from 1. Words are what whitespace separates, as in the server's search (3.1), and are
-    compared whole, whatever their case and the punctuation around them."""
+    """The records of a note whose lines in that note, together, hold every word asked
+    for: counted from 1. Words are what whitespace separates, as in the server's search
+    (3.1), and are compared whole, whatever their case and the punctuation around them.
+
+    Lines of a record that are in another note are not looked at. The search finds a
+    note by the words of that note, so a record found this way is found by `find` too."""
     def words(text):
-        return {form for word in text.casefold().split() for form in (word, word.strip(".,;:!?\"'()"))}
-    asked = [word for word in query.casefold().split()]
+        return {form for word in text.casefold().split() for form in (word, word.strip(EDGES))}
+    asked, here = [word for word in query.casefold().split()], (found["vault"], found["note"])
     return [n for n, rec in enumerate(found["records"], 1)
-            if asked and all(word in words(" ".join(e["words"] for e in entries_of(rec))) for word in asked)]
+            if asked and all(word in words(" ".join(e["words"] for e in entries_of(rec) if (e["vault"], e["note"]) == here))
+                             for word in asked)]
 
 
 # ---- a record without what changes from day to day
@@ -538,6 +589,8 @@ def brief(entry):
         out["pins"] = ["%s %s" % (p["drift"], p["anchor"]) for p in entry["pins"]]
     if entry["context"]:
         out["context"] = entry["context"]
+    if entry.get("lacks"):
+        out["not_the_reason"] = entry["lacks"]
     for name in ("reasons", "guesses", "unbacked"):
         if entry.get(name):
             out[name] = [outline_part(p) for p in entry[name]]
@@ -579,9 +632,9 @@ def as_draft(found, number=1):
     draft = {"vault": found["vault"], "note": found["note"], "title": found["title"]}
 
     def one(part, what):
-        if len(part["now"]) != 1:
+        if part.get("latest", len(part["now"])) != 1:
             raise Stop("%s: %d lines hold at once. Settle that first, with one line that replaces them all"
-                       % (what, len(part["now"])))
+                       % (what, part.get("latest", len(part["now"]))))
         entry = part["now"][0]
         if (entry["vault"], entry["note"]) != (found["vault"], found["note"]):
             raise Stop("%s is in another note (%s line %d): a draft holds the lines of one note, so this record "
@@ -589,6 +642,8 @@ def as_draft(found, number=1):
         return entry
 
     def item(entry, **more):
+        if entry["label"] is None:      # a line with no label is left as it is: a draft cannot say it again
+            return dict(more, line="^" + entry["line_id"])
         out = dict(more, line="^" + entry["line_id"], text=unpointed(body_of(entry["text"])))
         if entry["label"] != "stated":
             out["provenance"] = entry["label"]
@@ -634,7 +689,7 @@ DRIFT = {"none": "the code is as it was", "changed": "the code changed: review i
 
 def _lines(name, entry, held=""):
     who = " > ".join(entry["by"])
-    out = ["%-9s %s" % (name if len(name) < 10 else name + ":", entry["words"]),
+    out = ["%-9s %s" % (name if len(name) < 11 else name + ":", entry["words"]),
            "%10s%s by %s, said %s%s; %s line %d ^%s" % ("", entry["label"] or "no label", who, entry["date"] or "?", held,
                                                        entry["note"], entry["line"], entry["line_id"])]
     for cite in entry["cites"]:
@@ -646,6 +701,8 @@ def _lines(name, entry, held=""):
     out += ["%10spinned to %s: %s" % ("", p["anchor"], DRIFT[p["drift"]]) for p in entry["pins"]]
     if entry["effect"]:
         out.append("%10s%s" % ("", entry["effect"]))
+    if entry.get("lacks"):
+        out.append("%10snot taken as the reason: %s" % ("", entry["lacks"]))
     if entry["context"]:
         out.append("%10salso served to the writer's session before this line, and not cited: %s"
                    % ("", "; ".join(entry["context"])))
@@ -654,6 +711,9 @@ def _lines(name, entry, held=""):
             "", copy["line"], "; served to that writer's session, and not cited: %s" % "; ".join(copy["context"])
             if copy["context"] else ""))
     return out
+
+
+UNBACKED = "stated, and not borne out"
 
 
 def _part(name, part, motive=None):
@@ -670,12 +730,12 @@ def _part(name, part, motive=None):
             for guess in entry["guesses"]:
                 out += ["  " + l for l in _part("a guess, not the reason", guess)]
             for bare in entry["unbacked"]:
-                out += ["  " + l for l in _part("stated with nothing behind it, so not taken as the reason", bare)]
+                out += ["  " + l for l in _part(UNBACKED, bare)]
     for entry in part["was"]:
         out += ["  " + l for l in _lines("before", entry, ", held until %s" % entry["valid"].get("to", "?"))]
         for name, parts in (("reason", entry.get("reasons") or []),
                             ("a guess, not the reason", entry.get("guesses") or []),
-                            ("stated with nothing behind it, so not taken as the reason", entry.get("unbacked") or [])):
+                            (UNBACKED, entry.get("unbacked") or [])):
             for inner in parts:
                 out += ["    " + l for l in _part(name, inner)]
     return out
@@ -702,7 +762,8 @@ def render(found):
         out += ["", "No [decision] line here."]
     if found["untied"]:
         out += ["", "Lines of this note that no pointer ties to a decision of it:"]
-        out += ["  line %d [%s] %s" % (e["line"], e["category"], e["words"]) for e in found["untied"]]
+        for entry in found["untied"]:      # with its label, its author and what it cites, like any line
+            out += ["  " + l for l in _lines("[%s]" % entry["category"], entry)]
     if found["broken"]:
         out += ["", "Pointers that name no line (a line edited by hand gets a new id):"]
         out += ["  line %d: %s" % (b["line"], b["pointer"]) for b in found["broken"]]

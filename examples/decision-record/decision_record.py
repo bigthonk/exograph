@@ -15,7 +15,7 @@ their own words, with `--reason` and where they said it with `--said`.
 
 `--write` sends the lines. It is offered only for the one note of the invented scenario,
 on a root that holds that scenario's mark, config and sources and nothing else, as
-`run.py --seed` makes it. Writing to a root of your own waits for a review of the
+`run.py --seed` makes it, and that note as the scenario's assistants write it. Writing to a root of your own waits for a review of the
 convention (issue #413): there `--write` is refused, and the preview still prints.
 
 Python 3.9 or later, standard library only. CONVENTION.md has the convention.

@@ -45,8 +45,9 @@ it always did.
 4. **Keep an unstated motive unknown.** With no `stated` reason tied to a line, say "the
    reason is not recorded". A `[reason]` line labelled `inferred` or `hunch` is a guess:
    report it as one, with its label and its author, and never as the reason. Nor is a
-   line that says `stated` and has nothing behind it: no source, no pin, no mark of what
-   its owner said directly.
+   line that says `stated` and is not borne out. A stated reason is borne out by the
+   mark of what its owner said directly, or by a message it cites that holds its words:
+   open the message and look. Report any other as stated and not borne out.
 5. **Keep evidence apart from session context.** What a line cites is its evidence. What
    `links` serves with `kind: ["evidence"]` is what the server had shown the writer's
    session before the line was written, each note at the revision it was shown. Having
@@ -57,7 +58,8 @@ it always did.
    decision is reported as untied, even when its words fit.
 8. **A search finds a note, not a record.** `search` matches a note whose lines hold the
    words between them, and answers with the nearest when none does (`match: "partial"`).
-   Check that the record you report holds the words asked for.
+   Check that the record you report holds the words asked for. A part of the record
+   that is in another note is not what the search looked at.
 
 ### When you write one
 
@@ -79,6 +81,8 @@ it always did.
 5. **Write what is pointed at first.** The question and the options, then the decision
    with their line ids, then the reasons and follow-ups with the decision's. A later
    option or follow-up points at the decision instead.
+   Say each line in words of its own: identical lines share an id, so the same words
+   written for a second record are the first record's line.
 6. **Correct by adding.** A part whose words change becomes a `[supersedes]` line that
    points at the line it replaces. A reason for the new line is a new `[reason]` line
    that points at it. Never point the new line at the old reason: whoever decided has to

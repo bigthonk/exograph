@@ -91,10 +91,12 @@ from the scenario and not from a run.
 | Unsupported references are refused, with a correction | Thirty-seven spoiled drafts: a misspelt source, a message the source does not have, words that are at another message or nowhere, a source of another vault, a derived note offered as a source, a line that is not in the note or was replaced since, a pin to a commit the mirror does not have or to part of a commit id, and so on. Each is refused for that alone, and the correction names what is there |
 | No new required category or indexing model | Nothing in `src/`, `rattle/` or `docs/contract/` changes. The two earlier memories read without being rewritten |
 
-The text a person is shown is checked as well as what the code holds: each preview must
-show the lines of the answer key, and the record as printed must say which message a line
-cites, what was only served to the session, which reason is not recorded and which line
-is a guess, in the order that puts each under the line it belongs to.
+The text a person is shown is checked as well as what the code holds. Each preview must
+show the lines of the answer key, in their order. The record as it is read back, before
+and after the correction, and the two earlier memories are compared whole with the text
+in the answer key, line for line: which message a line cites, what was only served to the
+session, which reason is not recorded, which line is a guess, and under which line each
+of these stands. A reason shown twice, or under another line, is a difference.
 
 `run_test.py` then turns the rules off one at a time, in the reader, in the check or in
 what is printed, and the run must fail on what the rule protects: a guess taken or shown
@@ -122,9 +124,10 @@ prints the lines it would add, or what it refuses and why. Neither writes.
 
 `--find` asks the server's `search` for `[decision]` lines. That search finds a note whose
 lines hold the words between them, and when nothing holds them all it answers with what
-holds some. So `show` then looks itself for the records that hold every word, says which
-they are, and says so when there is none. `--find` with `--draft` needs the words to name
-one record.
+holds some. So `show` then looks itself for the records whose lines in that note hold
+every word, says which they are, and says so when there is none. A line of a record that
+is in another note, a follow-up filed elsewhere for one, is shown with the record and is
+not searched. `--find` with `--draft` needs the words to name one record.
 
 A draft is one record. Each part has `text`, `sources` (a title and a place) and a `date`,
 and may have a `quote`, the words to look for at the place cited:
@@ -157,13 +160,21 @@ and may have a `quote`, the words to look for at the place cited:
   says that no reason is recorded, and that is what a reader is told later.
 - **A reason stays with its line.** A reason is the reason of the line it points at. Change
   a decision's words and its reason stays with the old line. Change both, and the new
-  words of the reason are written as the new line's reason. A draft that puts an old
-  reason under another line is refused.
+  words of the reason are written as the new line's reason. Change the line's words and
+  only the date, label or sources of its reason, and the reason is corrected where it
+  is: it was given for the old line. A draft that puts an old reason under another line
+  is refused.
+- **The same words twice.** Identical lines share an id, so a part without `line` whose
+  words are in the note already is taken for that line. When that line belongs to
+  another record, the draft is refused: say the part in words of its own, or name the
+  line to add to its record.
 - **`--write` is for the scenario only.** It sends the lines when they can reach nothing
   but the invented scenario: the root holds the scenario's mark, its `exograph.toml` and
   its sources, byte for byte, as `run.py --seed <new folder>` makes them; under `vaults/`
-  it holds nothing else but the one note the scenario writes; and the draft is for that
-  note. Anywhere else it is refused and the preview still prints. The check is on what
+  it holds nothing else but the one note the scenario writes; that note, if it is there,
+  has the head `note_append` gave it for the scenario's title, and below it only
+  observation lines stamped by people and agents of the scenario's config; and the draft
+  is for that note. Anywhere else it is refused and the preview still prints. The check is on what
   the root holds, not on who put it there: the same files copied by hand pass, and they
   are the same invented people and sources. Writing to a root of your own waits for a
   review of the convention (issue #413).
@@ -178,8 +189,12 @@ and may have a `quote`, the words to look for at the place cited:
 | A pointer to a line that is not in the note | the preview only. The server writes the pointer and serves no link for it; `show` lists it as naming no line |
 | A line that was replaced since the draft was made | the preview only |
 | A reason that is nobody's stated words; a guess labelled `stated`; a reason put under a line it does not point at | the preview only. The server takes any label and any pointer |
+| A line taken on someone's word (the unsourced marker) and labelled `inferred` or `hunch` | the preview only. The server takes the marker with any label |
+| Where a line was said, in more than 500 characters or with round or square brackets; control, invisible and text-direction characters in a text | the server, and the preview before it |
 | An anchor that does not resolve, or names part of a commit id | the preview only, by asking `read` |
-| Text of more than 2,000 characters with its pointers, a line of more than 65,536 bytes, a label, stamp, citation or closing date in the text | the server, and the preview before it |
+| Text of more than 2,000 characters with its pointers, a label, stamp, citation or closing date in the text | the server, and the preview before it |
+| A line of more than 65,536 bytes | the server. The preview counts the bytes as the server writes them, stamp included; no text, place and sources that pass the other limits add up to that many |
+| A path that is no file and is the title of another note | the preview only. `read` and `note_append` take a title where no path fits |
 
 **One thing for the review to decide.** A reason the user states directly is written with
 the unsourced marker, `(unsourced - owner fiat, <where>)`. The contract words that marker
@@ -221,9 +236,14 @@ reason needs another home: the user's words filed under `sources/`, and cited.
   as it is plans nothing for it. If a source it cites is gone, or a pin cannot be
   compared here, the preview says so under the lines it plans, and the reader marks the
   citation. Neither refuses the rest of the draft.
-- **A stated reason needs something behind it to be read as the reason.** A `[reason]`
-  line written by hand that says `stated` and has no source, no pin and no mark of
-  direct input is shown as that, and the reason reads as not recorded.
+- **A stated reason is read as the reason only when it is borne out.** That is what the
+  check asks of a new one: the mark of what its owner said directly, or a cited message
+  that holds its words. A `[reason]` line written by hand that says `stated` and cites
+  nothing, or a source that does not say it, is shown as stated and not borne out, with
+  what it lacks, and the reason reads as not recorded. A draft cannot list it as a
+  reason. The match is of words, as everywhere here.
+- **A line with no label** (the index keeps such lines) is handed back in a draft by its
+  id alone. It can be kept and pointed at, and not said again.
 - **The preview knows the plain rules of the write, not all of them.** It checks the
   lengths, the places and the note's path as the contract states them. The server's
   look-alike rules for `sources`, and a title that a YAML reader would take differently,

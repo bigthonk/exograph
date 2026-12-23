@@ -148,12 +148,27 @@ def not_the_scenario(root, a_draft=None, scenario=None):
     Else what stands in the way.
 
     That is: the root holds the scenario's mark, its config and its sources, byte for
-    byte; under vaults/ it holds nothing else but the one note the scenario writes; and
-    the draft is for that note. This says what is in the root, not who put it there: the
-    same files copied by hand pass, and they are the same invented people and sources."""
+    byte; under vaults/ it holds nothing else but the one note the scenario writes; that
+    note, if it is there, has the head `note_append` gave it for the scenario's title and
+    below it only observation lines stamped by people and agents of the scenario's
+    config; and the draft is for that note. This says what is in the root, not who put it
+    there: the same files copied by hand pass, and they are the same invented people and
+    sources."""
     scenario = scenario or load("scenario.json")
     want, target = seeded(scenario), scenario["first"]["draft"]
     note = os.path.join("vaults", target["vault"], target["note"])
+    names = "|".join(map(re.escape, re.findall(r"^\[(?:people|agents)\.([^\]]+)\]", scenario["config"], re.M)))
+    head = re.compile(r"---\ntitle: %s\ntype: decision\nderived: true\nauthor: (?:%s)\ncreated: [0-9-]{10}\n---\n"
+                      r"# %s\n\n## Observations\n\n((?:- \[[a-z]+\] [^\n]* \(by:(?:%s)@[0-9a-f]{8} [0-9-]{10}\)[^\n]*\n)*)"
+                      % (re.escape(target["title"]), names, re.escape(target["title"]), names))
+    try:
+        with open(os.path.join(root, note), newline="") as f:
+            if not head.fullmatch(f.read()):
+                return "%s is not the scenario's note as its assistants write it" % note
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError):
+        return "%s cannot be read" % note
     for path, text in want.items():
         try:
             with open(os.path.join(root, path), newline="") as f:
@@ -211,6 +226,13 @@ def shown(label, text, has=(), lacks=()):
         else:
             out.append("%s, as shown: no line %r%s" % (label, line, " after the lines before it" if line in lines else ""))
     return out + ["%s, as shown: it says %r" % (label, l) for l in lacks if any(l in line for line in lines)]
+
+
+def whole(label, text, want):
+    """What a person is shown, compared whole with what was written down beforehand: every
+    line, in its place, with ^ID for each line id (an id changes with the day in its
+    line's stamp). A reason shown twice, or under another line, is a difference."""
+    return differ(label + ", as shown", [re.sub(r"\^[0-9a-f]{12}\b", "^ID", line.rstrip()) for line in text.splitlines()], want)
 
 
 def planned(templates, ids):
@@ -322,7 +344,7 @@ def juniper(binary, root, scenario, expected, show, found_out, problems):
         problems += differ("the records with the second assistant's words", record.holding(found, second["find"]), [1])
         problems += differ("words with a hyphen are one word", record.holding(found, second["find_other"]), [])
         show(record.render(found))
-        problems += shown("the record as the second assistant reads it", record.render(found), **want["shown"]["written"])
+        problems += whole("the record as the second assistant reads it", record.render(found), want["shown"]["written"])
         found_out["written"] = record.outline(found)
         problems += differ("the record as the second assistant reads it", found_out["written"], want["written"])
         problems += against_files("second assistant", root, found)
@@ -363,7 +385,7 @@ def juniper(binary, root, scenario, expected, show, found_out, problems):
             record.find(client, third["find_nothing"]), record.holding(before, third["find_nothing"])),
             ([[[first["draft"]["vault"], first["draft"]["note"]]], True], []))
         show(record.render(before))
-        problems += shown("the record after the correction", record.render(before), **want["shown"]["corrected"])
+        problems += whole("the record after the correction", record.render(before), want["shown"]["corrected"])
     found_out["corrected"] = record.outline(before)
     problems += differ("the record after the correction", found_out["corrected"], want["corrected"])
     problems += against_files("later session", root, before)
@@ -421,6 +443,7 @@ def handoff(binary, root, scenario, expected, show, found_out, problems):
     with session(binary, root, who) as client:
         found = record.read_note(client, case["vault"], expected["handoff"]["note"], today=scenario["today"])
         show(record.render(found))
+        problems += whole("the handoff memory of #379", record.render(found), expected["handoff"]["shown"])
     found_out["handoff"] = record.outline(found)
     # A search finds the note, not the record: which record has the words is worked out here.
     problems += differ("the handoff record with the words", [record.holding(found, w) for w in expected["handoff"]["find"]],
@@ -452,6 +475,7 @@ def retries(binary, root, scenario, expected, show, found_out, problems):
     with session(binary, root, reader) as client:
         found = record.read_note(client, want["vault"], want["note"], today=scenario["today"])
         show(record.render(found))
+        problems += whole("the pinned decision of #398", record.render(found), want["shown"])
     found_out["retries"] = record.outline(found)
     problems += differ("the pinned decision of #398", found_out["retries"], want["record"])
     problems += against_files("retries", root, found)

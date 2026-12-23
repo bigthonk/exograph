@@ -23,7 +23,7 @@ import json
 import re
 
 import record
-from record import Stop
+from record import EDGES, Stop, says, words_in
 
 CATEGORY = {"question": "question", "option": "alternative", "rejected": "rejected", "decision": "decision",
             "reason": "reason", "guess": "reason", "next": "next"}
@@ -33,20 +33,29 @@ FIELDS = {"line": str, "key": str, "text": str, "provenance": str, "sources": li
           "quote": str, "rejected": bool, "about": str}
 AT = re.compile(r"(m[0-9]{1,9}|[0-9]{4}-[0-9]{2}-[0-9]{2}|p\.[0-9]{1,9})$")   # the tool's schema, with numbers one can count to
 CODE = re.compile(r"code://\S+")                                              # anything in a text that sets out to be a pin
-PIN = re.compile(r"code://[^\s@]+@((?:[0-9a-f]{40}|[0-9a-f]{64}))$")          # a written anchor names its whole commit (4.3)
+COMMIT = re.compile(r"@([0-9a-f]{7,})")                                       # where an anchor's commit can start (4.3)
 LINE_BYTES = 65536                                                            # the longest line `note_append` writes (3.1)
-EDGES = " .,;:!?\"'()"
+UNSAFE = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069\u200b\u2060\ufeff]")
+STAMPED = len("@12345678 2026-12-23")                                         # what the server adds to (by:name) (4.2)
 
 
-def words_in(text):
-    """The words of a text, whatever their case and the punctuation around each."""
-    return [word for word in (w.strip(EDGES).casefold() for w in text.split()) if word]
+def pin_of(token):
+    """The anchor in a token that starts code://, and the commit it names (contract 4.3):
+    the commit is the run of hex digits after the last @ that at least 7 of them follow,
+    and the anchor ends with that run. An @ earlier in the path is part of the path. With
+    no such run the token names no commit, and (the token, None) comes back."""
+    found = None
+    for found in COMMIT.finditer(token):
+        pass
+    return (token[:found.end()], found.group(1)) if found else (token.rstrip(EDGES), None)
 
 
-def says(said, quote):
-    """Whether a message holds the words quoted: whole words, in a row."""
-    asked, there = words_in(quote), words_in(said)
-    return bool(asked) and any(there[n:n + len(asked)] == asked for n in range(len(there) - len(asked) + 1))
+def a_place(text):
+    """Whether `note_append` takes a text as where a line was said: one line of at most
+    500 characters, without round or square brackets, and without the control, invisible
+    and text-direction characters it writes into no line."""
+    return isinstance(text, str) and 0 < len(text.strip()) <= 500 and not UNSAFE.search(text.strip()) \
+        and not re.search(r"[()\[\]]", text)
 
 
 def plain(text):
@@ -54,9 +63,14 @@ def plain(text):
     return " ".join(words_in(text))
 
 
+def in_own_words(text, quote):
+    """Whether a reason's text is its quote, or with no quote is looked up itself."""
+    return plain(quote or text) == plain(text)
+
+
 NOT_TEXT = re.compile(r"\[\[[^\]]*#\^|#(?:stated|inferred|hunch)\b|\(by:|src:\[\[|\(unsourced - |[\r\n]"
-                      r"|^@effective|\(\d{4}(?:-\d\d){0,2}\)\s*$")
-DATE = re.compile(r"\d{4}(-\d\d(-\d\d)?)?$")
+                      r"|^@effective|\([0-9]{4}(?:-[0-9]{2}){0,2}\)\s*$")
+DATE = re.compile(r"[0-9]{4}(-[0-9]{2}(-[0-9]{2})?)?")     # the tool's schema: matched whole, ASCII digits
 
 
 # ---- the draft's parts
@@ -93,10 +107,10 @@ def parts_of(draft, said, problem):
         if key in keys:
             problem(key, "the key %r is used twice" % key, "Give each part a key of its own.")
         keys.add(key)
-        text = part.get("text")
+        text, place = part.get("text"), part.get("where") if direct else part.get("unsourced")
         items.append({"key": key, "role": role, "direct": direct, "text": " ".join(text.split()) if isinstance(text, str) else None,
                       "label": part.get("provenance", "stated"), "sources": list(part.get("sources") or []),
-                      "unsourced": part.get("where") if direct else part.get("unsourced"), "date": part.get("date"),
+                      "unsourced": place.strip() or place if isinstance(place, str) else place, "date": part.get("date"),
                       "quote": part.get("quote"), "line": (part.get("line") or "").lstrip("^") or None,
                       "about": part.get("about"), "points": [], "there": None, "named": None, "moved": False,
                       "state": "new"})
@@ -173,10 +187,15 @@ class Check:
                          "hyphen (contract 4.1). Use a path like decisions/launch.md.")
             return self.result(me, None, None)
         note = self.memory.note(self.vault, self.path)
+        if note and note["note"] != self.path:      # `read` takes a title where no path fits (3.2)
+            self.problem("note", "%s has no note at %s: that is the title of %s" % (self.vault, self.path, note["note"]),
+                         "Name the note by its path: \"note\": \"%s\"." % note["note"])
+            return self.result(me, None, None)
         title = self.title(note)
         for item in self.items:
             self.place(item, note)
         self.tie(note)
+        self.apart()
         for item in self.items:
             self.labelled(item)
             if item["state"] != "there":
@@ -283,6 +302,35 @@ class Check:
                                  "^%s (line %d) %s" % (l["line_id"], l["line"], l["words"]) for l in now))
                 return
 
+    def apart(self):
+        """A part found in the note by its words alone is that line only if nothing says
+        it belongs elsewhere. Identical lines share an id, so the same words cannot be
+        written again as a line of another record: they are said otherwise, or the line
+        is named, to share it."""
+        decision = self.by_key.get("decision")
+        if decision is None or decision["role"] != "decision":
+            return
+        found = [i for i in self.items if i["there"] is not None and not i["line"] and i["state"] == "there"]
+        fix = ("Say it in words of its own, for this record. Or, to add to the record that line is in, name it: "
+               "\"line\": \"^%s\".")
+        if decision in found:
+            new = [i["key"] for i in self.items if i["role"] in ("question", "option", "rejected") and i["state"] == "new"]
+            if new:     # a write that stopped half-way leaves no decision without the lines it points at
+                there = decision["there"]
+                self.problem("decision", "line %d of %s says this already, as the decision of a record without %s"
+                             % (there["line"], self.path, ", ".join(new)), fix % there["line_id"])
+            return
+        if decision["state"] != "new":
+            return      # a line the draft named: what is not tied to it is reported by tie()
+        for item in found:
+            if item["role"] not in ("question", "option", "rejected", "next"):
+                continue
+            there = item["there"]
+            theirs = [l for l in self.memory.tied(there) if self.memory.start(l)["category"] == "decision"]
+            if theirs:
+                self.problem(item["key"], "line %d of %s says this already, in the record of another decision: %s"
+                             % (there["line"], self.path, theirs[0]["words"]), fix % there["line_id"])
+
     # ---- which line points at which
 
     def tie(self, note):
@@ -323,8 +371,10 @@ class Check:
         A reason is the reason of the very line it points at. One the draft names by id
         must point at the line the draft puts it under. One whose words changed together
         with that line's is a new line, for the new version: the old reason stays as it
-        was, with the old line. And a reason is in the note already only if a line with
-        its words points at that very line."""
+        was, with the old line. One that keeps its words and changes its date, its label
+        or its sources is corrected where it is, and stays with the line it was given
+        for. And a reason is in the note already only if a line with its words points at
+        that very line."""
         if item["line"] and item["there"] is None or target["state"] == "there" and target["there"] is None:
             return False    # one of the two could not be placed, and that is reported already
         if item["there"] is not None:
@@ -340,6 +390,9 @@ class Check:
                 return False
             if item["state"] != "replace" or not (target["state"] == "replace" or target["moved"]):
                 return True
+            if record.unpointed(record.body_of(item["there"]["text"])) == item["text"]:
+                item["elsewhere"] = True
+                return False    # the same words: a correction of that reason, which says nothing for the new line
             item["state"], item["there"] = "new", None      # changed together with its line
         if target["state"] == "there" and item["text"] is not None:
             for line in note["lines"] if note else []:
@@ -374,16 +427,26 @@ class Check:
         """A reason is stated and a guess is not, whether the line is new or in the note
         already. A part named by its line alone is whatever that line is."""
         key, there = item["key"], item["there"]
-        label = there["label"] if item["text"] is None and there is not None else item["label"]
+        only_named = item["text"] is None and there is not None
+        label = there["label"] if only_named else item["label"]
         if item["text"] is None and there is None:
             return
         if item["role"] == "reason" and label != "stated":
-            self.problem(key, "a reason is stated, by whoever decided; this one is labelled %s" % label,
+            self.problem(key, "a reason is stated, by whoever decided; this one is %s"
+                         % ("labelled %s" % label if label else "not labelled"),
                          "Move it to \"guesses\". It is then written and shown as a guess, never as the reason.")
-        if item["role"] == "guess" and label not in ("inferred", "hunch"):
+        if item["role"] == "guess" and label not in ("inferred", "hunch") and not (only_named and label is None):
             self.problem(key, "a guess is labelled as one, and this one is %s" % label,
                          "Give \"provenance\": \"inferred\" if you worked it out from a source or from code, "
                          "\"hunch\" otherwise. Repeating a guess does not make it stated.")
+        if item["role"] == "reason" and label == "stated" and there is not None and item["state"] == "there":
+            # In the note already, so not checked as a new line is. It is still read as the reader reads it.
+            lacks = record.not_borne_out(self.memory.entry(there, set(), reasons=False))
+            if lacks:
+                self.problem(key, "^%s says it is stated, and is not borne out: %s" % (there["line_id"], lacks),
+                             "A record does not give it as the reason. Leave it out of the draft: the line stays "
+                             "in the note. If whoever decided gives the reason, write it as a new one, in the words "
+                             "of the message that says it, or pass --reason.")
         if there is not None and item["state"] == "there":
             # Nothing is written for this line. What it rests on is still said, when it is gone.
             self.stale += ["%s: line %d cites %s, which %s does not have any more" % (key, there["line"], c["target"], self.vault)
@@ -393,7 +456,7 @@ class Check:
 
     def words(self, item, title):
         key, text = item["key"], item["text"]
-        if not text or NOT_TEXT.search(text):
+        if not text or NOT_TEXT.search(text) or UNSAFE.search(text):
             self.problem(key, "the text must be one line, without pointers, labels, stamps, citations or a closing date",
                          "Name other lines with \"line\" and \"about\", sources with \"sources\" and the day with "
                          "\"date\": the tool writes the pointers and the server the rest.")
@@ -403,14 +466,15 @@ class Check:
                          "Shorten the text, or tie fewer parts to it.")
         if len(item["sources"]) > 20 or len(item["sources"]) != len({json.dumps(s, sort_keys=True) for s in item["sources"]}):
             self.problem(key, "a line cites at most 20 sources, none twice at the same place", "Cite each place once.")
-        # The stamp adds the author's id and the day to what as_written shows: 32 bytes cover them.
+        # The stamp adds the author's id and the day to what as_written shows, and a line
+        # with no date of its own closes with the day in place of the word "today".
         whole = as_written(observation(item, dict.fromkeys(item["points"], "0" * 12), title or ""), self.actor)
-        if text and len(whole.encode("utf-8", "replace")) + 32 > LINE_BYTES:
+        if text and len(whole.encode("utf-8", "replace")) + STAMPED + (0 if item["date"] else 5) > LINE_BYTES:
             self.problem(key, "the line would be longer than the %d bytes a line may have" % LINE_BYTES,
                          "Shorten what it says, or where it was said.")
         if item["label"] not in record.LABELS:
             self.problem(key, "the label %r is none of stated, inferred, hunch" % (item["label"],), "Use one of the three.")
-        if item["date"] is not None and not (isinstance(item["date"], str) and DATE.match(item["date"])):
+        if item["date"] is not None and not (isinstance(item["date"], str) and DATE.fullmatch(item["date"])):
             self.problem(key, "the date %r is not YYYY, YYYY-MM or YYYY-MM-DD" % (item["date"],), "Write it that way.")
 
     def quoted(self, item):
@@ -424,10 +488,9 @@ class Check:
                 self.source(item, source)
 
     def evidence(self, item):
-        key, anchors = item["key"], [token.rstrip(EDGES) for token in CODE.findall(item["text"] or "")]
-        for anchor in anchors:      # whoever gave the line: a pin is checked as a pin
-            pin = PIN.match(anchor)
-            if not pin:
+        key, anchors = item["key"], [pin_of(token) for token in CODE.findall(item["text"] or "")]
+        for anchor, commit in anchors:      # whoever gave the line: a pin is checked as a pin
+            if commit is None or len(commit) not in (40, 64):
                 self.problem(key, "the pin %s does not name its whole commit" % anchor,
                              "Write all 40 or 64 digits of the commit: a line is pinned to one revision.")
                 continue
@@ -439,12 +502,13 @@ class Check:
                              "Pin to a path and a commit this root has. Indexed here: %s." % (
                                  "; ".join("%s at %s" % (r["repo"], r.get("indexed", "no commit yet")) for r in self.repos)
                                  or "no repository"))
-            elif body["loc"].get("commit") != pin.group(1):
+            elif body["loc"].get("commit") != commit:
                 self.problem(key, "the anchor %s was read at commit %s, which is not the commit it names"
                              % (anchor, body["loc"].get("commit")), "Write the whole id of that commit.")
         if item["direct"]:
-            if not isinstance(item["unsourced"], str) or not item["unsourced"].strip() or re.search(r"[)\r\n]", item["unsourced"]):
-                self.problem(key, "what the user said directly needs where and when they said it, in one line without )",
+            if not a_place(item["unsourced"]):
+                self.problem(key, "what the user said directly needs where and when they said it, in one line of at "
+                                  "most 500 characters without brackets",
                              "Pass it with --said, for example --said \"call with Alice, 2026-12-02\".")
             return
         if item["role"] == "reason" and item["unsourced"]:
@@ -458,7 +522,7 @@ class Check:
                          "Give \"sources\" with the place (\"at\": \"m4\"). If no source gives the reason, ask and "
                          "pass --reason, or leave it out.")
             return
-        if item["role"] == "reason" and item["text"] and plain(item["quote"] or item["text"]) != plain(item["text"]):
+        if item["role"] == "reason" and item["text"] and not in_own_words(item["text"], item["quote"]):
             self.problem(key, "a reason is written in the words of whoever gave it, and this text is not its quote",
                          "Write the reason as the words quoted, or a part of them: %r. A summary in your own words "
                          "is yours: move it to \"guesses\" with \"provenance\": \"inferred\"." % item["quote"])
@@ -467,6 +531,15 @@ class Check:
             self.problem(key, "only a decision, or a reason the user gives directly, goes in on someone's word, "
                               "and then with no source beside it",
                          "Cite the source that says it, or leave the line out.")
+            return
+        if item["unsourced"] and not a_place(item["unsourced"]):
+            self.problem(key, "where and when a decision was said is one line of at most 500 characters, without brackets",
+                         "Write it like \"unsourced\": \"call with Alice, 2026-12-02\".")
+            return
+        if item["unsourced"] and item["label"] != "stated":
+            self.problem(key, "what someone said directly is stated; this line is labelled %s" % item["label"],
+                         "A line taken on its owner's word is \"stated\". What you worked out or suspect needs a "
+                         "source or a pin, and is no decision.")
             return
         if not (item["sources"] or item["unsourced"] or anchors):
             self.problem(key, "nothing supports this line",
@@ -548,11 +621,16 @@ class Check:
         for item in self.items:
             if item["role"] not in ("decision", "rejected"):
                 continue
-            about = [i for i in self.items if i["role"] == "reason" and (i["about"] or "decision") == item["key"]]
+            about = [i for i in self.items if i["role"] == "reason" and (i["about"] or "decision") == item["key"]
+                     and not i.get("elsewhere")]
             if item["state"] == "there":
-                # The reasons that point at this very line, and those about to be written.
-                given = (self.memory.entry(item["there"], set())["reasons"] if item["there"] else []) \
-                    + [i for i in about if i["state"] != "there"]
+                # The reasons that point at this very line and that this draft leaves as
+                # they are, and those about to be written: a reason this draft replaces
+                # is what its replacement is, and that may be a guess.
+                replaced = {i["there"]["line_id"] for i in self.items if i["state"] == "replace"}
+                kept = [part for part in (self.memory.entry(item["there"], set())["reasons"] if item["there"] else [])
+                        if any(e["line_id"] not in replaced for e in part["now"])]
+                given = kept + [i for i in about if i["state"] != "there"]
             else:
                 # A new line, or one that replaces another: only a new reason points at it.
                 given = [i for i in about if i["state"] == "new"]
