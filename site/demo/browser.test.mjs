@@ -1,0 +1,111 @@
+// Can a visitor correct the launch date, then recover it with no transcript,
+// distinguish the agent's guess and trace the correction back to Alice?
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { test } from 'node:test';
+
+const require = createRequire(new URL('../../ui/package.json', import.meta.url));
+const { chromium } = require('@playwright/test');
+const { default: AxeBuilder } = require('@axe-core/playwright');
+const demo = new URL('index.html', import.meta.url);
+
+for (const [width, height] of [[375, 812], [1280, 800]]) {
+  test(`offline handoff at ${width}px`, { timeout: 60_000 }, async t => {
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const context = await browser.newContext({ viewport: { width, height }, offline: true });
+    const page = await context.newPage();
+    page.setDefaultTimeout(3000);
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    page.on('request', r => {
+      if (!r.url().startsWith(new URL('.', demo).href)) errors.push(r.url());
+    });
+    await page.goto(demo.href);
+    const button = name => page.getByRole('button', { name });
+    const answer = page.locator('#answer');
+    const evidence = page.locator('#evidence');
+    const checkLayout = async () => {
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      const { violations } = await new AxeBuilder({ page }).analyze();
+      assert.deepEqual(violations.map(v => v.id), []);
+    };
+
+    assert.match(await page.locator('body').innerText(), /simulated clients/i);
+    assert.match(await answer.innerText(), /Thursday/);
+    const initial = await page.locator('main').innerText();
+    await checkLayout();
+    await button(/move launch to friday/i).dblclick();
+    assert.equal(await button('Scout').getAttribute('aria-pressed'), 'true');
+    assert.match(await answer.innerText(), /Friday/);
+    await checkLayout();
+    await button(/switch reader/i).dblclick();
+    assert.equal(page.url(), demo.href);
+    assert.equal(await button('Relay').getAttribute('aria-pressed'), 'true');
+    assert.match(await answer.innerText(), /Friday[\s\S]*Alice/);
+    assert.match(await answer.innerText(), /unconfirmed/i);
+    assert.match(await answer.innerText(), /accessibility review/);
+    assert.match(await page.locator('body').innerText(), /no transcript/i);
+    await checkLayout();
+    await page.getByText('Inspect evidence').click();
+    assert.ok(await evidence.isVisible());
+    assert.match(await evidence.innerText(), /Thursday/);
+    assert.match(await evidence.innerText(), /Friday/);
+    assert.match(await evidence.innerText(), /agent:scout · inferred/);
+    assert.match(await evidence.innerText(), /Review checklist/);
+    assert.match(await evidence.innerText(), /The accessibility review is still pending\./);
+    assert.match(await evidence.innerText(), /No citation · planning update/);
+    assert.match(await evidence.innerText(), /person:alice · stated · supersedes launch-1/);
+    await checkLayout();
+    await button(/before correction/i).click();
+    assert.match(await answer.innerText(), /Thursday/);
+    assert.doesNotMatch(await evidence.innerText(), /Friday/);
+    assert.doesNotMatch(await evidence.innerText(), /planning update/);
+    await button(/after correction/i).click();
+    assert.match(await answer.innerText(), /Friday/);
+    const install = page.getByRole('link', { name: /install exograph/i });
+    assert.ok(await install.isVisible());
+    assert.equal(await install.getAttribute('href'), 'https://github.com/bigthonk/exograph#install');
+    await button('Scout').click();
+    assert.ok(await install.isHidden());
+    await button(/before correction/i).click();
+    await button(/return to friday/i).focus();
+    await page.keyboard.down('Enter');
+    await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    assert.match(await answer.innerText(), /Friday/);
+    assert.equal(await button('Scout').getAttribute('aria-pressed'), 'true');
+    await button('Relay').press('Enter');
+    assert.match(await page.getByRole('status').innerText(), /Handoff complete/);
+
+    await button(/reset/i).click();
+    assert.equal(await page.locator('main').innerText(), initial);
+    assert.equal(await button('Scout').getAttribute('aria-pressed'), 'true');
+    assert.ok(await evidence.isHidden());
+    assert.ok(await install.isHidden());
+
+    // A fresh reader without the correction still sees Thursday.
+    await button('Relay').press('Enter');
+    assert.match(await answer.innerText(), /Thursday/);
+    assert.doesNotMatch(await page.locator('#events').innerText(), /Friday/);
+    await button(/move launch to friday/i).press('Enter');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'day');
+    assert.match(await answer.innerText(), /Friday/);
+    assert.ok(await install.isVisible());
+    assert.deepEqual(errors, []);
+  });
+}
+
+test('an incomplete copy shows recovery instructions', async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ offline: true });
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.route('**/replay.js', route => route.abort());
+  await page.goto(demo.href);
+  assert.ok(await page.locator('#fallback').isVisible());
+  assert.ok(await page.locator('#story').isHidden());
+  assert.ok(await page.locator('#reset').isHidden());
+  assert.deepEqual(errors, []);
+});

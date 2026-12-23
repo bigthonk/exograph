@@ -39,11 +39,14 @@ A place where the rewrite is known to answer something else has a mark beside wh
 original does:
 
 ```json
-"expect": {"exit": 0, "stderr": ["exograph: SIGTERM: stopping", ""]},
-"differs": {"why": "exo_cli/10", "rewrite": {"exit": "signal 15"}}
+"expect": {"exit": 0, "json": [], "stderr": ["... is not a credential: expected ident at line 1 column 2", ""]},
+"differs": {
+  "why": "exo_cli/8",
+  "rewrite": {"exit": 0, "json": [], "stderr": ["... is not a credential: expected an object", ""]}
+}
 ```
 
-`why` is an id in `differences.json`: `exo_cli/10` is number 10 under "Deliberate
+`why` is an id in `differences.json`: `exo_cli/8` is number 8 under "Deliberate
 differences" in `rattle/rust/crates/exo_cli/NOTES.md`. There, `kind` is `deliberate` for
 a difference that stays, and `gap` for something the rewrite still lacks, with the
 `issue` that adds it. A mark with `"only": "skeleton"` is about the skeleton binary of

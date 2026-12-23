@@ -376,17 +376,6 @@
        "exograph: committed 1 write to vault person/dan",
        ""
       ]
-     },
-     "differs": {
-      "why": "exo_cli/10",
-      "rewrite": {
-       "exit": 0,
-       "stderr": [
-        "exograph: serving {S}/work/r as reader over HTTP at http://{host}/mcp",
-        "exograph: SIGTERM: stopping",
-        ""
-       ]
-      }
      }
     },
     {
@@ -445,15 +434,9 @@
       "A\t.exograph/writes/{month}/{session1}.jsonl",
       "A\ta.md",
       ""
-     ],
-     "differs": {"why":"exo_cli/10","rewrite":""}
+     ]
     },
-    {
-     "git": ["status","--short"],
-     "in": "work/r/vaults/person/dan",
-     "expect": "",
-     "differs": {"why":"exo_cli/10","rewrite":["?? .exograph/","?? a.md",""]}
-    }
+    {"git":["status","--short"],"in":"work/r/vaults/person/dan","expect":""}
    ]
   },
   {

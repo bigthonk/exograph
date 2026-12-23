@@ -4,11 +4,16 @@
 //! |---|---|---|
 //! | [`Runner`]: start another program | [`Programs`] | `NoRunner` |
 //! | [`Shutdown`]: what stops a server | [`StopSignals`] | `NoSignals` |
+//! | `exo_tools`' `VaultGit`: git in a hosted vault | [`vault_git`] | none: no commits |
 //!
 //! This crate is built by Cargo only (`rattle/CONVENTIONS.md`, "The Cargo-only
 //! platform crate"): `crates/exograph/cargo/main.rs` hands these to
 //! `exo_cli::run_process_with`, and `crates/exograph/src/main.rs`, the program Rattle
 //! builds, does not name them.
+
+mod git;
+
+pub use git::vault_git;
 
 use std::ffi::OsString;
 use std::path::Path;

@@ -45,7 +45,8 @@
   "exo_cli/10": {
    "kind": "gap",
    "issue": 349,
-   "what": "There is no panic hook and no count of descriptors, and no hosted write is committed to its vault's git."
+   "what": "There is no panic hook and no count of descriptors.",
+   "not_recorded": "No scenario makes a tool panic, and the count shows only when descriptors are few."
   },
   "exo_cli/11": {
    "kind": "deliberate",
@@ -61,6 +62,11 @@
    "kind": "deliberate",
    "what": "While an HTTP server stops, a new connection is answered 503, and calls that are running or not yet counted are treated in another way at the edges.",
    "not_recorded": "It takes requests that come while a server stops. rattle/rust/crates/exograph/tests/platform.rs stops a server with a write in flight."
+  },
+  "exo_cli/14": {
+   "kind": "deliberate",
+   "what": "An HTTP server that cannot bind its address leaves the vaults as they are.",
+   "not_recorded": "The original commits what was uncommitted first. It takes a port that is in use and a vault with uncommitted writes."
   },
   "exo_mcp/1": {
    "kind": "deliberate",
@@ -128,10 +134,9 @@
    "not_recorded": "The date is the same; the suite runs in UTC."
   },
   "exo_tools/5": {
-   "kind": "gap",
-   "issue": 349,
-   "what": "note_append commits nothing to git.",
-   "not_recorded": "The commit a server makes is recorded as exo_cli/10. Over stdio neither commits (platform.json)."
+   "kind": "deliberate",
+   "what": "Only a program that can start git commits hosted writes, so a Rattle build does not. A new vault's .git is written as files, not by git init.",
+   "not_recorded": "The program cargo builds commits as the original does (platform.json)."
   },
   "exo_tools/6": {
    "kind": "deliberate",
