@@ -101,7 +101,7 @@ pub fn survey(plan: &Plan, work: &Work, collection: &Path, vault: &Path, limit: 
     let mut names = Names::default();
     for (file, outcome) in plan.files.iter().zip(&work.outcomes) {
         if matches!(outcome, Outcome::Refused(_)) {
-            names.leave_out(&file.source);
+            names.collection.add(&file.source, None);
             // The vault may hold an older version of it at this path.
             names
                 .refused
@@ -115,7 +115,18 @@ pub fn survey(plan: &Plan, work: &Work, collection: &Path, vault: &Path, limit: 
     }
     names.add_vault(vault);
     for ignored in &plan.ignored {
-        names.leave_out(&ignored.source);
+        names.collection.add(&ignored.source, None);
+        // A link can be to a directory; the plan does not say.
+        if [
+            "hidden_directory",
+            "symlink",
+            "unreadable",
+            "unreadable_entry",
+        ]
+        .contains(&ignored.reason.as_str())
+        {
+            names.collection.add_directory(&ignored.source);
+        }
     }
     for paths in names.folded_titles.values() {
         if paths.len() > 1 && paths.iter().any(|path| names.imported.contains(path)) {
@@ -214,22 +225,16 @@ struct Files {
     copied: HashMap<String, BTreeSet<String>>,
     /// Notes that are not copied. The values are paths in the collection.
     left_out: HashMap<String, BTreeSet<String>>,
-    /// All else that is not copied, such as pictures and hidden directories.
+    /// All else that is not copied, such as pictures.
     others: HashMap<String, BTreeSet<String>>,
+    /// Directories that are not copied.
+    directories: HashMap<String, BTreeSet<String>>,
 }
 
 impl Obsidian {
     /// `copied` is the path in the vault, for a note that has one.
     fn add(&mut self, source: &str, copied: Option<&str>) {
-        let folded = source.to_lowercase();
-        let starts = folded.match_indices('/').map(|(i, _)| i + 1);
-        for start in [0].into_iter().chain(starts) {
-            let files = if start == 0 {
-                &mut self.whole
-            } else {
-                &mut self.ends
-            };
-            let end = &folded[start..];
+        self.each_end(source, |files, end| {
             let stem = end.strip_suffix(".md");
             let names = match (copied, stem) {
                 (Some(_), _) => &mut files.copied,
@@ -240,6 +245,21 @@ impl Obsidian {
                 let paths = names.entry(name.to_string()).or_default();
                 paths.insert(copied.unwrap_or(source).to_string());
             }
+        });
+    }
+
+    fn add_directory(&mut self, source: &str) {
+        self.each_end(source, |files, end| {
+            let paths = files.directories.entry(end.to_string()).or_default();
+            paths.insert(source.to_string());
+        });
+    }
+
+    fn each_end(&mut self, source: &str, mut add: impl FnMut(&mut Files, &str)) {
+        let folded = source.to_lowercase();
+        add(&mut self.whole, &folded);
+        for (i, _) in folded.match_indices('/') {
+            add(&mut self.ends, &folded[i + 1..]);
         }
     }
 
@@ -278,7 +298,7 @@ impl Files {
     /// A directory that is not copied, with the file in it.
     fn directory_of(&self, name: &str) -> Option<Lead<'_>> {
         let mut dirs = name.match_indices('/').rev().map(|(i, _)| &name[..i]);
-        dirs.find_map(|dir| self.others.get(dir).or_else(|| self.left_out.get(dir)))
+        dirs.find_map(|dir| self.directories.get(dir))
             .map(Lead::LeftOut)
     }
 }
@@ -331,10 +351,6 @@ impl Names {
         self.collection.add(source, Some(path));
     }
 
-    fn leave_out(&mut self, source: &str) {
-        self.collection.add(source, None);
-    }
-
     /// The notes already in the vault, by the server's file rules. What cannot be read
     /// is passed over: at worst a link is listed that does lead somewhere.
     fn add_vault(&mut self, vault: &Path) {
@@ -372,21 +388,6 @@ impl Names {
             .or_else(|| self.paths.get(&format!("{path}.md")))
     }
 
-    /// The server finds these notes by a link. `name` is what the link names in the
-    /// collection: when that is something, it is what was meant.
-    fn meant<'a>(&'a self, name: Option<&str>, notes: Notes<'a>) -> Lead<'a> {
-        let meant = name.and_then(|name| self.collection.find(&name.to_lowercase()));
-        match (meant, notes) {
-            (Some(Lead::OtherName(meant)), Notes::One(only)) if meant == only => self.found(only),
-            (Some(meant), _) => meant,
-            (None, Notes::One(only)) => self.found(only),
-            (None, Notes::Many(copied)) => Lead::Several {
-                copied,
-                left_out: &NONE,
-            },
-        }
-    }
-
     fn wiki(&self, target: &str, source: &str, subtree: &str) -> Lead<'_> {
         // The server knows no directory of the note a link is in.
         let bare = target.strip_prefix("./").unwrap_or(target);
@@ -404,30 +405,45 @@ impl Names {
         // A title may hold a '#', so the whole target is tried before the part ahead of it.
         let before = bare.split_once('#').map(|(before, _)| before.trim());
         let targets = || [Some(bare), before].into_iter().flatten();
-        for name in targets() {
-            let meant = named(name);
-            if let Some(path) = self.at_path(name) {
-                return self.meant(meant.as_deref(), Notes::One(path));
-            }
-            if let Some(notes) = self.titles.get(name).or_else(|| self.stems.get(name)) {
-                return self.meant(meant.as_deref(), Notes::of(notes));
-            }
-        }
-        targets()
+        let server = targets().find_map(|name| {
+            let notes = self.titles.get(name).or_else(|| self.stems.get(name));
+            self.at_path(name)
+                .map(Notes::One)
+                .or_else(|| notes.map(Notes::of))
+        });
+        // What the link names in the collection goes before all that the server finds.
+        let meant = targets()
             .filter_map(named)
-            .find_map(|name| self.other_name(&name))
-            .unwrap_or(Lead::Nothing)
+            .find_map(|name| self.collection.find(&name.to_lowercase()));
+        match (meant, server) {
+            (Some(Lead::OtherName(meant)), Some(Notes::One(only))) if meant == only => {
+                self.found(only)
+            }
+            (Some(meant), _) => meant,
+            (None, Some(notes)) => self.lead(notes),
+            (None, None) => targets()
+                .filter_map(named)
+                .find_map(|name| self.folded_title(&name.to_lowercase()))
+                .unwrap_or(Lead::Nothing),
+        }
     }
 
-    /// Where a link led in Obsidian, or leads when the case of its letters is ignored.
-    fn other_name(&self, name: &str) -> Option<Lead<'_>> {
-        let name = name.to_lowercase();
-        self.collection.find(&name).or_else(|| {
-            let notes = Notes::of(self.folded_titles.get(&name)?);
-            Some(match (self.meant(None, notes), notes) {
-                (Lead::Note, Notes::One(only)) => Lead::OtherName(only),
-                (lead, _) => lead,
-            })
+    fn lead<'a>(&'a self, notes: Notes<'a>) -> Lead<'a> {
+        match notes {
+            Notes::One(only) => self.found(only),
+            Notes::Many(copied) => Lead::Several {
+                copied,
+                left_out: &NONE,
+            },
+        }
+    }
+
+    /// The `read` tool finds a note by its title in any case; a link does not.
+    fn folded_title(&self, name: &str) -> Option<Lead<'_>> {
+        let notes = Notes::of(self.folded_titles.get(name)?);
+        Some(match (self.lead(notes), notes) {
+            (Lead::Note, Notes::One(only)) => Lead::OtherName(only),
+            (lead, _) => lead,
         })
     }
 
@@ -452,7 +468,11 @@ impl Names {
         [inside, Some(target.trim_end_matches('/'))]
             .into_iter()
             .flatten()
-            .find_map(|name| self.other_name(name))
+            .map(str::to_lowercase)
+            .find_map(|name| {
+                let meant = self.collection.find(&name);
+                meant.or_else(|| self.folded_title(&name))
+            })
             .unwrap_or(Lead::Nothing)
     }
 }

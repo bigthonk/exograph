@@ -744,7 +744,7 @@ fn refuses_a_hard_link(other: &Path) {
     desk.plan();
     fs::create_dir_all(desk.imported("")).unwrap();
     fs::hard_link(&other, desk.imported("index.md")).unwrap();
-    desk.refuses("index.md: the vault's file there has another name somewhere");
+    desk.refuses("index.md: the vault has the original itself there");
 }
 
 #[test]
@@ -1131,4 +1131,40 @@ fn a_refused_whole_path_goes_before_several_that_end_like_it() {
         "{report}"
     );
     assert!(!report.contains("Several notes have this name"), "{report}");
+}
+
+#[test]
+fn a_refused_note_is_not_a_directory() {
+    let desk = Desk::new();
+    desk.write("Pond.md", "# Pond\n");
+    desk.write("archive/Pond/Leaf.md", "# A leaf\n");
+    desk.write("links.md", "[[Pond/Leaf]] [[.trash/Leaf]]\n");
+    desk.write(".trash/Leaf.md", "# Old leaf\n");
+    desk.plan();
+    desk.write("Pond.md", "# Rewritten\n");
+    let (report, _) = desk.apply(&["--skip-refused"]).unwrap();
+    let there = section(&report, "The note is there, but");
+    let link = "links.md:1 [[Pond/Leaf]] -> sources/notebook/archive/Pond/Leaf.md";
+    assert!(there.contains(&link), "{report}");
+    let left_out = section(&report, "The file is not copied");
+    assert!(
+        left_out.contains(&"links.md:1 [[.trash/Leaf]] -> .trash"),
+        "{report}"
+    );
+}
+
+#[test]
+fn a_title_with_the_heading_in_it_does_not_hide_a_refused_note() {
+    let desk = Desk::new();
+    desk.write("Weir.md", "# The weir\n");
+    desk.write("links.md", "[[Weir#Repairs]] [[Mine#1]]\n");
+    write(&desk.vault.join("notes/a.md"), "# Weir#Repairs\n");
+    write(&desk.vault.join("notes/b.md"), "# Mine#1\n");
+    desk.plan();
+    desk.write("Weir.md", "# Rewritten\n");
+    let (report, _) = desk.apply(&["--skip-refused"]).unwrap();
+    let left_out = section(&report, "The file is not copied");
+    let link = "links.md:1 [[Weir#Repairs]] -> Weir.md";
+    assert!(left_out.contains(&link), "{report}");
+    assert!(!report.contains("[[Mine#1]]"), "{report}");
 }

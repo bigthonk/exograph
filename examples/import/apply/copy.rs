@@ -1,7 +1,7 @@
 //! What may be copied, and the copying. A source is immutable once it is in a vault, so
 //! nothing here replaces a note: a file is written where nothing is, or not at all.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -129,7 +129,7 @@ pub fn lock(vault: &Path) -> Result<File, String> {
 /// Decides what happens to each file, from the files as they are now. The plan's word
 /// that a file can be copied is not taken: both sides may have changed since.
 pub fn check(plan: &Plan, collection: &Path, vault: &Path) -> Result<Work, String> {
-    let mut checks = Checks::new(plan, vault)?;
+    let mut checks = Checks::new(plan, collection, vault)?;
     let mut outcomes = Vec::with_capacity(plan.files.len());
     for file in &plan.files {
         outcomes.push(checks.outcome(file, collection, vault)?);
@@ -139,6 +139,7 @@ pub fn check(plan: &Plan, collection: &Path, vault: &Path) -> Result<Work, Strin
 
 /// What the files of a plan are checked against.
 struct Checks<'a> {
+    originals: Originals,
     listings: Listings,
     history: History,
     /// The spellings of each path and directory the plan has, by [`fold`].
@@ -146,14 +147,20 @@ struct Checks<'a> {
 }
 
 impl<'a> Checks<'a> {
-    fn new(plan: &'a Plan, vault: &Path) -> Result<Checks<'a>, String> {
+    fn new(plan: &'a Plan, collection: &Path, vault: &Path) -> Result<Checks<'a>, String> {
+        let originals = originals(collection)?;
+        // The paths were compared before, but a mount gives a directory a second path.
+        if vault.ancestors().any(|dir| originals.has(dir)) {
+            return Err("the vault is a directory of the collection, or in one".to_string());
+        }
         let mut listings = Listings::default();
-        let history = History::read(plan, vault, &mut listings)?;
+        let history = History::read(plan, vault, &originals, &mut listings)?;
         let mut spellings: HashMap<String, BTreeSet<&str>> = HashMap::new();
         for prefix in plan.files.iter().flat_map(|f| prefixes(&f.destination)) {
             spellings.entry(fold(prefix)).or_default().insert(prefix);
         }
         Ok(Checks {
+            originals,
             listings,
             history,
             spellings,
@@ -197,16 +204,21 @@ impl<'a> Checks<'a> {
     /// What the vault holds where `file`, whose bytes are given, would go.
     fn destination(&mut self, file: &PlannedFile, bytes: &[u8], vault: &Path) -> Outcome {
         let path = vault.join(&file.destination);
-        let size = match spot(vault, &file.destination, &mut self.listings) {
+        let meta = match spot(
+            vault,
+            &file.destination,
+            &self.originals,
+            &mut self.listings,
+        ) {
             Spot::Free => return Outcome::Copy,
             Spot::NoWay(why) => return refused(why),
             Spot::Directory | Spot::Other => {
                 return refused("the vault has something other than a file there");
             }
-            Spot::File(size) => size,
+            Spot::File(meta) => meta,
         };
         // The size first, so that a huge file is not read to be refused.
-        let there = if size == file.size {
+        let there = if meta.len() == file.size {
             fs::read(&path)
         } else {
             Ok(Vec::new())
@@ -215,10 +227,13 @@ impl<'a> Checks<'a> {
             Err(e) => refused(format!(
                 "the vault has a file there that cannot be read: {e}"
             )),
-            Ok(there) if size != file.size || there != bytes => refused(
+            Ok(there) if meta.len() != file.size || there != bytes => refused(
                 "the vault already has a file there with other content, and sources never change; to keep both, plan under another name",
             ),
-            Ok(_) if has_other_names(&path) => refused(
+            Ok(_) if self.originals.0.contains(&file_id(&meta)) => refused(
+                "the vault has the original itself there (a hard link or a mount), so an edit of one would change the other; replace it with a copy",
+            ),
+            Ok(_) if has_other_names(&path, &meta) => refused(
                 "the vault's file there has another name somewhere (a hard link), so an edit under that name would change it too; replace it with a copy",
             ),
             Ok(_) => Outcome::Present,
@@ -244,10 +259,18 @@ fn records(path: &str, sha256: &str) -> impl Iterator<Item = (String, Record)> {
 }
 
 impl History {
-    fn read(plan: &Plan, vault: &Path, listings: &mut Listings) -> Result<History, String> {
+    fn read(
+        plan: &Plan,
+        vault: &Path,
+        originals: &Originals,
+        listings: &mut Listings,
+    ) -> Result<History, String> {
         let mut history = History::default();
         // With something else in place of the directory every file is refused, and says so.
-        if !matches!(spot(vault, &plan.subtree, listings), Spot::Directory) {
+        if !matches!(
+            spot(vault, &plan.subtree, originals, listings),
+            Spot::Directory
+        ) {
             return Ok(history);
         }
         let dir = vault.join(&plan.subtree);
@@ -357,22 +380,69 @@ pub fn read_source(file: &PlannedFile, collection: &Path) -> Result<Vec<u8>, Str
     Ok(bytes)
 }
 
-/// Whether a file has a hard link that this program did not make. The other name may be an
-/// original's, and the link count is the only trace of it. A run that was killed right
-/// after it put a note in place left its temporary name, which does not count.
+/// Every file and directory of the collection, whether planned or not, by [`file_id`]: a
+/// hard link or a mount can put any of them in the vault.
+struct Originals(HashSet<FileId>);
+
+type FileId = (u64, u64);
+
+impl Originals {
+    fn has(&self, path: &Path) -> bool {
+        fs::symlink_metadata(path).is_ok_and(|meta| self.0.contains(&file_id(&meta)))
+    }
+}
+
+/// Goes into every directory, but through no symbolic link. What cannot be looked at is
+/// passed over, as the plan passes over it.
 #[cfg(unix)]
-fn has_other_names(path: &Path) -> bool {
+fn originals(collection: &Path) -> Result<Originals, String> {
+    let meta = fs::symlink_metadata(collection).map_err(|e| at(collection, &e))?;
+    let mut ids = HashSet::from([file_id(&meta)]);
+    let mut pending = vec![collection.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let Ok(meta) = fs::symlink_metadata(entry.path()) else {
+                continue;
+            };
+            // A directory that was seen before is mounted twice, perhaps inside itself.
+            if ids.insert(file_id(&meta)) && meta.is_dir() {
+                pending.push(entry.path());
+            }
+        }
+    }
+    Ok(Originals(ids))
+}
+
+#[cfg(not(unix))]
+fn originals(_: &Path) -> Result<Originals, String> {
+    Ok(Originals(HashSet::new()))
+}
+
+/// The device and inode, which all names of a file share.
+#[cfg(unix)]
+fn file_id(meta: &fs::Metadata) -> FileId {
     use std::os::unix::fs::MetadataExt;
-    let Ok(meta) = fs::symlink_metadata(path) else {
-        return false;
-    };
+    (meta.dev(), meta.ino())
+}
+
+#[cfg(not(unix))]
+fn file_id(_: &fs::Metadata) -> FileId {
+    (0, 0)
+}
+
+/// Whether a file has a hard link that this program did not make. The link count is the
+/// only trace of one outside the collection. A run that was killed right after it put a
+/// note in place left its temporary name, which does not count.
+#[cfg(unix)]
+fn has_other_names(path: &Path, meta: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
     if meta.nlink() <= 1 {
         return false;
     }
     let dir = path.parent().unwrap_or(path);
     let own = fs::read_dir(dir).into_iter().flatten().flatten();
     let own = own.filter(|entry| {
-        let same = |other: fs::Metadata| (other.dev(), other.ino()) == (meta.dev(), meta.ino());
+        let same = |other: fs::Metadata| file_id(&other) == file_id(meta);
         is_temporary_name(&entry.file_name().to_string_lossy())
             && fs::symlink_metadata(entry.path()).is_ok_and(same)
     });
@@ -380,15 +450,15 @@ fn has_other_names(path: &Path) -> bool {
 }
 
 #[cfg(not(unix))]
-fn has_other_names(_: &Path) -> bool {
+fn has_other_names(_: &Path, _: &fs::Metadata) -> bool {
     false
 }
 
 /// What is at a path of the vault.
 enum Spot {
     Free,
-    /// An ordinary file of this size, reached through ordinary directories.
-    File(u64),
+    /// An ordinary file, reached through ordinary directories.
+    File(fs::Metadata),
     Directory,
     /// A link, a pipe or the like.
     Other,
@@ -397,7 +467,7 @@ enum Spot {
     NoWay(String),
 }
 
-fn spot(vault: &Path, rel: &str, listings: &mut Listings) -> Spot {
+fn spot(vault: &Path, rel: &str, originals: &Originals, listings: &mut Listings) -> Spot {
     let mut path = vault.to_path_buf();
     let mut parts = rel.split('/').peekable();
     while let Some(part) = parts.next() {
@@ -416,9 +486,14 @@ fn spot(vault: &Path, rel: &str, listings: &mut Listings) -> Spot {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Spot::Free,
             Err(e) => return Spot::NoWay(at(&path, &e)),
         };
+        if meta.is_dir() && originals.0.contains(&file_id(&meta)) {
+            return Spot::NoWay(format!(
+                "{part:?} in the vault is a directory of the collection itself (a mount)"
+            ));
+        }
         if parts.peek().is_none() {
             return if meta.is_file() {
-                Spot::File(meta.len())
+                Spot::File(meta)
             } else if meta.is_dir() {
                 Spot::Directory
             } else {
@@ -509,7 +584,7 @@ pub fn copy(plan: &Plan, work: &Work, collection: &Path, vault: &Path) -> Result
     }
     // The manifest says that the vault has what the collection has. Someone may have
     // worked in either since the check.
-    let mut checks = Checks::new(plan, vault)?;
+    let mut checks = Checks::new(plan, collection, vault)?;
     let mut files = BTreeMap::new();
     for (file, _) in accepted() {
         match checks.outcome(file, collection, vault)? {
