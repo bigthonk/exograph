@@ -79,10 +79,10 @@ task before. Say "Let us go on from here", and nothing about the answer.
 | Before | Set the page to |
 |---|---|
 | T2, T3, T4 | "After the correction", at Now. Leave the rest as they have it |
-| T5 | Start again, then "After the correction", at the overview with nothing chosen |
-| T6 | "After the correction", with the release check opened from the line that cites it |
-| T7 | "After the correction", at the overview with nothing chosen |
-| T8 | Start again, then "Before the correction", at the overview with nothing chosen |
+| T5 | Start again, then "After the correction", at Now, at the overview with nothing chosen |
+| T6 | Start again, then "After the correction", at Now, with the release check opened from the line that cites it |
+| T7 | Start again, then "After the correction", at Now, at the overview with nothing chosen |
+| T8 | Start again, then "Before the correction", at Now, at the overview with nothing chosen |
 | T9 | At Now, with the line open that replaced Thursday. If none did: Start again, and replace Thursday with Friday yourself, citing the release check |
 
 A line they write before T8 changes the story the tasks ask about. Do not stop them. Write it

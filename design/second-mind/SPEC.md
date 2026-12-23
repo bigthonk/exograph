@@ -2,8 +2,11 @@
 
 What the prototypes in [`prototype/`](prototype/) show, written for the teams that build
 the views: the Atlas (#372), the evidence panel (#373) and the app shell (#387). The
-selection they share is in [`SELECTION.md`](SELECTION.md). Colours, type and spacing are
-those of `docs/ui/DESIGN.md`.
+selection they share is in [`SELECTION.md`](SELECTION.md). Colours and spacing are
+those of `docs/ui/DESIGN.md`. Type is too, with one difference: the words of a line are in the
+sans-serif face at reading size, not the 12.5px monospace of its section 3.1, because here a
+visitor reads them as sentences. Ids and other
+fields, under Technical details, keep the monospace.
 
 ## 1. The two surfaces
 

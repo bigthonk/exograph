@@ -357,14 +357,18 @@ for (const view of ['map', 'list']) {
         .locator('.graph')
         .getByRole('button', { name: /Launch plan/ })
         .click();
-      await panel(page).getByText('Cited by “The launch is Thursday.”').waitFor();
+      await panel(page)
+        .getByText('Cited by “The launch is Thursday.” (Replaced: Alice, 14 Dec 2026)')
+        .waitFor();
       await page.getByRole('button', { name: 'Overview' }).click();
       await surface(page).getByRole('button', { name: FRIDAY }).last().click();
       await page
         .locator('.graph')
         .getByRole('button', { name: /Launch plan/ })
         .click();
-      await panel(page).getByText('Cited by “The launch is Thursday.”').waitFor();
+      await panel(page)
+        .getByText('Cited by “The launch is Thursday.” (Replaced: Alice, 14 Dec 2026)')
+        .waitFor();
     }),
   );
 
@@ -601,9 +605,17 @@ for (const view of ['map', 'list']) {
         .click();
       await correct(page, 'The launch does not depend on the review.', 'Launch plan');
       await page.keyboard.press('Escape');
-      const said = await page.locator('.graph .card-slot > span').allTextContents();
-      const quotes = said.join(' ').match(/“The launch may depend[^”]*”.{0,60}/g) ?? [];
-      for (const q of quotes) assert.match(q, /” \(Replaced: Scout, AI agent, 15 Dec 2026\)\./);
+      await until('the decision', async () => (await level(page)) === 'decision');
+      const said = await page.evaluate(() => {
+        const card = [...document.querySelectorAll('.graph .card')].find((c) =>
+          /The launch is Friday/.test(c.querySelector('.text').textContent),
+        );
+        return document.getElementById(card.getAttribute('aria-describedby')).textContent;
+      });
+      assert.match(
+        said,
+        /“The launch may depend on the accessibility review\.” \(Replaced: Scout, AI agent, 15 Dec 2026\)\./,
+      );
     }),
   );
 

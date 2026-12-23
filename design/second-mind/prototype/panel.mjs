@@ -337,7 +337,12 @@ function sourceView(c, path) {
   return [
     back(c, 'Back to the line'),
     heading(c.memory.title(path), 'Source'),
-    h('p', { class: 'meta' }, `Cited by “${c.memory.words(line)}”`),
+    // Over a phone's page this is all there is to tell whether the line still holds.
+    h(
+      'p',
+      { class: 'meta' },
+      `Cited by “${c.memory.words(line)}” (${stateOf(line, c.day, c.memory).word}: ${whoShort(line.author)}, ${dateWords(dayOf(line))})`,
+    ),
     ...[notYet(line, standingOf(line, c.day, c.memory.lines)) ?? []].flat(),
     h(
       'blockquote',
