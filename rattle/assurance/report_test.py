@@ -1,5 +1,7 @@
 """Can I tell what has actually been proved about my memories?"""
 
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -15,13 +17,46 @@ class AssuranceTest(unittest.TestCase):
         self.assertIn("Native proof", text)
         self.assertIn("Cargo test", text)
         self.assertIn("empty list", text)
-        self.assertIn("Open", text)
+        self.assertIn("every eligible hit? | **Open.**", text)
         self.assertIn("seven edges", text)
         for number in range(429, 434):
             self.assertIn(f"/issues/{number})", text)
         for crate in ("exo_notes_gate", "exo_notes", "exo_graph"):
             self.assertIn(f"//rt/crates/{crate}:{crate}_rt_test", text)
         self.assertIn(f"/blob/{report.REVISION}/rattle/rt/crates/exo_graph/src/codec.rt#L514", text)
+
+    def test_line_numbers_follow_the_recorded_blob(self):
+        path = "rt/crates/exo_graph/src/codec.rt"
+        anchor = "pub(crate) fn round_trip(graph:"
+        # Even with a local copy present, the line comes from Git at the pin.
+        shifted = subprocess.CompletedProcess([], 0, "\n\n" + report.original(path))
+        with patch.object(subprocess, "run", return_value=shifted) as git:
+            report.original.cache_clear()
+            self.addCleanup(report.original.cache_clear)
+            self.assertTrue(report.link("trip", path, anchor).endswith("#L516)"))
+            self.assertIn(f"{report.REVISION}:rattle/{path}", git.call_args.args[0])
+
+    def test_both_versions_must_have_the_reference(self):
+        path = "rt/crates/exo_graph/src/codec.rt"
+        with patch.object(report, "original", return_value="fn moved()"):
+            with self.assertRaisesRegex(ValueError, "checkout"):
+                report.link("trip", path, "fn moved()")
+            with self.assertRaisesRegex(ValueError, report.REVISION):
+                report.link("trip", path, "pub(crate) fn round_trip(graph:")
+
+    def test_test_only_dependency_does_not_count(self):
+        fake = 'rattle_binary(name="exograph_rt", test_deps=["//rt/crates/exo_tools:exo_tools_rt"])'
+        with patch.object(report, "original", return_value=fake):
+            with self.assertRaisesRegex(ValueError, "dependencies"):
+                report.dependencies("exograph", "rattle_binary", ["exo_tools"])
+
+    def test_disabled_example(self):
+        path = "rust/crates/exo_graph/src/tests.rs"
+        name = "a_graph_survives_encoding_and_decoding"
+        for attr in ("#[ignore]", "#[cfg(any())]"):
+            with patch.object(report, "original", return_value=f"{attr}\n#[test]\nfn {name}()"):
+                with self.assertRaisesRegex(ValueError, "attributes"):
+                    report.example("example", path, name)
 
     def test_broken_evidence(self):
         with self.assertRaises(ValueError):
@@ -57,12 +92,19 @@ class AssuranceTest(unittest.TestCase):
 
     def test_cargo_directory_is_only_a_hint(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(report, "RATTLE", Path(tmp) / "rattle"):
-            path = report.RATTLE / "rust/target/debug/exograph"
+            path = report.RATTLE / "rust/target/debug" / report.EXE
             path.parent.mkdir(parents=True)
             path.write_bytes(b"synthetic")
             result = report.identify(path)
             self.assertIn("portable Rust", result)
             self.assertIn("unknown", result)
+
+    def test_invalid_binary_prints_no_table(self):
+        result = subprocess.run([sys.executable, report.__file__, "--binary", str(report.RATTLE)],
+                                text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("expected a regular binary file", result.stderr)
+        self.assertEqual(result.stdout, "")
 
 
 if __name__ == "__main__":

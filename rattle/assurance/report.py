@@ -3,21 +3,24 @@
 
 import argparse
 import hashlib
+import importlib.util
 import os
 import re
 import shutil
 import subprocess
-import sys
 from functools import lru_cache
 from pathlib import Path
 
 RATTLE = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(RATTLE))
-from rt import check
+spec = importlib.util.spec_from_file_location("native_check", RATTLE / "rt/check.py")
+check = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(check)
 
 REPO = "https://github.com/bigthonk/exograph"
 REVISION = "6f237a48849f7f5d64165c9940e45452145b93eb"
 COMPILER = "3237c1496bb7566637d2bacf51c67d8c984d4e56"
+CRATES = ("exo_notes_gate", "exo_notes", "exo_graph")
+EXE = "exograph.exe" if os.name == "nt" else "exograph"
 RELEASE = "original Rust v0.1.0 at `a7041dd5e16ea144b6397e6aa8dd697a7ef82b04`"
 # Hash the executable inside each distribution archive, then the two Bazel binaries.
 BINARIES = {
@@ -53,7 +56,7 @@ def identify(path):
         result = "Build and revision unknown."
         for folder, kind in [(RATTLE.parent, "original Rust"), (RATTLE / "rust", "portable Rust")]:
             for profile in ("debug", "release"):
-                candidate = folder / "target" / profile / ("exograph.exe" if os.name == "nt" else "exograph")
+                candidate = folder / "target" / profile / EXE
                 if candidate.is_file() and digest(candidate) == fingerprint:
                     result += f" Matches the default {kind} Cargo {profile} output location (hint only)."
     return f"{result} SHA-256 `{fingerprint}`."
@@ -67,26 +70,36 @@ def original(path):
         env=dict(os.environ, GIT_NO_LAZY_FETCH="1"), capture_output=True, encoding="utf-8",
     )
     if result.returncode:
-        raise ValueError(f"need {path} at {REVISION} in local Git history")
+        raise ValueError(f"need {path} in local history. For a shallow clone try git fetch origin {REVISION}")
     return result.stdout
+
+
+def versions(path):
+    file = (RATTLE / path).resolve()
+    if not file.is_relative_to(RATTLE) or Path(path).is_absolute() or ".." in Path(path).parts:
+        raise ValueError(f"invalid evidence path {path}")
+    return {"checkout": file.read_text(encoding="utf-8"), REVISION: original(path)}
 
 
 def link(label, path, anchor, *, test=False):
     """Check the local reference too, but link to the measured revision's line."""
-    file = (RATTLE / path).resolve()
-    if not file.is_relative_to(RATTLE) or Path(path).is_absolute() or ".." in Path(path).parts:
-        raise ValueError(f"invalid evidence path {path}")
-    current = file.read_text(encoding="utf-8")
-    recorded = original(path)
-    prefix = r"^\s*"
-    if test:
-        prefix += r"#\[test\]\s+(?:#\[(?:partial|unconfined)\]\s+)*"
-    pattern = re.compile(prefix + "(" + re.escape(anchor) + ")", re.M)
-    for version, text in [("checkout", current), (REVISION, recorded)]:
-        matches = list(pattern.finditer(text))
+    lines = {}
+    for version, text in versions(path).items():
+        # Prose in NOTES may be rewrapped. Code references start a line.
+        pattern = r"^[ \t]*" + re.escape(anchor)
+        if path.endswith(".md"):
+            pattern = r"\s+".join(map(re.escape, anchor.split()))
+        matches = list(re.finditer(pattern, text, re.M))
         if len(matches) != 1:
             raise ValueError(f"{version}: expected one {anchor!r} in {path}")
-    line = recorded.count("\n", 0, matches[0].start(1)) + 1
+        start = matches[0].start()
+        if test:
+            # These test declarations have a separate paragraph of attributes.
+            attrs = text[:start].rsplit("\n\n", 1)[-1]
+            if not re.fullmatch(r"#\[test\]\s+(?:#\[(?:partial|unconfined)\]\s+)*", attrs):
+                raise ValueError(f"{version}: check test attributes for {anchor} in {path}")
+        lines[version] = text.count("\n", 0, start) + 1
+    line = lines[REVISION]
     return f"[{label}]({REPO}/blob/{REVISION}/rattle/{path}#L{line})"
 
 
@@ -96,6 +109,19 @@ def issue(number):
 
 def example(label, path, name):
     return link(label, path, f"fn {name}()", test=True)
+
+
+def dependencies(crate, kind, required):
+    """Check the two steps of the actual dependency path, excluding test_deps."""
+    path = f"rt/crates/{crate}/BUILD.bazel"
+    labels = {f"//rt/crates/{name}:{name}_rt" for name in required}
+    for version, text in versions(path).items():
+        rules = [kw for rule, kw in check.rules(text)
+                 if rule == kind and kw.get("name") == crate + "_rt"]
+        deps = rules[0].get("deps") if len(rules) == 1 else None
+        if not isinstance(deps, list) or not labels.issubset(deps):
+            raise ValueError(f"{version}: check native dependencies in {path}")
+    return link(crate + "_rt", path, f'name = "{crate}_rt"')
 
 
 def targets(crate):
@@ -136,15 +162,18 @@ def guarantees():
     graph_test = example("graphs", graph + "src/tests.rt", "a_graph_survives_encoding_and_decoding")
     visibility = example("vault answers", twin + "visibility.rs",
                          "a_caller_gets_what_the_vaults_it_reads_give_and_nothing_else")
-    ranking = example("word order", twin + "ported.rs", "words_are_ranked_and_in_contract_order")
     index = example("index round trip", twin + "props.rs", "an_index_goes_through_bytes_unchanged")
     codec = example("graph round trip", "rust/crates/exo_graph/src/tests.rs", "a_graph_survives_encoding_and_decoding")
 
+    binary = dependencies("exograph", "rattle_binary", ["exo_tools"])
+    tools = dependencies("exo_tools", "rattle_library", CRATES)
+    rows = "\n".join(targets(crate) for crate in CRATES)
     return f"""## Recorded results at [{REVISION}]({REPO}/commit/{REVISION})
 
-Only the native Rattle build uses these native contracts. Neither Cargo
-nor the Rust dialect build inherits them. They give no end-to-end guarantee
+The native {binary} target depends on {tools}, which depends on all three
+libraries below. The contracts apply only to those libraries. They give no end-to-end guarantee
 about a server, installed package, access configuration or individual vault.
+No result is attributed to unknown binaries, Cargo builds or the Rust dialect.
 The checks below ran on x86-64 Linux with Bazel 9.3.1 and Rattle checkout
 `{COMPILER}`. This report checks references only. It runs no proofs or tests.
 
@@ -152,7 +181,7 @@ The checks below ran on x86-64 Linux with Bazel 9.3.1 and Rattle checkout
 |---|---|---|---|---|
 | Can a listing return another vault's note? | {listing} proves {note} for every result. The row belongs to the requested vault and that vault is {visible} under the supplied read list. | {gate_test} | {visibility} | Assumes the caller supplied the right snapshot and reach. Authentication is outside this claim. |
 | Does it list every eligible note? | **Open.** {listing} uses {empty}, which also holds for an empty list. | {gate_test} | {visibility} | Membership in both directions for one admitted vault {issue(429)}. No search completeness claim. |
-| Can a page skip a hit? | {page} proves {hit} for each hit on success, relative to the supplied gate. | {page_test} | {ranking} | **Open.** Ordered eligible slice and meaning of more {issue(433)}. Ranking is separate. |
+| Does a page include every eligible hit? | **Open.** {page} proves {hit} for each hit on success, relative to the supplied gate. It can skip rows. | {page_test} | No direct paging test cited | Ordered eligible slice and meaning of more {issue(433)}. Ranking is separate. |
 | Does sealing preserve the rows? | **Open.** {seal} is total and the {fits} invariant bounds row counts. No equality with the supplied parts on success. | {seal_test} | {index} | Row preservation {issue(430)} excludes eight derived offsets and four orders. Rejection rules and the active notes codec round trip also remain open. |
 | Does a saved code graph round trip? | {trip} proves decode(encode(g)) = Ok(g) for every native Graph satisfying its invariant, via {complete} completeness and its {proof}. | {graph_test} | {codec} | This concerns in-memory graph bytes. It says nothing about disk durability, note indexes or whether the linker chose the right edges. |
 
@@ -164,9 +193,7 @@ From `rattle/`, use `bazel build` and `bazel test` with the respective labels.
 
 | Crate | Proved build | Test run |
 |---|---|---|
-{targets("exo_notes_gate")}
-{targets("exo_notes")}
-{targets("exo_graph")}
+{rows}
 
 In `rattle/rust/`, `cargo test --locked -p exo_notes -p exo_graph` passed
 (48 notes tests and 61 graph tests).
@@ -190,7 +217,7 @@ def main():
     try:
         text = guarantees()
         binary = identify(args.binary)
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, SyntaxError) as error:
         parser.error(str(error))
     print(f"# Memory guarantees\n\n{binary}\n\n{text}")
 

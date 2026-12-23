@@ -13,7 +13,8 @@ mutation. No vault, credentials, Bazel installation or model calls are needed.
 
 ```sh
 python3 rattle/assurance/report.py
-python3 rattle/assurance/report.py --binary ./target/release/exograph > memory.md
+mkdir -p target
+python3 rattle/assurance/report.py --binary ./target/release/exograph > target/memory.md
 python3 rattle/assurance/report_test.py
 ```
 
@@ -26,8 +27,8 @@ without executing it and omits local paths from the report.
 
 - A byte match identifies one of the four original Rust
   [v0.1.0 distributions](https://github.com/bigthonk/exograph/releases/tag/v0.1.0)
-  or one of the two recorded Bazel outputs below. Only the native build
-  uses these native library contracts. No match establishes how the program
+  or one of the two recorded Bazel outputs below. The native target depends
+  on the three libraries through `exo_tools_rt`. No match establishes how the program
   was installed, its configuration, or whole-program correctness.
 - For other files the revision stays unknown. A match with an executable
   in the default Cargo output directories (`target/` for the original,
@@ -36,22 +37,27 @@ without executing it and omits local paths from the report.
   A file name or `--version` alone cannot distinguish the builds.
 
 To reproduce the release fingerprints, check each archive against the
-release's `SHA256SUMS`, then SHA-256 the **executable inside**. For Bazel,
-use the recorded revision and [toolchain](../TOOLCHAIN.md), build `//...`
+release's `SHA256SUMS`, then SHA-256 the **executable inside**. The Bazel
+hashes were observed on one x86-64 Linux builder. Reproducibility elsewhere
+is unknown. To compare, use Exograph `6f237a48849f7f5d64165c9940e45452145b93eb`,
+Rattle `3237c1496bb7566637d2bacf51c67d8c984d4e56` and the
+[toolchain](../TOOLCHAIN.md). Build `//...`
 from `rattle/`, and SHA-256 `bazel-bin/rt/crates/exograph/exograph_rt` and
 `bazel-bin/rust/crates/exograph/exograph`.
 
 ## Reading and refreshing the evidence
 
 The report describes a particular build. It needs the recorded Exograph
-commit in local Git history, including in a shallow checkout. Each source
+commit in local Git history. In a shallow clone, fetch it first with
+`git fetch origin 6f237a48849f7f5d64165c9940e45452145b93eb`. Each source
 link resolves to a unique text fragment in that commit and in the checkout.
-The script checks the named tests and uses [the native checker](../rt/check.py)
+The script checks test names and adjacent attributes, then uses [the native checker](../rt/check.py)
 to validate the local proof settings and target labels. A missing or ambiguous
 reference exits nonzero before printing the table. Issue numbers are links
 for follow-up and their live status is never queried.
 
-These are reference checks. They cannot tell whether a changed contract
+These are reference checks. Only running the tests checks which cases the
+build includes. The script cannot tell whether a changed contract
 still implies a product claim. To refresh the table, read the contracts and
 open goals again, run the proved builds, differential tests and Cargo tests,
 and update the revision, observations and fingerprints together. Keep
