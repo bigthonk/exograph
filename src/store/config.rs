@@ -1,7 +1,8 @@
 //! `exograph.toml` (contract sections 1 and 7.1) and the repository id rule (contract
 //! section 0).
 //!
-//! The file is written by the owner. Exograph only reads it. One schema is read:
+//! The file is written by the owner. Exograph only reads it, but for the commands that
+//! add and remove a `[[repo]]` table (`edit.rs`). One schema is read:
 //! schema 2, an organisation of people, agents and teams with a vault per scope.
 //! Schema 1, one data owner (`principal`) with one vault, was withdrawn before the
 //! first release, and [`Config::parse`] refuses a file that declares it.

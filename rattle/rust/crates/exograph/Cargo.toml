@@ -19,6 +19,13 @@ path = "src/main.rs"
 default = ["browser"]
 browser = ["exo_cli/browser"]
 ui = ["exo_cli/ui"]
+# Writes the commit named by $EXOGRAPH_REVISION into the program (cargo/main.rs), and does
+# not build without it. ui/scripts/parity.mjs reads it back from the file it tests.
+revision = []
+
+[[test]]
+name = "revision"
+required-features = ["revision"]
 
 [dependencies]
 exo_cli = { path = "../exo_cli", default-features = false }
