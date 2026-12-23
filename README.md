@@ -45,9 +45,9 @@ curl -fsSL https://github.com/bigthonk/exograph/releases/latest/download/install
 ```
 
 You need macOS or Linux on a 64-bit Intel, AMD or Arm machine, `curl` and `git`. `init`
-makes your memory in `~/exograph`, connects it to whichever of Claude Code, Claude
-Desktop, Cursor and Codex you have, and prints the result for each. One that already has a
-server named `exograph` is left as it is ([what to
+makes your memory, in `~/exograph` by default, connects it to whichever of Claude Code,
+Claude Desktop, Cursor and Codex you have, and prints the result for each. One that
+already has a server named `exograph` is left as it is ([what to
 do](docs/GUIDE.md#set-up-for-one-person)). If the installer says `~/.local/bin` is not on
 your `PATH`, add it as shown there. Homebrew and cargo are covered in the
 [guide](docs/GUIDE.md#install).
@@ -79,8 +79,8 @@ wrote it (here Claude Code, for Alice), whether it was stated, inferred or a hun
 what it rests on: a source, or, as here, a plain note that there is none beyond Alice's
 word. [How to read a line](docs/GUIDE.md#read-a-line) has examples with sources and code.
 
-- **Your data stays in `~/exograph`,** as Markdown in git repositories. There is no
-  account, no hosted service and no model inside. The search index is a cache you can
+- **Your data stays on your disk,** in `~/exograph` unless you chose another folder, as
+  Markdown in git repositories. There is no account, no hosted service and no model inside. The search index is a cache you can
   delete and rebuild.
 - **Your assistant sees what it reads.** What Exograph returns goes to that assistant's
   model provider, like the rest of your conversation.
