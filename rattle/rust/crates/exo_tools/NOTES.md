@@ -404,6 +404,12 @@ passes in, `Source::new().with_vault_git(git)`; cargo's `exograph` passes
      row. A record that an earlier build of this program wrote has none, so a URL
      changed while that build served is not seen as moved; the next sync or poll
      writes a record with the line and keeps nothing of the one without ("Which URL").
+   - A sync of one repository (`sync --repo`) writes nothing about another. So the
+     record of a repository whose URL was changed and changed back with no sync of
+     it in between still counts: it is of that URL, and says what that URL was seen
+     at and when. The reference's catalog pass notes the URL of every repository at
+     every sync, also of those `--repo` leaves out, so there the repository has
+     moved once more and what was known of its remote is gone.
    - A server is handed the parsed file, and `Follow::new` reads the text for it a
      moment later, where the reference is handed the text it parsed. When the file
      changed in that moment to one with other repositories, or cannot be read, the
