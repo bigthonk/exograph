@@ -104,13 +104,15 @@ describe('the first view', () => {
     ['panned', () => engine.pan(96, 0)],
     ['fitted by hand', () => engine.fit()],
     ['shown a vault that is in view', () => engine.revealVault(vault)],
+    ['asked for a note', () => engine.revealNote('org\u0000a.md')],
     ['given a selected note', () => engine.update({ ...inputs, selected: 'org\u0000a.md' })],
     ['pressed', () => canvas.dispatchEvent(new MouseEvent('pointerdown', { button: 0 }))],
   ])('is left alone by a new size once it was %s', (_, touch) => {
     engine.update(inputs);
     touch();
-    const { zoom } = engine;
+    // Its centre as well as its zoom: a pan changes the centre alone.
+    const camera = { ...engine['camera'] };
     resizeTo(SETTLED);
-    expect(engine.zoom).toBe(zoom);
+    expect(engine['camera']).toEqual(camera);
   });
 });
