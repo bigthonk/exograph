@@ -246,7 +246,7 @@ of its catalog (`poll_remotes_except`, the `state` columns of `repo_ref`, the
 
 ## The differential harness
 
-What is kept of it is in the tree: `crates/exograph/examples/compat/generate.rs` makes
+What is kept of it is in the tree: `rust/compat/src/generate.rs` makes
 calls of the same kinds, and what the reference answered to them is in
 `fixtures/compat/tools-*.json` (its `README.md`), which `crates/exograph/tests/reference.rs`
 compares with this build. The rest of this section is about the harness those came from.

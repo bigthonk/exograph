@@ -53,7 +53,7 @@ regression. When a server is marked as not starting, the requests to it are not 
 
 ## Recording
 
-The tool is `rattle/rust/crates/exograph/examples/compat/`; the top of its `main.rs` lists
+The tool is the crate `rattle/rust/compat/`; the top of its `src/main.rs` lists
 the commands. To build the original from its tag and record:
 
 ```sh
@@ -62,8 +62,8 @@ git worktree add ../exograph-original legacy-rust-final
 
 cd rattle/rust
 original=../../../exograph-original/target/release/exograph
-cargo run --release -p exograph --example compat -- check --original --binary $original
-cargo run --release -p exograph --example compat -- record --binary $original [<group>]...
+cargo run --release -p exo_compat -- check --original --binary $original
+cargo run --release -p exo_compat -- record --binary $original [<group>]...
 ```
 
 `check --original` says where the original does not do what is recorded, and should say
@@ -75,7 +75,7 @@ After a change to the rewrite that is meant to close a gap:
 
 ```sh
 cargo build --release
-cargo run --release -p exograph --example compat -- mark --why exo_tools/1 --binary target/release/exograph sources
+cargo run --release -p exo_compat -- mark --why exo_tools/1 --binary target/release/exograph sources
 ```
 
 takes away the marks `exo_tools/1` where nothing differs any more. It also marks what

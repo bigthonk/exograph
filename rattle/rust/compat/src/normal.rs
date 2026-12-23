@@ -218,7 +218,7 @@ impl Normal {
             Value::Object(map) => {
                 let mut entries = Vec::new();
                 for (key, item) in map.iter() {
-                    let lag = matches!(&key[..], "lag_seconds" | "max_lag_seconds");
+                    let lag = matches!(key, "lag_seconds" | "max_lag_seconds");
                     let item = match item.as_i64() {
                         Some(n) if lag && n > 0 => Value::from("{seconds}"),
                         Some(_) if key == "ms" => Value::from("{ms}"),

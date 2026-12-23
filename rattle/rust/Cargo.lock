@@ -25,8 +25,8 @@ name = "exo_cli"
 version = "0.0.0"
 dependencies = [
  "exo_access",
+ "exo_compat",
  "exo_config",
- "exo_hash",
  "exo_http",
  "exo_json",
  "exo_mcp",
@@ -40,6 +40,14 @@ dependencies = [
  "exo_git",
  "exo_graph",
  "exo_syntax",
+]
+
+[[package]]
+name = "exo_compat"
+version = "0.0.0"
+dependencies = [
+ "exo_hash",
+ "exo_json",
 ]
 
 [[package]]
@@ -278,7 +286,7 @@ name = "exograph"
 version = "0.0.0"
 dependencies = [
  "exo_cli",
- "exo_hash",
+ "exo_compat",
  "exo_json",
  "exo_tools",
 ]

@@ -3,17 +3,10 @@
 //! groups, and these with the complete program, are played in
 //! `crates/exograph/tests/reference.rs`.
 
-#[path = "../../exograph/tests/compat/mod.rs"]
-#[allow(
-    dead_code,
-    reason = "examples/compat/ of exograph uses the parts these tests do not"
-)]
-mod compat;
-
 use std::path::Path;
 
 fn check(group: &str) {
-    compat::check(Path::new(env!("CARGO_BIN_EXE_exograph-skeleton")), group);
+    exo_compat::check(Path::new(env!("CARGO_BIN_EXE_exograph-skeleton")), group);
 }
 
 #[test]

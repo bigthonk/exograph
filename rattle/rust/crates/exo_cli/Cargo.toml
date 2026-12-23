@@ -21,9 +21,9 @@ exo_json = { path = "../exo_json" }
 exo_mcp = { path = "../exo_mcp" }
 exo_write = { path = "../exo_write" }
 
-# For the compatibility suite alone (tests/reference.rs), which only cargo builds.
+# For tests/reference.rs alone, which only cargo builds.
 [dev-dependencies]
-exo_hash = { path = "../exo_hash" }
+exo_compat = { path = "../../compat" }
 
 [lints]
 workspace = true

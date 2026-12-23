@@ -1,7 +1,7 @@
 //! Records and checks the compatibility fixtures (`fixtures/compat/README.md`).
 //!
 //! ```text
-//! cargo run --release -p exograph --example compat -- <command> --binary <exograph> [<group>]...
+//! cargo run --release -p exo_compat -- <command> --binary <exograph> [<group>]...
 //!
 //!   record     play the groups against the original and write down what it does
 //!   check      say where a binary does something else; --original: marks do not count
@@ -14,15 +14,12 @@
 //! Without a group, every group of `manifest.json`. `--binary` for `record` and
 //! `generate` is the original, built from its tag.
 
-#[path = "../../tests/compat/mod.rs"]
-#[allow(dead_code, reason = "the tests use the parts this program does not")]
-mod compat;
 mod generate;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use compat::{Program, compare, describe, expecting, fixtures, load, manifest, play};
+use exo_compat::{Program, compare, describe, expecting, fixtures, load, manifest, play};
 use exo_json::{Map, ObjectBuilder, Value};
 
 fn main() -> ExitCode {
@@ -41,7 +38,7 @@ fn main() -> ExitCode {
     }
     let Some(binary) = binary else {
         eprintln!(
-            "--binary <exograph> is needed; the top of examples/compat/main.rs says how this is used"
+            "--binary <exograph> is needed; the top of compat/src/main.rs says how this is used"
         );
         return ExitCode::from(2);
     };
@@ -181,7 +178,7 @@ fn layout(value: &Value, depth: usize, used: usize, out: &mut String) {
         Value::Array(items) => items.iter().map(|v| (String::new(), v)).collect(),
         Value::Object(map) => map
             .iter()
-            .map(|(k, v)| (exo_json::to_string(&Value::from(&k[..])) + ": ", v))
+            .map(|(k, v)| (exo_json::to_string(&Value::from(k)) + ": ", v))
             .collect(),
         _ => Vec::new(),
     };

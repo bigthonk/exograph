@@ -2,12 +2,6 @@
 //! `fixtures/compat/` (its README.md). The original is not needed, and a fixture that is
 //! missing fails its test.
 
-#[allow(
-    dead_code,
-    reason = "examples/compat/ uses the parts these tests do not"
-)]
-mod compat;
-
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -20,7 +14,7 @@ macro_rules! groups {
         $(
             #[test]
             fn $test() {
-                compat::check(Path::new(env!("CARGO_BIN_EXE_exograph")), $group);
+                exo_compat::check(Path::new(env!("CARGO_BIN_EXE_exograph")), $group);
             }
         )*
     };
@@ -51,13 +45,13 @@ groups! {
 #[test]
 fn every_fixture_is_listed_and_played() {
     let tested: BTreeSet<String> = GROUPS.iter().map(|g| g.to_string()).collect();
-    let listed: BTreeSet<String> = compat::manifest()
+    let listed: BTreeSet<String> = exo_compat::manifest()
         .into_iter()
         .map(|(name, _)| name)
         .collect();
     assert_eq!(tested, listed, "the tests of this file, and manifest.json");
     let mut there = BTreeSet::new();
-    for entry in std::fs::read_dir(compat::fixtures()).expect("the fixtures") {
+    for entry in std::fs::read_dir(exo_compat::fixtures()).expect("the fixtures") {
         let name = entry
             .expect("an entry")
             .file_name()
@@ -77,18 +71,18 @@ fn every_fixture_is_listed_and_played() {
 #[test]
 #[should_panic(expected = "nosuch.json cannot be read")]
 fn a_missing_fixture_is_a_failure() {
-    compat::check(Path::new(env!("CARGO_BIN_EXE_exograph")), "nosuch");
+    exo_compat::check(Path::new(env!("CARGO_BIN_EXE_exograph")), "nosuch");
 }
 
 /// Every difference `differences.json` lists is marked somewhere, or it says why none
 /// is; and it lists every one that a NOTES.md numbers.
 #[test]
 fn every_documented_difference_is_listed() {
-    let listed = compat::load("differences.json");
+    let listed = exo_compat::load("differences.json");
     let listed = listed["differences"].as_object().expect("differences");
     let mut marked = BTreeSet::new();
     for group in GROUPS {
-        marks(&compat::load(&format!("{group}.json")), &mut marked);
+        marks(&exo_compat::load(&format!("{group}.json")), &mut marked);
     }
     for (id, difference) in listed.iter() {
         let kind = difference["kind"].as_str().unwrap_or("");
@@ -98,7 +92,7 @@ fn every_documented_difference_is_listed() {
         );
         let excused = difference["not_recorded"].as_str().is_some();
         assert!(
-            marked.contains(&id[..]) != excused,
+            marked.contains(id) != excused,
             "{id}: marked in a fixture, or not_recorded, and not both"
         );
     }
@@ -138,7 +132,7 @@ fn marks(node: &Value, found: &mut BTreeSet<String>) {
         Value::Array(items) => items.iter().for_each(|item| marks(item, found)),
         Value::Object(map) => {
             for (key, value) in map.iter() {
-                match (&key[..], value["why"].as_str()) {
+                match (key, value["why"].as_str()) {
                     ("differs", Some(why)) => {
                         found.insert(why.to_string());
                     }

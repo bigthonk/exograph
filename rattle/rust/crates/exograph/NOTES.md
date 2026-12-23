@@ -61,7 +61,7 @@ their files change. `status` fills `lag_seconds` from what the checks and fetche
 `cargo test -p exograph`: that `exo_tools::Source` satisfies the seam's trait, and
 (`tests/reference.rs`, cargo only) that the program does what the original did, as
 recorded in `fixtures/compat/`: command lines, `sync`, stdio and HTTP sessions, and calls
-of the eight tools. `examples/compat/` records those fixtures, and
+of the eight tools. `../../compat/` (the crate `exo_compat`) records those fixtures, and
 `fixtures/compat/README.md` says how. The
 seam itself is tested in `exo_cli` (`sync_goes_through_the_seam`), `sync` in
 `exo_tools`.
