@@ -3,7 +3,7 @@
 
     python3 examples/recall-experiment/recall_test.py [--binary <exograph>]
 
-Without --binary the test that needs a server is skipped, and says so.
+Without --binary the tests that need a server are skipped.
 """
 import json
 import os
@@ -73,7 +73,7 @@ class Terms(unittest.TestCase):
         for query in ("kestrel-api", "src/kestrel.rs", "KESTREL_URL", "kestrel.io", "@kestrel",
                       "kestrel()", ".kestrel", "{kestrel}", "$kestrel", '"kestrel"', "`kestrel`",
                       "'kestrel'", '"the kestrel plan"', "'the kestrel plan'", "“the kestrel plan”",
-                      "‘the kestrel plan’", "«the kestrel plan»", 'weekly "or" rotation', "kestrels",
+                      "‘the kestrel plan’", "«the kestrel plan»", "‘Sam’s kestrel plan’", "'Sam's kestrel plan'", 'weekly "or" rotation', "kestrels",
                       "kestrel's"):
             self.assertEqual(asked(query, words), [], query)
 
@@ -109,12 +109,20 @@ class Terms(unittest.TestCase):
         same = {(w,): (w, [w.upper()]) for w in words}
         self.assertEqual(recall.expansions(" ".join(words), same), ([], True))
 
+    def test_no_query_is_made_longer_than_the_server_takes(self):
+        words = glossary({"a": ["b" * 60000, "c"]})
+        found, more = recall.expansions("a " * 1000, words)
+        self.assertEqual(([q for q, _ in found], more), (["c " * 1000], True))
+        # Bytes, not characters.
+        self.assertEqual(recall.expansions("a", glossary({"a": "é" * 2049})), ([], True))
+
 
 class Glossary(unittest.TestCase):
     def test_what_is_refused(self):
         for text in ("", "[]", '[["a", "b"]]', '"a"', "{", {"a": []}, {"a": ""}, {"a": 1},
                      {"a": {"b": "c"}}, {" ": "a"}, {"?": "a"}, {"a": list("bcdef")},
-                     {"a": "A"}, {"a": ["b", "B"]}, '{"ab": "c", "Ab": "d"}',
+                     {"a": "A"}, {"a": ["b", "B"]}, {"a?": "a"}, {"a": "?"},
+                     '{"ab": "c", "Ab": "d"}',
                      {str(n): "a" for n in range(recall.MAX_TERMS + 1)},
                      {"a": "b" * recall.MAX_BYTES}):
             with self.assertRaises(recall.GlossaryError, msg=str(text)[:60]):
@@ -169,6 +177,14 @@ class Answers(unittest.TestCase):
         self.assertEqual(notes(body), ["4", "3", "1", "2"])
         self.assertNotIn("via", body["hits"][3])
 
+    def test_a_name_in_the_question_keeps_its_partial_matches_first(self):
+        def some(note, held, words):
+            return {"match": "partial", "words": words, "hits": [hit(note, matched=held)]}
+        for name, order in (("kestrel-api", ["1", "2"]), ("kestrel", ["2", "1"])):
+            _, _, body = ask({name + " x": some("1", 1, 2), name + " y z": some("2", 2, 3)},
+                             name + " x", {"x": "y z"})
+            self.assertEqual(notes(body), order, name)
+
     def test_what_the_server_says_of_a_search_is_kept(self):
         cut = {"hits": [], "partial": [{"vault": "org", "note": "n"}], "unindexed": {"notes": True}}
         _, _, body = ask({"b": cut}, "a", {"a": "b"})
@@ -218,6 +234,35 @@ class Runner(unittest.TestCase):
                          ("false answer", None))
 
 
+    def test_what_a_set_may_say(self):
+        with tempfile.TemporaryDirectory() as folder:
+            def write(name, text):
+                os.makedirs(os.path.dirname(os.path.join(folder, name)), exist_ok=True)
+                with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
+                    f.write(text)
+
+            def pinned(line, old):
+                write("expected.tsv", "id\tvault\tnote\tline\tevidence\toutdated\n"
+                      "1\torg\tp/a.md\t%s\tnew\t%s\n" % (line, old))
+                return run.questions(folder)[0]
+
+            write("vaults/org/p/a.md", "old\nnew\n")
+            write("vaults/person/sam/b.md", "own\n")
+            write("questions.tsv", "id\tclass\tquery\n1\texact\tnew\n")
+            row = pinned("2", "org/p/a.md:1")
+            self.assertEqual((row["pin"], row["outdated"]),
+                             (("org", "p/a.md", 2), ("org", "p/a.md", 1)))
+            for line in ("0", "1", "3"):
+                with self.assertRaises(ValueError):
+                    pinned(line, "-")
+            pinned("2", "-")
+            for hidden in (["person"], ["person/.."], ["../x"], ["org"], ["person/lee"], []):
+                write("caller.json", json.dumps({"as": "person:alex", "for": [], "readable": ["org"],
+                                                 "hidden": hidden}))
+                with self.assertRaises(ValueError, msg=str(hidden)):
+                    run.run("no such binary", folder, {})
+
+
 class Practice(unittest.TestCase):
     """The practice set on a real server: run.py's checks, and what is found and missed."""
 
@@ -228,8 +273,8 @@ class Practice(unittest.TestCase):
     def test_every_question_is_found_and_missed_as_written_down(self):
         """practice/results.tsv, so that no miss goes away or appears unseen."""
         folder = os.path.join(run.HERE, "practice")
-        rows = run.run(BINARY, folder,
-                       recall.load_glossary(os.path.join(run.HERE, "glossary.json")))
+        rows, _ = run.run(BINARY, folder,
+                          recall.load_glossary(os.path.join(run.HERE, "glossary.json")))
         written = run.table(folder, "results.tsv")
         self.assertEqual({r["id"]: {way: run.verdict(r[way]) for way in run.WAYS} for r in rows},
                          {i: {way: r[way] for way in run.WAYS} for i, r in written.items()})

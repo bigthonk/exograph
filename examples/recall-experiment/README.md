@@ -42,20 +42,22 @@ is refused.
    nowhere the question did not.
 4. It answers with five hits (`--limit`): first the full matches of the question as asked,
    in the server's order; then the full matches of each other wording in turn; then
-   partial matches, by the share of the words they hold. As in the server's own `words`
-   search, a full match is a line or title of a note that holds every word.
+   partial matches, by the share of the words they hold. If the question has a name in it,
+   such as `kestrel-api` or `queue_url`, its own partial matches come before the others'.
+   As in the server's `words` search, a full match is a line or title of a note that holds
+   every word.
 
 Each search made is listed under `searches` with what it replaced, and a hit found in
 other words says so in `via`. When full matches of the question fill the answer, nothing
-more is searched, and `not_searched` lists what was left; `more_expansions` says that the
-question had more than the eight. When a term has several meanings the client does not
+more is searched, and `not_searched` lists what was left; `more_expansions` says that
+the limits may have left some out. When a term has several meanings the client does not
 choose. It takes the hits of each in turn, as far as the limit reaches, and `searches`
 counts what each found.
 
 ## What it finds, and what it costs
 
 ```sh
-python3 examples/recall-experiment/run.py --binary <exograph> --each
+python3 examples/recall-experiment/run.py --binary <exograph> --each [--against <another build>]
 python3 examples/recall-experiment/recall_test.py --binary <exograph>
 ```
 
@@ -71,36 +73,36 @@ reading them.
 
 ### The practice set
 
-The 26 questions in [practice/](practice/), with the glossary beside them. The same hand
+The 27 questions in [practice/](practice/), with the glossary beside them. The same hand
 wrote the questions, the notes and the glossary, so this shows what the client does and
 **not** how much it would help you. [results.tsv](practice/results.tsv) has every question.
 
 | class | way | first | top five | outdated first | wrong first | false answer | abstained | calls | bytes | ms |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| exact | words | 4/4 | 4/4 | - | 0 | 0 | 0 | 1.0 | 448 | 0.24 |
-| exact | literal | 3/4 | 3/4 | - | 0 | 0 | 1 | 1.0 | 264 | 0.18 |
-| exact | aliases | 4/4 | 4/4 | - | 0 | 0 | 0 | 1.0 | 499 | 0.25 |
-| renamed | words | 1/5 | 4/5 | 2/3 | 1 | 0 | 1 | 1.0 | 762 | 0.31 |
-| renamed | literal | 0/5 | 0/5 | 0/3 | 0 | 0 | 5 | 1.0 | 81 | 0.17 |
-| renamed | aliases | 2/5 | 5/5 | 2/3 | 1 | 0 | 0 | 1.8 | 956 | 0.60 |
-| synonym | words | 0/3 | 0/3 | - | 1 | 0 | 2 | 1.0 | 163 | 0.26 |
-| synonym | literal | 0/3 | 0/3 | - | 0 | 0 | 3 | 1.0 | 81 | 0.17 |
-| synonym | aliases | 2/3 | 3/3 | - | 1 | 0 | 0 | 2.0 | 619 | 0.58 |
-| acronym | words | 1/3 | 1/3 | - | 0 | 0 | 2 | 1.0 | 176 | 0.27 |
+| exact | words | 5/5 | 5/5 | - | 0 | 0 | 0 | 1.0 | 432 | 0.25 |
+| exact | literal | 3/5 | 3/5 | - | 0 | 0 | 2 | 1.0 | 228 | 0.18 |
+| exact | aliases | 5/5 | 5/5 | - | 0 | 0 | 0 | 1.4 | 649 | 0.27 |
+| renamed | words | 1/5 | 4/5 | 2/3 | 1 | 0 | 1 | 1.0 | 762 | 0.32 |
+| renamed | literal | 0/5 | 0/5 | 0/3 | 0 | 0 | 5 | 1.0 | 81 | 0.19 |
+| renamed | aliases | 2/5 | 5/5 | 2/3 | 1 | 0 | 0 | 1.8 | 956 | 0.64 |
+| synonym | words | 0/3 | 0/3 | - | 1 | 0 | 2 | 1.0 | 163 | 0.28 |
+| synonym | literal | 0/3 | 0/3 | - | 0 | 0 | 3 | 1.0 | 81 | 0.19 |
+| synonym | aliases | 2/3 | 3/3 | - | 1 | 0 | 0 | 2.0 | 619 | 0.63 |
+| acronym | words | 1/3 | 1/3 | - | 0 | 0 | 2 | 1.0 | 176 | 0.28 |
 | acronym | literal | 0/3 | 0/3 | - | 0 | 0 | 3 | 1.0 | 81 | 0.17 |
-| acronym | aliases | 3/3 | 3/3 | - | 0 | 0 | 0 | 2.0 | 542 | 0.57 |
+| acronym | aliases | 3/3 | 3/3 | - | 0 | 0 | 0 | 2.0 | 542 | 0.62 |
 | ambiguous | words | 1/4 | 1/4 | - | 1 | 0 | 2 | 1.0 | 460 | 0.24 |
 | ambiguous | literal | 0/4 | 0/4 | - | 1 | 0 | 3 | 1.0 | 389 | 0.17 |
-| ambiguous | aliases | 2/4 | 3/4 | - | 2 | 0 | 0 | 2.5 | 1288 | 0.72 |
-| unlisted | words | 0/2 | 0/2 | - | 0 | 0 | 2 | 1.0 | 81 | 0.26 |
-| unlisted | literal | 0/2 | 0/2 | - | 0 | 0 | 2 | 1.0 | 81 | 0.16 |
-| unlisted | aliases | 0/2 | 0/2 | - | 0 | 0 | 2 | 1.0 | 129 | 0.28 |
-| unavailable | words | - | - | - | 0 | 2 | 3 | 1.0 | 477 | 0.27 |
-| unavailable | literal | - | - | - | 0 | 0 | 5 | 1.0 | 81 | 0.17 |
-| unavailable | aliases | - | - | - | 0 | 3 | 2 | 1.6 | 651 | 0.58 |
-| all | words | 7/21 | 10/21 | 2/3 | 3 | 2 | 12 | 1.0 | 423 | 0.27 |
-| all | literal | 3/21 | 3/21 | 0/3 | 1 | 0 | 22 | 1.0 | 157 | 0.17 |
-| all | aliases | 13/21 | 18/21 | 2/3 | 4 | 3 | 4 | 1.7 | 728 | 0.56 |
+| ambiguous | aliases | 2/4 | 3/4 | - | 2 | 0 | 0 | 2.5 | 1288 | 0.74 |
+| unlisted | words | 0/2 | 0/2 | - | 0 | 0 | 2 | 1.0 | 81 | 0.27 |
+| unlisted | literal | 0/2 | 0/2 | - | 0 | 0 | 2 | 1.0 | 81 | 0.17 |
+| unlisted | aliases | 0/2 | 0/2 | - | 0 | 0 | 2 | 1.0 | 129 | 0.29 |
+| unavailable | words | - | - | - | 0 | 2 | 3 | 1.0 | 477 | 0.28 |
+| unavailable | literal | - | - | - | 0 | 0 | 5 | 1.0 | 81 | 0.18 |
+| unavailable | aliases | - | - | - | 0 | 3 | 2 | 1.6 | 651 | 0.61 |
+| all | words | 8/22 | 11/22 | 2/3 | 3 | 2 | 12 | 1.0 | 421 | 0.28 |
+| all | literal | 3/22 | 3/22 | 0/3 | 1 | 0 | 23 | 1.0 | 154 | 0.18 |
+| all | aliases | 14/22 | 19/22 | 2/3 | 4 | 3 | 4 | 1.8 | 747 | 0.62 |
 
 What the glossary did not mend, or made worse:
 

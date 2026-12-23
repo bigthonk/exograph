@@ -23,15 +23,18 @@ LIMIT = 5             # hits of an answer, unless the caller asks for another nu
 MAX_EXPANSIONS = 8    # searches made for one question besides the first
 MAX_TRIED = 64        # replacements considered to find them
 MAX_READINGS = 4      # other wordings of one term
+MAX_QUERY = 4096      # bytes: the server searches for no longer a query
 MAX_TERMS = 200
 MAX_BYTES = 64 * 1024
 
 # What is in quotes or backticks is meant as written.
-QUOTED = re.compile(r"""  "[^"]*" | `[^`]*` | “[^”]*” | ‘[^’]*’ | «[^»]*»
-                         | (?<!\w)'[^']*'(?!\w)  """, re.VERBOSE)
+QUOTED = re.compile(r"""  "[^"]*" | `[^`]*` | “[^”]*” | «[^»]*»
+                         | ‘.*?’(?!\w) | (?<!\w)'.*?'(?!\w)  """, re.VERBOSE | re.DOTALL)
 # A word of a sentence, without the punctuation of the sentence. `.env` and `f()` keep
 # theirs: a dot in front, or a bracket left open, belongs to a name.
 BARE = re.compile(r"[(\[]?(.*?)[.,;:!?)\]]*", re.DOTALL)
+# A word that looks like the name of a thing: queue_url, kestrel-api, v2, a/b, parseUrl.
+NAME = re.compile(r"\w[-_/\\.:#@]+\w|\w\(|_|\d|[a-z][A-Z]|^[./$@#]\w")
 PLAIN = {"query", "scope", "vault", "path", "kind", "author", "since", "until", "as_of",
          "limit", "verbosity"}
 
@@ -69,10 +72,11 @@ def load_glossary(path):
         readings = [readings] if isinstance(readings, str) else readings
         if (not all(normal(term) or [""]) or not isinstance(readings, list)
                 or not 1 <= len(readings) <= MAX_READINGS
-                or not all(isinstance(r, str) and r.strip() for r in readings)):
+                or not all(isinstance(r, str) and any(map(bare, r.split())) for r in readings)):
             raise GlossaryError("%r needs one to %d other wordings" % (term, MAX_READINGS))
         # Search ignores case, so these would only ask the same again.
-        if len({" ".join(w.split()).casefold() for w in [term] + readings}) <= len(readings):
+        same = {tuple(bare(w).casefold() for w in text.split()) for text in [term] + readings}
+        if len(same) <= len(readings):
             raise GlossaryError("a wording of %r is the term itself, or there twice" % term)
         if normal(term) in glossary:
             raise GlossaryError("%r is in the glossary twice" % term)
@@ -115,18 +119,25 @@ def expansions(query, glossary):
              for size in range(1, len(found) + 1)
              for terms in itertools.combinations(found, size)
              for chosen in itertools.product(*(readings[t] for t in terms)))
-    out, seen = [], {query.casefold()}
+    out, seen, too_long = [], {query.casefold()}, False
     for via in itertools.islice(every, MAX_TRIED):
-        text = query
-        for (start, end), word in sorted(
-                ((span, word) for term, word in via.items() for span in found[term]), reverse=True):
-            text = text[:start] + word + text[end:]
-        if text.casefold() not in seen:
+        spans = sorted((span, word) for term, word in via.items() for span in found[term])
+        if len(query) + sum(len(w) - (b - a) for (a, b), w in spans) > MAX_QUERY:
+            too_long = True
+            continue
+        parts, at = [], 0
+        for (start, end), word in spans:
+            parts += [query[at:start], word]
+            at = end
+        text = "".join(parts) + query[at:]
+        if len(text.encode()) > MAX_QUERY:
+            too_long = True
+        elif text.casefold() not in seen:
             if len(out) == MAX_EXPANSIONS:
                 return out, True
             seen.add(text.casefold())
             out.append((text, via))
-    return out, next(every, None) is not None
+    return out, too_long or next(every, None) is not None
 
 
 def place(hit):
@@ -140,19 +151,24 @@ def in_turn(lists):
         yield from (x for x in row if x is not None)
 
 
-def merge(answers, limit):
+def merge(answers, limit, named=False):
     """The hits of [(body, via)], the question as asked first: its full matches, the full
-    matches of the other wordings, then every partial match by the share of words held."""
+    matches of the other wordings, then every partial match by the share of words held.
+
+    With a name in the question, its own partial matches stay before the others: a line
+    that holds the name must not give way to one that holds more of the other words.
+    """
     full, partial = [], []
     for body, via in answers:
         hits = [dict(hit, via=via) if via else hit for hit in body["hits"]]
         if body.get("match") == "partial":
-            partial.append([(h["matched"] / body["words"], h) for h in hits])
+            first = named and not via
+            partial.append([((first, h["matched"] / body["words"]), h) for h in hits])
         else:
             full.append((via, hits))
     ordered = [h for via, hits in full if not via for h in hits]
     ordered += in_turn([hits for via, hits in full if via])
-    ordered += [h for _, h in sorted(in_turn(partial), key=lambda x: -x[0])]
+    ordered += [h for _, h in sorted(in_turn(partial), key=lambda x: x[0], reverse=True)]
     first = {}
     for hit in ordered:
         first.setdefault(place(hit), hit)
@@ -196,7 +212,8 @@ def recall(search, args, glossary=None):
             raise RuntimeError("the vaults this caller may read changed: ask again")
         answers.append((body, via))
         searches.append(describe(query, via, body))
-    answer["hits"] = merge(answers, limit)
+    named = any(NAME.search(word) for word in args["query"].split())
+    answer["hits"] = merge(answers, limit, named)
     if cut:
         answer["more_expansions"] = True
     return True, answer

@@ -2,7 +2,7 @@
 """Compare searching for the words asked with searching a glossary's words too.
 
     python3 examples/recall-experiment/run.py --binary <exograph> [--set DIR]
-        [--caller DIR] [--glossary FILE] [--repeat N] [--each]
+        [--caller DIR] [--glossary FILE] [--repeat N] [--each] [--against <exograph>]
 
 Each question of the set (questions.tsv) is asked three ways: `words`, the server's
 default search with its partial matches; `literal`, the query as one string; `aliases`,
@@ -14,6 +14,7 @@ import argparse
 import csv
 import json
 import os
+import re
 import shutil
 import statistics
 import subprocess
@@ -28,6 +29,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "..", "eval"))
 import mcp  # noqa: E402
 
 WAYS = ["words", "literal", "aliases"]
+VAULT = r"org|(?:team|person|agent)/[a-z0-9][a-z0-9-]*"
 NOWHERE = "unavailable"   # the class of questions no note the caller may read answers
 
 
@@ -70,8 +72,8 @@ def questions(folder):
             raise ValueError("%s: a pin, or the class %s, not both" % (ident, NOWHERE))
         outdated = None
         if (want.get("outdated") or "-") != "-":
-            path, _, number = want["outdated"].rpartition(":")
-            vault, _, note = path.rpartition("/")
+            vault, note, number = re.fullmatch("(%s)/(.+):([0-9]+)" % VAULT,
+                                               want["outdated"]).groups()
             outdated = vault, note, int(number)
             line_at(folder, *outdated)
         out.append(dict(row, pin=pin, outdated=outdated))
@@ -231,12 +233,15 @@ def report(rows, each):
 
 
 def run(binary, folder, glossary, caller_folder=None, repeat=1):
-    """The rows of a set, after the checks on copies of its root. `caller_folder` has the
-    exograph.toml and the caller.json; the set's own folder unless given."""
+    """(rows, bodies) of a set, after the checks on copies of its root. `caller_folder` has
+    the exograph.toml and the caller.json; the set's own folder unless given."""
     asked = questions(folder)
     caller_folder = caller_folder or folder
     with open(os.path.join(caller_folder, "caller.json"), encoding="utf-8") as f:
         caller = json.load(f)
+    if not all(re.fullmatch(VAULT, v) for v in caller["readable"] + caller["hidden"]) or (
+            set(caller["readable"]) & set(caller["hidden"])):
+        raise ValueError("caller.json: readable and hidden are vault ids, and none is both")
     hidden = [os.path.join("vaults", *vault.split("/")) for vault in caller["hidden"]]
     if not hidden or not all(os.path.isdir(os.path.join(folder, v)) for v in hidden):
         raise ValueError("the set needs a vault that the caller may not read")
@@ -253,7 +258,13 @@ def run(binary, folder, glossary, caller_folder=None, repeat=1):
             shutil.rmtree(os.path.join(root, vault))
         if evaluate(binary, root, asked, glossary, caller)[1] != bodies:
             raise Broken("a vault the caller may not read changed an answer")
-    return rows
+    return rows, bodies
+
+
+def count(text):
+    if int(text) < 1:
+        raise ValueError(text)
+    return int(text)
 
 
 def main():
@@ -263,12 +274,18 @@ def main():
                         help="a folder of questions.tsv, expected.tsv and vaults/")
     parser.add_argument("--caller", help="a folder of exograph.toml and caller.json, if not --set")
     parser.add_argument("--glossary", default=os.path.join(HERE, "glossary.json"))
-    parser.add_argument("--repeat", type=int, default=20, help="askings the median time is of")
+    parser.add_argument("--repeat", type=count, default=20, help="askings the median time is of")
     parser.add_argument("--each", action="store_true", help="print every question too")
+    parser.add_argument("--against", metavar="EXOGRAPH",
+                        help="another build, which must give the same answers in full")
     given = parser.parse_args()
+    glossary = recall.load_glossary(given.glossary)
     try:
-        rows = run(os.path.abspath(given.binary), given.set, recall.load_glossary(given.glossary),
-                   given.caller, given.repeat)
+        rows, bodies = run(os.path.abspath(given.binary), given.set, glossary, given.caller,
+                           given.repeat)
+        if given.against and run(os.path.abspath(given.against), given.set, glossary,
+                                 given.caller)[1] != bodies:
+            raise Broken("the two builds give different answers")
     except Broken as e:
         print("FAIL: %s" % e)
         return 1

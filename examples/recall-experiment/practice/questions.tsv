@@ -3,6 +3,7 @@ exact-1	exact	on-call rota
 exact-2	exact	HARRIER_QUEUE_URL
 exact-3	exact	kestrel-api port
 exact-4	exact	change freeze
+exact-5	exact	kestrel-api bridge
 renamed-1	renamed	Kestrel owner
 renamed-2	renamed	when does Kestrel go live
 renamed-3	renamed	Kestrel jobs storage
