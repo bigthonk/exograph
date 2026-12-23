@@ -211,12 +211,19 @@ impl Config {
     pub(crate) fn read(root_dir: &Path) -> Result<String> {
         let path = root_dir.join("exograph.toml");
         let failed = |e| Error::io(format!("read {}", path.display()), e);
-        // Opening a named pipe would wait for a writer, and with it every session of a
-        // server that reads the file again.
-        if !std::fs::metadata(&path).map_err(failed)?.is_file() {
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true);
+        // Opening a named pipe would otherwise wait for a writer, and with it every session
+        // of a server that reads the file again.
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
+        let mut file = options.open(&path).map_err(failed)?;
+        if !file.metadata().map_err(failed)?.is_file() {
             return Err(failed(std::io::Error::other("it is not a regular file")));
         }
-        std::fs::read_to_string(&path).map_err(failed)
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut file, &mut text).map_err(failed)?;
+        Ok(text)
     }
 
     /// Parses and validates the text of an `exograph.toml`. Unknown keys are errors, so
@@ -260,17 +267,17 @@ impl Config {
         for (i, r) in raw.repo.into_iter().enumerate() {
             // What a message calls it. An id made from the URL is not shown: it holds what
             // the URL has after its host, which may be a secret, and `status` and logs show
-            // these messages.
+            // these messages. Nor is one that is unusable, which may be the URL itself.
             let what = match &r.id {
-                Some(id) => format!("repository {id:?}"),
-                None => format!("[[repo]] table {} of the file", i + 1),
+                Some(id) if unusable_id(id).is_none() => format!("repository {id:?}"),
+                _ => format!("[[repo]] table {} of the file", i + 1),
             };
             let bad = |why: &str| Error::config(format!("{what}: {why}"));
             let id = match r.id {
-                Some(id) => {
-                    validate_repo_id(&id)?;
-                    id
-                }
+                Some(id) => match unusable_id(&id) {
+                    None => id,
+                    Some(why) => return Err(bad(&format!("its id is not usable: {why}"))),
+                },
                 None => {
                     let id = repo_id_from_url(&r.url).map_err(|e| match e {
                         Error::Config(why) => bad(&why),
@@ -1204,6 +1211,13 @@ kind = "human"
         // No message about a table without an `id` shows any of its URL.
         let head = crate::store::testkit::CONFIG_HEAD;
         let good = "[[repo]]\nurl = \"https://example.test/a?token=s3cret\"\n";
+        let pasted = format!(
+            "{head}[[repo]]\nurl = \"/srv/a\"\nid = \"https://me:s3cret@example.test/a\"\n"
+        );
+        assert_eq!(
+            Config::parse(&pasted).unwrap_err().to_string(),
+            "config: [[repo]] table 1 of the file: its id is not usable: it has an empty, '.' or '..' segment"
+        );
         for (url, refs, why) in [
             (
                 "https://me:s3cret@example.test/",

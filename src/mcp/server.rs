@@ -1367,6 +1367,7 @@ impl Indexer {
     /// list is current when it takes the lease over.
     fn follow_config(&mut self) {
         let refused = self.root.config_refused().map(str::to_string);
+        let before = self.root.config.repos.clone();
         let RepoChanges { changed, removed } = self.root.refresh_repos();
         if self.root.config_refused() != refused.as_deref() {
             log(match self.root.config_refused() {
@@ -1385,9 +1386,14 @@ impl Indexer {
             removed.len()
         ));
         for id in changed.iter().chain(&removed) {
-            // What is known of it was of the old entry.
+            // What is known of it was of the old entry. What the remote answered holds
+            // while the URL is the same.
             self.failing.remove(id);
-            self.recovered.remove(id);
+            let old = before.iter().find(|repo| repo.id == *id);
+            let new = self.root.config.repo(id);
+            if old.map(|repo| &repo.url) != new.map(|repo| &repo.url) {
+                self.recovered.remove(id);
+            }
         }
         // A pass that failed waits for the poll; one over a new list does not.
         self.at_once = true;
@@ -3134,6 +3140,22 @@ mod tests {
         let old = json!({"repo": "x/one", "path": "a.txt"});
         let old = run_tool_prepared(&shared, "read", &old, Ctx::follow_repos);
         assert_eq!(old.unwrap_err().code(), "not_found");
+
+        // What a remote answered and the catalog was not told outlives a change of the
+        // refs, and not one of the URL.
+        indexer.recovered.insert("x/one".into(), Some(2000));
+        write(format!(
+            "{head}{}",
+            table("x/one", two.url(), "[\"HEAD\", \"dev\"]")
+        ));
+        indexer.follow_config();
+        assert_eq!(indexer.recovered.get("x/one"), Some(&Some(2000)));
+        write(format!(
+            "{head}{}",
+            table("x/one", one.url(), "[\"HEAD\", \"dev\"]")
+        ));
+        indexer.follow_config();
+        assert!(indexer.recovered.is_empty());
     }
 
     /// A repository that failed while the catalog could not be written: the next pass that

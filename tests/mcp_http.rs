@@ -1969,10 +1969,16 @@ fn an_open_session_follows_the_repositories_of_the_config() {
         assert!(Instant::now() < deadline, "not indexed: {status}");
         std::thread::sleep(Duration::from_millis(50));
     }
-    let found = client
-        .call("search", json!({"query": "render_quokka"}))
-        .unwrap();
-    assert!(found.to_string().contains("src/page.rs"), "{found}");
+    let mut later = Client::new(&server, &token);
+    assert_eq!(later.initialize(), 200);
+    for session in [&mut client, &mut later] {
+        let status = session.call("status", json!({})).unwrap();
+        assert_eq!(status["structuredContent"]["totals"]["repos"], 1);
+        let found = session
+            .call("search", json!({"query": "render_quokka"}))
+            .unwrap();
+        assert!(found.to_string().contains("src/page.rs"), "{found}");
+    }
 
     // While the file is bad no caller can be checked, so requests are refused. The
     // session goes on once it is good, here without the repository.
