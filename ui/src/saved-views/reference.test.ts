@@ -182,3 +182,10 @@ it('keeps a category selected on a day before its first line', async () => {
   expect(restored.filters.categories).toEqual(early.filters.categories);
   expect(restored.loc.asOf).toBe(early.loc.asOf);
 });
+
+it('keeps the note and drops only an unavailable decision line', async () => {
+  const api = graphClient({ world, session, tools: { read: { lines: [] } } });
+  const result = await resolveView(await encode(), api, session, signal);
+  expect(result.loc).toEqual({ ...view.loc, line: null });
+  expect(result.missing).toBe(true);
+});

@@ -282,13 +282,15 @@ function LiveAtlas({ restored }: { restored: Restored | null }) {
     [snapshot.vaults],
   );
   // The focused vault (the selection's) is always loaded, and loaded again if dropped.
-  const focusedHeld = focusedVault !== null && snapshot.vaults.has(focusedVault);
+  const focusedListing = focusedVault ? snapshot.vaults.get(focusedVault)?.folder : undefined;
   useEffect(() => {
     if (!focusedVault) return;
-    if (!focusedHeld && filters.folder && (counts.get(focusedVault) ?? 0) > MEMORY_CAP)
+    // Follow the committed address. A pin can target an already loaded
+    // whole-vault listing that stopped short of the requested folder.
+    if (focusedListing == null && filters.folder && (counts.get(focusedVault) ?? 0) > MEMORY_CAP)
       store.loadFolder(focusedVault, filters.folder, keep);
     else store.ensureVault(focusedVault, keep);
-  }, [focusedVault, focusedHeld, filters.folder, counts, store, keep]);
+  }, [focusedVault, focusedListing, filters.folder, counts, store, keep]);
   useEffect(() => {
     // A neighbourhood can survive clearing its note. Only that detached
     // centre needs a separate load, and only while opening this entry.
@@ -835,7 +837,6 @@ function LiveAtlas({ restored }: { restored: Restored | null }) {
             setPanelOpen(false);
             const folder = topFolder(path);
             if ((counts.get(vault) ?? 0) > MEMORY_CAP && folder) {
-              store.loadFolder(vault, folder, [...keep, vault]);
               setChosen({ vault, filters: { ...filters, folder } });
             }
             update({ vault, folder: folder || null, note: path, line: null });

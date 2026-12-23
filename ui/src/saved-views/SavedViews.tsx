@@ -66,7 +66,9 @@ export function OpenView({
   }, [api, session, navigate, hash, onOpen, retry, attempt]);
   return (
     <Page title="Atlas">
-      {error instanceof ApiError ? (
+      {error instanceof ApiError && (error.status === 400 || error.status === 403) ? (
+        <ServerError error={error} />
+      ) : error instanceof ApiError ? (
         <ServerError
           error={error}
           onRetry={() => {

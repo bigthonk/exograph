@@ -63,6 +63,7 @@ test('a shared Atlas reference reopens only what this reader may see', async ({ 
     const reader = await page.context().newPage();
     expect(new URLSearchParams(new URL(link).hash.slice(1)).has('live')).toBe(false);
     await reader.goto(link + '&live=1');
+    await expect(reader.getByRole('textbox')).toBeVisible();
     await expect(reader.getByRole('tree')).toHaveCount(0);
     await reader.getByRole('textbox').fill(bob);
     await reader.getByRole('textbox').press('Enter');
