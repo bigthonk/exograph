@@ -60,15 +60,17 @@ export function Resume({
             : 'Resume needs a complete, consistent read of this note.'}
         </span>
       </div>
-      {changed ? (
-        <div role="status" className="mt-3 flex flex-wrap items-center gap-3 text-sm text-fg">
-          <span>
-            This note may have changed since it was read. Reading it again clears the draft if it
-            has.
-          </span>
-          <Button onClick={changed}>Read again</Button>
-        </div>
-      ) : null}
+      <div
+        className={changed ? 'mt-3 flex flex-wrap items-center gap-3 text-sm text-fg' : undefined}
+      >
+        {/* Mounted from the start, so that the words are read out when they arrive. */}
+        <span role="status">
+          {changed
+            ? 'This note may have changed since it was read. Reading it again clears the draft if it has.'
+            : null}
+        </span>
+        {changed ? <Button onClick={changed}>Read again</Button> : null}
+      </div>
       <div id={id} hidden={!open || !ready}>
         {open !== undefined ? <Editor {...props} onEdited={setEdited} /> : null}
       </div>

@@ -5,7 +5,7 @@
 // refresh, for a memory that changed under the open page, does the same but reads no
 // further than the person had the note read, and keeps the note shown if it fails.
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { ApiError } from '../api/client';
 import type { ReadArgs, ReadResult } from '../api/generated';
@@ -49,6 +49,8 @@ export interface NoteQuery {
   refreshing: boolean;
   /** Calls that refresh off: the note shown stays, and a later refresh starts afresh. */
   cancelRefresh: () => void;
+  /** How many refreshes have landed: the note shown is as the server had it then. */
+  refreshes: number;
 }
 
 const NO_READS: ReadResult[] = [];
@@ -104,9 +106,12 @@ export function useNote(target: NoteTarget): NoteQuery {
     setRun({ key, generation, reads: [], error: undefined, done: false, quiet });
   }
 
+  // The read on its way, to end it at once when it is called off.
+  const reading = useRef<AbortController | null>(null);
   useEffect(() => {
     if (!wantsMore) return;
     const controller = new AbortController();
+    reading.current = controller;
     const parsed = JSON.parse(key) as [string, string | null];
     const request = argsFor(
       { note: parsed[0], vault: parsed[1] ?? undefined },
@@ -139,16 +144,27 @@ export function useNote(target: NoteTarget): NoteQuery {
   }, [api, key, generation, spans, wantsMore]);
 
   // A finished or stopped run becomes what is shown.
+  const [refreshes, setRefreshes] = useState(0);
   const settled = current !== null && current.reads.length > 0 && current.done;
   if (settled && (shown?.key !== key || shown.reads !== current.reads)) {
     setShown({ key, reads: current.reads });
+    if (current.quiet !== undefined) setRefreshes(refreshes + 1);
   }
 
   const shownReads = shown?.key === key ? shown.reads : NO_READS;
+  // A refresh still reading behind the note shown, or one that failed.
+  const behindNow =
+    current !== null &&
+    current.quiet !== undefined &&
+    (!current.done || current.error !== undefined) &&
+    shownReads.length > 0;
   // The rest is read as the person asked: to the end, and in view. A refresh still
   // reading behind the note shown, or one that failed, gives way: the rest is read on
   // from what is shown, and that refresh's failure was never the person's to see.
   const resume = useCallback(() => {
+    // Its read on its way is ended now: an answer that came before the next render
+    // would be added to the spans shown.
+    if (behindNow) reading.current?.abort();
     setRun((r) => {
       if (!r) return r;
       const behind =
@@ -157,7 +173,7 @@ export function useNote(target: NoteTarget): NoteQuery {
         ? { ...r, reads: shownReads, error: undefined, done: false, quiet: undefined }
         : { ...r, done: false, quiet: undefined };
     });
-  }, [shownReads]);
+  }, [shownReads, behindNow]);
   const stop = useCallback(() => {
     setRun((r) => (r ? { ...r, done: true } : r));
   }, []);
@@ -168,11 +184,7 @@ export function useNote(target: NoteTarget): NoteQuery {
   // Before the first full read, show the spans as they come.
   const reads = shownReads.length > 0 ? shownReads : (current?.reads ?? []);
   // A refresh still reading, or one that failed: the page is as the note shown has it.
-  const background =
-    current !== null &&
-    current.quiet !== undefined &&
-    shownReads.length > 0 &&
-    (!current.done || current.error !== undefined);
+  const background = behindNow;
   const lastShown = shownReads[shownReads.length - 1];
   const stoppedAt = background
     ? lastShown?.truncated
@@ -193,13 +205,16 @@ export function useNote(target: NoteTarget): NoteQuery {
   }, [atRest, limit]);
   const refreshing = background && current.error === undefined;
   const cancelRefresh = useCallback(() => {
-    // The run ends where the note shown ends: nothing of the refresh is put in place.
+    if (!refreshing) return;
+    // Its read on its way is ended now, not at the next render: an answer in between
+    // would be added to the spans shown. The run ends where the note shown ends.
+    reading.current?.abort();
     setRun((r) =>
       r && r.quiet !== undefined && !r.done && r.error === undefined && shownReads.length > 0
         ? { ...r, reads: shownReads, done: true, quiet: undefined }
         : r,
     );
-  }, [shownReads]);
+  }, [shownReads, refreshing]);
   const error = background ? undefined : current?.error;
   return {
     reads,
@@ -214,5 +229,6 @@ export function useNote(target: NoteTarget): NoteQuery {
     refresh,
     refreshing,
     cancelRefresh,
+    refreshes,
   };
 }

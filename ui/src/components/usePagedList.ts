@@ -92,6 +92,8 @@ function asApiError(error: unknown): ApiError {
  * Pages through `fetch` for `query`; a null query fetches nothing. `maxLimit` bounds a
  * refresh: it asks for as many items as are shown, up to that, and keeps the rows shown
  * beyond it (`keyOf` tells rows apart, so a row that moved up is not shown twice).
+ * `pageSize` is the route's page: a quiet refresh asks for that many at least, so rows
+ * that join a short or empty list are all listed, as a reload would list them.
  */
 export function usePagedList<Q, T>(
   query: Q | null,
@@ -99,7 +101,8 @@ export function usePagedList<Q, T>(
   {
     maxLimit = 200,
     keyOf = (item: T) => JSON.stringify(item),
-  }: { maxLimit?: number; keyOf?: (item: T) => string } = {},
+    pageSize = 1,
+  }: { maxLimit?: number; keyOf?: (item: T) => string; pageSize?: number } = {},
 ): PagedList<T> {
   const keyOfRef = useRef(keyOf);
   useEffect(() => {
@@ -241,10 +244,10 @@ export function usePagedList<Q, T>(
       key: a.key,
       n: a.n + 1,
       mode: 'refresh',
-      limit: Math.min(Math.max(shown, 1), maxLimit),
+      limit: Math.min(Math.max(shown, pageSize, 1), maxLimit),
       quiet: true,
     }));
-  }, [quietly, shown, maxLimit]);
+  }, [quietly, shown, pageSize, maxLimit]);
   const refreshingQuietly = pending && ask.quiet === true;
   const asking = ask.n;
   const cancelQuiet = useCallback(() => {

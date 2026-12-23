@@ -58,10 +58,8 @@ export default function SearchPage() {
   const [seenHits, setSeenHits] = useState({ hits, refreshes: search.refreshes });
   if (seenHits.hits !== hits || seenHits.refreshes !== search.refreshes) {
     setSeenHits({ hits, refreshes: search.refreshes });
-    const was = seenHits.hits[Math.min(cursor, seenHits.hits.length - 1)];
-    if (seenHits.refreshes !== search.refreshes && was) {
-      const place = hitPlace(was);
-      const at = hits.findIndex((hit) => hitPlace(hit) === place);
+    if (seenHits.refreshes !== search.refreshes) {
+      const at = sameHit(seenHits.hits, Math.min(cursor, seenHits.hits.length - 1), hits);
       if (at >= 0 && at !== cursor) setCursor(at);
     }
   }
@@ -343,6 +341,23 @@ function hitPlace(hit: Hit): string {
     return JSON.stringify(['code', loc.repo, loc.path, loc.symbol ?? loc.lines ?? null]);
   }
   return JSON.stringify(['commit', loc.repo, loc.commit]);
+}
+
+/**
+ * Where the hit at `index` of `before` is in `after`, or -1 if it is gone. Several hits
+ * can share a place (two in one symbol): the one whose location is unchanged, or else
+ * the one that comes as far down among the hits of that place.
+ */
+function sameHit(before: readonly Hit[], index: number, after: readonly Hit[]): number {
+  const was = before[index];
+  if (!was) return -1;
+  const place = hitPlace(was);
+  const there = after.flatMap((hit, at) => (hitPlace(hit) === place ? [at] : []));
+  const exact = JSON.stringify(was.loc);
+  const unchanged = there.filter((at) => JSON.stringify(after[at]?.loc) === exact);
+  if (unchanged.length === 1) return unchanged[0] ?? -1;
+  const nth = before.slice(0, index).filter((hit) => hitPlace(hit) === place).length;
+  return there[Math.min(nth, there.length - 1)] ?? -1;
 }
 
 function hitKey(hit: Hit, index: number): string {

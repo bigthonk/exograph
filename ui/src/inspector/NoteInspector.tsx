@@ -360,8 +360,9 @@ export function NoteInspector({
   // clears the draft. One reading follows when they close.
   const [resumeInUse, setResumeInUse] = useState(false);
   const memory = useMemoryRefresh(query.refresh, request !== undefined || resumeInUse, {
-    is: query.refreshing,
+    onItsWay: query.refreshing,
     callOff: query.cancelRefresh,
+    landed: query.refreshes,
   });
   // A draft can stay in use for as long as the page is open, so the page says when it
   // may be out of date and offers the reading. Under a composer nothing is said: it

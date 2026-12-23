@@ -26,7 +26,13 @@ import {
   inspectHref,
   parseLine,
 } from '../provenance';
-import { filtersFrom, useActivitySource, type ActivityFilters, type ActivityWrite } from './data';
+import {
+  PAGE,
+  filtersFrom,
+  useActivitySource,
+  type ActivityFilters,
+  type ActivityWrite,
+} from './data';
 
 const INPUT =
   'h-9 w-full min-w-0 rounded-md border border-line-control bg-surface-2 px-3 text-md text-fg placeholder:text-fg-subtle';
@@ -309,7 +315,7 @@ export default function ActivityPage() {
   const vaults = session.vaults.read;
   const filters = useMemo(() => filtersFrom(params, vaults), [params, vaults]);
   const source = useActivitySource();
-  const list = usePagedList(filters, source);
+  const list = usePagedList(filters, source, { keyOf: writeKey, pageSize: PAGE });
   // A write made while the page is open joins the list (spec 8.5): the rows shown are
   // read again and stay meanwhile, so the list neither empties nor loses its place.
   useMemoryRefresh(list.refreshQuietly);

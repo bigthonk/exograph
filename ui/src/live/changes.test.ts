@@ -11,7 +11,7 @@ import {
 
 let visibility: DocumentVisibilityState = 'visible';
 let stops: Array<() => void> = [];
-/** The clock of each test starts an hour after the one before, past its last reading. */
+/** The clock of each test starts two hours after the one before, past its last reading. */
 let clock = Date.UTC(2027, 5, 3);
 
 /** Listens for readings and gives when each came, in ms since the test started. */
@@ -33,7 +33,7 @@ function show(state: DocumentVisibilityState) {
 
 beforeEach(() => {
   vi.useFakeTimers();
-  clock += 3_600_000;
+  clock += 7_200_000;
   vi.setSystemTime(clock);
   visibility = 'visible';
   vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
@@ -186,7 +186,6 @@ describe('readings after a change of the memory', () => {
     expect(at).toEqual([LOOK_READING_MS]);
   });
 
-  // Last: its clock runs past the hour the next test would start at.
   it('rests an hour at most', () => {
     const at = listen();
     quietFailure({ retryAfter: 86_400 });

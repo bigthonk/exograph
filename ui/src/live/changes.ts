@@ -38,7 +38,7 @@ const listeners = new Set<Listener>();
 /** When readings are due (`Date.now()`), soonest first. */
 let due: number[] = [];
 let lastReading = -Infinity;
-/** No reading before this: the server asked for time (`restMemoryReadings`). */
+/** No reading before this: the server asked for time (`quietFailure`). */
 let rested = -Infinity;
 let timer: number | undefined;
 function hidden(): boolean {

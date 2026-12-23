@@ -9,6 +9,7 @@ import { AtlasStore, MAX_IN_FLIGHT, MEMORY_CAP, sourceFor, type GraphSource } fr
 import { asOfDay } from './day';
 import { answerFromWorld, makeFixtureWorld, sampleSource } from './fixture';
 import type { Graph, GraphQuery } from './types';
+import { publishMemoryChange, subscribeMemoryReadings } from '../live/changes';
 import { fakeClient } from '../test/fixtures';
 
 function recordingSource(
@@ -603,6 +604,44 @@ describe('a memory that changed under the open map', () => {
     // Listed twice over, and the same notes: nothing on the page changed, no notice.
     expect(seen).toHaveLength(0);
     expect(store.getSnapshot()).toBe(before);
+  });
+
+  it('rests every reading for the time a refused refresh asks for', async () => {
+    const world = makeFixtureWorld(['eng'], 40);
+    let refuse: 'overview' | 'vault' | undefined;
+    const source = recordingSource((q) => {
+      const vault = q.vault !== undefined;
+      if ((refuse === 'vault' && vault) || (refuse === 'overview' && !vault)) {
+        refuse = undefined;
+        throw new ApiError(429, 'refused', 'Later.', undefined, undefined, 1);
+      }
+      return answerFromWorld(world, q, { pageSize: 50 });
+    });
+    const store = new AtlasStore(source, ['eng']);
+    await store.load();
+    store.ensureVault('eng');
+    await settle(store);
+    const before = store.getSnapshot();
+    for (const part of ['overview', 'vault'] as const) {
+      const readings = vi.fn();
+      const stop = subscribeMemoryReadings(readings);
+      const from = Date.now();
+      refuse = part;
+      await store.refresh();
+      await until(() => refuse === undefined && source.inFlight() === 0);
+      await new Promise((r) => setTimeout(r, 5));
+      // Nothing is shown of it, and the next reading waits the second asked for.
+      expect(store.getSnapshot()).toBe(before);
+      publishMemoryChange('look');
+      await vi.waitFor(
+        () => {
+          expect(readings).toHaveBeenCalled();
+        },
+        { timeout: 3000, interval: 10 },
+      );
+      expect(Date.now() - from).toBeGreaterThanOrEqual(1000);
+      stop();
+    }
   });
 
   it('leaves a listing under way alone', async () => {

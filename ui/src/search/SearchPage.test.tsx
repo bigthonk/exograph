@@ -698,6 +698,71 @@ describe('results left open while the memory is written to elsewhere', () => {
     expect(current()).toEqual([expect.stringContaining('rule C')]);
   });
 
+  it('keeps the selection on the second of two hits in one place', async () => {
+    const user = userEvent.setup();
+    const inSymbol = (lines: [number, number], text: string, commit = '3c9d0e1f2a'): Hit => ({
+      ...CODE,
+      loc: { repo: 'payments', path: 'src/refund.rs', commit, symbol: 'check_window', lines },
+      text: [text],
+    });
+    const first = inSymbol([40, 42], 'refund window opens');
+    const second = inSymbol([47, 49], 'refund window closes');
+    const answers: Record<string, unknown> = { search: result([first, second]) };
+    renderApp(fakeClient(answers), '/search?q=refund');
+    const field = await screen.findByPlaceholderText('Search notes, code and history');
+    const results = await screen.findByRole('list', { name: 'Search results' });
+    field.focus();
+    await user.keyboard('{ArrowDown}');
+    const current = () =>
+      within(results)
+        .getAllByRole('link')
+        .filter((link) => link.getAttribute('aria-current') === 'true')
+        .map((link) => link.textContent);
+    expect(current()).toEqual([expect.stringContaining('window closes')]);
+
+    // A reading that finds the same two hits moves nothing.
+    answers['search'] = result([first, second, NOTE]);
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await waitFor(() => {
+      expect(within(results).getAllByRole('listitem')).toHaveLength(3);
+    }, SOON);
+    expect(current()).toEqual([expect.stringContaining('window closes')]);
+
+    // The two change places: the hit is known by its own lines, not by coming second.
+    answers['search'] = result([second, first, NOTE]);
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await waitFor(() => {
+      expect(within(results).getAllByRole('listitem')[0]).toHaveTextContent('window closes');
+    }, SOON);
+    expect(current()).toEqual([expect.stringContaining('window closes')]);
+    answers['search'] = result([first, second, NOTE]);
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await waitFor(() => {
+      expect(within(results).getAllByRole('listitem')[0]).toHaveTextContent('window opens');
+    }, SOON);
+    expect(current()).toEqual([expect.stringContaining('window closes')]);
+
+    // A new commit moved both, and a hit joined above: still the second of the two.
+    answers['search'] = result([
+      NOTE,
+      inSymbol([41, 43], 'refund window opens', '4d0e1f2a3b'),
+      inSymbol([48, 50], 'refund window closes', '4d0e1f2a3b'),
+    ]);
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await waitFor(() => {
+      expect(within(results).getAllByRole('listitem')[0]).toHaveTextContent('30 days');
+    }, SOON);
+    expect(current()).toEqual([expect.stringContaining('window closes')]);
+  });
+
   it('leaves More to finish, and a failure of More in place', async () => {
     const user = userEvent.setup();
     let releaseMore: ((fail: boolean) => void) | undefined;

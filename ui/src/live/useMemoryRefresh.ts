@@ -1,55 +1,69 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { subscribeMemoryReadings } from './changes';
+import { publishMemoryChange, subscribeMemoryReadings } from './changes';
 
-/** A reading of the view that may be on its way, and how to call it off. */
-export interface ReadingOnItsWay {
-  is: boolean;
+/** What a view that holds its readings tells of them. */
+export interface ViewReading {
+  /** A reading of the view is on its way. */
+  onItsWay: boolean;
+  /** Calls it off: its answer is not put in place. */
   callOff: () => void;
+  /** How many readings of the view have landed, for `waiting`. */
+  landed?: number;
 }
 
 /**
  * Calls `refresh` each time the memory changed, or may have (changes.ts): the view reads
  * what it shows again. While `hold` is true nothing is read, so that a draft the person
- * is working on is not cleared under them, and a reading `onItsWay` when the hold begins
- * is called off. One reading follows when the hold ends, if one was left out or called
- * off. `waiting` says one was, so the view can say that what it shows may be out of
- * date, and `readNow` makes that reading at once, hold or not.
+ * is working on is not cleared under them, and the view's reading on its way when the
+ * hold begins is called off. One reading follows when the hold ends, if one was left
+ * out or called off. `waiting` says one was and none has landed since, so the view can
+ * say that what it shows may be out of date; `readNow` makes that reading at once, hold
+ * or not, as the person asks.
  */
 export function useMemoryRefresh(
   refresh: () => void,
   hold = false,
-  onItsWay?: ReadingOnItsWay,
+  reading?: ViewReading,
 ): { waiting: boolean; readNow: () => void } {
-  const latest = useRef({ refresh, onItsWay });
+  const landed = reading?.landed ?? 0;
+  const latest = useRef({ refresh, reading, landed });
   useEffect(() => {
-    latest.current = { refresh, onItsWay };
+    latest.current = { refresh, reading, landed };
   });
   // Each stretch of holding, or of not holding, has a number: a reading left out
   // belongs to the hold it came under, and is forgotten with it.
   const [stretch, setStretch] = useState({ hold, n: 0 });
-  const [leftOutIn, setLeftOutIn] = useState<number | null>(null);
+  // The hold a reading was left out under, and how many had landed by then.
+  const [leftOut, setLeftOut] = useState<{ n: number; landed: number } | null>(null);
   if (stretch.hold !== hold) {
     setStretch({ hold, n: stretch.n + 1 });
     // The reading on its way as a hold begins is called off below, and counts.
-    if (hold && onItsWay?.is) setLeftOutIn(stretch.n + 1);
+    if (hold && reading?.onItsWay) setLeftOut({ n: stretch.n + 1, landed });
   }
-  const now = useRef({ hold, n: stretch.n, leftOut: false });
+  const now = useRef<{ hold: boolean; n: number; leftOut: number | null }>({
+    hold,
+    n: stretch.n,
+    leftOut: null,
+  });
   useEffect(() => {
     const state = now.current;
     state.hold = hold;
     state.n = stretch.n;
+    const view = latest.current;
     if (hold) {
-      const reading = latest.current.onItsWay;
-      if (reading?.is) {
-        reading.callOff();
-        state.leftOut = true;
+      if (view.reading?.onItsWay) {
+        view.reading.callOff();
+        state.leftOut = view.landed;
       }
       return;
     }
-    if (!state.leftOut) return;
-    state.leftOut = false;
-    latest.current.refresh();
+    const since = state.leftOut;
+    state.leftOut = null;
+    // The reading that was left out, unless one has landed since. It goes through the
+    // schedule like any other: not within a second of the last, not while the server
+    // asked for time, not while the page is hidden.
+    if (since !== null && since === view.landed) publishMemoryChange('look');
   }, [hold, stretch.n]);
   useEffect(
     () =>
@@ -59,15 +73,16 @@ export function useMemoryRefresh(
           latest.current.refresh();
           return;
         }
-        state.leftOut = true;
-        setLeftOutIn(state.n);
+        state.leftOut = latest.current.landed;
+        setLeftOut({ n: state.n, landed: latest.current.landed });
       }),
     [],
   );
   const readNow = useCallback(() => {
-    now.current.leftOut = false;
-    setLeftOutIn(null);
     latest.current.refresh();
   }, []);
-  return { waiting: hold && leftOutIn === stretch.n, readNow };
+  return {
+    waiting: hold && leftOut !== null && leftOut.n === stretch.n && leftOut.landed === landed,
+    readNow,
+  };
 }

@@ -736,11 +736,11 @@ describe('the inbox left open while the memory is written to elsewhere', () => {
     );
     observer.disconnect();
     expect(loading).not.toHaveBeenCalled();
-    // The list, as many items as were shown, and each kind's count.
+    // The list, a page of it (two items were shown), and each kind's count.
     const again = api.calls.filter((c) => c.tool === 'review').slice(asked);
     expect(again.map((c) => c.args)).toEqual(
       expect.arrayContaining([
-        { limit: 2 },
+        { limit: 50 },
         { kind: 'defect', limit: 1 },
         { kind: 'drift', limit: 1 },
         { kind: 'inference', limit: 1 },
@@ -834,9 +834,10 @@ describe('the inbox left open while the memory is written to elsewhere', () => {
   it('calls off a reading on its way when a composer opens, and reads when it closes', async () => {
     let queue = [DEFECT, DRIFT];
     let release: (() => void) | undefined;
+    let wait = false;
     const slow = (query: Record<string, unknown>): Review | Error => {
-      // The quiet reading of the list (as many items as are shown) waits.
-      if (query['limit'] !== 2 || release) return review(queue);
+      // The quiet reading of the list waits.
+      if (!wait || query['limit'] !== 50 || release) return review(queue);
       return new Promise<Review>((resolve) => {
         release = () => {
           resolve(review(queue));
@@ -846,6 +847,7 @@ describe('the inbox left open while the memory is written to elsewhere', () => {
     const { user } = renderInbox({ api: inboxApi(slow) });
     await screen.findByRole('list', { name: 'Review inbox' });
     queue = [DEFECT, DRIFT, INFERENCE];
+    wait = true;
     act(() => {
       publishMemoryChange('look');
     });
@@ -864,8 +866,11 @@ describe('the inbox left open while the memory is written to elsewhere', () => {
     // The answer is not put under the composer.
     expect(items()).toHaveLength(2);
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => {
-      expect(items()).toHaveLength(3);
-    });
+    await waitFor(
+      () => {
+        expect(items()).toHaveLength(3);
+      },
+      { timeout: 3000 },
+    );
   });
 });

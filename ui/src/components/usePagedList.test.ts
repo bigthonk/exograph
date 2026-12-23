@@ -185,6 +185,48 @@ describe('usePagedList', () => {
       expect(result.current).toMatchObject({ items: [0, 1, 2], total: 3, error: undefined });
     });
 
+    it('asks for a page at least, so rows that join an empty or short list are all listed', async () => {
+      const { calls, fetch } = manual();
+      const { result } = renderHook(() => usePagedList(QUERY, fetch, { pageSize: 50 }));
+      await act(async () => {
+        calls[0]?.resolve({ items: [], more: false, total: 0 });
+        await Promise.resolve();
+      });
+      // Nothing is shown yet: three rows land between two readings.
+      act(() => {
+        result.current.refreshQuietly();
+      });
+      expect(calls[1]?.page).toEqual({ limit: 50 });
+      await act(async () => {
+        calls[1]?.resolve({ items: [3, 2, 1], more: false, total: 3 });
+        await Promise.resolve();
+      });
+      expect(result.current).toMatchObject({ items: [3, 2, 1], more: false, total: 3 });
+      // Two more land above them: the three shown stay.
+      act(() => {
+        result.current.refreshQuietly();
+      });
+      expect(calls[2]?.page).toEqual({ limit: 50 });
+      await act(async () => {
+        calls[2]?.resolve({ items: [5, 4, 3, 2, 1], more: false, total: 5 });
+        await Promise.resolve();
+      });
+      expect(result.current).toMatchObject({ items: [5, 4, 3, 2, 1], more: false, total: 5 });
+    });
+
+    it('asks for as many as are shown when that is more than a page', async () => {
+      const { calls, fetch } = manual();
+      const { result } = renderHook(() => usePagedList(QUERY, fetch, { pageSize: 2 }));
+      await act(async () => {
+        calls[0]?.resolve({ items: [1, 2, 3], more: false, total: 3 });
+        await Promise.resolve();
+      });
+      act(() => {
+        result.current.refreshQuietly();
+      });
+      expect(calls[1]?.page).toEqual({ limit: 3 });
+    });
+
     it('keeps the rows a new one pushed out of the head, whole and in order', async () => {
       const { calls, fetch } = manual();
       const { result } = renderHook(() => usePagedList(QUERY, fetch));

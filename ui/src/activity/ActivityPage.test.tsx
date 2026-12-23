@@ -381,8 +381,8 @@ describe('agent activity left open while an agent writes', () => {
       },
       { timeout: 3000 },
     );
-    // As many rows as are shown are asked for again, and they stay while the answer comes.
-    expect(asks.at(-1)).toEqual({ filters: {}, page: { limit: 2 } });
+    // A page is asked for again (two rows are shown), and they stay while the answer comes.
+    expect(asks.at(-1)).toEqual({ filters: {}, page: { limit: 50 } });
     expect(rows()).toHaveLength(2);
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
     act(() => {

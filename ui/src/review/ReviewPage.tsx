@@ -32,6 +32,7 @@ import {
 } from '../provenance';
 import {
   KIND_WORDS,
+  PAGE,
   REVIEW_CHANGED,
   REVIEW_KINDS,
   isReviewKind,
@@ -233,7 +234,7 @@ export default function ReviewPage() {
   const [triage, setTriage] = useState<{ key: string; item: ReviewItem; kind: TriageKind } | null>(
     null,
   );
-  const queue = usePagedList(query, fetchPage, { keyOf: itemKey });
+  const queue = usePagedList(query, fetchPage, { keyOf: itemKey, pageSize: PAGE });
   const {
     counts,
     refresh: refreshCounts,
@@ -309,7 +310,7 @@ export default function ReviewPage() {
       refreshCountsQuietly();
     },
     triage !== null,
-    { is: queue.refreshingQuietly, callOff: queue.cancelQuiet },
+    { onItsWay: queue.refreshingQuietly, callOff: queue.cancelQuiet },
   );
 
   const move = (step: number) => {

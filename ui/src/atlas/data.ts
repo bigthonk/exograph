@@ -10,6 +10,7 @@ import { useEffect, useMemo, useSyncExternalStore } from 'react';
 
 import { ApiError, MAX_RETRY_AFTER, type ApiClient } from '../api/client';
 import type { Graph, GraphEdge, GraphFolder, GraphQuery } from './types';
+import { quietFailure } from '../live/changes';
 
 /** Anything that answers GET /api/graph: the client, or invented data in the tests. */
 export interface GraphSource {
@@ -447,8 +448,9 @@ export class AtlasStore {
           this.quietListings.delete(id),
         );
       }
-    } catch {
-      // The map shown stays.
+    } catch (error) {
+      // The map shown stays. If the server asked for time, no view reads before then.
+      if (!isAbort(error)) quietFailure(error);
     } finally {
       this.refreshingOverview = false;
     }
@@ -692,7 +694,10 @@ export class AtlasStore {
       const failure = toApiError(error);
       const current = this.snapshot.vaults.get(id);
       // Nothing of the vault was changed for a quiet listing: it stays as drawn.
-      if (quiet && current?.status === 'ready') return;
+      if (quiet && current?.status === 'ready') {
+        quietFailure(failure);
+        return;
+      }
       this.putVault(id, {
         ...(current ?? emptyVault(total, folder, folderIndex)),
         status: 'error',

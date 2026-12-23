@@ -1198,19 +1198,21 @@ left out, so a slow answer is not started over for as long as writes go
 on landing.
 
 Where a view holds its readings (a composer, a Resume draft in use), a
-reading already on its way when the hold begins is called off, and one
-reading follows when the hold ends. A composer closes with its write. A
-Resume draft can stay in use for as long as the page is open, so once a
-reading has been left out the Inspector says beside the draft: "This
-note may have changed since it was read. Reading it again clears the
-draft if it has." with the action Read again.
+reading of the note or the list already on its way when the hold begins
+is called off, and one reading follows when the hold ends, in the
+schedule like any other. A composer closes with its write. A Resume draft
+can stay in use for as long as the page is open, so once a reading has
+been left out the Inspector says beside the draft: "This note may have
+changed since it was read. Reading it again clears the draft if it has."
+with the action Read again. It says so until a reading has landed: one
+that fails leaves it there.
 
 | View | Read again |
 |---|---|
 | Atlas, and the welcome page of an empty memory | The overview, then each vault drawn; the selected note's lines and links. The first note ends the welcome page. |
 | Inspector | The note, as far as it was read: a note the person stopped stays stopped. A line that was replaced says so, and the new line is listed. Nothing is read under an open composer or a Resume draft that is unfolded or edited; one reading follows when they close. The paged lists of a line's links are not read again. |
-| Search | The search shown, as many pages as were read. The field is not touched, and the selected hit stays selected when a new hit ranks above it. |
-| Activity, Review | As many rows as are shown, up to 200; a new row joins at the top and the rows it pushes down stay. Review's counts and its sidebar badge. The inbox reads nothing under an open composer, and once when it closes. |
+| Search | The search shown, as many pages as were read. The field is not touched, and the selected hit stays selected when a new hit ranks above it or its file changed. |
+| Activity, Review | As many rows as are shown, a page at least and 200 at most; a new row joins at the top and the rows it pushes down stay. Review's counts and its sidebar badge. The inbox reads nothing under an open composer, and once when it closes. |
 | Status | The counts. |
 
 The Briefing is not read again by itself: a reading of a project is many

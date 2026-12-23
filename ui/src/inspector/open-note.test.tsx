@@ -452,6 +452,55 @@ describe('a note left open while it is written to elsewhere', () => {
     expect(screen.queryByText(/This note may have changed/)).not.toBeInTheDocument();
   });
 
+  it('goes on saying so when the reading the person asked for fails', async () => {
+    const user = userEvent.setup();
+    const client = server();
+    renderApp(client, `${HREF}&line=${LINE}`);
+    await listbox();
+    await user.click(screen.getByRole('button', { name: 'Resume' }));
+    await screen.findByLabelText('Handoff Markdown');
+    changed();
+    await screen.findByText(/This note may have changed/, undefined, SOON);
+    client.now(() => {
+      throw new ApiError(503, 'internal', 'The server is busy.');
+    });
+    await user.click(screen.getByRole('button', { name: 'Read again' }));
+    await waitFor(() => {
+      expect(client.reads()).toHaveLength(2);
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    // Nothing landed: the note may still have changed, and the page still says so.
+    expect(screen.getByText(/This note may have changed/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Read again' })).toBeVisible();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    // It lands, and the note is as it was: the draft stays, and nothing more is said.
+    client.now(() => NOTE_READ);
+    await user.click(screen.getByRole('button', { name: 'Read again' }));
+    await waitFor(() => {
+      expect(screen.queryByText(/This note may have changed/)).not.toBeInTheDocument();
+    }, SOON);
+    expect(client.reads()).toHaveLength(3);
+    expect(screen.getByLabelText('Handoff Markdown')).toBeVisible();
+    expect(why()).toHaveTextContent('Current since 2026-11-20.');
+  });
+
+  it('has the place of the notice ready from the start, so that it is read out', async () => {
+    const user = userEvent.setup();
+    const client = server();
+    renderApp(client, `${HREF}&line=${LINE}`);
+    await listbox();
+    await user.click(screen.getByRole('button', { name: 'Resume' }));
+    await screen.findByLabelText('Handoff Markdown');
+    // A live region added together with its words is not read out by many readers.
+    const before = screen.getAllByRole('status');
+    changed();
+    const notice = await screen.findByText(/This note may have changed/, undefined, SOON);
+    expect(notice).toHaveAttribute('role', 'status');
+    expect(before).toContain(notice);
+  });
+
   it('rests the readings for the time a refused reading asks for', async () => {
     const client = server();
     renderApp(client, `${HREF}&line=${LINE}`);
