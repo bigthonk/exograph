@@ -285,6 +285,9 @@ class Trust(unittest.TestCase):
         def another_place(body):
             body["lines"].append({**daily(body)[0], "loc": {**daily(body)[0]["loc"], "lines": [24, 24]}})
 
+        def a_place_without_it(body):   # which nothing else named
+            body["lines"].append({**daily(body)[0], "loc": {**daily(body)[0]["loc"], "lines": [9, 9]}})
+
         def no_replacement(body):
             for line in daily(body):
                 line.pop("superseded_by")
@@ -299,11 +302,21 @@ class Trust(unittest.TestCase):
             before, _, after = body["text"].rpartition("- [supersedes]")
             body["text"] = before + "[supersedes]" + after
 
-        def another_indent(body):
-            body["text"] = body["text"].replace("- [rule] The island", " - [rule] The island")
-        for change in (without_a_place, another_place, no_replacement, moved, one_line_moved, no_marker, another_indent):
+        def another_indent(body):   # the id is the same
+            before, _, after = body["text"].rpartition("- [supersedes]")
+            body["text"] = before + "  - [supersedes]" + after
+
+        def drift(body):   # a repository moves apart from the note
+            daily(body)[0]["anchors"] = [{"anchor": "code://a", "drift": "gone"}]
+        for change in (without_a_place, another_place, a_place_without_it, no_replacement, moved,
+                       one_line_moved, no_marker, another_indent, drift):
             with self.subTest(change.__name__):
                 self.assert_whole_note_refused(change)
+
+        def one_line(tool, args, body):   # the id is the same, and only the whole note is right
+            if tool == "read" and "max_lines" not in args and body["text"].startswith("- [rule] The island"):
+                body["text"] = " " + body["text"]
+        self.assert_refused("line-written-twice", one_line)
 
     def test_an_endorsement_withdrawn_while_its_note_is_read_again_is_refused(self):
         withdrawal = DOCUMENT["lines"]["mail-1y"]
@@ -317,13 +330,41 @@ class Trust(unittest.TestCase):
                                                   "checksum": "sha256:1", "line_id": withdrawal.split("^")[1]}]
         self.assert_refused("endorsed-inference", change)
 
+        def gone(tool, args, body):
+            if tool == "read" and "max_lines" in args:
+                body["lines"] = [x for x in body["lines"] if x["loc"]["line_id"] != endorsement]
+        self.assert_refused("endorsed-inference", gone)
+
+    def test_a_note_that_is_missing_once_is_asked_again(self):
+        class Missing:
+            """The first call that `match` holds for finds no note."""
+            def __init__(self, match):
+                self.replay, self.match, self.missed = Replay(RESPONSES), match, False
+
+            def call(self, tool, args):
+                if not self.missed and self.match(tool, args):
+                    self.missed = True
+                    return False, {"error": {"code": "not_found", "message": ""}}
+                return self.replay.call(tool, args)
+        for name in ("same-name-chosen", "changed-wording"):
+            client = Missing(lambda tool, args: tool == "read" and "max_lines" in args)
+            self.assertEqual(ask(CASES[name], client, waits=(0,)), ask(CASES[name]))
+            self.assertTrue(client.missed)
+
+    def test_a_note_that_is_not_utf8_can_be_cited(self):
+        def change(tool, args, body):   # the server shows such bytes as U+FFFD
+            if tool == "read" and "max_lines" in args:
+                body["text"] = body["text"].replace("title:", "title\ufffd", 1)
+        self.assertEqual(ask(self.case, Changed(change)), ask(self.case))
+
     def test_a_place_only_a_replacement_names_is_checked(self):
-        def change(tool, args, body):
-            if tool == "search":
-                for hit in body["hits"]:
-                    for loc in hit.get("superseded_by", []):
-                        loc["lines"] = [999, 999]
-        self.assert_refused("line-written-twice", change)
+        for place in (999, 12):   # past the end, and another line
+            def change(tool, args, body):
+                if tool == "search":
+                    for hit in body["hits"]:
+                        for loc in hit.get("superseded_by", []):
+                            loc["lines"] = [place, place]
+            self.assert_refused("line-written-twice", change)
 
     def test_a_long_note_is_read_in_pages(self):
         class Paged:
@@ -341,12 +382,12 @@ class Trust(unittest.TestCase):
                 ok, body = self.replay.call(tool, {**rest, "max_lines": ca.NOTE_LINES})
                 if args["max_lines"] > self.size:
                     return ok, {**body, "text": "", "lines": [], "cut": True}
-                rows = body["text"].split("\n")
+                rows = body["text"].splitlines(keepends=True)
                 first = args.get("lines", [1])[0]
                 last = first + args["max_lines"] - 1
                 if last < len(rows):
                     body.update(truncated=True, next=[last + 1, len(rows)])
-                body.update(text="\n".join(rows[first - 1:last]) + "\n", lines=[
+                body.update(text="".join(rows[first - 1:last]), lines=[
                     x for x in body["lines"] if first <= x["loc"]["lines"][0] <= last])
                 return ok, body
         case = CASES["line-written-twice"]

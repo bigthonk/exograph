@@ -59,9 +59,10 @@ The client calls `search`, `read` and `links` as they are. It never writes.
    of one it goes back to by replacements. So does a line it goes back to that holds again
    because its replacement was withdrawn. An inferred `[decision]` disputes a stated
    `[decision]`, and an inferred `[reason]` beside it does not.
-5. Read the whole note of each line shown, to cite every place the line is written.
+5. Read the whole note of each line shown, to cite every place the line is written. The text
+   must have the note's checksum, and hold each line read before just as it was.
 6. Check that the calls agree: note checksums, the line id against the quote, replacements in
-   the search, the reads and the links, and the dated search against the dates read. If they
+   the search, the read and the links, and the dated search against the dates read. If they
    do not, ask again, then stop with an error.
 
 A dated search alone is not enough. It finds nothing for `support rota`, because the
@@ -109,5 +110,5 @@ five its author, provenance, source and objections too. The one endorsement amon
 AI's, so the client gives only its place, as a lead.
 `test_properties.py` checks five rules on random vaults: adding an inference never produces an
 answer that was not there, a line that answers alone holds and nothing disputes it, it is
-still the answer when asked for in its own words, no other line in effect, endorsements
+still the answer when asked for in words only it holds, no other line in effect, endorsements
 aside, leads to a dispute about it, and writing a line twice changes only the places shown.

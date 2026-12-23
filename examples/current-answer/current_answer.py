@@ -80,12 +80,6 @@ def note_of(loc):
     return "%s:%s" % (loc["vault"], loc["note"])
 
 
-def shared(obs):
-    """What the server says of an observation line wherever in its note it is written: all
-    but the place, and the write and the anchors, which have a place of their own."""
-    return {k: v for k, v in obs.items() if k not in ("loc", "write_id", "anchors")}
-
-
 def each_once(locs):
     """`locs` without repeats: links name the ends of a line written twice more than once."""
     return list({key_of(loc) if "line_id" in loc else note_of(loc): loc for loc in reversed(locs)}.values())[::-1]
@@ -144,7 +138,8 @@ class Line:
         if self.start is None and obs["pointers"] and obs.get("written"):
             self.start = first_day(obs["written"])
         self.end = valid.get("to")
-        self.end_written = bool(re.search(r"@effective\[[^],]*,\s*\d[^])]*\)", quote))
+        spans = re.findall(r"@effective(?::|\[[^],]*,\s*(\d?))", quote)
+        self.end_written = bool(spans and spans[-1])   # the last one counts (contract 4.2)
         # The line and its links tell the same story twice; both must be whole. (Links name
         # each target once, however often the line does.)
         self.edges_agree = (
@@ -166,7 +161,7 @@ class Reader:
         self.checksums = dict(checksums)
         self.titles = {}
         self.notes = {}
-        self.seen_at = {}
+        self.seen = {}
         self.replaced_in_search = {}
         self.full = False
         self.vaults = None
@@ -177,9 +172,18 @@ class Reader:
             raise ToolError(tool, body)
         return body
 
+    def known(self, tool, args):
+        """A call about a note that an earlier answer named: it must still be there."""
+        try:
+            return self.call(tool, args)
+        except ToolError as error:
+            if error.code in ("not_found", "not_indexed", "cursor_expired"):
+                raise Moved(args["note"]) from error
+            raise
+
     def same(self, loc):
         if "line_id" in loc:
-            self.seen_at.setdefault(key_of(loc), set()).add(loc["lines"][0])
+            self.seen[key_of(loc), loc["lines"][0]] = loc
         known = self.checksums.setdefault(note_of(loc), loc["checksum"])
         if known != loc["checksum"]:
             raise Moved(note_of(loc))
@@ -188,7 +192,7 @@ class Reader:
         """Every item, and whether that is all of them."""
         items = []
         for _ in range(MAX_PAGES):
-            body = self.call(tool, args)
+            body = (self.known if "note" in args else self.call)(tool, args)
             items += body.get(field) or []
             if tool == "search":
                 self.vaults = body.get("vaults")
@@ -225,14 +229,9 @@ class Reader:
             self.full = True
             return None
         target = {"vault": loc["vault"], "note": loc["note"]}
-        try:
-            body = self.call("read", {**target, "lines": loc["lines"], "verbosity": "detailed"})
-            edges, whole = self.pages("links", {
-                **target, "line_id": loc["line_id"], "kind": ["relation"], "limit": PAGE}, "edges")
-        except ToolError as error:
-            if error.code in ("not_found", "not_indexed", "cursor_expired"):
-                raise Moved(key) from error
-            raise
+        body = self.known("read", {**target, "lines": loc["lines"], "verbosity": "detailed"})
+        edges, whole = self.pages("links", {
+            **target, "line_id": loc["line_id"], "kind": ["relation"], "limit": PAGE}, "edges")
         self.full |= not whole
         for read in [body["loc"]] + [o["loc"] for o in body.get("lines") or []]:
             self.same(read)
@@ -260,44 +259,58 @@ class Reader:
         self.lines[key] = line
         return line
 
-    def observations(self, loc):
-        """(line number, exact text, line) for each observation line of a note."""
-        if note_of(loc) not in self.notes:
-            found, size = [], NOTE_LINES
-            args = {"vault": loc["vault"], "note": loc["note"], "verbosity": "detailed"}
-            for _ in range(MAX_PAGES):
-                body = self.call("read", {**args, "max_lines": size})
-                self.same(body["loc"])
-                if body.get("cut") and size > 1:   # too much for one answer
-                    size //= 2
-                    continue
-                rows = dict(enumerate(body["text"].split("\n"), args.get("lines", [1])[0]))
-                found += [(o["loc"]["lines"][0], rows.get(o["loc"]["lines"][0], "").rstrip("\r"), o)
-                          for o in body.get("lines") or []]
-                if body.get("cut") or not body["truncated"]:
-                    self.full |= bool(body.get("cut"))
-                    break
-                args["lines"] = body["next"]
-            else:
-                self.full = True
-            for at, text, o in found:   # what was read before, line by line, must still be so
-                self.same(o["loc"])
-                line = self.lines.get(key_of(o["loc"]))
-                if (not re.match(r"\s*- ", text) or line_id(text) != o["loc"]["line_id"]
-                        or line and (shared(o) != shared(line.obs)
-                                     or at == line.obs["loc"]["lines"][0] and text != line.quote)):
-                    raise Moved(key_of(o["loc"]))
-            self.notes[note_of(loc)] = found
-        return self.notes[note_of(loc)]
+    def whole(self, loc):
+        """The text and the observation lines of a note by line number, or None if cut short."""
+        if note_of(loc) in self.notes:
+            return self.notes[note_of(loc)]
+        text, found, size = "", {}, NOTE_LINES
+        args = {"vault": loc["vault"], "note": loc["note"], "verbosity": "detailed"}
+        self.notes[note_of(loc)] = None
+        for _ in range(MAX_PAGES):
+            body = self.known("read", {**args, "max_lines": size})
+            self.same(body["loc"])
+            if body.get("cut") and size > 1:   # too much for one answer
+                size //= 2
+                continue
+            text += body["text"]
+            found.update((o["loc"]["lines"][0], o) for o in body.get("lines") or [])
+            if body.get("cut"):
+                break
+            if not body["truncated"]:
+                if ("sha256:" + hashlib.sha256(text.encode()).hexdigest() != loc["checksum"]
+                        and "\ufffd" not in text):   # bytes that are not UTF-8 are shown as this
+                    raise Moved(note_of(loc))
+                rows = {at: row.rstrip("\r") for at, row in enumerate(text.split("\n"), 1)}
+                self.notes[note_of(loc)] = rows, found
+                return self.notes[note_of(loc)]
+            args["lines"] = body["next"]
+        self.full = True
+        return None
 
     def places(self, line):
         """(line number, exact text) wherever the line is written. The lines of a note that
         are equal but for space at their ends share an id, and what is said of one is said
         of each (contract 4.4), but links name only the first."""
-        found = [(at, text) for at, text, o in self.observations(line.obs["loc"]) if key_of(o["loc"]) == line.key]
-        if not self.full and not self.seen_at[line.key] <= {at for at, _ in found}:
-            raise Moved(line.key)
-        return found
+        rows, found = self.whole(line.obs["loc"]) or ({}, {})
+        return [(at, rows.get(at, "")) for at, o in sorted(found.items()) if key_of(o["loc"]) == line.key]
+
+    def check_whole(self):
+        """What was read line by line must be in the notes read whole, just as it was."""
+        for note in filter(None, self.notes.values()):
+            rows, found = note
+            for at, o in found.items():
+                self.same(o["loc"])
+                if line_id(rows.get(at, "")) != o["loc"]["line_id"]:
+                    raise Moved(key_of(o["loc"]))
+        for key, line in self.lines.items():
+            note = self.notes.get(note_of(line.obs["loc"]))
+            at = line.obs["loc"]["lines"][0]
+            if note and (note[1].get(at) != line.obs or note[0].get(at) != line.quote):
+                raise Moved(key)
+        for (key, at), loc in self.seen.items():
+            note = self.notes.get(note_of(loc))
+            if note and (at not in note[1] or key_of(note[1][at]["loc"]) != key):
+                raise Moved(key)
 
     def read_all(self, locs):
         return [line for line in map(self.line, locs) if line]
@@ -307,7 +320,7 @@ class Reader:
         if note_of(loc) in self.titles:
             return self.titles[note_of(loc)]
         target = {"vault": loc["vault"], "note": loc["note"], "lines": [1, 100]}
-        body = self.call("read", target)
+        body = self.known("read", target)
         self.same(body["loc"])
         found = (re.search(r"^title:[ \t]*(?:\"([^\"]+)\"|'((?:[^']|'')+)'|([^\"'\s][^\n]*))$", body["text"], re.M)
                  or re.search(r"^#{1,6}[ \t]+(\S[^\n]*)$", body["text"], re.M))
@@ -355,9 +368,8 @@ class Answer:
         words = query.casefold().split()
         self.leads = [h for h in hits if not reader.matches(h, words)]
         dated = [h for h in dated if reader.matches(h, words)]
-        found = {key_of(h["loc"]): h["loc"] for h in hits if h not in self.leads}
-        found.update((key_of(h["loc"]), h["loc"]) for h in dated)
-        self.seeds = reader.read_all(found.values())
+        self.seeds = reader.read_all(each_once([h["loc"] for h in hits if h not in self.leads]
+                                               + [h["loc"] for h in dated]))
         self._check_dates({key_of(h["loc"]) for h in dated})
         self._sort()
 
@@ -589,6 +601,7 @@ class Answer:
             line = self.reader.lines[receipt["id"]]
             if self.void(line):
                 receipt["ended"] = {"how": "to be withdrawn", "on": min(self.confirmed_days(line))}
+        self.reader.check_whole()
         leads = [h["loc"] for h in self.leads]
         state, reason = self.state()   # last: a receipt can read more, and find the reading cut short
         if reason in ("incomplete", "no_vault"):   # nothing is known to hold, so nothing is listed as if it did
@@ -618,13 +631,14 @@ def _answer(client, query, on, project, vault):
     if project:
         target = {"note": project, "lines": [1, 1], **({"vault": vault} if vault else {})}
         try:
-            return one(reader.call("read", target)["loc"])
+            loc = reader.call("read", target)["loc"]
         except ToolError as error:
             if error.code == "ambiguous":
                 return each(error.body["error"]["candidates"])
             if error.code == "not_found":
                 return unknown("no_such_project", on)
             raise
+        return one(loc)
     answer = Answer(reader, query, {"vault": [vault]} if vault else {}, on)
     notes = {note_of(line.obs["loc"]): line.obs["loc"] for line in answer.seeds}
     if len(notes) > 1 and not reader.full:

@@ -7,6 +7,7 @@ The model answers search, read and links as docs/CONTRACT.md 3.2 and 4.4 say. Th
 fixed, so a run repeats.
 """
 
+import hashlib
 import random
 import sys
 import unittest
@@ -19,10 +20,15 @@ POINTS = {"supersedes": "supersedes", "contradiction": "contradicts", "endorsed"
 
 
 class Line:
-    def __init__(self, category, words, provenance, kind, start, end, targets, dated=True):
+    """A line of the note. No other line holds its `words`. A dated line may hold an earlier
+    @effective token, which does not count."""
+
+    def __init__(self, category, words, provenance, kind, start, end, targets, dated=True, stale=False):
         self.category, self.provenance, self.kind, self.dated = category, provenance, kind, dated
         self.start, self.end, self.targets, self.words = start, end, targets, words
         span = "@effective[%s,%s) " % (start, end) if end else ""
+        if stale:
+            span = "@effective[2026-12-01,2026-12-02) " + (span or "@effective:%s " % start)
         points = "".join(" [[N#^%s]]" % t.id for t in targets)
         self.text = "- [%s] %s%s%s #%s (by:%s %s)%s" % (
             category, span, words, points, provenance, kind, start, " (%s)" % start if dated else "")
@@ -36,13 +42,14 @@ class Model:
     def __init__(self, lines, again=()):
         self.lines = list({line.id: line for line in lines}.values())
         self.rows = self.lines + list(again)
+        self.checksum = "sha256:" + hashlib.sha256("".join(x.text + "\n" for x in self.rows).encode()).hexdigest()
 
     def places(self, line):
         return [at for at, row in enumerate(self.rows, 1) if row is line]
 
     def loc(self, line, at=None):
         at = at or self.places(line)[0]
-        return {"vault": "org", "note": "n.md", "checksum": "c", "lines": [at, at], "line_id": line.id}
+        return {"vault": "org", "note": "n.md", "checksum": self.checksum, "lines": [at, at], "line_id": line.id}
 
     def into(self, line, category):
         return [x for x in self.lines if x.category == category and line in x.targets]
@@ -71,7 +78,7 @@ class Model:
     def read(self, args):
         span = args.get("lines") or [1, len(self.rows)]
         rows = [(at, self.rows[at - 1]) for at in range(span[0], span[1] + 1)]
-        return {"loc": {"vault": "org", "note": "n.md", "checksum": "c", "lines": span}, "truncated": False,
+        return {"loc": {"vault": "org", "note": "n.md", "checksum": self.checksum, "lines": span}, "truncated": False,
                 "text": "".join(line.text + "\n" for _, line in rows),
                 "lines": [self.observation(at, line) for at, line in rows]}
 
@@ -108,7 +115,8 @@ def random_line(rng, earlier, provenance=None):
     end = max(day(rng), start) if dated and rng.random() < 0.4 else None
     return Line(category, "%s %d" % (rng.choice(["apple", "pear"]), rng.randrange(10 ** 6)),
                 provenance or rng.choice(["stated", "stated", "inferred", "hunch"]),
-                rng.choice(["human", "ai"]), start, end if end != start else None, targets, dated)
+                rng.choice(["human", "ai"]), start, end if end != start else None, targets, dated,
+                dated and rng.random() < 0.2)
 
 
 def random_vault(rng):
@@ -238,9 +246,11 @@ class Properties(unittest.TestCase):
                         {"line": len(lines) + n, "quote": x.text} for n, x in enumerate(again, 1)
                         if receipt["id"].endswith(x.id)], self.vault)
                     receipt["copies"] = []
+                for receipt in twice[name] + answer[name]:   # the note is another one
+                    receipt["checksum"] = None
             self.assertEqual({**twice, "leads": None}, {**answer, "leads": None}, self.vault)
 
-    def test_an_answer_stays_the_answer_when_asked_in_its_own_words(self):
+    def test_an_answer_stays_the_answer_when_asked_in_words_only_it_holds(self):
         seen = 0
         for lines, answer, alone in self.answers():
             if alone:
@@ -262,9 +272,9 @@ class Properties(unittest.TestCase):
         self.assertGreater(seen, VAULTS // 20)
 
     def test_what_is_a_rival(self):
-        def line(category, words, provenance, day, *targets):
-            return Line(category, words, provenance, "ai", "2026-12-0%d" % day, None, list(targets))
-        first = line("fact", "apple", "inferred", 1)
+        def line(category, words, provenance, day, *targets, **more):
+            return Line(category, words, provenance, "ai", "2026-12-0%d" % day, None, list(targets), **more)
+        first = line("fact", "apple", "inferred", 1, stale=True)
         planned = line("supersedes", "pear", "inferred", 7, first)
         withdrawn = line("supersedes", "fig", "stated", 5, planned)
         for words in ("apple", "pear", "fig"):   # the first line holds again, whatever the words

@@ -31,7 +31,9 @@ LISTS = ("current", "previous", "upcoming", "unconfirmed", "undated")
 
 def cited(answer, name):
     """The lines of one list, an entry for each place the line is written at."""
-    return sorted((x["vault"] + "/" + x["note"], at["line"], x["checksum"], at["quote"], x["from"], x["to"])
+    ids = [x["id"] for x in answer[name]]
+    check("%s, each line once" % name, len(set(ids)), len(ids))
+    return sorted((x["vault"] + "/" + x["note"], at["line"], x["id"], x["checksum"], at["quote"], x["from"], x["to"])
                   for x in answer[name] for at in [x] + x["copies"])
 
 
@@ -40,7 +42,8 @@ def check(label, got, want):
         sys.exit("eval_replay: %s:\n  got      %s\n  expected %s" % (label, got, want))
 
 
-def check_lists(label, answer, state, want):
+def check_lists(label, answer, on, state, want):
+    check(label + " day", answer["on"], on)
     check(label + " state", answer["state"], state)
     for name in LISTS:
         check("%s %s" % (label, name), cited(answer, name), sorted(want.get(name, [])))
@@ -57,15 +60,18 @@ def ask_current(session):
             for place, valid in case["valid"].items():
                 note, number = place.rsplit(":", 1)
                 text = (root / note).read_bytes()
+                quote = text.decode().split("\n")[int(number) - 1]
+                key = hashlib.sha256(quote.removeprefix("- ").encode()).hexdigest()[:12]   # contract 4.4
                 name = ("upcoming" if on < valid["from"] else
                         "previous" if valid.get("to", "9999") <= on else "current")
-                want[name].append((note, int(number), "sha256:" + hashlib.sha256(text).hexdigest(),
-                                   text.decode().split("\n")[int(number) - 1], valid["from"], valid.get("to")))
+                want[name].append((note, int(number), "%s:%s#^%s" % (*note.split("/", 1), key),
+                                   "sha256:" + hashlib.sha256(text).hexdigest(), quote,
+                                   valid["from"], valid.get("to")))
             label = "%s on %s" % (case["query"], on)
             check(label + " key", sorted("%s:%d" % x[:2] for x in want["current"]),
                   sorted(row.get("conflict") or row["effective"]))
             answer = current_answer(session, case["query"], on)
-            check_lists(label, answer, "disputed" if "conflict" in row else "current", want)
+            check_lists(label, answer, on, "disputed" if "conflict" in row else "current", want)
             receipts = [x for name in LISTS for x in answer[name]]
             place = {x["id"]: "%(vault)s/%(note)s:%(line)d" % x for x in receipts}
             check(label + " replacements", {place[x["id"]]: [place[by] for by in x["replaced_by"]]
@@ -86,11 +92,11 @@ def ask_disagreement(session, key):
         return ids(edge["to"] for edge in x["edges"] if edge["name"] == name)
 
     def row(x):
-        return ("org/" + x["loc"]["note"], x["loc"]["lines"][0], x["loc"]["checksum"], x["quote"],
+        return ("org/" + x["loc"]["note"], x["loc"]["lines"][0], ids([x["loc"]])[0], x["loc"]["checksum"], x["quote"],
                 x["valid"]["from"], x["valid"].get("to"))
     for ferry, want in key.items():
         answer = current_answer(session, ferry, DISAGREEMENT_DAY)
-        check_lists(ferry, answer, {"replaced": "current"}.get(want["status"], want["status"]),
+        check_lists(ferry, answer, DISAGREEMENT_DAY, {"replaced": "current"}.get(want["status"], want["status"]),
                     {name: map(row, want[name]) for name in ("current", "previous")})
         known = {x["quote"]: x for name in ("current", "previous") for x in want[name]}
         for receipt in answer["current"] + answer["previous"]:
