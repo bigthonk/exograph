@@ -17,6 +17,8 @@ import { EmptyState, LoadingState } from '../components/states';
 import { useKeyboard } from '../keyboard/context';
 import { useCharacterKeys } from '../keyboard/useCharacterKeys';
 import { holdsOn, rawLine, replacedCount } from '../provenance';
+import { useFirstRun } from '../welcome/useFirstRun';
+import { Welcome } from '../welcome/Welcome';
 import type { NoteLoc } from '../api/generated';
 import { AtlasCanvas, type AtlasCanvasHandle, type ViewInfo } from './AtlasCanvas';
 import { AtlasFilters, FilterSummary } from './AtlasFilters';
@@ -57,10 +59,11 @@ import { atlasSearch, inspectorHref, readAtlasLocation, type AtlasLocation } fro
 const READ_MAX_LINES = 2000;
 
 /** Keeps a box as tall as the window allows below its top, less the view's padding. */
-function useFillHeight() {
+function useFillHeight(hidden: boolean) {
   const ref = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState<number | null>(null);
   useLayoutEffect(() => {
+    if (hidden) return;
     const measure = () => {
       const el = ref.current;
       if (!el) return;
@@ -73,7 +76,7 @@ function useFillHeight() {
     return () => {
       window.removeEventListener('resize', measure);
     };
-  }, []);
+  }, [hidden]);
   return { ref, height };
 }
 
@@ -243,7 +246,6 @@ function LiveAtlas() {
   const [treeHasFocus, setTreeHasFocus] = useState(false);
   const canvas = useRef<AtlasCanvasHandle>(null);
   const vaultButton = useRef<HTMLButtonElement>(null);
-  const { ref: frameRef, height } = useFillHeight();
 
   // What making room never drops: the vaults on screen and the focused one.
   const keep = useMemo(
@@ -684,6 +686,16 @@ function LiveAtlas() {
     snapshot.status === 'ready' && overview !== null && overview.vaults.every((v) => v.notes === 0);
   const listing = [...snapshot.vaults.values()].some((v) => v.status === 'loading');
   const vaultErrors = [...snapshot.vaults.entries()].filter(([, v]) => v.status === 'error');
+  const readyEmpty =
+    empty &&
+    !snapshot.error &&
+    !listing &&
+    ![...snapshot.vaults.values()].some((v) => v.refreshing) &&
+    vaultErrors.length === 0 &&
+    snapshot.pendingAsOf === undefined;
+  const firstRun = useFirstRun(store, snapshot, !location.search && filterCount === 0, readyEmpty);
+  const { ref: frameRef, height } = useFillHeight(firstRun.show);
+  if (firstRun.show) return <Welcome onOpenAtlas={firstRun.openAtlas} />;
   // A refusal that asks for time is shown before any other failure, the longest wait
   // first: Try again on it is never offered while the store would still hold back.
   const waitOf = (error: ApiError | null) =>
@@ -877,7 +889,12 @@ function LiveAtlas() {
         className="flex min-h-[420px] flex-col overflow-hidden rounded-lg border border-line bg-surface shadow-sm"
       >
         <AsOfBanner asOf={asOf} resolved={resolved} />
-        {snapshot.error ? (
+        {firstRun.error ? (
+          <div hidden={!firstRun.check}>
+            <ServerError error={firstRun.error} onRetry={firstRun.reload} />
+          </div>
+        ) : null}
+        {snapshot.error && !firstRun.preparing ? (
           <div className="border-b border-line p-3">
             <ServerError
               error={snapshot.error}
@@ -932,7 +949,7 @@ function LiveAtlas() {
               onOpenNote={open}
               onView={onView}
             />
-            {snapshot.status === 'loading' && !overview ? (
+            {(snapshot.status === 'loading' && !overview) || firstRun.loading ? (
               <div className="absolute inset-0 grid place-items-center bg-sea">
                 <div className="w-72 rounded-lg border border-line bg-surface p-4 shadow-md">
                   <p className="mb-3 text-md font-medium text-fg">Loading the atlas</p>
@@ -940,7 +957,7 @@ function LiveAtlas() {
                 </div>
               </div>
             ) : null}
-            {empty ? (
+            {readyEmpty && !(firstRun.check && firstRun.error) && !firstRun.loading ? (
               <div className="absolute inset-0 grid place-items-center bg-sea">
                 <div className="rounded-lg border border-line bg-surface shadow-md">
                   <EmptyState

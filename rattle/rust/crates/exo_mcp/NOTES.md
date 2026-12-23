@@ -292,8 +292,9 @@ POST without a session id when the line has 32 sessions open (`429`) or the serv
 - `GET`: `Accept` must name `text/event-stream` (`406` `Not Acceptable: Client must accept text/event-stream`);
   no session id: `400` as above. The standing stream: the priming event (`id: 0`),
   then nothing until the session ends. `Last-Event-ID: i/n` replays stream `n` from
-  event `i` (inclusive, rmcp's behaviour) if it finished less than 60 s ago, else an
-  empty stream; a bare index: the standing stream without priming; unreadable: an
+  event `i` (inclusive, rmcp's behaviour) if it finished less than 60 s ago; for one that
+  is not answered yet the new stream takes the place of the old one, which ends, and
+  gives the answer when it comes; else an empty stream; a bare index: the standing stream without priming; unreadable: an
   empty stream.
 - `DELETE`: ends the session, `202`. No session id: `400`.
 - `GET`/`DELETE` with `MCP-Protocol-Version: 2026-07-28`: `405`, `allow: POST`.
@@ -313,10 +314,43 @@ that does not read its answer is waited for too. `N tool call(s) still running` 
 when the 35 s did not do. A request that got past the first
 check just before the stop but was not counted yet gets the `503` too.
 
+## Concurrency
+
+Decided with issue #349: over HTTP a session behaves as the reference's does (contract
+7.4); over stdio it need not.
+
+Over HTTP (`http.rs`, `Live`):
+
+- The tool calls of a session run one at a time, in the order they came, each on a thread
+  of its own that ends with the call. At most 32 wait (`MAX_WAITING_CALLS`); one more is
+  answered `refused` at once. Calls of different sessions run side by side.
+- Every other request is answered at once, also while a call runs.
+- `notifications/cancelled` ends the stream of its request without an answer. A call that
+  waited never runs; one that runs is not interrupted, and its answer is dropped.
+- A connection that closes cancels nothing. The call keeps its place and runs, a stop
+  waits for it, and `Last-Event-ID` gets its answer.
+- `DELETE` ends the streams of the session's requests at once. The calls it has queued
+  still run, as in the reference.
+
+What differs, and is accepted:
+
+- Over stdio a message is handled before the next one is read. The contract asks for no
+  more: calls run one at a time and all wait their turn there. But a `ping` sent during a
+  call is answered after it, and a cancel comes too late. A call sent behind the running
+  one before a SIGTERM or SIGINT does not run, in either program. The reference answers
+  it `refused`; here it gets that answer only when it was read in one piece with the
+  running one and its arguments are valid (else it is told what is wrong with them), and
+  otherwise none. In return the answers come in
+  the order of the requests, which `exograph_rt_vs_rust` relies on.
+- The reference runs at most 28 reads and 4 writes at once over all sessions, to spare its
+  runtime's threads. Here a running call has a thread, so the cap on sessions bounds
+  those of sessions; for that a deleted session counts as open until its calls are over.
+  A request without a session runs on its connection's thread, and the cap on connections
+  bounds it.
+
 ## Agreement with the reference
 
-Harness, outside the tree: `/private/tmp/claude-501/s/451289566283/scratchpad/exo_mcp_work/harness`
-(`stdio_run.py`, `sync_run.py`, `http_cmp.py`, `http_cmp2.py`), run against
+Harness, outside the tree (`stdio_run.py`, `sync_run.py`, `http_cmp.py`, `http_cmp2.py`), run against
 `target/release/exograph` and a stub server built on this crate (stub tools echo
 their arguments). Compared byte for byte; date, session ids and chunk framing normalised.
 
@@ -331,19 +365,20 @@ their arguments). Compared byte for byte; date, session ids and chunk framing no
 HTTP requests with the reference's answers are in the crate as tables
 (`tests/reference_cases.rs`, `serde_cases.rs`, `http_cases.rs`) and are run by `cargo test`.
 
-Not compared: session caps under real descriptor limits; concurrent calls on one
-session; reconnecting to a stream still running.
+By a script against both programs (issue #349): requests during a call, a full queue,
+cancelled, abandoned and resumed calls, `DELETE` during a call, odd cancels. No difference
+but one left alone: rmcp reads a cancel that names `requestId` twice as none, here the last
+one counts.
+
+Not compared: session caps under real descriptor limits.
 
 ## Deliberate differences
 
-1. **Calls on one session run one at a time**, on the connection thread of the request,
-   under the session's lock. The reference runs them concurrently (up to 32 waiting,
-   then `session_busy`). There is therefore no `session_busy` and no `MAX_WAITING_CALLS`
-   here; a second request waits for the first. Cancellation cannot interrupt a call
-   (in the reference it cannot interrupt the blocking tool either).
+1. **Over stdio, one message is handled before the next is read**, and there is no limit
+   on calls that wait: see "Concurrency".
 2. **No token-check semaphore** (`MAX_TOKEN_CHECKS`): `exo_http` bounds connections.
-3. **Replay**: the last 32 finished request streams per session are kept for 60 s; a
-   stream still running cannot be re-attached (the reference can).
+3. **Replay**: the 33 request streams of a session that ended last are kept for 60 s; the
+   reference has no such cap.
 4. **Id `9007199254740991.0`**: written back as `...991`; the reference writes `...990`
    because of how serde_json reads the float. All other float ids agree.
 5. **The handshake failure text**: `the MCP handshake failed: expect initialized request, but received the notification "X"`
@@ -359,6 +394,11 @@ session; reconnecting to a stream still running.
    differ in the words, never in the status or code.
 10. **Exchange counting** is checked and counted under one lock; the reference checks,
     then counts.
+11. **A tool that panics** (under cargo; a Rattle panic ends the process): a session's call
+   over HTTP is answered `internal: the call did not finish`; over stdio the panic ends the
+   server without an answer. The reference answers both, and names the tool and the panic.
+12. **Two unanswered requests with one id**, a client's mistake: a cancel means the last one
+   of those a session still keeps for replay.
 
 ## Worth a second look in the reference
 

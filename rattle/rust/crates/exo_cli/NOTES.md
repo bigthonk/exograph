@@ -83,10 +83,8 @@ fn main() -> std::process::ExitCode { exo_cli::run_process(its_crate::Source::ne
 Nothing in this crate changes. `run_process_with(Platform { tools, runner, shutdown })`
 also takes the two other seams below. `a_tools_crate_plugs_in_through_the_seam` tests it.
 
-What `serve` does not do, because it belongs to crates that are not built yet: the
-read set, closing running calls with a grace on stdio (calls
-run one at a time on the reading thread, so the end of input is seen after the last
-answer).
+Over stdio calls run one at a time on the reading thread, so the end of input is seen
+after the last answer.
 
 ## `status` without an index
 
@@ -113,10 +111,11 @@ has indexed it is not, and the tools crate answers `status` itself through the s
   pub trait Shutdown: Send + 'static {
       fn listen(&mut self) -> Result<()> { Ok(()) }
       fn wait(&mut self) -> Option<String>;
+      fn exit(&self) {}
   }
   ```
 
-  `serve_http` calls `listen` once, before anything else; no other command does, so a
+  The two servers call `listen` once, before anything else; no other command does, so a
   signal ends them on the spot. `HttpServer::run`
   gives `wait` a thread; when it returns a name, the line `<name>: stopping` is logged
   and `Hosted::shutdown` runs (refuse new requests, wait up to 35 s for calls in flight,
@@ -139,8 +138,12 @@ has indexed it is not, and the tools crate answers `status` itself through the s
   }
   ```
 
-- Over stdio the end of input is the ordinary end. A stop signal ends the process;
-  nothing is half-written, because no tool of this build writes.
+- Over stdio the end of input is the ordinary end, and a stop acts like it: the input
+  reads as ended from then on (`StoppableInput`), and the message being handled gets up to
+  35 s. A thread that waits for input cannot be interrupted, so then the waiting thread
+  stops the background work and calls `Shutdown::exit`. After the 35 s
+  `ToolSource::end_writes` closes the writes first. The native twin (`rt/crates/exo_cli`)
+  has no such stop.
 - No panic hook is installed (the reference prints `exograph: thread ... panicked`):
   Rattle's `panic::set_hook` takes a boxed closure, which the conventions steer away
   from, and nothing here is meant to panic.
