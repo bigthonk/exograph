@@ -144,6 +144,11 @@ tree-sitter-cpp = "=0.23.4"
 tree-sitter-c-sharp = "=0.24.0"
 tree-sitter-ruby = "=0.23.1"
 
+# store: O_NONBLOCK, to open the config without waiting on a named pipe. In the tree
+# already, through tokio.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.191"
+
 [dev-dependencies]
 tempfile = "3.27.0"
 
