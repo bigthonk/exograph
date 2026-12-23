@@ -372,7 +372,7 @@ fn steps(from: usize, to: usize) {
         let files = same_tree(&mut report, &file, what, "index", &roots[n].dir, &roots[t].dir, started);
         assert!(files > 10);
         if step == 10 {
-            // The report counts only new contents; the state counts them all.
+            // The index was made anew, so report and state both count every content.
             let counts = store::read_state(&roots[n].dir, TINY).unwrap().counts;
             assert!(counts.skipped_oversize > 0, "no content is past max_text_bytes");
         }
