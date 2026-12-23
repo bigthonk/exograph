@@ -12,7 +12,7 @@ clear, leave the record alone. Avoid repeating the text in the request.
 
 | Request | Who can ask and act | What to tell the requester |
 | --- | --- | --- |
-| **Correct the record** (available) | A reader can flag a mistake to a writer. A person or agent chain with write access to that vault can append a correction through MCP. Web review writes require a person acting directly. | After a successful write, “I appended a correction. Readers can still see both lines.” |
+| **Correct an observation in a derived note** (available) | A reader can flag a mistake to a writer. A person or agent chain with write access to that vault can append a correction through MCP. Web review writes require a person acting directly. | After a successful write, “I appended a correction. Readers can still see both lines.” |
 | **Suppress from normal recall** (proposed) | A reader could request this for a specific observation. Since it would affect everyone reading the vault, require approval by the person responsible for that vault. An assistant could relay the request, never approve it. | “Exograph cannot hide an individual line from future answers today.” |
 | **Delete irreversibly** (unsupported) | Anyone affected can raise a request with the data owner outside Exograph. Only the custodians of the respective stores can assess what they control. No caller, including the operator, has a v2 erase action. | “I cannot erase the record or certify that all copies are gone.” |
 
@@ -43,8 +43,11 @@ move the meeting to Maple.
    the same files gives the same result. The assistant can answer “Maple”
    for the current room and still explain the change.
 
-This follows [§§4.1–4.4](../CONTRACT.md#44-line-ids-and-pointers). An end
-date limits when a statement holds. It does not hide the text.
+Only observations in derived notes can be targets of [supersession](../CONTRACT.md#44-line-ids-and-pointers).
+For prose, relations or [immutable source files](../CONTRACT.md#41-notes),
+a writer can add a new observation in a derived note, but the original text
+will carry no replacement marker. An end date limits when a statement holds.
+It does not hide the text.
 
 ## Where the original survives
 
@@ -56,9 +59,9 @@ hits cannot establish that.
 | --- | --- |
 | Vault files | The Markdown still contains the original. Copies in other notes, quotations and immutable `sources/` inputs remain independently readable within their own vaults. |
 | Write logs and authors | For a tool write, `.exograph/writes/` keeps the exact appended lines, checksums and author reference. Author records persist. The `served` read-set records locations, with some references logged in the other vault under §7.5. Even an abandoned write can leave text in the log. Rebuilding ignores abandoned entries and never replays them into notes. |
-| Vault Git history | Each vault has its own repository. [Local mode](../ARCHITECTURE.md#local-and-hosted) leaves commits to the user. Hosted mode periodically commits writes. Once committed, older versions of notes and logs remain in history and may also exist in clones. Rebuilding reads the working files, without rewinding Git. |
+| Vault Git history | The server creates a repository per vault. [Local mode](../ARCHITECTURE.md#local-and-hosted) leaves commits to the user. Hosted mode periodically commits writes, skipping vaults without their own `.git`. Older committed versions of notes and logs remain in history and may also exist in clones. Rebuilding reads the working files, without rewinding Git. |
 | Derived indexes and activity | The catalog reconstructs search terms, observations, links and write attribution from the vault. An index-only exclusion would vanish. The separate, bounded [live event log](../decisions/2026-12-21-live-activity-events.md) can contain query fragments and locations. Lost live events are not reconstructed. |
-| Repository mirrors | `mirrors/` holds fetched Git objects for configured repositories. Appending a note does not copy it there. The same information in code, commits or diffs can still be found independently and indexed again from the mirror. |
+| Repository mirrors | `mirrors/` holds fetched Git objects for configured repositories. Appending a note does not copy it there. The same information in code, commits or diffs can be indexed again and found by any caller of the root, even without vault access. |
 | Prior recipients | A client, assistant or person may already hold answers in context, transcripts, exports or other notes. Exograph cannot recall those copies or make a model unlearn them. |
 | Backups | Snapshots can preserve any of these files. Restoring an older vault can bring back the original without its correction. Exograph cannot attest to backup expiry or prevent a later restore. |
 
@@ -76,13 +79,22 @@ web views such as review and activity. Lowering its rank or clearing an
 inbox item would fail this test.
 
 Scope the request to a vault, note path and line id. Confirm the matches
-first because identical lines in a note share an id. Record approval
-append-only in the vault without copying the text. A rebuild must honour
-that record, and a server unable to check it must withhold the affected
-note until it can. This would still leave the raw files, history and
-independent copies above recoverable. A restore predating approval would
-need reconciliation before serving reads.
+first because identical lines in a note share an id. The proposed approver
+is the person for a personal vault, a designated human member for a team
+or organisation vault, and the agent's owner for an agent vault (the
+designated member if a team owns it). Without an authorised approver the
+request stays pending. The server would need separate authority to append
+a verified approval without copying the text or granting the approver
+general write access to the agent's vault.
 
-This would change the promise of verbatim `read`. It needs a failing
-evaluation and a contract decision on how to report withheld content
-before implementation. This proposal changes no tools or storage rules.
+Every rebuild would have to honour the record. Withhold the entire vault
+from ordinary reads if approval records cannot be checked. Older servers
+that ignore them must be kept off that root, and a restore predating
+approval needs reconciliation before serving reads. Raw files, history
+and independent copies remain recoverable.
+
+This would change the promise of verbatim `read`. Before implementation,
+capture a failing evaluation and record a contract decision on who can
+approve for each vault, how the server verifies and records approval,
+and how reads report withheld content. This proposal changes no tools or
+storage rules.
