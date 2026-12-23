@@ -293,6 +293,65 @@ fn searches_are_the_twins() {
     assert!(counts[0] > 100 && counts[1..].iter().all(|c| *c > 0), "{counts:?}");
 }
 
+/// Equal scores in deliberately non-path order, with gaps of both kinds.
+/// Slice positions count ranked rows, including the ones that give no hit.
+#[test]
+#[unconfined]
+#[partial]
+fn pages_project_only_the_eligible_rows_in_the_slice() {
+    let gate = gate_of(&twin_file(), &reaches("person:alex").1);
+    let vault = gate.vault(b"team/platform").unwrap();
+    let one = gate.note_at(vault, b"misc/one.md").unwrap();
+    let two = gate.note_at(vault, b"misc/two.md").unwrap();
+    let unbound = gate.note_at(vault, b"misc/unbound.md").unwrap();
+    let mut r = Ranking::for_page_test(vec![one, two, unbound]);
+    let (empty, more) = r.page(&gate, false, 0, 5).unwrap();
+    assert!(empty.is_empty() && !more);
+
+    r.push_tied(1, 0, 2);
+    r.push_tied(3, 0, 1); // missing note position
+    r.push_tied(2, 0, 1); // no bound bytes
+    r.push_tied(0, 0, 1);
+    r.push_tied(1, 0, 3); // same note as the first hit
+    r.push_tied(2, 0, 1); // even an ineligible tail counts for more
+
+    let cases: &[(usize, usize, &[(&str, u32)], bool)] = &[
+        (0, 0, &[], true),
+        (0, 3, &[("misc/two.md", 2)], true),
+        (1, 2, &[], true),
+        (2, 3, &[("misc/one.md", 1), ("misc/two.md", 3)], true),
+        (3, 3, &[("misc/one.md", 1), ("misc/two.md", 3)], false),
+        (4, usize::MAX, &[("misc/two.md", 3)], false),
+        (5, 1, &[], false),
+        (6, 1, &[], false),
+        (usize::MAX, usize::MAX, &[], false),
+        (0, 9, &[("misc/two.md", 2), ("misc/one.md", 1), ("misc/two.md", 3)], false),
+    ];
+    for &(offset, limit, expected, more) in cases {
+        let (hits, actual_more) = r.page(&gate, false, offset, limit).unwrap();
+        assert_eq!(actual_more, more, "{offset} {limit}");
+        assert_eq!(hits.len(), expected.len(), "{offset} {limit}");
+        for (hit, &(path, words)) in hits.iter().zip(expected) {
+            assert_eq!(text(hit.loc.note()), path);
+            assert_eq!(hit.matched, Some(words));
+            assert_eq!(hit.score.to_bits(), 1.0f64.to_bits());
+        }
+    }
+
+    // A derived note has a heading on line 8 and observations on lines 12 and 13.
+    let personal = gate.vault(b"person/alex").unwrap();
+    let decision = gate.note_at(personal, b"decisions/refund-window.md").unwrap();
+    let mut lines = Ranking::for_page_test(vec![decision]);
+    lines.push_tied(0, 13, 1);
+    lines.push_tied(0, 8, 1);
+    lines.push_tied(0, 12, 1);
+    let (hits, more) = lines.page(&gate, true, 0, 3).unwrap();
+    assert!(!more);
+    assert_eq!(hits.len(), 2);
+    assert_eq!(hits[0].loc.first_line(), 13);
+    assert_eq!(hits[1].loc.first_line(), 12);
+}
+
 /// A matcher that is no literal: a text that ends with `tail`.
 struct Ends {
     tail: &'static str,
