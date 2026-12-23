@@ -44,14 +44,14 @@ Heron's launch date, from what source, and what had it read first? Which lines d
 person state, and which did an assistant only infer? Has the code under a note changed
 since? The answers depend on who is asking, and each is checked against a real server.
 
-## Watch it
+### Watch it
 
 - [`media/tour.gif`](media/tour.gif): the tour in two columns, grep and git on the left,
   Exograph on the right. 66 s.
 - [`media/viz.gif`](media/viz.gif): the atlas playing the tour's four beats, two readers
   side by side; in beat 3 Amara's assistant reads and then writes a line. 55 s.
 
-## Run the tour
+### Run the tour
 
 You need Rust 1.100 or later, `git` and Python 3.9 or later. From the repository root:
 
@@ -71,7 +71,7 @@ The tour prints about 250 lines in half a second. The sharpest beat, 2b (triage-
 been shown the platform team's internal Osprey target), starts about a third of the way
 in. Add `--pace 3` to read it as it runs.
 
-## See the brain
+### See the brain
 
 ```sh
 demo/viz/run --open    # http://127.0.0.1:7787/, seen as person:amara
@@ -103,7 +103,7 @@ The page has no authentication. It binds 127.0.0.1 only and checks Host and Orig
 not put it on a network, a tunnel or a shared machine. [`viz/README.md`](viz/README.md)
 covers what each mark means, the URL modes and the self-test.
 
-## Use it in Claude Code
+### Use it in Claude Code
 
 ```sh
 cd demo/as-amara
@@ -123,7 +123,7 @@ The prompts and their expected answers are in [`as-amara/PROMPTS.md`](as-amara/P
 [`scenario/prompt-results.md`](scenario/prompt-results.md): on 2026-12-06 each prompt
 passed 3 of 3 runs on `claude-opus-5-5` and on `claude-sonnet-5-5`.
 
-## At scale: `--full`
+### At scale: `--full`
 
 `demo/setup --fresh --full` also seeds eval set 2: 12 people, 6 agents, 529 writes over
 eight public repositories (`docs/EVAL.md`). The root is `demo/.root-full/exo-root-v2`
@@ -140,7 +140,7 @@ target/release/exograph call --root demo/.root-full/exo-root-v2 --as person:amar
 As `person:amara` the page draws 441 of the 529 lines. The Claude Code folders
 `demo/as-*` point at `demo/.root`, not at this root.
 
-## How it is kept true
+### How it is kept true
 
 - [`scenario/larkspur.json`](scenario/larkspur.json) is the data, and
   [`scenario/beats.json`](scenario/beats.json) holds each beat's calls and assertions.
@@ -152,7 +152,7 @@ As `person:amara` the page draws 441 of the 529 lines. The Claude Code folders
 - The GIF is rendered from [`tour.tape`](tour.tape) by `demo/media/render` (needs vhs),
   which refuses to render if a check fails.
 
-## Timings
+### Timings
 
 Measured on an Apple M4 Max, binary already built, on 2026-12-06. Other work was running
 on the machine during some runs, and cloning over https varies most.

@@ -6,7 +6,7 @@ use std::process::ExitCode;
 
 use exograph::access::caller_from_flags;
 use exograph::error::{Error, Result};
-use exograph::mcp::types::{AuthorKind, AuthorOrigin, PointerType, Provenance, ReadResult};
+use exograph::mcp::types::{AuthorKind, AuthorOrigin, Loc, PointerType, Provenance, ReadResult};
 use exograph::mcp::{Ctx, call_tool};
 use exograph::store::Root;
 use exograph::store::init::{NewRoot, write_config};
@@ -34,6 +34,12 @@ struct Replay {
     writer: String,
     reader: String,
     question: String,
+    #[serde(flatten)]
+    launch: Launch,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Launch {
     vault: String,
     note: String,
     title: String,
@@ -79,15 +85,16 @@ fn record(dir: &Path, replay: &Replay, without_correction: bool) -> Result<()> {
         repos: vec![],
     };
     write_config(dir, &config.config_text()?)?;
+    let launch = &replay.launch;
     let mut ids = std::collections::HashMap::new();
-    for event in &replay.events {
+    for event in &launch.events {
         if without_correction && event.supersedes.is_some() {
             continue;
         }
         let mut ctx = session(dir, &event.actor, &replay.owner)?;
-        let mut args = json!({"vault": replay.vault, "note": replay.note});
+        let mut args = json!({"vault": launch.vault, "note": launch.note});
         if ids.is_empty() {
-            args["title"] = json!(replay.title);
+            args["title"] = json!(launch.title);
         } else {
             // The writer sees the note in this session before appending to it.
             let read = call_tool(&mut ctx, "read", &args)?;
@@ -98,7 +105,7 @@ fn record(dir: &Path, replay: &Replay, without_correction: bool) -> Result<()> {
             let id = ids
                 .get(target)
                 .ok_or_else(|| Error::internal("missing demo target"))?;
-            text.push_str(&format!(" [[{}#^{id}]]", replay.title));
+            text.push_str(&format!(" [[{}#^{id}]]", launch.title));
         }
         let mut obs =
             json!({"text": text, "category": event.category, "provenance": event.provenance});
@@ -108,7 +115,7 @@ fn record(dir: &Path, replay: &Replay, without_correction: bool) -> Result<()> {
             call_tool(
                 &mut ctx,
                 "read",
-                &json!({"vault": replay.vault, "note": replay.source.note}),
+                &json!({"vault": launch.vault, "note": launch.source.note}),
             )?;
             obs["sources"] = json!(event.sources);
         }
@@ -121,10 +128,10 @@ fn record(dir: &Path, replay: &Replay, without_correction: bool) -> Result<()> {
             // The first append has created the private vault and initialized Git.
             let vault = ctx
                 .root
-                .vault_dir_named(&replay.vault)
+                .vault_dir_named(&launch.vault)
                 .ok_or_else(incomplete)?;
             std::fs::create_dir_all(vault.join("sources"))
-                .and_then(|()| std::fs::write(vault.join(&replay.source.note), &replay.source.text))
+                .and_then(|()| std::fs::write(vault.join(&launch.source.note), &launch.source.text))
                 .map_err(|e| Error::io("seed demo checklist", e))?;
         }
         ids.insert(event.id.clone(), id.to_owned());
@@ -138,7 +145,7 @@ fn incomplete() -> Error {
 
 /// The reader has only the root and its identity. Search for the topic, then
 /// read the whole note so even a low-ranked original decision is accounted for.
-fn recall(dir: &Path, reader: &str, owner: &str) -> Result<(Vec<Event>, Vec<String>, Source)> {
+fn recall(dir: &Path, reader: &str, owner: &str) -> Result<(Launch, Vec<String>)> {
     let mut ctx = session(dir, reader, owner)?;
     let search = call_tool(
         &mut ctx,
@@ -227,7 +234,20 @@ fn recall(dir: &Path, reader: &str, owner: &str) -> Result<(Vec<Event>, Vec<Stri
         title: citation.target.clone(),
         text: source["text"].as_str().ok_or_else(incomplete)?.into(),
     };
-    Ok((events, history, checklist))
+    let Loc::Note(location) = note.loc else {
+        return Err(incomplete());
+    };
+    let title = exograph::vault::parse_note(&location.note, note.text.as_bytes(), &[]).title;
+    Ok((
+        Launch {
+            vault: location.vault,
+            note: location.note,
+            title,
+            events,
+            source: checklist,
+        },
+        history,
+    ))
 }
 
 pub(super) fn run(options: Options) -> std::result::Result<ExitCode, Failure> {
@@ -240,17 +260,24 @@ pub(super) fn run(options: Options) -> std::result::Result<ExitCode, Failure> {
     create_private_dir(&dir).map_err(|e| Error::io("create demo root", e))?;
     let result = record(&dir, &replay, options.without_correction)
         .and_then(|()| recall(&dir, &replay.reader, &replay.owner));
-    std::fs::remove_dir_all(&dir).map_err(|e| Error::io("remove demo root", e))?;
-    let (events, history, checklist) = result?;
-    replay.events = events;
-    replay.source = checklist;
+    if let Err(error) = std::fs::remove_dir_all(&dir) {
+        let cleanup = format!("remove demo root {}", dir.display());
+        let context = match result {
+            Err(original) => format!("{original}\nAlso failed to {cleanup}"),
+            Ok(_) => cleanup,
+        };
+        return Err(Error::io(context, error).into());
+    }
+    let (launch, history) = result?;
+    replay.launch = launch;
 
-    let mut current = replay
+    let launch = &replay.launch;
+    let mut current = launch
         .events
         .iter()
         .filter(|e| e.provenance == Provenance::Stated && !history.contains(&e.id));
     let decision = current.next().ok_or_else(incomplete)?;
-    let reason = replay
+    let reason = launch
         .events
         .iter()
         .find(|e| e.provenance == Provenance::Inferred)
@@ -271,7 +298,7 @@ pub(super) fn run(options: Options) -> std::result::Result<ExitCode, Failure> {
             "{} · offline · temporary root removed\n",
             replay.client_label
         );
-        for event in &replay.events {
+        for event in &launch.events {
             story.push_str(&format!(
                 "  {} ({})  {}\n",
                 event.actor, event.provenance, event.text
@@ -285,7 +312,7 @@ pub(super) fn run(options: Options) -> std::result::Result<ExitCode, Failure> {
             "Current      {} Stated by Alice [{}]\n",
             decision.text, decision.id
         ));
-        for old in replay.events.iter().filter(|e| history.contains(&e.id)) {
+        for old in launch.events.iter().filter(|e| history.contains(&e.id)) {
             story.push_str(&format!(
                 "History      {} [{}] Replaced by [{}]\n",
                 old.text, old.id, decision.id
@@ -295,11 +322,11 @@ pub(super) fn run(options: Options) -> std::result::Result<ExitCode, Failure> {
             "Unconfirmed  {} ({}, {}, {})\n",
             reason.text, reason.actor, reason.provenance, reason.id
         ));
-        story.push_str(&format!("Source       {}/{}\n", replay.vault, replay.note));
+        story.push_str(&format!("Source       {}/{}\n", launch.vault, launch.note));
         story.push_str(&format!(
             "Evidence     {} — “{}” Alice gave no reason.\n",
-            replay.source.title,
-            replay.source.text.lines().last().ok_or_else(incomplete)?
+            launch.source.title,
+            launch.source.text.lines().last().ok_or_else(incomplete)?
         ));
         print_out(&story)?;
     }
@@ -313,11 +340,15 @@ fn a_cold_reader_finds_the_actual_writes_even_after_an_index_rebuild() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     let mut replay: Replay = serde_json::from_str(FIXTURE).unwrap();
-    replay.events[2].text = "The launch is Monday.".into();
+    replay.launch.note = "projects/new-plan.md".into();
+    replay.launch.title = "New plan".into();
+    replay.launch.events[2].text = "The launch is Monday.".into();
     record(dir, &replay, false).unwrap();
     let read = || recall(dir, &replay.reader, &replay.owner).unwrap();
     let before = read();
-    assert_eq!(before.0[2].text, "The launch is Monday.");
+    assert_eq!(before.0.note, "projects/new-plan.md");
+    assert_eq!(before.0.title, "New plan");
+    assert_eq!(before.0.events[2].text, "The launch is Monday.");
     assert_eq!(before.1, ["launch-1"]);
     let root = Root::open(dir).unwrap();
     std::fs::remove_dir_all(root.index_dir()).unwrap();
