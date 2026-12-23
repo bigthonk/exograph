@@ -66,6 +66,8 @@ what a program must do, not that each one already does it.
 
 It describes the original, and says so only by naming `src/`. Do not read its index, locks
 or module map as a design for the rewrites. Theirs are in the `NOTES.md` of each crate.
+Where it restates the contract (reach, the line grammar, the write log, hosted mode), the
+contract binds all three programs.
 
 It was not checked line by line here. For the original itself, at least these places are
 out of date:
@@ -81,18 +83,19 @@ out of date:
 | Part | Now | Note |
 |---|---|---|
 | 0, the six rules, and the encodings used in tool calls and vault text | Binds | |
-| 0, the SQL column of the encodings | Original only | The rewrites have no SQL |
-| 0, "the binary and the tests load the three files as they are" | Binds for `tools-v2.json` | The two `.sql` files: original only |
+| 0, the SQL column of the encodings | Original only | The rewrites have no SQL. Decision 1 |
+| 0, "the binary and the tests load the three files as they are" | Binds for `tools-v2.json` | The two `.sql` files: original only. Decision 1 |
 | 1, truth, `mirrors/`, `.lock`, file modes, `index/` always safe to delete | Binds | |
 | 1, one `vault/`, and a config with `schema = 1`, `principal` and `[vault]` | Replaced | 7.1 and 7.2: `vaults/` and `schema = 2`. [No command starts](../decisions/2026-12-11-schema-1-withdrawn.md) on the config shown there |
 | 1, one server process per client, and the agent name fixed when the server starts | Replaced in part | 7.4: true over stdio. A hosted server serves many clients and takes the caller from each credential |
 | 1, "It never runs git here", of the vault | Replaced | 7.7: `git init` for a new vault, and commits in hosted mode |
-| 7.7 and 7.8, rows 25 and 46: the server runs `git init` and commits hosted vaults | In conflict | Both rewrites write a new vault's empty repository as files. The Rattle builds of both cannot start git, so they never commit. Decision 1 |
+| 7.7 and 7.8, rows 25, 46 and 77: the server runs `git init` and commits hosted vaults | In conflict | Both rewrites write a new vault's empty repository as files. The Rattle builds of both cannot start git, so they never commit. Decision 1 |
 | 1, the file names inside `index/` | Original only | Decision 1 |
 | 1, "exograph only reads" `exograph.toml` | Binds | `init` may write a new one and never replaces one (7.8, row 96). #329 runs into this; see section 5 |
 | 7.8, row 85, what a mirror holds: branches, tags, notes and any ref tracked by its full name, and no other, such as an untracked `refs/pull/*` | Binds | |
 | 1 and 7.8, row 85, that mirrors change "only by running system git" | In conflict | The rewrite fetches in process. Its Cargo build is to use system git for more sources ([#348](https://github.com/bigthonk/exograph/issues/348)). Decision 1 |
-| 2, the index schema | Original only | Decision 1 |
+| 2, the tables, their SQL and the SQLite version | Original only | Decision 1 |
+| 2.1, the resolvers and tiers | Binds | Tool answers carry them |
 
 ## 3. The two storage layouts
 
@@ -128,7 +131,8 @@ mirrors.
 
 ### Disposable: safe to delete
 
-- Everything under `index/`, in either layout. `exograph sync` builds it again.
+- Everything under `index/`, in either layout. `exograph sync` builds it again, apart from
+  live events.
 - `.lock` holds no data. Leave it alone while anything is running.
 
 ### Optional live events
@@ -230,7 +234,7 @@ each at `e6500a49e`, on a scratch root with a server running:
    that shows it. The tag does not move and nothing is recorded again.
 6. It does not hold up #352, which lists #329 only in case it lands in the original. Once
    this resolution is accepted and steps 1 and 4 are done, following the config depends
-   on nothing else. Adding a local checkout also needs #348.
+   on nothing else. Tracking a local path or an ssh URL also needs #348.
 
 **What it costs.** People on a release built from the original keep
 [today's steps](../GUIDE.md#set-up-for-one-person): edit `exograph.toml`, then restart each
@@ -248,7 +252,7 @@ note records that as a debt, not as leave for the next feature.
 
 | # | Decision | Recommended | If accepted, edit |
 |---|---|---|---|
-| 1 | Do these bind the rewrites: section 2 of the contract; the file names inside `index/`, live events included; and which steps must run system git (fetching, `git init`, hosted commits)? | No, on these terms. Each of the two layouts keeps its own index under `index/`, held to contract 0 and to "always safe to delete". Mirrors hold what row 85 says, however they are fetched. A new vault is a valid empty git repository, however it is made. A build that cannot commit hosted vaults says so in its docs and is not the released one. | A new decision note, a row in contract 7.8 that names rows 25, 46, 85 and 100, and KICKOFF's store, text index and Git rows |
+| 1 | Do these bind the rewrites: the SQL of contract 0 and 2 (its two `.sql` files included, its resolvers and tiers not); the file names inside `index/`, live events included; and which steps must run system git (fetching, `git init`, hosted commits)? | No, on these terms. Each of the two layouts keeps its own index under `index/`, held to the rest of contract 0 and to "always safe to delete". Mirrors hold what row 85 says, however they are fetched. A new vault is a valid empty git repository, however it is made. A build that cannot commit hosted vaults says so in its docs and is not the released one. | A new decision note, a row in contract 7.8 that names sections 0 to 2 and rows 25, 46, 77, 85 and 100, and KICKOFF's store, text index and Git rows |
 | 2 | Is #329 built in the rewrite only? | Yes, as in section 5. | #329 and #339, by comment. The contract parts get notes of their own |
 | 3 | Do KICKOFF's module cap and library choices apply to the rewrites? | The library choices do not. In place of the cap, a new crate needs asking. The dependency rules of `rattle/CONVENTIONS.md` stand: std only, with `rattle/rust/platform/` the one place for an outside crate, and that needs asking too. | KICKOFF rule 1 and its decision table |
 | 4 | Is KICKOFF's session plan, with the gates of rule 3, still how work is run? | No: close it as a dated record, and move its unfinished stage to issues. Changes to the contract, releases and merges still wait for the owner. | KICKOFF rule 3, a dated line above the plan, and the "stage 5" of its embeddings line |
@@ -261,7 +265,9 @@ Some plain corrections are due whatever is decided, and also wait for approval:
 - `docs/ARCHITECTURE.md` should say at the top that it describes the original, with the
   places listed in section 2 corrected.
 - `CONTRIBUTING.md` still calls the contract a draft. It is frozen.
-- The contract's opening says the hosted commits of 7.7 are not implemented. They are.
+- The contract's opening says the hosted commits of 7.7 are not implemented. They are, in
+  the original and the Cargo build of the rewrite. Like any contract edit, this one needs
+  a decision note; decision 1's can carry it.
 
 **Records stay as they were written.** Decision notes, audits and `docs/archive/` keep
 their dates and text. A note that is overtaken gets one dated line pointing to the newer
