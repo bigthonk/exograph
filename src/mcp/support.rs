@@ -376,8 +376,11 @@ pub fn tracked_ref_reaching<'v>(
         .query_row([commit], |_| Ok(()))
         .optional()?
         .is_some();
+    // Being indexed says something of these heads only while the index has them: a sync may
+    // have put others there since the view was opened. Looked at after the commit was.
+    let current = indexed && crate::store::heads(&view.conn)? == view.heads;
     if indexed {
-        if order.len() == 1 {
+        if current && order.len() == 1 {
             return Ok(Some(&preferred.ref_name));
         }
         for head in &order {
@@ -397,7 +400,7 @@ pub fn tracked_ref_reaching<'v>(
         }
     }
     // An indexed commit is on an indexed head's history even if no walk above saw it.
-    Ok(indexed.then_some(preferred.ref_name.as_str()))
+    Ok(current.then_some(preferred.ref_name.as_str()))
 }
 
 /// What a `When` argument comes to in one repository.
@@ -950,6 +953,34 @@ mod tests {
     use crate::mcp::types::ResolvedAs;
     use crate::util::Oid;
     use serde_json::json;
+
+    /// A view that was open while a sync put another branch in the place of its own does not
+    /// say that a commit of the new one is on the old one.
+    #[test]
+    fn a_commit_that_came_after_the_view_is_not_on_its_ref() {
+        use crate::store::testkit::TestRoot;
+        let tmp = tempfile::tempdir().unwrap();
+        let mut repo = crate::git::testkit::TestRepo::init(tmp.path().join("upstream"));
+        repo.write("a.txt", "a\n");
+        let first = repo.commit("Add a");
+        repo.write("a.txt", "a, and more\n");
+        repo.commit("Change a");
+        repo.git(&["checkout", "-q", "--orphan", "dev"]);
+        repo.write("d.txt", "d\n");
+        let other = repo.commit("Add d");
+        repo.git(&["checkout", "-q", "main"]);
+        let t = TestRoot::new(tmp.path().join("root"), &[("x/one", &repo)]);
+        let mut root = t.root.clone();
+        let lease = t.lease();
+        crate::store::sync_all(&root, &lease, &Default::default()).unwrap();
+        let view = RepoView::open(&root, "x/one").unwrap();
+        let reaching = |commit| tracked_ref_reaching(&view, view.default_head(), commit).unwrap();
+        assert_eq!(reaching(&first), Some("refs/heads/main"));
+        assert_eq!(reaching(&other), None);
+        root.config.repos[0].refs = vec!["dev".into()];
+        crate::store::sync_all(&root, &lease, &Default::default()).unwrap();
+        assert_eq!(reaching(&other), None);
+    }
 
     #[test]
     fn an_answer_under_the_cap_is_left_as_it_is() {

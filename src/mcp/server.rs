@@ -1689,16 +1689,19 @@ impl Indexer {
         mut synced: Vec<RepoSync>,
     ) -> Result<crate::vault::VaultStats> {
         for (repo_id, failing) in &self.failing {
+            let recovered = self.recovered.contains_key(repo_id);
             let asked_at = self.recovered.get(repo_id).copied().flatten();
             match synced.iter_mut().find(|done| done.repo_id == *repo_id) {
                 Some(done) => {
                     done.failing_since = Some(failing.since);
+                    done.recovered = recovered;
                     done.asked_at = done.asked_at.or(asked_at);
                 }
                 None => synced.push(RepoSync {
                     repo_id: repo_id.clone(),
                     error: Some(failing.error.clone()),
                     failing_since: Some(failing.since),
+                    recovered,
                     asked_at,
                     ..Default::default()
                 }),
@@ -3184,6 +3187,9 @@ mod tests {
         indexer.failing.get_mut("x/one").unwrap().retry_at = Instant::now();
         let lease = indexer.lease.clone().unwrap();
         indexer.start_retry(&lease);
+        let conn = crate::store::Catalog::open_rw(&t.root).unwrap().conn;
+        crate::store::db::record_sync_error(&conn, "x/one", 1000, "it stalls").unwrap();
+        drop(conn);
         let (id, result) = indexer.retrying.take().unwrap();
         let mut done = result.recv().unwrap();
         assert_eq!((&done.error, done.asked_at.is_some()), (&None, true));
@@ -3208,6 +3214,8 @@ mod tests {
             .query_row(sql, [], |r| Ok((r.get(0)?, r.get(1)?)))
             .unwrap();
         assert_eq!(told, (Some(newest), Some(3000)));
+        let recorded = crate::store::db::sync_errors(&conn).unwrap()["x/one"].0;
+        assert_eq!(recorded, indexer.failing["x/one"].since);
         drop(conn);
         // Without one, the failure goes on over a change of the refs.
         let failing = indexer.failing.get_mut("x/one").unwrap();

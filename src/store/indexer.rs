@@ -136,7 +136,8 @@ pub struct RepoSync {
     /// writes the failure down.
     pub failing_since: Option<i64>,
     /// It was synced in an earlier run, whose catalog could not be written: a failure
-    /// recorded before that is over. Says nothing of the remote as it is now.
+    /// recorded before that is over, even if it has failed again since. Says nothing of the
+    /// remote as it is now.
     pub recovered: bool,
     /// When the remote last answered with what is indexed now, in Unix seconds: in this
     /// run, or in an earlier one whose catalog could not be written, even if it has failed
@@ -744,6 +745,10 @@ fn sync_catalog_once(root: &Root, lease: &Lease, synced: &[RepoSync]) -> Result<
     for done in synced {
         match &done.error {
             Some(message) => {
+                if done.recovered {
+                    // The failure that is recorded was over before this one.
+                    db::clear_sync_error(&tx, &done.repo_id)?;
+                }
                 let since = done.failing_since.unwrap_or(now);
                 db::record_sync_error(&tx, &done.repo_id, since, message)?;
             }
