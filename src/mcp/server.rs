@@ -1120,6 +1120,9 @@ struct Indexer {
     at_once: bool,
     /// Repositories whose last sync or remote check failed.
     failing: HashMap<String, Failing>,
+    /// Repositories that were synced and the catalog was not told yet: the pass could
+    /// not write it.
+    recovered: BTreeSet<String>,
     /// The failing repository that is being tried again right now, on a thread of its
     /// own, and where its result will arrive.
     retrying: Option<(String, std::sync::mpsc::Receiver<RepoSync>)>,
@@ -1225,6 +1228,7 @@ impl Indexer {
             // be another, this one does not see which of them recover.
             self.given_up.give_up();
             self.failing.clear();
+            self.recovered.clear();
         }
         self.follow_config();
         if self.signal.take_damage()
@@ -1300,8 +1304,9 @@ impl Indexer {
             removed.len()
         ));
         for id in changed.iter().chain(&removed) {
-            // Its failures were those of the old entry.
+            // What is known of it was of the old entry.
             self.failing.remove(id);
+            self.recovered.remove(id);
         }
         // A pass that failed waits for the poll; one over a new list does not.
         self.at_once = true;
@@ -1485,8 +1490,10 @@ impl Indexer {
         let repo_id = &done.repo_id;
         let Some(error) = &done.error else {
             self.failing.remove(repo_id);
+            self.recovered.insert(repo_id.clone());
             return;
         };
+        self.recovered.remove(repo_id);
         let poll = Duration::from_secs(self.root.config.poll_seconds.max(1));
         let (count, since) = match self.failing.get(repo_id) {
             Some(failing) => (failing.times, failing.since),
@@ -1567,10 +1574,10 @@ impl Indexer {
     }
 
     /// Brings the catalog up to date after repositories were synced. It is told of every
-    /// failure that lasts, not only of these: the pass that met one may have been unable
-    /// to write it down.
+    /// failure that lasts and every recovery, not only of these: the pass that met one
+    /// may have been unable to write it down.
     fn write_catalog(
-        &self,
+        &mut self,
         lease: &Lease,
         mut synced: Vec<RepoSync>,
     ) -> Result<crate::vault::VaultStats> {
@@ -1585,7 +1592,18 @@ impl Indexer {
                 }),
             }
         }
-        sync_catalog(&self.root, lease, &synced)
+        for repo_id in &self.recovered {
+            if synced.iter().all(|done| done.repo_id != *repo_id) {
+                synced.push(RepoSync {
+                    repo_id: repo_id.clone(),
+                    fetched: true,
+                    ..Default::default()
+                });
+            }
+        }
+        let vault = sync_catalog(&self.root, lease, &synced)?;
+        self.recovered.clear();
+        Ok(vault)
     }
 
     /// Deletes every index file SQLite finds damaged and has the next pass build them
@@ -1785,6 +1803,7 @@ pub(crate) fn start_background(root: Root, ctx: Ctx) -> Result<Background> {
         last_poll: None,
         at_once: false,
         failing: HashMap::new(),
+        recovered: BTreeSet::new(),
         retrying: None,
         given_up: Arc::default(),
         changed: BTreeSet::new(),
@@ -2499,6 +2518,7 @@ mod tests {
             last_poll: None,
             at_once: false,
             failing: HashMap::new(),
+            recovered: BTreeSet::new(),
             retrying: None,
             given_up: Arc::default(),
             changed: BTreeSet::new(),
@@ -2647,6 +2667,7 @@ mod tests {
             last_poll: None,
             at_once: false,
             failing: HashMap::new(),
+            recovered: BTreeSet::new(),
             retrying: None,
             given_up: Arc::default(),
             changed: BTreeSet::new(),
@@ -3090,7 +3111,7 @@ mod tests {
         assert_eq!(indexer.failing[id].times, 1, "it was not tried again yet");
         assert_eq!(recorded(), Some(1000));
 
-        // Its turn comes while the catalog still, or again, cannot be written.
+        // Its turn comes while the catalog cannot be written again.
         std::fs::rename(&gone, &upstream).unwrap();
         std::fs::rename(&catalog, &aside).unwrap();
         std::fs::create_dir(&catalog).unwrap();
@@ -3101,6 +3122,13 @@ mod tests {
         assert!(!indexer.synced && indexer.failing.is_empty());
         let shard = Shard::open_ro(&t.root, id).unwrap();
         assert_eq!(heads(&shard.conn).unwrap()[0].commit, repo.head());
+        // The recovery is written down by whichever pass comes first, too.
+        std::fs::remove_dir(&catalog).unwrap();
+        std::fs::rename(&aside, &catalog).unwrap();
+        assert_eq!(recorded(), Some(1000));
+        indexer.write_catalog(&lease, Vec::new()).unwrap();
+        assert_eq!(recorded(), None);
+        assert!(indexer.recovered.is_empty());
     }
 
     /// A damaged file that cannot be deleted holds up nothing else: not the repair of the
@@ -3111,7 +3139,7 @@ mod tests {
         let mut repo = TestRepo::init(tmp.path().join("upstream"));
         repo.write("a.txt", "a\n");
         repo.commit("Add a");
-        let ids = ["x/one", "x/three", "x/stuck"];
+        let ids = ["x/one", "x/three", "x/stuck", "x/zed"];
         let t = TestRoot::new(tmp.path().join("root"), &ids.map(|id| (id, &repo)));
         drop(t.lease());
         let (mut indexer, _shared, signal) = leased_indexer(&t.root);
@@ -3131,8 +3159,9 @@ mod tests {
             crate::store::db::remove_index_files(&shard).unwrap();
             std::fs::write(&shard, "no database").unwrap();
         };
-        // One damaged shard goes. The other is no file, so it cannot be deleted as one.
+        // Damaged shards go. One between them is no file, so it cannot be deleted as one.
         damage("x/one");
+        damage("x/zed");
         let stuck = t.root.shard_path("x/stuck");
         crate::store::db::remove_index_files(&stuck).unwrap();
         std::fs::create_dir(&stuck).unwrap();
@@ -3143,7 +3172,7 @@ mod tests {
         assert!(!indexer.poll_due());
         indexer.tick();
         assert!(!indexer.synced && stuck.is_dir());
-        for id in ["x/one", "x/two"] {
+        for id in ["x/one", "x/two", "x/zed"] {
             assert_eq!(indexed_head(&t.root, id), Some(repo.head()), "{id}");
         }
         assert!(

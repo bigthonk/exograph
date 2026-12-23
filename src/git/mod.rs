@@ -515,6 +515,12 @@ pub(crate) fn give_up_at(nth: u32) {
     GIVE_UP_IN.set(nth);
 }
 
+/// Whether the step [`give_up_at`] named was reached.
+#[cfg(test)]
+pub(crate) fn was_given_up() -> bool {
+    GIVE_UP_IN.get() == 0
+}
+
 #[cfg(test)]
 fn count_step() {
     let left = GIVE_UP_IN.get();

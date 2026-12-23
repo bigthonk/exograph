@@ -184,7 +184,6 @@ pub fn sync_all(root: &Root, lease: &Lease, options: &SyncOptions) -> Result<Syn
         // A damaged file showed only now. Each damaged file is deleted; the shards
         // among them are built again here, from mirrors that were fetched above.
         let (removed, done) = db::remove_damaged(root, lease);
-        done?;
         for repo in &root.config.repos {
             if !removed.shards.contains(&repo.id) {
                 continue;
@@ -202,7 +201,8 @@ pub fn sync_all(root: &Root, lease: &Lease, options: &SyncOptions) -> Result<Syn
                 None => drop(again),
             }
         }
-        outcome = sync_catalog(root, lease, &repos);
+        // What was deleted is built again even when another file could not be.
+        outcome = done.and_then(|()| sync_catalog(root, lease, &repos));
     }
     Ok(match outcome {
         Ok(vault) => SyncReport {
@@ -1219,6 +1219,47 @@ mod tests {
         assert!(shard.exists());
     }
 
+    /// A sync of one repository meets damaged shards of others, one of which cannot be
+    /// deleted: those that can are built again, and the report says what stopped the
+    /// catalog.
+    #[test]
+    fn a_damaged_shard_that_cannot_be_deleted_does_not_cost_the_others_theirs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut repo = TestRepo::init(tmp.path().join("upstream"));
+        repo.write("a.txt", "a\n");
+        repo.commit("Add a");
+        let ids = ["x/a", "x/b", "x/c", "x/d"];
+        let t = TestRoot::new(tmp.path().join("root"), &ids.map(|id| (id, &repo)));
+        let lease = t.lease();
+        sync_all(&t.root, &lease, &SyncOptions::default()).unwrap();
+        for id in ["x/a", "x/c"] {
+            // The page of its `head` table is garbled, which shows when that is read.
+            let path = t.root.shard_path(id);
+            let conn = Connection::open(&path).unwrap();
+            let number = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, u32>(0)).unwrap();
+            number("PRAGMA wal_checkpoint(TRUNCATE)");
+            let page = number("SELECT rootpage FROM sqlite_master WHERE name = 'head'") as usize;
+            let size = number("PRAGMA page_size") as usize;
+            drop(conn);
+            let mut bytes = std::fs::read(&path).unwrap();
+            bytes[(page - 1) * size..page * size].fill(0xff);
+            std::fs::write(&path, bytes).unwrap();
+        }
+        let stuck = t.root.shard_path("x/b");
+        db::remove_index_files(&stuck).unwrap();
+        std::fs::create_dir(&stuck).unwrap();
+        let options = SyncOptions {
+            repo: Some("x/d".into()),
+            ..Default::default()
+        };
+        let report = sync_all(&t.root, &lease, &options).unwrap();
+        assert!(report.catalog_error.is_some());
+        for id in ["x/a", "x/c", "x/d"] {
+            let view = RepoView::open(&t.root, id).unwrap();
+            assert_eq!(view.default_head().commit, repo.head(), "{id}");
+        }
+    }
+
     /// Work that is given up, at whichever of its steps, leaves the index as it was: before
     /// any git starts, before the shard is opened, and before the commit.
     #[test]
@@ -1237,7 +1278,9 @@ mod tests {
             let done = std::thread::scope(|scope| {
                 let pass = scope.spawn(|| {
                     crate::git::give_up_at(nth);
-                    sync_repo(&t.root, &lease, entry, true)
+                    let done = sync_repo(&t.root, &lease, entry, true);
+                    assert_eq!(done.is_err(), crate::git::was_given_up(), "{done:?}");
+                    done
                 });
                 pass.join().unwrap()
             });
