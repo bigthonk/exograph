@@ -192,6 +192,9 @@ struct Asked {
     /// The stream's number in the session.
     number: u64,
     id: RequestId,
+    // Only an explicit cancellation withdraws a call from shared admission.
+    // A lost stream or a deleted session still lets it run.
+    cancelled: AtomicBool,
     part: Mutex<Part>,
 }
 
@@ -212,7 +215,7 @@ struct Ended {
 
 /// A tool call that waits for its turn in its session.
 struct Turn {
-    number: u64,
+    asked: Arc<Asked>,
     call: ToolCall,
     caller: Caller,
     /// Shared with the call's stream, so that a stop waits for a call whose client is
@@ -283,18 +286,21 @@ impl<T> Live<T> {
             let mut signal = lock(&self.signal);
             // Of requests with one id, which a client must not send, the last one counts.
             let number = match signal.asked.iter().rev().find(|asked| asked.id == *id) {
-                Some(asked) if lock(&asked.part).ended.is_none() => asked.number,
+                Some(asked) if lock(&asked.part).ended.is_none() => {
+                    asked.cancelled.store(true, Ordering::Release);
+                    asked.number
+                }
                 _ => return,
             };
             signal.end(number, None);
-            signal.waiting.retain(|turn| turn.number != number);
+            signal.waiting.retain(|turn| turn.asked.number != number);
         }
         self.changed.notify_all();
     }
 }
 
 /// The turn of one call. Dropping it answers the call and gives the turn to the next one.
-/// That a call has no answer by then means that its tool panicked, or that no thread
+/// A call can have no answer if it was cancelled, its tool panicked or no thread
 /// could be started for it.
 struct Running<T: Tools + Send + 'static> {
     live: Arc<Live<T>>,
@@ -304,10 +310,11 @@ struct Running<T: Tools + Send + 'static> {
 
 impl<T: Tools + Send + 'static> Running<T> {
     fn run(&mut self) {
-        let Turn { call, caller, .. } = &self.turn;
-        let client = call.announce(&mut lock(&self.live.state));
-        let answer = call.run(client.as_ref(), Some(caller), &mut *lock(&self.live.tools));
-        self.answer = Some(answer);
+        let Turn { call, caller, asked, .. } = &self.turn;
+        self.answer = lock(&self.live.tools).with_http_admission(&call.name, &asked.cancelled, |tools| {
+            let client = call.announce(&mut lock(&self.live.state));
+            call.run(client.as_ref(), Some(caller), tools)
+        });
     }
 }
 
@@ -317,7 +324,7 @@ impl<T: Tools + Send + 'static> Drop for Running<T> {
             Some(answer) => answer,
             None => self.turn.call.answer(Err(ToolError::internal("the call did not finish"))),
         };
-        next_turn(&self.live, self.turn.number, &answer);
+        next_turn(&self.live, self.turn.asked.number, &answer);
     }
 }
 
@@ -473,14 +480,17 @@ fn ask<T: Tools + Send + 'static>(
         }
         let number = signal.streams;
         signal.streams = signal.streams.saturating_add(1);
-        let asked = Arc::new(Asked { number, id, part: Mutex::new(Part { reader: 0, ended: None, in_flight: Some(in_flight.clone()) }) });
+        let asked = Arc::new(Asked {
+            number, id, cancelled: AtomicBool::new(false),
+            part: Mutex::new(Part { reader: 0, ended: None, in_flight: Some(in_flight.clone()) }),
+        });
         signal.asked.push(asked.clone());
         match call {
             Some(call) if signal.running && signal.waiting.len() >= MAX_WAITING_CALLS => {
                 answer = Some(call.answer(Err(session_busy())));
             }
             Some(call) => {
-                let turn = Turn { number, call, caller, _in_flight: in_flight.clone() };
+                let turn = Turn { asked: asked.clone(), call, caller, _in_flight: in_flight.clone() };
                 if signal.running {
                     signal.waiting.push_back(turn);
                 } else {

@@ -359,11 +359,7 @@ fn run<T: crate::ToolSet>(
         protocol_version: None,
         request_id: &RequestId::Number(0),
     };
-    if invalid.is_none() && TOOL_NAMES.contains(&name) {
-        exo_mcp::session::run_tool(tools, name, args, Some(caller), &context)
-    } else {
-        tools.ui_route(name, args, caller, &context, invalid)
-    }
+    tools.ui_route(name, args, caller, &context, invalid)
 }
 
 #[cfg(test)]

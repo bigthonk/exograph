@@ -1,5 +1,6 @@
 //! Credential-bound browsing and composer sessions. The registry lock only protects
 //! membership and reservations. Each session serializes calls on its own tools.
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -61,19 +62,41 @@ pub(crate) struct CallSlots {
 impl CallSlots {
     // MCP names are untrusted until after admission. An unknown name that
     // happens to be an Inspector route is still an ordinary MCP read.
-    pub(crate) fn admit_tool(&self, name: &str) -> Permit<'_> {
+    fn tool_slots(&self, name: &str) -> &Slots {
         if name == "note_append" {
-            self.writes.take()
+            &self.writes
         } else {
-            self.reads.take()
+            &self.reads
         }
+    }
+
+    pub(crate) fn admit_http(&self, name: &str, cancelled: &AtomicBool) -> Option<Permit<'_>> {
+        let slots = self.tool_slots(name);
+        let mut used = lock(&slots.used);
+        while *used >= slots.limit {
+            if cancelled.load(Ordering::Acquire) {
+                return None;
+            }
+            // Cancellation signals the session, not this server-wide condition.
+            // Release the session turn promptly even if no writer finishes.
+            used = slots
+                .available
+                .wait_timeout(used, Duration::from_millis(10))
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+        *used += 1;
+        drop(used);
+        // If cancellation won the race, return the permit and wake another waiter.
+        let permit = Permit(slots);
+        (!cancelled.load(Ordering::Acquire)).then_some(permit)
     }
 
     pub(crate) fn admit_ui(&self, name: &str) -> Option<Permit<'_>> {
         match name {
             "graph" | "activity" | "review" => None,
             "review/accept" | "review/correct" | "review/dismiss" => Some(self.writes.take()),
-            _ => Some(self.admit_tool(name)),
+            _ => Some(self.tool_slots(name).take()),
         }
     }
 }
@@ -385,8 +408,9 @@ mod tests {
         assert_eq!(*lock(&calls.reads.used), 2);
         drop(permits);
         assert_eq!(*lock(&calls.writes.used), 0);
-        let _unknown = calls.admit_tool("graph");
-        let _unknown_write = calls.admit_tool("review/accept");
+        let running = AtomicBool::new(false);
+        let _unknown = calls.admit_http("graph", &running).unwrap();
+        let _unknown_write = calls.admit_http("review/accept", &running).unwrap();
         assert_eq!(*lock(&calls.reads.used), 4);
         assert_eq!(*lock(&calls.writes.used), 0);
     }

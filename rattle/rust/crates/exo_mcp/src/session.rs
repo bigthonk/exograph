@@ -100,8 +100,16 @@ pub trait Tools {
         Arc::new(self.catalog().clone())
     }
 
-    /// Admit the entire operation, including validation and outcome recording.
-    /// A hosted session can acquire a shared permit around `run_admitted`.
+    /// Wait for shared HTTP capacity after obtaining the session turn. An explicit
+    /// cancellation can still withdraw the call until it is admitted.
+    fn with_http_admission(
+        &mut self, _name: &str, cancelled: &std::sync::atomic::AtomicBool,
+        run: impl FnOnce(&mut Self) -> Outgoing,
+    ) -> Option<Outgoing> where Self: Sized {
+        if cancelled.load(std::sync::atomic::Ordering::Acquire) { None } else { Some(run(self)) }
+    }
+
+    /// Run the entire operation, including validation and outcome recording.
     fn dispatch(&mut self, name: &str, args: &Map, caller: Option<&Caller>, context: &CallContext<'_>) -> ToolResult
     where Self: Sized {
         run_admitted(self, name, args, caller, context)
@@ -219,7 +227,7 @@ pub enum Begun {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ToolCall {
     id: RequestId,
-    name: String,
+    pub(crate) name: String,
     arguments: Map,
     /// What the request's own `_meta` says the client is.
     client: Option<ClientInfo>,

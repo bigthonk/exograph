@@ -262,12 +262,15 @@ impl<S: ToolSet> SessionTools<S> {
         }
     }
 
-    /// Aggregates and curation jobs have their own schemas and answer limits.
+    /// UI calls share permits with MCP. Aggregates and curation jobs have their own schemas and answer limits.
     pub(crate) fn ui_route(
         &mut self, name: &str, args: &Map, caller: &Caller, context: &CallContext<'_>, invalid: Option<ToolError>,
     ) -> ToolResult {
         let slots = self.slots.clone();
         let _permit = slots.as_ref().and_then(|s| s.admit_ui(name));
+        if invalid.is_none() && exo_mcp::TOOL_NAMES.contains(&name) {
+            return exo_mcp::session::run_tool(self, name, args, Some(caller), context);
+        }
         let started = std::time::Instant::now();
         let outcome = match invalid {
             Some(error) => Err(error),
@@ -320,10 +323,16 @@ impl<S: ToolSet> SessionTools<S> {
 }
 
 impl<S: ToolSet> Tools for SessionTools<S> {
-    fn dispatch(&mut self, name: &str, args: &Map, caller: Option<&Caller>, context: &CallContext<'_>) -> ToolResult {
+    fn with_http_admission(
+        &mut self, name: &str, cancelled: &std::sync::atomic::AtomicBool,
+        run: impl FnOnce(&mut Self) -> exo_mcp::Outgoing,
+    ) -> Option<exo_mcp::Outgoing> {
         let slots = self.slots.clone();
-        let _permit = slots.as_ref().map(|s| s.admit_tool(name));
-        exo_mcp::session::run_admitted(self, name, args, caller, context)
+        let _permit = match &slots {
+            Some(slots) => Some(slots.admit_http(name, cancelled)?),
+            None => None,
+        };
+        Some(run(self))
     }
 
     fn completed(&self, name: &str, caller: Option<&Caller>, context: &CallContext<'_>,

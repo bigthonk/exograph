@@ -380,16 +380,14 @@ impl Server {
     }
 
     /// One request on a connection of its own, with `Host` the server's address unless
-    /// `headers` names another. With `until`, reading a chunked answer stops once the
-    /// body so far satisfies it (an MCP event stream stays open).
-    fn send(
+    /// `headers` names another.
+    fn start_request(
         &self,
         method: &str,
         path: &str,
         headers: &[(&str, &str)],
         body: &str,
-        until: Option<&dyn Fn(&str) -> bool>,
-    ) -> Answer {
+    ) -> TcpStream {
         let mut stream = TcpStream::connect(&self.addr).unwrap();
         stream.set_read_timeout(Some(ANSWER)).unwrap();
         let mut head = format!("{method} {path} HTTP/1.1\r\n");
@@ -406,6 +404,19 @@ impl Server {
         head.push_str("\r\n");
         stream.write_all(head.as_bytes()).unwrap();
         stream.write_all(body.as_bytes()).unwrap();
+        stream
+    }
+
+    /// With `until`, reading a chunked answer stops once the body so far satisfies it.
+    fn send(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: &str,
+        until: Option<&dyn Fn(&str) -> bool>,
+    ) -> Answer {
+        let stream = self.start_request(method, path, headers, body);
         let mut reader = BufReader::new(stream);
         let mut line = String::new();
         reader.read_line(&mut line).unwrap();
@@ -1082,6 +1093,112 @@ fn over_http_a_write_in_a_session_is_a_persons_stated_lines() {
         let read = server.api(&token, "status", &json!({}), &header);
         assert_eq!(read.status, 200, "{chain}: {}", read.body);
     }
+}
+
+/// A call may already have its session turn and still be waiting behind UI writers.
+/// Cancelling it then must free the turn without writing a note or logging a call.
+#[test]
+fn cancelling_an_mcp_write_waiting_for_an_inspector_slot() {
+    let o = org();
+    let root = o.t.root.dir();
+    let server = Server::hosted(root, true);
+    let token = issue(root, "person:alice");
+    let auth = format!("Bearer {token}");
+    let mut mcp = Mcp::open(&server, &token);
+    let args = |i: usize| {
+        json!({
+            "note": format!("queued-{i}.md"), "title": format!("Queued {i}"),
+            "observations": one_line(&o.commit, "waiting")
+        })
+    };
+    let sessions: Vec<_> = (0..4).map(|_| server.opened(&token)).collect();
+    let held = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(root.join(".lock"))
+        .unwrap();
+    held.lock().unwrap();
+    let mut writers = Vec::new();
+    for (i, session) in sessions.iter().enumerate() {
+        writers.push(server.start_request(
+            "POST",
+            "/api/note_append",
+            &[
+                ("Authorization", &auth),
+                ("Content-Type", "application/json"),
+                ("Exograph-Session", session),
+            ],
+            &args(i).to_string(),
+        ));
+    }
+    // Each connection must still be waiting on the vault lock.
+    for writer in &writers {
+        writer
+            .set_read_timeout(Some(Duration::from_millis(100)))
+            .unwrap();
+        let err = writer.peek(&mut [0u8; 1]).unwrap_err();
+        assert!(matches!(
+            err.kind(),
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+        ));
+        writer.set_read_timeout(Some(ANSWER)).unwrap();
+    }
+    let id = mcp.next_id;
+    mcp.next_id += 1;
+    let call = server.send(
+        "POST",
+        "/mcp",
+        &[
+            ("Authorization", &auth),
+            ("Content-Type", "application/json"),
+            ("Accept", "application/json, text/event-stream"),
+            ("Mcp-Session-Id", mcp.session.as_ref().unwrap()),
+            ("MCP-Protocol-Version", "2025-06-18"),
+        ],
+        &json!({"jsonrpc":"2.0","id":id,"method":"tools/call",
+        "params":{"name":"note_append","arguments":args(4)}})
+        .to_string(),
+        Some(&|body| body.contains("id:")),
+    );
+    assert_eq!(call.status, 200);
+    assert!(message_with_id(&call.body, id).is_none());
+    let (status, _) = mcp.post(
+        &json!({"jsonrpc":"2.0","method":"notifications/cancelled",
+        "params":{"requestId":id,"reason":"test"}}),
+        None,
+    );
+    assert_eq!(status, 202);
+    // A later read in the same session can run while all four writes are still blocked.
+    assert!(!mcp.call("status", &json!({})).0);
+    drop(held);
+    for mut writer in writers {
+        let mut response = String::new();
+        writer.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    }
+    let vault = root.join("vaults/person/alice");
+    for i in 0..4 {
+        assert!(vault.join(format!("queued-{i}.md")).exists());
+    }
+    assert!(!vault.join("queued-4.md").exists());
+    let trace = server
+        .send(
+            "GET",
+            "/api/trace?own=1",
+            &[("Authorization", &auth)],
+            "",
+            None,
+        )
+        .json();
+    assert!(
+        !trace["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["tool"] == "note_append" && e["via"] != "ui"),
+        "{trace}"
+    );
 }
 
 #[test]
