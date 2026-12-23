@@ -6,8 +6,9 @@
 //!   record     play the groups against the original and write down what it does
 //!   check      say where a binary does something else; --original: marks do not count
 //!   mark       record what the rewrite does instead, as the difference --why <id>, at
-//!              the unmarked places that differ and whose description holds --only
-//!              <text>; and take the marks <id> away where nothing differs any more
+//!              the places that differ, have no mark for this program under another id,
+//!              and whose description holds --only <text>; and take the marks <id> away
+//!              where nothing differs any more
 //!   generate   write new calls of the eight tools (tools-*.json), and record them
 //! ```
 //!
@@ -15,6 +16,8 @@
 //! `generate` is the original, built from its tag.
 //!
 //! `--skeleton` with `check` or `mark`: the binary is `exograph-skeleton` of `exo_cli`.
+//! Where only the rewrite differs and the skeleton does what the original did, there is
+//! no way to say so yet.
 
 mod generate;
 
