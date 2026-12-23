@@ -27,6 +27,7 @@ MAX_PAGES = 20     # pages read of one search
 NOTE_LINES = 400   # lines per page of a note read whole; fewer when they are long
 MAX_LINES = 200    # observation lines read for one answer
 MAX_SAME = 50      # notes of one name
+MAX_QUERY = 4096   # bytes of a query that the server takes
 RETRY_WAITS = (0.5, 1, 2, 4)   # the index follows a write within about 5 seconds
 SETTLE = 7   # seconds; the server looks for edited files at least every 5
 
@@ -161,6 +162,11 @@ def one_of(letters):
     return "[%s]" % "".join(letters) if len(letters) > 1 else re.escape(letters[0])
 
 
+def any_spelling(word):
+    """A regular expression for each letter of the word, in all its spellings."""
+    return [one_of(spellings().get(fold(c), [c])) for c in word]
+
+
 def kept_apart(c):
     """The spellings of the letter `c` that a `words` search can miss when asked for `c`. Its
     index knows less of case than its comparison: two spellings surely share an entry only if
@@ -175,15 +181,21 @@ def kept_apart(c):
 
 
 def other_spellings(words):
-    """A regular expression for the words with a letter in a spelling that a `words` search
-    can miss, or None if they have no such letter."""
+    """Regular expressions, as few as the limit on a query allows, for the words with a letter in
+    a spelling that a `words` search can miss."""
     found = {}   # in order, without repeats
     for word in words:
-        letters = [one_of(spellings().get(fold(c), [c])) for c in word]
+        letters = any_spelling(word)
         for at, c in enumerate(word):
             if kept_apart(c):
                 found["".join(letters[:at] + [one_of(kept_apart(c))] + letters[at + 1:])] = True
-    return "|".join(found) or None
+    out = []
+    for one in found:
+        if out and len(("%s|%s" % (out[-1], one)).encode()) <= MAX_QUERY:
+            out[-1] += "|" + one
+        else:
+            out.append(one)
+    return out
 
 
 def plain_pointers(row):
@@ -191,11 +203,13 @@ def plain_pointers(row):
     as the server does: the first link that has a name counts, and its text after a bar is not the target."""
     if not re.match(r"\s*- (?:supersed(?:es|ed)|contradicts) \[\[[^\[\]]+\]\]", row):
         return
-    for link in re.findall(r"\[\[([^\[\]]+)\]\]", row):
-        target = re.fullmatch(r"(.*?)(?:#\^([0-9a-f]{12}))?", link.split("|")[0].strip())
+    for link in re.finditer(r"((?<!\w)src:)?\[\[([^\[\]]+)\]\]", row):
+        target = re.fullmatch(r"(.*?)(?:#\^([0-9a-f]{12}))?", link[2].split("|")[0].strip())
         if target[1].strip():
+            if link[1]:   # a citation, and what comes after it is only mentioned
+                return
             yield target[1], target[2]
-            if "code://" not in row:   # a link inside an anchor is none, and the next counts
+            if "code://" not in row[:link.end()]:   # a link inside an anchor is none, and the next counts
                 return
 
 
@@ -394,20 +408,20 @@ class Reader:
                     raise Moved(key)
         return hits
 
-    def find(self, query, where, on=None):
-        """The hits of a `words` search, and the lines it can miss for how a word is spelled in
-        them. A `regex` search looks into every note, without the index."""
-        hits, words = self.search(query, where, on), words_of(query)
-        spelled = other_spellings(words)
+    def find(self, query, where, on):
+        """Every line that can match, and those the server says hold on the day `on`. A `words`
+        search can miss a line for how a word is spelled in it. So if any text has such a
+        spelling, all is searched for in `regex` mode, which looks into every note, without the
+        index: then all lines are found by one rule, whatever their spelling."""
+        words, regex = words_of(query), {**where, "mode": "regex", "case_sensitive": True}
         if uncased(query):   # nor can its other spelling be looked for
             self.full = True
-        if spelled is None:
-            return hits
-        more = self.search(spelled, {**where, "mode": "regex", "case_sensitive": True}, on)
-        if len(words) > 1 and any("lines" not in hit["loc"] for hit in more):
-            self.full = True   # a title holds the word, so any line with another word can match
-        known = {(note_of(hit["loc"]), *hit["loc"].get("lines", [])) for hit in more}
-        return [h for h in hits if (note_of(h["loc"]), *h["loc"].get("lines", [])) not in known] + more
+        spelled, every = other_spellings(words), "|".join("".join(any_spelling(word)) for word in words)
+        if spelled and len(every.encode()) > MAX_QUERY:
+            self.full = True   # too long to ask
+        elif any(self.search(one, regex) for one in spelled):
+            query, where = every, regex
+        return self.search(query, where), self.search(query, where, on)
 
     def line(self, loc):
         """The line at `loc`, or None past the limit on lines."""
@@ -631,7 +645,7 @@ class Answer:
 
     def __init__(self, reader, query, where, on, note=None):
         self.reader, self.on, self.known = reader, on, {}
-        hits, dated = reader.find(query, where), reader.find(query, where, on)
+        hits, dated = reader.find(query, where, on)
         if note:   # a path is matched as a pattern, so keep only the note itself
             hits = [h for h in hits if note_of(h["loc"]) == note]
             dated = [h for h in dated if note_of(h["loc"]) == note]
@@ -682,6 +696,11 @@ class Answer:
         if line.end_written is None and line.end not in self.confirmed_days(line):
             self.reader.full = True   # it matters which: that replacement does not count
         return line.end if line.end_written else None
+
+    def never_held(self, line):
+        """True for a line that ends by its own dates before it starts, or on that day, or that
+        may do so. An end it does not write is that of a replacement: an ordinary change."""
+        return None not in (line.start, line.end) and line.end <= line.start and line.end_written is not False
 
     def last(self, line):
         """The day the line stops or is to stop, by its own end or a confirmed replacement.
@@ -777,8 +796,8 @@ class Answer:
     def _sort(self):
         self.leads += [{"loc": x.obs["loc"]} for x in self.seeds if x.obs["category"] == "endorsed"]
         related = self.related(self.seeds)
-        if any(x.start and (self.end(x) or "9") <= x.start for x in related.values()):
-            self.reader.full = True   # by its own dates it never held, and is no history either
+        if any(map(self.never_held, related.values())):
+            self.reader.full = True   # it is no history either
         lines = {k: x for k, x in related.items()
                  if x.obs["category"] != "endorsed"}   # a review of a line, not an answer
         holding = {k: x for k, x in lines.items() if self.holds(x)}

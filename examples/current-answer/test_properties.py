@@ -115,6 +115,8 @@ class Model:
     def search(self, args):
         """Every line that holds a word, of the notes that hold them all; if there is none, the
         lines that hold at least half the words, as partial matches."""
+        if len(args["query"].encode()) > 4096:
+            raise AssertionError("a query longer than the server takes")
         if args.get("mode") == "regex":
             return self.matching(re.compile(args["query"]), args)
         words, hits, partial = args["query"].split(), [], []
@@ -593,7 +595,13 @@ class Properties(unittest.TestCase):
         self.assertEqual(Named.asked, {(None, "apple \ufb05op"), (None, "\ufb05op"), ("regex", "\ufb06[Oo][Pp]")})
         Named.where.clear()
         ca.current_answer(Named([nine]), "apple \ufb05op", ON, project="n.md", waits=(), settle=0)
-        self.assertEqual(Named.where, {(mode, "n.md", on) for mode in (None, "regex") for on in (None, ON)})
+        self.assertEqual(Named.where, {("regex", "n.md", None), (None, "n.md", None), (None, "n.md", ON)})
+        Named.asked.clear()
+        ten = Line("fact", "\ufb06op ten", "stated", "ai", "2026-12-01", None, [])   # so it is worth a wider search
+        ca.current_answer(Named([nine, ten]), "apple \ufb05op", ON, project="n.md", waits=(), settle=0)
+        self.assertIn(("regex", "[Aa][Pp][Pp][Ll][Ee]|[\ufb05\ufb06][Oo][Pp]"), Named.asked)
+        self.assertNotIn((None, "apple \ufb05op"), Named.asked)
+        self.assertIn(("regex", "n.md", ON), Named.where)
 
     def test_a_replacement_not_yet_among_the_links_is_not_missed(self):
         """The server reads files as they are, and links as they were indexed."""
@@ -665,12 +673,41 @@ class Properties(unittest.TestCase):
         """The two notes hold the same word to the comparison, and not to the index."""
         for one, other in (("\ufb05op", "\ufb06op"), ("\u10d0", "\u1c90"), ("\u13ad\u13a0", "\uab7d\uab70"),
                            ("\u10d0b\u10d1", "\u10d0b\u1c91"), ("stop", "\u017ftop"), ("\u0432\u043e\u0434\u0430", "\u0432\u1c82\u0434\u0430"),
-                           ("\u03c3\u03bf\u03c6\u03bf\u03c2", "\u03a3\u039f\u03a6\u039f\u03a3"), ("\u0264", "\ua7cb")):
+                           ("\u03c3\u03bf\u03c6\u03bf\u03c2", "\u03a3\u039f\u03a6\u039f\u03a3"), ("\u0264", "\ua7cb"), ("\u019b", "\ua7dc")):
             nine = Line("fact", one + " nine", "stated", "ai", "2026-12-01", None, [])
             ten = Line("fact", other + " ten", "stated", "ai", "2026-12-02", None, [], note="m.md")
             self.assertFalse(indexed(one, ten.text) and indexed(other, nine.text), one)
             for query in (one, other):
                 self.assertEqual(ask([nine, ten], query)["state"], "unknown" if ca.uncased(query) else "disputed", ascii(query))
+
+    def test_all_spellings_are_found_by_one_rule(self):
+        """The index finds no part of a word but its start. A line spelled as the index does not
+        know must not be found alone where one spelled as asked is not."""
+        odd = Line("fact", "pit\u017ftop nine", "stated", "ai", "2026-12-01", None, [])
+        even = Line("fact", "pitstop ten", "stated", "ai", "2026-12-02", None, [], note="m.md")
+        for query in ("stop", "\u017ftop"):
+            self.assertEqual(ask([odd, even], query)["state"], "disputed")
+        self.assertEqual(ask([even], "stop")["reason"], "no_evidence")
+
+    def test_the_title_of_a_note_not_asked_for_changes_nothing(self):
+        """A path is a pattern, and finds it too."""
+        class Wide(Model):
+            titles = {"n.md": "n", "m.md": "\u017ftop"}
+
+            def search(self, args):
+                return super().search({k: v for k, v in args.items() if k != "path"})
+        nine = Line("fact", "apple stop nine", "stated", "ai", "2026-12-01", None, [])
+        self.assertEqual(ca.current_answer(Wide([nine]), "apple stop", ON, project="n.md", waits=(), settle=0)["state"], "current")
+
+    def test_a_long_question_is_asked_in_parts_or_not_at_all(self):
+        words = " ".join("\u10d0\u10d1\u10d2\u10d3\u10d4\u10d5\u10d6\u10d7%d" % n for n in range(12))
+        self.assertGreater(len(ca.other_spellings(words.split())), 1)
+        nine = Line("fact", words, "stated", "ai", "2026-12-01", None, [])
+        ten = Line("fact", words[:-3] + "\u1c97" + words[-2:], "inferred", "ai", "2026-12-01", None, [], note="m.md")
+        self.assertEqual(ask([nine], words)["state"], "current")
+        self.assertEqual(ask([nine, ten], words)["state"], "disputed")
+        for long in ("\u10d0" * 700, " ".join(["stop"] + ["%dabcdefgh" % n for n in range(120)])):
+            self.assertEqual(ask([Line("fact", long, "stated", "ai", "2026-12-01", None, [])], long)["reason"], "incomplete")
 
     def test_a_line_in_another_spelling_is_searched_for_by_date_too(self):
         nine = Line("fact", "\u10d0 nine", "stated", "ai", "2026-12-01", None, [])
@@ -734,6 +771,19 @@ class Properties(unittest.TestCase):
             noon = Line("supersedes", "apple", "stated", "ai", "2026-12-05", end, [nine])
             self.assertEqual(ask([nine, noon], "pear")["state"], state)
 
+    def test_a_line_replaced_on_its_first_day_held_unless_it_ends_then_itself(self):
+        """The server gives one end for both. The words around the date can leave open which it is."""
+        nine = Line("fact", "apple nine", "stated", "ai", "2026-12-01", None, [])
+        for end, stale, state in ((None, False, "current"), ("2026-12-05", False, "unknown"), ("2026-12-05", True, "unknown")):
+            ten = Line("supersedes", "ten", "stated", "ai", "2026-12-05", end, [nine], stale=stale)
+            noon = Line("supersedes", "noon", "stated", "ai", "2026-12-05", None, [ten])
+            self.assertIs(ca.writes_end(ten.text), None if stale else bool(end))
+            self.assertEqual(ask([nine, ten, noon])["state"], state)
+
+    def test_a_far_year_is_a_date_like_another(self):
+        nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
+        self.assertEqual(ask([nine, Line("supersedes", "noon", "stated", "ai", "9000-01-01", None, [nine])])["state"], "current")
+
     def test_a_plain_objection_counts_for_the_line_it_names(self):
         """It is not indexed yet, so only the note read whole has it."""
         here = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
@@ -744,7 +794,9 @@ class Properties(unittest.TestCase):
                            ("[[code://a.b/c/d@abcdef0]] [[n#^%s]]", "unknown"),
                            ("[[n#^" + other + "|#^%s]]", "current"), ("[[m#^%s]]", "current"), ("[[n#^%s0]]", "current"),
                            ("[[n#^%s", "current"), ("[[n#^%s] ]", "current"), ("[[#^%s]]", "current"), ("[[#^" + other + "]] [[n#^%s]]", "unknown"),
-                           ("[[#^x]] [[n#^%s]]", "current"), ("[[" + other + "]] [[n#^%s]]", "current"), ("see [[n#^%s]]", "current"),
+                           ("[[#^x]] [[n#^%s]]", "current"), ("[[" + other + "]] [[n#^%s]]", "current"),
+                           ("[[m]] [[n#^%s]] code://broken", "current"), ("[[ |x]] src:[[n#^%s]]", "current"),
+                           ("[[ |x]] src:[[m]] [[n#^%s]]", "current"), ("[[ |x]] xsrc:[[n#^%s]]", "unknown"), ("see [[n#^%s]]", "current"),
                            ("[[n]] [[n#^%s]]", "current")):
             plain = Line("fact", "", "stated", "ai", "2026-12-01", None, [])
             plain.text = "- contradicts " + row % here.id

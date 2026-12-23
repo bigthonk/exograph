@@ -46,7 +46,8 @@ The client calls `search`, `read` and `links` as they are. It never writes.
 1. Search the notes twice: without a date, for every wording there ever was, and with
    `as_of`, for what the server says holds that day. If a word has a letter in a spelling that
    the word index may keep apart from another, such as `ა` and `Ა`, `σ` and `ς` or `s` and `ſ`,
-   also search for the other spellings with `mode: "regex"`, which reads every note.
+   first look for the other spellings with `mode: "regex"`, which reads every note. If any
+   note has one, make both searches that way, for each word in every spelling.
 2. Keep the lines that, with their note's title, hold every word; the server says which words
    a title holds. A `words` search also returns lines holding only one of the words when the
    note holds them all. Those become leads.
@@ -93,15 +94,17 @@ that line carries its own later `@effective` end date.
 - **An edit that is indexed late can be missed.** The tools do not say whether an edit is
   indexed yet, so the client cannot check that. It works each answer out twice, 7 seconds
   apart, and answers only if both agree. An edit that takes longer than that to index can
-  still be missed, and the answer is then the one from before the edit. With `--settle 0`
-  that holds for any edit just made. This limit is accepted: the tools stay as they are.
+  still be missed. The answer is then the one from before the edit, or one that mixes the new
+  text with the old titles and links and was never right. With `--settle 0` that holds for any
+  edit just made. This limit is accepted: the tools stay as they are.
 - A line must hold at least one of the words itself: one that matches only by its note's title
   is not found, and disputes nothing.
 - The search finds a word inside a longer one only in a note that also has a word beginning
-  with it, accents aside: `apple` finds `pineapple` only beside an `apple` or `ápple`.
-- A question of several words is `unknown` if a note's title has one of them in a spelling that
-  the index keeps apart. So is a question with a character newer than this Python's Unicode
-  tables, whose other case it does not know.
+  with it, accents aside: `apple` finds `pineapple` only beside an `apple` or `ápple`. When it searches
+  with `mode: "regex"` (step 1) it finds every one.
+- A question of several words can be `unknown` if a note's title has one of them in a spelling
+  that the index keeps apart. So is every question with a character newer than this Python's Unicode
+  tables, whose other case it does not know, and a very long one in letters of many spellings.
 - The tools give no snapshot of a vault. If a note that the answer never names changes back
   and forth in step with the calls, both times can agree on an answer that never held.
 - When the server's end date for a line is also the first day of a replacement that does not
@@ -129,7 +132,8 @@ that line carries its own later `@effective` end date.
   line's note has the name it gives, the answer is `unknown`. The title can be too new for the
   index. A pointer by any other name is no evidence.
 - A line whose own dates end before they start, or on the same day, never held. If it bears on
-  the answer, that is `unknown`.
+  the answer, that is `unknown`. So is a line replaced on its first day if the client cannot
+  tell whether it gives that end itself (see above).
 - A line whose words are edited by hand gets a new id, so older lines that point at it no
   longer do.
 - `--on` defaults to today on this machine, as the dates `exograph serve` stamps do.
@@ -161,8 +165,10 @@ and the five of [eval/disagreement](../../eval/disagreement/README.md). It check
 text, dates and replacements of each line against the answer keys kept there, and for the
 five its author, provenance, source and objections too. The one endorsement among them is an
 AI's, so the client gives only its place, as a lead.
-`letters_replay.py` writes a note for each spelling of every letter that has several, and
-checks that the client finds all of them from each.
+`letters_replay.py` first checks against the server's own comparison that the client knows all
+spellings of each letter, but for scripts without case. Then it writes notes with words in each
+spelling, and in one with a single letter changed, and checks that the client finds all of them
+from each.
 `test_properties.py` checks six rules on random vaults of two notes, asked in whole words: adding an inference, to which no line points yet, never produces an
 answer that was not there, a line that answers alone holds and nothing disputes it, it is
 still the answer when asked for in words only it holds, no other line in effect, endorsements
