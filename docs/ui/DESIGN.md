@@ -63,6 +63,7 @@ read. The composers are hidden. Live follows the chain rule in section
 | `/review` | Review Inbox | M3 |
 | `/status` | Identity, vaults, index freshness | M1 |
 | `/setup` | Connect one assistant and check its saved note | Activation (#376) |
+| `/briefing` | Daily briefing of one project (section 8.9) | Experience (#415); the shell registers it |
 
 Query strings are part of the view and are restored by Back:
 
@@ -72,6 +73,7 @@ Query strings are part of the view and are restored by Back:
 - `/activity?session=<id>&event=<seq>`
 - `/review?kind=defect|drift|inference`
 - `/setup?os=<platform>&client=<client>` restores the picker. Check the registration again before testing.
+- `/briefing?vault=<id>&folder=<path>&since=<YYYY-MM-DD>`. With no `vault` it opens the project it showed last.
 
 The Atlas replaces an incoming `/atlas#bookmark=<id>` or hosted
 `/atlas#view=1&…` fragment with the resolved Atlas address (section 8.1).
@@ -1195,6 +1197,78 @@ an AI author matching the chosen agent, the two-entry chain from this person
 to that agent, and an indexed `write_id`. Until indexing catches up, check
 again without repeating the write. A verified line opens in Inspector.
 
+### 8.9 Briefing
+
+What needs attention in one project since the person's last visit. A project
+is a vault or one folder of it. The page only reads.
+
+Four groups, each a list of lines:
+
+1. Changes: `[decision]` and `[supersedes]` lines that were written down, or
+   started or stopped applying, in the window.
+2. Unreviewed inferences: this project's part of the Review queue.
+3. Open questions: `[question]` and `[contradiction]` lines nothing replaced.
+4. Stale evidence: a drifted code anchor, or a cited source that is missing.
+
+**Write time and effective time are never merged.** Every item shows both,
+labelled "Written down" and "Applies", and a change says in a sentence which of
+them falls in the window:
+
+| Written down | Applies | The item says |
+|---|---|---|
+| in the window | from before it | Added late: it applied all along |
+| in the window | from a day in it | New |
+| in the window | from a later day | Starts later |
+| in the window | no date | Written down |
+| before it, or unknown | from a day in it | Now in effect |
+| any of the above, or until a day in it | ended by today, with no replacement | Ended |
+| any of the above, or until a day in it | ended by today, replaced by a line that is not among the changes listed | Replaced, with a link to that line |
+
+Write time decides first. A line with no stamp whose effective range does not
+touch the window is not placed: it is counted under "cannot be placed in
+time", neither listed as new nor passed over as old. So is a line whose stamp
+names only a month or a year around the window's edge. A replaced line is told
+under its replacement where that is listed. Whether a line still applies is
+what the Inspector says of it (8.3), not its dates alone: the server keeps a
+line's own end when a replacement starts before it, and the day it stopped
+applying is then the start of that replacement, where it was read. Where it
+was not read, the card says so, and that the line may still apply. A line
+whose replacement was read and starts on a later day still applies: it keeps
+its own card, and the replacement's card says "Will replace". The window starts on the
+day of the last visit, that day included, because write time is a day. On a
+hosted server, whose day may be behind the browser's, it starts a day earlier;
+a server started with `exograph ui` is taken to share the browser's day.
+With no remembered visit it starts yesterday. `since` in the address overrides
+it.
+
+**Coverage is stated.** The page reads the project's notes whole, within
+budgets, because no route selects by write time. Whatever it did not read (a
+budget, a failed call, a shortened answer, a queue longer than it reads) is
+listed in a Coverage box that says "Incomplete." The groups that could be short
+show "N or more" and never an empty state. The box also lists what the API
+cannot tell at all. "Read every note" lifts the note budget.
+
+**Onward.** Each item links to its line in the Inspector ("Open evidence"), to
+the Atlas on that note, and to the Review queue when it waits there. The page
+header links to the Atlas on the project. The last item opened is shown first
+on the next visit ("Where you left off"), with the same links.
+
+**Pins and seen marks.** A person pins a line to keep it at the top, and marks
+an item as seen to fold it away. A seen mark on a change is for where the line
+was in its own life, so a line seen while it "starts later" is listed again when
+it takes effect, and the mark holds while only the window moves. These,
+the day of the last visit and the last item opened are kept in the browser's
+`localStorage`, per signed-in identity, as references only: vault ids, note
+paths, line ids and days. No note text and no token is stored. The page says
+what it keeps and has a button that removes it.
+
+The visit day moves on once Changes was read whole. After a reading that was
+short of changes, or that failed, the start of its window is kept, and no later
+window starts after it until one is read whole.
+
+Keys: `j` and `k` move through the items, `Enter` opens the focused item's
+evidence.
+
 ## 9. Empty, loading and error states
 
 Every view uses the same three patterns. Loading is a `role="status"`
@@ -1637,7 +1711,7 @@ once a second except for the event stream.
 | Trace drawer and replay | Section 8.6: drawer fields match the event schema; replay redraws recorded events. |
 | Time-travel `as_of` | Section 8.1: scrubber, valid time, writes off while not Now. |
 | Agent Activity and Review Inbox | Section 8.5 and the routes in section 16. |
-| Disposable index loses no vault data | The page stores theme, motion and shortcut preferences and explicit local bookmarks. Event files sit outside the rebuilt catalog. During a rebuild the page shows `not_indexed` and does not treat a cached note as truth. |
+| Disposable index loses no vault data | The page stores theme, motion and shortcut preferences, explicit local bookmarks, and the briefing's references (section 8.9), none of them vault data. Event files sit outside the rebuilt catalog. During a rebuild the page shows `not_indexed` and does not treat a cached note as truth. |
 | Keyboard, focus, contrast, reduced motion, empty/loading/error | Sections 3.6, 6, 7, 9, 10 and 11. |
 | Atlas at 1,000+ notes, Cmd+K, provenance inspector | Sections 5, 8.1, 8.2 and 8.3. |
 
@@ -1655,9 +1729,9 @@ to the HTTP status of that error code.
 | `POST /api/session/new` | composer | `{ "session": "<id>" }` |
 | `DELETE /api/session/<id>` | composer cancel | empty success |
 | `POST /api/<tool>` | every view | the MCP tool result |
-| `GET /api/graph` | Atlas | readable vaults, folders, notes, sources, reefs, edges, ticks |
+| `GET /api/graph` | Atlas, Briefing | readable vaults, folders, notes, sources, reefs, edges, ticks |
 | `GET /api/activity` | Activity | AI writes from the catalog `write` table, newest first |
-| `GET /api/review` | Review | defects, drifted lines, unreviewed inferences |
+| `GET /api/review` | Review, Briefing | defects, drifted lines, unreviewed inferences |
 | `POST /api/review/draft` | Review | a correction draft for one line |
 | `POST /api/review/accept` | Review | accept one inbox item |
 | `POST /api/review/correct` | Review | correct or supersede one inbox item |
