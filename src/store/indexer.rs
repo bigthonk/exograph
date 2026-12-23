@@ -760,6 +760,11 @@ fn sync_catalog_once(root: &Root, lease: &Lease, synced: &[RepoSync]) -> Result<
     // A repository that had a default head and has none any more.
     let mut lost_head = false;
     for repo in &configured {
+        let before: Option<String> = tx
+            .query_row("SELECT url FROM repo WHERE name = ?1", [&repo.id], |r| {
+                r.get(0)
+            })
+            .optional()?;
         tx.execute(
             "INSERT INTO repo (name, url) VALUES (?1, ?2)
              ON CONFLICT (name) DO UPDATE SET url = excluded.url",
@@ -767,6 +772,15 @@ fn sync_catalog_once(root: &Root, lease: &Lease, synced: &[RepoSync]) -> Result<
         )?;
         let repo_row = db::catalog_repo_id(&tx, &repo.id)?
             .ok_or_else(|| Error::internal("a repo row vanished inside its transaction"))?;
+
+        if before.is_some_and(|url| url != repo.url) {
+            // These say what the remote before this one answered.
+            tx.execute(
+                "UPDATE repo_ref SET remote_head = NULL, checked_at = NULL, behind_since = NULL
+                 WHERE repo_id = ?1",
+                [repo_row],
+            )?;
+        }
 
         // repo_ref: a copy of the shard's head table.
         let heads = match Shard::open_ro(root, &repo.id) {

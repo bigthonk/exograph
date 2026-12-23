@@ -1320,7 +1320,9 @@ impl Indexer {
         if !self.synced {
             // A first pass that failed is tried again at the pace of the poll, not at
             // every tick: it fetches every repository.
-            if self.at_once || self.poll_due() {
+            // One with a very long poll does not wait as long for what is owed.
+            let long = |at: Instant| at.elapsed() >= LONGEST_BACKOFF;
+            if self.at_once || self.poll_due() || self.last_poll.is_some_and(long) {
                 self.first_sync(&lease);
             }
             // The vault does not wait for a first pass that keeps failing.
@@ -3275,10 +3277,34 @@ mod tests {
         let recorded = crate::store::db::sync_errors(&conn).unwrap()["x/one"].0;
         assert_eq!(recorded, indexer.failing["x/one"].since);
         assert!(recorded > 2000);
+        // The new remote has not answered, and what the old one did is not its answer.
+        let sql = "SELECT count(*), count(remote_head), count(checked_at) FROM repo_ref";
+        let told: (i64, i64, i64) = conn
+            .query_row(sql, [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap();
+        assert_eq!(told, (1, 0, 0));
+        let status = call(
+            "status",
+            json!({"repo": ["x/one"], "verbosity": "detailed"}),
+        );
+        assert_eq!(status["totals"]["behind"], 1, "{status}");
 
         // The longest pace the config takes does not overflow a time to try again.
         indexer.root.config.poll_seconds = i64::MAX as u64;
         assert!(Instant::now().checked_add(indexer.backoff(20)).is_some());
+        // Nor does a pass that is owed wait for such a poll.
+        std::fs::remove_file(t.root.shard_path("x/one")).unwrap();
+        indexer.failing.clear();
+        indexer.synced = false;
+        indexer.at_once = false;
+        indexer.last_poll = Some(Instant::now());
+        indexer.tick();
+        assert!(!indexer.synced);
+        if let Some(earlier) = Instant::now().checked_sub(LONGEST_BACKOFF) {
+            indexer.last_poll = Some(earlier);
+            indexer.tick();
+            assert!(indexer.synced);
+        }
     }
 
     /// A repository that failed while the catalog could not be written: the next pass that

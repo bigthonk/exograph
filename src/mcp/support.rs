@@ -372,17 +372,17 @@ pub fn tracked_ref_reaching<'v>(
     }
     // Being indexed says something of these heads only while the index has them: a sync may
     // have put others there since the view was opened. Both are read from one snapshot.
-    let (indexed, current) = {
+    let (indexed, now) = {
         let snapshot = view.conn.unchecked_transaction()?;
         let indexed = snapshot
             .prepare_cached("SELECT 1 FROM commits WHERE oid = ?1")?
             .query_row([commit], |_| Ok(()))
             .optional()?
             .is_some();
-        let current = crate::store::heads(&snapshot)? == view.heads;
-        (indexed && current, current)
+        let now = crate::store::heads(&snapshot)?;
+        (indexed && now == view.heads, now)
     };
-    if indexed || !current {
+    if indexed || now != view.heads {
         if indexed && order.len() == 1 {
             return Ok(Some(&preferred.ref_name));
         }
@@ -392,7 +392,11 @@ pub fn tracked_ref_reaching<'v>(
             }
         }
     }
+    // Of the refs that are tracked still: another may be anywhere in the mirror.
     for head in &order {
+        if !now.iter().any(|h| h.ref_name == head.ref_name) {
+            continue;
+        }
         let tip = match view.mirror.resolve_ref(&head.ref_name) {
             Ok(target) => target.commit,
             Err(Error::NotFound(_)) => continue,
@@ -980,8 +984,15 @@ mod tests {
         let reaching = |commit| tracked_ref_reaching(&view, view.default_head(), commit).unwrap();
         assert_eq!(reaching(&first), Some("refs/heads/main"));
         assert_eq!(reaching(&other), None);
+        // Meanwhile its branch moves to where the new one is not.
+        repo.git(&["checkout", "-q", "--orphan", "else"]);
+        repo.write("e.txt", "e\n");
+        let elsewhere = repo.commit("Add e");
+        repo.git(&["branch", "-f", "main"]);
         root.config.repos[0].refs = vec!["dev".into()];
         crate::store::sync_all(&root, &lease, &Default::default()).unwrap();
+        assert!(view.mirror.has_commit(&elsewhere));
+        assert_eq!(reaching(&elsewhere), None);
         assert_eq!(reaching(&other), None);
         // Its own are, though the index has them no more.
         assert_eq!(reaching(&first), Some("refs/heads/main"));
