@@ -312,6 +312,7 @@ version = "0.1.0"
 dependencies = [
  "exo_cli",
  "exo_compat",
+ "exo_inflate",
  "exo_json",
  "exo_platform",
  "exo_tools",
