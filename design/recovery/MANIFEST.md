@@ -67,10 +67,10 @@ down to four.
 | `created` | When the manifest was written, RFC 3339 in UTC |
 | `dirs` | Every folder that was copied, with its permission bits. Empty folders too: git needs some |
 | `files` | Every file that was copied: size, SHA-256 of its bytes, permission bits |
-| `links` | Every symbolic link, with its target as text. A link is copied as a link and never followed |
+| `links` | Every symbolic link, with its target as text. A link is copied as a link and never followed. The target is kept as it was written, so an absolute one names a path of the machine it was made on |
 | `skipped` | Sockets, pipes and devices that were found and not copied |
 | `excluded` | Every other name at the top of the root, with the reason. For `credentials`, the number of entries and no name |
-| `cautions` | A shallow or partial clone, or links in a vault: the copy holds what was there, and that may be less than a reader expects |
+| `cautions` | A shallow or partial clone, links in a vault, or a link where a vault would be: the copy holds what was there, and that may be less than a reader expects. `verify` and `restore` repeat them |
 | `git` | For each git directory in the copy: head, branch, refs, and whether `git fsck` found the history whole: every object there and readable. For a vault, what the working tree holds that no commit does, by kind |
 | `provenance` | The report of `eval/integrity/check.py` on the copy, without its instructions: verdict, counts for each vault, and what is missing or unexplained |
 

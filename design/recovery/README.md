@@ -16,7 +16,7 @@ in the product is listed for the owner in [`MANIFEST.md`](MANIFEST.md).
 | [`MANIFEST.md`](MANIFEST.md) | The proposed manifest and receipt, and the decisions they need |
 | [`baseline.py`](baseline.py) | What is open without the prototype, measured with a real binary |
 | [`run.py`](run.py) | The drill: lose the root, recover it, then rehearse each failure |
-| [`recover_test.py`](recover_test.py) | 24 cases that need git and no binary |
+| [`recover_test.py`](recover_test.py) | 25 cases that need git and no binary |
 
 It builds on two evaluations. [`eval/restore`](../../eval/restore/README.md) (#382) showed
 that a full copy of a stopped root restores the uncommitted note, its author and its
@@ -111,14 +111,15 @@ A measured recovery checks that:
   config, misses no tracked ref, and has indexed each ref at the commit the manifest has
   for it. A ref that the manifest does not have is a failure;
 - there is a person to ask as, and each gets an answer from `status`, which also says
-  which vaults that person reads;
+  which vaults that person reads: `org` and the person's own at the least (contract 7.3);
 - for the 25 newest notes (`--notes`, at least 1), a detailed `read` and the evidence
   `links` answer each person who reads the note's vault, and the text of a note that came
   whole is that of its file. Any error fails the recovery, but for a note that the index
-  does not hold, as far as the sync says it left files out. At least one text must have
-  been compared;
-- a person who does not read a vault is refused its notes. An answer there fails the
-  recovery;
+  does not hold, as far as the sync says it left files out. If the root has notes, at
+  least one text must have been compared. A root with no note is measured by `status`
+  alone;
+- a person who does not read a vault is answered `not_found` for its notes, as for a
+  note that does not exist. Anything else fails the recovery;
 - from the second measured recovery on, each answer equals that of the first. Of
   `status`, only what the files decide is compared: the vaults a person reads and writes,
   and the counts of the vault. Its version and its lag may differ from day to day.
@@ -172,9 +173,9 @@ or a token. Only the owner can tell, so it is refused until `--user-names-ok` sa
 a name. Notes are copied as they are: a secret typed into a note is in the backup.
 
 `backup` also refuses a root that a copy could not stand for: a vault whose `.git` is a
-file pointing elsewhere, a git directory that borrows objects (`alternates`), and a link
-at `vaults`, `mirrors`, a folder of vaults or anywhere under `mirrors/`, which Exograph
-reads through. A link inside a vault is copied as a link. Exograph does not follow those.
+file pointing elsewhere, a git directory that borrows objects (`alternates`), a link
+inside a vault's `.git`, which git reads through, and a link at `vaults`, `mirrors`, a
+folder of vaults or anywhere under `mirrors/`, which Exograph reads through. A link inside a vault is copied as a link. Exograph does not follow those.
 Nor does it take a link for a vault: one at `vaults/org` or `vaults/person/<name>` is
 copied as a link and named, and what it points to is not in the backup.
 
@@ -193,7 +194,7 @@ names this very manifest by its id:
 ```
 Last verified recovery: 2026-12-23T07:51:41Z (restore), 2 measured recoveries in all.
   exograph 0.1.0 rebuilt the index offline: 1 mirror, 1 indexed at the commit the manifest has, 0 unreadable notes.
-  18 calls as 2 people about the 4 newest of 4 notes: 7 read with the text of the file, 1 not served to that person.
+  18 calls as 2 people about the 4 newest of 4 notes: 7 served, 7 of them whole and with the text of the file, 1 refused to a person who does not read the vault.
   15 lines served: 11 with a write id, 11 with an author from a record, and 9 evidence links.
 ```
 
@@ -228,7 +229,7 @@ the folder before and after. Only a backup's own folder gains its receipts.
 | The destination holds a root | Refused, exit 2: `is not empty` |
 | The destination holds one file | Refused, the same way |
 | The destination is inside a root, or inside the backup | Refused |
-| A vault's `.git` is gone from the backup | `verify` names every file of it |
+| A vault's `.git` is gone from the backup | `verify` names the files of it: the first 40 as text, all of them with `--json` |
 | A token is in a repository URL | No backup is made. The line is named and the token is not printed |
 | The root is written to during the copy | No manifest is written (`recover_test.py`) |
 | Exograph answers otherwise than at the rehearsal, fetches, misses a ref or a repository, indexes another commit, changes a file, answers a read with an error, serves a note to a person who does not read its vault, or leaves every note unread | `RECOVERY NOT VERIFIED`, and no receipt (`recover_test.py`, with a stand-in for the binary) |
@@ -245,6 +246,10 @@ is not a root.
 - **It detects a writer, it does not stop one.** `backup` takes no lock. A file that
   changed between the two readings stops the backup. A write that came and went between
   them would not be seen. Stopping the writers stays on the checklist.
+- **A disk that keeps no permission bits.** `backup` sets what the disk lets it and
+  keeps the root's modes in the manifest; `verify` counts the entries that differ and
+  does not fail for them, and a restore sets the manifest's. This is tested with a
+  stand-in that refuses every `chmod`, not on such a disk.
 - **What is preserved:** bytes, names, permission bits, links and file times. Owners,
   ACLs, extended attributes, hard links and the times of folders are not. On a file
   system that folds case or changes the form of names, the restore fails its comparison

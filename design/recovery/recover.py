@@ -148,14 +148,20 @@ def copy_file(source, target):
     os.utime(target, ns=(times.st_atime_ns, times.st_mtime_ns))
 
 
-def write_tree(source, target, dirs, files, links):
+def write_tree(source, target, dirs, files, links, modes=True):
     """Create these entries below `target` from the files below `source`, with the modes
     given. Every name is created and none replaced, so a name that is already there stops
     the copy. `exograph.toml` comes last of all: until then the folder is not a root. A
-    folder gets its mode once it is full, so one that may not be written to can be made."""
+    folder gets its mode once it is full, so one that may not be written to can be made.
+    Without `modes`, a disk that refuses a mode is no failure: a backup has them in its
+    manifest."""
+    def chmod(path, mode):
+        with contextlib.suppress(*([] if modes else [OSError])):
+            os.chmod(join(target, path), int(mode, 8))
+
     def copy(path):
         copy_file(join(source, path), join(target, path))
-        os.chmod(join(target, path), int(files[path], 8))
+        chmod(path, files[path])
 
     for path in sorted(dirs):
         os.mkdir(join(target, path), 0o700)
@@ -164,7 +170,7 @@ def write_tree(source, target, dirs, files, links):
     for path, to in links.items():
         os.symlink(to, join(target, path))
     for path in sorted(dirs, reverse=True):
-        os.chmod(join(target, path), int(dirs[path], 8))
+        chmod(path, dirs[path])
     if CONFIG in files:
         try:
             copy(CONFIG)
@@ -433,6 +439,9 @@ def survey(root, user_names_ok=False):
         elif entry[0] == "link" and (path in JUNCTIONS or path.startswith("mirrors/")):
             blockers.append((path, "is a link to another folder. Exograph reads through it, "
                                    "and the copy would hold the link and not what is there"))
+        elif entry[0] == "link" and home:
+            blockers.append((path, "is a link inside a git directory. Git reads through it, "
+                                   "and the copy would hold the link and not what is there"))
         elif entry[0] == "link" and vault_place(path):
             cautions.append((path, "is a link where a vault would be. Exograph takes no link "
                                    "for a vault and serves nothing from it. The backup holds "
@@ -524,6 +533,8 @@ def load(backup):
         # A link is kept only where Exograph does not read through it (`survey`).
         good = good and all(isinstance(to, str) and to and name.startswith("vaults/")
                             and name not in JUNCTIONS for name, to in manifest["links"].items())
+        good = good and not any(name.startswith(f"{home}/") for name in manifest["links"]
+                                for home in manifest["git"])
         good = good and all(name in manifest["dirs"] for name in manifest["git"])
         good = good and all(
             isinstance(file, dict) and type(file.get("bytes")) is int and file["bytes"] >= 0
@@ -595,7 +606,7 @@ def backup(root, target, user_names_ok=False):
     copy = target / "root"
     os.mkdir(copy, 0o700)
     try:
-        write_tree(root, copy, dirs, files, links)
+        write_tree(root, copy, dirs, files, links, modes=False)
     except OSError as error:
         raise Failed(f"The copy stopped: {error}. {target} has no manifest and is not a "
                      "backup. Start again with a new folder.") from None
@@ -616,7 +627,9 @@ def backup(root, target, user_names_ok=False):
         excluded=found["excluded"],
         cautions=[dict(repository=path, why=why) for path, why in found["cautions"]],
         git=states, provenance=held)
-    added = differences(copy, manifest, deep=False)
+    # The copy's own modes are not compared: the disk of a backup need not keep them.
+    added = [(path, what) for path, what in differences(copy, manifest, deep=False)
+             if what != "mode"]
     if added:
         raise Failed("Reading the copy changed it, which should not happen:\n" + "".join(
             f"  {what}: {path}\n" for path, what in added[:20])
@@ -676,7 +689,7 @@ def verified(backup, expect=None):
         raise Refused(f"{backup} has a manifest and no root/ folder.")
     report = dict(compare_copy(top, manifest, modes=False), id=ident,
                   created=manifest["created"], totals=totals(manifest),
-                  carried=carried(manifest))
+                  carried=carried(manifest), cautions=manifest["cautions"])
     if expect and not (len(expect) >= 12 and ident.startswith(expect.lower())):
         report.update(ok=False, other_manifest=expect)
     return manifest, report
@@ -692,6 +705,8 @@ def ask(binary, root, identity, tool, args):
                            json.dumps(args)], capture_output=True, text=True)
     try:
         body = json.loads(done.stdout)
+        if not isinstance(body, dict):
+            raise TypeError
         failed = "error" in body
         answer = {"error": body["error"]["code"]} if failed else body
     except (ValueError, KeyError, TypeError):
@@ -764,6 +779,8 @@ def measure(binary, root, manifest, max_notes):
         if repo.get("cloned") or repo.get("fetched"):
             problems.append(f"{name}: the sync reached for the network")
         mirror = manifest["git"].get(f"mirrors/{name}.git", {}).get("refs", {})
+        if not repo.get("refs"):
+            problems.append(f"{name}: the sync indexed no ref of it")
         for ref in repo.get("refs", []):
             # A ref that the manifest does not have by this name is not at its commit.
             if ref.get("new_head") and ref["new_head"] == mirror.get(ref.get("ref")):
@@ -796,16 +813,19 @@ def measure(binary, root, manifest, max_notes):
         except (KeyError, TypeError):
             problems.append(f"status did not say which vaults {identity} reads")
             continue
+        # What a person reaches whatever else the config says (contract 7.3).
+        for vault in sorted({"org", f"person/{name}"} - readable):
+            problems.append(f"status says that {identity} does not read {vault}")
         for vault, note in notes[:max_notes]:
             read = record(identity, "read", dict(vault=vault, note=note, verbosity="detailed"))
             links = record(identity, "links", dict(vault=vault, note=note, kind=["evidence"],
                                                    direction="out"))
             if vault not in readable:
-                # Not this person's to read: a refusal is the right answer.
+                # Not this person's to read: it must answer as a note that does not exist.
                 tally["not_served"] += 1
-                if "error" not in read or "error" not in links:
-                    problems.append(f"{identity} was served {vault}/{note}, of a vault that "
-                                    "status says this person does not read")
+                if read.get("error") != "not_found" or links.get("error") != "not_found":
+                    problems.append(f"{identity} was not answered not_found for {vault}/{note},"
+                                    " of a vault that status says this person does not read")
             elif read.get("error") == "not_found":
                 unserved.add(f"{vault}/{note}")
             elif "error" in read or "error" in links:
@@ -934,7 +954,8 @@ def restore(backup, target, binary=None, expect=None, max_notes=25, receipts=Non
     restored = compare_copy(target, manifest, modes=True)
     report = dict(ok=restored["ok"], written=True, archive=archive, restored=restored,
                   destination=str(target), id=ident, measured=None, totals=totals(manifest),
-                  carried=carried(manifest), git=manifest["git"])
+                  carried=carried(manifest), git=manifest["git"],
+                  cautions=manifest["cautions"])
     if not restored["ok"]:
         # Without its config the folder is not taken for a root.
         with contextlib.suppress(FileNotFoundError):
@@ -1100,8 +1121,12 @@ def show_git(states, cautions=()):
                     print(f"    Also {loose['ignored']} ignored by git and copied all the same, "
                           f"and {loose['deleted']} deleted since their commit, which only the "
                           "history still holds.")
+    show_cautions(cautions, "  ")
+
+
+def show_cautions(cautions, indent=""):
     for item in cautions:
-        print(f"  CAUTION {item['repository']}: {item['why']}.")
+        print(f"{indent}CAUTION {item['repository']}: {item['why']}.")
 
 
 def show_carried(found):
@@ -1203,6 +1228,7 @@ def show_verify(report):
         if report["modes"]:
             print(f"{count(report['modes'], 'entry', 'entries')} have other permissions here "
                   "than in the root. A restore sets those of the manifest.")
+        show_cautions(report["cautions"])
         show_carried(report["carried"])
         print("This is not a recovery: no root was rebuilt from the backup. "
               "Next: recover.py rehearse BACKUP --binary EXOGRAPH")
@@ -1241,15 +1267,15 @@ def show_restore(report):
     print(f"Restored {show_totals(report['totals'])}.")
     print("Every file was read back: bytes, permissions and names are those of the manifest, "
           "and nothing else is there. No index, no credentials, no lock.")
-    show_git(report["git"])
+    show_git(report["git"], report["cautions"])
     show_carried(report["carried"])
     if report["measured"] is None:
         print("RESTORED, NOT MEASURED  The files are back. No Exograph was asked, so this is "
               "not recorded as a verified recovery. Give --binary to measure one.")
         print(f"Next: exograph sync --root {report['destination']} --no-fetch")
     elif report["problems"]:
-        print("RECOVERY NOT VERIFIED  The files are back and match the manifest. What was "
-              "asked of Exograph did not come out as it should:")
+        print("RECOVERY NOT VERIFIED  The files came back as the manifest has them. What "
+              "was then asked of Exograph did not come out as it should:")
         for line in report["problems"]:
             print(f"  {line}.")
         print("No receipt was written.")

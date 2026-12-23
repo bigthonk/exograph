@@ -42,6 +42,8 @@ if args[0] == "sync":
                 cloned=False, fetched=mode == "fetch", error=None, refs=[
                     dict(ref="HEAD" if mode == "ref-name" else "refs/heads/main",
                          new_head="0" * 40 if mode == "head" else os.environ["FAKE_HEAD"])])
+    if mode == "no-refs":
+        repo["refs"] = []
     print(json.dumps(dict(ok=mode != "sync", repos=[] if mode == "no-repo" else [repo],
                           vault=dict(skipped=dict(unreadable=0, oversize=0)))))
     sys.exit(0)
@@ -56,16 +58,19 @@ def refuse(code):
 if tool == "status":
     # What a later day or another build may change, and what the files decide.
     answer = dict(
-        server=dict(vaults=["org"] if identity == "person:sam" else ["org", "person/alex"],
+        server=dict(vaults=["org"] + ["person/" + identity[7:]] * (mode != "reach"),
                     version="2" if mode == "later" else "1"),
         totals=dict(max_lag_seconds=75 if mode == "later" else 0),
         vault=dict(notes=2 if mode == "other" else 1))
 elif identity == "person:sam" and asked["vault"] != "org" and mode != "leak":
-    refuse("not_found")
+    refuse("refused" if mode == "refusal" else "not_found")
 elif mode == "unindexed" and asked["vault"] == "org":
     refuse("not_found")
 elif mode == "internal" and tool == "read":
     refuse("internal")
+elif mode == "list" and tool == "links":
+    print("[]")
+    sys.exit(0)
 elif tool == "links":
     answer = dict(edges=[dict(kind="evidence")], more=False)
 else:
@@ -275,6 +280,14 @@ class RecoverTest(unittest.TestCase):
         alternates = self.put("vaults/org/.git/objects/info/alternates", "/elsewhere/objects\n")
         self.assertIn("borrows git objects", self.refused(recover.backup, self.root, self.backup))
         alternates.unlink()
+        # Git would read through a link in its own folder, and the copy would not hold it.
+        objects = self.root / "vaults/org/.git/objects"
+        shutil.move(objects, self.work / "objects")
+        os.symlink(self.work / "objects", objects)
+        self.assertIn("vaults/org/.git/objects: is a link inside a git directory",
+                      self.refused(recover.backup, self.root, self.backup))
+        objects.unlink()
+        shutil.move(self.work / "objects", objects)
         gitfile = self.put("vaults/person/alex/.git", "gitdir: /elsewhere/.git\n")
         self.assertIn("somewhere else", self.refused(recover.backup, self.root, self.backup))
         gitfile.unlink()
@@ -314,6 +327,26 @@ class RecoverTest(unittest.TestCase):
         self.assertIn("not a backup", self.refused(recover.verify, self.backup))
         self.assertIn("not a backup", self.refused(recover.restore, self.backup, self.work / "d"))
         self.assertFalse((self.work / "d").exists())
+
+    def test_a_disk_that_keeps_no_permissions_still_takes_a_backup(self):
+        os.chmod(self.root / "vaults/org/plan.md", 0o640)
+        chmod = os.chmod
+
+        def refuse(path, mode, **options):
+            if Path(path).is_relative_to(self.backup):
+                raise PermissionError(1, "Operation not permitted", str(path))
+            chmod(path, mode, **options)
+
+        with mock.patch("os.chmod", refuse):
+            manifest = recover.backup(self.root, self.backup)["manifest"]
+        self.assertEqual(manifest["files"]["vaults/org/plan.md"]["mode"], "0640")
+        self.assertEqual(stat.S_IMODE((self.backup / "root/vaults/org/plan.md").stat().st_mode),
+                         0o600)
+        checked = recover.verify(self.backup)
+        self.assertEqual((checked["ok"], checked["modes"] > 0), (True, True))
+        self.assertTrue(recover.restore(self.backup, self.work / "dest")["ok"])
+        self.assertEqual(stat.S_IMODE((self.work / "dest/vaults/org/plan.md").stat().st_mode),
+                         0o640)
 
     def test_links_are_kept_as_links_and_pipes_are_named(self):
         outside = self.put("outside.md", "# Outside\n", self.work)
@@ -362,6 +395,10 @@ class RecoverTest(unittest.TestCase):
         self.assertIn("is a link where a vault would be", " ".join(
             item["why"] for item in manifest["cautions"]
             if item["repository"] == "vaults/person/alex"))
+        # The person who restores is told too, not only the one who made the backup.
+        for said in (self.cli("verify", self.backup)[1],
+                     self.cli("restore", self.backup, self.work / "dest")[1]):
+            self.assertIn("CAUTION vaults/person/alex: is a link where a vault would be", said)
 
     def test_a_link_that_exograph_reads_through_stops_the_backup(self):
         elsewhere = self.work / "elsewhere"
@@ -385,7 +422,7 @@ class RecoverTest(unittest.TestCase):
         self.assertFalse(recover.verify(self.backup, ident[:4])["ok"])
         top = self.backup / "root"
         # Other permissions on the medium are not a difference: a restore sets the manifest's.
-        os.chmod(top / LOG, 0o644)
+        os.chmod(top / LOG, stat.S_IMODE((top / LOG).stat().st_mode) ^ 0o040)
         checked = recover.verify(self.backup)
         self.assertEqual((checked["ok"], checked["modes"], checked["files"]), (True, 1, []))
 
@@ -629,10 +666,14 @@ class RecoverTest(unittest.TestCase):
                           ("head", "refs/heads/main is not indexed at the commit"),
                           ("ref-name", "HEAD is not indexed at the commit"),
                           ("no-repo", "0 repositories where the config has 1"),
+                          ("no-refs", "example.test/a: the sync indexed no ref of it"),
+                          ("reach", "person:sam does not read person/sam"),
+                          ("refusal", "person:sam was not answered not_found for person/alex"),
+                          ("list", "links as person:alex gave no answer"),
                           ("text", "other text"), ("scribble", "changed files"),
                           ("stray", "made credentials"),
                           ("internal", "person:alex got the error internal for org/plan.md"),
-                          ("leak", "person:sam was served person/alex/diary.md"),
+                          ("leak", "person:sam was not answered not_found for person/alex"),
                           ("unindexed", "1 note not served to a person who reads the vault"),
                           ("truncated", "no note was read whole")):
             report = recover.rehearse(self.backup, self.binary(mode))
