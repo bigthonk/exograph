@@ -25,6 +25,7 @@ try {
   const comment = page.getByLabel('Your comment');
   const consent = page.getByRole('checkbox', { includeHidden: true });
   const saved = page.locator('#saved details');
+  const source = page.locator('#source');
   const url = 'https://field.example/orchard';
   const quote = 'The first bees arrived before the sun reached the orchard floor.';
   const select = (locator) =>
@@ -85,6 +86,7 @@ try {
   await page.getByLabel('Quote').fill(quote);
   await consent.check();
   await expect(save).toBeDisabled();
+  await expect(source).toHaveText('No new copy');
   await page.getByLabel('Source URL').fill(url);
   await expect(page.getByRole('status')).toContainText('Already saved');
   await consent.check();
@@ -92,6 +94,7 @@ try {
   await page.getByLabel('Quote').fill('Outside the sample');
   await consent.check();
   await expect(save).toBeDisabled();
+  await expect(source).toHaveText('No new copy');
   await page.getByLabel('Quote').fill('The first bees');
   await consent.check();
   await expect(save).toBeEnabled();
@@ -106,7 +109,9 @@ try {
   await select(opening);
   await preview.click();
   await expect(page.getByRole('status')).toContainText('Already saved');
+  await consent.check();
   await expect(save).toBeDisabled();
+  await expect(source).toHaveText('No new copy');
   await button('Cancel').click();
 
   // A retry must still find the earlier entry after another quote has been saved.
@@ -117,10 +122,11 @@ try {
   await consent.check();
   await expect(save).toBeDisabled();
   await expect(page.getByRole('status')).toContainText('Already saved');
-  await expect(page.locator('#draft')).not.toContainText('sources/browser/3.md');
+  await expect(source).toHaveText('No new copy');
   await button('Cancel').click();
   await expect(saved).toHaveCount(2);
-  await expect(saved.last().locator('p')).toHaveText(
+  assert.equal(
+    await saved.last().locator('p').textContent(),
     'Alice · notes/orchard.md — Check <em>morning</em> counts',
   );
 
