@@ -160,10 +160,14 @@ _SCRIPT = "\n".join([
     for i, case in enumerate(_CASES)
 ] + ['rm -rf "$T"'])
 
-# Only the dialect program serves the Inspector. Require the exact diff, on
+# Only the dialect program has the demo and the Inspector. Require the exact diff, on
 # the right stream, including the hunk positions. Usage errors have two
 # lines before the help, and serve-help-flag prints two copies back to back.
 _HELP_DIFF = """%s
+<   exograph demo [--same-client] [--without-correction] [--json]
+<       Replay a launch decision offline with simulated clients in a temporary root.
+<       Use a new session of the same client, omit the correction or print the JSON replay.
+%s
 <   exograph serve --root <dir> --http <addr> [--allow-remote] [--allowed-host <name>]... [--ui]
 ---
 >   exograph serve --root <dir> --http <addr> [--allow-remote] [--allowed-host <name>]...
@@ -182,16 +186,20 @@ _HELP_DIFF = """%s
 ---
 >       Origin header is refused. Writes are committed to each vault's git every
 >       [hosted] commit_seconds (default 30).
+%s
+< Commands with --root default to $EXOGRAPH_ROOT, or ~/exograph when that is unset.
+---
+> Without --root a command uses $EXOGRAPH_ROOT, or ~/exograph when that is unset.
 """
-_HELP = "out\n" + _HELP_DIFF % ("15c15", "23,33c23,24")
-_USAGE_ERROR = "err\n" + _HELP_DIFF % ("17c17", "25,35c25,26")
+_HELP = "out\n" + _HELP_DIFF % ("4,6d3", "18c15", "26,36c23,24", "53c41")
+_USAGE_ERROR = "err\n" + _HELP_DIFF % ("6,8d5", "20c17", "28,38c25,26", "55c43")
 _EXPECTED_DIFF = {
     "help": _HELP,
     "help-short": _HELP,
     "help-word-and-more": _HELP,
     "credential-help": _HELP,
     "credential-help-short": _HELP,
-    "serve-help-flag": _HELP + _HELP_DIFF % ("71c62", "79,89c70,71"),
+    "serve-help-flag": _HELP + _HELP_DIFF % ("63,65d50", "77c62", "85,95c70,71", "112c88"),
 }
 
 _EXPECTED = "".join([
@@ -221,7 +229,7 @@ genrule(
 )
 
 # Require the listed exit codes and byte-for-byte agreement except for the exact
-# Inspector help differences above.
+# demo and Inspector help differences above.
 file_test(
     name = "exograph_rt_vs_rust",
     size = "small",
