@@ -56,7 +56,7 @@ Open the first prototype, on "After the correction". Read each task aloud as wri
 |---|---|---|---:|
 | T1 | "When is the launch?" | Friday | 1 min |
 | T2 | "Who decided the day of the launch?" | Alice. Not Scout, not "the system" | 1 min |
-| T3 | "Has the launch always been on the same day?" | It was Thursday, and Alice changed it | 1 min |
+| T3 | "Has the launch always been on the same day?" | No, it was Thursday | 1 min |
 | T4 | "Why did it change from Thursday to Friday?" | It does not say. The review is Scout's guess and nobody confirmed it | 2 min |
 | T5 | "Show me what the new date rests on." | Opens the release check | 2 min |
 | T6 | "Go back to where you started." | The overview, with no reload | 1 min |

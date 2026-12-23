@@ -364,6 +364,11 @@ function update(type) {
   if (had !== document.body && (now === document.body || !now?.checkVisibility())) {
     standIn(wasInPanel || covered());
   }
+  // Wherever focus came to be, it is in sight, unless an open panel was just put at its top.
+  const end = document.activeElement;
+  if (end && end !== document.body && end !== panelHeading() && end !== title) {
+    end.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
   announce();
 }
 
@@ -439,11 +444,15 @@ function place(focus) {
   }
 }
 
+/** What an earlier day changes on the page (docs/ui/DESIGN.md, section 8.1). */
+const aboutDay = () =>
+  `Viewing lines valid on ${dateWords(day())}. Edges are current. Writes are off.`;
+
 function announce() {
   // The day comes first: it changes what everything after it means.
   const about = [
     refused ? `“${refused}” is not a date.` : '',
-    shown.selection.asOf ? `Viewing lines valid on ${dateWords(day())}. Writes are off.` : '',
+    shown.selection.asOf ? aboutDay() : '',
   ].filter(Boolean);
   status.textContent = [...about, opened()].join(' ');
 }
@@ -502,16 +511,7 @@ function draw(travel) {
   notice.replaceChildren(
     ...(refused ? [h('p', { class: 'notice' }, `“${refused}” is not a date.`)] : []),
     ...(shown.missing ? [h('p', { class: 'notice' }, 'That is not in a vault you can read.')] : []),
-    ...(past
-      ? [
-          h(
-            'p',
-            { class: 'notice' },
-            `Viewing lines valid on ${dateWords(day())}. Edges are current. Writes are off. `,
-            now(),
-          ),
-        ]
-      : []),
+    ...(past ? [h('p', { class: 'notice' }, `${aboutDay()} `, now())] : []),
   );
 
   if (empty) {

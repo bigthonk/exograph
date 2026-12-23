@@ -524,6 +524,30 @@ for (const view of ['map', 'list']) {
     ),
   );
 
+  check(`${view}: in a low window each decision chosen by keyboard stays in sight`, () =>
+    visit(view, '', { viewport: { width: 844, height: 390 } }, async (page) => {
+      const items = await surface(page)
+        .locator('[data-item^="decision:"]:visible')
+        .evaluateAll((all) => all.map((el) => el.dataset.item));
+      assert.ok(items.length >= 3);
+      for (const item of items) {
+        await page.goto(`${BASE}${view}.html`);
+        await page.locator('html[data-ready]').waitFor();
+        await surface(page).locator(`[data-item="${item}"]:visible`).first().focus();
+        await page.keyboard.press('Enter');
+        assert.equal(await level(page), 'decision');
+        await until(`${item} in sight`, () =>
+          page.evaluate(() => {
+            const r = document.activeElement.getBoundingClientRect();
+            return (
+              document.activeElement !== document.body && r.top >= 0 && r.top < innerHeight - 20
+            );
+          }),
+        );
+      }
+    }),
+  );
+
   check(`${view}: every control in the panel keeps focus when the window narrows or widens`, () =>
     visit(view, '?note=projects%2Flaunch.md&line=fdc49d371ac7', {}, async (page) => {
       const drawer = page.locator('.panel[role=dialog]');
@@ -804,8 +828,8 @@ for (const view of ['map', 'list']) {
     visit(view, '', {}, async (page) => {
       const status = page.locator('p[role=status]');
       for (const [day, words] of [
-        ['2026-12-15', /valid on 15 Dec 2026\. Writes are off\./],
-        ['2026-12-14', /valid on 14 Dec 2026\. Writes are off\./],
+        ['2026-12-15', /valid on 15 Dec 2026\. Edges are current\. Writes are off\./],
+        ['2026-12-14', /valid on 14 Dec 2026\. Edges are current\. Writes are off\./],
         ['', /^Overview\.$/],
       ]) {
         await page.getByLabel('View as of').selectOption(day);
