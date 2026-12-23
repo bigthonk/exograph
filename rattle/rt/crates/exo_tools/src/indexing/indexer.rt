@@ -563,7 +563,7 @@ impl<L: Lister> Indexer<L> {
             skip.push(failing.repo_id.clone());
         }
         let polled = match &self.lease {
-            Some(lease) => poll(&self.root_dir, &self.config, lease, skip.as_slice(), &mut self.lister),
+            Some(lease) => poll(&self.root_dir, &self.config, lease, skip.as_slice(), &mut self.lister, Some(background)),
             None => return,
         };
         for failed in polled.failed.iter() {

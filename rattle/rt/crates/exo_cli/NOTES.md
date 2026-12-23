@@ -491,7 +491,13 @@ there, in both builds, and keeps the text when it lists the repositories of the
 config handed over) and of one that knows only its repositories (a root that is not
 there, an absent directory inside one the test made, or a file with other
 repositories); it compares what each look finds, the
-list it leaves and how many reads it made. `differential_one_line_matches_the_twin` and
+list it leaves and how many reads it made. Those looks hand in no pause, so
+`refresh_waits_for_a_changed_file_to_settle_in_both_builds` times the `refresh` of
+each build over a real file that changed (`CONFIG_SETTLE`, 50 ms in both, or longer)
+and has an editor write a valid beginning of the file before the first read and the
+rest 5 ms later: neither build takes the beginning for the list (tried up to five
+times, for a machine that holds the editor up for longer than the pause).
+`differential_one_line_matches_the_twin` and
 `differential_repo_changes_match_the_twin` compare the two total parts on their own
 inputs, and `a_followed_config_keeps_everything_but_its_repositories` checks
 `with_repos`. `differential_status_matches_the_twin` has sessions that were told a

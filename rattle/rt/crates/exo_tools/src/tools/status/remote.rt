@@ -62,8 +62,11 @@ impl RemoteState {
     /// whichever URL the config had then), what it saw of the refs is not of this
     /// remote and goes, as the reference clears `remote_head`, `checked_at` and
     /// `behind_since` of a repository whose URL changed. The failure stays: it is the
-    /// repository's (the reference's `sync_error:<repository>` row), and only a fetch
-    /// that worked clears it. Marked with `url` either way.
+    /// repository's (the reference's `sync_error:<repository>` row), and a change of
+    /// the URL does not end it. What ends it is one of three things, wherever the
+    /// record is from: a fetch that worked, a remote that answered a poll, and a sync
+    /// that indexed the mirror of a URL this build cannot fetch from
+    /// (`indexing::remote::record_sync`). Marked with `url` either way.
     pub fn of_url(&self, url: &str) -> RemoteState {
         let mark = url_mark(url);
         let same = match &self.source {

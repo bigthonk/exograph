@@ -195,10 +195,16 @@ of its catalog (`poll_remotes_except`, the `state` columns of `repo_ref`, the
   left empty. `facts` and `refs` are an index's only in a directory that holds one of
   those files (`sync::holds_an_index`): an id may have a segment of that name
   (`a/refs/x`), and under a directory with no such file the two names are segments
-  like any other, which the pass goes through. `state` goes first, then the two
+  like any other, which the pass goes through. Only a regular file counts, and only a
+  regular file of those names is deleted: the indexer writes no other, so a link (or a
+  socket, a device) named `state`, `remote` or `blobs` says nothing of the directory
+  it is in and stays where it is. `state` goes first, then the two
   directories, then the other files (`sync::state_first`): what a deletion that was
   cut short leaves is then no index that a reader opens, and still has the files by
-  which the next pass knows its directories and finishes it. (Directories that a first
+  which the next pass knows its directories and finishes it. Where `state` is the only
+  such file (no index the indexer wrote: it writes `blobs` before `state`), it goes
+  after the directories instead, so that the next pass finishes that deletion too.
+  (Directories that a first
   sync left with no file beside them, because it ended before it wrote one, are not
   taken for an index and stay when their repository is dropped.) The lease is asked
   again (`sync::Holding`) before each file and each directory that goes, also inside
@@ -245,9 +251,21 @@ of its catalog (`poll_remotes_except`, the `state` columns of `repo_ref`, the
   poll reads it again when the remote has answered, and applies the same rule). A
   failure is not of a URL: it is the repository's, as the reference keeps its
   `sync_error:<repository>` row through a change of the URL and clears only what the
-  refs were seen at. It stays, with the time it began, until a remote answers or a
-  fetch works, also through a `sync --no-fetch` of the new URL, and `status` goes on
-  saying since when.
+  refs were seen at. It stays, with the time it began, also through a `sync
+  --no-fetch` of the new URL, and `status` goes on saying since when. Three things
+  end it, whichever URL the record was of: a fetch that worked, a remote that answered
+  a poll, and a sync that indexed the mirror of a URL this build cannot fetch from
+  (`unfetched`: it did what this build can, and says nothing of the remote).
+  The record is written after the heads and best effort (`record_sync`), as it was
+  before this change: when that write fails the old record stays, under its old URL,
+  beside the heads of the new sync. While the config has the new URL, `status` shows
+  nothing of it. Should the config go back to the old URL before a record is written,
+  `status` shows what that remote was last seen at beside the heads that were indexed
+  from the other one, and counts the repository as behind, until the sync that the
+  change of URL brings (`a_record_that_could_not_be_written_stays_of_its_own_url`).
+  A record that cannot be read (a mode that someone changed) is read as no record, as
+  before this change, and the next writer replaces it: a failure it held is not
+  carried over, since nothing of it could be read.
   While the config has another URL for the id than the record
   (`RemoteState::is_of_another`, `remote::moved`), the index of the old URL is served,
   `status` shows nothing of what the refs of the remote before were seen at and
@@ -451,6 +469,14 @@ passes in, `Source::new().with_vault_git(git)`; cargo's `exograph` passes
      Where no repository `a` was indexed, such ids are deleted as any other
      (`an_index_under_a_segment_named_refs_or_facts_is_deleted_as_any_other`). The
      layout is from before this change.
+   - The layout also puts the index of `a/state/x` under the path of `a`'s file
+     `state` (and so with `remote` and `blobs`). Where a config drops an indexed `a`
+     and lists such an id in its place, the first sync of the new one fails, because
+     the file is in the way; the pass then deletes `a`'s index, and the retry (or the
+     next `exograph sync`) indexes it. The reference's shard files do not collide.
+   - The record of a remote is written best effort after the heads, and one that
+     cannot be read is read as none ("Which URL"): the reference keeps both in its
+     catalog, in one transaction with the heads.
    - A session of an HTTP server that could not load the config when it was opened
      (the file was bad at that moment, after the request's own check read a good one)
      answers every call with that failure, also once the file is good: `CliHost::open`
@@ -639,15 +665,22 @@ first look does not list, a moved URL and its one record, a writer that keeps of
 record only what is of its URL, also when the record is replaced while the remote is
 asked, a moved repository that still fails, an index of another limit with no
 tracked ref left, the names that are files of an index, a pass that loses the lease
-part way and takes `state` first, an index that cannot be deleted in `sync`'s report
-and at a poll, the waits, a view under an unchanged stamp, and a `status` that
+part way and takes `state` first, a link named as a file of an index, an index with
+nothing but its `state`, an index that cannot be deleted in `sync`'s report
+and at a poll, a poll that fails while the server stops, a failing repository whose
+refs change while a pass is owed, an indexer that goes on indexing under a bad file,
+a record that could not be written, the pause of a confirmation as a server takes it,
+the waits, a view under an unchanged stamp, and a `status` that
 fails). The sessions of these tests are opened on the indexer's `Background`, so the
 role they report is the process's. Four parts need a directory that the user cannot
 delete from; where that cannot be had (root) they print `SKIPPED, not run: ...` and
 the rest of the test runs. `crates/exograph/tests/follow.rs` runs the binary: three
 stdio servers on one root through an added repository, a file that is no config
-(twice, each with its own warning lines) and a removed one, with a search as the
-first call after each edit; a server that takes the lease over after a changed URL
+(twice, each with its own warning lines) and a removed one, where the first call
+after each edit is `status` in one process, as in the reference's test, and a search
+in the other two, and the searches are asked with no scope as the reference asks
+them and with `code`; a `status` with a named pipe in the place of the record, which
+shows that the record is read before the heads; a server that takes the lease over after a changed URL
 and changed refs; refs that change alone, where the old ones are served until the
 entry is synced; and one HTTP server with two sessions, its 503 and the refusal of
 `sync`. `crates/exograph/tests/repo_command.rs` changes the file with

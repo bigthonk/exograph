@@ -399,6 +399,68 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The pause before the second read of a file that changed is taken by the
+    /// server's own `refresh`, and is the reference's 50 ms. So a file of which an
+    /// editor has written a valid beginning when the first read comes, and the rest
+    /// within the pause, is not taken for the new list.
+    #[test]
+    fn refresh_waits_for_a_changed_file_to_settle() {
+        assert_eq!(CONFIG_SETTLE, Duration::from_millis(50));
+        let a = repo_table("a", "[\"HEAD\"]");
+        let b = repo_table("b", "[\"HEAD\"]");
+        let c = repo_table("c", "[\"HEAD\"]");
+        let whole = format!("{MINIMAL}{a}{b}");
+        let (dir, follow, mut repos) = root_with("follow-settle", &whole);
+        let path = dir.join(exo_config::FILE_NAME);
+
+        // A file that changed and stays so is taken, after the pause.
+        for (text, list) in [
+            (format!("{whole}{c}"), vec!["a", "b", "c"]),
+            (whole.clone(), vec!["a", "b"]),
+        ] {
+            std::fs::write(&path, text).unwrap();
+            let started = std::time::Instant::now();
+            let looked = follow.refresh(&mut repos);
+            let took = started.elapsed();
+            assert!(took >= CONFIG_SETTLE, "{took:?}");
+            assert!(looked.current && !looked.changes.is_empty(), "{looked:?}");
+            assert_eq!(ids(&repos), list);
+        }
+
+        // The editor: only `a` at first, and the whole file 5 ms later. A machine that
+        // holds the editor up for longer than the pause is tried again.
+        let mut kept = false;
+        for _ in 0..5 {
+            std::fs::write(&path, format!("{MINIMAL}{a}")).unwrap();
+            let editor = {
+                let (path, whole) = (path.clone(), whole.clone());
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(5));
+                    std::fs::write(&path, whole).unwrap();
+                })
+            };
+            let started = std::time::Instant::now();
+            let looked = follow.refresh(&mut repos);
+            let took = started.elapsed();
+            editor.join().unwrap();
+            assert!(took >= CONFIG_SETTLE, "{took:?}");
+            if looked.changes.is_empty() {
+                assert!(looked.current && looked.refused.is_none(), "{looked:?}");
+                assert_eq!(ids(&repos), ["a", "b"]);
+                kept = true;
+                break;
+            }
+            // The beginning was taken; the next look takes the whole file.
+            follow.refresh(&mut repos);
+            assert_eq!(ids(&repos), ["a", "b"]);
+        }
+        assert!(
+            kept,
+            "a file that was being written was taken for the list each time"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A server knows the text it started from: `Follow::new` reads the file for it.
     /// So an edit that is taken back to that text before the second read is the file
     /// in force again, at the first look as at any later one, and ends a refusal.

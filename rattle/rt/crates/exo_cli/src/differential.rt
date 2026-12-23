@@ -1914,6 +1914,89 @@ impl exo_cli::follow::ConfigText for Reads {
     }
 }
 
+/// The pause before the second read of a file that changed is taken by each build's
+/// own `refresh` (the scripted looks below hand in none), and is the reference's 50 ms.
+/// So a file of which an editor has written a valid beginning when the first read
+/// comes, and the rest within the pause, is not taken for the new list by either.
+#[test]
+#[partial]
+#[unconfined]
+fn refresh_waits_for_a_changed_file_to_settle_in_both_builds() {
+    assert!(crate::CONFIG_SETTLE == std::time::Duration::from_millis(50));
+    assert!(exo_cli::CONFIG_SETTLE == crate::CONFIG_SETTLE);
+    let parent = temp_parent();
+    let root = parent.join("root");
+    std::fs::create_dir_all(&root).unwrap();
+    let path = root.join("exograph.toml");
+    let minimal = "schema = 2\norganisation = \"acme\"\n";
+    let a = repo_table("a", "[\"HEAD\"]");
+    let b = repo_table("b", "[\"HEAD\"]");
+    let c = repo_table("c", "[\"HEAD\"]");
+    let whole = format!("{minimal}{a}{b}");
+    std::fs::write(&path, &whole).unwrap();
+    let config = exo_config::Config::load(&root).unwrap();
+    let native = exo_config_rt::Config::load(&root).ok().unwrap();
+    let ours = crate::Follow::new(&root, &native);
+    let theirs = exo_cli::Follow::new(&root, &config);
+    let mut our_list = native.repos.clone();
+    let mut their_list = config.repos.clone();
+    let our_ids = |list: &Vec<exo_config_rt::RepoConfig>| -> Vec<String> { list.iter().map(|r| r.id.clone()).collect() };
+
+    // A file that changed and stays so is taken, after the pause.
+    for (text, list) in [(format!("{whole}{c}"), vec!["a", "b", "c"]), (whole.clone(), vec!["a", "b"])] {
+        std::fs::write(&path, text).unwrap();
+        let started = std::time::Instant::now();
+        let found = ours.refresh(&mut our_list);
+        let took = started.elapsed();
+        assert!(took >= crate::CONFIG_SETTLE, "{took:?}");
+        let started = std::time::Instant::now();
+        let twins = theirs.refresh(&mut their_list);
+        let took = started.elapsed();
+        assert!(took >= exo_cli::CONFIG_SETTLE, "the twin: {took:?}");
+        assert!(same_looked(&found, &twins), "{found:?} {twins:?}");
+        assert!(found.current && !found.changes.is_empty(), "{found:?}");
+        assert!(same_list(&our_list, &their_list) && our_ids(&our_list) == list);
+    }
+
+    // The editor: only `a` at first, and the whole file 5 ms later. A machine that
+    // holds the editor up for longer than the pause is tried again.
+    for native_looks in [true, false] {
+        let mut kept = false;
+        for _ in 0..5 {
+            std::fs::write(&path, format!("{minimal}{a}")).unwrap();
+            let editor = {
+                let (path, whole) = (path.clone(), whole.clone());
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    std::fs::write(&path, whole).unwrap();
+                })
+            };
+            let started = std::time::Instant::now();
+            let unchanged = if native_looks {
+                let found = ours.refresh(&mut our_list);
+                found.changes.is_empty() && found.current && found.refused.is_none()
+            } else {
+                let found = theirs.refresh(&mut their_list);
+                found.changes.is_empty() && found.current && found.refused.is_none()
+            };
+            let took = started.elapsed();
+            editor.join().unwrap();
+            assert!(took >= crate::CONFIG_SETTLE, "{native_looks}: {took:?}");
+            // The other build's look at the whole file, and this one's when the
+            // beginning was taken.
+            ours.refresh(&mut our_list);
+            theirs.refresh(&mut their_list);
+            assert!(same_list(&our_list, &their_list) && our_ids(&our_list) == ["a", "b"]);
+            if unchanged {
+                kept = true;
+                break;
+            }
+        }
+        assert!(kept, "{native_looks}: a file that was being written was taken for the list each time");
+    }
+    let _ = std::fs::remove_dir_all(&parent);
+}
+
 /// One look of each build at the same reads: what it found, the list it left and how
 /// many reads it made, as one line; the two builds must say the same.
 #[partial]

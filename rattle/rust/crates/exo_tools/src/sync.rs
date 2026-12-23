@@ -406,9 +406,19 @@ impl Holding for &Lease {
     }
 }
 
+/// What an entry of a directory is, of the entry itself: a link is not followed.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Kind {
+    Dir,
+    /// A regular file: all the indexer writes besides directories.
+    File,
+    /// A link, a socket, a device: nothing of an index, and never deleted.
+    Other,
+}
+
 /// What a directory holds, by name: the order things are deleted in does not depend on
 /// the file system. `Ok(None)` when the directory is not there.
-fn listed_by_name(dir: &Path) -> Result<Option<Vec<(std::ffi::OsString, bool)>>> {
+fn listed_by_name(dir: &Path) -> Result<Option<Vec<(std::ffi::OsString, Kind)>>> {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) => {
@@ -418,18 +428,26 @@ fn listed_by_name(dir: &Path) -> Result<Option<Vec<(std::ffi::OsString, bool)>>>
             return Err(crate::err::io(&format!("list {}", dir.display()), &e));
         }
     };
-    let mut out: Vec<(std::ffi::OsString, bool)> = Vec::new();
+    let mut out: Vec<(std::ffi::OsString, Kind)> = Vec::new();
     for entry in entries {
         let entry = match entry {
             Ok(entry) => entry,
             Err(e) => return Err(crate::err::io(&format!("list {}", dir.display()), &e)),
         };
-        // Of the entry itself: a link to a directory is a file here, and is not followed.
+        // Of the entry itself: a link to a directory is no directory here, and is not
+        // followed.
         let kind = match entry.file_type() {
             Ok(kind) => kind,
             Err(e) => return Err(crate::err::io(&format!("list {}", dir.display()), &e)),
         };
-        out.push((entry.file_name(), kind.is_dir()));
+        let kind = if kind.is_dir() {
+            Kind::Dir
+        } else if kind.is_file() {
+            Kind::File
+        } else {
+            Kind::Other
+        };
+        out.push((entry.file_name(), kind));
     }
     out.sort();
     Ok(Some(out))
@@ -447,9 +465,9 @@ fn remove_tree<H: Holding>(top: &Path, holding: &mut H) -> Result<()> {
             Some(entries) => entries,
             None => continue,
         };
-        for (name, is_dir) in entries {
+        for (name, kind) in entries {
             let path = dir.join(&name);
-            if is_dir {
+            if kind == Kind::Dir {
                 pending.push(path);
                 continue;
             }
@@ -477,20 +495,30 @@ fn remove_tree<H: Holding>(top: &Path, holding: &mut H) -> Result<()> {
 /// that are gone. The other files go last because they are what says that the
 /// directories beside them are an index's ([`holds_an_index`]): a deletion that is cut
 /// short leaves them, and the next one finishes it.
-fn state_first(entries: Vec<(std::ffi::OsString, bool)>) -> Vec<(std::ffi::OsString, bool)> {
+///
+/// A `state` with no other file of an index beside it is itself all that says so, and
+/// goes after the directories. The indexer writes no such index (`blobs` is written
+/// before `state`), so no reader of one of its indexes sees that order.
+fn state_first(entries: Vec<(std::ffi::OsString, Kind)>) -> Vec<(std::ffi::OsString, Kind)> {
+    let mut beside = false;
+    for (name, kind) in &entries {
+        if *kind == Kind::File && name.as_os_str() != "state" && name.to_str().is_some_and(is_repo_file) {
+            beside = true;
+        }
+    }
     let mut out = Vec::with_capacity(entries.len());
     for round in 0..3 {
-        for (name, is_dir) in &entries {
-            let is_state = !*is_dir && name.as_os_str() == "state";
+        for (name, kind) in &entries {
+            let is_state = beside && *kind == Kind::File && name.as_os_str() == "state";
             let at = if is_state {
                 0
-            } else if *is_dir {
+            } else if *kind == Kind::Dir {
                 1
             } else {
                 2
             };
             if at == round {
-                out.push((name.clone(), *is_dir));
+                out.push((name.clone(), *kind));
             }
         }
     }
@@ -498,12 +526,14 @@ fn state_first(entries: Vec<(std::ffi::OsString, bool)>) -> Vec<(std::ffi::OsStr
 }
 
 /// Whether a directory with these entries is the index of a repository: it holds one of
-/// the files an index is made of ([`is_repo_file`]). Only then are its `facts` and
-/// `refs` an index's directories. In any other directory those two names are segments
-/// of an id like any other (`a/refs/x`), and the walk goes on through them.
-fn holds_an_index(entries: &[(std::ffi::OsString, bool)]) -> bool {
-    for (name, is_dir) in entries {
-        if *is_dir {
+/// the files an index is made of ([`is_repo_file`]), as a regular file. Only then are
+/// its `facts` and `refs` an index's directories. In any other directory those two
+/// names are segments of an id like any other (`a/refs/x`), and the walk goes on
+/// through them. A link or anything else that is no regular file says nothing, whatever
+/// its name: the indexer writes none.
+fn holds_an_index(entries: &[(std::ffi::OsString, Kind)]) -> bool {
+    for (name, kind) in entries {
+        if *kind != Kind::File {
             continue;
         }
         if let Some(name) = name.to_str() {
@@ -557,7 +587,7 @@ pub fn remove_unlisted_while<H: Holding>(root_dir: &Path, config: &Config, holdi
         let listed = config.repo(&id).is_some();
         let index = !id.is_empty() && holds_an_index(&entries);
         let mut held = false;
-        for (name, is_dir) in state_first(entries) {
+        for (name, kind) in state_first(entries) {
             let path = dir.join(&name);
             let name = match name.into_string() {
                 Ok(name) => name,
@@ -565,7 +595,7 @@ pub fn remove_unlisted_while<H: Holding>(root_dir: &Path, config: &Config, holdi
                 Err(_) => continue,
             };
             let child = if id.is_empty() { name.clone() } else { format!("{id}/{name}") };
-            if is_dir {
+            if kind == Kind::Dir {
                 let own = index && REPO_DIRS.contains(&name.as_str());
                 if own && listed {
                     continue;
@@ -579,7 +609,8 @@ pub fn remove_unlisted_while<H: Holding>(root_dir: &Path, config: &Config, holdi
                 pending.push((path, child));
                 continue;
             }
-            if id.is_empty() || listed || !is_repo_file(&name) {
+            // Only a regular file is one of an index's: a link with such a name stays.
+            if kind != Kind::File || id.is_empty() || listed || !is_repo_file(&name) {
                 continue;
             }
             holding.check()?;

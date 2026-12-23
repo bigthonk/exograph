@@ -196,10 +196,14 @@ that of `remote.rs`:
   trait `Holding` before each file and directory that goes; `Held` is the lease as
   one, where the twin implements the trait for `&Lease`), `is_repo_file` (the
   names an index is made of), `holds_an_index` (`facts` and `refs` are an index's
-  only in a directory that holds one of those files; elsewhere they are segments of an
-  id, as in `a/refs/x`), `state_first` (the order of a deletion: the state file, the
+  only in a directory that holds one of those files as a regular file; elsewhere they
+  are segments of an id, as in `a/refs/x`; what `listed_by_name` finds is a
+  directory, a regular file or anything else, `DIR`, `FILE` and `OTHER` for the
+  twin's `Kind`, and only a regular file of those names is deleted), `state_first`
+  (the order of a deletion: the state file, the
   directories, the other files, by which the next pass knows a deletion that was cut
-  short), `is_link` (`repos` as a symbolic link is not gone through), `lease_held`
+  short; a state file with no other file of an index beside it goes after the
+  directories), `is_link` (`repos` as a symbolic link is not gone through), `lease_held`
   (what `exograph sync` says beside a lease holder; the lease comes before the lookup
   of `--repo`) and `catalog_error` of the report (`report.rt`). Nothing is deleted in
   a pass whose vaults could not be indexed, by `sync` or by the indexer
@@ -211,22 +215,36 @@ that of `remote.rs`:
   of the record by `record_sync` and `poll`), `RemoteState::of_url`, by which a writer
   keeps of the record on disk only what is of the URL it asked (the refs of a record
   of another URL or of none are dropped, also when it is read again after the remote
-  was listed; a failure is the repository's and stays until a remote answers or a
-  fetch works), and `record_sync`'s `asked_at`.
+  was listed; a failure is the repository's and stays until a fetch works, a remote
+  answers a poll, or a sync indexes the mirror of a URL this build cannot fetch
+  from), and `record_sync`'s `asked_at`. `poll` has one parameter more than the
+  twin's: the server whose indexer asks (`stopping`), see below.
 - `shared/store.rt`: `Views::keep_listed`, a repository hidden as soon as it is not
   listed, `Views::repo`, which opens a repository anew when its heads changed under
   the same stamp, and `RepoView::is_current`, which `shared/support.rt`'s
   `tracked_ref_reaching` asks before and after it reads what is on disk.
 - `tools/status.rt`: a moved repository is behind, shows nothing of what its refs
   were seen at and keeps its failure (`repo_entries` is handed a remote state with
-  the failure alone), and `with_note`.
+  the failure alone), and `with_note`. It reads the record of the remote before the
+  heads, as the twin does. That order has a test in the twin alone, through its
+  binary with a named pipe in the place of the record
+  (`crates/exograph/tests/follow.rs`, Cargo only): a Rattle test can neither start a
+  program nor make a pipe, and the comparisons here hold their files still, so the
+  native order is checked by reading the two lines.
 
 Nothing of it is left out: the native indexer has a thread and waits as the twin's
 does (`background.rt`), and `Follow::refresh` sleeps on the thread that asked. One
 difference is older than this and stays: the native fetcher has no stop state, so a
-poll that a stopping server cancels is not told apart from one that failed (the
-twin asks `Fetcher::stopped()`, which it reaches through `Lister::fetcher()`); the
-thread ends at the next tick either way.
+listing or a fetch that is under way when a server stops is not cut short, where the
+twin's is (`Fetcher::stopped()`, which it hands to the transfer as a signal). What
+follows from a listing that failed then is the same in both since this change: the
+twin's `poll` asks its fetcher whether the server stops, and the native `poll` is
+handed the server's `Background` for the same question (`stopping`; `None` from
+`exograph sync` and from tests). Either records nothing of that remote, asks no
+other, and the thread ends at the next tick
+(`a_poll_that_fails_while_the_server_stops_records_nothing` here and in the twin:
+the stop state of the twin's fetcher can be set inside its crate only, so each build
+has its own test of the stopping case, and the cases that record are compared).
 
 `exo_config_rt`'s `Config` has no `Clone`, so `indexer::copy_config` builds the thread's
 copy, with the organisation built again from the same people and agents. Should that
@@ -689,13 +707,17 @@ paths aside):
   that fails, one that fetched and one that did not fetch on each; and a poll that
   fails and one that is answered on each, while a second writer puts each of the
   three in its place as the remote is asked (`Swapped`, a lister of both builds). The
-  two trees are the same after each of the 27 steps. The remote that answers has the
+  record that the second writer puts there says another failure than the first
+  (since 2200 where the first says 1100), or none. The
+  two trees are the same after each of the 39 steps. The remote that answers has the
   branch where the old record saw it, so since when it is ahead is the record's word
-  alone: what the record said of the refs survives in exactly the six cases where the
+  alone: what the record said of the refs survives in exactly the eight cases where the
   record that counts (the one on disk when the remote has answered) is of the
-  config's URL, and is dropped in the twelve where it is not. The failure is kept in
+  config's URL, and is dropped in the eighteen where it is not. The failure is kept in
   all of them until a remote answers or a fetch works, with the time it began: also
-  by the sync that did not fetch, of a record of another URL.
+  by the sync that did not fetch, of a record of another URL. After a poll that
+  failed it is the failure of the record that counts: since 2200 where that one says
+  so, and since the poll where it says none.
 - **`an_index_of_another_limit_goes_also_when_no_tracked_ref_is_left_as_in_the_twin`**:
   a config with another `max_text_bytes`, another URL and a ref the mirror lacks; both
   syncs report the same and leave a state file of the new limit with no head, and no
@@ -717,6 +739,17 @@ paths aside):
   beside it and the listed repository stay, and the next whole pass finishes each
   run. Then the other way round: `example.test` was indexed and only the repository
   inside its `refs` is listed.
+- **`a_link_named_as_a_file_of_an_index_says_nothing_in_either_build`**: a symbolic
+  link named `state`, `remote` or `blobs` (dangling, or to a file elsewhere) in a
+  directory `other.test` that was never an index, with a real index and a file
+  beside it under `other.test/refs/service`. Both builds delete that index as the
+  index of its own id and nothing else: the file beside it, the link and what the
+  link leads to stay. With a regular file of the name the directory is an index.
+- **`an_index_with_nothing_but_its_state_is_deleted_whole_also_when_cut_short_in_either_build`**:
+  a state file with `facts` and `refs` beside it and neither `blobs` nor `remote`.
+  The scripted lease again: both builds ask as often and leave the same tree, the
+  state file is there while a directory is, and the next whole pass finishes each
+  run that was cut short.
 - **`nothing_is_deleted_through_a_link_in_the_place_of_the_repositories_directory_in_either_build`**:
   `repos` as a symbolic link to an index kept elsewhere and to the mirrors; both
   builds delete nothing and say 0, and go through the directory itself as ever.
@@ -731,6 +764,33 @@ paths aside):
   is of the new URL), its refs changed (tried at that tick), nothing changed (it
   waits, also once its mirror is there), its refs changed again (indexed at that
   tick). The lines logged, the trees and who waits are the same at each tick.
+- **`a_failing_repository_whose_refs_change_is_tried_by_the_pass_that_is_owed_as_in_the_twin`**:
+  eight ticks of both indexers with no wait between them and the poll minutes away. A
+  repository without a mirror fails and waits; another repository changes while the
+  vaults cannot be indexed, so a pass is owed; without an edit the failing one waits
+  through the ticks of the owed pass; its refs alone change and the vaults can be
+  indexed again, and the pass that is owed tries it at that tick (it fails anew, one
+  failure in a row); the same once more with its mirror in place, and it is indexed.
+  The lines logged, the trees, who waits and what is owed are the same at each tick.
+- **`an_indexer_goes_on_indexing_while_the_config_is_bad_as_the_twins_does`**: both
+  indexers over a file that goes bad after the first pass. The mirror moves twice
+  under the bad file and each poll indexes the new head, with the lease kept and
+  nothing owed, while the list the sessions share says why the file is not in force;
+  the good file again ends the note. The lines logged and the trees are the same.
+- **`a_poll_that_fails_while_the_server_stops_records_nothing`** (this build alone
+  for the stopping case, see "the native fetcher has no stop state" above): a
+  listing that fails once the server was told to stop leaves the tree as it was and
+  reports no failure; with a server that goes on, and with none, the native poll and
+  the twin's record the same failure.
+- **`a_record_that_could_not_be_written_stays_of_its_own_url_in_both_builds`**: the
+  remote at one URL answers; the config moves to another, the mirror has a new
+  commit, and the temporary file of the record cannot be made. Both syncs report
+  the same and leave the same tree, with the new heads and the old record. `status`
+  of both shows nothing of the old answers under the new URL, and the old answer
+  beside the new heads, behind, once the config is back at the old URL.
+- **`a_confirmation_waits_between_its_two_looks_in_both_builds`**: `confirm_lease`
+  of an indexer as a server makes it takes `CONFIG_SETTLE` (50 ms in both builds)
+  or longer, twice in a row.
 - **`a_sync_reports_an_index_it_could_not_delete_as_the_twin_does`** (`catalog_error`,
   a directory that cannot be written to) and
   **`a_poll_pass_that_fails_leaves_a_full_pass_owed_as_in_the_twin`** (the same

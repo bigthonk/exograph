@@ -877,7 +877,7 @@ fn polls(
     let ours = {
         let lease = rt_lease(&roots[0].dir).unwrap();
         let mut fake = FakeRemote { answer: answer.clone(), asked: Vec::new() };
-        let polled = remote::poll(&roots[0].dir, &roots[0].rt_config, &lease, skip, &mut fake);
+        let polled = remote::poll(&roots[0].dir, &roots[0].rt_config, &lease, skip, &mut fake, None);
         format!("{:?} {:?} {:?}", polled.behind, polled.failed, fake.asked)
     };
     let theirs = {
@@ -890,6 +890,57 @@ fn polls(
         ours.replace(&roots[0].dir.display().to_string(), "<root>"),
         theirs.replace(&roots[1].dir.display().to_string(), "<root>"),
     )
+}
+
+/// A remote that could not be asked once the server was told to stop is not recorded:
+/// a listing that failed then says nothing about the remote. The twin's poll learns of
+/// the stop from its fetcher, whose stop state is set inside its crate only, so the
+/// twin's side of this is its own test of the same name; a server that goes on records
+/// the failure as the twin's does.
+#[unconfined]
+#[partial]
+#[test]
+fn a_poll_that_fails_while_the_server_stops_records_nothing() {
+    let began = store::now_unix() - 1;
+    let file = "stopped-poll.txt";
+    let roots = pair("stopped-poll");
+    let mut report = String::new();
+    for f in roots.iter() {
+        twin_sync(f, false, None);
+    }
+    let repos = "index/rattle-v1/repos";
+    let before = tree(&roots[0].dir, repos, began);
+    let answer: Result<Option<(Vec<(String, String)>, Option<String>)>, String> = Err("git: the remote hung up".to_string());
+    let lease = rt_lease(&roots[0].dir).unwrap();
+    let theirs = twin_lease(&roots[1].dir).unwrap();
+
+    let stopping = Background::new();
+    assert!(!stopping.stop(std::time::Duration::ZERO), "no thread has ended");
+    let mut fake = FakeRemote { answer: answer.clone(), asked: Vec::new() };
+    let polled = remote::poll(&roots[0].dir, &roots[0].rt_config, &lease, &[], &mut fake, Some(&stopping));
+    assert_eq!(fake.asked.len(), 1);
+    assert!(polled.failed.is_empty(), "{:?}", polled.failed);
+    assert!(tree(&roots[0].dir, repos, began) == before, "nothing was recorded");
+    same_tree(&mut report, file, "stopping", repos, &roots[0].dir, &roots[1].dir, began);
+
+    // A server that goes on, and a caller that is no server: both record it, as the twin.
+    for stopping in [Some(Background::new()), None] {
+        let what = if stopping.is_some() { "a server that goes on" } else { "no server" };
+        let mut fake = FakeRemote { answer: answer.clone(), asked: Vec::new() };
+        let polled = remote::poll(&roots[0].dir, &roots[0].rt_config, &lease, &[], &mut fake, stopping.as_ref());
+        let mut twin_fake = FakeRemote { answer: answer.clone(), asked: Vec::new() };
+        let twin_polled = exo_tools::remote::poll(&roots[1].dir, &roots[1].config, &theirs, &[], &mut twin_fake);
+        same(&mut report, file, what, &format!("{:?} {:?}", polled.behind, polled.failed), &format!("{:?} {:?}", twin_polled.behind, twin_polled.failed));
+        assert_eq!(polled.failed.len(), 1, "{what}");
+        assert_eq!(polled.failed[0], (TINY.to_string(), "git: the remote hung up".to_string()), "{what}");
+        same_tree(&mut report, file, what, repos, &roots[0].dir, &roots[1].dir, began);
+        let record = std::fs::read_to_string(tiny_dir(&roots[0]).join("remote")).unwrap();
+        assert!(record.contains(" git: the remote hung up\n"), "{what}: {record}");
+    }
+    keep(file, &report);
+    for f in roots.iter() {
+        let _ = std::fs::remove_dir_all(&f.dir);
+    }
 }
 
 /// A round of polls of what a remote can say, of a mirror that moved, of refs the
@@ -1602,6 +1653,142 @@ fn twin_status(set: &mut exo_tools::Tools, dir: &Path, config: &exo_config::Conf
         Some(Err(e)) => panic!("the twin's status: {}", twin_err(&e)),
         None => panic!("no status of the twin"),
     }
+}
+
+/// The detailed `status` of tiny in a new native session on `f`, as JSON text.
+#[unconfined]
+#[partial]
+fn rt_status_text(f: &Fixture) -> String {
+    let mut given = exo_json_rt::Map::new();
+    given.insert("verbosity", exo_json_rt::Value::from("detailed"));
+    given.insert("repo", exo_json_rt::Value::Array(vec![exo_json_rt::Value::from(TINY)]));
+    let source = crate::Source::new();
+    let mut set = exo_cli_rt::ToolSource::open(&source, &f.dir, &f.rt_config);
+    let id = exo_mcp_rt::RequestId::Number(1);
+    let context = exo_mcp_rt::CallContext { given: &given, client: None, protocol_version: None, request_id: &id };
+    let session = exo_cli_rt::SessionInfo { root_dir: &f.dir, config: &f.rt_config, config_error: None };
+    match exo_cli_rt::ToolSet::call(&mut set, "status", &given, None, &context, &session) {
+        Some(Ok(answer)) => rt_json(&answer),
+        Some(Err(e)) => panic!("status: {}", rt_err(&e)),
+        None => panic!("no status"),
+    }
+}
+
+/// The same of a new session of the twin.
+#[unconfined]
+#[partial]
+fn twin_status_text(f: &Fixture) -> String {
+    let mut given = exo_json::Map::new();
+    given.insert("verbosity", exo_json::Value::from("detailed"));
+    given.insert("repo", exo_json::Value::Array(vec![exo_json::Value::from(TINY)]));
+    let source = exo_tools::Source::new();
+    let mut set = exo_cli::ToolSource::open(&source, &f.dir, &f.config);
+    let id = exo_mcp::RequestId::Number(1);
+    let context = exo_mcp::CallContext { given: &given, client: None, protocol_version: None, request_id: &id };
+    let session = exo_cli::SessionInfo { root_dir: &f.dir, config: &f.config, config_error: None };
+    match exo_cli::ToolSet::call(&mut set, "status", &given, None, &context, &session) {
+        Some(Ok(answer)) => twin_json(&answer),
+        Some(Err(e)) => panic!("the twin's status: {}", twin_err(&e)),
+        None => panic!("no status of the twin"),
+    }
+}
+
+/// The record of a sync is written after its heads, best effort, in both builds: when
+/// that write fails, the old record stays, under its old URL, though the heads are the
+/// new sync's. While the config has the new URL nothing of the old answers is shown.
+/// Should it go back to the old URL before a record is written, `status` shows what
+/// that remote was last seen at beside the heads indexed from the other one, and says
+/// that the repository is behind: the limitation the twin's NOTES.md states.
+#[unconfined]
+#[partial]
+#[test]
+fn a_record_that_could_not_be_written_stays_of_its_own_url_in_both_builds() {
+    let began = store::now_unix() - 1;
+    let file = "record-unwritten.txt";
+    let mut roots = pair("record-unwritten");
+    let mut report = String::new();
+    let a = config_text(&roots[0]);
+    let b = a.replace("https://example.test/acme/tiny.git", "https://example.test/moved/tiny.git");
+    assert!(a != b);
+    for f in roots.iter() {
+        twin_sync(f, false, None);
+    }
+    let was = roots[0].main;
+    // The remote at A answers: `main` is where the index has it.
+    let level: Result<Option<(Vec<(String, String)>, Option<String>)>, String> = Ok(Some((
+        vec![
+            ("HEAD".to_string(), was.to_hex()),
+            ("refs/heads/feature".to_string(), roots[0].feature.to_hex()),
+            ("refs/heads/main".to_string(), was.to_hex()),
+        ],
+        Some("refs/heads/main".to_string()),
+    )));
+    let (x, y) = polls(&roots, &[], &level);
+    same(&mut report, file, "the poll at the first URL", &x, &y);
+    let seen = format!("\"remote\":\"{}\"", was.to_hex());
+    // Tiny is level with its remote; the repository without a mirror is behind.
+    for answer in [rt_status_text(&roots[0]), twin_status_text(&roots[1])] {
+        assert!(answer.contains(&seen) && answer.contains("\"behind\":1"), "{answer}");
+    }
+    let mut of_a: Vec<Vec<u8>> = Vec::new();
+    for f in roots.iter() {
+        of_a.push(std::fs::read(tiny_dir(f).join("remote")).unwrap());
+    }
+
+    // The config moves to B and the mirror has a new commit. The sync writes the
+    // heads, and cannot replace the record: its temporary file's name is taken (by a
+    // directory that is not empty, which a sync leaves where it is).
+    let mut next = was;
+    for f in roots.iter_mut() {
+        let tree = f.git.tree(&[("README.md", false, f.git.blob(b"# tiny, again\n"))]);
+        next = f.git.commit(tree, &[was], ALEX, "Again");
+        f.git.set_ref("refs/heads/main", &next);
+        set_config(f, &b);
+        let in_the_way = tiny_dir(f).join(format!("remote.{}.tmp", std::process::id()));
+        std::fs::create_dir(&in_the_way).unwrap();
+        std::fs::write(in_the_way.join("kept"), "x").unwrap();
+    }
+    let (x, y) = (rt_sync(&roots[0], false, None), twin_sync(&roots[1], false, None));
+    same(&mut report, file, "the sync under the other URL", &x, &y);
+    same_tree(&mut report, file, "the sync under the other URL", "index", &roots[0].dir, &roots[1].dir, began);
+    for (at, f) in roots.iter().enumerate() {
+        assert!(std::fs::read(tiny_dir(f).join("remote")).unwrap() == of_a[at], "{at}: the old record did not stay");
+        assert_eq!(main_head(f), next.to_hex(), "{at}");
+    }
+    // Under B the record is of another URL: nothing A answered is shown.
+    let (x, y) = (rt_status_text(&roots[0]), twin_status_text(&roots[1]));
+    assert_eq!(indexed_in(&x), indexed_in(&y));
+    assert!(indexed_in(&x).contains(&next.to_hex()), "{x}");
+    assert!(!x.contains("\"remote\":\"") && !y.contains("\"remote\":\""), "{x} {y}");
+
+    // Back to A before any record was written: A's old answer, beside the heads that
+    // were indexed from B, and the repository is behind.
+    for f in roots.iter_mut() {
+        set_config(f, &a);
+    }
+    let (x, y) = (rt_status_text(&roots[0]), twin_status_text(&roots[1]));
+    assert_eq!(indexed_in(&x), indexed_in(&y));
+    for answer in [&x, &y] {
+        assert!(indexed_in(answer).contains(&next.to_hex()) && answer.contains(&seen), "{answer}");
+        // Tiny is behind now too.
+        assert!(answer.contains("\"behind\":2"), "{answer}");
+    }
+    report.push_str(&format!("{x}\n{y}\n"));
+    keep(file, &report);
+    for f in roots.iter() {
+        let _ = std::fs::remove_dir_all(&f.dir);
+    }
+}
+
+/// The commits a `status` answer says are indexed, in the order it lists them.
+#[unconfined]
+#[partial]
+fn indexed_in(answer: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for part in answer.split("\"indexed\":\"").skip(1) {
+        out.push(part.split('"').next().unwrap().to_string());
+    }
+    out
 }
 
 /// A session runs on the config each call is handed, as the twin's does: not on the file
@@ -2345,12 +2532,24 @@ fn a_writer_keeps_of_a_record_only_what_is_of_the_url_it_asked_as_the_twin() {
     let other = url_mark("https://example.test/moved/tiny.git");
     // What some remote answered long ago: `main` at another commit than is indexed,
     // behind since then, and a failure.
-    let old = |source: Option<&str>| {
+    let old_with = |source: Option<&str>, failure: Option<i64>| {
         let mark = match source {
             Some(mark) => format!("source {mark}\n"),
             None => String::new(),
         };
-        format!("exo_tools remote 1\n{mark}error 1100 git: an old failure\nref 1234 1200 {feature} refs/heads/main\nend\n")
+        let error = match failure {
+            Some(since) => format!("error {since} git: an old failure\n"),
+            None => String::new(),
+        };
+        format!("exo_tools remote 1\n{mark}{error}ref 1234 1200 {feature} refs/heads/main\nend\n")
+    };
+    let old = |source: Option<&str>| old_with(source, Some(1100));
+    // Since when a record says the repository fails, and with what.
+    let failure_of = |record: &str| -> (i64, String) {
+        let line = record.lines().find(|line| line.starts_with("error ")).unwrap_or("error 0 none");
+        let mut parts = line.splitn(3, ' ');
+        parts.next();
+        (parts.next().unwrap().parse().unwrap(), parts.next().unwrap().to_string())
     };
     // The remote that answers has `main` where the old record says it was seen: not at
     // the indexed commit. Since when it is ahead is then a thing only the record says.
@@ -2423,77 +2622,94 @@ fn a_writer_keeps_of_a_record_only_what_is_of_the_url_it_asked_as_the_twin() {
             }
         }
         // A poll that fails and one that is answered, of a record that stays and of one
-        // that another writer replaces meanwhile.
+        // that another writer replaces meanwhile. The record that writer puts there
+        // says another failure than the first (since 2200), or none: which of the two
+        // records a failure is taken from shows.
         for (second_name, second) in marks.iter() {
-            for answer in [&failing, &level] {
-                let swaps = second_name != first_name;
-                let what = format!(
-                    "a poll on a record of {first_name}{}, answered {}",
-                    if swaps { format!(" that becomes one of {second_name}") } else { String::new() },
-                    answer.is_ok()
-                );
-                put(&old(*first));
-                let asked = *first != Some(other.as_str());
-                {
-                    let lease = rt_lease(&roots[0].dir).unwrap();
-                    let mut swapped = Swapped {
-                        record: tiny_dir(&roots[0]).join("remote"),
-                        text: old(*second),
-                        remote: FakeRemote { answer: answer.clone(), asked: Vec::new() },
-                    };
-                    remote::poll(&roots[0].dir, &roots[0].rt_config, &lease, &[], &mut swapped);
-                    assert_eq!(swapped.remote.asked.iter().any(|a| a.starts_with(URL)), asked, "{what}");
-                }
-                {
-                    let lease = twin_lease(&roots[1].dir).unwrap();
-                    let mut swapped = Swapped {
-                        record: tiny_dir(&roots[1]).join("remote"),
-                        text: old(*second),
-                        remote: FakeRemote { answer: answer.clone(), asked: Vec::new() },
-                    };
-                    exo_tools::remote::poll(&roots[1].dir, &roots[1].config, &lease, &[], &mut swapped);
-                    assert_eq!(swapped.remote.asked.iter().any(|a| a.starts_with(URL)), asked, "{what}");
-                }
-                same_tree(&mut report, file, &what, "index", &roots[0].dir, &roots[1].dir, started);
-                let now = record(&roots[0]);
-                report.push_str(&now);
-                if !asked {
-                    // Not asked, so nobody swapped and nothing was written.
-                    assert_eq!(now, old(*first), "{what}");
-                    continue;
-                }
-                assert!(now.starts_with(&format!("exo_tools remote 1\nsource {own}\n")), "{what}: {now}");
-                // What counts is the record as it is when the remote has answered.
-                let is_own = *second == Some(own.as_str());
-                match (answer.is_ok(), is_own) {
-                    // Its own record: the failure goes on from when it began, with the refs.
-                    (false, true) => {
-                        assert!(now.contains("\nerror 1100 git: HTTP 503: unavailable\n") && now.contains(&format!("\nref 1234 1200{old_answer}")), "{what}: {now}");
-                        kept += 1;
+            let swaps = second_name != first_name;
+            let failures: Vec<Option<i64>> = if swaps { vec![Some(2200), None] } else { vec![Some(1100)] };
+            for second_failure in failures.iter() {
+                for answer in [&failing, &level] {
+                    let what = format!(
+                        "a poll on a record of {first_name}{}, answered {}",
+                        if swaps { format!(" that becomes one of {second_name} failing since {second_failure:?}") } else { String::new() },
+                        answer.is_ok()
+                    );
+                    put(&old(*first));
+                    let asked = *first != Some(other.as_str());
+                    {
+                        let lease = rt_lease(&roots[0].dir).unwrap();
+                        let mut swapped = Swapped {
+                            record: tiny_dir(&roots[0]).join("remote"),
+                            text: old_with(*second, *second_failure),
+                            remote: FakeRemote { answer: answer.clone(), asked: Vec::new() },
+                        };
+                        remote::poll(&roots[0].dir, &roots[0].rt_config, &lease, &[], &mut swapped, None);
+                        assert_eq!(swapped.remote.asked.iter().any(|a| a.starts_with(URL)), asked, "{what}");
                     }
-                    // Any other: no ref is this remote's. The repository was failing
-                    // already, and goes on failing since then.
-                    (false, false) => {
-                        assert_eq!(now, format!("exo_tools remote 1\nsource {own}\nerror 1100 git: HTTP 503: unavailable\nend\n"), "{what}");
-                        dropped += 1;
+                    {
+                        let lease = twin_lease(&roots[1].dir).unwrap();
+                        let mut swapped = Swapped {
+                            record: tiny_dir(&roots[1]).join("remote"),
+                            text: old_with(*second, *second_failure),
+                            remote: FakeRemote { answer: answer.clone(), asked: Vec::new() },
+                        };
+                        exo_tools::remote::poll(&roots[1].dir, &roots[1].config, &lease, &[], &mut swapped);
+                        assert_eq!(swapped.remote.asked.iter().any(|a| a.starts_with(URL)), asked, "{what}");
                     }
-                    // Answered, its own record: the remote is where the record saw it,
-                    // so it is ahead since then, and the failure is over.
-                    (true, true) => {
-                        assert!(!now.contains("error") && now.contains(&format!(" 1200{old_answer}")) && !now.contains("\nref 1234 "), "{what}: {now}");
-                        kept += 1;
+                    same_tree(&mut report, file, &what, "index", &roots[0].dir, &roots[1].dir, started);
+                    let now = record(&roots[0]);
+                    report.push_str(&now);
+                    if !asked {
+                        // Not asked, so nobody swapped and nothing was written.
+                        assert_eq!(now, old(*first), "{what}");
+                        continue;
                     }
-                    // Answered, any other record: ahead since now, as far as is known.
-                    (true, false) => {
-                        assert!(!now.contains("error") && now.contains(&old_answer) && !now.contains(" 1200 ") && !now.contains(" 1234 "), "{what}: {now}");
-                        dropped += 1;
+                    assert!(now.starts_with(&format!("exo_tools remote 1\nsource {own}\n")), "{what}: {now}");
+                    // What counts is the record as it is when the remote has answered:
+                    // the failure began when that one says, or now when it says none.
+                    let is_own = *second == Some(own.as_str());
+                    if answer.is_err() {
+                        for f in roots.iter() {
+                            let (since, message) = failure_of(&record(f));
+                            assert_eq!(message, "git: HTTP 503: unavailable", "{what}");
+                            match second_failure {
+                                Some(at) => assert_eq!(since, *at, "{what}"),
+                                None => assert!(since >= started, "{what}: {since}"),
+                            }
+                        }
+                    }
+                    match (answer.is_ok(), is_own) {
+                        // Its own record: the failure goes on, with the refs.
+                        (false, true) => {
+                            assert!(now.contains(&format!("\nref 1234 1200{old_answer}")), "{what}: {now}");
+                            kept += 1;
+                        }
+                        // Any other: no ref is this remote's, and the failure goes on.
+                        (false, false) => {
+                            assert!(!now.contains("\nref ") && now.lines().count() == 4, "{what}: {now}");
+                            dropped += 1;
+                        }
+                        // Answered, its own record: the remote is where the record saw it,
+                        // so it is ahead since then, and the failure is over.
+                        (true, true) => {
+                            assert!(!now.contains("error") && now.contains(&format!(" 1200{old_answer}")) && !now.contains("\nref 1234 "), "{what}: {now}");
+                            kept += 1;
+                        }
+                        // Answered, any other record: ahead since now, as far as is known.
+                        (true, false) => {
+                            assert!(!now.contains("error") && now.contains(&old_answer) && !now.contains(" 1200 ") && !now.contains(" 1234 "), "{what}: {now}");
+                            dropped += 1;
+                        }
                     }
                 }
             }
         }
     }
-    // Every kind of case was there.
-    assert_eq!((kept, dropped), (6, 12), "{report}");
+    // Every kind of case was there: of the 39 steps, the eight where the record that
+    // counts is of the config's URL and something was learnt or kept, and the eighteen
+    // where it is not.
+    assert_eq!((kept, dropped), (8, 18), "{report}");
     keep(file, &report);
     for f in roots.iter() {
         let _ = std::fs::remove_dir_all(&f.dir);
@@ -2725,7 +2941,8 @@ fn a_pass_that_loses_the_lease_deletes_what_the_twins_deletes() {
     }
     keep(file, &report);
     assert!(deleted > 10, "{deleted}");
-    assert!(stateless >= 6, "{stateless}");
+    // Counted once in each of the two roots: six lease budgets or more.
+    assert!(stateless >= 12, "{stateless}");
     for f in roots.iter() {
         // All of the index is gone, and what was not of it is not.
         assert!(!tiny_dir(f).join("state").exists() && !tiny_dir(f).join("refs").exists() && !tiny_dir(f).join("facts").exists());
@@ -2867,7 +3084,9 @@ fn an_index_under_a_segment_named_refs_or_facts_is_deleted_as_the_twin_deletes_i
     }
     keep(file, &report);
     assert!(held > 20, "{held}");
-    assert!(stateless >= 12, "{stateless}");
+    // Counted once for each of the two indexes in each of the two roots: six lease
+    // budgets or more for each index.
+    assert!(stateless >= 24, "{stateless}");
 
     // The other way round: a repository `example.test` was indexed, and the config
     // lists only the one inside its `refs`. What was its own goes, but for what is in
@@ -2914,6 +3133,182 @@ fn an_index_under_a_segment_named_refs_or_facts_is_deleted_as_the_twin_deletes_i
         assert_eq!(names(&outer), ["refs"]);
         assert_eq!(names(&outer.join("refs")), ["0123456789abcdef", "service"]);
         assert_eq!(names(&outer.join("refs/0123456789abcdef")), ["graph-x"]);
+        let _ = std::fs::remove_dir_all(&f.dir);
+    }
+}
+
+/// Only a regular file says that a directory is an index: the indexer writes no other.
+/// A link named as a file of an index (`other.test/state`), dangling or not, makes
+/// nothing of `other.test/refs` its own in either build, so what lies beside the index
+/// inside it stays, and the link stays too.
+#[unconfined]
+#[partial]
+#[test]
+fn a_link_named_as_a_file_of_an_index_says_nothing_in_either_build() {
+    use crate::indexing::sync::remove_unlisted;
+    let began = store::now_unix() - 1;
+    let file = "link-named-state.txt";
+    let roots = pair("link-named-state");
+    let mut report = String::new();
+    let text = config_text(&roots[0]);
+    let rt_config = exo_config_rt::Config::parse(&text).ok().unwrap();
+    let twin_config = exo_config::Config::parse(&text).unwrap();
+    let repos = "index/rattle-v1/repos";
+    let outer = |f: &Fixture| store::index_dir(&f.dir).join("repos/other.test");
+    for f in roots.iter() {
+        twin_sync(f, false, None);
+        std::fs::write(f.dir.join("an-unrelated-file"), "x").unwrap();
+    }
+    let ours = rt_lease(&roots[0].dir).unwrap();
+    let theirs = twin_lease(&roots[1].dir).unwrap();
+    let tiny_whole = tree(&roots[0].dir, &format!("{repos}/{TINY}"), began);
+    let names = |dir: &Path| {
+        let mut names: Vec<String> = match std::fs::read_dir(dir) {
+            Ok(entries) => entries.map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect(),
+            Err(_) => Vec::new(),
+        };
+        names.sort();
+        names
+    };
+    let mut pass = |report: &mut String, what: &str| {
+        let a = match remove_unlisted(&roots[0].dir, &rt_config, &ours) {
+            Ok(n) => format!("{n}"),
+            Err(e) => rt_err(&e),
+        };
+        let b = match exo_tools::sync::remove_unlisted(&roots[1].dir, &twin_config, &theirs) {
+            Ok(n) => format!("{n}"),
+            Err(e) => twin_err(&e),
+        };
+        same(report, file, what, &a, &b);
+        a
+    };
+    for (name, target) in [("state", "nothing-here"), ("state", "an-unrelated-file"), ("remote", "an-unrelated-file"), ("blobs", "nothing-here")] {
+        let what = format!("{name} -> {target}");
+        for f in roots.iter() {
+            let service = outer(f).join("refs/service");
+            copy_dir(&tiny_dir(f), &service);
+            std::fs::write(service.join("notes.txt"), "x").unwrap();
+            std::os::unix::fs::symlink(f.dir.join(target), outer(f).join(name)).unwrap();
+        }
+        assert_eq!(pass(&mut report, &what), "1", "{what}: the index inside, and no index of other.test");
+        for f in roots.iter() {
+            let mut left = vec!["refs".to_string(), name.to_string()];
+            left.sort();
+            assert_eq!(names(&outer(f)), left, "{what}");
+            assert_eq!(names(&outer(f).join("refs")), ["service"], "{what}");
+            assert_eq!(names(&outer(f).join("refs/service")), ["notes.txt"], "{what}");
+            let link = outer(f).join(name);
+            assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "{what}");
+            assert_eq!(std::fs::read(f.dir.join("an-unrelated-file")).unwrap(), b"x", "{what}");
+            assert!(tree(&f.dir, &format!("{repos}/{TINY}"), began) == tiny_whole, "{what}");
+            std::fs::remove_file(&link).unwrap();
+        }
+        same_tree(&mut report, file, &what, repos, &roots[0].dir, &roots[1].dir, began);
+    }
+    // With a regular file of that name the directory is an index, as before.
+    for f in roots.iter() {
+        copy_dir(&tiny_dir(f), &outer(f).join("refs/service"));
+        std::fs::write(outer(f).join("state"), "x").unwrap();
+    }
+    assert_eq!(pass(&mut report, "a regular file"), "1");
+    drop(pass);
+    same_tree(&mut report, file, "a regular file", repos, &roots[0].dir, &roots[1].dir, began);
+    keep(file, &report);
+    for f in roots.iter() {
+        assert!(!outer(f).exists(), "{:?}", names(&outer(f)));
+        let _ = std::fs::remove_dir_all(&f.dir);
+    }
+}
+
+/// An index of which only `state` says that it is one (the indexer writes none such:
+/// `blobs` comes before `state`) is deleted too, by both builds in the same order, and
+/// a deletion of it that is cut short is finished by the next: its `state` goes last,
+/// since nothing else would say whose `refs` those are.
+#[unconfined]
+#[partial]
+#[test]
+fn an_index_with_nothing_but_its_state_is_deleted_whole_also_when_cut_short_in_either_build() {
+    use crate::indexing::sync::remove_unlisted_while;
+    let began = store::now_unix() - 1;
+    let file = "state-only.txt";
+    let roots = pair("state-only");
+    let mut report = String::new();
+    let text = config_text(&roots[0]);
+    let rt_config = exo_config_rt::Config::parse(&text).ok().unwrap();
+    let twin_config = exo_config::Config::parse(&text).unwrap();
+    let repos = "index/rattle-v1/repos";
+    let lone = |f: &Fixture| store::index_dir(&f.dir).join("repos/lone");
+    let build = |f: &Fixture| {
+        std::fs::create_dir_all(lone(f).join("refs/0123456789abcdef")).unwrap();
+        std::fs::create_dir_all(lone(f).join("facts")).unwrap();
+        std::fs::write(lone(f).join("refs/0123456789abcdef/graph-x"), "x").unwrap();
+        std::fs::write(lone(f).join("facts/f"), "x").unwrap();
+        std::fs::write(lone(f).join("state"), "x").unwrap();
+    };
+    for f in roots.iter() {
+        twin_sync(f, false, None);
+    }
+    let done = tree(&roots[0].dir, repos, began);
+    let mut held = 0usize;
+    // How many lease budgets ended a pass with a directory of the index left.
+    let mut cut_short = 0usize;
+    loop {
+        for f in roots.iter() {
+            build(f);
+        }
+        let mut ours = HeldFor { left: held, asked: 0 };
+        let mut theirs = HeldFor { left: held, asked: 0 };
+        let a = match remove_unlisted_while(&roots[0].dir, &rt_config, &mut ours) {
+            Ok(n) => format!("{n}"),
+            Err(e) => rt_err(&e),
+        };
+        let b = match exo_tools::sync::remove_unlisted_while(&roots[1].dir, &twin_config, &mut theirs) {
+            Ok(n) => format!("{n}"),
+            Err(e) => twin_err(&e),
+        };
+        let what = format!("held {held} time(s)");
+        same(&mut report, file, &what, &a, &b);
+        assert_eq!(ours.asked, theirs.asked, "{what}");
+        same_tree(&mut report, file, &what, repos, &roots[0].dir, &roots[1].dir, began);
+        let mut dirs_left = false;
+        for f in roots.iter() {
+            if lone(f).join("facts").exists() || lone(f).join("refs").exists() {
+                dirs_left = true;
+                assert!(lone(f).join("state").is_file(), "{what}: the state went before the directories");
+            }
+        }
+        if dirs_left {
+            cut_short += 1;
+        }
+        let ended = !a.contains("the lease with it");
+        if ended {
+            assert_eq!(a, "1", "{what}");
+        } else {
+            assert_eq!(ours.asked, held + 1, "{what}: it stopped where the lease went");
+            let mut ours = HeldFor { left: usize::MAX, asked: 0 };
+            let mut theirs = HeldFor { left: usize::MAX, asked: 0 };
+            let a = match remove_unlisted_while(&roots[0].dir, &rt_config, &mut ours) {
+                Ok(n) => format!("{n}"),
+                Err(e) => rt_err(&e),
+            };
+            let b = match exo_tools::sync::remove_unlisted_while(&roots[1].dir, &twin_config, &mut theirs) {
+                Ok(n) => format!("{n}"),
+                Err(e) => twin_err(&e),
+            };
+            same(&mut report, file, &format!("{what}, the next pass"), &a, &b);
+        }
+        for f in roots.iter() {
+            assert!(tree(&f.dir, repos, began) == done, "{what}: the next pass did not finish it");
+        }
+        if ended {
+            break;
+        }
+        held += 1;
+        assert!(held < 100, "the pass never ends");
+    }
+    keep(file, &report);
+    assert!(cut_short >= 4, "{cut_short}");
+    for f in roots.iter() {
         let _ = std::fs::remove_dir_all(&f.dir);
     }
 }
@@ -3256,6 +3651,259 @@ fn a_failing_repository_is_tried_when_its_entry_changes_as_in_the_twin() {
     }
 }
 
+static BAD_OURS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static BAD_THEIRS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+#[unconfined]
+#[partial]
+fn bad_ours(line: &str) {
+    BAD_OURS.lock().unwrap().push(line.to_string());
+}
+
+#[unconfined]
+#[partial]
+fn bad_theirs(line: &str) {
+    BAD_THEIRS.lock().unwrap().push(line.to_string());
+}
+
+/// An indexer that was indexing goes on while the file cannot be used, in both builds:
+/// the last good list stays in force, it keeps the lease, and what moves in a mirror of
+/// that list is indexed at the next poll, all while the list the sessions share says
+/// why the file is not in force. (A poll is due every second.)
+#[unconfined]
+#[partial]
+#[test]
+fn an_indexer_goes_on_indexing_while_the_config_is_bad_as_the_twins_does() {
+    let began = store::now_unix() - 1;
+    let file = "bad-goes-on.txt";
+    let mut roots = pair("bad-goes-on");
+    let mut report = String::new();
+    let mut good = String::new();
+    for f in roots.iter_mut() {
+        good = only_tiny(f);
+        set_config(f, &good);
+    }
+    let bad = format!("{good}[[repo]]\n");
+    let background = Background::new();
+    let their_background = Arc::new(exo_tools::indexer::Background::default());
+    let (our_follow, their_follow) = (rt_follow(&roots[0]), twin_follow(&roots[1]));
+    let mut ours = Indexer::new(
+        &roots[0].dir,
+        copy_config(&roots[0].rt_config).ok().unwrap(),
+        None,
+        our_follow.clone(),
+        FakeRemote { answer: Ok(None), asked: Vec::new() },
+        bad_ours,
+    );
+    let mut theirs = exo_tools::indexer::Indexer::sharing(
+        &roots[1].dir,
+        &roots[1].config,
+        their_background.clone(),
+        None,
+        FakeRemote { answer: Ok(None), asked: Vec::new() },
+        bad_theirs,
+        their_follow.clone(),
+    );
+    let first = roots[0].main;
+    // The closures below borrow the paths, and the loop that moves the mirrors needs
+    // the fixtures themselves.
+    let dirs = [roots[0].dir.clone(), roots[1].dir.clone()];
+    // Why the file is not in force, as a session of each server is told.
+    let rt_repos = || copy_config(&exo_config_rt::Config::parse(&good).ok().unwrap()).ok().unwrap().repos;
+    let twin_repos = exo_config::Config::parse(&good).unwrap().repos;
+    let refused = |report: &mut String, what: &str| {
+        let mut repos = rt_repos();
+        let a = our_follow.refresh(&mut repos).refused.unwrap_or_default();
+        let mut repos = twin_repos.clone();
+        let b = their_follow.refresh(&mut repos).refused.unwrap_or_default();
+        same(report, file, &format!("{what}, refused"), &a, &b);
+        a
+    };
+    let mut step = |ours: &mut Indexer<FakeRemote>, theirs: &mut exo_tools::indexer::Indexer<FakeRemote>, report: &mut String, what: &str| {
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        ours.tick(&background);
+        theirs.tick();
+        let a = lines(&BAD_OURS, &dirs[0]);
+        let b = lines(&BAD_THEIRS, &dirs[1]);
+        same(report, file, what, &a, &b);
+        same_tree(report, file, what, "index", &dirs[0], &dirs[1], began);
+        keep(file, report);
+        a
+    };
+    let head_of = |dir: &Path| store::read_state(dir, TINY).unwrap().heads[0].commit.to_hex();
+    step(&mut ours, &mut theirs, &mut report, "the first pass");
+    assert_eq!([head_of(&dirs[0]), head_of(&dirs[1])], [first.to_hex(), first.to_hex()]);
+    assert!(refused(&mut report, "the first pass").is_empty());
+
+    for dir in dirs.iter() {
+        std::fs::write(dir.join("exograph.toml"), &bad).unwrap();
+    }
+    let said = step(&mut ours, &mut theirs, &mut report, "the file goes bad");
+    assert!(said.contains("exograph.toml changed and cannot be used, so the last good one stays in force: config: "), "{said}");
+    assert!(refused(&mut report, "the file goes bad").starts_with("config: "));
+
+    // The mirror moves under the bad file, twice: each poll indexes it.
+    let mut last = first;
+    for round in 0..2 {
+        let mut next = last;
+        for f in roots.iter_mut() {
+            let text = format!("# tiny, round {round}\n");
+            let tree = f.git.tree(&[("README.md", false, f.git.blob(text.as_bytes()))]);
+            next = f.git.commit(tree, &[last], ALEX, "Again");
+            f.git.set_ref("refs/heads/main", &next);
+        }
+        let what = format!("the mirror moved, round {round}");
+        let said = step(&mut ours, &mut theirs, &mut report, &what);
+        assert!(!said.contains("could not"), "{what}: {said}");
+        assert_eq!(head_of(&dirs[0]), next.to_hex(), "{what}: the native indexer stopped indexing");
+        assert_eq!(head_of(&dirs[1]), next.to_hex(), "{what}: the twin's indexer stopped indexing");
+        assert!(ours.has_lease() && background.is_indexer() && their_background.is_indexer(), "{what}");
+        assert_eq!(ours.owed(), (false, 0, false), "{what}");
+        assert!(refused(&mut report, &what).starts_with("config: "), "{what}");
+        last = next;
+    }
+
+    // The good file again: nothing changed in the list, and the note goes.
+    for dir in dirs.iter() {
+        std::fs::write(dir.join("exograph.toml"), &good).unwrap();
+    }
+    let said = step(&mut ours, &mut theirs, &mut report, "the good file again");
+    assert!(said.contains("exograph.toml can be used again"), "{said}");
+    assert!(refused(&mut report, "the good file again").is_empty());
+    assert_eq!([head_of(&dirs[0]), head_of(&dirs[1])], [last.to_hex(), last.to_hex()]);
+    drop(step);
+    keep(file, &report);
+    ours.give_up_lease();
+    for dir in dirs.iter() {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+static WAITS_OURS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static WAITS_THEIRS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+#[unconfined]
+#[partial]
+fn waits_ours(line: &str) {
+    WAITS_OURS.lock().unwrap().push(line.to_string());
+}
+
+#[unconfined]
+#[partial]
+fn waits_theirs(line: &str) {
+    WAITS_THEIRS.lock().unwrap().push(line.to_string());
+}
+
+/// A failing repository whose refs change is tried at that tick also when the tick
+/// makes a pass that was owed (the vaults of the last one could not be indexed), in
+/// both builds: the edit ends its wait, and the owed pass leaves out only what still
+/// waits. Without an edit it waits, owed pass or not, also once its mirror has come.
+/// (The poll is minutes away throughout, and no tick waits for another.)
+#[unconfined]
+#[partial]
+#[test]
+fn a_failing_repository_whose_refs_change_is_tried_by_the_pass_that_is_owed_as_in_the_twin() {
+    const LATER: &str = "example.test/acme/later";
+    let began = store::now_unix() - 1;
+    let file = "failing-owed.txt";
+    let mut roots = pair("failing-owed");
+    let mut base = String::new();
+    for f in roots.iter_mut() {
+        let text = config_text(f).replace("https://example.test/acme/tiny.git", "../upstream/tiny.git");
+        let from = text.find("[[repo]]").unwrap();
+        let to = from + 8 + text[from + 8..].find("[[repo]]").unwrap();
+        // The repository without a mirror goes: the one of this test is added below.
+        base = format!("{}{}", &text[..from], &text[to..]);
+    }
+    assert!(base.contains("refs = [\"HEAD\", \"feature\"]"), "{base}");
+    let one = base.replace("refs = [\"HEAD\", \"feature\"]", "refs = [\"HEAD\"]");
+    let later = |refs: &str| format!("\n[[repo]]\nurl = \"../upstream/later.git\"\nid  = \"{LATER}\"\n{refs}");
+    let dev = "refs = [\"HEAD\", \"dev\"]\n";
+    for f in roots.iter_mut() {
+        set_config(f, &format!("{base}{}", later("")));
+    }
+    let failed = "could not sync example.test/acme/later: ";
+    let no_vault = "could not index the vault: ";
+    // Before each tick: the text of the config, whether the vaults can be indexed and
+    // whether the mirror comes. After it: whether the repository was tried and failed,
+    // whether the vaults failed, how often it has failed in a row, whether a pass is
+    // owed, and whether it is indexed.
+    let steps: [(String, bool, bool, bool, bool, u32, bool, bool); 8] = [
+        // It has no mirror: it fails and waits, and the pass is done.
+        (format!("{base}{}", later("")), true, false, true, false, 1, false, false),
+        // Another repository changes and the vaults cannot be indexed: a pass is owed.
+        (format!("{one}{}", later("")), false, false, false, true, 1, true, false),
+        // Without an edit it waits, owed pass or not.
+        (format!("{one}{}", later("")), false, false, false, true, 1, true, false),
+        // Its refs alone change: the pass that is owed tries it, at that tick.
+        (format!("{one}{}", later(dev)), true, false, true, false, 1, false, false),
+        // The same again, and now its mirror comes.
+        (format!("{base}{}", later(dev)), false, false, false, true, 1, true, false),
+        (format!("{base}{}", later(dev)), false, true, false, true, 1, true, false),
+        (format!("{base}{}", later("")), true, false, false, false, 0, false, true),
+        (format!("{base}{}", later("")), true, false, false, false, 0, false, true),
+    ];
+    let background = Background::new();
+    let their_background = Arc::new(exo_tools::indexer::Background::default());
+    let mut ours = Indexer::new(
+        &roots[0].dir,
+        copy_config(&roots[0].rt_config).ok().unwrap(),
+        None,
+        rt_follow(&roots[0]),
+        FakeRemote { answer: Ok(None), asked: Vec::new() },
+        waits_ours,
+    );
+    let mut theirs = exo_tools::indexer::Indexer::new(
+        &roots[1].dir,
+        &roots[1].config,
+        their_background.clone(),
+        None,
+        FakeRemote { answer: Ok(None), asked: Vec::new() },
+        waits_theirs,
+    );
+    let mut report = String::new();
+    let mut blocked = false;
+    for (step, (text, vault, mirror, fails, vault_fails, count, owed, indexed)) in steps.iter().enumerate() {
+        for f in roots.iter() {
+            std::fs::write(f.dir.join("exograph.toml"), text).unwrap();
+            if *vault == blocked {
+                block_vault(f, !*vault);
+            }
+            if *mirror {
+                copy_dir(&f.git.dir, &f.dir.join("mirrors/example.test/acme/later.git"));
+            }
+        }
+        blocked = !*vault;
+        ours.tick(&background);
+        theirs.tick();
+        let a = lines(&WAITS_OURS, &roots[0].dir);
+        let b = lines(&WAITS_THEIRS, &roots[1].dir);
+        let what = format!("tick {step}");
+        same(&mut report, file, &what, &a, &b);
+        same_tree(&mut report, file, &what, "index", &roots[0].dir, &roots[1].dir, began);
+        let waiting = format!("{:?}", ours.backing_off());
+        same(&mut report, file, &format!("{what}, waiting"), &waiting, &format!("{:?}", theirs.backing_off()));
+        keep(file, &report);
+        assert_eq!(a.contains(failed), *fails, "{what}: {a}");
+        assert_eq!(a.contains(no_vault), *vault_fails, "{what}: {a}");
+        let failures = ours.failures();
+        if *count == 0 {
+            assert!(failures.is_empty(), "{what}: {failures:?}");
+        } else {
+            assert_eq!(failures, [(LATER.to_string(), *count)], "{what}");
+            assert_eq!(waiting, format!("{:?}", [LATER]), "{what}");
+        }
+        assert_eq!(ours.owed().0, *owed, "{what}");
+        let have = [store::read_state(&roots[0].dir, LATER).is_some(), store::read_state(&roots[1].dir, LATER).is_some()];
+        assert_eq!(have, [*indexed, *indexed], "{what}");
+    }
+    assert_eq!(ours.owed(), (false, 0, false));
+    ours.give_up_lease();
+    for f in roots.iter() {
+        let _ = std::fs::remove_dir_all(&f.dir);
+    }
+}
+
 /// Takes from `dir`, or gives back, the right to delete what it holds. False when that
 /// right cannot be taken from whoever runs the test.
 #[unconfined]
@@ -3465,6 +4113,50 @@ fn a_poll_pass_that_fails_leaves_a_full_pass_owed_as_in_the_twin() {
 }
 
 const OTHER_TABLE: &str = "\n[[repo]]\nurl = \"../upstream/other.git\"\nid  = \"example.test/acme/other\"\n";
+
+/// The pause between the two looks of a confirmation is taken by an indexer as a
+/// server makes it, in both builds (the tests below put an edit in its place): the
+/// reference's 50 ms.
+#[unconfined]
+#[partial]
+#[test]
+fn a_confirmation_waits_between_its_two_looks_in_both_builds() {
+    let roots = pair("confirm-pause");
+    assert!(exo_cli_rt::CONFIG_SETTLE == std::time::Duration::from_millis(50) && exo_cli::CONFIG_SETTLE == exo_cli_rt::CONFIG_SETTLE);
+    let background = Background::new();
+    let their_background = Arc::new(exo_tools::indexer::Background::default());
+    let mut ours = Indexer::new(
+        &roots[0].dir,
+        copy_config(&roots[0].rt_config).ok().unwrap(),
+        rt_lease(&roots[0].dir),
+        rt_follow(&roots[0]),
+        FakeRemote { answer: Ok(None), asked: Vec::new() },
+        log_stderr,
+    );
+    let mut theirs = exo_tools::indexer::Indexer::new(
+        &roots[1].dir,
+        &roots[1].config,
+        their_background.clone(),
+        twin_lease(&roots[1].dir),
+        FakeRemote { answer: Ok(None), asked: Vec::new() },
+        log_stderr,
+    );
+    for _ in 0..2 {
+        let started = std::time::Instant::now();
+        assert!(ours.confirm_lease(&background));
+        let took = started.elapsed();
+        assert!(took >= exo_cli_rt::CONFIG_SETTLE, "{took:?}");
+        let started = std::time::Instant::now();
+        assert!(theirs.confirm_lease());
+        let took = started.elapsed();
+        assert!(took >= exo_cli::CONFIG_SETTLE, "the twin: {took:?}");
+        assert!(background.is_indexer() && their_background.is_indexer());
+    }
+    ours.give_up_lease();
+    for f in roots.iter() {
+        let _ = std::fs::remove_dir_all(&f.dir);
+    }
+}
 
 /// Appends a repository to the config of `root_dir`: an edit between the two looks.
 #[unconfined]
@@ -4261,7 +4953,7 @@ fn a_sync_clones_and_fetches_over_http_as_the_twin() {
         // Polled over the network first: behind when there is something to fetch.
         let ours = {
             let lease = rt_lease(&roots[0].dir).unwrap();
-            let polled = remote::poll(&roots[0].dir, &roots[0].rt_config, &lease, &[], &mut Fetcher::new());
+            let polled = remote::poll(&roots[0].dir, &roots[0].rt_config, &lease, &[], &mut Fetcher::new(), None);
             format!("{:?} {:?}", polled.behind, polled.failed)
         };
         let theirs = {

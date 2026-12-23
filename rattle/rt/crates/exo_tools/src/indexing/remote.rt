@@ -24,6 +24,7 @@ use std::path::Path;
 use exo_config_rt::{Config, RepoConfig};
 use exo_git_rt::{Oid, Repo};
 
+use crate::indexing::background::Background;
 use crate::indexing::files::{Lease, write_replacing};
 use crate::indexing::report::RepoSync;
 use crate::indexing::sync::Fetcher;
@@ -168,9 +169,17 @@ pub fn after_sync(
 ///
 /// `url` is the URL the sync was of. When the record is of another, or says none, the
 /// refs it held are dropped first ([`RemoteState::of_url`]): this remote has not been
-/// asked for them. A failure is kept until a fetch works, as the reference keeps it
-/// across a change of URL. The file that replaces the record says the URL in the same
-/// write; when that write fails the old record stays, still under the old URL.
+/// asked for them. A failure is kept across a change of URL, as the reference keeps
+/// it, until a fetch works, a sync indexes the mirror of a URL this build cannot fetch
+/// from ([`after_sync`]), or a remote answers a poll. The file that replaces the
+/// record says the URL in the same write.
+///
+/// Best effort: the heads are on disk when this is called, and when the write of the
+/// record fails the old record stays, still under the old URL, beside the new heads.
+/// `status` shows nothing of it while the config has another URL; should the config
+/// go back to the old URL before a record is written, it shows what that remote was
+/// last seen at beside these heads, and the repository as behind (the twin's NOTES.md,
+/// "Which URL").
 #[unconfined]
 #[partial]
 pub fn record_sync(root_dir: &Path, url: &str, done: &RepoSync, asked_at: Option<i64>, now: i64) {
@@ -330,9 +339,21 @@ pub struct Polled {
 /// A repository is also behind when its mirror's tracked refs are not the indexed
 /// heads (another program fetched it), which is all that can be checked for a
 /// repository whose remote this build cannot ask.
+///
+/// `stopping` is the server whose indexer asks, when one does: a remote that could not
+/// be asked once that server was told to stop is not recorded, and no other is asked.
+/// The twin learns the same from its fetcher (`Fetcher::stopped`); the native fetcher
+/// has no stop state, so the caller hands in who to ask.
 #[unconfined]
 #[partial]
-pub fn poll<L: Lister>(root_dir: &Path, config: &Config, _lease: &Lease, skip: &[String], lister: &mut L) -> Polled {
+pub fn poll<L: Lister>(
+    root_dir: &Path,
+    config: &Config,
+    _lease: &Lease,
+    skip: &[String],
+    lister: &mut L,
+    stopping: Option<&Background>,
+) -> Polled {
     let mut polled = Polled { behind: Vec::new(), failed: Vec::new() };
     for repo in config.repos.iter() {
         if holds(skip, repo.id.as_str()) {
@@ -343,6 +364,15 @@ pub fn poll<L: Lister>(root_dir: &Path, config: &Config, _lease: &Lease, skip: &
             Ok(true) => polled.behind.push(repo.id.clone()),
             Ok(false) => {}
             Err(message) => {
+                // A listing that failed while the server stops says nothing about this
+                // or the remaining remotes.
+                let stopped = match stopping {
+                    Some(background) => background.stopped(),
+                    None => false,
+                };
+                if stopped {
+                    break;
+                }
                 // The record as it is now, and of it only what is of the URL that was
                 // asked: it was read before the remote was, and is not trusted to be
                 // the same record still.

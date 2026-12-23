@@ -63,8 +63,11 @@ impl RemoteState {
     /// whichever URL the config had then), what it saw of the refs is not of this
     /// remote and goes, as the reference clears `remote_head`, `checked_at` and
     /// `behind_since` of a repository whose URL changed. The failure stays: it is the
-    /// repository's (the reference's `sync_error:<repository>` row), and only a fetch
-    /// that worked clears it. Marked with `url` either way.
+    /// repository's (the reference's `sync_error:<repository>` row), and a change of
+    /// the URL does not end it. What ends it is one of three things, wherever the
+    /// record is from: a fetch that worked, a remote that answered a poll, and a sync
+    /// that indexed the mirror of a URL this build cannot fetch from
+    /// ([`record_sync`]). Marked with `url` either way.
     pub fn of_url(mut self, url: &str) -> RemoteState {
         let mark = url_mark(url);
         if self.source.as_deref() != Some(mark.as_str()) {
@@ -306,9 +309,16 @@ pub fn moved(root_dir: &Path, repo: &RepoConfig) -> bool {
 ///
 /// `url` is the URL the sync was of. When the record is of another, or says none, the
 /// refs it held are dropped first ([`RemoteState::of_url`]): this remote has not been
-/// asked for them. A failure is kept until a fetch works, as the reference keeps it
-/// across a change of URL. The file that replaces the record says the URL in the same
-/// write; when that write fails the old record stays, still under the old URL.
+/// asked for them. A failure is kept across a change of URL, as the reference keeps
+/// it, until one of the two syncs above ends it or a remote answers a poll. The file
+/// that replaces the record says the URL in the same write.
+///
+/// Best effort: the heads are on disk when this is called, and when the write of the
+/// record fails the old record stays, still under the old URL, beside the new heads.
+/// `status` shows nothing of it while the config has another URL; should the config
+/// go back to the old URL before a record is written, it shows what that remote was
+/// last seen at beside these heads, and the repository as behind (NOTES.md, "Which
+/// URL").
 ///
 /// `asked_at` is when the remote answered the fetch, which is what a fetch that worked
 /// was checked at (the reference's `asked_at`); `now`, when the sync ended, stands in

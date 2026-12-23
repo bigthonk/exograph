@@ -96,7 +96,9 @@ read `CONFIG_SETTLE` (50 ms) later finds the same text, its `[[repo]]` list is i
 for the whole process. The file is read through `exo_config`'s `Config::read`, which
 refuses what is not a regular file (a pipe would block the server), and
 `Follow::refresh_from` is `refresh` with the reads and the pause handed in
-(`ConfigText`), for tests of what happens between the two reads. Only that list
+(`ConfigText`), for tests of what happens between the two reads; that `refresh`
+itself takes the pause is `refresh_waits_for_a_changed_file_to_settle`, which times
+it over a real file and has an editor finish the file within it. Only that list
 follows. What belongs to the process (the poller's pace, the limits of the index) stays
 as it was when the server started, and so does the identity of a stdio session, with
 the people and agents it was checked against. A session of an HTTP server has those

@@ -272,10 +272,18 @@ impl Server {
 
     /// The paths of the code a search for `query` finds.
     fn finds(&mut self, query: &str) -> Vec<String> {
-        let found = self.call(
-            "search",
-            &format!(r#"{{"query":"{query}","scope":["code"]}}"#),
-        );
+        self.search(&format!(r#"{{"query":"{query}","scope":["code"]}}"#))
+    }
+
+    /// What a search for `query` finds when it is asked as the reference's test asks
+    /// it, with no scope: the path of each hit that has one, and the hit itself of
+    /// any other.
+    fn finds_anywhere(&mut self, query: &str) -> Vec<String> {
+        self.search(&format!(r#"{{"query":"{query}"}}"#))
+    }
+
+    fn search(&mut self, arguments: &str) -> Vec<String> {
+        let found = self.call("search", arguments);
         assert_eq!(
             at(&found, "/isError"),
             &Value::Bool(false),
@@ -284,7 +292,10 @@ impl Server {
         );
         let mut paths = Vec::new();
         for hit in at(&found, "/structuredContent/hits").as_array().unwrap() {
-            let path = string(hit, "/loc/path");
+            let path = match hit.pointer("/loc/path") {
+                Some(Value::String(path)) => path.clone(),
+                _ => exo_json::to_string(hit),
+            };
             if !paths.contains(&path) {
                 paths.push(path);
             }
@@ -399,18 +410,27 @@ fn running_servers_follow_the_repositories_of_the_config() {
 
     f.write_config(&added);
     servers[holder].says_times("exograph.toml can be used again", 1);
-    for server in &mut servers {
-        // The first call after the edit is a search, not `status`: every call follows
-        // the file. The repository is listed by it, and its index is there.
-        assert_eq!(server.finds("render_quokka"), ["src/page.rs"]);
+    for (at, server) in servers.iter_mut().enumerate() {
+        // Every call follows the file, whichever comes first after the edit: `status`
+        // in every second process, as in the reference's test, and its search in the
+        // others. The repository is listed by either, and its index is there.
+        if at % 2 == 0 {
+            assert_eq!(server.finds_anywhere("render_quokka"), ["src/page.rs"]);
+        }
         let status = server.status(&named);
         assert_eq!(number(&status, "/totals/repos"), 2);
-        assert!(status.pointer("/server/config_error").is_none());
+        assert!(
+            status.pointer("/server/config_error").is_none(),
+            "process {at}: {}",
+            exo_json::to_string(&status)
+        );
         assert_eq!(string(&status, "/repos/0/repo"), WEB);
         assert!(matches!(
             status.pointer("/repos/0/indexed"),
             Some(Value::String(_))
         ));
+        assert_eq!(server.finds_anywhere("render_quokka"), ["src/page.rs"]);
+        assert_eq!(server.finds("render_quokka"), ["src/page.rs"]);
         // Its own indexer thread follows the file at its ticks.
         server.says("1 added or changed, 0 removed");
     }
@@ -426,6 +446,7 @@ fn running_servers_follow_the_repositories_of_the_config() {
             "config: exograph.toml: TOML parse error at line 17, column 8: unclosed array table, expected `]`"
         );
         assert_eq!(number(&status, "/totals/repos"), 2);
+        assert_eq!(server.finds_anywhere("render_quokka"), ["src/page.rs"]);
         assert_eq!(server.finds("render_quokka"), ["src/page.rs"]);
     }
     // The indexer says it once on standard error while the file stays bad, however many
@@ -442,25 +463,30 @@ fn running_servers_follow_the_repositories_of_the_config() {
         "not_found".to_string(),
         format!("no such repository: {WEB}"),
     );
-    for server in &mut servers {
-        // Again a search first: it is refused by the list of the file, whether the
-        // index of the repository is still there or not.
-        assert_eq!(
-            server.refused(
-                "search",
-                &format!(r#"{{"query":"render_quokka","repo":["{WEB}"]}}"#)
-            ),
-            gone
-        );
+    for (at, server) in servers.iter_mut().enumerate() {
+        // Again `status` first in every second process, as in the reference's test,
+        // and a search in the others: that is refused by the list of the file, whether
+        // the index of the repository is still there or not.
+        let search = format!(r#"{{"query":"render_quokka","repo":["{WEB}"]}}"#);
+        if at % 2 == 0 {
+            assert_eq!(server.refused("search", &search), gone);
+        }
         let status = server.status("{}");
         assert_eq!(number(&status, "/totals/repos"), 1);
         assert!(
             status.pointer("/server/config_error").is_none(),
-            "{}",
+            "process {at}: {}",
             exo_json::to_string(&status)
         );
         assert_eq!(server.refused("status", &named), gone);
+        assert_eq!(server.refused("search", &search), gone);
+        assert!(server.finds_anywhere("render_quokka").is_empty());
         assert!(server.finds("render_quokka").is_empty());
+        assert!(
+            server
+                .finds_anywhere("fn price")
+                .contains(&"src/price.rs".to_string())
+        );
         assert_eq!(server.finds("fn price"), ["src/price.rs"]);
     }
     f.wait_for("the index was not removed", || {
@@ -700,6 +726,93 @@ fn changed_refs_alone_are_followed() {
 // ---------------------------------------------------------------------------
 // A hosted server
 // ---------------------------------------------------------------------------
+
+/// `status` reads what was seen of the remote before it reads the heads, as the
+/// reference reads its catalog before a repository's heads: a sync writes the heads
+/// first and the record after, so a record that is read first is never of a later
+/// sync than the heads it is shown with.
+///
+/// A named pipe is where the record is. Opening it for writing waits for its reader,
+/// so the writer here knows when `status` is at the record, puts a later sync's heads
+/// in place and only then lets it have the record: a `status` that reads the record
+/// first shows those heads, and one that reads the heads first shows the older ones.
+#[test]
+fn status_reads_the_record_of_the_remote_before_the_heads() {
+    let f = Fixture::new("read-order");
+    let tiny = f.repo("tiny", "src/price.rs", "fn price() -> u32 { 7 }\n");
+    f.write_config(&format!("{HEAD}{}", table(TINY, &tiny, "[\"HEAD\"]")));
+    let sync = || {
+        let output = f.exograph(&["sync", "--root", "root"]).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+    };
+    let named = format!(r#"{{"repo":["{TINY}"]}}"#);
+    let asking = || {
+        f.exograph(&[
+            "call",
+            "--root",
+            "root",
+            "--as",
+            "person:alex",
+            "status",
+            &named,
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap()
+    };
+    // The commit `status` says is indexed, of a call that ends in time.
+    let indexed = |mut child: Child| {
+        let started = Instant::now();
+        while child.try_wait().unwrap().is_none() {
+            if started.elapsed() > PATIENCE {
+                let _ = child.kill();
+                panic!("status did not end");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let answer = parse(&String::from_utf8(output.stdout).unwrap());
+        string(&answer, "/repos/0/indexed")
+    };
+
+    sync();
+    let dir = store::repo_dir(&f.root(), TINY);
+    let older = fs::read(dir.join("state")).unwrap();
+    let was = indexed(asking());
+    fs::write(f.0.join("tiny/src/price.rs"), "fn price() -> u32 { 8 }\n").unwrap();
+    f.git("tiny", &["commit", "-qam", "Another price"]);
+    sync();
+    let newer = fs::read(dir.join("state")).unwrap();
+    let record = fs::read(dir.join("remote")).unwrap();
+    let next = indexed(asking());
+    assert_ne!(was, next);
+
+    // The heads of before the second sync are on disk, and a pipe is where the
+    // record is.
+    fs::write(dir.join("state"), &older).unwrap();
+    assert_eq!(indexed(asking()), was);
+    fs::remove_file(dir.join("remote")).unwrap();
+    let made = f
+        .command("mkfifo")
+        .arg(dir.join("remote"))
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let writer = {
+        let (pipe, heads) = (dir.join("remote"), dir.join("state"));
+        std::thread::spawn(move || {
+            // Waits until `status` opens the record.
+            let mut pipe = fs::OpenOptions::new().write(true).open(&pipe).unwrap();
+            fs::write(&heads, &newer).unwrap();
+            pipe.write_all(&record).unwrap();
+        })
+    };
+    let shown = indexed(asking());
+    writer.join().unwrap();
+    assert_eq!(shown, next, "the heads were read before the record");
+}
 
 /// The value of `"key": "..."` in JSON the program printed.
 fn member(json: &str, key: &str) -> String {
