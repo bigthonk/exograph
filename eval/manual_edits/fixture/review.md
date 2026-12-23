@@ -1,0 +1,1 @@
+- [endorsed] Checked both marigold hours [[stall.md#^5ec90da17409]] [[stall.md#^e1ec54193e29]] #stated (unsourced - owner fiat, market visit)
