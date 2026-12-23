@@ -6,9 +6,9 @@
 #   packaging/build-ui.sh --release
 #   packaging/build-ui.sh --release --target x86_64-unknown-linux-musl
 #
-# The binary is rattle/rust/target/[<target>/]release/exograph, as packaging/build.sh has
-# it, and needs neither this checkout nor Node to run. Building needs Node 22.12 or later. Any
-# missing piece fails the build: Node, a package, a file of ui/dist or its index.
+# With --release the binary is rattle/rust/target/[<target>/]release/exograph, as
+# packaging/build.sh has it. It needs neither this checkout nor Node to run. Building needs
+# Node 22.12 or later. Any missing piece fails the build: Node, a package, a file of ui/dist or its index.
 
 set -eu
 # With it, cd can print the directory it goes to.

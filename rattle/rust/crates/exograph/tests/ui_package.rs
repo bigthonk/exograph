@@ -199,8 +199,9 @@ fn the_binary_alone_serves_its_pages_and_api() {
     );
 }
 
-/// Every hashed file the index loads, and every one a script loads later (a view's chunk and
-/// what it shares with others), comes whole, compressed to the same bytes, and once per entity tag.
+/// Every hashed script and style the index loads, and every one a script loads later (a
+/// view's chunk and what it shares with others), comes whole, compressed to the same bytes,
+/// and once per entity tag.
 fn the_built_ui(server: &Server, index: &str) {
     assert!(index.contains("<div id=\"root\">"), "{index}");
     let mut files: Vec<String> = index
@@ -271,6 +272,7 @@ fn the_built_ui(server: &Server, index: &str) {
         let tag = plain.header("etag").to_string();
         let fresh = ask(server, "GET", path, &[("if-none-match", tag.as_str())]);
         assert_eq!((fresh.status, fresh.body.len()), (304, 0), "{path}");
+        assert!(!fresh.headers.contains_key("content-length"), "{path}");
     }
     assert!(files.len() > first, "no script names another file");
 }
