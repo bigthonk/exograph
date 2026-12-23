@@ -291,6 +291,17 @@ class Runner(unittest.TestCase):
                 write("expected.tsv", head + "1\torg\tc.md\t1\town\n")
                 os.symlink("../person/sam/b.md", os.path.join(folder, "vaults/org/c.md"))
                 refused(["org"], ["person/sam"])
+                # Nor is it opened when the link's folder cannot be listed.
+                scan = os.scandir
+
+                def unlisted(path):
+                    if str(path).endswith("org"):
+                        raise PermissionError(path)
+                    return scan(path)
+
+                with mock.patch.object(os, "scandir", unlisted):
+                    with self.assertRaises(PermissionError):
+                        run.run("no such binary", folder, {})
             self.assertTrue(opened)
             self.assertNotIn(os.path.realpath(os.path.join(folder, "vaults/person/sam/b.md")), opened)
 

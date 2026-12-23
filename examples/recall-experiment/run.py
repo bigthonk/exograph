@@ -56,11 +56,15 @@ def line_at(folder, readable, vault, note, number):
     return lines[number - 1]
 
 
+def refuse(error):
+    raise error
+
+
 def questions(folder, readable):
     """[{id, class, query, pin, outdated}]: (vault, note, line) of the line that answers
     and of the line it replaced, or None. Not every set pins outdated lines. No note is
     opened outside the `readable` vaults."""
-    for here, folders, files in os.walk(os.path.join(folder, "vaults")):
+    for here, folders, files in os.walk(os.path.join(folder, "vaults"), onerror=refuse):
         # A copy of what a link points to could be in a vault where the original is not.
         if any(os.path.islink(os.path.join(here, name)) for name in folders + files):
             raise ValueError("a symbolic link in %s" % here)
