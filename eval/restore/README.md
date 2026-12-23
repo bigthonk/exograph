@@ -39,7 +39,7 @@ controls and `PASS`. A mismatch exits nonzero.
 | Config, mirrors and fresh vault clones | The recipe survives. Reading the decision returns `not_found`. |
 | Full copy minus Scout's shared session log | The text and exact author survive. The write ID and all served evidence links are gone. |
 | Full copy minus Scout's private read log | The shared write ID survives. Alice loses just the private evidence link. |
-| Full copy | File bytes and tool answers match. Alice sees all three links. Bob sees only the recipe and code, and gets `not_found` for Alice's note. The pin still reads 12 minutes even though HEAD says 15. |
+| Full copy | File modes, bytes and tool answers match. Alice sees all three links. Bob sees only the recipe and code, and gets `not_found` for Alice's note. The pin still reads 12 minutes even though HEAD says 15. |
 
 ## Recover a stopped local root
 
@@ -103,13 +103,16 @@ Configure Git credentials separately before resuming fetches.
    exograph call --root "$CHECK" --as person:alice read '{"vault":"org","note":"timing.md","verbosity":"detailed"}'
    exograph call --root "$CHECK" --as person:alice links '{"vault":"org","note":"timing.md","kind":["evidence"],"direction":"out"}'
    exograph call --root "$CHECK" --as person:alice read "{\"anchor\":\"$PIN\"}"
+   exograph call --root "$CHECK" --as person:alice read '{"vault":"person/alice","note":"trial.md","verbosity":"detailed"}'
+   exograph call --root "$CHECK" --as person:alice read '{"vault":"org","note":"sources/recipe.md"}'
    exograph call --root "$CHECK" --as person:bob read '{"vault":"org","note":"timing.md","verbosity":"detailed"}'
    exograph call --root "$CHECK" --as person:bob links '{"vault":"org","note":"timing.md","kind":["evidence"],"direction":"out"}'
    exograph call --root "$CHECK" --as person:bob read '{"vault":"person/alice","note":"trial.md"}'
    ```
 
-   Bob should see the same decision as Alice, with only the recipe and code
-   as evidence. The last command should fail with `not_found`. Check the
-   complete author (including ID, chain, owners and trust), write ID, checksums, evidence
+   Alice should see all three evidence links and be able to read each target.
+   Bob should see the same decision, with only the recipe and code as evidence.
+   Only the last command should fail with `not_found`. Check the complete author
+   (including ID, chain, owners and trust), write ID, checksums, evidence
    targets and pinned text before resuming writes. If anything differs, keep
    the backup intact and repeat into another empty directory.

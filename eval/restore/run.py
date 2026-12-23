@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -171,10 +172,10 @@ def log_file(root, vault, write_id):
 
 def check_baseline(root, answers, private, shared, anchor, head):
     # Comparing two empty or equally wrong answers would prove nothing.
-    for key, receipt, actor in (("private", private, "person:alice"),
-                                ("shared", shared, "agent:scout")):
+    for key, target, receipt, actor in (("private", PRIVATE, private, "person:alice"),
+                                        ("shared", SHARED, shared, "agent:scout")):
         note = answers[key]
-        path = root / "vaults" / receipt["vault"] / receipt["note"]
+        path = root / "vaults" / target["vault"] / target["note"]
         expect(note["text"].encode(), path.read_bytes(), key)
         line, = note["lines"]
         expect(note["loc"]["checksum"], receipt["checksum"], key)
@@ -214,12 +215,13 @@ def check_baseline(root, answers, private, shared, anchor, head):
 
 
 def files(root):
-    """Keep the original bytes of config, notes, sources, authors and both logs."""
+    """Compare modes and bytes of config, notes, sources, authors and logs."""
     paths = [root / "exograph.toml"]
     vaults = root / "vaults"
     for pattern in ("*.md", "*.jsonl"):
         paths.extend(vaults.rglob(pattern))
-    return {path.relative_to(root): path.read_bytes() for path in paths}
+    return {path.relative_to(root): (stat.S_IMODE(path.stat().st_mode), path.read_bytes())
+            for path in paths}
 
 
 def run(binary, work):
@@ -276,7 +278,8 @@ def run(binary, work):
     expect(files(restored), original, "restored files")
     for key, answer in observe(binary, restored, anchor).items():
         expect(answer, before[key], key)
-    print("PASS  Offline restore matched files, authors, write IDs, scoped evidence and pinned code.")
+    print("PASS  Offline restore matched file modes and bytes, authors, write IDs, "
+          "scoped evidence and pinned code.")
 
 
 if __name__ == "__main__":
