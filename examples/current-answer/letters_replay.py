@@ -75,7 +75,8 @@ def words():
                 together.append(pair)
     for some in parts(together, TOGETHER):
         one, other = map("".join, zip(*some))
-        out.append([one, other] + [one[:n] + other[n] + one[n + 1:] for n in range(len(one)) if len(one) > 1])
+        same = [one, other] + [one[:n] + other[n] + one[n + 1:] for n in range(len(one)) if len(one) > 1]
+        out += [same, [one + "s"] + [word + "\u017f" for word in same]]   # and where that is searched for beyond the index
     return list(enumerate(out))
 
 

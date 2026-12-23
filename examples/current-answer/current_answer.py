@@ -383,12 +383,22 @@ class Reader:
         for shared in ("checksums", "notes", "seen", "replaced_in_search", "told", "observed", "texts", "written_titles"):
             setattr(self, shared, getattr(beside, shared) if beside else {})
 
-    def call(self, tool, args):
+    def ask(self, tool, args):
+        """Asks the server, and keeps all lines it gives: what was read counts against an answer,
+        whatever it was read for, and even if it was cut short."""
         ok, body = self.client.call(tool, args)
-        if not ok:
-            raise ToolError(tool, body)
         for loc in locations(body):
             self.same(loc)
+        for obs in body.get("lines") or []:
+            self.observed[id(obs)] = obs   # each, for the server can tell two things of a line
+        if "text" in body and not body["loc"]["note"].startswith("sources/"):   # where no line is a relation
+            self.texts.setdefault(note_of(body["loc"]), {}).update(dict.fromkeys(body["text"].split("\n")))
+        return ok, body
+
+    def call(self, tool, args):
+        ok, body = self.ask(tool, args)
+        if not ok:
+            raise ToolError(tool, body)
         return body
 
     def known(self, tool, args):
@@ -424,6 +434,9 @@ class Reader:
         return items, False
 
     def search(self, query, where, on=None):
+        if len(query.encode()) > MAX_QUERY:
+            self.full = True
+            return []
         args = {"query": query, "scope": ["notes"], "limit": PAGE, "verbosity": "detailed", **where}
         if on:
             args["as_of"] = on
@@ -496,7 +509,7 @@ class Reader:
                 names = {p["target"] for p in line.obs["pointers"] if p["line_id"] == pointer["line_id"]}
                 if same_id and len(names) > len(same_id) and not self.named(pointer["target"], same_id):
                     self.full = True
-        self.lines[key], self.observed[key] = line, line.obs
+        self.lines[key] = line
         return line
 
     def whole(self, loc):
@@ -514,8 +527,6 @@ class Reader:
                 continue
             text += body["text"]
             found.update((o["loc"]["lines"][0], o) for o in body.get("lines") or [])
-            self.texts[note_of(loc)] = text   # what is read counts, even if the rest cannot be
-            self.observed.update((key_of(o["loc"]), o) for o in body.get("lines") or [])
             if body.get("cut"):
                 break
             if not body["truncated"]:
@@ -563,17 +574,24 @@ class Reader:
         by_id = {}
         for line in self.lines.values():
             by_id.setdefault((line.obs["loc"]["vault"], line.obs["loc"]["line_id"]), []).append(line)
-        for o in [*self.told.values(), *self.observed.values()]:
-            for pointer in o["pointers"]:
-                for line in by_id.get((o["loc"]["vault"], pointer["line_id"]), []):
-                    if not pointer["resolved"]:   # its name can be too new for the server to know
-                        self.full |= self.may_mean(pointer["target"], line.obs["loc"])
-                    elif key_of(o["loc"]) not in map(key_of, line.into[pointer["type"]]):
-                        self.line(o["loc"])   # its own links say whether another note's line is meant
-        for name, text in self.texts.items():   # a plain line can be too new to be among the links
-            for target, at in (x for row in text.split("\n") for x in plain_pointers(row)):
-                self.full |= any(self.may_mean(target, line.obs["loc"])
-                                 for line in by_id.get((name.split(":")[0], at), []))
+        done = {}
+        while not self.full:
+            new = [o for o in [*self.told.values(), *self.observed.values()] if id(o) not in done]
+            rows = [(name, row) for name, text in self.texts.items() for row in text if (name, row) not in done]
+            if not new and not rows:
+                break
+            done.update([(id(o), o) for o in new] + [(row, None) for row in rows])
+            for o in new:   # each can lead to more reading
+                for pointer in o["pointers"]:
+                    for line in by_id.get((o["loc"]["vault"], pointer["line_id"]), []):
+                        if not pointer["resolved"]:   # its name can be too new for the server to know
+                            self.full |= self.may_mean(pointer["target"], line.obs["loc"])
+                        elif key_of(o["loc"]) not in map(key_of, line.into[pointer["type"]]):
+                            self.line(o["loc"])   # its own links say whether another note's line is meant
+            for name, row in rows:   # a plain line can be too new to be among the links
+                for target, at in plain_pointers(row):
+                    self.full |= any(self.may_mean(target, line.obs["loc"])
+                                     for line in by_id.get((name.split(":")[0], at), []))
         for line in self.lines.values():
             for key, by in line.told_by:
                 if key in self.lines and by != {k: self.lines[key].obs["author"][k] for k in by}:
@@ -607,9 +625,9 @@ class Reader:
     def knows(self, vault, name, locs=()):
         """The notes that the server finds by this title or path."""
         if (vault, name) not in self.known_as:
-            ok, body = self.client.call("read", {"vault": vault, "note": name, "max_lines": 1})
-            for loc in [*locs, *locations(body)]:   # a note may have changed since it was read
+            for loc in locs:   # a note may have changed since it was read
                 self.same(loc)
+            ok, body = self.ask("read", {"vault": vault, "note": name, "max_lines": 1})
             self.known_as[vault, name] = {
                 note_of(x) for x in ([body["loc"]] if ok else body["error"].get("candidates", []))}
         return self.known_as[vault, name]
@@ -647,8 +665,10 @@ class Reader:
                 self.written_titles[note_of(loc)] = None
                 return None
             stem = loc["note"].rsplit("/", 1)[-1].removesuffix(".md")
-            self.written_titles[note_of(loc)] = (
-                None if body.get("cut") else title_in(body["text"], not body["truncated"], stem))
+            title = None if body.get("cut") else title_in(body["text"], not body["truncated"], stem)
+            if title and "\ufffd" in title and not self.whole(loc):   # which can stand for bytes that are not UTF-8
+                title = None
+            self.written_titles[note_of(loc)] = title
         return self.written_titles[note_of(loc)]
 
     def matches(self, hit, words):
@@ -951,8 +971,6 @@ def unknown(reason, on, **more):
 
 def _answer(client, query, on, project, vault):
     reader = Reader(client)
-    if len(query.encode()) > MAX_QUERY:
-        return unknown("incomplete", on)
 
     def one(loc):
         reader.same(loc)

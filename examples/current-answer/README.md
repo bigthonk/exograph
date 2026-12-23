@@ -130,14 +130,14 @@ that line carries its own later `@effective` end date.
   day it was written.
 - A line that is no observation, such as `- contradicts [[Note#^id]]`, has no author or
   provenance. If one contradicts or replaces a line that bears on the answer, that is `unknown`,
-  even as an example in a code fence of a note that the client reads whole.
+  even as an example in a code fence, if the client reads it on the way.
 - If the server does not resolve a pointer at a line that bears on the answer, though the
   line's note has the name it gives, the answer is `unknown`. The title can be too new for the
   index. A pointer by any other name is no evidence.
 - A line whose own dates end before they start, or on the same day, never held. If it bears on
   the answer, that is `unknown`. So is a line replaced on its first day if the client cannot
   tell whether it gives that end itself (see above).
-- A line that is not UTF-8 is not trusted, so an answer that depends on one is `unknown`.
+- A line or a title that is not UTF-8 is not trusted, so an answer that depends on one is `unknown`.
 - A line whose words are edited by hand gets a new id, so older lines that point at it no
   longer do.
 - `--on` defaults to today on this machine, as the dates `exograph serve` stamps do.
@@ -170,8 +170,9 @@ text, dates and replacements of each line against the answer keys kept there, an
 five its author, provenance, source and objections too. The one endorsement among them is an
 AI's, so the client gives only its place, as a lead.
 `letters_replay.py` first checks against the server's own comparison which spellings each letter
-has, except in scripts without case. Then it writes notes with words in each spelling, and with a
-single letter in another, and checks that the client finds all of them from each, with a date too.
+has, except in scripts without case and for the letters that make a question `unknown`. Then it
+writes notes with words made of these letters, in each spelling and with a single letter in
+another, and checks that the client finds all of them from each, with a date too.
 `test_properties.py` checks six rules on random vaults of two notes, asked in whole words: adding an inference, to which no line points yet, never produces an
 answer that was not there, a line that answers alone holds and nothing disputes it, it is
 still the answer when asked for in words only it holds, no other line in effect, endorsements

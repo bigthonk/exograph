@@ -678,12 +678,12 @@ class Properties(unittest.TestCase):
         """The two notes hold the same word to the comparison, and not to the index."""
         for one, other in (("\ufb05op", "\ufb06op"), ("\u10d0", "\u1c90"), ("\u13ad\u13a0", "\uab7d\uab70"),
                            ("\u10d0b\u10d1", "\u10d0b\u1c91"), ("stop", "\u017ftop"), ("\u0432\u043e\u0434\u0430", "\u0432\u1c82\u0434\u0430"),
-                           ("\u03c3\u03bf\u03c6\u03bf\u03c2", "\u03a3\u039f\u03a6\u039f\u03a3"), ("\u0264", "\ua7cb"), ("\ua7d2", "\ua7d3")):
+                           ("\u03c3\u03bf\u03c6\u03bf\u03c2", "\u03a3\u039f\u03a6\u039f\u03a3")):
             nine = Line("fact", one + " nine", "stated", "ai", "2026-12-01", None, [])
             ten = Line("fact", other + " ten", "stated", "ai", "2026-12-02", None, [], note="m.md")
             self.assertFalse(indexed(one, ten.text) and indexed(other, nine.text), one)
             for query in (one, other):
-                self.assertEqual(ask([nine, ten], query)["state"], "unknown" if ca.uncased(query) else "disputed", ascii(query))
+                self.assertEqual(ask([nine, ten], query)["state"], "disputed", ascii(query))
 
     def test_all_spellings_are_found_by_one_rule(self):
         """The index finds no part of a word but its start. A line spelled as the index does not
@@ -726,6 +726,20 @@ class Properties(unittest.TestCase):
         over = Line("fact", "\u1c90 ten", "stated", "ai", "2026-12-02", "2026-12-04", [], note="m.md")
         answer = ask([nine, over], "\u10d0")
         self.assertEqual((answer["state"], [x["id"] for x in answer["previous"]]), ("current", [over.key]))
+
+    def test_a_letter_whose_other_case_came_late_is_not_judged(self):
+        """Whether or not this Python knows it: the server can have another Unicode version."""
+        for one, other in (("\u0264", "\ua7cb"), ("\u019b", "\ua7dc"), ("\ua7d3", "\ua7d2"), ("\U00016ea0", "\U00016ebb")):
+            for query in (one, other):
+                nine = Line("fact", "apple %s" % query, "stated", "ai", "2026-12-01", None, [])
+                self.assertEqual(ask([nine], "apple " + query)["reason"], "incomplete", ascii(query))
+                self.assertEqual(ask([nine], "apple")["state"], "current")
+
+    def test_a_title_too_long_to_search_for_is_not_judged(self):
+        class Long(Model):
+            titles = {"n.md": "x" * 4097, "m.md": "m"}
+        lines = [Line("fact", "apple", "stated", "ai", "2026-12-01", None, [], note=note) for note in ("n.md", "m.md")]
+        self.assertEqual(ca.current_answer(Long(lines), "apple", ON, waits=(), settle=0)["reason"], "incomplete")
 
     def test_a_title_spelled_as_the_index_cannot_find_leaves_the_matter_open(self):
         nine = Line("fact", "apple \u10d0 nine", "stated", "ai", "2026-12-01", None, [])
@@ -1031,8 +1045,89 @@ class Properties(unittest.TestCase):
                 answer = ca.current_answer(Same([nine, *more, ten, *rest]), "apple", ON, project="same", waits=(), settle=0)
                 parts = {part["note"]: part["answer"] for part in answer["projects"]}
                 self.assertEqual((parts["n.md"]["reason"], parts["m.md"]["state"]), ("incomplete", state))
+            # a page cut short that is asked for again, and a page read for the title only
+            for at, limit in ((30, 20), (50, 40)):
+                class Cut(Same):
+                    def read(self, args):
+                        body = super().read(args)
+                        first, last = body["loc"]["lines"]
+                        return {**body, "cut": True} if first <= at <= last < first + 2 and limit == 20 else body
+                lines = [nine, *rest[:at - 2], plain, *rest[at - 2:], ten]
+                if limit == 20:
+                    ca.NOTE_LINES, pages, ca.MAX_PAGES = 2, ca.MAX_PAGES, at // 2 + 1
+                try:
+                    answer = ca.current_answer(Cut(lines), "apple", ON, project="same", waits=(), settle=0)
+                finally:
+                    if limit == 20:
+                        ca.MAX_PAGES = pages
+                self.assertEqual([part["answer"]["state"] for part in answer["projects"]], ["unknown", "unknown"])
         finally:
             ca.NOTE_LINES = size
+
+    def test_a_pointer_that_a_check_of_pointers_shows_is_checked_too(self):
+        """The endorsement is of the equal line in o.md. To see that it is read with its whole note,
+        for its odd character, and there is a replacement too, by a name that is not resolved."""
+        nine = Line("fact", "apple ferry", "stated", "ai", "2026-12-01", None, [])
+        twin = Line("fact", "apple ferry", "stated", "ai", "2026-12-01", None, [], note="o.md")
+        lead = Line("endorsed", "apple \ufffd", "stated", "ai", "2026-12-02", None, [twin], note="m.md")
+        prose = Line("fact", "ferry", "hunch", "ai", "2026-12-30", None, [], note="m.md")
+        noon = Line("supersedes", "pear", "stated", "ai", "2026-12-02", None, [], note="m.md")
+        for target, state in (("new", "unknown"), ("nowhere", "current")):
+            class Three(Model):
+                titles = {"n.md": "new", "m.md": "m", "o.md": "o"}
+
+                def search(self, args):   # a path is a pattern, and finds the others too
+                    return super().search({k: v for k, v in args.items() if k != "path"})
+
+                def observation(self, at, line):
+                    pointer = {"type": "supersedes", "target": target, "line_id": nine.id, "resolved": False}
+                    return {**super().observation(at, line), **({"pointers": [pointer]} if line is noon else {})}
+            answer = ca.current_answer(Three([nine, twin, lead, prose, noon]), "apple ferry", ON, project="n.md", waits=(), settle=0)
+            self.assertEqual(answer["state"], state)
+
+    def test_all_that_is_read_counts_except_the_text_of_a_source(self):
+        """Contract 4.4: no line of a source is a relation or an observation."""
+        nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
+        for note, full in (("m.md", True), ("sources/m.md", False), ("sourcesm.md", True)):
+            loc = {"vault": "org", "note": note, "checksum": "x"}
+
+            class One(Model):
+                def call(self, tool, args):
+                    if args.get("note") != note:
+                        return super().call(tool, args)
+                    return True, {"loc": {**loc, "lines": [1, 1]}, "text": "# M\n- contradicts [[n#^%s]]\n" % nine.id, "truncated": False}
+            model = One([nine])
+            reader = ca.Reader(model)
+            reader.line(model.loc(nine))
+            self.assertEqual(reader.written_title(loc), "M")
+            reader.check_ends()
+            self.assertEqual(reader.full, full, note)
+
+    def test_a_line_told_of_in_two_ways_counts_in_both(self):
+        nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
+        model = Model([nine])
+        reader = ca.Reader(model)
+        reader.line(model.loc(nine))
+        for resolved in (False, True):   # and the index learns of the name in between
+            pointer = {"type": "supersedes", "target": "n", "line_id": nine.id, "resolved": resolved}
+            made = {**model.observation(1, nine), "pointers": [pointer]}
+            reader.client = type("Once", (), {"call": lambda self, tool, args: (True, {"lines": [made]})})()
+            reader.ask("read", {})
+        reader.client = model
+        reader.check_ends()
+        self.assertTrue(reader.full)
+
+    def test_a_title_that_is_not_utf8_names_no_source(self):
+        for sum_, want in ((None, "sources/a.md"), ("0" * 64, None)):
+            text = "# Rad\ufffdo\n"
+            loc = {"vault": "org", "note": "sources/a.md",
+                   "checksum": "sha256:" + (sum_ or hashlib.sha256(text.encode()).hexdigest())}
+
+            class One:
+                def call(self, tool, args):
+                    return True, {"loc": {**loc, "lines": [1, 1]}, "text": text, "truncated": False}
+            reader = ca.Reader(One())
+            self.assertEqual((reader.written_title(loc), reader.full), ("Rad\ufffdo" if want else None, not want))
 
     def test_an_endorsement_that_is_not_utf8_confirms_nothing(self):
         guess = Line("fact", "apple", "inferred", "ai", "2026-12-01", None, [])
