@@ -173,3 +173,12 @@ it('keeps unrelated address fields and free-form text out of a reference', async
   expect(new URLSearchParams(fragment).has('line')).toBe(false);
   expect(new URLSearchParams(fragment).has('as_of')).toBe(false);
 });
+
+it('keeps a category selected on a day before its first line', async () => {
+  const early = { ...view, loc: { ...view.loc, asOf: '2000-01-01', line: null } };
+  const fragment = await reference(early, 'hosted', [focus.vault]);
+  const api = graphClient({ world, session });
+  const restored = await resolveView(fragment, api, session, signal);
+  expect(restored.filters.categories).toEqual(early.filters.categories);
+  expect(restored.loc.asOf).toBe(early.loc.asOf);
+});

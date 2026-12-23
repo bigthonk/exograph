@@ -8,7 +8,7 @@ import { graphClient, quietCanvas, renderApp } from '../atlas/test-helpers';
 import { LINES, NOTE_TEXT, withSession } from '../provenance/testing';
 import { SESSION } from '../test/fixtures';
 import { bookmarks, save } from './bookmarks';
-import { MAX_PINS } from './reference';
+import { MAX_PINS, reference } from './reference';
 import { SavedViews } from './SavedViews';
 import { NO_FILTERS } from '../atlas/model';
 import { readAtlasLocation } from '../atlas/url';
@@ -199,3 +199,28 @@ it('limits pinning while keeping the existing pins usable', async () => {
   await user.click(screen.getByRole('button', { name: 'Unpin eng / note-0.md' }));
   expect(pin).toBeEnabled();
 });
+
+it('does not fetch the old neighbourhood again when a pin evicts its vault', async () => {
+  const large = makeFixtureWorld(SESSION.vaults.read, 5000);
+  for (const vault of large.vaults) vault.notes = vault.notes.slice(0, 1200);
+  const x = large.vaults[0]?.notes[0];
+  const y = large.vaults[1]?.notes[0];
+  if (!x || !y) throw new Error('Missing vault');
+  const loc = readAtlasLocation(new URLSearchParams({ vault: x.vault, note: x.path }));
+  const fragment = await reference(
+    { loc, filters: NO_FILTERS, pins: [y], centre: x },
+    SESSION.mode,
+    [],
+  );
+  save(SESSION, 'Neighbourhood', fragment);
+  const api = graphClient({ world: large, tools });
+  const user = userEvent.setup();
+  const item = bookmarks(SESSION)[0];
+  if (!item) throw new Error('Missing bookmark');
+  renderApp(api, '/atlas#bookmark=' + item.id);
+  await screen.findByRole('heading', { name: x.title }, { timeout: 5000 });
+  api.graphCalls.length = 0;
+  await user.click(screen.getByRole('button', { name: `${y.vault} / ${y.path}` }));
+  await screen.findByRole('heading', { name: y.title }, { timeout: 5000 });
+  expect(api.graphCalls.some((q) => q.vault === x.vault)).toBe(false);
+}, 15000);

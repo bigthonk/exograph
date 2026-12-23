@@ -240,9 +240,9 @@ export class UiServer extends Server {
   }
 }
 
-export async function startUi(root: string, person: string): Promise<UiServer> {
+export async function startUi(root: string, person: string, port = '0'): Promise<UiServer> {
   const { child, match, log } = await start(
-    ['ui', '--root', root, '--as', person, '--port', '0'],
+    ['ui', '--root', root, '--as', person, '--port', port],
     /open this link to use the UI: (http:\/\/127\.0\.0\.1:\d+)\/#token=(\S+)/,
   );
   const server = new UiServer(child, match[1] ?? '', match[2] ?? '', person);

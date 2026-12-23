@@ -1,5 +1,5 @@
 // The same origin, two authenticated readers and a bookmark on one browser.
-import { issue, startHosted } from './support/exograph.ts';
+import { issue, startHosted, startUi } from './support/exograph.ts';
 import { expect, expectAccessible, open, test } from './support/test.ts';
 import { ALICE_SECRETS, HANDBOOK } from './support/vaults.ts';
 
@@ -25,8 +25,14 @@ test('a shared Atlas reference reopens only what this reader may see', async ({ 
     const line = new URL(page.url()).searchParams.get('line');
     if (!line) throw new Error('Missing focused line');
     await page.getByLabel('View name').fill('Private project label');
+    await page.getByLabel('View name').press('Escape');
+    expect(new URL(page.url()).searchParams.get('line')).toBe(line);
     await page.getByRole('button', { name: 'Save view' }).click();
     await expect(page.getByRole('link', { name: 'Private project label' })).toBeVisible();
+    const bookmark = await page
+      .getByRole('link', { name: 'Private project label' })
+      .getAttribute('href');
+    if (!bookmark) throw new Error('Missing bookmark link');
     await page.reload();
     await page.getByText('Saved views', { exact: true }).click();
     await page.getByRole('link', { name: 'Private project label' }).click();
@@ -71,7 +77,7 @@ test('a shared Atlas reference reopens only what this reader may see', async ({ 
     ).toHaveCount(1);
     await expect(reader.locator('body')).not.toContainText('Private project label');
     await expect(reader.locator('body')).not.toContainText('vendors.md');
-    await reader.goto(hosted.origin + '/atlas#bookmark=removed');
+    await reader.goto(new URL(bookmark, hosted.origin).href);
     await expect(reader.getByText(/could not be opened/)).toBeVisible();
     await expect(reader.getByRole('button', { name: 'Try again' })).toHaveCount(0);
     await expectAccessible(reader, 'unavailable bookmark');
@@ -86,15 +92,33 @@ test('on a phone the vault panel can pin an open note and reopen its bookmark', 
   world,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await open(page, world.alice, `/atlas?vault=org&note=${HANDBOOK.path}`);
-  await expect(page.getByRole('heading', { name: HANDBOOK.title })).toBeVisible();
-  await page.getByRole('button', { name: 'Vaults', exact: true }).click();
-  await page.getByText('Saved views', { exact: true }).click();
-  await page.getByRole('button', { name: 'Pin selected note' }).click();
-  await page.getByLabel('View name').fill('Team policy');
-  await page.getByRole('button', { name: 'Save view' }).click();
-  await page.getByRole('link', { name: 'Team policy' }).click();
-  await expect(page.getByRole('heading', { name: HANDBOOK.title })).toBeVisible();
-  await page.getByRole('button', { name: 'Vaults', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Unpin selected note' })).toBeVisible();
+  let server = await startUi(world.root, 'person:alice');
+  try {
+    await open(page, server, `/atlas?vault=org&note=${HANDBOOK.path}`);
+    await expect(page.getByRole('heading', { name: HANDBOOK.title })).toBeVisible();
+    await page.getByRole('button', { name: 'Vaults', exact: true }).click();
+    await page.getByText('Saved views', { exact: true }).click();
+    await page.getByRole('button', { name: 'Pin selected note' }).click();
+    await page.getByLabel('View name').fill('Team policy');
+    await page.getByRole('button', { name: 'Save view' }).click();
+    await expect(page.getByRole('link', { name: 'Team policy' })).toBeVisible();
+    await page.goto('about:blank');
+    const port = new URL(server.origin).port;
+    await server.stop();
+    server = await startUi(world.root, 'person:alice', port);
+    await open(page, server);
+    await page.getByRole('button', { name: 'Vaults', exact: true }).click();
+    await page.getByText('Saved views', { exact: true }).click();
+    await page.getByRole('link', { name: 'Team policy' }).click();
+    await expect(page.getByRole('heading', { name: HANDBOOK.title })).toBeVisible();
+    await page.getByRole('button', { name: 'Vaults', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Unpin selected note' })).toBeVisible();
+    await page.getByRole('tree').getByText(HANDBOOK.title, { exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Vaults', exact: true })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+  } finally {
+    await server.stop();
+  }
 });

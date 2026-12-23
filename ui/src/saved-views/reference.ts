@@ -176,9 +176,11 @@ async function resolveOnce(
       ) {
         signal.throwIfAborted();
         pagesLeft--;
+        // Paths are current at every date. Look up category names across
+        // all lines, including when the saved day has zero matching lines.
         const page = await api.get(
           'graph',
-          { ...date, vault: name, ...(cursor ? { cursor } : {}) },
+          { vault: name, ...(cursor ? { cursor } : {}) },
           { signal },
         );
         const listing = page.vaults.find((v) => v.id === name);

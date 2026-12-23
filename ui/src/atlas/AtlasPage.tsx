@@ -290,9 +290,30 @@ function LiveAtlas({ restored }: { restored: Restored | null }) {
     else store.ensureVault(focusedVault, keep);
   }, [focusedVault, focusedHeld, filters.folder, counts, store, keep]);
   useEffect(() => {
-    if (restored?.centre && focus?.set === null && overview)
+    // A neighbourhood can survive clearing its note. Only that detached
+    // centre needs a separate load, and only while opening this entry.
+    if (
+      restored?.centre &&
+      openedAt === location.key &&
+      !selectedKey &&
+      !centre &&
+      focus?.set === null &&
+      overview &&
+      restored.centre.vault !== focusedVault
+    )
       store.ensureVault(restored.centre.vault, keep);
-  }, [restored, focus, overview, store, keep]);
+  }, [
+    restored,
+    openedAt,
+    location.key,
+    selectedKey,
+    centre,
+    focusedVault,
+    focus,
+    overview,
+    store,
+    keep,
+  ]);
   // A vault listed for one folder is listed whole again once that folder filter no
   // longer applies to it (another vault focused, or the filter cleared).
   useEffect(() => {
@@ -494,12 +515,13 @@ function LiveAtlas({ restored }: { restored: Restored | null }) {
   }, [overlayOpen]);
 
   const onFocusRow = useCallback(
-    (row: TreeRow, fromKeyboard: boolean) => {
+    (row: TreeRow, fromKeyboard: boolean, clicked = false) => {
       setFocusId(row.id);
       if (fromKeyboard) setFocusRequest((n) => n + 1);
       const how = fromKeyboard ? 'replace' : 'push';
       const folder = row.kind === 'vault' ? null : (row.folder ?? null) || null;
       if (row.kind === 'note' && row.key) {
+        if (clicked) setPanelOpen(false);
         // Brought into view now if drawn; else by the effect above once its vault is.
         if (scene.notes.has(row.key)) revealed.current = row.key;
         update({ vault: row.vault, folder, note: row.note?.path ?? null, line: null }, how);
@@ -798,10 +820,16 @@ function LiveAtlas({ restored }: { restored: Restored | null }) {
           }}
           categoryVaults={() => {
             const ids = new Set<string>();
+            const missing = new Set(filters.categories);
+            if (!missing.size) return [];
             for (const { note } of scene.notes.values()) {
-              if (note.categories.some((c) => filters.categories.has(c))) ids.add(note.vault);
+              for (const c of note.categories) {
+                if (filters.categories.has(c)) ids.add(note.vault);
+                missing.delete(c);
+              }
             }
-            return [...ids];
+            // A scrub or an eviction can hide all witnesses to a category.
+            return missing.size ? readable : [...ids];
           }}
           onSelect={({ vault, path }) => {
             setPanelOpen(false);
@@ -976,6 +1004,8 @@ function LiveAtlas({ restored }: { restored: Restored | null }) {
               variant="ghost"
               onClick={() => {
                 setDismissed(true);
+                if (vaultButton.current?.offsetWidth) vaultButton.current.focus();
+                else document.getElementById('atlas-saved-views')?.focus();
               }}
             >
               Dismiss

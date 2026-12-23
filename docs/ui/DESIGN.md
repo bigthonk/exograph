@@ -657,7 +657,8 @@ Filters hide notes; they do not change layout.
 Open Saved views above the vault tree, pin up to twelve notes, then name and
 save the view. The bookmark keeps the filters, selection, neighbourhood, time
 and Live setting. It belongs to this browser profile, origin, mode and caller
-chain. Return on the same port and root after restart. Reusing the same
+chain. The actor, chain and bookmark names stay in browser storage after sign-out.
+Return on the same port and root after restart. Reusing the same
 origin for a different root can show the same bookmark names and match the
 same paths there. Removing a bookmark leaves the
 vault alone. The name is stored on this device, so choose one suitable for
@@ -1212,6 +1213,8 @@ Nothing in the product depends on motion to be understood.
 - Atlas toolbar buttons: "Pan left", "Pan right", "Pan up", "Pan down",
   "Zoom in", "Zoom out", "Fit the atlas".
 - Filters panel: region name "Atlas filters".
+- Saved views: "View name", "Pinned notes", "Local bookmarks" and, on
+  hosted servers, "View reference".
 - Live toggle: "Live firing", `aria-pressed`.
 - Trace drawer: `role="log"`, name "Live trace". Pause: "Pause the live
   trace". Replay: "Replay this session".
@@ -1680,7 +1683,8 @@ failures stay 401, 413, 415, 429 and 503.
 - Do not offer a write while `as_of` is set.
 - Do not send `provenance` other than `stated` from the UI.
 - Keep the content security policy in section 14.
-- Tests cover: contrast of the token sheet, palette keyboard, focus
+- Tests cover: Atlas bookmark restart and sharing across readers,
+  contrast of the token sheet, palette keyboard, focus
   restore, atlas level of detail at 1,000 notes, scrubber disabling
   writes, composer sending `#stated` and `expected_checksum`, event
   filtering, and the empty, loading and error states of each view.

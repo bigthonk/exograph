@@ -155,7 +155,10 @@ export function SavedViews({ view, categoryVaults, onSelect, restored, ready }: 
   }
   return (
     <details open={restored} className="border-b border-line text-sm">
-      <summary className="cursor-pointer px-4 py-3 font-semibold hover:bg-surface-2">
+      <summary
+        id="atlas-saved-views"
+        className="cursor-pointer px-4 py-3 font-semibold hover:bg-surface-2"
+      >
         Saved views
       </summary>
       <div className="flex flex-col gap-2 px-3 pb-3">
@@ -212,6 +215,9 @@ export function SavedViews({ view, categoryVaults, onSelect, restored, ready }: 
           <label htmlFor="atlas-view-name">View name</label>
           <input
             id="atlas-view-name"
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') event.stopPropagation();
+            }}
             className="h-8 rounded-md border border-line-control bg-surface-2 px-2"
             value={name}
             maxLength={80}
@@ -230,8 +236,9 @@ export function SavedViews({ view, categoryVaults, onSelect, restored, ready }: 
           ) : null}
         </form>
         <p className="text-fg-muted">
-          Bookmarks stay in this browser. Use the same root and port. Other roots on this origin can
-          show the same names.
+          Bookmarks stay in this browser.{' '}
+          {session.mode === 'local' ? 'Use the same root and port.' : 'Return on the same server.'}{' '}
+          Other roots on this origin can show the same names.
         </p>
         {items ? (
           <ul aria-label="Local bookmarks">
