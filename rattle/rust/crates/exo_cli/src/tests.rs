@@ -4,6 +4,7 @@
 //! The comparisons with the reference binary are in `tests/reference.rs`, which only
 //! cargo builds.
 
+use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -18,6 +19,7 @@ use crate::fit::{ANSWER_MAX_BYTES, fit_answer};
 use crate::init::{InitEnv, InitOptions, init, open_root};
 use crate::run::{EXIT_FAILED, EXIT_OK, EXIT_USAGE, Platform, run_main};
 use crate::serve::{HttpServer, Log, NoSignals, Shutdown, serve_stdio};
+use crate::status::VERSION;
 use crate::tools::{NoTools, SessionInfo, ToolSet, ToolSource};
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -276,7 +278,7 @@ fn help_and_version() {
         assert_eq!((ran.code, ran.out.as_str(), ran.err.as_str()), (EXIT_OK, USAGE, ""));
     }
     let ran = run(&["--version"]);
-    assert_eq!((ran.code, ran.out.as_str(), ran.err.as_str()), (EXIT_OK, "exograph 0.1.0\n", ""));
+    assert_eq!((ran.code, ran.out.as_str(), ran.err.as_str()), (EXIT_OK, format!("exograph {VERSION}\n").as_str(), ""));
     // The usage text names every command and ends with a line end.
     assert!(USAGE.starts_with("exograph: an MCP-first, code-aware memory engine\n\nUsage:\n"));
     assert!(USAGE.ends_with("--agent <name> means --as agent:<name>.\n"));
@@ -462,12 +464,12 @@ fn init_names_and_repositories() {
 
 /// A runner that records what it was asked to run and answers as it was told.
 struct Recorder {
-    ran: Vec<(PathBuf, Vec<String>)>,
+    ran: Vec<(PathBuf, Vec<OsString>)>,
     answer: Result<RunOutput, String>,
 }
 
 impl Runner for Recorder {
-    fn run(&mut self, program: &Path, args: &[String]) -> Result<RunOutput, String> {
+    fn run(&mut self, program: &Path, args: &[OsString]) -> Result<RunOutput, String> {
         self.ran.push((program.to_path_buf(), args.to_vec()));
         self.answer.clone()
     }
@@ -715,7 +717,12 @@ fn json(text: &str) -> Value {
     exo_json::parse(text).unwrap()
 }
 
-const DAN_STATUS: &str = "{\n  \"repos\": [],\n  \"server\": {\n    \"agent\": \"claude-code\",\n    \"chain\": [\n      \"person:dan\",\n      \"agent:claude-code\"\n    ],\n    \"identity_trust\": \"local\",\n    \"principal\": \"dan\",\n    \"role\": \"reader\",\n    \"schema\": 1,\n    \"vaults\": [\n      \"agent/claude-code\",\n      \"agent/claude-desktop\",\n      \"agent/codex\",\n      \"agent/cursor\",\n      \"org\",\n      \"person/dan\"\n    ],\n    \"version\": \"0.1.0\",\n    \"write_vaults\": [\n      \"person/dan\",\n      \"org\"\n    ]\n  },\n  \"totals\": {\n    \"behind\": 0,\n    \"max_lag_seconds\": 0,\n    \"repos\": 0\n  },\n  \"vault\": {\n    \"defects\": 0,\n    \"drifted\": 0,\n    \"lines\": 0,\n    \"notes\": 0,\n    \"rejected_authors\": 0,\n    \"skipped\": {\n      \"oversize\": 0,\n      \"unreadable\": 0\n    }\n  }\n}\n";
+/// `{version}` stands for [`VERSION`].
+const DAN_STATUS: &str = "{\n  \"repos\": [],\n  \"server\": {\n    \"agent\": \"claude-code\",\n    \"chain\": [\n      \"person:dan\",\n      \"agent:claude-code\"\n    ],\n    \"identity_trust\": \"local\",\n    \"principal\": \"dan\",\n    \"role\": \"reader\",\n    \"schema\": 1,\n    \"vaults\": [\n      \"agent/claude-code\",\n      \"agent/claude-desktop\",\n      \"agent/codex\",\n      \"agent/cursor\",\n      \"org\",\n      \"person/dan\"\n    ],\n    \"version\": \"{version}\",\n    \"write_vaults\": [\n      \"person/dan\",\n      \"org\"\n    ]\n  },\n  \"totals\": {\n    \"behind\": 0,\n    \"max_lag_seconds\": 0,\n    \"repos\": 0\n  },\n  \"vault\": {\n    \"defects\": 0,\n    \"drifted\": 0,\n    \"lines\": 0,\n    \"notes\": 0,\n    \"rejected_authors\": 0,\n    \"skipped\": {\n      \"oversize\": 0,\n      \"unreadable\": 0\n    }\n  }\n}\n";
+
+fn dan_status() -> String {
+    DAN_STATUS.replace("{version}", VERSION)
+}
 
 #[test]
 fn call_status_prints_what_the_reference_prints() {
@@ -724,7 +731,7 @@ fn call_status_prints_what_the_reference_prints() {
     // The text below is the reference binary's output for the same root and flags.
     let ran = run(&["call", "--root", &shown, "--as", "agent:claude-code", "--for", "person:dan", "status"]);
     assert_eq!((ran.code, ran.err.as_str()), (EXIT_OK, ""));
-    assert_eq!(ran.out, DAN_STATUS);
+    assert_eq!(ran.out, dan_status());
 
     let ran = run(&["call", "--root", &shown, "--as", "agent:claude-code", "--for", "person:dan", "status", "{\"verbosity\":\"detailed\"}"]);
     let detailed = json(&ran.out);
@@ -940,11 +947,11 @@ fn a_stdio_session_through_the_command() {
     let answers = lines(ran.out.as_bytes());
     assert_eq!(answers.len(), 3);
     assert_eq!(answers[0].pointer("/result/serverInfo/name").unwrap().as_str(), Some("exograph"));
-    assert_eq!(answers[0].pointer("/result/serverInfo/version").unwrap().as_str(), Some("0.1.0"));
+    assert_eq!(answers[0].pointer("/result/serverInfo/version").unwrap().as_str(), Some(VERSION));
     assert_eq!(answers[0].pointer("/result/protocolVersion").unwrap().as_str(), Some("2025-06-18"));
     assert_eq!(answers[1].pointer("/result/tools").unwrap().as_array().unwrap().len(), 8);
     let body = answers[2].pointer("/result/structuredContent").unwrap();
-    assert_eq!(format!("{}\n", exo_json::to_string_pretty(body)), DAN_STATUS);
+    assert_eq!(format!("{}\n", exo_json::to_string_pretty(body)), dan_status());
 }
 
 #[test]
@@ -982,7 +989,7 @@ fn a_stdio_session_in_process() {
     let body = status.pointer("/result/structuredContent").unwrap();
     let mut concise = body.clone();
     concise.as_object_mut().unwrap().remove("author");
-    assert_eq!(format!("{}\n", exo_json::to_string_pretty(&concise)), DAN_STATUS);
+    assert_eq!(format!("{}\n", exo_json::to_string_pretty(&concise)), dan_status());
     assert_eq!(body.pointer("/author/harness").unwrap().as_str(), Some("test-client 1.2"));
     assert_eq!(body.pointer("/author/harness_trust").unwrap().as_str(), Some("client-reported"));
     assert_eq!(

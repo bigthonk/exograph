@@ -144,6 +144,15 @@ impl Log for StderrLog {
 /// `std::signal::Signals`, which must be made before any thread starts. So the value
 /// is made by `main` and handed in. See NOTES.md, "Signals".
 pub trait Shutdown: Send + 'static {
+    /// Starts to listen, before the server starts any work a stop must clean up: what
+    /// asks from now on is told by [`Shutdown::wait`] instead of ending the process.
+    /// [`serve_http`] calls it, once; [`HttpServer::run`] does not, so whoever calls that
+    /// one calls this first. No other command does, so that a signal ends them on the
+    /// spot. Nothing to do by default.
+    fn listen(&mut self) -> Result<()> {
+        Ok(())
+    }
+
     /// Blocks until the server should stop, and gives the name of what asked, such as
     /// `SIGTERM`. `None` when nothing will ever ask: the server then runs until the
     /// process is killed.
@@ -370,6 +379,7 @@ impl<S: ToolSource, L: Log> HttpServer<S, L> {
         let local = self.server.local_addr();
         let source = &self.hosted.host().source;
         source.start_serving(&self.root_dir, &self.config);
+        source.start_hosting(&self.root_dir, &self.config);
         let role = source.open(&self.root_dir, &self.config).role();
         self.hosted.host().log.line(&format!(
             "serving {} as {role} over HTTP at http://{local}/mcp",
@@ -399,6 +409,8 @@ impl<S: ToolSource, L: Log> HttpServer<S, L> {
 
         self.server.serve(exo_http::Config::contract(self.allow_remote), self.hosted.clone());
 
+        // First: no write may begin from here on.
+        self.hosted.host().source.stop_hosting();
         *lock(&over.done) = true;
         over.changed.notify_all();
         let _ = timer.join();
@@ -430,6 +442,9 @@ pub fn serve_http<S: ToolSource, L: Log, D: Shutdown>(
     log: L,
     shutdown: D,
 ) -> Result<()> {
+    let mut shutdown = shutdown;
+    // First, as the reference does: from here on a stop is a clean one.
+    shutdown.listen()?;
     let server = HttpServer::bind(root_dir, config, addr, allow_remote, allowed, source, log)?;
     server.run(shutdown);
     Ok(())

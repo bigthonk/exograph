@@ -226,7 +226,7 @@ pub struct RunOutput {
 /// on a platform that can start a program gives its own.
 pub trait Runner {
     /// Runs `program` with `args`. `Err` says why it could not be started.
-    fn run(&mut self, program: &Path, args: &[String]) -> Result<RunOutput, String>;
+    fn run(&mut self, program: &Path, args: &[OsString]) -> Result<RunOutput, String>;
 }
 
 /// The runner of a build that cannot start a program: every run fails, and `init`
@@ -238,7 +238,7 @@ pub struct NoRunner;
 pub const NO_RUNNER: &str = "this build of exograph cannot start another program";
 
 impl Runner for NoRunner {
-    fn run(&mut self, _program: &Path, _args: &[String]) -> Result<RunOutput, String> {
+    fn run(&mut self, _program: &Path, _args: &[OsString]) -> Result<RunOutput, String> {
         Err(NO_RUNNER.to_string())
     }
 }
@@ -275,14 +275,14 @@ pub fn register<R: Runner>(client: Client, launch: &Launch, env: &Env, runner: &
 }
 
 /// The arguments of `<command> mcp add`: `args`, then the launch line word by word.
-pub fn command_args(args: &[&str], launch: &Launch) -> Vec<String> {
+pub fn command_args(args: &[&str], launch: &Launch) -> Vec<OsString> {
     let mut all = Vec::with_capacity(args.len().saturating_add(launch.args.len()).saturating_add(1));
     for arg in args {
-        all.push(arg.to_string());
+        all.push(OsString::from(*arg));
     }
-    all.push(launch.command.to_string_lossy().into_owned());
+    all.push(launch.command.clone().into_os_string());
     for arg in &launch.args {
-        all.push(arg.clone());
+        all.push(OsString::from(arg));
     }
     all
 }

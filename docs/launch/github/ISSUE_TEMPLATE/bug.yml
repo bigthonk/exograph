@@ -1,0 +1,39 @@
+name: Bug report
+description: Show how to reproduce a problem with Exograph.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue will be public. For security problems, stop here and follow the
+        [private reporting policy](https://github.com/bigthonk/exograph/blob/main/SECURITY.md).
+        Use invented data or a public repository. Remove tokens, private notes,
+        machine names and personal paths from all examples and output.
+  - type: input
+    id: build
+    attributes:
+      label: Exograph version and installation method
+      description: Include the output of `exograph --version` and the commit if built from source.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Operating system and client
+      description: Include the client version and connection type if relevant.
+      placeholder: Linux arm64, CLI
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Start from an empty root if possible. Include a minimal public or synthetic example.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual results
+      description: What did you expect, and what happened instead?
+    validations:
+      required: true

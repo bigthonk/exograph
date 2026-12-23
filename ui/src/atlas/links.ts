@@ -55,6 +55,7 @@ export function supersedesAt(
   scene: Scene,
   key: string,
   links: readonly Link[],
+  selectedLine: string | null = null,
 ): { edges: SceneEdge[]; items: Replacement[] } {
   const edges = new Map<string, SceneEdge>();
   const items = new Map<string, Replacement>();
@@ -77,6 +78,9 @@ export function supersedesAt(
     if (!items.has(item)) {
       items.set(item, { direction, vault: other.vault, note: other.note, lineId, target });
     }
+    // Keep both directions in the note summary. Light only this line's steps on the map.
+    const here = direction === 'replaces' ? link.from : link.to;
+    if (selectedLine && here.line_id !== selectedLine) continue;
     if (from.note && to.note && !edges.has(`${fromKey}\u0000${toKey}`)) {
       edges.set(`${fromKey}\u0000${toKey}`, {
         kind: 'supersedes',

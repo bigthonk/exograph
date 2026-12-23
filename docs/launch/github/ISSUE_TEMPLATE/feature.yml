@@ -1,0 +1,31 @@
+name: Feature request
+description: Describe a question Exograph cannot answer yet.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue will be public. For security problems, stop here and follow the
+        [private reporting policy](https://github.com/bigthonk/exograph/blob/main/SECURITY.md).
+        Use invented data or a public repository. Omit tokens, private notes,
+        machine names and personal paths. See the [contribution guide](https://github.com/bigthonk/exograph/blob/main/CONTRIBUTING.md).
+  - type: textarea
+    id: goal
+    attributes:
+      label: What are you trying to do?
+      description: Describe the workflow and where it breaks down today.
+    validations:
+      required: true
+  - type: textarea
+    id: question
+    attributes:
+      label: What question does Exograph get wrong?
+      description: Give a small example, the exact question and the result you get now.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: How would we know it works?
+      description: Give the expected answer and how to check it against your example.
+    validations:
+      required: true

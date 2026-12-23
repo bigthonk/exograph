@@ -619,6 +619,88 @@ fn a_server_that_is_stopping() {
     assert!(fixture.hosted.wait_idle(Duration::from_millis(10)));
 }
 
+/// A stop waits for a call until its answer has been written, which is when the
+/// transport drops the stream, and a request it did not count is not served.
+#[test]
+fn a_stop_waits_for_the_answers_and_lets_no_request_in_behind_it() {
+    let fixture = fixture();
+    let session = fixture.open();
+    let auth = fixture.auth();
+    let headers = [("Authorization", auth.as_str()), ACCEPT, JSON, ("Mcp-Session-Id", session.as_str())];
+    let body = br#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"status","arguments":{}}}"#;
+    let admitted = || {
+        let bytes = request_bytes("POST", "/mcp", &headers, body);
+        let (request, _) = exo_http::parse::parse_request(&bytes, Limits::standard(), usize::MAX).unwrap().unwrap();
+        match fixture.hosted.admit(&request.head, peer()) {
+            Admission::Accept { ticket, .. } => (ticket, request),
+            Admission::Reject(response) => panic!("{}", response.status),
+        }
+    };
+    let (ticket, request) = admitted();
+    let Body::Events(mut call) = fixture.hosted.handle(ticket, request, peer()).body else { panic!() };
+    let (late, late_request) = admitted();
+    let bytes = request_bytes("POST", "/credential/exchange", &headers[..1], br#"{"agent":"helper"}"#);
+    let (exchange, _) = exo_http::parse::parse_request(&bytes, Limits::standard(), usize::MAX).unwrap().unwrap();
+    let Admission::Accept { ticket: exchange_ticket, .. } = fixture.hosted.admit(&exchange.head, peer()) else { panic!() };
+
+    let hosted = fixture.hosted.clone();
+    let server = exo_http::Server::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let stopper = server.stopper();
+    let stopping = std::thread::spawn(move || hosted.shutdown(&stopper));
+    let line = "waiting up to 35 seconds for 1 running tool call(s) to finish".to_string();
+    let asked = Instant::now();
+    while !fixture.logged().contains(&line) {
+        assert!(asked.elapsed() < Duration::from_secs(20), "{:?}", fixture.logged());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // Admitted before the stop, and handled after it began.
+    let refused = fixture.hosted.handle(late, late_request, peer());
+    assert_eq!(refused.status, 503);
+    assert!(matches!(refused.body, Body::Full(bytes) if bytes == b"the server is stopping"));
+    assert_eq!(fixture.hosted.handle(exchange_ticket, exchange, peer()).status, 503);
+
+    assert!(matches!(call.next(Duration::ZERO), Next::Event(_)), "the priming event");
+    assert!(matches!(call.next(Duration::ZERO), Next::Event(_)), "the call runs during the stop");
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(!stopping.is_finished(), "the answer is not written yet");
+    assert_eq!(call.next(Duration::ZERO), Next::End);
+    drop(call);
+    assert!(stopping.join().unwrap());
+    assert!(!fixture.logged().iter().any(|line| line.contains("still running")), "{:?}", fixture.logged());
+}
+
+/// A call that outlasts the grace is left behind with a line that says so. Another
+/// request is waited for too, but no line calls it a tool call.
+#[test]
+fn a_stop_leaves_a_call_that_outlasts_the_grace() {
+    let lines = &["waiting up to 0 seconds for 1 running tool call(s) to finish", "1 tool call(s) still running; a write among them that has not begun will not be made"][..];
+    for (method, said) in [("tools/call", lines), ("tools/list", &[][..]), ("server/discover", &[][..])] {
+        let fixture = fixture();
+        let session = fixture.open();
+        let auth = fixture.auth();
+        let mut headers = vec![("Authorization", auth.as_str()), ACCEPT, JSON];
+        let mut body = format!(r#"{{"jsonrpc":"2.0","id":2,"method":"{method}","params":{{"name":"status","arguments":{{}}}}}}"#);
+        if method == "server/discover" {
+            // One that stands alone, outside any session.
+            body = format!(r#"{{"jsonrpc":"2.0","id":2,"method":"{method}","params":{{{}}}}}"#, super::session::META_2026);
+            headers.push(("MCP-Protocol-Version", "2026-07-28"));
+            headers.push(("Mcp-Method", method));
+        } else {
+            headers.push(("Mcp-Session-Id", session.as_str()));
+        }
+        let bytes = request_bytes("POST", "/mcp", &headers, body.as_bytes());
+        let (request, _) = exo_http::parse::parse_request(&bytes, Limits::standard(), usize::MAX).unwrap().unwrap();
+        let Admission::Accept { ticket, .. } = fixture.hosted.admit(&request.head, peer()) else { panic!("{method}") };
+        // The response is held, not read: its answer is never written.
+        let held = fixture.hosted.handle(ticket, request, peer());
+        assert_eq!(held.status, 200, "{method}");
+        let server = exo_http::Server::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        assert!(!fixture.hosted.shutdown_within(&server.stopper(), Duration::from_millis(20)), "{method}");
+        assert_eq!(fixture.logged(), said, "{method}");
+        drop(held);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Over loopback
 // ---------------------------------------------------------------------------

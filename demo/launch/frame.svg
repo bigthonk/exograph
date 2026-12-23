@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720">
+  <rect width="1280" height="720" fill="#102e30"/>
+  <g font-family="DejaVu Sans" fill="#fff8e7">
+    <path d="M65 68 88 44 111 68" fill="none" stroke="#81e2c4" stroke-width="4"/>
+    <circle cx="65" cy="68" r="8" fill="#81e2c4"/>
+    <circle cx="88" cy="44" r="8" fill="#81e2c4"/>
+    <circle cx="111" cy="68" r="8" fill="#ffbe72"/>
+    <text x="136" y="72" font-size="38" font-weight="bold" letter-spacing="-1">Exograph</text>
+    <text x="1216" y="68" text-anchor="end" font-size="25" fill="#c2dfd8">$label · Unshipped UI</text>
+    <path d="M64 108H1216" stroke="#497271" stroke-width="3"/>
+    <path d="M64 108H$progress" stroke="#81e2c4" stroke-width="5"/>
+    <text x="60" y="207" font-weight="bold" font-size="66" letter-spacing="-2">$headline</text>
+    <text x="1216" y="197" text-anchor="end" font-size="26" fill="#c2dfd8"
+          font-family="DejaVu Sans Mono">$step</text>
+
+    <rect x="64" y="254" width="1152" height="292" rx="16" fill="#193e40"/>
+    <path d="M68 274V526" stroke="$accent" stroke-width="8" stroke-linecap="round"/>
+    <text x="110" y="316" font-size="27" fill="$accent" font-weight="bold">$speaker</text>
+    <text x="1170" y="316" font-size="25" text-anchor="end"
+          font-family="DejaVu Sans Mono" fill="$accent">$tag</text>
+    <text x="108" y="398" font-size="$size" font-weight="bold" letter-spacing="-1">$quote</text>
+    <path d="M110 449H1170" stroke="#497271" stroke-width="2"/>
+    <text x="110" y="508" font-size="28" fill="#c2dfd8" font-family="DejaVu Sans Mono">$detail</text>
+
+    <g text-anchor="middle" font-size="34">
+      <text x="640" y="618">$first</text>
+      <text x="640" y="666">$second</text>
+    </g>
+  </g>
+</svg>
