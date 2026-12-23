@@ -29,8 +29,10 @@
 #![allow(clippy::never_loop)]
 #![allow(clippy::manual_flatten)]
 
+mod api;
 pub mod args;
 pub mod clients;
+mod events;
 pub mod fit;
 pub mod init;
 pub mod run;

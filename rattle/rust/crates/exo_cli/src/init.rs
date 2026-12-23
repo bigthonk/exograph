@@ -125,6 +125,10 @@ pub fn new_person(name: Option<&str>, env: &InitEnv) -> Result<String> {
 /// The person an existing root is used as: `--name`, else its one person, else the
 /// person named after the login name.
 pub fn existing_person(root: &OpenRoot, name: Option<&str>, env: &InitEnv) -> Result<String> {
+    select_person(root, name, || login_person(env), "--name")
+}
+
+pub(crate) fn select_person(root: &OpenRoot, name: Option<&str>, login: impl FnOnce() -> Option<String>, flag: &str) -> Result<String> {
     let people = &root.config.people;
     if let Some(name) = name {
         if people.contains_key(name) {
@@ -137,7 +141,7 @@ pub fn existing_person(root: &OpenRoot, name: Option<&str>, env: &InitEnv) -> Re
             return Ok(person.clone());
         }
     }
-    if let Some(login) = login_person(env) {
+    if let Some(login) = login() {
         if people.contains_key(&login) {
             return Ok(login);
         }
@@ -154,7 +158,7 @@ pub fn existing_person(root: &OpenRoot, name: Option<&str>, env: &InitEnv) -> Re
     }
     Err(Error::invalid(
         "name",
-        format!("say which person you are with --name: {} names {names}", root.config_path().display()),
+        format!("say which person you are with {flag}: {} names {names}", root.config_path().display()),
     ))
 }
 

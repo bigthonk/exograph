@@ -460,6 +460,12 @@ cannot show the order, and adding `"cut"` sorts the top object anyway. `differen
 Behaviour is the twin's unless listed here. The differential tests and the ported
 tests check it.
 
+- Only the Rust dialect has the Brain Inspector (#350). The native parser has
+  neither `ui` nor `serve --http ... --ui`. Shared server cases require the
+  twin's `ui` flag to be false. In-process tests substitute the native usage
+  text only for a complete copy of the twin's usage suffix. The
+  [executable comparison](../exograph/NOTES.md#the-binary-against-the-twin)
+  checks the exact two changes to the text.
 - `ROOT_ENV` is the string `"EXOGRAPH_ROOT"`, written in `args.rt`, so the parser does
   not call `exo_config`. The twin reads `exo_config::init::ROOT_ENV`, which holds the
   same name.

@@ -69,8 +69,8 @@ impl Handler for Routes {
                 .body(request.body),
             "/events" => events(
                 vec![
-                    Event { event: None, data: Some(String::new()), id: Some("0".into()), retry: Some(3000) },
-                    Event { event: None, data: Some("{\"n\":1}".into()), id: Some("1".into()), retry: None },
+                    Event { comment: None, event: None, data: Some(String::new()), id: Some("0".into()), retry: Some(3000) },
+                    Event { comment: None, event: None, data: Some("{\"n\":1}".into()), id: Some("1".into()), retry: None },
                     Event::data("two\nlines"),
                 ],
                 Duration::ZERO,
