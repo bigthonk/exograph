@@ -62,8 +62,9 @@ python3 eval/integrity/run.py --fixture-binary target/release/exograph \
 | A line stamped with an author id that no write entry holds, or whose record is absent when no entry names it | Someone edited or pasted the line |
 | An absent author record or a gap in the `order`, when the entries are older and do not name their vault | The log was copied from another vault |
 | A line without an entry, in which a code anchor touches a stamp or a link with a stamp. The checker does not decide which stamp counts | Someone edited the line |
+| Read lines in two vaults for the same place of one write. The checker names both vaults and cannot tell which is the copy | A log was copied to another vault |
 | A number missing from a session. Sessions number their writes across vaults | The server skipped a number after a failed write |
-| A record or log line that is not as a server writes it, a write logged twice, or a log copied to another vault's folder | An append was cut short and lost no write, or someone reformatted the file |
+| A record or log line that is not as a server writes it, a write logged twice, or an entry in the folder of another vault than it names | An append was cut short and lost no write, or someone reformatted the file |
 | More log than Exograph reads: about 512 MiB of entries in a vault, or 128 MiB of read lines in all, by the size it counts them as | Nothing is lost on disk, but the index leaves out the rest |
 
 One lost write can show up in more than one of these. A read line can name a lost write
@@ -84,6 +85,9 @@ An inventory names the files that changed, not what was in them. Only a backup c
 whether a line without an entry was ever logged, which evidence a lost entry held, or
 which vault a lost read line was in. Even a backup may have been taken too early or too
 late to hold it.
+
+Nor does the checker see every copied log. An entry that names no vault, copied together
+with its author record, looks like an older form and like a write that never landed.
 
 The checker is stricter than the server, which also reads some forms it never writes.
 Those come up for review, and nothing they name is called missing. A log line in the form

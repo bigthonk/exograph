@@ -88,6 +88,10 @@ RECOVER = {
         "other vaults, and " + COPY_LOG + "The entry does not say "
         "which vault held the note, so do not infer it. The line may never have been "
         "written: the write may have been interrupted, or the note's vault gone by then.",
+    "read_line_twice":
+        "The logs of these vaults name the same place of one write, and that is one note in "
+        "one vault. Nothing is lost by that. Compare both logs with a backup to see which line "
+        "is a copy, and keep both files until you know.",
     "unlogged_lines":
         "Compare the logs with a backup and " + COPY_LOG + "If the lines were copied or edited "
         "by hand, there is nothing to recover.",
@@ -547,13 +551,19 @@ def check(root):
     """What the files of `root` say about their own provenance records."""
     held = {name: read_vault(name, path) for name, path in vaults(root).items()}
     counts, missing, unexplained = {}, [], []
-    places = defaultdict(set)
-    for vault in held.values():
+    places, holders = defaultdict(set), defaultdict(set)
+    for name, vault in held.items():
         for read in vault["reads"]:
-            of_write = places[read["vault"], read["write"]]
-            # Each place is one note, in one vault. A second log that has it is a copy.
-            vault["unfamiliar"] += not of_write.isdisjoint(read["places"])
-            of_write |= read["places"]
+            write = read["vault"], read["write"]
+            places[write] |= read["places"]
+            for at in read["places"]:
+                holders[write, at].add(name)
+    twice = defaultdict(set)
+    for (write, _), names in holders.items():
+        if len(names) > 1:
+            twice[write] |= names
+    for (name, write), names in sorted(twice.items()):
+        unexplained.append(finding("read_line_twice", name, write=write, holders=sorted(names)))
 
     for name, vault in held.items():
         stamps = Counter(author for note in vault["notes"].values()

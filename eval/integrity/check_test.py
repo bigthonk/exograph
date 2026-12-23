@@ -150,13 +150,22 @@ class CheckTest(unittest.TestCase):
                          ([f"{OTHER}.1"], []))
         self.assertEqual(self.report["unexplained"][0]["orders"], [[1, 1]])
 
-    def test_a_read_line_copied_to_another_vault_is_unfamiliar(self):
+    def test_a_read_line_copied_to_another_vault_is_reported_once(self):
         self.note(stamped("a"))
         self.log(self.entry(1, 1, stamped("a"), redacted=1))
-        self.log(self.read(1, 0), vault="person/alex")
-        self.assertEqual(self.found(), ([], []))
+        # Sam's first write is gone. That stays certain, wherever the copy is.
+        entry = dict(self.entry(1, 2, stamped("a"), session=OTHER), vault="person/sam")
+        self.log(entry, vault="person/sam", session=OTHER)
+        self.record().rename(self.put(f"person/sam/.exograph/authors/{ALEX}.md", ""))
+        self.record()
         self.log(self.read(1, 0), vault="person/sam")
-        self.assertEqual(self.found(), ([], ["unfamiliar_log_lines"]))
+        self.assertEqual(self.found(), (["write_entry"], []))
+        for other in ("person/alex", "person/zoe"):
+            copy = self.log(self.read(1, 0), vault=other)
+            self.assertEqual(self.found(), (["write_entry"], ["read_line_twice"]))
+            self.assertEqual(self.report["unexplained"][0]["holders"],
+                             sorted([other, "person/sam"]))
+            copy.unlink()
 
     def test_no_read_line_is_kept_in_org(self):
         # Everyone reads `org`, so a write never leaves out one of its notes.
@@ -296,12 +305,13 @@ class CheckTest(unittest.TestCase):
         self.log(self.entry(1, 1, stamped("a"), redacted=3))
         # The read-set has three places, so a fourth is not one of them.
         self.log(self.read(1, 0, 2), vault="person/alex")
-        for places, found in (((3,), ["read_line"]),
-                              ((2, 3), ["read_line", "unfamiliar_log_lines"])):
+        for places, found in (((3,), ["read_line"]), ((1,), []), ((1, 2), ["read_line_twice"]),
+                              ((2, 3), ["read_line_twice", "read_line"])):
             self.log(self.read(1, *places), vault="team/ovens")
             self.assertEqual(self.found(), ([], found))
-            item = self.report["unexplained"][0]
-            self.assertEqual((item["named"], item["expected"]), (2, 3))
+            if "read_line" in found:
+                item = self.report["unexplained"][-1]
+                self.assertEqual((item["named"], item["expected"]), (2, 3))
 
     def test_a_gap_in_the_write_order_is_missing(self):
         self.note(stamped("a"), stamped("b"))
