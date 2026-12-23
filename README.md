@@ -119,6 +119,11 @@ unpack it and open `site/demo/index.html` in the folder it makes. The two assist
 the page are simulated: it replays a [public sample](demo/memory/replay-v1.json), calls
 no model and saves nothing.
 
+The same copy holds three decision stories, `site/scenarios/index.html`
+([about them](site/scenarios/README.md)): a launch date that moves, an AI's date that its
+own citation contradicts, and a retry rule that the code no longer follows. Each replays a
+public sample in three steps and leads on to the handoff page.
+
 ## The Larkspur demo
 
 The larger demo is not hosted either. Larkspur is an invented company whose launch date
