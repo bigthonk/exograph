@@ -20,8 +20,8 @@ library has `const_eval = True` for its `Duration` constant and its test static.
 
 | Command | Today |
 |---|---|
-| `--help`, `--version`, every usage error | the reference's bytes and exit codes |
-| `demo` | Offline handoff in a private temporary root. A fresh session searches, reads the note and follows its citation. See difference 16. |
+| `--help`, `--version`, every usage error | the reference's bytes and exit codes, with the demo help changes in difference 17 |
+| `demo` | Offline handoff in a private temporary root. A fresh session searches, reads the note and follows its citation. See difference 17. |
 | `init` | as the reference; `claude` and `codex` are started through the `Runner` it is given (see "Starting a program") |
 | `credential issue`, `revoke`, `list` | as the reference, through `exo_access` |
 | `serve` (stdio) | a full MCP session through `exo_mcp`; `status` answered, seven tools refused as not built |
@@ -33,8 +33,9 @@ library has `const_eval = True` for its `Duration` constant and its test static.
 
 See the [Brain Inspector decision](../../../../docs/decisions/2026-12-23-brain-inspector-rewrite.md)
 for the Cargo asset feature, the API-only build and the event store.
-The browser opener uses the default Cargo feature `browser`. Rattle builds keep
-the printed link and skip launching another program.
+Opening a browser requires both the default Cargo feature `browser` and an opener
+from `Runner`. Rattle builds and the Cargo skeleton print the link without writing
+a redirect page or launching another program.
 
 ## The seam for the tools crate
 
@@ -162,7 +163,12 @@ running `claude mcp add ...` and `codex mcp add ...` (after `codex mcp get`, dif
 15); that goes through
 
 ```rust
-pub trait Runner { fn run(&mut self, program: &Path, args: &[OsString]) -> Result<RunOutput, String>; }
+pub type BrowserOpener = fn(&Path) -> std::io::Result<()>;
+
+pub trait Runner {
+    fn run(&mut self, program: &Path, args: &[OsString]) -> Result<RunOutput, String>;
+    fn browser_opener(&self) -> Option<BrowserOpener> { None }
+}
 ```
 
 The program cargo builds gives it `exo_platform::Programs` (`std::process::Command`, no
@@ -175,6 +181,11 @@ makes the root, registers the JSON clients, and exits 1 for the one it could not
 `--no-clients` or `--client cursor` avoids that. The arguments (`command_args`) and the reading of
 the command's answers (`command_outcome`, "already exists" included, and
 `codex_outcome`) are pure functions and are tested.
+
+For `ui --open`, the launcher prints the sign-in link first. It gives the opener
+only the path of a private redirect page so the link stays out of process arguments.
+`Programs` starts the opener and waits for it on a separate thread. The page stays
+available until shutdown unless the opener fails at startup (difference 16).
 
 ## Other duties from exo_mcp's NOTES.md
 
@@ -204,10 +215,10 @@ into three crates, the first two without IO:
 
 ```
 parse_args(&[String], default_root) -> Result<Command, String>     USAGE     utf8_args
-Command::{Serve, ServeHttp, Ui, Sync, Call, CredentialIssue, CredentialRevoke, CredentialList, Init, Version, Help}
+Command::{Demo, Serve, ServeHttp, Ui, Sync, Call, CredentialIssue, CredentialRevoke, CredentialList, Init, Version, Help}
 Who { agent, as_, for_ }
 clients::{Client, Launch::{serve, shell_line, json_entry}, shell_quote, Env, find_on_path, stable_exe,
-          Outcome, Runner, RunOutput, NoRunner, installed, register, command_args, command_outcome,
+          Outcome, Runner, BrowserOpener, RunOutput, NoRunner, installed, register, command_args, command_outcome,
           codex_outcome, server_entry, existing_outcome,
           json_config_place, json_config_path, add_server(old text, launch) -> Result<Option<new text>, String>,
           write_replacing, json_error_text}
@@ -300,8 +311,15 @@ which the skeleton never is.
     gives the README's first prompt, which names Exograph (`init::FIRST_PROMPT`,
     `tests/first_prompt.rs`), where the reference ends with "ask it to remember
     something": Claude Code took that for its own memory.
-
-16. **The offline demo (#469).** The reference tag predates the command. The
+16. **Browser handoff.** The reference keeps the redirect until shutdown even
+    when the opener cannot start. It never waits for the opener. The Cargo product
+    removes the page and points to the printed link on a spawn error or a nonzero
+    exit in the first five seconds. A signal or later exit can simply mean the
+    browser closed, so the page stays until shutdown. This adapter uses `open` on
+    macOS and `xdg-open` on other Unix systems. The reference also supports Windows.
+    With `NoRunner`, the Rattle build and Cargo skeleton print the link and skip
+    the browser handoff even when given `--open`.
+17. **The offline demo (#469).** The reference tag predates the command. The
     demo entry and clarified default root are recorded in `fixtures/compat/usage.json`.
     The complete program in both builds writes through `note_append`, which
     initializes the vault with `exo_write::GitSkeleton`. With no Git executable
@@ -310,14 +328,14 @@ which the skeleton never is.
 
 ## std APIs
 
-`env::{args_os, var_os, home_dir, current_dir, current_exe, split_paths, consts::OS}`,
+`env::{args_os, var_os, home_dir, temp_dir, current_dir, current_exe, split_paths, consts::OS}`,
 `fs::{read_to_string, canonicalize, metadata, rename, remove_file, File::create,
 File::set_permissions}`, `path::{Path, PathBuf, absolute}` (through `exo_write`),
 `io::{Read, Write, stdin, stdout, stderr}`, `net::{SocketAddr, ToSocketAddrs for &str}`,
 `thread::spawn` and `JoinHandle::join`, `sync::{Arc, Mutex, Condvar::wait_timeout}`,
 `time::{SystemTime, UNIX_EPOCH, Instant, Duration}`, `process::ExitCode`. Each was found
-in Rattle's library. The tests also use `net::TcpStream` and `sync::mpsc`; the Cargo browser adapter and
-`tests/reference.rs` use `process::Command`.
+in Rattle's library. The tests also use `net::TcpStream` and `sync::mpsc`.
+The Cargo browser opener uses `process::Command` in `exo_platform`.
 
 Recursion: the three walks of `fit` recurse over a JSON value and stop at depth 128
 (`fit::MAX_DEPTH`). The live activity recorder's `Found::walk` also descends through

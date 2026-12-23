@@ -69,7 +69,7 @@
       ]
      },
      "differs": {
-      "why": "exo_cli/16",
+      "why": "exo_cli/17",
       "root_default": "Commands with --root default to $EXOGRAPH_ROOT, or ~/exograph when that is unset.",
       "after_usage": [
        "  exograph demo [--same-client] [--without-correction] [--json]",

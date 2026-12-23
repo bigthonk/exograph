@@ -272,7 +272,7 @@ pub fn rewrite<'a>(original: &Value, mark: &'a Value) -> std::borrow::Cow<'a, Va
 pub fn compare(binary: &Path, program: Program, group: &str) -> Vec<String> {
     let mut fixture = load(&format!("{group}.json"));
     validate(&fixture, group);
-    if group == "ui" && program == Program::Embedded {
+    if matches!(group, "ui" | "ui-tools") && program == Program::Embedded {
         embedded_pages(&mut fixture);
     }
     let differences = load("differences.json");

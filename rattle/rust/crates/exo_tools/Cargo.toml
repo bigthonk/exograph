@@ -9,7 +9,7 @@ path = "src/lib.rs"
 
 [dependencies]
 exo_access = { path = "../exo_access" }
-exo_cli = { path = "../exo_cli" }
+exo_cli = { path = "../exo_cli", default-features = false }
 exo_code = { path = "../exo_code" }
 exo_config = { path = "../exo_config" }
 exo_diff = { path = "../exo_diff" }

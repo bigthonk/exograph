@@ -28,6 +28,7 @@ route, and the local startup message without the build warning.
 | `call`, `stdio`, `http` | the eight tools by command line, stdio session and HTTP session; the protocol's edges, authentication, sessions, credential exchange |
 | `platform` | signals, and the commits a hosted server makes |
 | `ui` | `serve --http --ui` and `exograph ui`: the JSON API of the web UI |
+| `ui-tools` | Inspector API v1 tool results and errors, private notes with identical paths, human authorship and separate reading histories per credential |
 | `tools-<tool>` | calls made by the generator, with valid and invalid arguments, for four callers |
 | `manifest.json` | every group, and how many things it expects |
 | `differences.json` | every documented difference between the two implementations |
