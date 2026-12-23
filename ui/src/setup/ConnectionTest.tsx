@@ -4,7 +4,7 @@ import { Link } from 'react-router';
 import type { NoteAppendArgs, ReadResult } from '../api/generated';
 import { useToolQuery } from '../api/hooks';
 import { Button } from '../components/Button';
-import { ErrorState } from '../components/states';
+import { ErrorState, LoadingState } from '../components/states';
 import { inspectLineHref, parseLine, rawLine } from '../provenance';
 
 function testNote(person: string) {
@@ -80,9 +80,11 @@ function Receipt({
         This checks the saved line and its recorded identity. A local agent name comes from the
         launch settings. It cannot prove which app made the call.
       </p>
-      <Link className="text-accent underline" to={inspectLineHref(loc)}>
-        Open in Inspector
-      </Link>
+      {line.write_id ? (
+        <Link className="text-accent underline" to={inspectLineHref(loc)}>
+          Open in Inspector
+        </Link>
+      ) : null}
     </section>
   );
 }
@@ -164,8 +166,9 @@ function Attempt({
       <p>After the assistant replies, read the note here.</p>
       <Button
         variant="primary"
-        disabled={loading}
+        aria-disabled={loading}
         onClick={() => {
+          if (loading) return;
           if (checking) reload();
           else setChecking(true);
         }}
@@ -174,7 +177,7 @@ function Attempt({
       </Button>
       <div aria-live="polite">
         {loading ? (
-          'Reading the test note…'
+          <LoadingState label="Reading the test note" lines={2} />
         ) : error ? (
           error.code === 'not_found' ? (
             'No test note yet. Check the root, agent and vault in the client, then try again.'

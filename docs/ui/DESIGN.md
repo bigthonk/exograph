@@ -1066,6 +1066,7 @@ Try again when a retry can help.
 | Activity | "No agent writes yet." | "Loading activity". | Alert above the list. |
 | Review | "Nothing to review." | "Loading the inbox". | Alert above the queue. |
 | Status | n/a | Skeleton cards. | Alert above the cards; Refresh remains. |
+| Setup | “No test note yet” for `not_found`. | “Reading the test note” below the check button. | `not_indexed` asks the person to check again after indexing. Other errors use the shared alert with retry. |
 | Live | "No calls yet. Live firing starts when an agent uses this memory." | "Connecting to live activity". | "Live connection lost", with Retry. |
 | Trace | "No steps in this session." | Same as Live. | Same as Live. |
 | Sign-in | n/a | "Opening the inspector". | Rejected token, or unreachable, with Try again. |

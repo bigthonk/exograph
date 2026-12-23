@@ -60,7 +60,8 @@ function AddClient({ client, person }: { client: Client; person: string }) {
       ) : (
         <>
           <p>
-            Quit {client.label} and back up its config. Add only this entry inside
+            Quit {client.label} and back up the file in your home directory at{' '}
+            <code>{client.file}</code>. In that file, add only this entry inside
             <code> mcpServers</code>, keeping other entries. Replace both paths with absolute paths.
             If the file is new, wrap the entry in <code>{'{"mcpServers": { … }}'}</code>.
           </p>
@@ -113,10 +114,10 @@ function Registration({ client, os, person }: { client: Client; os: string; pers
   const level = support(client, os);
   const agent = `agent:${client.id}`;
   if (level === UNAVAILABLE) {
-    return (
-      <p>
-        Setup has no supported steps for {client.label} on {os}. Choose another client or platform.
-      </p>
+    return os === 'Linux' ? (
+      <p>Setup has no supported steps for {client.label} on Linux. Choose another client.</p>
+    ) : (
+      <p>This checklist supports Linux and macOS only.</p>
     );
   }
   return (

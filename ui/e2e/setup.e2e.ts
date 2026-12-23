@@ -30,9 +30,10 @@ test('Setup verifies the decision written over stdio and opens the stored line',
       const check = page.getByRole('button', { name: 'Check saved note' });
       // A brand new root has no catalog until the UI finishes its first pass.
       await expect(async () => {
-        await check.click();
+        await check.press('Enter');
         await expect(page.getByText(/No test note yet/)).toBeVisible({ timeout: 1500 });
       }).toPass({ timeout: 30_000 });
+      await expect(check).toBeFocused();
 
       async function save(destination: string, actor = 'agent:codex') {
         const prompt = await page.getByLabel('Test prompt').inputValue();

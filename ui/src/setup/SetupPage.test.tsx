@@ -64,13 +64,21 @@ it('distinguishes tested, manual, unverified and unavailable combinations', asyn
   await user.click(screen.getByRole('radio', { name: /Cursor.*Manual/ }));
   expect(screen.getByText(/project directory/)).toBeVisible();
   await user.selectOptions(screen.getByLabelText('What did you find?'), 'new');
+  expect(screen.getByText(/back up the file in your home directory/)).toBeVisible();
   expect(screen.getByText(/"command"/)).toHaveTextContent(
     '"--as","agent:cursor","--for","person:alice"',
   );
   expect(screen.queryByText(/exograph init/)).toBeNull();
   await user.selectOptions(os, 'Windows');
   expect(screen.getAllByText('Unverified · setup unavailable')).toHaveLength(4);
+  expect(screen.getByText(/supports Linux and macOS only/)).toBeVisible();
   expect(screen.queryByLabelText('Test prompt')).toBeNull();
+});
+
+it.each(['read', 'write'])('requires %s access to the personal vault', async (access) => {
+  open({ ...local, vaults: { ...local.vaults, [access]: ['org'] } });
+  expect(await screen.findByText(/personal vault to test/)).toBeVisible();
+  expect(screen.queryByLabelText('Operating system')).toBeNull();
 });
 
 it('keeps local commands off shared servers', async () => {
@@ -124,6 +132,9 @@ it('checks the copied decision against the real writer and destination, with no 
         },
       ],
     };
+    const line = answers.read.lines?.[0];
+    if (!line) throw new Error('missing observation fixture');
+    return line;
   }
   vi.spyOn(api, 'call')
     .mockRejectedValueOnce(new ApiError(500, 'internal', 'Read failed'))
@@ -152,18 +163,23 @@ it('checks the copied decision against the real writer and destination, with no 
   );
   await user.click(check);
   expect(await screen.findByText(/No matching line/)).toBeVisible();
-  answer();
-  const line = answers.read?.lines?.[0];
-  if (!line) throw new Error('missing observation fixture');
-  delete line.write_id;
+  answer().author.kind = 'human';
+  await user.click(check);
+  expect(await screen.findByText(/Unverified.*agent:codex/)).toBeVisible();
+  answer().author.chain.push('agent:cursor');
+  await user.click(check);
+  expect(await screen.findByText(/agent:codex → agent:cursor/)).toBeVisible();
+  expect(screen.queryByText('Connection verified')).toBeNull();
+  delete answer().write_id;
   await user.click(check);
   expect(await screen.findByText(/Waiting for the index/)).toBeVisible();
   expect(screen.queryByText('Connection verified')).toBeNull();
+  expect(screen.queryByText('Open in Inspector')).toBeNull();
   answer();
   await user.click(check);
   expect(await screen.findByText('Connection verified')).toBeVisible();
   expect(api.calls.filter((call) => call.tool !== 'review')).toEqual(
-    Array.from({ length: 6 }, () => ({
+    Array.from({ length: 8 }, () => ({
       tool: 'read',
       args: { vault: test.vault, note: test.note, verbosity: 'detailed' },
     })),
