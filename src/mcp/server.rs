@@ -1551,9 +1551,11 @@ impl Indexer {
         if let Err(e) = self.write_catalog(lease, vec![done]) {
             log(format!("could not update the catalog: {e}"));
             // The poll finds a repository whose shard is current in order, so a full
-            // pass brings the catalog up to date.
-            self.synced = false;
-            self.last_poll = Some(Instant::now());
+            // pass brings the catalog up to date. One that is owed already is not put off.
+            if self.synced {
+                self.synced = false;
+                self.last_poll = Some(Instant::now());
+            }
             if e.is_damaged_index() {
                 self.signal.report_damage();
             }
@@ -3288,6 +3290,40 @@ mod tests {
             json!({"repo": ["x/one"], "verbosity": "detailed"}),
         );
         assert_eq!(status["totals"]["behind"], 1, "{status}");
+
+        // Nor is it when the catalog could not be written after the URL changed.
+        write(format!("{head}{first}"));
+        indexer.tick();
+        assert_eq!(call("status", json!({}))["totals"]["behind"], 0);
+        conn.execute_batch(
+            "CREATE TRIGGER no BEFORE UPDATE ON repo BEGIN SELECT RAISE(ABORT, 'no'); END",
+        )
+        .unwrap();
+        let nowhere = tmp.path().join("nowhere").to_str().unwrap().to_string();
+        write(format!("{head}{}", table("x/one", nowhere, "[\"HEAD\"]")));
+        indexer.tick();
+        assert!(!indexer.synced);
+        let status = call(
+            "status",
+            json!({"repo": ["x/one"], "verbosity": "detailed"}),
+        );
+        assert_eq!(status["totals"]["behind"], 1, "{status}");
+        assert!(status["repos"][0].get("remote").is_none(), "{status}");
+        assert!(status["repos"][0].get("checked_at").is_none(), "{status}");
+        // A retry that cannot write it either does not put off the pass that is owed.
+        let owed_since = indexer.last_poll;
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        indexer.given_up = Arc::default();
+        indexer.retrying = Some(("x/one".into(), done_rx));
+        done_tx
+            .send(RepoSync {
+                repo_id: "x/one".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        indexer.collect_retry(&lease);
+        assert!(!indexer.synced && indexer.last_poll == owed_since);
+        conn.execute_batch("DROP TRIGGER no").unwrap();
 
         // The longest pace the config takes does not overflow a time to try again.
         indexer.root.config.poll_seconds = i64::MAX as u64;

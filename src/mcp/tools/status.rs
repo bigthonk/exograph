@@ -46,6 +46,8 @@
 //! `lag_seconds` is then at least the time since that failure was first seen, because
 //! the index may be that far behind a remote nobody could ask. The contract has no
 //! field for the reason; it is on the server's standard error.
+//! So is one whose URL changed until the catalog has the new one: what it holds of the
+//! remote before is not shown.
 //!
 //! # Already checked before `run`
 //!
@@ -182,6 +184,19 @@ fn ref_states(catalog: &Connection) -> Result<BTreeMap<(String, String), RefStat
         ))
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The repositories the catalog has under another URL than the config: they were not
+/// synced since that changed, and the states of their refs are of the remote before.
+fn moved_repos(root: &Root, catalog: &Connection) -> Result<BTreeSet<String>> {
+    let mut stmt = catalog.prepare("SELECT name, url FROM repo")?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+    let rows: Vec<(String, String)> = rows.collect::<rusqlite::Result<_>>()?;
+    let moved = |(id, url): &(String, String)| {
+        let listed = root.config.repo(id);
+        listed.is_some_and(|repo| repo.url != *url)
+    };
+    Ok(rows.into_iter().filter(moved).map(|(id, _)| id).collect())
 }
 
 /// `lag_seconds` of an indexed ref: see the table at the top of this file.
@@ -337,10 +352,15 @@ pub fn status(
 ) -> Result<StatusResult> {
     let selected: BTreeSet<String> = expand_repos(&root.config, patterns)?.into_iter().collect();
     let named = patterns.is_some();
-    let states = match catalog {
+    let mut states = match catalog {
         Some(conn) => ref_states(conn)?,
         None => BTreeMap::new(),
     };
+    let moved = match catalog {
+        Some(conn) => moved_repos(root, conn)?,
+        None => BTreeSet::new(),
+    };
+    states.retain(|(id, _), _| !moved.contains(id));
     let failing = match catalog {
         Some(conn) => db::sync_errors(conn)?,
         None => BTreeMap::new(),
@@ -356,7 +376,7 @@ pub fn status(
     for repo in configured {
         let is_selected = selected.contains(&repo.id);
         // Counts are read only for a repository that will be listed.
-        let report = repo_report(
+        let mut report = repo_report(
             root,
             &repo.id,
             &repo.refs,
@@ -365,6 +385,8 @@ pub fn status(
             detailed && is_selected,
             now,
         );
+        // The remote it has now has not been asked yet, as far as the catalog knows.
+        report.behind |= moved.contains(&repo.id);
         if report.behind {
             totals.behind += 1;
         }
