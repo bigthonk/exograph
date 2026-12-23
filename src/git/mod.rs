@@ -502,15 +502,16 @@ pub(crate) fn give_up_when(work: Arc<GiveUp>) {
     GIVE_UP.with(|slot| *slot.borrow_mut() = Some(work));
 }
 
-/// Runs `commit`, the step that makes this thread's work last, unless the work was
-/// given up. `None` when it was.
-pub(crate) fn keep<T>(commit: impl FnOnce() -> T) -> Option<T> {
+/// Runs `step` unless this thread's work was given up: the commit that makes the work
+/// last, or the start of a git. `None` when it was given up. [`GiveUp::give_up`] waits
+/// for a step that has begun.
+pub(crate) fn keep<T>(step: impl FnOnce() -> T) -> Option<T> {
     let work = GIVE_UP.with(|slot| slot.borrow().clone());
     let given_up = work.as_ref().map(|work| work.lock());
     if given_up.as_deref() == Some(&true) {
         return None;
     }
-    Some(commit())
+    Some(step())
 }
 
 fn cancelled() -> bool {
@@ -519,10 +520,6 @@ fn cancelled() -> bool {
             .as_ref()
             .is_some_and(|flag| flag.load(Ordering::Relaxed))
     })
-}
-
-fn given_up() -> bool {
-    GIVE_UP.with(|slot| slot.borrow().as_ref().is_some_and(|work| work.given_up()))
 }
 
 /// True when `url` is fetched over ssh: `ssh://...`, or the `user@host:path` form.
@@ -653,13 +650,12 @@ where
         .first()
         .map(|a| a.to_string_lossy().into_owned())
         .unwrap_or_default();
-    if given_up() {
-        return Err(Error::git(format!(
-            "git {shown} was not started: its result is no longer wanted"
-        )));
-    }
-    let mut child = cmd
-        .spawn()
+    let mut child = keep(|| cmd.spawn())
+        .ok_or_else(|| {
+            Error::git(format!(
+                "git {shown} was not started: its result is no longer wanted"
+            ))
+        })?
         .map_err(|e| Error::git(format!("could not run system git ({shown}): {e}")))?;
     if let (Some(input), Some(mut pipe)) = (input, child.stdin.take()) {
         // Written from another thread, so a command that does not read it all cannot
@@ -840,9 +836,40 @@ mod tests {
         });
         giving_up.expect("not given up yet").join().unwrap();
         assert_eq!(keep(|| ()), None);
-        assert!(!cancelled(), "a git that runs is left to end");
         let e = run_git(None, ["version"], None, LOCAL_LIMIT).unwrap_err();
         assert!(e.to_string().contains("was not started"), "{e}");
+    }
+
+    /// A git that writes a mirror is not killed when its work is given up: it would leave
+    /// its lock files there.
+    #[cfg(unix)]
+    #[test]
+    fn a_git_that_runs_when_its_work_is_given_up_ends_by_itself() {
+        let tmp = tempfile::tempdir().unwrap();
+        let work = Arc::new(GiveUp::default());
+        // Says that it runs, waits until it may end, and says that it did.
+        let script = "alias.w=!touch runs; until [ -e go ]; do sleep 0.01; done; echo ended";
+        std::thread::scope(|scope| {
+            let git = scope.spawn(|| {
+                give_up_when(work.clone());
+                let first = run_git(Some(tmp.path()), ["-c", script, "w"], None, LOCAL_LIMIT);
+                let next = run_git(Some(tmp.path()), ["version"], None, LOCAL_LIMIT);
+                (first, next, keep(|| ()))
+            });
+            let started = Instant::now();
+            while !tmp.path().join("runs").exists() {
+                assert!(started.elapsed() < LOCAL_LIMIT, "git did not start");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            work.give_up();
+            // Long enough for the loop that waits for the git to look again.
+            std::thread::sleep(Duration::from_millis(300));
+            std::fs::write(tmp.path().join("go"), "").unwrap();
+            let (first, next, kept) = git.join().unwrap();
+            assert_eq!(first.unwrap(), b"ended\n");
+            assert!(next.unwrap_err().to_string().contains("was not started"));
+            assert_eq!(kept, None);
+        });
     }
 
     /// GC-7: a new vault is created with no hooks and no fsmonitor, as every other

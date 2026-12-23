@@ -1109,7 +1109,7 @@ mod tests {
     /// left-over log of one repository kept every other from being indexed.
     #[test]
     fn a_failed_first_index_leaves_no_shard_files_and_a_failed_later_one_keeps_the_shard() {
-        let (_tmp, repo, t) = fixture();
+        let (_tmp, _repo, t) = fixture();
         let id = "example.test/acme/payments";
         let files = |root: &Root| -> Vec<String> {
             let dir = root.shard_path(id).parent().unwrap().to_path_buf();
@@ -1130,13 +1130,38 @@ mod tests {
         assert!(!files(&t.root).is_empty());
         release_after_failure(shard, &lease);
         assert_eq!(files(&t.root), Vec::<String>::new());
-        // The same after `index/` was deleted: what is there now is another holder's.
+
+        // A shard that describes a ref is kept, and its log is cut to nothing.
+        sync_all(&t.root, &lease, &SyncOptions::default()).unwrap();
+        let shard = Shard::open_rw(&t.root, id, crate::git::ObjectFormat::Sha1).unwrap();
+        release_after_failure(shard, &lease);
+        assert!(files(&t.root).contains(&"payments-v1.sqlite".to_string()));
+        let mut wal = t.root.shard_path(id).into_os_string();
+        wal.push("-wal");
+        let wal_bytes = std::fs::metadata(std::path::PathBuf::from(wal)).map_or(0, |m| m.len());
+        assert_eq!(wal_bytes, 0);
+        assert_eq!(
+            db::heads(&Shard::open_ro(&t.root, id).unwrap().conn)
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    /// After `index/` was deleted, what is there is another holder's: whoever had the lease
+    /// before neither deletes it nor writes into it. On Unix, where a lease can tell.
+    #[cfg(unix)]
+    #[test]
+    fn a_lost_lease_leaves_the_next_holders_index_alone() {
+        let (_tmp, repo, t) = fixture();
+        let id = "example.test/acme/payments";
+        let lease = t.lease();
         let shard = Shard::open_rw(&t.root, id, crate::git::ObjectFormat::Sha1).unwrap();
         std::fs::remove_dir_all(t.root.index_dir()).unwrap();
         let theirs = t.lease();
         sync_all(&t.root, &theirs, &SyncOptions::default()).unwrap();
         release_after_failure(shard, &lease);
-        assert!(!files(&t.root).is_empty());
+        assert!(t.root.shard_path(id).exists());
 
         // Nor does a pass that began under the lost lease write into those files.
         let old = t.root.config.repo(id).unwrap();
@@ -1165,22 +1190,17 @@ mod tests {
         let heads = RepoView::open(&t.root, id).unwrap().heads;
         assert!(heads.iter().all(|head| head.ref_name != "refs/heads/late"));
 
-        // A shard that describes a ref is kept, and its log is cut to nothing.
-        let lease = theirs;
-        sync_all(&t.root, &lease, &SyncOptions::default()).unwrap();
-        let shard = Shard::open_rw(&t.root, id, crate::git::ObjectFormat::Sha1).unwrap();
-        release_after_failure(shard, &lease);
-        assert!(files(&t.root).contains(&"payments-v1.sqlite".to_string()));
-        let mut wal = t.root.shard_path(id).into_os_string();
-        wal.push("-wal");
-        let wal_bytes = std::fs::metadata(std::path::PathBuf::from(wal)).map_or(0, |m| m.len());
-        assert_eq!(wal_bytes, 0);
-        assert_eq!(
-            db::heads(&Shard::open_ro(&t.root, id).unwrap().conn)
-                .unwrap()
-                .len(),
-            1
-        );
+        // Nor does it repair what looks damaged, or clear away what looks left behind.
+        let shard = t.root.shard_path(id);
+        let mut making = shard.clone().into_os_string();
+        making.push(".creating-0-3");
+        std::fs::write(&making, "").unwrap();
+        db::remove_unlisted_shards(&t.root, &lease).unwrap_err();
+        assert!(std::path::Path::new(&making).exists());
+        db::remove_index_files(&shard).unwrap();
+        std::fs::write(&shard, "no database").unwrap();
+        db::remove_damaged(&t.root, &lease).unwrap_err();
+        assert!(shard.exists());
     }
 
     /// Whenever a pass finds the lease lost, it stops, and what it was about to write or
