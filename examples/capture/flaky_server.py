@@ -11,7 +11,8 @@ every message on, except where CAPTURE_DROP says otherwise. At `note_append`:
     after-then-gone    the same as after, and the note is removed before it ends
     after-second       the same as after, at the second `note_append` of the session
     hang               it passes the write on and then answers nothing
-    late               a process it starts passes the write on three seconds later, and it answers nothing
+    late               a process it starts passes the write on six seconds later, and it answers nothing
+    late-and-gone      the same, and it ends at once
     internal-before    it answers `internal` without passing the write on
     internal-after     it passes the write on and answers `internal`
     other-id           it answers with another line id than the server gave
@@ -61,10 +62,12 @@ for line in sys.stdin.buffer:
         write = writes == 2
     if write and drop == "before":
         break
-    if write and drop == "late":
+    if write and drop in ("late", "late-and-gone"):
         # The helper outlives this process unless the whole group is stopped.
-        subprocess.Popen([sys.executable, "-c", "import sys, time; time.sleep(3); sys.stdout.buffer.write(sys.argv[1].encode())",
-                                   line.decode()], stdout=real.stdin)
+        subprocess.Popen([sys.executable, "-c", "import sys, time; time.sleep(6); sys.stdout.buffer.write(sys.argv[1].encode())",
+                          line.decode()], stdout=real.stdin)
+        if drop == "late-and-gone":
+            os._exit(1)
         time.sleep(3600)
     if write and drop == "internal-before":
         answer = with_body({"jsonrpc": "2.0", "id": message["id"]}, {"error": {"code": "internal", "message": "internal: made up"}}, True)

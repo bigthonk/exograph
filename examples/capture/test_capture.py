@@ -25,7 +25,8 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 CAPTURE = os.path.join(HERE, "capture.py")
 FLAKY = os.path.join(HERE, "flaky_server.py")
 BINARY = os.environ.get("EXOGRAPH_BINARY") or os.path.join(REPO, "target", "release", "exograph")
-sys.path.insert(0, os.path.join(REPO, "eval"))
+sys.path[:0] = [os.path.join(REPO, "eval"), HERE]
+import capture as client  # noqa: E402  (only for Receipt, which calls one function of it)
 import mcp  # noqa: E402
 
 PROMPT = "anything else to cancel: "
@@ -58,6 +59,20 @@ def record(root):
             with open(os.path.join(folder, name), "rb") as f:
                 out[os.path.relpath(os.path.join(folder, name), root)] = f.read()
     return out
+
+
+def files_with(root, words):
+    """The files of a root, index included, that hold one of the words; and how many
+    files of the index were looked through."""
+    found, indexed = [], 0
+    for folder, _, names in os.walk(root):
+        for name in names:
+            path = os.path.join(folder, name)
+            indexed += os.path.relpath(path, root).split(os.sep)[0] == "index"
+            with open(path, "rb") as f:
+                data = f.read()
+            found += [path for word in words if word.encode() in data]
+    return found, indexed
 
 
 class Reader:
@@ -386,15 +401,9 @@ class Cancelled(Case):
         self.seed("person:bob", "team/juniper", "launch.md", "The launch is on Thursday")
         self.cancelled(["--vault", "team/juniper", "--note", "launch.md", "--source", "Launch call 2026-12-21",
                         "--at", "m2", words[2]], ["no"])
-        files = 0
-        for folder, _, names in os.walk(self.root):
-            for name in names:
-                files += 1
-                with open(os.path.join(folder, name), "rb") as f:
-                    data = f.read()
-                for word in words:
-                    self.assertNotIn(word.encode(), data, os.path.join(folder, name))
-        self.assertGreater(files, len(record(self.root)) - 20)     # the index was looked through too
+        found, indexed = files_with(self.root, words)
+        self.assertEqual(found, [])
+        self.assertGreater(indexed, 0)      # the server's index is there, and was looked through
 
     def test_closing_the_input_leaves_no_record(self):
         self.cancelled(MINE, [])
@@ -430,7 +439,14 @@ class Stale(Case):
         first = run.until_asked()
         self.seed("person:bob", "team/juniper", "launch.md", "Marketing needs two days of notice")
         self.between = self.file("team/juniper", "launch.md")
+        self.record = record(self.root)
         return run, first
+
+    def nothing_of_alice(self):
+        """After a write the server refused as stale: no file changed, the logs and author
+        records included, and the words of the line that was sent are in no file."""
+        self.assertEqual(record(self.root), self.record)
+        self.assertEqual(files_with(self.root, [FRIDAY])[0], [])
 
     def test_a_changed_note_is_read_again_and_asked_about_again(self):
         run, first = self.start()
@@ -526,12 +542,14 @@ class Stale(Case):
         code, receipt, shown = run.end("yes")       # and then the input ends
         self.assertEqual((code, receipt["outcome"]), (1, "cancelled"), shown)
         self.assertEqual(self.file("team/juniper", "launch.md"), self.between)
+        self.nothing_of_alice()
 
     def test_no_to_the_changed_note_writes_nothing(self):
         run, _ = self.start()
         code, receipt, shown = run.end("yes", "no")
         self.assertEqual((code, receipt["outcome"]), (1, "cancelled"), shown)
         self.assertEqual(self.file("team/juniper", "launch.md"), self.between)
+        self.nothing_of_alice()
 
     def test_a_note_someone_made_meanwhile_is_shown_before_it_is_added_to(self):
         run = Run(self.root, ["--vault", "team/juniper", "--note", "launch.md", "--title", "Juniper launch",
@@ -580,14 +598,14 @@ class Refused(Case):
                      "not allowed with", code=2)
 
     def test_a_source_that_does_not_exist(self):
-        self.refused(["--wait", "1", "--note", "a.md", "--title", "A", "--source", "Board minutes", FRIDAY],
-                     "Board minutes")
+        self.refused(["--wait", "10", "--note", "a.md", "--title", "A", "--source", "Board minutes", FRIDAY],
+                     "no source 'Board minutes' in person/alice")
         self.refused(["--note", "a.md", "--title", "A", "--source", "sources/minutes.md", FRIDAY], "sources/minutes.md")
 
     def test_a_source_of_another_vault(self):
         # The call's notes are the team's; the private vault has no such source.
-        self.refused(["--wait", "1", "--note", "a.md", "--title", "A", "--source", "Launch call 2026-12-21", FRIDAY],
-                     "person/alice")
+        self.refused(["--wait", "10", "--note", "a.md", "--title", "A", "--source", "Launch call 2026-12-21", FRIDAY],
+                     "no source 'Launch call 2026-12-21' in person/alice")
 
     def test_a_note_is_not_a_source(self):
         self.seed("person:alice", "person/alice", "decisions/launch.md", "The launch is on Thursday")
@@ -607,7 +625,9 @@ class Refused(Case):
     def test_a_review_of_someone_elses_line_is_not_written_here(self):
         for category in ("endorsed", "supersedes", "superseded", "contradiction"):
             self.refused(["--note", "a.md", "--title", "A", "--category", category, "--i-decided", CALL, FRIDAY],
-                         category, code=2)
+                         "--category %s reviews a line someone wrote" % category, code=2)
+            self.refused(["--note", "a.md", "--title", "A", "--category", category, "--source", "sources/notebook.md",
+                          FRIDAY], "--category %s reviews a line someone wrote" % category, code=2)
 
     def test_an_assistant_is_not_a_person_at_the_terminal(self):
         self.refused(MINE, "not for an agent", who="agent:alice-assistant", code=2)
@@ -661,7 +681,7 @@ class NoAnswer(Case):
         before = record(self.root)
         code, receipt, shown = self.flaky("before")
         self.assertEqual((code, receipt["outcome"]), (1, "not_written"), shown)
-        self.assertIn("no answer", shown.lower())
+        self.assertIn("No answer to the write", shown)
         self.assertEqual(record(self.root), before)
 
     def test_an_earlier_line_with_the_same_words_is_not_taken_for_the_new_one(self):
@@ -669,6 +689,7 @@ class NoAnswer(Case):
         before = record(self.root)
         code, receipt, shown = self.flaky("before", MINE[:2] + MINE[4:])
         self.assertEqual((code, receipt["outcome"]), (1, "not_written"), shown)
+        self.assertIn("No answer to the write", shown)
         self.assertEqual(record(self.root), before)
         code, receipt, shown = self.flaky("after", MINE[:2] + MINE[4:])
         self.assertEqual((code, receipt["outcome"]), (0, "written"), shown)
@@ -696,22 +717,39 @@ class NoAnswer(Case):
 
     def test_a_server_stopped_for_being_late_writes_nothing_afterwards(self):
         before = record(self.root)
-        # A process the stand-in started would pass the write on after three seconds. The
-        # client stops the stand-in after one, and that process with it.
-        code, receipt, shown = self.flaky("late", timeout="1")
-        self.assertEqual((code, receipt["outcome"]), (1, "not_written"), shown)
-        time.sleep(4)
+        # A process the stand-in started would pass the write on after six seconds. The
+        # client stops the stand-in after three, and that process with it. The same when
+        # the stand-in itself has ended by then.
+        for drop in ("late", "late-and-gone"):
+            code, receipt, shown = self.flaky(drop, timeout="3")
+            self.assertEqual((code, receipt["outcome"]), (1, "not_written"), shown)
+            self.assertIn("No answer to the write", shown)
+            self.assertIn("exactly as you were shown it", shown)
+        time.sleep(7)
         self.assertEqual(record(self.root), before)
 
-    def test_a_reader_that_went_away_does_not_change_the_outcome(self):
-        # Standard output is closed before anything is printed, as `| head -1` would.
+    def test_what_cannot_be_shown_is_not_asked_about(self):
+        # Standard output is closed before anything is printed, as `| head -0` would. A yes
+        # is waiting on the input all the same.
+        before = record(self.root)
         argv = [sys.executable, "-B", CAPTURE, "--binary", BINARY, "--root", self.root, "--as", "person:alice",
                 "--wait", str(WAIT)] + MINE
         gone, kept = os.pipe()
         os.close(gone)
         proc = subprocess.run(argv, input=b"yes\n", stdout=kept, stderr=subprocess.PIPE, timeout=WAIT)
         os.close(kept)
-        self.assertEqual((proc.returncode, proc.stderr), (0, b""))
+        self.assertEqual((proc.returncode, proc.stderr), (1, b""))
+        self.assertEqual(record(self.root), before)
+
+    def test_a_reader_that_goes_away_after_yes_does_not_change_the_outcome(self):
+        run = Run(self.root, MINE, json=False)
+        run.until_asked()
+        run.proc.stdout.close()         # the receipt has nowhere to go
+        run.answer("yes")
+        self.assertEqual(run.proc.wait(timeout=WAIT), 0)
+        self.assertEqual(run.proc.stderr.read(), b"")
+        run.proc.stderr.close()
+        run.proc.stdin.close()
         self.assertIn(FRIDAY, self.file("person/alice", "decisions/launch.md"))
 
     def test_an_internal_error_is_settled_by_looking(self):
@@ -734,12 +772,12 @@ class NoAnswer(Case):
 class Disagreement(Case):
     """The server's answer and the second client's reading differ. Neither is believed."""
 
-    def flaky(self, drop):
+    def flaky(self, drop, wait=()):
         env = dict(os.environ, CAPTURE_REAL_BINARY=BINARY, CAPTURE_DROP=drop, CAPTURE_MARK="")
-        return capture(self.root, ["--wait", "1"] + MINE, binary=FLAKY, env=env)
+        return capture(self.root, list(wait) + MINE, binary=FLAKY, env=env)
 
     def test_a_line_id_the_second_client_does_not_find(self):
-        code, receipt, shown = self.flaky("other-id")
+        code, receipt, shown = self.flaky("other-id", ["--wait", "1"])      # it will not be found: a short wait
         self.assertEqual((code, receipt["outcome"]), (3, "unknown"), shown)
         self.assertIn("000000000000", shown)
         self.assertNotIn("Nothing was written", shown)
@@ -759,6 +797,43 @@ class Disagreement(Case):
         self.assertNotEqual(receipt["author"]["id"], "00000000")
         self.assertEqual(receipt["differs"], ["its author is person:alice (%s), not the one you were shown"
                                               % receipt["author"]["id"]])
+
+
+class Receipt(unittest.TestCase):
+    """What `receipt` says of a line read back that is not the line shown. No server: the
+    line is made up, as a second client that read something else would return it."""
+
+    PLAN = {"vault": "team/juniper", "note": "launch.md", "category": "decision", "text": FRIDAY,
+            "evidence": {"source": {"title": "Launch call 2026-12-21", "at": "m2"}},
+            "line": "- [decision] %s #stated (by:alice@aaaaaaaa 2026-12-23) src:[[Launch call 2026-12-21]] @m2 (2026-12-23)" % FRIDAY}
+    AUTHOR = {"id": "aaaaaaaa", "chain": ["person:alice"]}
+
+    def differs(self, **changed):
+        line = {"loc": {"vault": "team/juniper", "note": "launch.md", "lines": [12, 12], "line_id": "0" * 12},
+                "author": dict(self.AUTHOR), "category": "decision", "provenance": "stated", "write_id": "w.1",
+                "sources": [{"target": "Launch call 2026-12-21", "at": "m2", "resolved": True}],
+                "text": self.PLAN["line"].replace("2026-12-23)", "2026-12-24)", 1)}     # written a day later
+        line.update(changed)
+        args = type("Args", (), {"who": "person:alice"})
+        return client.receipt(args, self.PLAN, self.AUTHOR, line, None)["differs"]
+
+    def test_the_line_shown_differs_in_nothing(self):
+        self.assertEqual(self.differs(), [])
+
+    def test_each_thing_that_is_not_as_shown_is_named(self):
+        for changed, said in (
+                ({"loc": {"vault": "org", "note": "launch.md", "lines": [12, 12], "line_id": "0" * 12}}, "not where you were shown"),
+                ({"author": {"id": "bbbbbbbb", "chain": ["person:alice"]}}, "its author is person:alice (bbbbbbbb)"),
+                ({"author": {"id": "aaaaaaaa", "chain": ["person:alice", "agent:alice-assistant"]}}, "its author is"),
+                ({"text": self.PLAN["line"].replace("Friday", "Monday")}, "its text is not the line you were shown"),
+                ({"category": "fact"}, "does not read as a stated decision"),
+                ({"provenance": "hunch"}, "does not read as a stated decision"),
+                ({"unsourced": "standup"}, "does not read as a stated decision"),
+                ({"sources": []}, "its sources are not the one you were shown"),
+                ({"sources": [{"target": "Launch call 2026-12-21", "resolved": True}]}, "its sources are not"),
+                ({"sources": [{"target": "Launch call 2026-12-21", "at": "m2", "resolved": False}]}, "does not resolve")):
+            self.assertEqual(len(self.differs(**changed)), 1, changed)
+            self.assertIn(said, self.differs(**changed)[0])
 
 
 if __name__ == "__main__":

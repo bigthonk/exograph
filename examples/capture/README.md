@@ -77,8 +77,11 @@ and works for no other category. With neither, the client stops.
   client stops it and looks at the note with the second client. It says "written" when the
   line is there. It says nothing was written to the note only when the note is exactly as
   you were shown it. If the note changed or is gone and the line is not in it, it says it
-  cannot tell. A server that died in the middle of a write may leave an entry in the
-  vault's log under `.exograph/` with no line in the note; the client does not look there.
+  cannot tell. A server that died in the middle of a write may leave what a write makes
+  first, with no line in the note: an entry in the vault's log or an author record under
+  `.exograph/`, a new folder, a new vault. The client does not look there.
+- **Nobody is reading.** If what you have to see cannot be printed (`| head`), no question
+  is asked and nothing is written. After `yes` a reader that goes away changes nothing.
 
 ## Exit codes, and `--json`
 
@@ -93,7 +96,8 @@ With `--json` the outcome is one JSON object on standard output, and everything 
 shown goes to standard error. `outcome` is `written`, `cancelled`, `not_written` or
 `unknown`. A written line comes with `vault`, `note`, `line`, `line_id`, `write_id`,
 `author` and `text` as the second client read them, `read_back` (who read), `answered`
-(whether the write itself got an answer) and `differs` (empty when all is as shown). `not_written` and `unknown` come with a `reason`, and `unknown` with the server's `answer`
+(whether the write itself got an answer) and `differs` (empty when all is as shown).
+`not_written` and `unknown` come with a `reason`, and `unknown` with the server's `answer`
 if there was one.
 
 ## How it works
@@ -129,8 +133,10 @@ These are the rules issue #375 sets for quick capture in the web UI: a person al
   path (`sources/launch-call.md`) is answered at once.
 - If the answer was lost and the same line was already in the note, the client counts: one
   more than before means written.
-- Stopping the server means stopping `--binary` and what it started. A wrapper that hands
-  the work to a process outside its own group is not stopped with it.
+- Stopping the server means stopping `--binary` and the processes of its group. A wrapper
+  that hands the work to a process outside its group is not stopped with it.
+- A note the server does not serve, such as one over 8 MiB, looks like no note. The client
+  asks for `--title`, and with one the server refuses the write: the note exists.
 
 ## Checks
 
@@ -139,7 +145,7 @@ python3 examples/capture/test_capture.py --binary target/release/exograph       
 python3 examples/capture/test_capture.py --binary rattle/rust/target/release/exograph    # the portable rewrite
 ```
 
-59 tests on copies of `fixture/`. Those that get past the command line run a real server.
+62 tests on copies of `fixture/`. Those that get past the command line run a real server.
 They read the files themselves and use clients of their own, from `eval/mcp.py`: another
 person reads a shared line and cannot read a private one. `flaky_server.py` stands in for
 the program where the server must stop answering, or answer something else than it did.

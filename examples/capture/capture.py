@@ -89,10 +89,10 @@ class Session:
             pass            # its input is closed: it has ended, and may have said why
         finally:
             timer.cancel()
-        try:
-            self.proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            pass
+        # Its pipes closed, so it has ended and has said what it had to say. Whatever it
+        # started is stopped before it is reaped, while its process group is still its own.
+        self._kill()
+        self.proc.wait()
         self.errors.seek(0)
         said = self.errors.read().decode(errors="replace").strip().splitlines()
         raise NoAnswer("exograph serve ended%s" % (": " + said[-1] if said else ""))
@@ -106,7 +106,8 @@ class Session:
         return ok, body
 
     def close(self):
-        """Ends the session as a client does, by closing the server's input."""
+        """Ends the session as a client does, by closing the server's input. Only for a
+        session whose calls were all answered: `stop` is for the others."""
         try:
             self.proc.stdin.close()
             self.proc.wait(timeout=5)
@@ -126,7 +127,7 @@ class Session:
             pass            # it has ended already
 
     def stop(self):
-        """Ends the server now, with any process it started. Nothing it was doing goes on."""
+        """Ends the server now, with the processes of its group. Nothing it was doing goes on."""
         self._kill()
         self.proc.wait()
         for pipe in (self.proc.stdin, self.proc.stdout, self.errors):
@@ -443,7 +444,8 @@ def run(args, say, progress):
         say("Nothing is written until you type yes.")
         while True:
             if note is None and not title:
-                raise Stop("there is no note %s in %s. Give --title to make it" % (plan["note"], plan["vault"]))
+                raise Stop("the server finds no note %s in %s. Give --title to make it; a note it cannot "
+                           "read, such as one over 8 MiB, is not written to" % (plan["note"], plan["vault"]))
             plan["line"] = rendered(me["author"], plan, datetime.date.today().isoformat())
             show(say, who, me, plan, note, title)
             try:
@@ -577,19 +579,23 @@ def arguments(argv):
 def main(argv=None):
     args = arguments(argv)
 
-    def put(text, stream, end="\n"):
-        # A reader that went away (`| head`) must not turn a finished write into an error.
+    progress = {"sent": False}      # true from the moment the write is sent until it is refused
+
+    def put(text, stream, end="\n", must=False):
         try:
             print(text, end=end, file=stream, flush=True)
         except OSError:
+            # Its reader went away (`| head`). Nothing more is printed there.
             os.dup2(os.open(os.devnull, os.O_WRONLY), stream.fileno())
+            if must and not progress["sent"]:
+                # What could not be shown cannot be confirmed: no question is asked after it.
+                raise Stop("what you have to see could not be shown") from None
 
     def say(text, end="\n"):
         # Notes, sources and error messages hold what anyone wrote: nothing in them reaches
         # the terminal as a control or an invisible character.
         text = "".join(c if c.isprintable() or c == "\n" else c.encode("unicode_escape").decode() for c in text)
-        put(text, sys.stderr if args.json else sys.stdout, end)
-    progress = {"sent": False}      # true from the moment the write is sent until it is refused
+        put(text, sys.stderr if args.json else sys.stdout, end, must=True)
     try:
         code, out = run(args, say, progress)
     except (Exception, KeyboardInterrupt) as why:
