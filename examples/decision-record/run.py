@@ -31,6 +31,7 @@ Python 3.9 or later and git 2.29 or later; standard library only.
 """
 import argparse
 import copy
+import datetime
 import difflib
 import hashlib
 import json
@@ -168,17 +169,29 @@ def not_the_scenario(root, a_draft=None, scenario=None, seen=None):
     head = "---\ntitle: %s\ntype: decision\nderived: true\nauthor: (?:%s)\ncreated: %s\n---\n# %s\n\n## Observations\n\n" % (
         re.escape(target["title"]), names, DAY, re.escape(target["title"]))
     # A line as contract 4.2 writes it: text, label, stamp, then sources or the unsourced marker, then the day.
-    proof = r"(?:(?: src:\[\[[^\]\[|\n]+\]\](?: @m[0-9]+| @%s| p\.[0-9]+)?)+| \(unsourced - owner fiat, [^()\[\]\n]+\))?" % DAY
-    line = re.compile(r"- \[[a-z]+\] [^\n]+ #(?:stated|inferred|hunch) \(by:(?:%s)@[0-9a-f]{8} %s\)%s \([0-9]{4}(?:-[0-9]{2}){0,2}\)"
+    proof = r"((?: src:\[\[[^\]\[|\n]+\]\](?: @m[0-9]+| @%s| p\.[0-9]+)?)+| \(unsourced - owner fiat, [^()\[\]\n]+\))?" % DAY
+    line = re.compile(r"- \[[a-z]+\] ([^\n]+) #(?:stated|inferred|hunch) \(by:(?:%s)@[0-9a-f]{8} (%s)\)%s \(([0-9]{4}(?:-[0-9]{2}){0,2})\)"
                       % (names, DAY, proof))
+
+    def written(text):
+        """Whether a line is one `note_append` writes: the form of 4.2 with one stamp, days
+        that are days, and a source, the unsourced marker or a pin behind it."""
+        found = line.fullmatch(text)
+        if not found or text.count("(by:") != 1 or not (found.group(3) or "code://" in found.group(1)):
+            return False
+        try:
+            for day in (found.group(2), found.group(4)):
+                datetime.date.fromisoformat(day + "-01-01"[len(day) - 4:])
+        except ValueError:
+            return False
+        return True
     try:
         with open(os.path.join(root, note), "rb") as f:
             data = f.read()
         text = data.decode("utf-8")
         found = re.match(head, text)
         body = text[found.end():] if found else None
-        if body is None or body and not body.endswith("\n") or any(
-                not line.fullmatch(l) or l.count("(by:") != 1 for l in body.split("\n")[:-1]):
+        if body is None or body and not body.endswith("\n") or not all(map(written, body.split("\n")[:-1])):
             return "%s is not the scenario's note as its assistants write it" % note
         if seen is not None:
             seen["checksum"] = "sha256:" + hashlib.sha256(data).hexdigest()
@@ -196,13 +209,19 @@ def not_the_scenario(root, a_draft=None, scenario=None, seen=None):
         if not same:
             return "its %s is not the scenario's" % path
     vaults = {path.split("/sources/")[0] for path in want if path.startswith("vaults/")} | {os.path.join("vaults", target["vault"])}
-    for folder, dirs, files in os.walk(os.path.join(root, "vaults")):
+    unread = []
+    for folder, dirs, files in os.walk(os.path.join(root, "vaults"), onerror=unread.append):
+        for name in dirs + files:       # a link leads out of the root, and a walk does not follow it
+            if os.path.islink(os.path.join(folder, name)):
+                return "%s is a link, and the scenario has none" % os.path.relpath(os.path.join(folder, name), root)
         if os.path.relpath(folder, root) in vaults:
             dirs[:] = [d for d in dirs if d != ".exograph"]     # the server's own records of authors, and nothing else
         for name in files:
             path = os.path.relpath(os.path.join(folder, name), root)
             if path not in want and path != note:
                 return "%s is not part of the scenario" % path
+    if unread:      # a directory that cannot be listed may hold anything
+        return "%s cannot be listed" % os.path.relpath(unread[0].filename or "vaults", root)
     if a_draft is not None and (a_draft.get("vault"), a_draft.get("note")) != (target["vault"], target["note"]):
         return "the draft is not for the scenario's note, %s %s" % (target["vault"], target["note"])
     if a_draft is not None and a_draft.get("title", target["title"]) != target["title"]:
@@ -255,13 +274,14 @@ def whole(label, text, want, root):
     line, in its place. A reason shown twice, or under another line, is a difference.
 
     A line's id changes with the day in its stamp, so the answer key names an id by where
-    its line is: ^line-12 is the id of line 12 of a note in the root, worked out here
-    from the file. An id shown that is no line's stays as it is, and is a difference."""
+    its line is: ^juniper-launch.md:12 is the id of line 12 of the note of that file
+    name, worked out here from the file. An id shown that is no line's stays as it is,
+    and is a difference; so is the id of another note's line at the same number."""
     ids = {}
     for path, content in on_disk(root).items():
         for number, line in enumerate(content.splitlines(), 1):
             if line.startswith("- ["):
-                ids.setdefault(line_id(line), "line-%d" % number)
+                ids.setdefault(line_id(line), "%s:%d" % (os.path.basename(path), number))
     got = [re.sub(r"\^([0-9a-f]{12})\b", lambda m: "^" + ids.get(m.group(1), m.group(1)), line.rstrip())
            for line in text.splitlines()]
     return differ(label + ", as shown", got, want)
@@ -360,6 +380,8 @@ def juniper(binary, root, scenario, expected, show, found_out, problems):
             client.must("read", vault=first["draft"]["vault"], note=title)
         checked = draft.check(client, first["draft"], first["said"])
         problems += shown("the preview with Alice's reason", draft.render(checked), planned(want["file"]["first"], {}))
+        problems += whole("the preview with Alice's reason", draft.render(checked, record.Memory(client)),
+                          want["shown"]["preview with the reason"], root)
         problems += differ("first write, unknown", checked["missing"], first["unknown_after_asking"])
         done = draft.write(client, checked, first["model"])
         show("wrote %d lines to %s %s in %d calls" % (len(done["written"]), done["vault"], done["note"], len(checked["steps"])))
@@ -421,6 +443,20 @@ def juniper(binary, root, scenario, expected, show, found_out, problems):
             ([[[first["draft"]["vault"], first["draft"]["note"]]], True], []))
         show(record.render(before))
         problems += whole("the record after the correction", record.render(before), want["shown"]["corrected"], root)
+        # The corrected record as a draft: Friday with no reason of its own, and nothing left to write.
+        try:
+            again = record.as_draft(before)
+            problems += differ("the corrected record as a draft", again,
+                               json.loads(filled(json.dumps(want["corrected_exported"]), ids)))
+            rechecked = draft.check(client, again)
+            problems += differ("the corrected record as a draft, checked", (
+                rechecked["problems"], rechecked["steps"], rechecked["missing"]), ([], [], second["unknown"]))
+        except Stop as why:
+            problems.append("the corrected record as a draft: %s" % why)
+        # A word that only the correction has, and one that only the follow-up has, find the record too.
+        for words in third["find_by_part"]:
+            problems += differ("found by %r" % words, (record.find(client, words), record.holding(before, words)),
+                               ([[[first["draft"]["vault"], first["draft"]["note"]]], False], [1]))
     found_out["corrected"] = record.outline(before)
     problems += differ("the record after the correction", found_out["corrected"], want["corrected"])
     problems += against_files("later session", root, before)

@@ -46,8 +46,8 @@ it always did.
    reason is not recorded". A `[reason]` line labelled `inferred` or `hunch` is a guess:
    report it as one, with its label and its author, and never as the reason. Nor is a
    line that says `stated` and is not borne out. A stated reason is borne out by the
-   mark of what its owner said directly, or by a message it cites, in a note under
-   `sources/`, that holds its words: open the message and look. Report any other as
+   mark of what its owner said directly, or by the messages it cites, in notes under
+   `sources/`, each of which holds its words: open them and look. Report any other as
    stated and not borne out, an earlier version of a reason included.
 5. **Keep evidence apart from session context.** What a line cites is its evidence. What
    `links` serves with `kind: ["evidence"]` is what the server had shown the writer's
@@ -57,8 +57,10 @@ it always did.
    decision. Only a `[supersedes]` line does.
 7. **Do not tie by guessing.** A line of the same note that no pointer ties to the
    decision is reported as untied, even when its words fit.
-8. **A search finds a note, not a record.** `search` matches a note whose lines hold the
-   words between them, and answers with the nearest when none does (`match: "partial"`).
+8. **A search finds a note, not a record.** Search with `kind` set to every category
+   above, not to `decision` alone: a record may hold a word only in a correction or a
+   follow-up. `search` matches a note whose lines hold the words between them, and
+   answers with the nearest when none does (`match: "partial"`).
    Check that the record you report holds the words asked for. A part of the record
    that is in another note is not what the search looked at.
 
@@ -85,7 +87,9 @@ it always did.
    Say each line in words of its own: identical lines share an id, so the same words
    written for a second record are the first record's line.
 6. **Correct by adding.** A part whose words change becomes a `[supersedes]` line that
-   points at the line it replaces. A reason for the new line is a new `[reason]` line
+   points at the line it replaces. If the old line holds for a period of its own
+   (`@effective`), give the new one the same `effective_from` and `effective_to`, unless
+   the period is what changed: without them it holds from its date. A reason for the new line is a new `[reason]` line
    that points at it. Never point the new line at the old reason: whoever decided has to
    give it again.
 7. **Read it back.** Report the vault, the note and the lines, and what is still not

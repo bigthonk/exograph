@@ -30,7 +30,7 @@ CATEGORY = {"question": "question", "option": "alternative", "rejected": "reject
 FITS = {"question": ("question",), "option": ("alternative",), "rejected": ("rejected",),
         "decision": ("decision",), "reason": ("reason",), "guess": ("reason",), "next": ("next",)}
 FIELDS = {"line": str, "key": str, "text": str, "provenance": str, "sources": list, "unsourced": str, "date": str,
-          "quote": str, "rejected": bool, "about": str}
+          "quote": str, "rejected": bool, "about": str, "effective_from": str, "effective_to": str}
 AT = re.compile(r"m[0-9]+|[0-9]{4}-[0-9]{2}-[0-9]{2}|p\.[0-9]+")              # the tool's schema: matched whole
 LINE = re.compile(r"\^?[0-9a-f]{12}")                                         # the id of a line, as a draft gives it
 CODE = re.compile(r"code://\S+")                                              # anything in a text that sets out to be a pin
@@ -57,6 +57,11 @@ def a_place(text):
     and text-direction characters it writes into no line."""
     return isinstance(text, str) and 0 < len(text.strip()) <= 500 and not UNSAFE.search(text.strip()) \
         and not re.search(r"[()\[\]]", text)
+
+
+def first_day(date):
+    """A date of the contract's three forms as its first day, to put two in order."""
+    return date + "-01-01"[len(date) - 4:]
 
 
 def plain(text):
@@ -119,6 +124,8 @@ def parts_of(draft, said, problem):
                       "unsourced": place.strip() or place if isinstance(place, str) else place, "date": part.get("date"),
                       "quote": part.get("quote"), "line": None if void else (part.get("line") or "").lstrip("^") or None,
                       "about": part.get("about"), "points": [], "there": None, "named": None, "moved": False,
+                      "effective": [part.get("effective_from"), part.get("effective_to")]
+                      if "effective_from" in part or "effective_to" in part else None,
                       "raw": text if isinstance(text, str) else "", "void": void, "state": "there" if void else "new"})
 
     for name in ("options", "reasons", "guesses", "next"):
@@ -147,7 +154,7 @@ def same(item, line):
     cited = [{"title": c["target"], **({"at": c["at"]} if "at" in c else {})} for c in line["cites"]]
     return (record.unpointed(record.body_of(line["text"])) == item["text"] and line["label"] == item["label"]
             and cited == item["sources"] and (line["unsourced"] or None) == (item["unsourced"] or None)
-            and item["date"] in (None, line["date"]))
+            and item["date"] in (None, line["date"]) and item["effective"] == line["effective"])
 
 
 def span(places):
@@ -330,16 +337,25 @@ class Check:
                 self.problem(item["key"], "%s and %s are the same line, ^%s" % (first["key"], item["key"], item["there"]["line_id"]),
                              "A line is one part of a draft. Keep one of the two; for a second line, leave \"line\" "
                              "out and say it in words of its own.")
+        # Nor are two lines to be written the same line: identical lines share an id (4.4), whatever part each is.
+        planned = {}
+        for item in self.items:
+            if item["state"] == "there" or item["text"] is None:
+                continue
+            first = planned.setdefault(as_written(observation(item, {}, ""), self.actor), item)
+            if first is not item:
+                self.problem(item["key"], "%s and %s would be one and the same line" % (first["key"], item["key"]),
+                             "Lines that are the same to the letter share an id, and are one line to whatever points "
+                             "at them. Say the second in words of its own, or leave it out.")
         # A decision has one question. A new one beside it would make a record no draft can hold.
-        question = self.by_key.get("question")
-        if question and question["role"] == "question" and question["state"] == "new" and decision["line"] \
-                and decision["there"] is not None:
+        question = next((i for i in self.items if i["role"] == "question"), None)     # whatever key it was given
+        if question and question["state"] == "new" and decision["line"] and decision["there"] is not None:
             asked = [self.memory.start(l) for v in self.memory.chain(self.memory.start(decision["there"]))
                      for l in self.memory.tied(v)]
             asked = [l for l in asked if l["category"] == "question"]
             if asked:
                 now = [l for l in self.memory.chain(asked[0]) if not l["replaced_by"]] or asked
-                self.problem("question", "the decision has a question already, at line %d: %s" % (now[0]["line"], now[0]["words"]),
+                self.problem(question["key"], "the decision has a question already, at line %d: %s" % (now[0]["line"], now[0]["words"]),
                              "To ask it otherwise, name that line and change its text: \"line\": \"^%s\"." % now[0]["line_id"])
         found = [i for i in self.items if i["there"] is not None and not i["line"] and i["state"] == "there"]
         fix = ("Say it in words of its own, for this record. Or, to add to the record that line is in, name it: "
@@ -505,6 +521,11 @@ class Check:
                          "Shorten what it says, or where it was said.")
         if item["label"] not in record.LABELS:
             self.problem(key, "the label %r is none of stated, inferred, hunch" % (item["label"],), "Use one of the three.")
+        start, end = item["effective"] or (None, None)
+        if item["effective"] and not (start and DATE.fullmatch(start) and (end is None or DATE.fullmatch(end) and first_day(end) > first_day(start))):
+            self.problem(key, "the period %r to %r is not one a line can hold for" % (start, end),
+                         "Give \"effective_from\" as YYYY, YYYY-MM or YYYY-MM-DD and, if the period ends, a later "
+                         "\"effective_to\", which is the first day it no longer holds.")
         if item["date"] is not None and not (isinstance(item["date"], str) and DATE.fullmatch(item["date"])):
             self.problem(key, "the date %r is not YYYY, YYYY-MM or YYYY-MM-DD" % (item["date"],), "Write it that way.")
 
@@ -700,6 +721,10 @@ def observation(item, ids, title):
         out["sources"] = item["sources"]
     if item["date"]:
         out["date"] = item["date"]
+    if item.get("effective"):
+        out["effective_from"] = item["effective"][0]
+        if item["effective"][1]:
+            out["effective_to"] = item["effective"][1]
     return out
 
 
@@ -710,8 +735,12 @@ def as_written(obs, actor):
     proof = "".join(" src:[[%s]]%s" % (s["title"], at(s["at"]) if s.get("at") else "") for s in obs.get("sources", []))
     if "unsourced" in obs:
         proof = " (unsourced - owner fiat, %s)" % obs["unsourced"]
-    return "- [%s] %s #%s (by:%s)%s (%s)" % (obs["category"], obs["text"], obs["provenance"],
-                                           actor.split(":")[1], proof, obs.get("date", "today"))
+    period = ""
+    if obs.get("effective_from"):
+        period = "@effective[%s,%s) " % (obs["effective_from"], obs["effective_to"]) if obs.get("effective_to") \
+            else "@effective:%s " % obs["effective_from"]
+    return "- [%s] %s%s #%s (by:%s)%s (%s)" % (obs["category"], period, obs["text"], obs["provenance"],
+                                             actor.split(":")[1], proof, obs.get("date", "today"))
 
 
 def render(checked, memory=None):

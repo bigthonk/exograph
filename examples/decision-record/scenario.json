@@ -82,6 +82,7 @@
   "chain": ["person:alice", "agent:codex"],
   "client": ["first-vendor-cli", "2"],
   "find": "Juniper Friday",
+  "find_by_part": ["Friday", "rollback", "certificates"],
   "find_nothing": "Juniper Saturday"
  }
 }

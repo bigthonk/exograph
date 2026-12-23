@@ -32,6 +32,9 @@ START_WAIT = 10  # seconds a server that has just started may answer `not_indexe
 ROLES = {"question": "question", "alternative": "options", "rejected": "rejected",
          "next": "next", "reason": "reason"}
 LABELS = ("stated", "inferred", "hunch")
+# Every category a line of a record can have: a search for a record looks among all of them.
+CATEGORIES = sorted(set(ROLES) | {"decision", "supersedes"})
+EFFECTIVE = re.compile(r"^\s*- \[[^\]]*\] @effective(?::(\S+)|\[([^,)\s]+),([^)\s]+)\))")
 
 POINTER = re.compile(r"\[\[([^\]\[#]+)#\^([0-9a-f]{12})\]\]")
 ANCHOR = re.compile(r"code://\S*@[0-9a-f]{7,64}")
@@ -144,13 +147,14 @@ def says(said, quote):
 
 def not_borne_out(entry):
     """None for a stated reason that has what the check of a draft asks of a new one: the
-    mark of what its owner said directly, or a message that holds its words, in a note
-    under sources/ that the server resolved the citation to. Else what it lacks. `entry`
-    is a line with, for each of its citations, what the place says and whether the note
-    is a source."""
+    mark of what its owner said directly, or, at every place it cites, a message that
+    holds its text, in a note under sources/ that the server resolved the citation to.
+    Else what it lacks. The text is the line's without its pointers, as the check takes
+    it. `entry` is a line with, for each of its citations, what the place says and
+    whether the note is a source."""
     if entry["unsourced"]:
         return None
-    lacks = []
+    lacks, text = [], unpointed(body_of(entry["text"]))
     for cite in entry["cites"]:
         name = "%s%s" % (cite["target"], " %s" % cite["at"] if cite.get("at") else "")
         if not cite["resolved"]:
@@ -159,11 +163,9 @@ def not_borne_out(entry):
             lacks.append("%s is a derived note, not a source" % cite["target"])
         elif not cite.get("says"):
             lacks.append("%s is no message to look up" % name)
-        elif says(cite["says"], entry["words"]):
-            return None
-        else:
+        elif not says(cite["says"], text):
             lacks.append("%s does not say it" % name)
-    return "; ".join(lacks) or "it cites no message"
+    return "; ".join(lacks) or (None if entry["cites"] else "it cites no message")
 
 
 def was_cut(thing):
@@ -325,6 +327,8 @@ class Memory:
                     "pins": [{"anchor": a["anchor"], "drift": a["drift"]} for a in t["anchors"]],
                     "replaced_by": [key_of(by) for by in t.get("superseded_by") or []]}
             line["words"], line["copies"] = words_of(line["text"]), []
+            period = EFFECTIVE.match(line["text"])      # the period a line gives itself (4.2), apart from its date
+            line["effective"] = [period.group(1) or period.group(2), period.group(3)] if period else None
             note["lines"].append(line)
             # Identical lines share an id, and a pointer names each of them (4.4). The
             # first stands for them in a record, and lists the others.
@@ -363,6 +367,10 @@ class Memory:
         for edge in self._edges(loc["vault"], loc["note"], "evidence", "out"):
             if "line_id" in of_this_read(edge["from"]):
                 note["context"].setdefault(at_line(edge["from"]), set()).add(served(edge["to"]))
+        # An edge that is gone says nothing: the note is asked for once more, and must be the revision read.
+        after = self._read(vault=loc["vault"], note=loc["note"], lines=[1, 1])
+        if after is None or after["loc"]["checksum"] != loc["checksum"]:
+            raise Stop("%s changed while it was read" % loc["note"])
         return note
 
     def line(self, key):
@@ -423,9 +431,11 @@ class Memory:
                 continue
             seen.add(key)
             line = self.line(key)
-            if line:
-                out.append(line)
-                todo += line["replaced_by"]
+            if line is None:    # the server named it as what replaced a line, and it is not there
+                raise Stop("%s %s has no line ^%s, which was to replace a line of this record: the memory changed "
+                           "while it was read, or that note is out of this reader's reach" % key)
+            out.append(line)
+            todo += line["replaced_by"]
         return out
 
     def source(self, vault, title):
@@ -543,12 +553,14 @@ def read_note(client, vault, path, today=None):
 
 
 def find(client, query):
-    """The notes the server's search finds for the words among `[decision]` lines, best
-    first: (vault, path). And whether they are only near: when nothing holds every word,
-    the server answers with what holds at least half of them (contract 3.2).
+    """The notes the server's search finds for the words among lines of the categories a
+    record is made of, best first: (vault, path). A record may hold a word only in the
+    line that corrects its decision, or in a follow-up. And whether the notes are only
+    near: when nothing holds every word, the server answers with what holds at least half
+    of them (contract 3.2).
 
     The search matches a note, not a record: `holding` says which records have the words."""
-    out, near, args = [], False, {"query": query, "scope": ["notes"], "kind": ["decision"], "limit": 20}
+    out, near, args = [], False, {"query": query, "scope": ["notes"], "kind": CATEGORIES, "limit": 20}
     while True:
         body = client.must("search", **args)
         if body.get("partial") or body.get("unindexed"):
@@ -679,6 +691,10 @@ def as_draft(found, number=1):
             out["unsourced"] = entry["unsourced"]
         if entry["date"]:
             out["date"] = entry["date"]
+        if entry["effective"]:      # kept, so that a line that replaces this one holds for the same period
+            out["effective_from"] = entry["effective"][0]
+            if entry["effective"][1]:
+                out["effective_to"] = entry["effective"][1]
         return out
 
     def motives(entry, about):
