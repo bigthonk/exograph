@@ -541,6 +541,7 @@ fn same_event(event: Option<&str>, data: Option<&str>, id: Option<&str>, retry: 
     );
     exo_http::response::encode_event(
         &exo_http::response::Event {
+            comment: None,
             event: event.map(str::to_string),
             data: data.map(str::to_string),
             id: id.map(str::to_string),

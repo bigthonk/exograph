@@ -36,8 +36,8 @@ fn same_command(ours: &Command, theirs: &exo_cli::Command) -> bool {
         ) => root == r && same_who(who, w) && tool == t && args == a,
         (
             Command::ServeHttp { root, addr, allow_remote, allowed_hosts },
-            exo_cli::Command::ServeHttp { root: r, addr: a, allow_remote: m, allowed_hosts: h },
-        ) => root == r && addr == a && allow_remote == m && allowed_hosts == h,
+            exo_cli::Command::ServeHttp { root: r, addr: a, allow_remote: m, allowed_hosts: h, ui },
+        ) => !ui && root == r && addr == a && allow_remote == m && allowed_hosts == h,
         (
             Command::CredentialIssue { root, who, expires },
             exo_cli::Command::CredentialIssue { root: r, who: w, expires: e },
