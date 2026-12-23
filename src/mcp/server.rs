@@ -1270,6 +1270,7 @@ impl Indexer {
             // process, it builds everything again, whatever failed before; and should it
             // be another, this one does not see which of them recover.
             self.given_up.give_up();
+            self.retry_url = None;
             self.failing.clear();
             self.recovered.clear();
         }
@@ -1520,11 +1521,13 @@ impl Indexer {
             // result counts for nothing, and the passes after this see to what is
             // listed now, a full pass that is owed at once.
             if let Some(repo) = self.root.config.repo(&done.repo_id) {
-                // One that had committed before that: what its remote answered holds.
+                // One that had committed before that, under this lease: what its remote
+                // answered holds, and it was the end of the failure.
                 if done.error.is_none()
                     && lease.still_held()
                     && self.retry_url.as_ref() == Some(&repo.url)
                 {
+                    self.failing.remove(&done.repo_id);
                     self.recovered.insert(done.repo_id.clone(), done.asked_at);
                 }
                 self.changed.insert(done.repo_id);
@@ -3196,17 +3199,28 @@ mod tests {
         std::fs::rename(&upstream, &gone).unwrap();
         indexer.tick();
         std::fs::rename(&gone, &upstream).unwrap();
+        // That answer was the end of the old failure.
         let failing = &indexer.failing["x/one"];
-        assert_eq!((failing.times, failing.since), (1, 1000));
+        assert!(failing.times == 1 && failing.since > 3000);
         let conn = crate::store::Catalog::open_ro(&t.root).unwrap().conn;
         let sql = "SELECT remote_head, checked_at FROM repo_ref WHERE ref_name = 'refs/heads/main'";
         let told: (Option<crate::util::Oid>, Option<i64>) = conn
             .query_row(sql, [], |r| Ok((r.get(0)?, r.get(1)?)))
             .unwrap();
         assert_eq!(told, (Some(newest), Some(3000)));
-        let since = crate::store::db::sync_errors(&conn).unwrap()["x/one"].0;
-        assert_eq!(since, 1000);
         drop(conn);
+        // Without one, the failure goes on over a change of the refs.
+        let failing = indexer.failing.get_mut("x/one").unwrap();
+        (failing.times, failing.since) = (5, 1000);
+        write(format!(
+            "{head}{}",
+            table("x/one", two.url(), "[\"HEAD\", \"dev\"]")
+        ));
+        std::fs::rename(&upstream, &gone).unwrap();
+        indexer.tick();
+        std::fs::rename(&gone, &upstream).unwrap();
+        let failing = &indexer.failing["x/one"];
+        assert_eq!((failing.times, failing.since), (1, 1000));
         indexer.recovered.insert("x/one".into(), Some(2000));
         write(format!(
             "{head}{}",
@@ -3660,11 +3674,9 @@ mod tests {
         lock(&shared).follow_repos();
         let status = run_tool(&shared, "status", &json!({"repo": ["x/one"]})).unwrap();
         assert_eq!(status["repos"][0]["repo"], "x/one");
-        let named = json!({"query": "a", "repo": ["x/one"]});
-        match run_tool(&shared, "search", &named) {
-            Ok(found) => assert_eq!(found["hits"], json!([]), "{found}"),
-            Err(e) => assert_eq!(e.code(), "not_indexed", "{e}"),
-        }
+        let named = json!({"query": "a", "repo": ["x/one"], "scope": ["code"]});
+        let e = run_tool(&shared, "search", &named).unwrap_err();
+        assert_eq!(e.code(), "not_indexed", "{e}");
     }
 
     /// `rm -rf index/` under a running server takes the lock file with it. The holder
@@ -3677,6 +3689,7 @@ mod tests {
         indexer.tick();
         assert!(indexer.synced);
 
+        indexer.retry_url = Some("/srv/one".into());
         std::fs::remove_dir_all(t.root.index_dir()).unwrap();
         // A second server starts first and takes the lease on the new lock file.
         let second = Lease::try_acquire(&t.root)
@@ -3685,6 +3698,7 @@ mod tests {
         indexer.tick();
         assert!(indexer.lease.is_none(), "the first gave its lease up");
         assert!(indexer.given_up.given_up(), "and a retry with it");
+        assert_eq!(indexer.retry_url, None, "whatever that one found");
         assert_eq!(lock(&shared).role, Role::Reader);
         assert_eq!(
             run_tool(&shared, "status", &json!({})).unwrap()["server"]["role"],
