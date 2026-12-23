@@ -11,7 +11,9 @@ SQLite can create `-wal` and `-shm` files when reading an existing index.
 Look for `exograph` in the client's active MCP settings. Check the executable
 and arguments. For example, Codex acting for Alice over stdio would use
 `serve --root … --as agent:codex --for person:alice`. If you kept the original
-`init` output, compare the folder and person on its first line.
+`init` output, compare the folder and person on its first line. The location
+in parentheses after `registered` or `already has a server named exograph`
+can help you find the settings.
 
 - **Different roots or binaries?** Stop and decide which launch entry you meant
   to use. An explicit `--root` wins, then a nonempty `EXOGRAPH_ROOT`, then
@@ -32,18 +34,23 @@ and arguments. For example, Codex acting for Alice over stdio would use
 
 ## 2. Check the intended identity and destination
 
-In a private terminal, use the same executable as the client and substitute
-your intended folder, person and agent. This tests **the arguments you
-supply**. It can't see a client's session. The `jq` filter hides raw errors,
-names, paths, ref names, URLs and author details. Keep the unfiltered JSON,
-logs, config, client settings, credentials and note content out of support
-requests.
+In a private terminal, set `exe` to the absolute path of the client's binary.
+The two builds below use separate indexes, so the wrong one can make a
+healthy repository look unindexed. Set `root` to the intended absolute folder
+(use `$HOME` as shown for the default, since a quoted `~` stays literal).
+Substitute your person and agent. This tests **the arguments you supply**.
+It can't see a client's session.
+
+The `jq` filter hides raw errors, names, paths, ref names, URLs and author
+details. Keep the unfiltered JSON, logs, config, client settings, credentials
+and note content out of support requests.
 
 ```sh
-root='/path/to/root'
+exe='/path/to/exograph'
+root="$HOME/exograph"
 person=alice
 agent=codex
-exograph call --root "$root" --as "agent:$agent" --for "person:$person" \
+"$exe" call --root "$root" --as "agent:$agent" --for "person:$person" \
   status '{"verbosity":"detailed"}' 2>/dev/null |
 jq --arg p "$person" --arg a "$agent" '
   if .error then
@@ -54,7 +61,7 @@ jq --arg p "$person" --arg a "$agent" '
   elif .cut or .server.cut then "partial answer"
   else {
     schema: .server.schema, role: .server.role,
-    caller_matches: (.server.chain == ["person:"+$p, "agent:"+$a]),
+    chain_accepted: (.server.chain == ["person:"+$p, "agent:"+$a]),
     private_writable: (.server.write_vaults | index("person/"+$p) != null),
     repos: .totals.repos, behind: .totals.behind,
     refs: [.repos[] | {indexed: has("indexed"), lag_seconds,
@@ -71,7 +78,9 @@ jq --arg p "$person" --arg a "$agent" '
 | `"schema": 1` on success | This is `server.schema`, the **index** schema. Leave the config at 2. |
 | `refused`, `invalid_argument` or a caller mismatch | Check spelling, the order of the chain, the person under `[people]` and the agent's owner under `[agents]`. Confirm the delegation with the root owner. |
 | `"private_writable": false` | Check the agent's `ceiling` and the intended vault with the owner. Don't fall back to a shared vault. |
-| Other error, no output or a partial answer | Treat missing information as unknown. Check that the executable and `jq` are available, check local config access and record only the error code. For a cut answer, narrow `status` with its `repo` filter. |
+| `not_indexed` | SQLite may be waiting for a damaged or incompatible catalog to be rebuilt. Confirm the binary, check its indexer's log and retry after the rebuild. Leave index files in place. |
+| `"partial answer"` | Some fields are unavailable. Narrow the JSON argument to `{"verbosity":"detailed","repo":["<id>"]}` with one configured repository ID. The totals still cover all repositories. |
+| Other error or no output | Treat missing information as unknown. Check that the executable and `jq` are available, check local config access and record only the error code. |
 
 On a working test root, the original `server` fields included
 `"chain": ["person:alice", "agent:codex"]`, `"identity_trust": "local"` and
@@ -115,9 +124,10 @@ one tracked ref. Detailed status includes current refs too.
   type above and the existing server's latest fetch or mirror error locally.
   One unindexed fixture had `behind: 1` even with `max_lag_seconds: 0` in the
   original totals.
-- **Indexed with null lag** means remote freshness is unknown. Check again
-  after the server's next poll. Zero lag reflects agreement at the last
-  check only. Look at `checked_at` before relying on it.
+- **Indexed with null lag** means remote freshness is unknown. If an indexer
+  can poll that source, check again after its next poll. Otherwise freshness
+  may stay unknown. Zero lag reflects agreement at the last check only.
+  Look at `checked_at` before relying on it.
 - **Positive lag or a persistent backlog** warrants checking the running
   indexer's logs. `different_head: true` shows a recorded mismatch. A failed
   fetch or poll can also put a repository behind. A null comparison means
@@ -125,8 +135,9 @@ one tracked ref. Detailed status includes current refs too.
 
 ## Before asking for help
 
-Report only whether the root, chain and intended vault matched, whether
-registration was present, the observed role and the freshness category.
+Report only whether the saved launch entry matched the intended root and
+chain, whether the private vault was writable by policy, whether registration
+was present, the observed role and the freshness category.
 Mark anything you couldn't check **unknown**. The call can't discover which
 process owns a lease, tell which settings a client loaded or verify a saved
 note. Once the entry and permissions match, verify that one assistant can
