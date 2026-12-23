@@ -277,6 +277,16 @@
       "areas": ["editing", "access"]
     },
     {
+      "file": "saved-views.e2e.ts",
+      "title": "a shared Atlas reference reopens only what this reader may see",
+      "areas": ["graph", "access", "accessibility"]
+    },
+    {
+      "file": "saved-views.e2e.ts",
+      "title": "on a phone the vault panel can pin an open note and reopen its bookmark",
+      "areas": ["graph"]
+    },
+    {
       "file": "search-inspect.e2e.ts",
       "title": "Cmd+K, Search and the Inspector › Cmd+K finds a note line as it is typed, and Enter opens it in the Inspector",
       "areas": ["search", "keyboard"]

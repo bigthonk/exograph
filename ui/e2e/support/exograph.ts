@@ -263,17 +263,20 @@ export function identityTrust(): string {
   return mode === 'hosted' ? 'credential' : 'local';
 }
 
-/** The UI served to `person` in this worker's mode, signed in as they would be. */
-export async function startUi(root: string, person: string): Promise<UiServer> {
-  const [server] = await startUis(root, [person]);
+/**
+ * The UI served to `person` in this worker's mode, signed in as they would be; at `port`, for
+ * a browser that has to find it at an address it knows.
+ */
+export async function startUi(root: string, person: string, port = '0'): Promise<UiServer> {
+  const [server] = await startUis(root, [person], port);
   if (!server) throw new Error('no server was started');
   return server;
 }
 
 /** The UI for several people of one root: a server each, or one hosted server for all. */
-export async function startUis(root: string, people: string[]): Promise<UiServer[]> {
+export async function startUis(root: string, people: string[], port = '0'): Promise<UiServer[]> {
   if (mode === 'hosted') {
-    const hosted = await startHosted(root);
+    const hosted = await startHosted(root, port);
     try {
       return people.map((person) => {
         // Issued while the server runs, as a new colleague's is.
@@ -288,7 +291,7 @@ export async function startUis(root: string, people: string[]): Promise<UiServer
   }
   const servers: UiServer[] = [];
   try {
-    for (const person of people) servers.push(await startLocal(root, person));
+    for (const person of people) servers.push(await startLocal(root, person, port));
   } catch (error) {
     await Promise.all(servers.map((server) => server.stop()));
     throw error;
@@ -297,9 +300,9 @@ export async function startUis(root: string, people: string[]): Promise<UiServer
 }
 
 /** `exograph ui --as <person>`, signed in through the link it prints. */
-async function startLocal(root: string, person: string): Promise<UiServer> {
+async function startLocal(root: string, person: string, port: string): Promise<UiServer> {
   const { child, match, log } = await start(
-    ['ui', '--root', root, '--as', person, '--port', '0'],
+    ['ui', '--root', root, '--as', person, '--port', port],
     /open this link to use the UI: (http:\/\/127\.0\.0\.1:\d+)\/#token=(\S+)/,
   );
   const server = new UiServer(child, match[1] ?? '', match[2] ?? '', person);
@@ -308,9 +311,9 @@ async function startLocal(root: string, person: string): Promise<UiServer> {
 }
 
 /** `exograph serve --http 127.0.0.1:0 --ui`: a hosted server; each caller brings a credential. */
-export async function startHosted(root: string): Promise<Server> {
+export async function startHosted(root: string, port = '0'): Promise<Server> {
   const { child, match, log } = await start(
-    ['serve', '--root', root, '--http', '127.0.0.1:0', '--ui'],
+    ['serve', '--root', root, '--http', `127.0.0.1:${port}`, '--ui'],
     / over HTTP at (http:\/\/127\.0\.0\.1:\d+)\/mcp/,
   );
   const server = new Server(child, match[1] ?? '');
