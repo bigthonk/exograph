@@ -691,7 +691,7 @@ class Trust(unittest.TestCase):
 
     def test_titles_that_cannot_be_read_do_not_split_an_answer(self):
         def change(tool, args, body):
-            if tool == "read" and args.get("max_lines") == 100:
+            if tool == "read" and args.get("max_lines") == 100 and not args["note"].startswith("sources/"):
                 body["text"] = "---\ntitle: >\n  North\n---\n"
         answer = ask(CASES["same-name-projects"] if not CASES["same-name-projects"].get("project")
                      else CASES["same-line-in-two-notes"], Changed(change))

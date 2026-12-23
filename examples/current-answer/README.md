@@ -47,7 +47,8 @@ The client calls `search`, `read` and `links` as they are. It never writes.
    `as_of`, for what the server says holds that day. If a word has a letter in a spelling that
    the word index may keep apart from another, such as `ა` and `Ა`, `σ` and `ς` or `s` and `ſ`,
    first look for the other spellings with `mode: "regex"`, which reads every note. If any
-   note has one, make both searches that way, for each word in every spelling.
+   note has one, or if that would take more than eight searches, make both searches that way,
+   for each word in every spelling.
 2. Keep the lines that, with their note's title, hold every word; the server says which words
    a title holds. A `words` search also returns lines holding only one of the words when the
    note holds them all. Those become leads.

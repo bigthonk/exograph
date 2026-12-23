@@ -389,7 +389,7 @@ class Reader:
         self.vaults = None
         # What one reader learns of a note can bear on the answer of another `beside` it.
         for shared in ("checksums", "notes", "seen", "replaced_in_search", "told", "observed", "texts", "written_titles", "asked",
-                       "detailed", "replaced", "links", "read_as"):
+                       "detailed", "replaced", "links", "by_text", "ids", "read_as"):
             setattr(self, shared, getattr(beside, shared) if beside else {})
 
     def ask(self, tool, args):
@@ -401,16 +401,17 @@ class Reader:
             self.same(loc)
         for hit in body.get("hits") or []:
             if "line_id" in hit["loc"]:
-                self.tell_replaced(hit["loc"], hit["loc"]["lines"][0], hit.get("superseded_by"))
+                self.tell_replaced(hit["loc"], hit["loc"]["lines"][0], hit.get("superseded_by"), not cut(hit))
         for obs in (body.get("lines") or []) + [hit["line"] for hit in body.get("hits") or [] if "line" in hit]:
             self.observed[id(obs)] = obs   # each, for the server can tell two things of a line
+            self.tell_replaced(obs["loc"], obs["loc"]["lines"][0], obs.get("superseded_by"), not cut(obs))
             if not cut(obs):
                 self.detailed[key_of(obs["loc"])] = True
-                self.tell_replaced(obs["loc"], obs["loc"]["lines"][0], obs.get("superseded_by"))
         for edge in body.get("edges") or []:
             if "line_id" in edge["from"]:
-                ends = edge["name"], key_of(edge["from"]), "line_id" in edge["to"] and key_of(edge["to"])
-                self.links[(*ends, json.dumps(edge.get("by"), sort_keys=True))] = edge.get("by") or {}
+                self.links[json.dumps(edge, sort_keys=True)] = edge
+            elif "line_id" in edge["to"] and edge["name"] in ("supersedes", "contradicts"):
+                self.by_text[key_of(edge["to"])] = True   # another line than an observation does
         if "text" in body and not body["loc"]["note"].startswith("sources/"):   # where no line is a relation
             self.keep_text(body)
         return ok, body
@@ -419,15 +420,20 @@ class Reader:
         """The rows of a note with a pointer, and which of its lines the server says are replaced."""
         loc, rows = body["loc"], body["text"].split("\n")
         self.texts.setdefault(note_of(loc), {}).update((row, loc) for row in rows if "#^" in row)
-        replaced = {x["line"]: x["by"] for x in body.get("superseded") or [] if not cut(x)}
+        for line in body.get("superseded") or []:
+            self.tell_replaced(loc, line["line"], line["by"], not cut(line))
+        listed = {line["line"] for line in body.get("superseded") or []}
         for at, row in enumerate(rows[:-1] if cut(body) else rows, (loc.get("lines") or [1])[0]):
-            if re.match(MARKER, row) and (at in replaced or not cut(body)):
-                self.tell_replaced({**loc, "line_id": line_id(row)}, at, replaced.get(at))
+            if re.match(MARKER, row):
+                self.ids[note_of(loc), at] = key_of({**loc, "line_id": line_id(row)})
+                if at not in listed and not cut(body):
+                    self.tell_replaced(loc, at, [], True)
 
-    def tell_replaced(self, loc, at, by):
-        by = frozenset(map(key_of, by or []))
-        self.replaced[key_of(loc), at, by] = True
-        self.links.update((("supersedes", x, key_of(loc), ""), {}) for x in by)
+    def tell_replaced(self, loc, at, by, whole):
+        """The line `at` of a note is replaced by these, and if that is the `whole` list by no other."""
+        if "line_id" in loc:
+            self.ids[note_of(loc), at] = key_of(loc)
+        self.replaced[note_of(loc), at, frozenset(map(key_of, by or [])), whole] = True
 
     def call(self, tool, args):
         ok, body = self.ask(tool, args)
@@ -540,9 +546,10 @@ class Reader:
             self.whole(loc)
         if whole and not line.edges_agree:
             raise Moved(key)
-        now = said(found[0]), quote, edges
-        if whole and self.read_as.setdefault(key, now) != now:   # as another reader found it
-            raise Moved(key)
+        # it must be as another reader found it, and a copy of it can have other space at its ends
+        for what, now in (((key, loc["lines"][0]), quote), (key, (said(found[0]), edges))):
+            if whole and self.read_as.setdefault(what, now) != now:
+                raise Moved(key)
         by = {key_of(x) for x in line.replaced_by}
         if self.replaced_in_search.get(key, by) != by:
             raise Moved(key)
@@ -638,23 +645,45 @@ class Reader:
 
     def check_told(self):
         """All that any answer told of a line must be what was read of it."""
+        self.full |= any(key in self.by_text for key in self.lines)
         for o in self.observed.values():
             line = self.lines.get(key_of(o["loc"]))
             if line and not cut(o) and said(o) != said(line.obs):
                 raise Moved(line.key)
-        for key, at, by in self.replaced:
-            line = self.lines.get(key)
-            if line and at == line.obs["loc"]["lines"][0] and by != set(map(key_of, line.replaced_by)):
-                raise Moved(key)
+        self.check_replaced()
         ends = {(name, line.key): (set(map(key_of, to)), set(map(key_of, back))) for line in self.lines.values()
                 for name, to, back in (("supersedes", line.replaces, line.replaced_by),
                                        ("contradicts", line.contradicts, line.contradicted_by),
                                        ("endorses", line.endorses, line.endorsed_by))}
-        for (name, one, other, _), by in self.links.items():
+        for edge in self.links.values():
+            name, one, by = edge["name"], key_of(edge["from"]), edge.get("by") or {}
+            other = key_of(edge["to"]) if "line_id" in edge["to"] else None
             if ((name, one) in ends and other and other not in ends[name, one][0]
                     or (name, other) in ends and one not in ends[name, other][1]
                     or one in self.lines and by != {k: self.lines[one].obs["author"][k] for k in by}):
                 raise Moved(one)
+
+    def check_replaced(self):
+        """What replaces a line must be one thing in every answer: said of the line, by its place,
+        and of the lines that replace it."""
+        told = {}
+        for note, at, by, whole in self.replaced:
+            told.setdefault((note, at), []).append((by, whole))
+        for line in self.lines.values():
+            now = set(map(key_of, line.replaced_by))
+            for by, whole in told.get((note_of(line.obs["loc"]), line.obs["loc"]["lines"][0]), []):
+                if by != now if whole else not by <= now:
+                    raise Moved(line.key)
+        for edge in self.links.values():
+            if edge["name"] == "supersedes" and "lines" in edge["to"]:
+                for by, whole in told.get((note_of(edge["to"]), edge["to"]["lines"][0]), []):
+                    if whole and key_of(edge["from"]) not in by:
+                        raise Moved(key_of(edge["from"]))
+        for (note, at), lists in told.items():
+            for line in filter(None, (self.lines.get(x) for by, _ in lists for x in by)):
+                key = self.ids.get((note, at))   # not known if the text was cut short before it
+                if not any(key_of(x) == key if key else note_of(x) == note for x in line.replaces):
+                    raise Moved(line.key)
 
     def read_all(self, locs):
         return [line for line in map(self.line, locs) if line]
@@ -707,7 +736,8 @@ class Reader:
             return None
         having = [loc for loc in locs if self.has_name(loc, name) is not False]
         if len(having) == 1 and note_of(having[0]) in self.knows(locs[0]["vault"], name, locs):
-            return having[0]
+            # a title that is not settled could have bytes that are not UTF-8
+            return having[0] if self.has_name(having[0], name) or self.whole(having[0]) else None
         return None
 
     def written_title(self, loc):
@@ -748,8 +778,11 @@ class Reader:
             hits = self.search(word, {"vault": [loc["vault"]], "path": within(loc)})
             self.words_in_titles[key] = any(
                 note_of(h["loc"]) == key[0] and "line_id" not in h["loc"] and "matched" not in h for h in hits)
-            title = self.written_title(loc)   # which must be UTF-8
-            if not self.words_in_titles[key]:   # the index can miss a part of a word
+            if self.words_in_titles[key]:
+                if self.written_title(loc) is None:   # it could have bytes that are not UTF-8
+                    self.whole(loc)
+            else:   # the index can miss a part of a word
+                title = self.written_title(loc)
                 self.full |= title is None or all(fold(w) in fold(title) for w in words_of(word))
         return self.words_in_titles[key]
 

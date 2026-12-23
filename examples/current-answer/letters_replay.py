@@ -21,7 +21,7 @@ import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from current_answer import Reader, fold, kept_apart, uncased
+from current_answer import Reader, current_answer, fold, kept_apart, uncased
 from fixture_root import FIXTURE, fixture_root
 from tool_client import Session
 
@@ -104,7 +104,7 @@ def fill(notes):
         write(notes / "sources" / ("group%d.md" % n), [c for same in some for c in same])
     for n, same in words():
         for at, word in enumerate(same):
-            write(notes / "words" / str(n) / ("%d.md" % at), [
+            write(notes / "words" / str(n) / ("%d-%d.md" % (n, at)), [
                 "- [fact] %s #stated (2026-12-01)" % word, "- [fact] %s, over @effective[2026-11-01,2026-11-02) #stated" % word])
 
 
@@ -142,11 +142,23 @@ def check_words(live, some):
             ever, that_day = reader.find(word, {"path": "words/%d" % n}, DAY)
             for hits, rows in ((ever, [1, 2]), (that_day, [1])):   # one of the two is over by then
                 found = sorted((hit["loc"]["note"], *hit["loc"]["lines"]) for hit in hits if "matched" not in hit)
-                want = sorted(("words/%d/%d.md" % (n, at), row, row) for at in range(len(same)) for row in rows)
-                if found != want or reader.full:
+                want = sorted(("words/%d/%d-%d.md" % (n, n, at), row, row) for at in range(len(same)) for row in rows)
+                if found != want or reader.full or not all(reader.matches(hit, [word]) for hit in hits):
                     sys.exit("letters_replay: %s among %s: found %s" % (ascii(word), ascii(same), found))
             asked += 1
     return asked
+
+
+def check_answers(live):
+    """For some groups of letters, the whole answer: all lines with any of them are in dispute."""
+    for letter in "\u00b5\u017f\u03c2\u10d0\u13a0":
+        same = {"q%sq" % c for c in next(same for same in spelled() if letter in same)}
+        want = sorted("words/%d/%d-%d.md" % (n, n, at) for n, some in words() for at, word in enumerate(some) if word in same)
+        for word in sorted(same):
+            answer = current_answer(live, word, DAY, waits=(), settle=0)
+            if answer["state"] != "disputed" or sorted(line["note"] for line in answer["current"]) != want:
+                sys.exit("letters_replay: %s: %.300s" % (ascii(word), answer))
+    return 0
 
 
 def main():
@@ -160,10 +172,11 @@ def main():
             def ask(check, *some):
                 with Session(binary, root, ["--as", "person:alice"]) as live:
                     return check(live, *some)
-            with ThreadPoolExecutor(SESSIONS + 1) as pool:
-                same = pool.submit(ask, check_groups)
+            with ThreadPoolExecutor(SESSIONS + 2) as pool:
+                checks = [pool.submit(ask, check) for check in (check_groups, check_answers)]
                 asked = [pool.submit(ask, check_words, words()[n::SESSIONS]) for n in range(SESSIONS)]
-                same.result()
+                for check in checks:
+                    check.result()
                 print("%d words found in every spelling" % sum(part.result() for part in asked))
 
 
