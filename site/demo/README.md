@@ -1,8 +1,9 @@
 # Try a memory handoff
 
 Open [index.html](index.html) in a browser, even offline, or link to
-`demo/` from the static site. Keep `demo.css`, `demo.js` and `replay.js`
-beside the page. No server or build is required.
+`demo/` from the static site. Keep the `demo/` folder inside `site/` with
+the [landing page](../index.html), `style.css`, `favicon.svg` and `copy.js`.
+No server or build is required.
 
 **Can someone recover a corrected date, its author and an unconfirmed
 reason in a new session without installing anything?** At `58a25c57b`
@@ -18,7 +19,8 @@ the browser test failed at both sizes because the page was missing.
 The two clients are simulated. The page shows the [public sample](../../demo/memory/replay-v1.json)
 and its no-correction control, with the [same event IDs](../../eval/memory.md).
 It keeps the selection in memory and never opens a root or calls a model.
-Only following the install link leaves the page.
+Select **Exograph** in the header to return to the landing page at any
+time. **Install Exograph** opens the install section on that page.
 
 ## Check it
 
@@ -32,7 +34,8 @@ node --test site/demo/browser.test.mjs
 ```
 
 The browser test opens the file offline in Chromium at phone and desktop
-sizes. It also switches readers before correcting the date.
+sizes in both colour schemes. It checks the links between the two pages
+and also switches readers before correcting the date.
 
 A classic script makes the fixture readable from a local file without
 fetching JSON. To refresh it after a fixture change, run the following

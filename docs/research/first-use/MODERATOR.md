@@ -6,18 +6,18 @@ One moderator and, if possible, one observer who takes the times and fills in th
 ## Before the session
 
 1. The signed [consent form](CONSENT.md) is back. No form, no session.
-2. Pack the demo page. It is not published anywhere yet, so send the file and have the
-   participant open `index.html`:
+2. Pack the demo with the landing page it links to. Send the ZIP and have the
+   participant unpack it and open `handoff/demo/index.html`.
 
    ```sh
-   git archive --format=zip --prefix=handoff/ -o handoff.zip <kit commit>:site/demo \
-     index.html demo.css demo.js replay.js
+   git archive --format=zip --prefix=handoff/ -o handoff.zip <kit commit>:site \
+     index.html style.css favicon.svg copy.js demo/index.html demo/demo.css demo/demo.js demo/replay.js
    ```
 
 3. Link card 2 to the README at one commit:
    `https://github.com/bigthonk/exograph/blob/<commit>/README.md`.
-   The demo ends on a link to the live README. They may follow it and read; card 2's link
-   is the one to install from.
+   Participants may follow the demo’s links to the landing page and read the install
+   instructions there. Use the README link on card 2 for the installation.
 4. Check that the latest release is still the one the pilot uses.
 
 ## Running order
