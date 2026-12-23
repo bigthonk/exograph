@@ -9,6 +9,7 @@ for (const pre of document.querySelectorAll("#install pre")) {
   button.setAttribute("aria-label", `Copy: ${command}`);
   const said = document.createElement("span");
   said.setAttribute("role", "status");
+  let clear;
   button.addEventListener("click", async () => {
     try {
       await navigator.clipboard.writeText(command);
@@ -16,7 +17,8 @@ for (const pre of document.querySelectorAll("#install pre")) {
     } catch {
       said.textContent = "Select the text to copy it";
     }
-    setTimeout(() => (said.textContent = ""), 4000);
+    clearTimeout(clear);
+    clear = setTimeout(() => (said.textContent = ""), 4000);
   });
   const row = document.createElement("p");
   row.className = "copy";

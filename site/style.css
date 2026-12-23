@@ -17,7 +17,6 @@
   --bg: #ffffff;
   --ink: #17123f;
   --muted: #4c4870;
-  --rule: #cfccec;
   --code: #efeefc;
   --link: #3529c4;
 }
@@ -28,8 +27,7 @@
     --bg: #100d26;
     --ink: #f1f0fb;
     --muted: #bdb9dc;
-    --rule: #3a3563;
-    --code: #1d1940;
+      --code: #1d1940;
     --link: #b3adff;
   }
 }

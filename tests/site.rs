@@ -4,7 +4,7 @@
 //! it only has to exist.
 #![cfg(unix)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -135,10 +135,10 @@ fn the_page_shows_what_the_program_writes() {
     let home = dir.path();
     let note = "projects/launch.md";
     let said = exograph(home, &["init", "--name", "alice", "--no-clients"]);
-    assert!(
-        said.contains(" serve --root "),
-        "init prints no command: {said}"
-    );
+    assert!(said.contains(" serve --root "), "{said}");
+    // Again, as a reader who already has a memory adds another client.
+    let again = exograph(home, &["init", "--no-clients"]);
+    assert!(again.contains(" serve --root "), "{again}");
 
     let mut before: Option<String> = None;
     let mut ids = Vec::new();
@@ -238,7 +238,7 @@ fn the_page_offers_the_real_install_routes() {
     assert_eq!(offered, real.map(|c| c.name()));
     for client in real {
         let row = format!(
-            "<th scope=\"row\">{}</th><td><code>exograph init --client {}</code></td>",
+            "<th scope=\"row\" role=\"rowheader\">{}</th><td role=\"cell\"><code>exograph init --client {}</code></td>",
             client.label(),
             client.name()
         );
@@ -361,10 +361,18 @@ fn the_page_reaches_nothing_but_its_own_files() {
 #[test]
 fn the_page_is_light() {
     let size = |rel: &str| std::fs::metadata(root().join(rel)).unwrap().len();
-    let first_visit: u64 = ["index.html", "style.css", "copy.js", "favicon.svg"]
-        .iter()
-        .map(|f| size(&format!("site/{f}")))
-        .sum();
+    let html = page();
+    let mut files = BTreeSet::from(["index.html".to_string()]);
+    for tag in tags(&html) {
+        let link = if tag.starts_with("link ") {
+            "href"
+        } else {
+            "src"
+        };
+        files.extend(attr(&tag, link).filter(|f| *f != BASE).map(str::to_string));
+    }
+    assert!(files.len() >= 4, "{files:?}");
+    let first_visit: u64 = files.iter().map(|f| size(&format!("site/{f}"))).sum();
     assert!(first_visit <= 40 * 1024, "{first_visit} bytes");
     // Only link previews load the card. Some services refuse one over 300 KB.
     assert!(size("site/social/card.png") <= 300_000);
@@ -427,10 +435,28 @@ fn text_has_enough_contrast() {
     let mut dark = light.clone();
     dark.extend(tokens(dark_block));
     assert_ne!(light["bg"], dark["bg"]);
-    let colours = css
-        .lines()
-        .filter(|l| l.contains('#') && !l.trim().starts_with("--"));
-    assert_eq!(colours.collect::<Vec<_>>(), Vec::<&str>::new());
+    for line in css.lines().map(str::trim) {
+        let Some((name, value)) = line.trim_end_matches(';').split_once(": ") else {
+            continue;
+        };
+        if [
+            "color",
+            "background",
+            "stroke",
+            "outline-color",
+            "border-color",
+        ]
+        .contains(&name)
+        {
+            let from_tokens = value.starts_with("var(--");
+            assert!(
+                from_tokens || ["inherit", "transparent"].contains(&value),
+                "{line}"
+            );
+        } else if !name.starts_with("--") {
+            assert!(!value.contains('#') && !value.contains("rgb"), "{line}");
+        }
+    }
 
     let luminance = |hex: &str| -> f64 {
         let part = |at: usize| {

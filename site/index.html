@@ -13,7 +13,8 @@
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#3529c4">
+<meta name="theme-color" content="#3529c4" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#281d9c" media="(prefers-color-scheme: dark)">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Exograph">
 <meta property="og:title" content="Switch assistants. Keep the thread.">
@@ -158,14 +159,14 @@
   <p class="lead">This makes your memory in <code>~/exograph</code> and adds Exograph to the
     clients below that it finds on your machine. Restart the client, then say: <q>Remember that
     the launch is on Friday.</q></p>
-  <table>
+  <table role="table">
     <caption>To set up one client only</caption>
-    <thead><tr><th scope="col">Client</th><th scope="col">Command</th></tr></thead>
-    <tbody>
-      <tr><th scope="row">Claude Code</th><td><code>exograph init --client claude-code</code></td></tr>
-      <tr><th scope="row">Claude Desktop</th><td><code>exograph init --client claude-desktop</code></td></tr>
-      <tr><th scope="row">Cursor</th><td><code>exograph init --client cursor</code></td></tr>
-      <tr><th scope="row">Codex</th><td><code>exograph init --client codex</code></td></tr>
+    <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Client</th><th scope="col" role="columnheader">Command</th></tr></thead>
+    <tbody role="rowgroup">
+      <tr role="row"><th scope="row" role="rowheader">Claude Code</th><td role="cell"><code>exograph init --client claude-code</code></td></tr>
+      <tr role="row"><th scope="row" role="rowheader">Claude Desktop</th><td role="cell"><code>exograph init --client claude-desktop</code></td></tr>
+      <tr role="row"><th scope="row" role="rowheader">Cursor</th><td role="cell"><code>exograph init --client cursor</code></td></tr>
+      <tr role="row"><th scope="row" role="rowheader">Codex</th><td role="cell"><code>exograph init --client codex</code></td></tr>
     </tbody>
   </table>
   <p>One assistant is enough: a new chat in the same client reads the same memory. For any other
