@@ -51,6 +51,11 @@ harness_trust: client-reported
 created: 2026-11-30
 ---
 """
+AUTHOR_V1 = dict(
+    id="015ee0e9", kind="ai", actor="agent:claude-code", chain=["agent:claude-code"],
+    owners={"agent:claude-code": "person:alex"}, identity_trust="local",
+    model="anthropic/claude-fable-5-2", model_trust="client-reported",
+    harness="claude-code 2.1.332", harness_trust="client-reported", origin="record")
 ENTRY_V1 = {
     "v": 1, "id": "8c41d2e09a7b.1", "time": "2026-11-30T22:14:05Z", "session": "8c41d2e09a7b",
     "author": "015ee0e9", "note": LEGACY["note"], "before": None, "after": "sha256:" + "0" * 64,
@@ -101,6 +106,14 @@ def seed(binary, root, upstream):
     session(["--as", "person:bob"], restore.SOURCE,
             dict(HANDOVER, title="Handover", observations=decision("Bob takes the ovens.")))
     return private, writes, anchor, head
+
+
+def named(actor, agent, kind):
+    """The author when a stamp's name is all there is (contract 5.1)."""
+    block = (f"exograph-author/1\nkind={kind}\nprincipal=kitchen\nagent={agent}\n"
+             "model=\nmodel_trust=\nharness=\nharness_trust=\n")
+    return dict(id=hashlib.sha256(block.encode()).hexdigest()[:8], kind=kind, actor=actor,
+                chain=[actor], owners={}, identity_trust="local", origin="implicit")
 
 
 def ask(binary, root, tool, args, person):
@@ -157,12 +170,14 @@ def check_baseline(root, answers, private, writes, anchor):
                 edges += [{"kind": "evidence", "depth": 1, "by": by, "from": loc, "to": target}
                           for target in targets if person == "alice" or target is not trial]
             expect(seen[name]["links"]["edges"], edges, f"{name}: evidence for {person}")
-        expect([(line.get("write_id"), line["author"]["origin"])
-                for line in seen["legacy"]["read"]["lines"]],
-               [(None, "implicit"), (None, "implicit"), (ENTRY_V1["id"], "record")], "legacy")
+        expect([(line.get("write_id"), line["author"]) for line in seen["legacy"]["read"]["lines"]],
+               [(None, named("agent:claude", "claude", "unknown")),
+                (None, named("agent:unknown", "unknown", "unknown")),
+                (ENTRY_V1["id"], AUTHOR_V1)], "legacy")
         expect(seen["legacy"]["links"]["edges"], [], "legacy evidence")
-        vault = seen["status"]["vault"]
-        expect((vault["rejected_authors"], vault["skipped"]["unreadable"]), (0, 0), "status")
+        expect(seen["status"]["vault"], dict(
+            notes=5 if person == "alice" else 4, lines=8 if person == "alice" else 7, defects=2,
+            drifted=1, rejected_authors=0, skipped=dict(oversize=0, unreadable=0)), "status")
     expect(writes[0]["author"]["chain"], ["person:alice", "agent:scout"], "Scout's chain")
 
 
@@ -184,12 +199,7 @@ def without_author(answers, author, writes):
     """The same answers when Scout's record is gone: the name on the stamp is all that is
     left, so who Scout acted for and with which client is not said."""
     after = without_writes(answers, "timing", {write["write_id"] for write in writes})
-    # The version 1 id of the name alone (contract 5.1).
-    block = ("exograph-author/1\nkind=ai\nprincipal=kitchen\nagent=scout\n"
-             "model=\nmodel_trust=\nharness=\nharness_trust=\n")
-    implicit = dict(id=hashlib.sha256(block.encode()).hexdigest()[:8], kind="ai",
-                    actor=author["actor"], chain=[author["actor"]], owners={},
-                    identity_trust="local", origin="implicit")
+    implicit = named(author["actor"], "scout", "ai")
     for views in after.values():
         for line in views["timing"]["read"]["lines"]:
             line["author"] = implicit

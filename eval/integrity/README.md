@@ -19,9 +19,11 @@ python3 eval/integrity/check_test.py   # the checker alone, no binary needed
 
 `run.py` starts from the complete copy of [`eval/restore`](../restore/README.md) (#382).
 It adds a second session by Scout, a session by Bob and a note in the older forms, then
-damages one fresh copy at a time. For Alice and Bob it compares `status`, detailed
-`read` and evidence `links` on three notes with the exact answers expected, runs the
-checker, copies the lost file back and requires the original answers again.
+damages one fresh copy at a time. For Alice and Bob it takes `status`, detailed `read` and
+evidence `links` on three notes. On the complete copy it checks the text, counts, authors,
+write ids and evidence. On a damaged copy every answer must differ from those in exactly
+the expected way. It then runs the checker, copies the lost file back and requires the
+original answers again.
 
 The portable build cannot clone the fixture's local repository yet. Let the reference
 build write the fixture and the portable one do the rest:
@@ -59,7 +61,8 @@ python3 eval/integrity/run.py --fixture-binary target/release/exograph \
 | An entry with a line in its note counts more left-out notes (`redacted`) than read lines name. The checker gives both numbers | The write was interrupted before the read line, or the note's vault was already gone |
 | A line stamped with an author id that no write entry holds, or whose record is absent when no entry names it | Someone edited or pasted the line |
 | A number missing from a session. Sessions number their writes across vaults | The server skipped a number after a failed write |
-| A record or log line that is not as a server writes it | An append was cut short and lost no write, or someone reformatted the file |
+| A record or log line that is not as a server writes it, or a write id logged twice | An append was cut short and lost no write, or someone reformatted the file |
+| More log than Exograph reads: about 512 MiB of entries in a vault, or 128 MiB of read lines in all, by the size it counts them as | Nothing is lost on disk, but the index leaves out the rest |
 
 One lost write can show up in more than one of these.
 
@@ -68,16 +71,19 @@ One lost write can show up in more than one of these.
 - The end of a log together with the notes it wrote, or a whole vault that nothing left
   refers to.
 - An author record that no entry or stamp names.
-- Whether a line without an entry was logged once or typed by hand.
-- Which evidence a lost entry held, and which vault a lost read line was in.
 - A read line lost for a write whose lines have since been edited out of the note.
 - The end of a vault's log once writing has resumed. The next write takes one more than
   the highest number left, so it uses a lost number again and leaves no gap.
 
+An inventory names the files that changed, not what was in them. Only a backup can say
+whether a line without an entry was ever logged, which evidence a lost entry held, or
+which vault a lost read line was in. Even a backup may have been taken too early or too
+late to hold it.
+
 The checker is stricter than the server, which also reads some forms it never writes.
 Those come up for review and prove nothing. It cannot see through a forged record or
-entry. `status` also rejects a record whose id belongs to someone in `exograph.toml`,
-which the checker does not look at, so read both.
+entry. `status` also rejects a record that has the id of an author configured in
+`exograph.toml` but other fields. The checker does not read that file, so look at both.
 
 ## Older notes are not damaged notes
 
@@ -118,8 +124,10 @@ text. Protect them like the most private vault.
 
 3. For each finding, follow the instruction printed under it. In every case:
    - Keep all writers stopped until the root is recovered or you accept the loss.
-   - Copy the named file back from a backup, unless the one here is newer. If the vault's
-     own git ever committed a record,
+   - Keep a copy of what is here, then copy the named file back from a backup. Do not
+     replace a log that has lines the backup's lacks: they may be the only trace of a later
+     write. Keep both files. Joining them is left to #419.
+   - If there is no backup, the vault's own git may hold a record that was committed once:
      `git -C "$DEST/vaults/org" log --all -- .exograph/authors/ID.md` finds the commit.
      Local mode commits nothing by itself.
    - Rebuild with `exograph sync --root "$DEST" --no-fetch` and check again.

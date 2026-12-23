@@ -110,7 +110,8 @@ class CheckTest(unittest.TestCase):
                   "- [fact] Around a link (by:alex@deadbeef[[Example]]2026)")
         self.assertEqual(self.found(), ([], []))
         for line in (stamped("a") + " (by:claude 2026-02-30)",
-                     f"- [fact] No target [[#^0123456789ab|(by:alex@{ALEX} 2026)]]"):
+                     f"- [fact] No target [[#^0123456789ab|(by:alex@{ALEX} 2026)]]",
+                     f"- [fact] [[See code://h/o/r/a.rs@4f2a9c0 (by:alex@{ALEX} 2026)]]"):
             self.note(line)
             self.assertEqual(self.found(), ([], ["unlogged_lines"]), line)
 
@@ -133,31 +134,53 @@ class CheckTest(unittest.TestCase):
         for bad in ("", whole[:-5], whole.replace("human", "ai"), f"---\nid: {SAM}\n---\n",
                     whole.replace("kind: human\n", ""), whole.replace("\n", "\r\n"),
                     whole.replace("actor: person:sam", "actor: person:bob"),
-                    whole.replace("created", "principal: sam\ncreated")):
+                    whole.replace("created", "principal: sam\ncreated"),
+                    whole.replace("2026-12-02", "yesterday"),
+                    whole.replace("kind: human", 'kind: "human"')):
             self.record("sam").write_bytes(bad.encode())
             self.assertEqual(self.found(), ([], ["unfamiliar_record"]), bad)
 
     def test_a_quoted_or_salted_record_is_whole(self):
         # The server quotes a value that YAML would read as something else.
-        fields = dict(kind="ai", actor="agent:scout", chain="person:alex > agent:scout",
-                      owners="agent:scout=person:alex", identity_trust="local", model="Bakers'",
-                      model_trust="client-reported", salt="0123456789abcdef")
-
         def record(**changes):
-            now = dict(fields, **changes)
+            now = {key: value for key, value in dict(fields, **changes).items() if value}
             block = "exograph-author/2\n" + "".join(f"{key}={now.get(key, '')}\n" for key in (
                 "kind", "chain", "owners", "identity_trust", "model", "model_trust", "harness",
                 "harness_trust", "salt"))
             name = hashlib.sha256(block.encode()).hexdigest()[:8]
-            if '"' in now["model"]:
-                now["model"] = json.dumps(now["model"])
-            body = "".join(f"{key}: {value}\n" for key, value in now.items())
-            return name, f'---\ntype: author\nid: "{name}"\n{body}created: 2026-12-02\n---\n'
+            body = "".join(f"{key}: {check.scalar(value)}\n" for key, value in now.items())
+            return name, (f"---\ntype: author\nid: {check.scalar(name)}\n{body}"
+                          "created: 2026-12-02\n---\n")
 
-        for changes in ({}, dict(model='a: "b"')):
-            name, text = record(**changes)
-            self.assertEqual(check.record_version(name, text.encode()), 2)
+        fields = dict(kind="ai", actor="agent:scout", chain="person:alex > agent:scout",
+                      owners="agent:scout=person:alex", identity_trust="local", model="Bakers'",
+                      model_trust="client-reported", salt="0123456789abcdef")
+
+        for model, written in (("Bakers'", "Bakers'"), ('a: "b"', '"a: \\"b\\""'),
+                               ("null", '"null"'), ("1e5", '"1e5"'), ("a\\b", "a\\b"),
+                               ("- a\\b\x7f", '"- a\\\\b\\u007f"'), ("1_0", "1_0")):
+            name, text = record(model=model)
+            self.assertIn(f"\nmodel: {written}\n", text)
+            self.assertEqual(check.record_version(name, text.encode()), 2, model)
             self.assertIsNone(check.record_version(name, text.replace("0123", "0124").encode()))
+            # Without its quotes the value is not the text that was hashed.
+            if written == f'"{model}"':
+                self.assertIsNone(check.record_version(name, text.replace(written, model).encode()))
+        two = "agent:scout > agent:tidy"
+        for good in (dict(actor="agent:tidy", chain=two),
+                     dict(actor="agent:tidy", chain=two, owners="agent:tidy=team:ovens"),
+                     dict(chain="agent:scout", owners=None)):
+            name, text = record(**good)
+            self.assertEqual(check.record_version(name, text.encode()), 2, good)
+        for bad in (dict(owners="agent:other=person:alex"), dict(chain="agent:scout > agent:scout"),
+                    dict(actor="person:sam", chain="person:alex > person:sam", owners=None),
+                    dict(actor="agent:tidy", chain=two,
+                         owners="agent:tidy=team:ovens; agent:scout=person:alex"),
+                    dict(owners="agent:scout=person:alex; agent:scout=person:alex"),
+                    dict(actor="agent:a8", chain=" > ".join(f"agent:a{i}" for i in range(9)),
+                         owners=None)):
+            name, text = record(**bad)
+            self.assertIsNone(check.record_version(name, text.encode()), bad)
 
     def test_an_interrupted_write_and_its_retry_are_not_a_loss(self):
         # The first entry was logged, then the server stopped before its read line. The
@@ -196,6 +219,8 @@ class CheckTest(unittest.TestCase):
         self.log(self.entry(1, 1, stamped("a"), redacted=1))
         for line in (compact(self.read(1, 0)).replace(SUM, "sha256:0"),
                      compact(self.read(1, 0)).replace('"at":0', '"at":-0'),
+                     compact(self.read(1, 0)).replace("0.md", ""),
+                     compact(self.read(1)), compact(self.read(9, 0)).replace("0.md", ""),
                      compact(self.read(1, 0)).replace('"at":0', '"at":false')):
             self.log(line, vault="person/alex")
             self.assertEqual(self.found(), ([], ["read_line", "unfamiliar_log_lines"]), line)
@@ -240,18 +265,23 @@ class CheckTest(unittest.TestCase):
         text = compact(good)
         old = {key: value for key, value in good.items() if key not in ("order", "vault")}
         old["read_set"] = old.pop("served")
-        for line in (good, old, text.replace('"vault"', '"credential":"0a","vault"')):
+        for line in (good, old, text.replace('"vault"', '"credential":"0123456789abcdef","vault"')):
             self.log(line)
             self.assertEqual(self.found(), ([], []), line)
         for line in (text[:-9], "[1]", '"x"', json.dumps(good), text + "\r", text[:-1] + ',"v":1}',
                      text[:-1] + ',"x":1}', text[:-1] + ',"x":' + "[" * 9999 + "]" * 9999 + "}",
                      text.replace('"tools":{}', '"tools":{"read":"bad","read":1}'),
                      text.replace("#stated", "\\u0023stated"),
+                     text.replace('"vault"', '"credential":"0a","vault"'),
                      *(dict(good, **bad) for bad in (
                          dict(v=True), dict(v=1.0), dict(order=0), dict(order=True),
                          dict(lines=[1]), dict(time="yesterday"), dict(time=5),
                          dict(time="2026-02-30T10:00:00Z"), dict(id=f"{SESSION}.0"),
-                         dict(author="A"), dict(after="sha256:0"), dict(served=None),
+                         dict(author="A"), dict(after="sha256:0"), dict(after=None),
+                         dict(served=None), dict(served=dict(good["served"], notes={})),
+                         dict(served=dict(good["served"], notes="")),
+                         dict(served=dict(good["served"], notes=[dict(path="p", checksum="bad")])),
+                         dict(served=dict(good["served"], tools=dict(search=1, read=1))),
                          dict(served=dict(good["served"], tools={"read": -1})),
                          dict(served=dict(good["served"], notes=[dict(path="p")])),
                          dict(note="x," * check.MAX_PIECES)))):
@@ -270,6 +300,35 @@ class CheckTest(unittest.TestCase):
         self.note(stamped("a"), stamped("b"))
         self.log(self.entry(1, 1, stamped("a")), self.entry(1, 2, stamped("b"), before=SUM))
         self.assertEqual(self.found(), ([], ["unlogged_lines", "unfamiliar_log_lines"]))
+
+    def test_the_entry_that_landed_has_the_repeated_id(self):
+        self.note(stamped("b"))
+        self.log(self.entry(1, 1, stamped("a")),
+                 self.entry(1, 2, stamped("b"), before=SUM, redacted=1))
+        self.assertEqual(self.found(), ([], ["read_line", "unfamiliar_log_lines"]))
+
+    def test_an_entry_without_its_author_takes_no_line_from_another(self):
+        self.note(stamped("a"))
+        self.log(self.entry(1, 1, stamped("a"), author=SAM),
+                 self.entry(2, 2, stamped("a"), before=SUM))
+        self.assertEqual(self.found(), (["author_record"], []))
+
+    def test_an_oversized_line_is_never_skipped_in_silence(self):
+        self.note(stamped("a"), stamped("b"))
+        with mock.patch.object(check, "MAX_LOG_LINE", 1000):
+            self.log(self.entry(1, 1, stamped("a")), " " * 3000 + "x",
+                     self.entry(3, 3, stamped("b")))
+            self.assertEqual(self.found(), ([], ["unfamiliar_log_lines", "write_entry",
+                                                 "session_number"]))
+
+    def test_a_log_larger_than_the_server_reads_is_for_review(self):
+        self.note(stamped("a"))
+        self.log(self.entry(1, 1, stamped("a"), redacted=1))
+        self.log(self.read(1, 0), vault="person/alex")
+        self.assertEqual(self.found(), ([], []))
+        for limit in ("MAX_ENTRIES", "MAX_READS"):
+            with mock.patch.object(check, limit, 300):
+                self.assertEqual(self.found(), ([], ["log_limit"]))
 
     def test_a_note_too_large_to_index_is_only_counted(self):
         self.note(stamped("a"), "x" * check.MAX_NOTE)
@@ -326,7 +385,9 @@ class CheckTest(unittest.TestCase):
         code, text = self.main("--previous", saved, "--json")
         self.assertEqual((code, json.loads(text)["verdict"]), (1, "INCOMPLETE"))
         whole = saved.read_text()
-        for bad in ("{}", "[]", "[1]", '{"a": 1}', '{"a": {"lines": 12}}', "x"):
+        impossible = json.dumps({"a": dict(bytes=1, lines=12, sha256="0" * 64)})
+        for bad in ("{}", "[]", "[1]", '{"a": 1}', '{"a": {"lines": 12}}', "x", impossible,
+                    "[" * 100000):
             saved.write_text(bad)
             self.assertEqual(self.main("--previous", saved)[0], 2, bad)
         # With the last vault gone, the inventory still knows what was in it.
@@ -342,6 +403,12 @@ class CheckTest(unittest.TestCase):
             self.assertEqual(self.main()[0], 2)
             (self.root / "vaults").mkdir()
             self.assertEqual(self.main()[0], 2)
+            # An inventory that lists nothing could not be compared with.
+            (self.root / "vaults/org").mkdir()
+            with tempfile.TemporaryDirectory() as elsewhere:
+                saved = Path(elsewhere, "inventory.json")
+                self.assertEqual(self.main("--save", saved)[0], 2)
+                self.assertFalse(saved.exists())
 
 
 if __name__ == "__main__":
