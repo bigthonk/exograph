@@ -84,10 +84,13 @@ out of date:
 | 0, "the binary and the tests load the three files as they are" | Binds for `tools-v2.json` | The two `.sql` files: original only |
 | 1, truth, `mirrors/`, `.lock`, file modes, `index/` always safe to delete | Binds | |
 | 1, one `vault/`, and a config with `schema = 1`, `principal` and `[vault]` | Replaced | 7.1 and 7.2: `vaults/` and `schema = 2`. [No command starts](../decisions/2026-12-11-schema-1-withdrawn.md) on the config shown there |
+| 1, one server process per client, and the agent name fixed when the server starts | Replaced in part | 7.4: true over stdio. A hosted server serves many clients and takes the caller from each credential |
 | 1, "It never runs git here", of the vault | Replaced | 7.7: `git init` for a new vault, and commits in hosted mode |
+| 7.7 and 7.8, rows 25 and 46: the server runs `git init` and commits hosted vaults | In conflict | Both rewrites write a new vault's empty repository as files. The Rattle builds of both cannot start git, so they never commit. Decision 1 |
 | 1, the file names inside `index/` | Original only | Decision 1 |
 | 1, "exograph only reads" `exograph.toml` | Binds | `init` may write a new one and never replaces one (7.8, row 96). #329 runs into this; see section 5 |
-| 1, mirrors change "only by running system git" (also 7.8, row 85) | In conflict | The rewrite fetches in process. Its Cargo build is to use system git for more sources ([#348](https://github.com/bigthonk/exograph/issues/348)). Decision 1 |
+| 7.8, row 85, what a mirror holds: branches, tags, notes and refs tracked by full name, never `refs/pull/*` | Binds | |
+| 1 and 7.8, row 85, that mirrors change "only by running system git" | In conflict | The rewrite fetches in process. Its Cargo build is to use system git for more sources ([#348](https://github.com/bigthonk/exograph/issues/348)). Decision 1 |
 | 2, the index schema | Original only | Decision 1 |
 
 ## 3. The two storage layouts
@@ -133,8 +136,11 @@ Live history is a convenience, never evidence. Deleting it loses recent activity
 nothing else, and no tool reads it. [Its decision](../decisions/2026-12-21-live-activity-events.md)
 binds any port: the file stays under `index/`, is bounded (1,000 events a session, 5,000
 in all, 24 hours), holds no note text, and never slows a call. Each viewer gets only the
-events its chain and vaults allow, checked again while a stream runs. The rewrite's file
-name and format are open. [#446](https://github.com/bigthonk/exograph/pull/446) proposes one, and
+events its chain and vaults allow, checked again while a stream runs.
+
+The file itself is another matter. The contract (section 1, and 7.8 row 100) and that
+decision name `index/events-v1.sqlite`, so the rewrite may use another name and format
+only if decision 1 is accepted. [#446](https://github.com/bigthonk/exograph/pull/446) proposes one, and
 [#363](https://github.com/bigthonk/exograph/issues/363) asks that it be settled with the
 port's integration owner. This file does not choose it.
 
@@ -218,11 +224,12 @@ each at `e6500a49e`, on a scratch root with a server running:
    a command that **writes** `exograph.toml`, and any new field in `status`, such as
    #339's `server.config_error`. An MCP tool for adding repositories stays out, as #329
    itself says.
-5. Wherever a compatibility fixture shows the change, it is marked `deliberate` in
-   `fixtures/compat/differences.json` with its reason. The tag does not move and nothing
-   is recorded again.
-6. It does not hold up #352, which lists #329 only in case it lands in the original.
-   Following the config can start now. Adding a local checkout also needs #348.
+5. The change is a deliberate difference from the original: numbered in the crate's
+   `NOTES.md`, listed in `fixtures/compat/differences.json`, and marked in each fixture
+   that shows it. The tag does not move and nothing is recorded again.
+6. It does not hold up #352, which lists #329 only in case it lands in the original. Once
+   this resolution is accepted and steps 1 and 4 are done, following the config depends
+   on nothing else. Adding a local checkout also needs #348.
 
 **What it costs.** People on a release built from the original keep
 [today's steps](../GUIDE.md#set-up-for-one-person): edit `exograph.toml`, then restart each
@@ -230,6 +237,7 @@ client's server. They get the command once a release is built from a rewrite tha
 
 **The alternative** is an exception by the owner: merge #339 into `src/`, tag
 `legacy-rust-final-2`, and record the fixtures again, as rule 2 of the freeze requires.
+The new tag would take in `exograph demo` too, so the fixtures would show that gap as well.
 Users get part of #329 sooner, but the rewrite still needs all of it before #352, so the
 work is done twice. `exograph demo` shows this: it reached `src/` after the tag, and the
 rewrite now owes it ([#469](https://github.com/bigthonk/exograph/issues/469)). The freeze
@@ -239,16 +247,20 @@ note records that as a debt, not as leave for the next feature.
 
 | # | Decision | Recommended | If accepted, edit |
 |---|---|---|---|
-| 1 | Do section 2 of the contract, the file names inside `index/`, and "only by running system git" bind the rewrites? | No. Each program keeps its own index under `index/`, held to contract 0 and to "always safe to delete". | A new decision note, a row in contract 7.8, and KICKOFF's store and text index rows |
+| 1 | Do these bind the rewrites: section 2 of the contract; the file names inside `index/`, live events included; and which steps must run system git (fetching, `git init`, hosted commits)? | No, on these terms. Each of the two layouts keeps its own index under `index/`, held to contract 0 and to "always safe to delete". Mirrors hold what row 85 says, however they are fetched. A new vault is a valid empty git repository, however it is made. A build that cannot commit hosted vaults says so in its docs and is not the released one. | A new decision note, a row in contract 7.8 that names rows 25, 46, 85 and 100, and KICKOFF's store and text index rows |
 | 2 | Is #329 built in the rewrite only? | Yes, as in section 5. | #329 and #339, by comment. The contract parts get notes of their own |
-| 3 | Do KICKOFF's module cap and library choices apply to the rewrites? | The library choices do not. In place of the cap, a new crate or outside dependency needs asking. | KICKOFF rule 1 and its decision table |
+| 3 | Do KICKOFF's module cap and library choices apply to the rewrites? | The library choices do not. In place of the cap, a new crate needs asking. `rattle/CONVENTIONS.md` stands: std only, with `rattle/rust/platform/` the one place for an outside crate, and that needs asking too. | KICKOFF rule 1 and its decision table |
 | 4 | Is KICKOFF's session plan, with the gates of rule 3, still how work is run? | No: close it as a dated record, and move its unfinished stage to issues. Changes to the contract, releases and merges still wait for the owner. | KICKOFF rule 3, a dated line above the plan, and the "stage 5" of its embeddings line |
 | 5 | Does the freeze cover `tests/`? | Yes for new behaviour of the original. Tests may still change to run against the rewrite, or to cover files outside `src/`. | A dated line in the freeze note |
 | 6 | Does work that only matches the original need a failing evaluation question? | No: a failing compatibility fixture or test is enough. | KICKOFF rule 2, by a dated line |
 
-Two plain corrections are due whatever is decided, and also wait for approval: KICKOFF's
-"Human UI" line should point to #34's decision, and `docs/ARCHITECTURE.md` should say at
-the top that it describes the original, with the places listed in section 2 corrected.
+Some plain corrections are due whatever is decided, and also wait for approval:
+
+- KICKOFF's "Human UI" line should point to #34's decision.
+- `docs/ARCHITECTURE.md` should say at the top that it describes the original, with the
+  places listed in section 2 corrected.
+- `CONTRIBUTING.md` still calls the contract a draft. It is frozen.
+- The contract's opening says the hosted commits of 7.7 are not implemented. They are.
 
 **Records stay as they were written.** Decision notes, audits and `docs/archive/` keep
 their dates and text. A note that is overtaken gets one dated line pointing to the newer
