@@ -28,7 +28,7 @@ step that does not go as the kit says, or a server that stops answering, ends it
 `"kind": "rehearsal"`.
 
 On 2026-12-23, on x86-64 Linux with Python 3.12.3 and git 2.43.0, all 25 checks passed
-with both implementations built from commit `0955d64e4`: the rewrite (`rattle/rust`,
+with both implementations built from commit `2d17168fd`: the rewrite (`rattle/rust`,
 the command above) and the frozen original (`cargo build --locked`, then `--binary
 target/debug/exograph`).
 
