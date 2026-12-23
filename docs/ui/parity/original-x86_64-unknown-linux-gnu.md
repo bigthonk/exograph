@@ -1,31 +1,31 @@
 # UI parity: original-x86_64-unknown-linux-gnu
 
-**Not passed.** 96 of 99 checks passed, 0 failed, 3 omitted. Written by `ui/scripts/parity.mjs` (docs/ui/PARITY.md).
+**Not passed.** 125 of 128 checks passed, 0 failed, 3 omitted. Written by `ui/scripts/parity.mjs` (docs/ui/PARITY.md).
 
 | | |
 |---|---|
 | When | 2026-12-23 |
 | Command | `npm run parity -- --original` |
-| Binary | built by this run, 45667312 bytes, SHA-256 `5c9da28930a021079641e9670b022b341d1871d26eb2670e65a87aba89027fcd` |
+| Binary | built by this run, 46289832 bytes, SHA-256 `86ff9487dcc3a9ed7d3346fb79128fe3127a8d1efaff566ff42fbabdbe06c8f1` |
 | Says it is | exograph 0.1.0 |
-| Revision | `e59b80ec2bf1613f297e7e4d45ecfdbdcb47001d` (built from it by this run) |
-| Journeys from | `e59b80ec2bf1613f297e7e4d45ecfdbdcb47001d` |
+| Revision | `3f8c2a80ddd3c61974cf0aac0734b4b834f31047` (built from it by this run) |
+| Journeys from | `3f8c2a80ddd3c61974cf0aac0734b4b834f31047` |
 | Machine | linux x64; Node v26.15.1, Playwright 1.66.1 |
 
 | Area | Local (`exograph ui`) | Hosted (`serve --http --ui`) | Process scenarios |
 |---|---|---|---|
-| sign-in | 3 of 3 | 3 of 3 | — |
-| graph | 8 of 8 | 8 of 8 | — |
-| search | 4 of 4 | 4 of 4 | — |
+| sign-in | 4 of 4 | 4 of 4 | — |
+| graph | 11 of 11 | 11 of 11 | — |
+| search | 6 of 6 | 6 of 6 | — |
 | review | 5 of 5 | 5 of 5 | — |
 | editing | 7 of 7 | 7 of 7 | 0 of 2 |
-| attribution | 10 of 10 | 10 of 10 | 0 of 1 |
+| attribution | 15 of 15 | 14 of 14 | 0 of 1 |
 | live activity | 7 of 7 | 7 of 7 | — |
-| keyboard | 11 of 11 | 11 of 11 | — |
-| access | 6 of 6 | 6 of 6 | 0 of 2 |
+| keyboard | 17 of 17 | 16 of 16 | — |
+| access | 7 of 7 | 7 of 7 | 0 of 2 |
 | assets | 3 of 3 | 3 of 3 | — |
 | disposable index | 1 of 1 | 1 of 1 | 0 of 1 |
-| accessibility | 4 of 4 | 4 of 4 | — |
+| accessibility | 11 of 11 | 10 of 10 | — |
 | performance | 8 of 8 | 8 of 8 | — |
 
 A check can count in several areas.

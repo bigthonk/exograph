@@ -1,31 +1,31 @@
 # UI parity: rewrite-x86_64-unknown-linux-gnu
 
-**Not passed.** 0 of 99 checks passed, 0 failed, 99 omitted. Written by `ui/scripts/parity.mjs` (docs/ui/PARITY.md).
+**Not passed.** 0 of 128 checks passed, 0 failed, 128 omitted. Written by `ui/scripts/parity.mjs` (docs/ui/PARITY.md).
 
 | | |
 |---|---|
 | When | 2026-12-23 |
 | Command | `npm run parity -- --binary <path>` |
-| Binary | given with --binary, 8201720 bytes, SHA-256 `59edc825331244660da9f478bb8df20e0bc0094c9c1ec8fcb5373cb642980290` |
+| Binary | given with --binary, 8410248 bytes, SHA-256 `241915208ce17d8e5fda2b87c06500caac4e7a552e64fe584139a8c17dd0b23e` |
 | Says it is | exograph 0.1.0 |
-| Revision | `be2de0e3d1f0634af7e571615b9c77f09d92a322` (read from the binary) |
-| Journeys from | `be2de0e3d1f0634af7e571615b9c77f09d92a322` |
+| Revision | `3f8c2a80ddd3c61974cf0aac0734b4b834f31047` (read from the binary) |
+| Journeys from | `3f8c2a80ddd3c61974cf0aac0734b4b834f31047` |
 | Machine | linux x64; Node v26.15.1, Playwright 1.66.1 |
 
 | Area | Local (`exograph ui`) | Hosted (`serve --http --ui`) | Process scenarios |
 |---|---|---|---|
-| sign-in | 0 of 3 | 0 of 3 | — |
-| graph | 0 of 8 | 0 of 8 | — |
-| search | 0 of 4 | 0 of 4 | — |
+| sign-in | 0 of 4 | 0 of 4 | — |
+| graph | 0 of 11 | 0 of 11 | — |
+| search | 0 of 6 | 0 of 6 | — |
 | review | 0 of 5 | 0 of 5 | — |
 | editing | 0 of 7 | 0 of 7 | 0 of 2 |
-| attribution | 0 of 10 | 0 of 10 | 0 of 1 |
+| attribution | 0 of 15 | 0 of 14 | 0 of 1 |
 | live activity | 0 of 7 | 0 of 7 | — |
-| keyboard | 0 of 11 | 0 of 11 | — |
-| access | 0 of 6 | 0 of 6 | 0 of 2 |
+| keyboard | 0 of 17 | 0 of 16 | — |
+| access | 0 of 7 | 0 of 7 | 0 of 2 |
 | assets | 0 of 3 | 0 of 3 | — |
 | disposable index | 0 of 1 | 0 of 1 | 0 of 1 |
-| accessibility | 0 of 4 | 0 of 4 | — |
+| accessibility | 0 of 11 | 0 of 10 | — |
 | performance | 0 of 8 | 0 of 8 | — |
 
 A check can count in several areas.
@@ -37,7 +37,7 @@ A check can count in several areas.
 
 ## Omitted: the rewrite has no `exograph ui` and no `serve --http --ui` yet.
 
-Tracked in #356, #357, #358, #359, #360, #361, #362, #363. 96 checks:
+Tracked in #356, #357, #358, #359, #360, #361, #362, #363. 125 checks:
 
 - **local, hosted** ui/e2e/activity.e2e.ts: Agent Activity › lists the AI writes of every readable vault with their lines, and filters them from the URL (not run)
 - **local, hosted** ui/e2e/activity.e2e.ts: Agent Activity › bob sees the agent’s write to a vault he reads, and nothing of the one he does not (not run)
@@ -51,6 +51,11 @@ Tracked in #356, #357, #358, #359, #360, #361, #362, #363. 96 checks:
 - **local, hosted** ui/e2e/budgets.e2e.ts: performance budgets (spec 12) › scrubber: the atlas redrawn within 300 ms of the as_of answers (not run)
 - **local, hosted** ui/e2e/budgets.e2e.ts: performance budgets (spec 12) › local interactions: select, facet toggle and drawer reach the next paint within 100 ms (not run)
 - **local, hosted** ui/e2e/disposable-index.e2e.ts: deleting the index and rebuilding it loses nothing a person or an agent wrote (not run)
+- **local, hosted** ui/e2e/journeys.e2e.ts: one note across the views › the sidebar keeps the note, and Back returns through every step (not run)
+- **local, hosted** ui/e2e/journeys.e2e.ts: one note across the views › by keyboard alone, from the first page to a line, its evidence and its place on the map (not run)
+- **local, hosted** ui/e2e/journeys.e2e.ts: on a narrow display › every view is in reach, its tab in sight, and nothing spills sideways (not run)
+- **local, hosted** ui/e2e/journeys.e2e.ts: on a narrow display › a count that arrives late does not push the current tab out of sight (not run)
+- **local, hosted** ui/e2e/journeys.e2e.ts: on a narrow display › a window made narrow brings the current tab into sight (not run)
 - **local, hosted** ui/e2e/keyboard.e2e.ts: keyboard only › the skip link is the first stop and lands on the content (not run)
 - **local, hosted** ui/e2e/keyboard.e2e.ts: keyboard only › g then a letter reaches every view and focuses its heading (Search: its field) (not run)
 - **local, hosted** ui/e2e/keyboard.e2e.ts: keyboard only › Cmd+K opens the palette over a text field, runs a command, and Escape restores focus (not run)
@@ -82,11 +87,21 @@ Tracked in #356, #357, #358, #359, #360, #361, #362, #363. 96 checks:
 - **local, hosted** ui/e2e/search-inspect.e2e.ts: Cmd+K, Search and the Inspector › Search lists hits with provenance, filters by prov:inferred, and Enter opens the hit (not run)
 - **local, hosted** ui/e2e/search-inspect.e2e.ts: Cmd+K, Search and the Inspector › Search facets narrow the server’s hits: by agent, by kind, by vault, to defects (not run)
 - **local, hosted** ui/e2e/search-inspect.e2e.ts: Cmd+K, Search and the Inspector › the Inspector shows the lineage of an AI line: who, for whom, on what evidence, when (not run)
+- **local** ui/e2e/setup.e2e.ts: Setup verifies the decision written over stdio and opens the stored line (not run)
 - **local, hosted** ui/e2e/shell.e2e.ts: the single binary › serves every file of the UI itself, under its policy, and nothing from elsewhere (not run)
 - **local, hosted** ui/e2e/shell.e2e.ts: the single binary › takes the token out of the address bar and keeps it out of local storage (not run)
 - **local, hosted** ui/e2e/shell.e2e.ts: the single binary › without the token a fresh tab gets the sign-in page and no data (not run)
 - **local, hosted** ui/e2e/shell.e2e.ts: the single binary › first load: the shell answers the palette chord within 1.5s, the 1,200-note fit view within 3s (not run)
 - **local, hosted** ui/e2e/shell.e2e.ts: the single binary › JavaScript as sent: the shell within 180 KiB and the atlas chunk within 120 KiB, compressed (not run)
+- **local, hosted** ui/e2e/welcome.e2e.ts: a clean install opens the welcome screen through the usual sign-in link (not run)
+- **local, hosted** ui/e2e/welcome.e2e.ts: first run by keyboard, reset leaves real vaults alone, existing memory opens as usual (not run)
+- **local, hosted** ui/e2e/welcome.e2e.ts: a single Markdown source keeps the existing Atlas and is searchable (not run)
+- **local, hosted** ui/e2e/why-panel.e2e.ts: the Why panel › a person’s decision reads as theirs, and its source opens and leads back (not run)
+- **local, hosted** ui/e2e/why-panel.e2e.ts: the Why panel › an assistant’s inference reads as its own, with what it cites apart from what it was served (not run)
+- **local, hosted** ui/e2e/why-panel.e2e.ts: the Why panel › a replaced line says so, and leads to the line that replaced it (not run)
+- **local, hosted** ui/e2e/why-panel.e2e.ts: the Why panel › a source that is gone is said to be unavailable, and an unsigned line has no author (not run)
+- **local, hosted** ui/e2e/why-panel.e2e.ts: the Why panel › passes axe beside the note and in the drawer, light, and Tab reaches every part (not run)
+- **local, hosted** ui/e2e/why-panel.e2e.ts: the Why panel › passes axe beside the note and in the drawer, dark, and Tab reaches every part (not run)
 
 ## Omitted: `tests/ui_acceptance.rs` runs only the binary cargo builds, not one it is given.
 
