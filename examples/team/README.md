@@ -27,7 +27,17 @@ itself. Only `exograph.toml` changes between the stages:
 ```text
 1. Alice alone
   alice's own      person:alice > agent:alice-assistant   no vault     -> person/alice
-  a write to team/platform: refused
+  refused          person:alice > agent:alice-assistant   vault given  -> team/platform
+
+  caller                                 sees
+  person:alice                           alice's own
+  person:alice > agent:alice-assistant   alice's own
+  agent:alice-assistant                  nothing
+  person:bob                             refused: person:bob is not under [people]
+  agent:release-bot                      refused: agent "release-bot" is not listed under [agents]
+  person:alice > agent:release-bot       refused: agent "release-bot" is not listed under [agents]
+  person:bob > agent:release-bot         refused: person:bob is not under [people]
+  person:bob > agent:alice-assistant     refused: person:bob is not under [people]
 
 2. Bob, the team and its agent are added; every server is started again
   bob's own        person:bob                             no vault     -> person/bob
@@ -36,6 +46,9 @@ itself. Only `exograph.toml` changes between the stages:
   the bot's own    agent:release-bot                      no vault     -> agent/release-bot
   the bot for bob  person:bob > agent:release-bot         no vault     -> person/bob
   assistant's own  agent:alice-assistant                  no vault     -> agent/alice-assistant
+  refused          person:bob                             vault given  -> person/alice
+  refused          person:bob                             vault given  -> agent/release-bot
+  refused          agent:alice-assistant                  vault given  -> team/platform
 
   caller                                 sees
   person:alice                           alice's own, the decision, bob's addition, the bot's own, assistant's own
@@ -60,6 +73,8 @@ itself. Only `exograph.toml` changes between the stages:
   person:alice > agent:release-bot       refused: person:alice is not under [people]
   person:bob > agent:release-bot         bob's own, the decision, bob's addition, the bot's own, the bot for bob
   person:bob > agent:alice-assistant     refused: agent:alice-assistant is suspended
+  refused          person:bob                             vault given  -> person/alice
+  refused          agent:release-bot                      vault given  -> agent/alice-assistant
 
 4. Bob replaces the decision
   the old line is still there, by person:alice > agent:alice-assistant, owned by person:alice
@@ -70,10 +85,11 @@ PASS
 A caller such as `person:alice > agent:alice-assistant` is the agent working for Alice.
 Three things to take from the output:
 
-- **A write is private unless it names a vault.** With no `vault`, a line goes to the
-  private vault of whoever comes first in the caller. Sharing is an explicit
-  `"vault": "team/platform"`. An agent started without `--for` works for nobody, so its
-  lines go to its own vault, `agent/<name>`.
+- **A write is shared with the team only if it says so,** with
+  `"vault": "team/platform"`. Without a `vault`, a line goes to the own vault of whoever
+  comes first in the caller. A person's vault is read by that person and by agents working
+  for them. An agent's vault is also read by its owner, or by everyone in the team that owns
+  it. An agent started without `--for` works for nobody, so its lines go to its own vault.
 - **What was shared stays, and stays Alice's.** After she leaves, the decision reads back
   with the same line id, author id, agent, person and owner, and no file in any vault has
   changed. When Bob later replaces it, the old line is still there under her name.
@@ -82,14 +98,16 @@ Three things to take from the output:
 
 ## Do it on your own memory
 
-On a memory that `exograph init` made, in its `exograph.toml`, put yourself in the team:
+On a memory that `exograph init` made, open its `exograph.toml`. It has a table
+`[people.<your name>]` already: add the `teams` line inside that table, and do not add a
+second table. For Alice it then reads:
 
 ```toml
 [people.alice]
 teams = ["platform"]
 ```
 
-and add the second person, and an agent for the team if you want one:
+At the end of the file, add the second person, and an agent for the team if you want one:
 
 ```toml
 [people.bob]
@@ -109,9 +127,9 @@ with his own name: `exograph serve --root <folder> --as person:bob`, or
 1. Remove their `[people.<name>]` table. To take them out of the team only, remove the team
    from their `teams` instead: they then keep their own notes and lose the team's.
 2. **Close every server that is still running, and start again those you need.** A local
-   server reads the file once, when it starts. Until it is closed, one that was started for
-   Alice still reads and writes all she could, as stage 3 shows for reading.
-3. Decide about their agents. One that is in a team passes to that team, which can then
+   server takes the people and teams from the file when it starts. Until it is closed, one
+   that was started for Alice still reads and writes all she could.
+3. Decide about their agents. One that is in a team passes to it (to the first, if it is in several), which can then
    read the agent's own vault. One in no team is suspended until you give it a new `owner`,
    as `alice-assistant` is here. The new owner reads the agent's own vault too.
 
@@ -142,14 +160,15 @@ deployment, and it needs a proxy for TLS. This example does not run it. See the
 ## How it is checked
 
 What each caller must see is written by hand in [run.py](run.py), from the contract. Each
-caller searches everything it may read, and also asks for every note by its place, so a
-line that only the search leaves out is noticed too. Author records are compared with the
-ones the contract's rule for ids gives.
+caller searches everything it may read, and also asks for every note by its place. The
+vaults the server names to it are compared too, and a refused write must leave every file
+as it was. Author records are compared with the ones the contract's rule for ids gives.
 
 ```sh
-python3 examples/team/run_test.py     # under a minute
+python3 examples/team/run_test.py     # about a minute, on a busy machine
 ```
 
-It breaks the example in five ways and expects the run to fail each time. It also checks
-the output above, the edits above on a root that `init` made, and the other ways to leave.
+It breaks the example in nine ways and expects the run to name each one. It also checks
+the output above, the edits above on a root that `init` made, the server that is still
+running, and the other ways to leave.
 CI does not run either script.

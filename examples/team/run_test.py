@@ -3,9 +3,9 @@
 
     python3 examples/team/run_test.py        # needs target/release/exograph
 
-`Broken` changes one thing at a time and expects the run to say so. `Works` runs what
-README.md says: its output, its edits to a root that `exograph init` made, and the other
-ways to leave. EXOGRAPH_BINARY names another binary.
+`Broken` changes one thing after another and expects the run to name each. `Works` runs what
+README.md says: its output, its edits to a root that `exograph init` made, a server
+that is still running, and the other ways to leave. EXOGRAPH_BINARY names another binary.
 """
 import os
 import re
@@ -84,6 +84,34 @@ class Broken(Root):
         found = self.problems(lambda: self.edit("vaults/person/alice/notes/plans.md", "Ask Bob", "Ask Eve"))
         self.assertIn("files changed by her leaving: got ['person/alice/notes/plans.md']", found)
 
+    def test_a_record_that_was_never_kept(self):
+        real, record = example.on_disk, "team/platform/.exograph/authors/%s.md" % example.author(ALICES)["id"]
+        with mock.patch.object(example, "on_disk", lambda root: {p: t for p, t in real(root).items() if p != record}):
+            self.assertIn("her author record on disk: got ['actor:", self.problems())
+
+    def test_a_server_that_leaks(self):
+        """Three leaks in one run, each with a message of its own: a search that names a vault
+        out of reach, a read that admits a note it does not show, a refused write that was made."""
+        real, notes = Session.call, os.path.join(self.root, "vaults/person/alice/notes")
+
+        def call(session, tool, **args):
+            ok, body = real(session, tool, **args)
+            if tool == "search":
+                body = dict(body, vaults=body["vaults"] + ["agent/alice-assistant"])
+            elif ok or args["vault"] != "person/alice" or not os.path.exists(os.path.join(notes, "plans.md")):
+                pass
+            elif tool == "read":
+                ok, body = True, {"text": "", "loc": {"checksum": ""}}
+            else:
+                with open(os.path.join(notes, "refused.md"), "w") as f:
+                    f.write("Deploys")
+            return ok, body
+        with mock.patch.object(Session, "call", call):
+            found = self.problems()
+        self.assertRegex(found, "person:bob: the vaults it searches: got .*agent/alice-assistant")
+        self.assertRegex(found, "person:bob: what it reads: got .*notes/plans.md in person/alice")
+        self.assertIn("person:bob: files changed by the write to person/alice: got ['person/alice/notes/refused.md']", found)
+
 
 class Works(Root):
     def config(self, change=lambda text: text):
@@ -97,7 +125,7 @@ class Works(Root):
     def sees(self, chain):
         """What a caller sees once the example has run. Bob's replacement is where the decision is."""
         with Session(BINARY, self.root, chain) as s:
-            by_search, by_read = example.seen(s)
+            by_search, by_read, _ = example.seen(s)
         self.assertEqual(by_search, by_read)
         self.assertEqual("the decision" in by_read, "bob's replacement" in by_read)
         return by_read - {"bob's replacement"}
@@ -137,6 +165,16 @@ class Works(Root):
             self.assertTrue(self.config(lambda t: t + 'ceiling = ["org", "team"]\n'))
             self.assertEqual(self.sees(BOT_FOR_ALICE), team)
 
+    def test_a_running_server_keeps_what_it_started_with(self):
+        self.config()
+        with Session(BINARY, self.root, ALICES) as s:
+            example.configure(self.root, "3-alice-left.toml")
+            for vault in (None, "team/platform"):
+                self.assertTrue(example.write(s, ALICES, vault, "notes/late.md", "Written late")[0])
+        self.assertIn(example.NO_ALICE, example.refusal(BINARY, self.root, ALICES))
+        with Session(BINARY, self.root, BOB) as s:
+            self.assertIn("Written late", s.must("read", vault="team/platform", note="notes/late.md")["text"])
+
     def test_the_edits_on_a_root_that_init_made(self):
         root = os.path.join(self.root, "mine")
         subprocess.run([BINARY, "init", "--root", root, "--name", "alice", "--no-clients"],
@@ -149,7 +187,7 @@ class Works(Root):
         with open(path, "w") as f:
             f.write(text.replace("[people.alice]\n", mine) + "\n" + theirs)
         chain = "person:alice > agent:claude-code"
-        with mock.patch.dict(example.WRITES, {chain: ["person/alice"]}), Session(BINARY, root, chain) as s:
+        with Session(BINARY, root, chain) as s:
             for vault, note in ((None, "notes/mine.md"), ("team/platform", "decisions/ours.md")):
                 self.assertTrue(example.write(s, chain, vault, note, "Deploys")[0])
         with Session(BINARY, root, BOB) as s:

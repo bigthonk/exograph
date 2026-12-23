@@ -9,7 +9,7 @@ it was started with. Between the three stages the script changes nothing but exo
 (config/1-alone.toml, 2-team.toml, 3-alice-left.toml).
 
 What each identity must see is written out below, from docs/CONTRACT.md 7.1 and 7.3 (and
-7.8 row 36 for a refused write), and not taken from the server. Exits 1 if anything differs.
+7.8 rows 36 and 37 for refused writes), and not taken from the server. Exits 1 if anything differs.
 
 Python 3.9 or later, standard library only. No network and no account. The root is
 temporary unless --keep names a folder for it.
@@ -59,35 +59,54 @@ ALICE_READS = {"alice's own", "the decision", "bob's addition", "the bot's own",
 BOB_READS = {"bob's own", "the bot for bob", "the decision", "bob's addition", "the bot's own"}
 BOT_READS = {"the decision", "bob's addition", "the bot's own"}
 
-NOT_A_PERSON = "person:alice is not under [people]"
+NO_ALICE = "person:alice is not under [people]"
+NO_BOB = "person:bob is not under [people]"
+NO_BOT = 'agent "release-bot" is not listed under [agents]'
 SUSPENDED = "agent:alice-assistant is suspended"
 
-# What each caller sees with the team, and after Alice has left: a set of lines, or the
-# reason its server does not start.
+# What each caller sees when Alice is alone, with the team, and after she has left: a set of
+# lines, or the reason its server does not start.
 SEES = {
-    ALICE: (ALICE_READS, NOT_A_PERSON),
-    ALICES: (ALICE_READS, NOT_A_PERSON),
-    SCRATCH: ({"assistant's own"}, SUSPENDED),
-    BOB: (BOB_READS, BOB_READS),
-    BOT: (BOT_READS, BOT_READS),
-    BOT_FOR_ALICE: (ALICE_READS, NOT_A_PERSON),
-    BOT_FOR_BOB: (BOB_READS, BOB_READS),
-    WRONG: ("an agent owned by a person acts only for that person", SUSPENDED),
+    ALICE: ({"alice's own"}, ALICE_READS, NO_ALICE),
+    ALICES: ({"alice's own"}, ALICE_READS, NO_ALICE),
+    SCRATCH: (set(), {"assistant's own"}, SUSPENDED),
+    BOB: (NO_BOB, BOB_READS, BOB_READS),
+    BOT: (NO_BOT, BOT_READS, BOT_READS),
+    BOT_FOR_ALICE: (NO_BOT, ALICE_READS, NO_ALICE),
+    BOT_FOR_BOB: (NO_BOB, BOB_READS, BOB_READS),
+    WRONG: (NO_BOB, "an agent owned by a person acts only for that person", SUSPENDED),
 }
 
-# The default vault of each caller's writes, and the others it may write to.
-WRITES = {
-    ALICE: ["person/alice", "org", "team/platform"],
-    ALICES: ["person/alice", "org", "team/platform"],
-    SCRATCH: ["agent/alice-assistant", "org"],
-    BOB: ["person/bob", "org", "team/platform"],
-    BOT: ["agent/release-bot", "org", "team/platform"],
-    BOT_FOR_ALICE: ["person/alice", "org", "team/platform"],
-    BOT_FOR_BOB: ["person/bob", "org", "team/platform"],
+# The vaults each caller may read, by the first in its chain, at the same three stages.
+REACH = {
+    ALICE: ({"person/alice", "org", "agent/alice-assistant"},
+            {"person/alice", "org", "agent/alice-assistant", "team/platform", "agent/release-bot"}, None),
+    SCRATCH: ({"agent/alice-assistant", "org"}, {"agent/alice-assistant", "org"}, None),
+    BOB: (None,) + ({"person/bob", "org", "team/platform", "agent/release-bot"},) * 2,
+    BOT: (None,) + ({"agent/release-bot", "org", "team/platform"},) * 2,
 }
+
+# Writes that must be refused and leave no trace: the stage, the caller and the vault.
+REFUSED = [
+    (1, ALICES, "team/platform"),           # there is no team yet
+    (2, BOB, "person/alice"),
+    (2, BOB, "agent/release-bot"),          # a member of the team that owns it reads it only
+    (2, SCRATCH, "team/platform"),          # without --for it is not Alice's
+    (3, BOB, "person/alice"),
+    (3, BOT, "agent/alice-assistant"),
+]
 
 OWNERS = {"agent:alice-assistant": "person:alice", "agent:release-bot": "team:platform"}
 CLIENT = ("simulated-client", "1")
+
+# What the file of Alice's author record must hold in the team's vault (contract 7.5).
+AUTHOR_LINES = ["actor: agent:alice-assistant", "chain: person:alice > agent:alice-assistant",
+                "owners: agent:alice-assistant=person:alice", "identity_trust: local"]
+
+
+def own_vault(chain):
+    """Where a write goes that names no vault: to the first in the chain."""
+    return chain.split(" > ")[0].replace(":", "/")
 
 
 def flags(chain):
@@ -145,7 +164,7 @@ def write(session, chain, vault, note, text, category="decision"):
     args = {"note": note, "observations": [line]}
     if vault:
         args["vault"] = vault
-    ok, there = session.call("read", note=note, vault=vault or WRITES[chain][0])
+    ok, there = session.call("read", note=note, vault=vault or own_vault(chain))
     if ok:
         args["expected_checksum"] = there["loc"]["checksum"]
     else:
@@ -154,23 +173,36 @@ def write(session, chain, vault, note, text, category="decision"):
 
 
 def seen(session):
-    """The lines a caller finds, by one search of all it may read, and by asking for each note
-    by its vault and path. A line found where none should be is named by its place."""
+    """What a caller finds by one search of all it may read, what it finds by asking for each
+    note by its vault and path, and the vaults the search names. A note found where no known
+    line is goes by its place."""
     found = session.must("search", query="deploys", scope=["notes"], limit=50, verbosity="detailed")
     if found["more"] or found.get("partial") or found.get("unindexed") or found.get("cut"):
         raise RuntimeError("the search was not complete")
-    places = {(vault, note, text): name for name, (_, _, _, vault, note, text) in LINES.items()}
-    by_search, by_read = set(), set()
-    for loc, line in ((h["loc"], h["text"][0]) for h in found["hits"] if "line_id" in h["loc"]):
-        here = [n for (vault, note, text), n in places.items() if (vault, note) == (loc["vault"], loc["note"]) and text in line]
-        by_search.add(here[0] if here else "%s in %s" % (loc["note"], loc["vault"]))
-    for (vault, note, text), name in places.items():
+    places = {}
+    for name, (_, _, _, vault, note, text) in LINES.items():
+        places.setdefault((vault, note), {})[name] = text
+
+    def names(vault, note, text):
+        return [n for n, line in places.get((vault, note), {}).items() if line in text] or ["%s in %s" % (note, vault)]
+
+    by_search, by_read, titles = set(), set(), []
+    for hit in found["hits"]:
+        loc = hit["loc"]
+        if "line_id" in loc:
+            by_search.update(names(loc["vault"], loc["note"], hit["text"][0]))
+        else:
+            titles.append((loc["vault"], loc["note"]))
+    # A hit on a title alone is right only where the caller finds a line as well.
+    by_search.update("%s in %s" % (note, vault) for vault, note in titles
+                     if not by_search & set(places.get((vault, note), {})))
+    for vault, note in places:
         ok, body = session.call("read", vault=vault, note=note)
-        if ok and text in body["text"]:
-            by_read.add(name)
-        elif not ok and body["error"]["code"] != "not_found":
-            raise RuntimeError("%s: %s" % (note, body["error"]["message"]))
-    return by_search, by_read
+        if ok:
+            by_read.update(names(vault, note, body["text"]))
+        elif body["error"]["code"] != "not_found":
+            by_read.add("%s in %s (%s)" % (note, vault, body["error"]["code"]))
+    return by_search, by_read, set(found["vaults"])
 
 
 def decision(session):
@@ -209,6 +241,10 @@ def on_disk(root):
     return files
 
 
+def changed(before, now):
+    return [p for p in sorted(set(before) | set(now)) if before.get(p) != now.get(p)]
+
+
 def configure(root, name):
     shutil.copyfile(os.path.join(HERE, "config", name), os.path.join(root, "exograph.toml"))
 
@@ -226,9 +262,10 @@ def run(binary, root, say=print):
             problems.append("%s: got %s, expected %s" % (what, show(got), show(expected)) if isinstance(expected, set)
                             else "%s: got %r, expected %r" % (what, got, expected))
 
-    def check_seen(chain, found, expected):
-        for how, lines in zip(("searches and finds", "reads"), found):
-            check("%s: what it %s" % (chain, how), lines, expected)
+    def check_seen(what, found, expected, vaults):
+        for how, got, want in zip(("what it searches and finds", "what it reads", "the vaults it searches"),
+                                  found, (expected, expected, vaults)):
+            check("%s: %s" % (what, how), got, want)
 
     def write_stage(number):
         for name, (stage, chain, vault, lands, note, text) in LINES.items():
@@ -243,15 +280,28 @@ def run(binary, root, say=print):
             check("%s: the author" % name, body["author"], author(chain))
             say("  %-16s %-38s %-12s -> %s" % (name, chain, "vault given" if vault else "no vault", body["vault"]))
 
+    def refuse_stage(number):
+        for stage, chain, vault in REFUSED:
+            if stage != number:
+                continue
+            files = on_disk(root)
+            with Session(binary, root, chain) as s:
+                ok, body = s.call("note_append", vault=vault, note="notes/refused.md", title="Refused", observations=[
+                    {"category": "decision", "text": "Deploys", "provenance": "stated", "unsourced": "invented"}])
+            code = "written" if ok else body["error"]["code"]
+            check("%s: a write to %s" % (chain, vault), code, "refused")
+            check("%s: files changed by the write to %s" % (chain, vault), changed(files, on_disk(root)), [])
+            say("  %-16s %-38s %-12s -> %s" % (code, chain, "vault given", vault))
+
     def look(stage):
         """Every caller in turn, each with a server of its own."""
         say("  %-38s sees" % "caller")
-        for chain, expected in SEES.items():
-            why = refusal(binary, root, chain)
-            if isinstance(expected[stage], str):
-                if expected[stage] not in (why or ""):
-                    problems.append("%s: must not start (%s), got %s" % (chain, expected[stage], why or "a running server"))
-                say("  %-38s %s" % (chain, "refused: " + expected[stage] if why else "STARTED"))
+        for chain, stages in SEES.items():
+            expected, why = stages[stage - 1], refusal(binary, root, chain)
+            if isinstance(expected, str):
+                if expected not in (why or ""):
+                    problems.append("%s: must not start (%s), got %s" % (chain, expected, why or "a running server"))
+                say("  %-38s %s" % (chain, "refused: " + expected if why else "STARTED"))
                 continue
             if why:
                 problems.append("%s: did not start: %s" % (chain, why))
@@ -260,28 +310,36 @@ def run(binary, root, say=print):
             with Session(binary, root, chain) as s:
                 me = s.must("status")["server"]
                 found = seen(s)
+            first, own = chain.split(" > ")[0], own_vault(chain)
+            reach = REACH[first][stage - 1]
             check("%s: who it is" % chain, me["chain"], chain.split(" > "))
             check("%s: trust" % chain, me["identity_trust"], "local")
-            check("%s: where it may write" % chain, me["write_vaults"], WRITES[chain])
-            check_seen(chain, found, expected[stage])
+            check("%s: the vaults it may read" % chain, set(me["vaults"]), reach)
+            check("%s: where a write goes" % chain, me["write_vaults"][0], own)
+            check("%s: the vaults it may write to" % chain, set(me["write_vaults"]),
+                  {v for v in reach if v == own or not v.startswith("agent/")})
+            check_seen(chain, found, expected, reach)
             say("  %-38s %s" % (chain, show(found[0])))
 
     say("1. Alice alone")
     configure(root, "1-alone.toml")
     write_stage(1)
-    with Session(binary, root, ALICES) as s:
-        ok, body = write(s, ALICES, "team/platform", "decisions/deploys.md", "Too early")
-    check("a team vault before there is a team", (ok, body.get("error", {}).get("code")), (False, "refused"))
-    say("  a write to team/platform: %s" % ("WRITTEN" if ok else body["error"]["code"]))
+    refuse_stage(1)
+    say("")
+    look(1)
 
     say("\n2. Bob, the team and its agent are added; every server is started again")
     configure(root, "2-team.toml")
     write_stage(2)
+    refuse_stage(2)
     say("")
-    look(0)
+    look(2)
 
     say("\n3. Alice leaves")
     before = on_disk(root)
+    record = "team/platform/.exograph/authors/%s.md" % author(ALICES)["id"]
+    kept = before.get(record, b"").decode().splitlines()
+    check("her author record on disk", [l for l in AUTHOR_LINES if l not in kept], [])
     with Session(binary, root, BOB) as s:
         shared = decision(s)
     if not shared:
@@ -290,18 +348,18 @@ def run(binary, root, say=print):
     with Session(binary, root, ALICES) as s:
         configure(root, "3-alice-left.toml")
         still = seen(s)
-    check_seen("a server started before she left", still, ALICE_READS)
+    check_seen("a server started before she left", still, ALICE_READS, REACH[ALICE][1])
     say("  a server started before she left, until it is closed:")
     say("  %-38s %s" % (ALICES, show(still[0])))
     say("  every server is started again:")
-    look(1)
+    look(3)
+    refuse_stage(3)
     with Session(binary, root, BOB) as s:
         after = decision(s)
     check("the decision after she left", after, shared)
+    check("files changed by her leaving", changed(before, on_disk(root)), [])
     if not after:
         return problems
-    now = on_disk(root)
-    check("files changed by her leaving", [p for p in sorted(set(before) | set(now)) if before.get(p) != now.get(p)], [])
 
     say("\n4. Bob replaces the decision")
     _, _, vault, _, note, text = LINES["bob's replacement"]
@@ -312,11 +370,12 @@ def run(binary, root, say=print):
     check("the replacement's author", body["author"], author(BOB))
     with Session(binary, root, BOT) as s:
         old = decision(s)
-        check_seen(BOT, seen(s), BOT_READS | {"bob's replacement"})
+        check_seen(BOT, seen(s), BOT_READS | {"bob's replacement"}, REACH[BOT][2])
+    if not old:
+        return problems + ["the replaced decision is gone"]
     check("the replaced decision's author", old["author"], author(ALICES))
     check("the replaced decision's line", old["loc"]["line_id"], shared["loc"]["line_id"])
-    check("lines that replace it", len(old.get("superseded_by") or []), 1)
-    record = "team/platform/.exograph/authors/%s.md" % author(ALICES)["id"]
+    check("what replaces it", [l["line_id"] for l in old.get("superseded_by") or []], [body["written"][0]["line_id"]])
     check("the file of her author record", on_disk(root).get(record), before.get(record))
     say("  the old line is still there, by %s, owned by %s" % (" > ".join(old["author"]["chain"]),
                                                               ", ".join(old["author"]["owners"].values())))
