@@ -23,9 +23,12 @@ hand, in which the URL, the refs and the id had to be right.
    origin, with one on the same machine, or with one that does not answer (no credentials,
    say), the local repository itself is tracked. The command says which, and why.
    `file://<path>` always means the local repository.
+   A checkout's own `url.<base>.insteadOf` is followed. The user's is not looked at: git
+   applies it for the indexer too, so the URL is kept as written, also when it leads to a
+   directory of this machine.
 3. **Default refs:** `HEAD`, and the branch a checkout is on when its origin has it and it is
    not the default branch.
-4. **No secrets.** A URL with a password is refused. The user name of an http(s) URL, which can be a
+4. **No secrets.** A URL with a password, or an http(s) one with a query, is refused. The user name of an http(s) URL, which can be a
    token, is left out, and so are both of an http(s) origin: git's credential helper supplies them.
 5. **A path inside the root is refused.** Reach (contract 7.3) covers notes only, so a vault
    served as code would show its notes to every caller.

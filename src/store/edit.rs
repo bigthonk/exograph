@@ -105,7 +105,7 @@ fn refuse_duplicate(config: &Config, id: &str) -> Result<()> {
             "repository {id} is configured already, from {} with refs {}; to change it, edit \
              exograph.toml or run `exograph repo remove {id}` first, and to keep both give \
              this one another id with --id",
-            without_userinfo(&known.url),
+            shown_url(&known.url),
             known.refs.join(", ")
         ))),
     }
@@ -141,6 +141,7 @@ fn source(root: &Root, value: &str, follow_defaults: bool, cwd: &Path) -> Result
                  the URL without it and let git's credential helper supply it",
             ));
         }
+        refuse_query(&url)?;
         // A user name of an http(s) URL may be a token.
         let bare = without_userinfo(&url);
         let notes = if bare == url {
@@ -199,6 +200,7 @@ fn source(root: &Root, value: &str, follow_defaults: bool, cwd: &Path) -> Result
     if is_local_path(&origin) || origin.starts_with("file://") {
         return Ok(itself("its origin is a local directory too"));
     }
+    refuse_query(&origin)?;
     let origin = without_userinfo(&origin);
     // Empty when no branch is checked out. Never written in another way when a tag has the
     // name too, as `symbolic-ref --short` does.
@@ -270,9 +272,8 @@ fn local_dir(url: &str) -> Result<Option<PathBuf>> {
              the path, or move the repository to a path without it",
         ));
     }
-    std::fs::canonicalize(path)
-        .map(Some)
-        .map_err(|e| Error::io(format!("repository {path}"), e))
+    // As for a path: it must be a git repository.
+    repo_url(path, Path::new("/")).map(|path| Some(path.into()))
 }
 
 /// Whether git reads the path of a `file://` URL as another one: it decodes `%2F`.
@@ -290,6 +291,34 @@ fn userinfo(url: &str) -> Option<&str> {
     authority.rsplit_once('@').map(|(user, _)| user)
 }
 
+fn is_http(url: &str) -> bool {
+    url.split_once("://").is_some_and(|(scheme, _)| {
+        ["http", "https"]
+            .iter()
+            .any(|s| scheme.eq_ignore_ascii_case(s))
+    })
+}
+
+/// A query is where some servers take a token, and it would become part of the id too.
+fn refuse_query(url: &str) -> Result<()> {
+    if is_http(url) && url.contains('?') {
+        return Err(Error::refused(
+            "the URL has a query (after the ?), which can hold a token that exograph.toml and \
+             the id would keep in plain text; give a clone URL without one",
+        ));
+    }
+    Ok(())
+}
+
+/// A configured URL as it is printed: without what may be a secret in it.
+pub fn shown_url(url: &str) -> String {
+    let bare = without_userinfo(url);
+    match bare.split_once('?') {
+        Some((before, _)) if is_http(url) => format!("{before}?..."),
+        _ => bare,
+    }
+}
+
 fn has_password(url: &str) -> bool {
     userinfo(url).is_some_and(|user| user.contains(':'))
 }
@@ -297,15 +326,11 @@ fn has_password(url: &str) -> bool {
 /// An http(s) URL without its user name and password, either of which may be a token:
 /// git's credential helper supplies them. ssh needs its user name, so other URLs lose
 /// only a password.
-pub fn without_userinfo(url: &str) -> String {
+fn without_userinfo(url: &str) -> String {
     let Some(user) = userinfo(url) else {
         return url.to_string();
     };
-    let http = url.split_once("://").is_some_and(|(scheme, _)| {
-        ["http", "https"]
-            .iter()
-            .any(|s| scheme.eq_ignore_ascii_case(s))
-    });
+    let http = is_http(url);
     match user.split_once(':') {
         _ if http => url.replacen(&format!("{user}@"), "", 1),
         Some((name, _)) => url.replacen(&format!("{user}@"), &format!("{name}@"), 1),
@@ -580,6 +605,13 @@ mod tests {
         assert_eq!(added.repo.url, "http://127.0.0.1:1/a/c.git");
         assert!(added.notes[0].contains("left the user name out"));
         assert!(!text_of(&root).contains("t0ken"));
+        let query = "https://127.0.0.1:1/a/d.git?token=s3cret";
+        let e = add_repo(&root, query, &[], None, tmp.path()).unwrap_err();
+        assert!(
+            e.code() == "refused" && !e.to_string().contains("s3cret"),
+            "{e}"
+        );
+        assert_eq!(shown_url(query), "https://127.0.0.1:1/a/d.git?...");
         let e = add_repo(&root, "https://a:b@example.test/x", &[], None, tmp.path()).unwrap_err();
         assert_eq!(e.code(), "refused");
         assert!(!e.to_string().contains("a:b"), "{e}");
@@ -674,7 +706,8 @@ mod tests {
         // Nor is it by a name that only git resolves, or a directory that is not there yet.
         let encoded = format!("file://{}", vault.display()).replace("/org", "%2Forg");
         let missing = format!("file://{}/no", vault.display());
-        for value in [encoded, missing] {
+        let plain = format!("file://{}", tmp.path().display());
+        for value in [encoded, missing, plain] {
             assert!(
                 add_repo(&root, &value, &[], None, tmp.path()).is_err(),
                 "{value}"
