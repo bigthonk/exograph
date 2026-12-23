@@ -13,8 +13,8 @@ python3 eval/interrupted_writes/run_test.py         # checks the evaluation itse
 ```
 
 The last line is `PASS` or `FAIL`, and a failure exits 1. A run takes from five seconds to
-half a minute: the original looks at the vault every few seconds, and the evaluation waits
-for that. Every root is a disposable copy of one small synthetic one. `--keep DIR` leaves
+a minute: the original looks at the vault every few seconds, and the evaluation waits for
+that. Every root is a disposable copy of one small synthetic one. `--keep DIR` leaves
 them for you to look at.
 
 ## What a client should do
@@ -24,12 +24,18 @@ An answer that never came says nothing. Read the note again, then:
 | The note | What it means | What to do |
 |---|---|---|
 | has the checksum the call was sent with, or is still not there | the write is not in it | send **the same call** again |
-| changed, and has a new line with your words and your author id | that is your write; the line has its `write_id` | nothing |
-| changed, and has no such line | someone else wrote | send the call with the new checksum |
-| changed, and has several such lines | another client with your identity wrote the same words | ask a person: the vault does not say whose is whose |
+| changed, and has one new line with your words and your author id | taken as your write; the line has its `write_id` | nothing |
+| changed, and has no line like it | someone else wrote | send the call with the new checksum |
+| changed, and has several, or one by your actor under another author id | it may be yours or another session's, and no answer says which | ask a person |
 
 - **"New" means a `write_id` that you had not seen before the write.** The words alone prove
   nothing. The same line may be there from an earlier write, on purpose.
+- **Your author id can change.** It covers the version of your client and the `model` that the
+  call named. After an upgrade, or without that `model`, your own line has another id, so the
+  rule does not write it again and does not claim it either.
+- **One line is "taken as" yours.** Another session with your author id can have written the
+  same words in between (see the first limit below). If your session had a write answered
+  before, compare: its write ids all begin with the same `<session>`.
 - **Sending the same call again is safe**, even if the first is still under way. Both carry
   one `expected_checksum`, so only one can land. If the first did, the second is told
   `stale_checksum`, or `invalid_argument` on `title` when it was to create the note.
@@ -51,14 +57,18 @@ read line in the log of any other vault whose notes the entry may not name, and 
    leaves must be one of those states.
 3. **Steps that fail** while the server lives: a folder that cannot be written. The client is
    told `internal` and reconciles in the same session. (Not run as root, who can write anywhere.)
-4. **A client that left.** Its write is still waiting for its turn when the next client looks
-   and finds nothing. Then it lands after all.
+4. **A client that left.** Its write is made to wait for its turn. The next client looks and
+   finds nothing. Then the write lands after all.
 5. **The same line five times, on purpose.** One of the five answers is lost, and one write
    stops after its entry. There must be five lines and five writes.
+6. **A client that comes back as another author**, after an upgrade or without its `model`. It
+   must leave the line it finds alone and ask.
 
 After each interruption, and again after the client reconciled, three sessions are asked: one
 opened before the write, a new one, and a new one of another person. Then `index/` is deleted
-with the first still open, rebuilt, and all three are asked again.
+with the first still open, rebuilt, and all three are asked again. Each time a new note is laid
+first, and a session's answers count only once it finds that note. An index that nobody has
+updated yet would otherwise pass, since most interrupted writes change no answer.
 
 ## What is checked
 
@@ -78,12 +88,17 @@ For a write that landed, the lost answer is also held against what `read` says n
   an unlucky moment: about 1,650 rebuilds aimed at it did not hit it, and it was shown by
   delaying two system calls. It is fixed, with a test in `exo_tools`; this evaluation alone
   would rarely catch it.
+- **Known limit: the same words by the same author, from another session.** A write stops after
+  its log entry, another session with the same author id writes the same line, and the client
+  takes that line as its own. The log files tell the two apart; no tool does.
 - **Known limit: a hand edit before the repeat.** A write stops after its log entry, someone
   edits the note by hand, and the client sends the write again. The line is there once, but
   `read` gives it the `write_id` of the write that did *not* land. The edit broke the chain of
   checksums, and the index then goes by the words ("Left open" in "Which write-log entries are
   writes", [ASSUMPTIONS](../../docs/ASSUMPTIONS.md)). Changing that is a change of the contract
-  (5.2). The last part shows it, and fails once it is no longer so.
+  (5.2).
+
+A part shows each limit, and fails once it is no longer so.
 
 ## What it does not show
 

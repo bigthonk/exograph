@@ -209,7 +209,7 @@ class Rule(unittest.TestCase):
     def test_words_that_were_there_before_prove_nothing(self):
         sent = dict(SENT, expected_checksum=durable.checksum(content("ferry")))
         self.assertEqual(self.settle(Vault((["ferry"], ["w.1"])), sent=sent), (("landed", "new.1"), [sent]))
-        # Nor do they when someone else wrote since, nor the same words by another author.
+        # Nor do they when someone else wrote since, nor the same words by another actor.
         others = line("ferry", "0c0c0c0c", "crane")
         for texts in (["ferry", "b"], ["ferry", others]):
             (end, _), [again] = self.settle(Vault((texts, ["w.1", "w.2"])), sent=sent)
@@ -218,6 +218,9 @@ class Rule(unittest.TestCase):
 
     def test_two_new_lines_alike_are_for_a_person(self):
         self.assertEqual(self.settle(Vault((["a", "ferry", "ferry"], ["w.1", "x.1", "y.1"]))), (("ambiguous", None), []))
+
+    def test_one_like_it_by_another_author_id_is_for_a_person(self):
+        self.assertEqual(self.settle(Vault((["a", line("ferry", "0d0d0d0d")], ["w.1", "x.1"]))), (("ambiguous", None), []))
 
     def test_the_first_call_lands_while_the_second_waits(self):
         vault = Vault((["a"], ["w.1"]), (((["a", "ferry"]), ["w.1", "lost.1"]), STALE))
@@ -250,6 +253,9 @@ class Report(unittest.TestCase):
             self.assertEqual((done.returncode, done.stdout.split("\n")[-2]), (1, "FAIL"), done.stderr)
             with open(out) as f:
                 self.assertTrue(json.load(f)["parts"][0]["problems"])
+            done = subprocess.run([sys.executable, os.path.join(HERE, "run.py"), "--binary", binary + "-not"],
+                                  capture_output=True, text=True, timeout=60)
+            self.assertEqual((done.returncode, done.stdout.split("\n")[-2]), (1, "FAIL"), done.stderr)
 
     def test_what_a_reader_is_told_is_compared_field_by_field(self):
         with tempfile.TemporaryDirectory() as root:
@@ -262,6 +268,9 @@ class Report(unittest.TestCase):
             right = durable.expected(root, run.VAULT, run.LOG, ALICE, run.WORDS)
             got = right
             self.assertEqual(e.differs(client, root, run.LOG, "now"), [])
+            client.call = lambda *_: (True, {"hits": []})
+            [problem, *_] = e.differs(client, root, run.LOG, "now", "beacon")
+            self.assertIn("never saw the files", problem)
             for field in right:
                 got = dict(right, **{field: "wrong"})
                 [problem] = e.differs(client, root, run.LOG, "now")

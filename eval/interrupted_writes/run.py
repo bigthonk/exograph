@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A client disappears during `note_append`: how does the next one know whether it landed?
 
-    python3 eval/interrupted_writes/run.py [--binary target/release/exograph] [--jobs 4]
+    python3 eval/interrupted_writes/run.py [--binary target/release/exograph] [--jobs 8]
                                            [--out report.json] [--keep DIR]
 
 Python standard library only. No model, no network, no key. Every root is a disposable copy
@@ -16,6 +16,7 @@ import contextlib
 import fcntl
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -48,9 +49,11 @@ teams = ["dock"]
 kind = "ai"
 owner = "person:alice"
 """
+MODEL = "anthropic/claude-fable-5-2"
 FIRST, WANTED = "The berth list is open", "Berth four takes the ferry"
 WORDS = ["list", "ferry"]       # one of each of those, and in no title
 TRIES = 5                       # of one write, or of one rebuild, before giving up
+HELD = 2                        # seconds that a write is made to wait for its turn
 
 
 class NotIndexed(Exception):
@@ -77,6 +80,8 @@ class Client:
 
     def call(self, tool, args):
         ok, body, _ = self.within(self.server.call, tool, args)
+        if not ok and body["error"]["code"] == "not_indexed":
+            raise NotIndexed(body["error"]["message"])
         return ok, body
 
     def send(self, tool, args):
@@ -105,8 +110,6 @@ class Client:
             ok, body = self.call("read", {"vault": VAULT, "note": note, "verbosity": "detailed"})
             if not ok and body["error"]["code"] == "not_found":
                 return None
-            if not ok and body["error"]["code"] == "not_indexed":
-                raise NotIndexed(body["error"]["message"])
             if not ok:
                 raise RuntimeError("read: %r" % body)
             if all("write_id" in line for line in body["lines"]):
@@ -148,13 +151,14 @@ def observe(client, note):
 
 # ---- the rule for a write that was not answered ----
 
-def stamped(observation, author):
-    """How the note begins and ends the line of this observation by this author. Between the
-    two is the day of the write, which may not be today."""
+def written(line, observation, actor):
+    """The author id in this line of a note, if the line is this observation written by this
+    actor, or else None. The day of the write stands in the line too, and may be any."""
     [source] = observation["sources"]
-    return ("- [%s] %s #%s (by:%s@%s " % (observation["category"], observation["text"], observation["provenance"],
-                                          author["actor"].partition(":")[2], author["id"]),
-            ") src:[[%s]] @%s (%s)" % (source["title"], source["at"], observation["date"]))
+    found = re.fullmatch(r"- \[%s\] %s #%s \(by:%s@([0-9a-f]{8}) \d{4}-\d\d-\d\d\) src:\[\[%s\]\] @%s \(%s\)" % tuple(
+        re.escape(x) for x in (observation["category"], observation["text"], observation["provenance"],
+                               actor.partition(":")[2], source["title"], source["at"], observation["date"])), line)
+    return found and found[1]
 
 
 def reconcile(client, request, seen):
@@ -164,17 +168,16 @@ def reconcile(client, request, seen):
     - The note still has the checksum the call was sent with, or is still not there: the
       write is not in it, so the same call goes again. Its checksum makes that safe even if
       the first one is still under way, since only one of the two can land.
-    - The note changed: the write landed if the note has a line with its words and its author
-      from a write not seen before. Words alone prove nothing, as the same line may have
-      been written before on purpose.
-    - It changed and has no such line: someone else wrote. The call goes again on the new
-      checksum.
-    - Several such lines: another client of the same identity wrote the same words, and
-      nothing in the vault says which is whose. That is for a person to settle."""
+    - The note changed, and has one new line with these words by this very author: taken as
+      the write. "New" is from a write not seen before; words alone prove nothing, as the
+      same line may have been written before on purpose.
+    - It has several, or one by the same actor under another author id, which a new version
+      or model gives: nothing the server says tells whose is whose. A person settles that.
+    - It has none: someone else wrote. The call goes again on the new checksum."""
     ok, status = client.call("status", {"verbosity": "detailed"})
     if not ok:
         raise RuntimeError("status: %r" % status)
-    begins, ends = stamped(request["observations"][0], status["author"])
+    me = status["author"]
     for _ in range(TRIES):
         body = client.look(request["note"])
         now = body and body["loc"]["checksum"]
@@ -183,10 +186,10 @@ def reconcile(client, request, seen):
         if now != request.get("expected_checksum"):
             text = body["text"].split("\n")
             new = [x for x in body["lines"] if x["write_id"] not in seen]
-            mine = [x["write_id"] for x in new for line in [text[x["loc"]["lines"][0] - 1]]
-                    if line.startswith(begins) and line.endswith(ends)]
-            if mine:
-                return ("found", mine[0]) if len(mine) == 1 else ("ambiguous", None)
+            alike = [(by, x["write_id"]) for x in new
+                     for by in [written(text[x["loc"]["lines"][0] - 1], request["observations"][0], me["actor"])] if by]
+            if alike:
+                return ("found", alike[0][1]) if [by for by, _ in alike] == [me["id"]] else ("ambiguous", None)
             seen = seen | {x["write_id"] for x in new}
             request = {k: v for k, v in request.items() if k not in ("title", "type")}
             request["expected_checksum"] = now
@@ -313,15 +316,29 @@ class Evaluation:
 
     # -- what readers are told --
 
-    def differs(self, client, root, note, when):
-        """How the client's answers differ from the files, once it had time to see them."""
+    def mark(self, root):
+        """Adds a note with a title of its own and returns the title. An index that has it was
+        made from the files as they are now. Without it, an answer that is right because
+        nobody has looked at the files yet would pass."""
+        with self.lock:
+            self.made += 1
+            word = "beacon%d" % self.made
+        with open(os.path.join(root, "vaults", VAULT, word + ".md"), "w") as f:
+            f.write("# %s\n" % word)
+        return word
+
+    def differs(self, client, root, note, when, mark=None):
+        """How the client's answers differ from the files, once it has seen `mark`."""
         want = durable.expected(root, VAULT, note, client.who["reach"], WORDS)
         # `status` counts the lines of every note, and the other one keeps its line.
         want["lines counted by status"] += note != LOG
         until = time.monotonic() + self.deadline
         while True:
             try:
-                got = observe(client, note)
+                if mark and not client.call("search", {"query": mark, "scope": ["notes"], "vault": [VAULT]})[1]["hits"]:
+                    got = dict.fromkeys(want, "it never saw the files as they are")
+                else:
+                    got = observe(client, note)
             except NotIndexed as e:
                 got = dict.fromkeys(want, "not indexed: %s" % e)
             if got == want:
@@ -334,12 +351,13 @@ class Evaluation:
         """The old session and two new ones, before and after the index is rebuilt."""
         problems = []
         for index in ("", ", index rebuilt"):
+            mark = self.mark(root)
             if index:
                 self.rebuild(root)
-            problems += self.differs(old, root, note, "%s%s, old session" % (when, index))
+            problems += self.differs(old, root, note, "%s%s, old session" % (when, index), mark)
             for name, who in (("new session", PILOT), ("new session of someone else", BOB)):
                 with self.client(root, who) as new:
-                    problems += self.differs(new, root, note, "%s%s, %s" % (when, index, name))
+                    problems += self.differs(new, root, note, "%s%s, %s" % (when, index, name), mark)
         return problems
 
     def recover(self, root, old, request, seen, first=None, client=None):
@@ -443,13 +461,17 @@ class Evaluation:
         root = self.copy(self.base)
         with self.client(root, PILOT) as old, self.client(root, PILOT, "2") as writer:
             seen = self.prepare(writer, request)
+            before, problems = durable.files(root), []
             with open(os.path.join(root, ".lock"), "w") as turn:
                 fcntl.flock(turn, fcntl.LOCK_EX)
                 writer.send("note_append", request)
                 writer.leave()
-                problems = self.differs(old, root, request["note"], "while the write waits")
+                time.sleep(HELD)
+                if durable.files(root) != before:
+                    problems.append("the write did not wait for its turn")
+                problems += self.differs(old, root, request["note"], "while the write waits", self.mark(root))
             writer.server.proc.wait(timeout=self.deadline)
-            [ident] = [e["id"] for e in durable.log(durable.files(root))[0] if e["id"] not in seen]
+            [ident] = {e["id"] for e in durable.log(durable.files(root))[0]} - {e["id"] for e in durable.log(before)[0]}
             return problems + self.recover(root, old, request, seen, ident)
 
     def identical(self):
@@ -485,6 +507,39 @@ class Evaluation:
             if len({x["loc"]["line_id"] for x in lines}) != 1:
                 problems.append("the five lines are not identical")
             return problems + self.told(root, old, LOG, "five times")
+
+    def upgraded(self, request, version, model):
+        """The write landed, and the client that comes back has another author id: by a new
+        version of the client, or because the call named its model. It must not write the
+        line again, and cannot be sure that the line is its own."""
+        root, request = self.copy(self.base), dict(request, **model)
+        answer, states, seen = self.finished(root, request)
+        durable.lay(root, dict(states)["note"])
+        with self.client(root, PILOT) as old, self.client(root, PILOT, version) as writer:
+            end = reconcile(writer, request, seen)
+            problems = [] if end == ("ambiguous", None) else ["the client ended with %s %s" % end]
+            if [x["write_id"] for x in old.look(LOG)["lines"] if x["write_id"] not in seen] != [answer["write_id"]]:
+                problems.append("the line is not there once")
+            return problems + self.told(root, old, LOG, "upgraded")
+
+    def twin(self, request):
+        """A known limit (README.md): a write stopped after its log entry, and then another
+        session of the same author wrote the same words. The client takes that line as its
+        own. With two such lines it does not choose."""
+        root, problems = self.copy(self.base), []
+        _, states, seen = self.finished(root, request)
+        durable.lay(root, dict(states)["log entry"])
+        for want in ("found", "ambiguous"):
+            with self.client(root, PILOT, "2") as other:
+                ok, theirs = other.call("note_append", self.request(root, LOG, WANTED))
+            if not ok:
+                raise RuntimeError("note_append: %r" % theirs)
+            with self.client(root, PILOT, "2") as writer:
+                end = reconcile(writer, request, seen)
+            if end != (want, theirs["write_id"] if want == "found" else None):
+                problems.append("the client ended with %s %s, not %s" % (*end, want))
+        with self.client(root, PILOT) as new:
+            return problems + self.told(root, new, LOG, "written by another session")
 
     def edited(self, request):
         """The known limit (README.md): a hand edit between an interrupted write and its
@@ -527,6 +582,9 @@ class Evaluation:
                 ("log entry", month), ("read line", PRIVATE), ("note", os.path.dirname(paths["note"])))]
         return out + [("client gone, write still waiting", lambda: self.left(request)),
                       ("the same line five times on purpose", self.identical),
+                      ("landed, and a new version comes back", lambda: self.upgraded(request, "3", {})),
+                      ("landed with a model, and the client comes back", lambda: self.upgraded(request, "2", {"model": MODEL})),
+                      ("known limit: another session wrote the same words", lambda: self.twin(request)),
                       ("known limit: a hand edit before the repeat", lambda: self.edited(request))]
 
 
@@ -545,7 +603,7 @@ def judge(act):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--binary", default=os.path.join(REPO_ROOT, "target", "release", "exograph"))
-    parser.add_argument("--jobs", type=int, default=4, help="parts run at once, each in roots of its own")
+    parser.add_argument("--jobs", type=int, default=8, help="parts run at once, each in roots of its own")
     parser.add_argument("--kills", type=int, default=20, help="tries to stop a server right after one step")
     parser.add_argument("--deadline", type=float, default=60, help="seconds for one call, or for the index to follow")
     parser.add_argument("--out", help="write the report as JSON")
@@ -553,13 +611,13 @@ def main():
     args = parser.parse_args()
     binary = os.path.abspath(args.binary)
     work = os.path.abspath(args.keep) if args.keep else tempfile.mkdtemp(prefix="exograph-interrupted-")
-    report, kills = [], collections.Counter()
+    report, kills, version = [], collections.Counter(), None
     try:
-        version = subprocess.run([binary, "--version"], capture_output=True, text=True, check=True,
-                                 timeout=args.deadline).stdout.strip()
-        print(version)
         e = Evaluation(binary, work, args.deadline, args.kills)
         try:
+            version = subprocess.run([binary, "--version"], capture_output=True, text=True, check=True,
+                                     timeout=args.deadline).stdout.strip()
+            print(version)
             e.make_base()
             parts = e.parts()
         except Exception as x:
