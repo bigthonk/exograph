@@ -4,6 +4,7 @@
 //! The comparisons with the reference binary are in `tests/reference.rs`, which only
 //! cargo builds.
 
+use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -462,12 +463,12 @@ fn init_names_and_repositories() {
 
 /// A runner that records what it was asked to run and answers as it was told.
 struct Recorder {
-    ran: Vec<(PathBuf, Vec<String>)>,
+    ran: Vec<(PathBuf, Vec<OsString>)>,
     answer: Result<RunOutput, String>,
 }
 
 impl Runner for Recorder {
-    fn run(&mut self, program: &Path, args: &[String]) -> Result<RunOutput, String> {
+    fn run(&mut self, program: &Path, args: &[OsString]) -> Result<RunOutput, String> {
         self.ran.push((program.to_path_buf(), args.to_vec()));
         self.answer.clone()
     }
