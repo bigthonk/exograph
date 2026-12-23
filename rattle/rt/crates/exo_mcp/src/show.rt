@@ -1,11 +1,9 @@
-#![dialect(Rust)]
-
-//! `Debug` and `PartialEq` for the types that hold `exo_json_rt` values, which have
-//! neither (they have `Display` and `Value::equals`). Written out by hand, in the Rust
-//! dialect, for the tests' `assert_eq!` and `{:?}`: nothing in the library calls them.
-//! Values print as their compact JSON and compare as `Value::equals` does.
+//! Hand-written `Debug` and `PartialEq` for the tests. JSON values print as compact
+//! JSON and compare with `Value::equals`. The Rust dialect used by the tests calls
+//! `LoosePartialEq` for `==`.
 
 use std::fmt;
+use std::lang::rust::LoosePartialEq;
 
 use exo_json_rt::{Map, Value};
 
@@ -84,7 +82,7 @@ impl fmt::Debug for ToolError {
     }
 }
 
-impl PartialEq for ToolError {
+impl LoosePartialEq for ToolError {
     #[partial]
     fn eq(&self, other: &ToolError) -> bool {
         self.code == other.code && self.message == other.message && same_map(&self.extra, &other.extra)
@@ -102,7 +100,7 @@ impl fmt::Debug for ToolDef {
     }
 }
 
-impl PartialEq for ToolDef {
+impl LoosePartialEq for ToolDef {
     #[partial]
     fn eq(&self, other: &ToolDef) -> bool {
         self.name == other.name
@@ -130,7 +128,7 @@ impl fmt::Debug for RpcError {
     }
 }
 
-impl PartialEq for RpcError {
+impl LoosePartialEq for RpcError {
     #[partial]
     fn eq(&self, other: &RpcError) -> bool {
         self.code == other.code && self.message == other.message && same_option(&self.data, &other.data)
@@ -144,12 +142,14 @@ impl fmt::Debug for Outgoing {
     }
 }
 
-impl PartialEq for Outgoing {
+impl LoosePartialEq for Outgoing {
     #[partial]
     fn eq(&self, other: &Outgoing) -> bool {
         match (self, other) {
             (Outgoing::Result { id: a, result: x }, Outgoing::Result { id: b, result: y }) => a == b && x.equals(y),
-            (Outgoing::Error { id: a, error: x }, Outgoing::Error { id: b, error: y }) => a == b && x == y,
+            (Outgoing::Error { id: a, error: x }, Outgoing::Error { id: b, error: y }) => {
+                a == b && LoosePartialEq::eq(x, y)
+            }
             _ => false,
         }
     }
@@ -162,10 +162,10 @@ impl fmt::Debug for Step {
     }
 }
 
-impl PartialEq for Step {
+impl LoosePartialEq for Step {
     #[partial]
     fn eq(&self, other: &Step) -> bool {
-        self.state == other.state && self.out == other.out && self.fatal == other.fatal
+        self.state == other.state && LoosePartialEq::eq(&self.out, &other.out) && self.fatal == other.fatal
     }
 }
 
@@ -183,7 +183,7 @@ impl fmt::Debug for Answer {
     }
 }
 
-impl PartialEq for Answer {
+impl LoosePartialEq for Answer {
     #[partial]
     fn eq(&self, other: &Answer) -> bool {
         match (self, other) {
@@ -192,7 +192,7 @@ impl PartialEq for Answer {
                 Answer::Plain { status: other_status, body: other_body, allow: other_allow },
             ) => status == other_status && body == other_body && allow == other_allow,
             (Answer::Rpc { status, message }, Answer::Rpc { status: other_status, message: other_message }) => {
-                status == other_status && message == other_message
+                status == other_status && LoosePartialEq::eq(message, other_message)
             }
             _ => false,
         }
