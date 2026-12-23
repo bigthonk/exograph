@@ -22,6 +22,7 @@ SEATS = ("org", "seats.md")
 TICKETS = ("org", "tickets.md")
 LUNCH = ("org", "lunch.md")
 ORDER = ("org", "order.md")
+BADGES = ("org", "badges.md")
 PARKING = ("person/alex", "parking.md")
 
 # Expected incoming paths, independent of the results of search, append and links.
@@ -107,8 +108,8 @@ def seed(binary, root):
                             vault=[vault], verbosity="concise")
                 if any(page.get(k) for k in ("more", "partial", "skipped", "unindexed", "match")):
                     raise RuntimeError(f"incomplete search for {query}: {page}")
-                expected = [decision(root, h) if h == LUNCH else
-                            dict(location(root, h), lines=[5, 5]) for h in hits]
+                expected = [dict(location(root, h), lines=[5, 5]) if h[1].startswith("sources/")
+                            else decision(root, h) for h in hits]
                 check(query + " hits", sorted((h["loc"] for h in page["hits"]), key=lambda n: n["note"]),
                       sorted(expected, key=lambda n: n["note"]))
             result = call(server, "note_append", vault=vault, note=note, title=title,
@@ -116,6 +117,8 @@ def seed(binary, root):
                               category="decision", text=text, provenance="stated",
                               sources=[dict(title=source)], date="2026-12-01")])
             served = result["served"]
+            check(title + " code", served["code"], [])
+            check(title + " commits", served["commits"], [])
             check(title + " served", sorted((n["vault"], n["path"], n["checksum"])
                                             for n in served["notes"]),
                   sorted((*h, location(root, h)["checksum"]) for h in hits))
@@ -132,6 +135,7 @@ def seed(binary, root):
     write(TICKETS, "Tickets", "Sell one ticket per chair in [[Seating]].", "Plan")
     write(LUNCH, "Lunch", "Serve lentil soup.", "Plan", "fair", [HALL, PLAN])
     write(ORDER, "Order", "Order lentils.", "Plan", "lentil", [LUNCH])
+    write(BADGES, "Badges", "Print meal badges for [[Lunch]].", "Plan", "Sell one", [TICKETS])
     write(PARKING, "Parking", "Reserve one space.", "Capacity", "garage", [TWIN])
 
 
@@ -141,10 +145,11 @@ def walk(server, start, kind, depth, pages, direction="in"):
     edges = []
     for _ in range(pages):
         page = call(server, "links", **args)
-        if len(page["edges"]) > 1 or (page["more"] and not page["edges"]):
+        if len(page["edges"]) > 1 or (not page["edges"] and (page["more"] or edges)):
             raise RuntimeError(f"invalid links page: {page}")
         for edge in page["edges"]:
             check("edge kind", edge["kind"], kind)
+            check("edge author", edge["by"], {"actor": "person:alex", "kind": "human"})
             edges.append((edge["depth"], edge["from"], edge["to"], edge.get("name")))
         if not page["more"]:
             return edges, False
@@ -196,10 +201,15 @@ def evaluate(server, root, verbose):
         check("other vault " + kind, walk(server, TWIN, kind, 5, 8), (twin, False))
         # Cross-check each reverse edge against a one-hop outward lookup, including
         # the citation of Plan (and the hit on it) outside the hall's reverse walk.
-        extra = ([(1, key, PLAN, "src") for key in (TICKETS, LUNCH, ORDER)]
+        extra = ([(1, key, PLAN, "src") for key in (TICKETS, LUNCH, ORDER, BADGES)]
                  if kind == "relation" else [(1, LUNCH, PLAN, None)])
-        all_edges = expected + twin + expected_edges(root, extra)
-        for key in (SEATS, TICKETS, LUNCH, ORDER, PARKING):
+        # Badges is one hop from a note reached only through the opposite kind.
+        # A walk that filters only after traversal would wrongly include it.
+        target, name = (LUNCH, "mentions") if kind == "relation" else (TICKETS, None)
+        mixed = expected_edges(root, [(1, BADGES, target, name)])
+        check("mixed path " + kind, walk(server, target, kind, 1, 8), (mixed, False))
+        all_edges = expected + twin + mixed + expected_edges(root, extra)
+        for key in (SEATS, TICKETS, LUNCH, ORDER, BADGES, PARKING):
             line = decision(root, key)
             outgoing = [(1, src, dst, name) for _, src, dst, name in all_edges
                         if src == line]

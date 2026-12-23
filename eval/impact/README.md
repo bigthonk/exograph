@@ -10,6 +10,12 @@ mentions Seating, so a reviewer looking only at direct citations would miss Tick
 | `tickets.md` | 2 hops, mentions Seating | No path |
 | `lunch.md` | No path, cites Plan | 1 hop, search for “fair” returned both Capacity and Plan |
 | `order.md` | No path, cites Plan | 2 hops, search for “lentil” returned Lunch |
+| `badges.md` | No path, mentions Lunch | No path, search for “Sell one” returned Tickets |
+
+Badges tests whether the walk switches kinds. The runner checks the link
+from Badges to Lunch and the served location from Badges to Tickets in both
+directions. Reaching Badges from Capacity would require switching kinds in
+either case, so neither walk should include it.
 
 Seating also mentions Tickets. That closes a cycle at hop 3 without adding a
 decision. A second **Capacity** at the same path in `person/alex` concerns a
@@ -45,7 +51,8 @@ kind at a time. These are separate questions at every hop.
 
 Neither class establishes reliance or causation. Missing links leave use
 unknown. A reviewer still needs to inspect the decisions. These distinctions
-follow [the contract](../../docs/CONTRACT.md) §§3, 4.2 and 5.2.
+follow [the contract](../../docs/CONTRACT.md) §§3, 4.2 and 5.2 and the
+[cited and served evaluation](https://github.com/bigthonk/exograph/issues/390).
 
 The runner asks for **one edge per page**, keeping the other arguments fixed
 when following a cursor. It shows two deliberately incomplete results for each
