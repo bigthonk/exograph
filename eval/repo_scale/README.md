@@ -17,12 +17,13 @@ python3 eval/repo_scale/run_test.py                             # checks the eva
 It needs Python 3.9 or newer on Linux or macOS, and git 2.29 or newer. `--binary` takes
 any build, such as the rewrite (`cargo build --release -p exograph` in `rattle/rust`).
 
-**A size that was not run is reported.** 32 and 100 are optional. The table, the JSON and
-the last line always name all three sizes, as `passed`, `failed` or `not run`, each of the
-last two with its reason. A profile that failed shows no figures in the table; the JSON
-keeps what was measured before it stopped. The JSON is written at the start and again
-after each size, so a run that is killed still says what is missing. The exit code is 1 when a size that was asked
-for fails.
+**A size that was not run is reported.** 32 and 100 are optional. The table and the last
+line of every run name all three sizes, as `passed`, `failed` or `not run`; the lines
+between them and the JSON give the reason for each of the last two. A profile that failed
+shows no figures in the table; the JSON keeps what was measured before it stopped. The JSON
+is written at the start and again after each size, so a run that could not start or was
+killed still says there what is missing. The exit code is 1 when a size that was asked for
+fails.
 
 ## Result
 
@@ -143,7 +144,7 @@ first change and its sync.
 - `status`: the indexed heads, the numbers of notes and lines, and how many anchors drifted.
 
 Locations are compared whole: repository or vault, path, commit or checksum, lines, symbol
-and line id. A list must keep the contract's order across its pages, and a search that says
+and line id, with the scope of a hit and the kind of a link. A list must keep the contract's order across its pages, and a search that says
 it left something out fails.
 
 Callers in other repositories are found by a literal search. `symbol` answers callers

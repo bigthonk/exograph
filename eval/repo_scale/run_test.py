@@ -155,6 +155,23 @@ class Asking(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "all pages.*out of order"):
             self.answers(self.page(2, True), self.page(1, False)).pages("search", args, "hits")
 
+    def test_a_page_may_not_be_longer_than_asked(self):
+        page = self.page(1, False)
+        page["hits"] = page["hits"] * (run.PAGE + 1)
+        with self.assertRaisesRegex(RuntimeError, "a page of 21"):
+            self.answers(page).pages("search", run.EVERY_SETTLE, "hits")
+
+    def test_a_hit_or_link_of_another_kind_is_a_wrong_answer(self):
+        right = run.expected(8, ["%040x" % i for i in range(8)], 0, "%040x" % 3)
+        found = right["search for decision 3"]
+        self.assertEqual(sorted(scope for scope, _ in found), ["code", "notes", "notes"])
+        body = {"hits": [{"scope": scope, "loc": loc} for scope, loc in found], "more": False}
+        self.assertTrue(run.finds_decision(3, body, right))
+        next(h for h in body["hits"] if h["scope"] == "code")["scope"] = "diffs"
+        self.assertFalse(run.finds_decision(3, body, right))
+        self.assertEqual({e[0] for e in right["packages of example.test/scale/svc-003"]}, {"package"})
+        self.assertEqual({e[0] for e in right["anchors into example.test/scale/svc-003"]}, {"anchor"})
+
     def test_a_search_that_left_something_out_fails(self):
         for extra in ({"unindexed": {"notes": True}}, {"skipped": []}, {"partial": []}, {"match": "partial"}):
             with self.assertRaises(RuntimeError):
@@ -169,6 +186,22 @@ class Asking(unittest.TestCase):
         self.assertEqual(answers.given["status"], right)
         answers.status()
         self.assertNotEqual(answers.given["status"], right)
+
+
+class Syncing(unittest.TestCase):
+    def sync(self, names):
+        report = {"ok": True, "repos": [{"repo": n, "cloned": False, "fetched": False, "missing_refs": [],
+                                         "refs": [{"moved": False, "new_head": "a" * 40}]} for n in names]}
+        done = subprocess.CompletedProcess([], 0, json.dumps(report), "")
+        with mock.patch.object(run.subprocess, "run", return_value=done):
+            run.Profile("exograph", "root", 8, 1).sync("nothing changed", {})
+
+    def test_a_sync_must_report_each_repository_once(self):
+        names = [corpus.repo_id(i) for i in range(8)]
+        self.sync(names)
+        for wrong in (names[:7], names[:7] + names[6:7], names + names[:1]):
+            with self.assertRaisesRegex(run.Failed, "each repository once"):
+                self.sync(wrong)
 
 
 class Timing(unittest.TestCase):

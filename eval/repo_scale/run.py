@@ -81,12 +81,13 @@ def expected(size, pins, revision, head):
             state = {"anchor": a.url, "line": a.line, "drift": corpus.drift_of(a, revision),
                      "basis": a.basis, "head": heads[a.service]}
             found.append(state)
-            cited[a.service].append([d.line_loc(a.line), a.target, state])
+            cited[a.service].append(["anchor", d.line_loc(a.line), a.target, state])
             out["text at %s of svc-%03d, as decision %d cites it" % (a.kind, a.service, d.number)] = [a.text, a.read_at]
         surfaced = [x for x in found if x["drift"] != "none"]
         drifted += len(surfaced)
         out["search for decision %d" % d.number] = ordered(
-            [d.loc, d.line_loc(9), place(d.number, heads[d.number], "README.md", 4, 4)])
+            [["notes", d.loc], ["notes", d.line_loc(9)],
+             ["code", place(d.number, heads[d.number], "README.md", 4, 4)]])
         out["note of decision %d" % d.number] = [
             d.loc, d.text, [[d.line_loc(n), ordered(x for x in found if x["line"] == n)] for n in (9, 10)],
             ordered(surfaced)]
@@ -94,21 +95,21 @@ def expected(size, pins, revision, head):
         manifest = code[i]["Cargo.toml"].split("\n")
         for needed in corpus.depends_on(i):
             line = manifest.index('%s = "1"' % corpus.service(needed)) + 1
-            edge = [corpus.service(needed), place(i, heads[i], "Cargo.toml", line, line),
+            edge = ["package", corpus.service(needed), place(i, heads[i], "Cargo.toml", line, line),
                     place(needed, heads[needed], "Cargo.toml", 2, 2)]
             packages[i].append(edge)
             packages[needed].append(edge)
         for n, line in enumerate(code[i]["src/api.rs"].split("\n"), 1):
             for j in {i, *corpus.depends_on(i)}:
                 if "quote_%03d(" % j in line:
-                    calls[j].append(place(i, heads[i], "src/api.rs", n, n, "quote_%03d" % i))
+                    calls[j].append(["code", place(i, heads[i], "src/api.rs", n, n, "quote_%03d" % i)])
     settles, batches = [], []
     for i in range(size):
         line = code[i]["src/api.rs"].split("\n").index("pub fn settle(amount: u64) -> u64 {") + 1
-        settles.append(place(i, heads[i], "src/api.rs", line, line, "settle"))
+        settles.append(["code", place(i, heads[i], "src/api.rs", line, line, "settle")])
         batch = "BATCH_%03d" % i
         line = next(n for n, text in enumerate(code[i]["src/limits.rs"].split("\n"), 1) if batch in text)
-        batches.append(place(i, heads[i], "src/limits.rs", line, line, batch))
+        batches.append(["code", place(i, heads[i], "src/limits.rs", line, line, batch)])
         out["anchors into %s" % corpus.repo_id(i)] = ordered(cited[i])
         out["packages of %s" % corpus.repo_id(i)] = ordered(packages[i])
         out["definition and calls of quote_%03d" % i] = ordered(calls[i])
@@ -124,6 +125,12 @@ def expected(size, pins, revision, head):
 
 # ---- the answers of the server ----
 
+def counts(status):
+    """What a concise `status` tells too: all but the heads."""
+    return dict({k: status["vault"][k] for k in ("notes", "lines", "defects", "drifted")},
+                role=status["server"]["role"], repos=status["totals"]["repos"])
+
+
 def whole(body):
     """False for a search that says it left something out, or found no line with every word."""
     return not {"skipped", "partial", "unindexed", "match"} & set(body)
@@ -134,6 +141,8 @@ def all_pages(call, tool, args, key):
     items, more = [], args
     while more:
         body = call(tool, more)
+        if len(body[key]) > args.get("limit", len(body[key])):
+            raise RuntimeError("%s %s: a page of %d" % (tool, json.dumps(args), len(body[key])))
         items += body[key]
         more = dict(args, cursor=body["cursor"]) if body["more"] else None
     # The order must hold across the pages too, not only inside each.
@@ -144,7 +153,11 @@ def all_pages(call, tool, args, key):
 
 
 def link(e):
-    return [e["from"], e["to"], e["drift"]]
+    return [e["kind"], e["from"], e["to"], e.get("drift")]
+
+
+def hit(h):
+    return [h["scope"], h["loc"]]
 
 
 class Answers:
@@ -163,14 +176,11 @@ class Answers:
             self.status()
 
     def places(self, args):
-        return ordered(h["loc"] for h in self.pages("search", args, "hits"))
+        return ordered(map(hit, self.pages("search", args, "hits")))
 
     def status(self):
         body = self.call("status", {"verbosity": "detailed"}, keep=False)
-        self.given["status"] = dict(
-            {k: body["vault"][k] for k in ("notes", "lines", "defects", "drifted")},
-            role=body["server"]["role"], repos=body["totals"]["repos"],
-            heads=sorted([r["repo"], r.get("indexed")] for r in body["repos"]))
+        self.given["status"] = dict(counts(body), heads=sorted([r["repo"], r.get("indexed")] for r in body["repos"]))
 
     def call(self, tool, args, keep=True):
         ok, body, _ = self.server.call(tool, args)
@@ -200,7 +210,7 @@ class Answers:
         repo = corpus.repo_id(i)
         self.given["anchors into %s" % repo] = ordered(link(e) for e in self.pages("links", anchors_into(i), "edges"))
         self.given["packages of %s" % repo] = ordered(
-            [e["name"], e["from"], e["to"]] for e in self.pages("links", {"repo": repo, "kind": ["package"]}, "edges"))
+            [e["kind"], e["name"], e["from"], e["to"]] for e in self.pages("links", {"repo": repo, "kind": ["package"]}, "edges"))
         self.given["definition and calls of quote_%03d" % i] = self.places(literal("quote_%03d(" % i))
         for name, where in (("quote_%03d" % i, {}), ("legacy_%03d" % i, {"repo": [repo]})):
             self.given["definition of %s" % name] = ordered(
@@ -217,7 +227,7 @@ EVERY_SETTLE = literal("fn settle(", limit=PAGE)
 
 def finds_decision(i, body, right):
     """A search over code and notes: the note, its line, and the README that names it."""
-    return not body["more"] and ordered(h["loc"] for h in body["hits"]) == right["search for decision %d" % i]
+    return not body["more"] and ordered(map(hit, body["hits"])) == right["search for decision %d" % i]
 
 
 def anchors_into(i):
@@ -272,10 +282,11 @@ class Profile:
             raise Failed("%s sync failed (exit %d): %s%s" % (kind, done.returncode, done.stdout[:1000], done.stderr[:1000]))
         if any(r["cloned"] or r["fetched"] or r["missing_refs"] for r in report["repos"]):
             raise Failed("%s sync cloned, fetched or missed a ref" % kind)
+        if sorted(r["repo"] for r in report["repos"]) != [corpus.repo_id(i) for i in range(self.size)]:
+            raise Failed("%s sync did not report each repository once" % kind)
         got = sorted([r["repo"], ref["new_head"]] for r in report["repos"] for ref in r["refs"] if ref["moved"])
-        if len(report["repos"]) != self.size or got != sorted(map(list, moved.items())):
-            raise Failed("%s sync was to move %d of %d repositories, and moved %r of %d" % (
-                kind, len(moved), self.size, [name for name, _ in got], len(report["repos"])))
+        if got != sorted(map(list, moved.items())):
+            raise Failed("%s sync was to move %d repositories, and moved %r" % (kind, len(moved), got))
 
     def delete_index(self):
         shutil.rmtree(os.path.join(self.root, "index"))
@@ -349,20 +360,21 @@ class Profile:
             return finds_decision(d.number, body, right)
 
         def finds_note(d, body):
-            return not body["more"] and ordered(h["loc"] for h in body["hits"]) == ordered([d.loc, d.line_loc(9)])
+            return not body["more"] and ordered(map(hit, body["hits"])) == ordered(
+                [["notes", d.loc], ["notes", d.line_loc(9)]])
 
         def finds_name(i, body):
-            return not body["more"] and [h["loc"] for h in body["hits"]] == [
-                loc for loc in right["every BATCH"] if loc["repo"] == corpus.repo_id(i)]
+            return not body["more"] and [hit(h) for h in body["hits"]] == [
+                x for x in right["every BATCH"] if x[1]["repo"] == corpus.repo_id(i)]
 
         # Not timed. A longer file ranks lower, so the first page is known from the listing.
-        listing = [h["loc"] for h in all_pages(
+        listing = [hit(h) for h in all_pages(
             lambda tool, args: self.timed(server, tool, args, lambda body: True)[1], "search", EVERY_SETTLE, "hits")]
         if ordered(listing) != right["every settle"]:
             raise Failed("the listing of every settle is wrong")
 
         def fills_a_page(_, body):
-            return [h["loc"] for h in body["hits"]] == listing[:PAGE] and body["more"] == (self.size > PAGE)
+            return [hit(h) for h in body["hits"]] == listing[:PAGE] and body["more"] == (self.size > PAGE)
 
         def is_note(d, body):
             loc, text, _, surfaced = right["note of decision %d" % d.number]
@@ -393,7 +405,7 @@ class Profile:
             "search", every, lambda i: EVERY_SETTLE, fills_a_page)
         drift = self.measured["drift_ms"] = {}
         drift["how many anchors drifted (status)"] = sampled(
-            "status", every, lambda i: {}, lambda _, body: body["vault"]["drifted"] == right["status"]["drifted"])
+            "status", every, lambda i: {}, lambda _, body: dict(counts(body), heads=right["status"]["heads"]) == right["status"])
         drift["a decision with drifted anchors (read)"] = sampled(
             "read", surfaced, lambda d: {"vault": "org", "note": d.path}, is_note)
         drift["any decision (read)"] = sampled("read", notes, lambda d: {"vault": "org", "note": d.path}, is_note)
@@ -404,7 +416,7 @@ class Profile:
 
     def time_starts(self, right):
         """From starting a server to its answer to a first search."""
-        took = []
+        took = self.measured["new_server_to_first_search_ms"] = []
         for _ in range(REPEATS):
             start = time.perf_counter()
             with self.serving() as server:
@@ -412,7 +424,6 @@ class Profile:
                 answered, _ = self.timed(server, "search", {"query": "rounding " + corpus.codename(corpus.CHANGED)},
                                          lambda body: finds_decision(corpus.CHANGED, body, right))
             took.append(round(ready + answered, 1))
-        self.measured["new_server_to_first_search_ms"] = took
 
     def sizes(self, when):
         self.measured.setdefault("index_bytes", {})[when] = tree_bytes(os.path.join(self.root, "index"))
