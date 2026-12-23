@@ -20,7 +20,7 @@ export interface AtlasTreeProps {
   selectedKey: string | null;
   /** Ids of rows whose extra description (relations, glyphs) is rendered. */
   describe: (row: TreeRow) => string | null;
-  onFocusRow: (row: TreeRow, fromKeyboard: boolean) => void;
+  onFocusRow: (row: TreeRow, fromKeyboard: boolean, clicked?: boolean) => void;
   onToggle: (row: TreeRow, open: boolean) => void;
   /** Loads a folder whose notes are not loaded (a row with `unloaded`). */
   onLoadFolder?: (row: TreeRow) => void;
@@ -175,7 +175,7 @@ export function AtlasTree(props: AtlasTreeProps) {
         <div
           onClick={(event) => {
             event.currentTarget.parentElement?.focus();
-            props.onFocusRow(row, false);
+            props.onFocusRow(row, false, true);
             if (row.unloaded) props.onLoadFolder?.(row);
             else if (row.expandable) props.onToggle(row, !row.expanded);
           }}
