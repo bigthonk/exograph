@@ -12,7 +12,8 @@ python3 eval/handoff/run.py --seed 1 --out report.json
 python3 eval/handoff/handoff_test.py          # checks the evaluation itself, no binary needed
 ```
 
-The last line is `PASS` or `FAIL`, and a failure exits 1.
+A scored run ends with the line `PASS` or `FAIL`, and anything but `PASS` exits 1. Without a
+binary, or with a case file that is not JSON, nothing is scored and Python's error is shown.
 
 ## What happens
 
@@ -25,7 +26,7 @@ The last line is `PASS` or `FAIL`, and a failure exits 1.
    own server on the root as the writers left it, searches, follows `superseded_by`,
    reads, and cites. A question no line answers is unknown.
 3. **The score.** An answer is right only when it is exactly the expected citation: line
-   id, vault, note, line number, checksum and text; category, provenance and dates; the
+   id, vault, note, line span, checksum and text; category, provenance and dates; the
    author's whole record; the line it replaced; and the source message behind it with its
    own location. A line too many is wrong, and so is any line offered for the unknown.
 4. **The rebuild.** `index/` is deleted and rebuilt, and a new reader must get the same
@@ -68,4 +69,5 @@ only some of a question's words without judging them, so a search that returns t
 still passes; one that leaves out a line holding all of them does not. The stores are
 small, so ranking under load is not tested either. A server checks the vault's files when
 it starts, so a write that never reached the index is repaired by the second agent's own
-server, as it would be for a real successor, and does not show here.
+server, as it would be for a real successor, and does not show here. The write id of a
+line, code anchors, unsourced markers and reviews of a line are not scored.

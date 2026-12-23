@@ -89,6 +89,16 @@ class Cases(unittest.TestCase):
         # A second line that answers the first question, and an unknown nothing could tempt.
         refused(lambda c: lines(c, 0)[1].update(text="The Juniper launch day was never Monday"), "current: ")
         refused(lambda c: c["questions"][4].update(text="What is the Juniper launch zebra?"), "nothing tempts")
+        # The control's only temptation would be the correction itself.
+        refused(lambda c: (lines(c, 2)[0].update(text="The zebra quota limit launch day is Friday; replaces {replaces}"),
+                           c["questions"][4].update(text="What is the zebra quota limit launch budget?")),
+                "control: unknown: no line holds half")
+        refused(lambda c: c["questions"][4].update(
+            text="What Spruce rollback was on Wednesday with certificates for a region?"),
+                "unknown: no line holds half")
+        refused(lambda c: lines(c, 1).extend(
+            dict(lines(c, 2)[0], key=k, text="Changed after all, see {replaces}", replaces="rejected")
+            for k in ("r1", "r2")), "replaced twice")
         # Fit with the correction and not without it: the control would have no answer.
         refused(lambda c: lines(c, 0)[0].update(text="We ship Juniper on Thursday"), "control: current: ")
 
@@ -165,11 +175,12 @@ class Score(unittest.TestCase):
         change("unresolved", lambda l: l["by"].update(identity_trust="credential"))
         change("next", lambda l: l.update(date="2026-12-04"))
         change("next", lambda l: l.update(written="2026-12-04"))
-        change("next", lambda l: l["place"].update(line=1))
+        change("next", lambda l: l["place"].update(lines=[1, 1]))
+        change("next", lambda l: l["place"]["lines"].__setitem__(1, 9999))
         change("next", lambda l: l["place"].update(checksum="sha256:" + "0" * 64))
         change("rejected", lambda l: l.update(sources=[]))
         change("rejected", lambda l: l["sources"][0].update(place=None))
-        change("rejected", lambda l: l["sources"][0]["place"].update(line=1))
+        change("rejected", lambda l: l["sources"][0]["place"].update(lines=[1, 1]))
 
     def test_an_answer_with_a_line_too_many_or_none_is_wrong(self):
         self.answer("current")["lines"].append(copy.deepcopy(self.lines["decision"]))

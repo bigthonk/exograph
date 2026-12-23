@@ -124,9 +124,8 @@ class Reader:
 
     def place(self, loc):
         """A location as an answer cites it."""
-        first = loc["lines"][0]
-        return {"vault": loc["vault"], "note": loc["note"], "line": first, "checksum": loc["checksum"],
-                "text": self.verbatim(loc["vault"], loc["note"], first)}
+        return {"vault": loc["vault"], "note": loc["note"], "lines": loc["lines"],
+                "checksum": loc["checksum"], "text": self.verbatim(loc["vault"], loc["note"], loc["lines"][0])}
 
     def source(self, vault, cited):
         """The message a line cites: `at` is a message number, 'm4'."""
@@ -135,7 +134,8 @@ class Reader:
             body = self.note(vault, cited["target"])
             for number, text in enumerate(body["text"].split("\n"), 1):
                 if text.startswith("%s " % cited.get("at")):
-                    out["place"] = {"vault": body["loc"]["vault"], "note": body["loc"]["note"], "line": number,
+                    out["place"] = {"vault": body["loc"]["vault"], "note": body["loc"]["note"],
+                                    "lines": [number, number],
                                     "checksum": body["loc"]["checksum"], "text": text}
         return out
 

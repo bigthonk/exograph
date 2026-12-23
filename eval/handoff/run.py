@@ -78,8 +78,8 @@ def start(binary, root, case):
 
 def write(binary, root, case, s, ids):
     """One writer session. `ids` holds the pointer to each line written so far, with the id
-    `note_append` gave for it. `expected.py` works the ids out for itself, so a wrong one
-    here is a line it does not find."""
+    `note_append` gave for it. `expected.py` works the ids out for itself, so a wrong
+    one in a pointer makes a line it does not find."""
     server = mcp.Server(binary, root, ["--as", s["as"]] + [x for f in s["for"] for x in ("--for", f)])
     timer = reader.kill_after(reader.LIMIT, server)
     try:

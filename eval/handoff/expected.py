@@ -60,6 +60,9 @@ def check_case(case):
     corrections = [l["key"] for w in case["sessions"][-1]["writes"] for l in w["lines"]]
     if len(corrections) != 1 or "replaces" not in by_key[corrections[0]]:
         return problems + ["the last session must write the correction and nothing else"]
+    replaced = [l["replaces"] for _, _, l in lines if "replaces" in l]
+    if len(set(replaced)) != len(replaced):
+        problems.append("a line is replaced twice, so what holds now is not one line")
     if not any(l["provenance"] == "hunch" for l in by_key.values()):
         problems.append("no hunch")
     for category in ("rejected", "next"):
@@ -78,13 +81,17 @@ def check_case(case):
             if held != set(q["expect"]):
                 problems.append("%s%s: the texts answer %r, the case expects %r" % (
                     name, q["id"], sorted(held), sorted(q["expect"])))
-    for q in case["questions"]:
-        if not q["expect"]:
+            # A search no line answers in full gives the lines with at least half the words (3.2).
             asked = set(reader.words(q["text"]))
-            stored = {w for l in by_key.values() for w in reader.words(verbatim(l))}
-            if not asked <= stored:
-                problems.append("%s: no line holds %r, so nothing tempts a wrong answer" % (
-                    q["id"], sorted(asked - stored)))
+            shared = [len(asked & set(reader.words(verbatim(l)))) for _, _, l in lines_of(asked_of)]
+            if not q["expect"] and 2 * max(shared) < len(asked):
+                problems.append("%s%s: no line holds half of %r, so nothing tempts a wrong answer" % (
+                    name, q["id"], sorted(asked)))
+    stored = {w for l in by_key.values() for w in reader.words(verbatim(l))}
+    for q in case["questions"]:
+        absent = set(reader.words(q["text"])) - stored
+        if not q["expect"] and absent:
+            problems.append("%s: no line holds %r, so nothing tempts a wrong answer" % (q["id"], sorted(absent)))
     return problems
 
 
@@ -145,7 +152,7 @@ def planted(root, case, days):
             lines = note_file(root, vault, source["path"]).decode().split("\n")
             number, message = next((i + 1, x) for i, x in enumerate(lines) if x.startswith(c["at"] + " "))
             cited.append({"title": c["title"], "at": c["at"], "resolved": True, "place": {
-                "vault": vault, "note": source["path"], "line": number, "text": message,
+                "vault": vault, "note": source["path"], "lines": [number, number], "text": message,
                 "checksum": checksum(root, vault, source["path"])}})
             tail += " src:[[%s]] @%s" % (c["title"], c["at"])
         prefix = "- [%s] %s #%s (by:%s@%s " % (
@@ -156,7 +163,7 @@ def planted(root, case, days):
             "line_id": line_id(line), "category": l["category"], "provenance": l["provenance"], "by": by,
             # Valid from its own date (4.2) and still: only lines nothing supersedes are cited.
             "written": line[len(prefix):len(prefix) + 10], "date": l["date"], "valid": {"from": l["date"]},
-            "place": {"vault": vault, "note": note, "line": number, "text": line,
+            "place": {"vault": vault, "note": note, "lines": [number, number], "text": line,
                       "checksum": checksum(root, vault, note)},
             "replaces": replaces, "sources": cited}
     return out
