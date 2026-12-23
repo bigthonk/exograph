@@ -239,14 +239,17 @@ impl Server {
         server
     }
 
-    fn local(sandbox: &Sandbox) -> Server {
+    fn local(sandbox: &Sandbox, open: bool) -> Server {
         init(sandbox);
         // The login is dan. Only an explicit --as should select alice.
         let config = sandbox.path("r/exograph.toml");
         let mut file = std::fs::OpenOptions::new().append(true).open(config).unwrap();
         writeln!(file, "\n[people.alice]").unwrap();
         drop(file);
-        let mut command = sandbox.command(&["ui", "--root", "r", "--as", "person:alice", "--port=0", "--open"]);
+        let mut command = sandbox.command(&["ui", "--root", "r", "--as", "person:alice", "--port=0"]);
+        if open {
+            command.arg("--open");
+        }
         // Only a test opener may run. A missing one exercises the printed fallback.
         command.env("PATH", sandbox.path("bin")).env("TMPDIR", &sandbox.dir);
         let mut server = Self::spawn(command);
@@ -410,6 +413,24 @@ fn hosted_ui_is_opt_in_alongside_mcp_and_stops_on_signals() {
     }
 }
 
+fn has_redirect(sandbox: &Sandbox) -> bool {
+    std::fs::read_dir(&sandbox.dir).unwrap().any(|entry| {
+        entry.unwrap().file_name().to_string_lossy().starts_with("exograph-ui-")
+    })
+}
+
+#[test]
+fn local_ui_only_opens_the_browser_when_asked() {
+    let sandbox = Sandbox::new("no-open");
+    sandbox.install(OPENER, "exit 0");
+    let server = Server::local(&sandbox, false);
+    assert!(server.session().starts_with("HTTP/1.1 200 "));
+    assert!(!has_redirect(&sandbox));
+    assert!(!sandbox.path(&format!("{OPENER}.args")).exists());
+    server.signal("TERM");
+    assert_eq!(server.ended().0, Some(0));
+}
+
 #[test]
 fn local_ui_keeps_the_printed_link_usable_if_the_browser_cannot_start() {
     for installed in [false, true] {
@@ -418,15 +439,13 @@ fn local_ui_keeps_the_printed_link_usable_if_the_browser_cannot_start() {
             // This exit must fall within the opener's five-second startup window.
             sandbox.install(OPENER, "exit 1");
         }
-        let mut server = Server::local(&sandbox);
+        let mut server = Server::local(&sandbox, true);
         server.wait_for("open the link above");
         assert_eq!(sandbox.path(&format!("{OPENER}.args")).exists(), installed);
         let session = server.session();
         assert!(session.starts_with("HTTP/1.1 200 "));
         assert!(session.contains(r#""actor":"person:alice""#));
-        assert!(!std::fs::read_dir(&sandbox.dir).unwrap().any(|entry| {
-            entry.unwrap().file_name().to_string_lossy().starts_with("exograph-ui-")
-        }));
+        assert!(!has_redirect(&sandbox));
         server.signal("TERM");
         let (code, said) = server.ended();
         assert_eq!(code, Some(0));
@@ -444,7 +463,7 @@ fn local_ui_serves_while_the_opener_runs_and_removes_its_page_at_shutdown() {
         sandbox.install(OPENER, &format!(
             "echo $$ > opener.pid\nwhile [ -d \"$TMPDIR\" ] && [ ! -f release ]; do /bin/sleep 0.05; done\n{finish}"
         ));
-        let server = Server::local(&sandbox);
+        let server = Server::local(&sandbox, true);
         let pid = sandbox.path("opener.pid");
         assert!(eventually(|| std::fs::read_to_string(&pid).is_ok_and(|s| s.ends_with('\n'))));
         let pid = std::fs::read_to_string(pid).unwrap();
