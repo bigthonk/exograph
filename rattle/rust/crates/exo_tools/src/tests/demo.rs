@@ -42,7 +42,7 @@ impl ToolSet for Client {
         let mut args = args.clone();
         // Only redirect writes and their checksum reads. The detailed read
         // must use the new path from search.
-        if args.get("verbosity").is_none()
+        if context.given.get("verbosity").is_none()
             && args.get("note").and_then(|note| note.as_str()) == Some("projects/launch.md")
         {
             args.insert("note", "projects/new-plan.md");
