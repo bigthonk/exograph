@@ -210,7 +210,13 @@ impl Config {
     /// The text of `<root>/exograph.toml`.
     pub(crate) fn read(root_dir: &Path) -> Result<String> {
         let path = root_dir.join("exograph.toml");
-        std::fs::read_to_string(&path).map_err(|e| Error::io(format!("read {}", path.display()), e))
+        let failed = |e| Error::io(format!("read {}", path.display()), e);
+        // Opening a named pipe would wait for a writer, and with it every session of a
+        // server that reads the file again.
+        if !std::fs::metadata(&path).map_err(failed)?.is_file() {
+            return Err(failed(std::io::Error::other("it is not a regular file")));
+        }
+        std::fs::read_to_string(&path).map_err(failed)
     }
 
     /// Parses and validates the text of an `exograph.toml`. Unknown keys are errors, so

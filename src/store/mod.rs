@@ -565,7 +565,9 @@ fn one_line(message: &str) -> String {
         .map(str::trim)
         .filter(|line| !line.is_empty())
         .collect();
-    said.join(": ").chars().take(500).collect()
+    // A name in the file can hold any character, written as an escape.
+    let plain = |c: char| if c.is_control() { ' ' } else { c };
+    said.join(": ").chars().map(plain).take(500).collect()
 }
 
 /// The indexer lease: an exclusive lock on `index/lease.lock`.
@@ -937,6 +939,26 @@ mod tests {
         );
         assert!(!line.contains('\n') && !line.contains("secret"), "{line}");
         assert_eq!(one_line(&"x".repeat(900)).len(), 500);
+        let text = "schema = 2\norganisation = \"a\"\n[people.\"bad\\r\\u001bname\"]\n";
+        let line = one_line(&Config::parse(text).unwrap_err().to_string());
+        assert!(line.contains("[people.bad  name]"), "{line:?}");
+    }
+
+    /// A named pipe in place of the config is an error at once: opening it would wait.
+    #[cfg(unix)]
+    #[test]
+    fn a_config_that_is_a_pipe_is_refused_and_the_file_after_it_read() {
+        let (_tmp, mut root) = root_with(MINIMAL);
+        let (path, aside) = (root.config_path(), root.dir().join("aside"));
+        std::fs::rename(&path, &aside).unwrap();
+        let made = std::process::Command::new("mkfifo").arg(&path).status();
+        assert!(made.unwrap().success());
+        assert_eq!(root.refresh_repos(), RepoChanges::default());
+        let why = root.config_refused().unwrap();
+        assert!(why.contains("not a regular file"), "{why}");
+        std::fs::rename(&aside, &path).unwrap();
+        root.refresh_repos();
+        assert_eq!(root.config_refused(), None);
     }
 
     #[test]

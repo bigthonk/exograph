@@ -251,9 +251,9 @@ pub(crate) fn run_call(
             None => ctx.give_up_lease(),
         }
         ctx.commits = access.as_ref().map(|a| a.pending.clone());
+        ctx.follow_repos();
         match access {
             Some(access) => {
-                ctx.follow_repos();
                 ctx.root.use_identities(&access.config);
                 ctx.caller = Some(access.caller);
             }
@@ -303,9 +303,9 @@ pub(crate) fn run_prepared(
             None => ctx.give_up_lease(),
         }
         ctx.commits = access.as_ref().map(|a| a.pending.clone());
+        ctx.follow_repos();
         match access {
             Some(access) => {
-                ctx.follow_repos();
                 ctx.root.use_identities(&access.config);
                 ctx.caller = Some(access.caller);
             }
