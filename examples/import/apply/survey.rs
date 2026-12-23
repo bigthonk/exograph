@@ -73,7 +73,7 @@ pub struct Listed {
 }
 
 impl Listed {
-    fn push(&mut self, limit: usize, entry: impl FnOnce() -> String) {
+    pub fn push(&mut self, limit: usize, entry: impl FnOnce() -> String) {
         self.total += 1;
         if self.first.len() < limit {
             self.first.push(entry());
@@ -136,7 +136,7 @@ pub fn survey(plan: &Plan, work: &Work, collection: &Path, vault: &Path, limit: 
                     listed.push(limit, || at(line));
                     return;
                 }
-                Found::Wiki(target) => (found, names.wiki(target)),
+                Found::Wiki(target) => (found, names.wiki(target, &file.source, &plan.subtree)),
                 Found::Path(target) => (found, names.path(target, &file.source, &plan.subtree)),
             };
             let (trouble, place) = match &lead {
@@ -187,11 +187,43 @@ struct Names {
     imported: BTreeSet<String>,
     /// The source of each refused file, by the path it would have had.
     refused: HashMap<String, String>,
-    /// What Obsidian finds an imported note by: its path in the collection or the end of
-    /// one, with or without `.md`, in lower case. The value is its path in the vault.
-    by_obsidian: HashMap<String, String>,
-    /// The same for what is not copied; the value is the path in the collection.
-    left_out: HashMap<String, String>,
+    /// The imported notes by the names Obsidian finds them by; the values are paths in
+    /// the vault.
+    copied: Obsidian,
+    /// The same for what is not copied; the values are paths in the collection.
+    left_out: Obsidian,
+}
+
+/// Files by their path in the collection, and by every end of it that starts after a `/`,
+/// with and without `.md` and in lower case. A whole path goes before the end of another.
+#[derive(Default)]
+struct Obsidian {
+    whole: HashMap<String, BTreeSet<String>>,
+    ends: HashMap<String, BTreeSet<String>>,
+}
+
+impl Obsidian {
+    fn add(&mut self, source: &str, value: &str) {
+        let source = source.to_lowercase();
+        let starts = source.match_indices('/').map(|(i, _)| i + 1);
+        for start in [0].into_iter().chain(starts) {
+            let names = if start == 0 {
+                &mut self.whole
+            } else {
+                &mut self.ends
+            };
+            let end = &source[start..];
+            for name in [Some(end), end.strip_suffix(".md")].into_iter().flatten() {
+                let files = names.entry(name.to_string()).or_default();
+                files.insert(value.to_string());
+            }
+        }
+    }
+
+    /// `name` is in lower case.
+    fn get(&self, name: &str) -> Option<&BTreeSet<String>> {
+        self.whole.get(name).or_else(|| self.ends.get(name))
+    }
 }
 
 /// Where a link leads.
@@ -219,19 +251,11 @@ impl Names {
 
     fn add_imported(&mut self, path: &str, source: &str) {
         self.imported.insert(path.to_string());
-        for name in obsidian_names(source) {
-            self.by_obsidian
-                .entry(name)
-                .or_insert_with(|| path.to_string());
-        }
+        self.copied.add(source, path);
     }
 
     fn leave_out(&mut self, source: &str) {
-        for name in obsidian_names(source) {
-            self.left_out
-                .entry(name)
-                .or_insert_with(|| source.to_string());
-        }
+        self.left_out.add(source, source);
     }
 
     /// The notes already in the vault, by the server's file rules. What cannot be read
@@ -271,58 +295,76 @@ impl Names {
             .or_else(|| self.paths.get(&format!("{path}.md")))
     }
 
-    /// The server takes `name` for the note at `path`. In the collection it may have been
-    /// the path or file name of another note, which is then the one that was meant.
-    fn meant(&self, name: &str, path: &str) -> Lead<'_> {
-        let name = name.to_lowercase();
-        let is_it = self.imported.contains(path) && {
-            let path = path.to_lowercase();
-            [path.as_str(), without_md(&path)].iter().any(|path| {
-                path.strip_suffix(name.as_str())
-                    .is_some_and(|rest| rest.is_empty() || rest.ends_with('/'))
-            })
-        };
-        if is_it {
-            return Lead::Note;
+    /// The server takes a link for the note at `path`. `name` is what the link names in
+    /// the collection, where it may have been another note, which is then the one meant.
+    fn meant(&self, name: &str, path: &String) -> Lead<'_> {
+        match self.in_collection(&name.to_lowercase()) {
+            Some(Lead::OtherName(meant)) if meant != path => Lead::OtherName(meant),
+            Some(Lead::Several(notes)) if !notes.contains(path) => Lead::Several(notes),
+            Some(Lead::LeftOut(source)) => Lead::LeftOut(source),
+            _ => self.found(path),
         }
-        if let Some(meant) = self.by_obsidian.get(&name) {
-            return Lead::OtherName(meant);
-        }
-        if let Some(meant) = self.left_out.get(&name) {
-            return Lead::LeftOut(meant);
-        }
-        self.found(path)
     }
 
-    fn wiki(&self, target: &str) -> Lead<'_> {
-        let target = target.strip_prefix("./").unwrap_or(target);
-        let target = target.strip_prefix('/').unwrap_or(target);
+    /// What Obsidian finds by `name`, which is in lower case.
+    fn in_collection(&self, name: &str) -> Option<Lead<'_>> {
+        if let Some(notes) = self.copied.get(name) {
+            return match notes.first() {
+                Some(only) if notes.len() == 1 => Some(Lead::OtherName(only)),
+                _ => Some(Lead::Several(notes)),
+            };
+        }
+        // Itself, or a directory it is in.
+        let ends = name.match_indices('/').map(|(i, _)| i).chain([name.len()]);
+        ends.rev()
+            .find_map(|end| self.left_out.get(&name[..end])?.first())
+            .map(Lead::LeftOut)
+    }
+
+    fn wiki(&self, target: &str, source: &str, subtree: &str) -> Lead<'_> {
+        // The server knows no directory of the note a link is in.
+        let bare = target.strip_prefix("./").unwrap_or(target);
+        let bare = bare.strip_prefix('/').unwrap_or(bare);
+        let relative = target.starts_with("./") || target.starts_with("../");
+        let named = |name: &str| {
+            if !relative {
+                return Some(name.to_string());
+            }
+            // Joined below the subtree, so that it cannot leave the collection unseen.
+            let dir = source.rsplit_once('/').map_or("", |(dir, _)| dir);
+            let path = joined(&format!("{subtree}/{dir}"), name)?;
+            Some(path.strip_prefix(&format!("{subtree}/"))?.to_string())
+        };
         // A title may hold a '#', so the whole target is tried before the part ahead of it.
-        let before = target.split_once('#').map(|(before, _)| before.trim());
-        let targets = || [Some(target), before].into_iter().flatten();
+        let before = bare.split_once('#').map(|(before, _)| before.trim());
+        let targets = || [Some(bare), before].into_iter().flatten();
         for name in targets() {
+            let meant = |path| match named(name) {
+                Some(name) => self.meant(&name, path),
+                None => self.found(path),
+            };
             if let Some(path) = self.at_path(name) {
-                return self.meant(name, path);
+                return meant(path);
             }
             if let Some(notes) = self.titles.get(name).or_else(|| self.stems.get(name)) {
                 return match notes.first() {
-                    Some(only) if notes.len() == 1 => self.meant(name, only),
+                    Some(only) if notes.len() == 1 => meant(only),
                     _ => Lead::Several(notes),
                 };
             }
         }
         targets()
-            .find_map(|name| self.other_name(name))
+            .filter_map(named)
+            .find_map(|name| self.other_name(&name))
             .unwrap_or(Lead::Nothing)
     }
 
     /// Where a link led in Obsidian, or leads when the case of its letters is ignored.
     fn other_name(&self, name: &str) -> Option<Lead<'_>> {
         let name = name.to_lowercase();
-        if let Some(path) = self.by_obsidian.get(&name) {
-            return Some(Lead::OtherName(path));
-        }
-        if let Some(notes) = self.folded_titles.get(&name) {
+        if let Some(notes) = self.folded_titles.get(&name)
+            && self.copied.get(&name).is_none()
+        {
             return match notes.first() {
                 Some(only) if notes.len() == 1 => Some(match self.found(only) {
                     Lead::Note => Lead::OtherName(only),
@@ -331,11 +373,7 @@ impl Names {
                 _ => Some(Lead::Several(notes)),
             };
         }
-        // Itself, or a directory it is in.
-        let ends = name.match_indices('/').map(|(i, _)| i).chain([name.len()]);
-        ends.rev()
-            .find_map(|end| self.left_out.get(&name[..end]))
-            .map(Lead::LeftOut)
+        self.in_collection(&name)
     }
 
     /// A link by path, from the directory of the note that holds it.
@@ -362,20 +400,6 @@ impl Names {
             .find_map(|name| self.other_name(name))
             .unwrap_or(Lead::Nothing)
     }
-}
-
-/// The path, and every end of it that starts after a `/`, with and without `.md`.
-fn obsidian_names(source: &str) -> Vec<String> {
-    let source = source.to_lowercase();
-    let starts = source.match_indices('/').map(|(i, _)| i + 1);
-    let mut names = Vec::new();
-    for end in [0].into_iter().chain(starts).map(|start| &source[start..]) {
-        names.push(end.to_string());
-        if let Some(name) = end.strip_suffix(".md") {
-            names.push(name.to_string());
-        }
-    }
-    names
 }
 
 fn without_md(path: &str) -> &str {
@@ -502,8 +526,10 @@ fn markdown_links(line: &str, number: usize, met: &mut dyn FnMut(usize, Found)) 
     // Where a `]` closes a `[`. Without one, what follows it is the note's own words.
     let mut open = 0usize;
     let mut closes = HashSet::new();
+    let mut escaped = false;
     for (i, b) in line.bytes().enumerate() {
         match b {
+            _ if escaped => {}
             b'[' => open += 1,
             b']' if open > 0 => {
                 open -= 1;
@@ -511,6 +537,7 @@ fn markdown_links(line: &str, number: usize, met: &mut dyn FnMut(usize, Found)) 
             }
             _ => {}
         }
+        escaped = b == b'\\' && !escaped;
     }
     let inline = INLINE
         .captures_iter(line)
@@ -565,6 +592,11 @@ fn without_code(line: &str) -> String {
 fn wiki_links(line: &str, number: usize, met: &mut dyn FnMut(usize, Found)) {
     for caps in WIKI.captures_iter(line) {
         let (_, [bang, inner]) = caps.extract();
+        let before = &line[..caps.get(0).map_or(0, |all| all.start())];
+        let slashes = before.len() - before.trim_end_matches('\\').len();
+        if slashes % 2 == 1 {
+            continue; // `\[[` is not a link.
+        }
         // `[[target|shown text]]`; in a table the bar is written `\|`.
         let target = inner.split('|').next().unwrap_or_default();
         let target = target.trim_end_matches('\\').trim();

@@ -1,12 +1,14 @@
 //! What may be copied, and the copying. A source is immutable once it is in a vault, so
 //! nothing here replaces a note: a file is written where nothing is, or not at all.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use exograph::util::{create_private_dir, new_private_file, random_hex, sha256_hex};
+use exograph::util::{
+    create_private_dir, is_lower_hex, new_private_file, random_hex, sha256_hex, sorted_dir,
+};
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
@@ -14,10 +16,6 @@ use super::plan::{Plan, PlannedFile, Status};
 
 /// The server reads no larger note (`MAX_NOTE_BYTES` of src/vault/index.rs).
 pub const MAX_NOTE_BYTES: u64 = 8 * 1024 * 1024;
-/// Beside the copied notes. It does not end in `.md`, so the server does not index it
-/// and no note of a collection can have its name.
-pub const MANIFEST: &str = "import-manifest.json";
-
 /// What happens to one file of the plan.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -30,9 +28,6 @@ pub enum Outcome {
 /// The checked plan: an outcome for each of its files, in its order.
 pub struct Work {
     pub outcomes: Vec<Outcome>,
-    manifest: Manifest,
-    /// The bytes `manifest` was read from; `None` when there was no file.
-    manifest_file: Option<Vec<u8>>,
 }
 
 impl Work {
@@ -48,9 +43,12 @@ impl Work {
     }
 }
 
-/// The record of what was imported into one subtree. It holds no time and no path of
-/// the machine, so the same files always give the same bytes.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// The record of one import, `import-<checksum>.json` beside the notes: the notes it put,
+/// or found, in the vault. It holds no time and no path of the machine, so the same notes
+/// give the same bytes. It is named by the checksum of those bytes and never rewritten:
+/// an import of other notes has a record of its own. The server does not index it, as the
+/// name does not end in `.md`.
+#[derive(Debug, Serialize, Deserialize)]
 struct Manifest {
     version: u32,
     subtree: String,
@@ -58,10 +56,22 @@ struct Manifest {
     files: BTreeMap<String, Imported>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 struct Imported {
     size: u64,
     sha256: String,
+}
+
+fn manifest_name(bytes: &[u8]) -> String {
+    format!("import-{}.json", &sha256_hex(bytes)[..16])
+}
+
+/// True for a name a manifest can have, in any spelling.
+fn is_manifest_name(name: &str) -> bool {
+    fold(name)
+        .strip_prefix("import-")
+        .and_then(|rest| rest.strip_suffix(".json"))
+        .is_some_and(|sum| sum.len() == 16 && is_lower_hex(sum))
 }
 
 fn at(path: &Path, e: &io::Error) -> String {
@@ -119,48 +129,144 @@ pub fn lock(vault: &Path) -> Result<File, String> {
 /// Decides what happens to each file, from the files as they are now. The plan's word
 /// that a file can be copied is not taken: both sides may have changed since.
 pub fn check(plan: &Plan, collection: &Path, vault: &Path) -> Result<Work, String> {
-    let mut listings = Listings::default();
-    let (manifest, manifest_file) = read_manifest(plan, vault, &mut listings)?;
-    let mut spellings: HashMap<String, BTreeSet<&str>> = HashMap::new();
-    let planned = plan.files.iter().map(|file| &file.destination);
-    for prefix in planned
-        .chain(manifest.files.keys())
-        .flat_map(|p| prefixes(p))
-    {
-        spellings.entry(fold(prefix)).or_default().insert(prefix);
-    }
+    let mut checks = Checks::new(plan, vault)?;
     let mut outcomes = Vec::with_capacity(plan.files.len());
     for file in &plan.files {
+        outcomes.push(checks.outcome(file, collection, vault)?);
+    }
+    Ok(Work { outcomes })
+}
+
+/// What the files of a plan are checked against.
+struct Checks<'a> {
+    listings: Listings,
+    history: History,
+    /// The spellings of each path and directory the plan has, by [`fold`].
+    spellings: HashMap<String, BTreeSet<&'a str>>,
+}
+
+impl<'a> Checks<'a> {
+    fn new(plan: &'a Plan, vault: &Path) -> Result<Checks<'a>, String> {
+        let mut listings = Listings::default();
+        let history = History::read(plan, vault, &mut listings)?;
+        let mut spellings: HashMap<String, BTreeSet<&str>> = HashMap::new();
+        for prefix in plan.files.iter().flat_map(|f| prefixes(&f.destination)) {
+            spellings.entry(fold(prefix)).or_default().insert(prefix);
+        }
+        Ok(Checks {
+            listings,
+            history,
+            spellings,
+        })
+    }
+
+    fn outcome(
+        &mut self,
+        file: &PlannedFile,
+        collection: &Path,
+        vault: &Path,
+    ) -> Result<Outcome, String> {
         // The planner says so too, unless its plan was edited.
-        let twice = prefixes(&file.destination).any(|p| spellings[&fold(p)].len() > 1);
-        let first = file.source.split('/').next().unwrap_or_default();
-        let takes_manifest = fold(first) == fold(MANIFEST);
-        outcomes.push(if twice || file.status == Status::CaseCollision {
-            refused(format!(
+        let twice = prefixes(&file.destination).any(|p| self.spellings[&fold(p)].len() > 1);
+        if twice || file.status == Status::CaseCollision {
+            return Ok(refused(format!(
                 "its name differs only in letter case or Unicode form from another ({}); rename one of them and plan again",
-                file.reason.as_deref().unwrap_or("in the plan or an earlier import")
-            ))
-        } else if file.status == Status::Blocked {
-            refused(format!(
+                file.reason.as_deref().unwrap_or("both are in the plan")
+            )));
+        }
+        if file.status == Status::Blocked {
+            return Ok(refused(format!(
                 "something else is in the way ({})",
                 file.reason.as_deref().unwrap_or("see the plan")
-            ))
-        } else if takes_manifest {
-            refused(format!(
-                "{MANIFEST} is the name of the import's own record; rename the directory and plan again"
-            ))
-        } else {
-            match read_source(file, collection) {
-                Ok(bytes) => destination(file, &bytes, vault, &manifest, &mut listings)?,
-                Err(why) => refused(why),
-            }
-        });
+            )));
+        }
+        if file.source.split('/').next().is_some_and(is_manifest_name) {
+            return Ok(refused(
+                "its directory has a name that this program keeps for its own records; rename it and plan again",
+            ));
+        }
+        if let Some(why) = self.history.objects(file) {
+            return Ok(refused(why));
+        }
+        match read_source(file, collection) {
+            Ok(bytes) => destination(file, &bytes, collection, vault, &mut self.listings),
+            Err(why) => Ok(refused(why)),
+        }
     }
-    Ok(Work {
-        outcomes,
-        manifest,
-        manifest_file,
-    })
+}
+
+/// What earlier imports into the subtree brought, from their manifests, by [`fold`] of
+/// the path. A source never changes, so this holds even for notes deleted since.
+#[derive(Default)]
+struct History {
+    /// The path as it was spelled, and the checksum.
+    files: HashMap<String, (String, String)>,
+    dirs: HashSet<String>,
+}
+
+impl History {
+    fn read(plan: &Plan, vault: &Path, listings: &mut Listings) -> Result<History, String> {
+        let mut history = History::default();
+        // With something else in place of the directory every file is refused, and says so.
+        if !matches!(spot(vault, &plan.subtree, listings)?, Spot::Directory) {
+            return Ok(history);
+        }
+        let dir = vault.join(&plan.subtree);
+        for entry in sorted_dir(&dir).map_err(|e| at(&dir, &e))? {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if is_manifest_name(&name) {
+                let manifest = read_manifest(&entry.path(), &name, plan)?;
+                for (path, imported) in manifest.files {
+                    let dirs = prefixes(&path).filter(|dir| **dir != path).map(fold);
+                    history.dirs.extend(dirs);
+                    history.files.insert(fold(&path), (path, imported.sha256));
+                }
+            }
+        }
+        Ok(history)
+    }
+
+    /// Why `file` cannot join what was imported before.
+    fn objects(&self, file: &PlannedFile) -> Option<String> {
+        let folded = fold(&file.destination);
+        if let Some((path, sha256)) = self.files.get(&folded) {
+            if *path != file.destination {
+                return Some(format!(
+                    "an earlier import has it as {path:?}: the names differ only in letter case or Unicode form"
+                ));
+            }
+            if *sha256 != file.sha256 {
+                return Some("an earlier import copied another version of it, and sources never change; to keep both, plan under another name".to_string());
+            }
+        }
+        let was_file = |dir: &str| dir != file.destination && self.files.contains_key(&fold(dir));
+        (self.dirs.contains(&folded) || prefixes(&file.destination).any(was_file)).then(|| {
+            "an earlier import has a note where this needs a directory, or a directory where this is a note".to_string()
+        })
+    }
+}
+
+fn read_manifest(path: &Path, name: &str, plan: &Plan) -> Result<Manifest, String> {
+    let unusable = |why: &str| {
+        format!(
+            "{} is not a manifest this program wrote ({why}); move it away or plan under another name",
+            path.display()
+        )
+    };
+    let meta = fs::symlink_metadata(path).map_err(|e| at(path, &e))?;
+    if !meta.is_file() {
+        return Err(unusable("it is not an ordinary file"));
+    }
+    let bytes = fs::read(path).map_err(|e| at(path, &e))?;
+    if manifest_name(&bytes) != name {
+        return Err(unusable("its content does not match its name"));
+    }
+    let manifest: Manifest =
+        serde_json::from_slice(&bytes).map_err(|e| unusable(&e.to_string()))?;
+    if manifest.version != 1 || manifest.subtree != plan.subtree {
+        return Err(unusable("it has another version or place"));
+    }
+    Ok(manifest)
 }
 
 /// Each directory of a path, from the top, and then the path itself.
@@ -211,31 +317,49 @@ pub fn read_source(file: &PlannedFile, collection: &Path) -> Result<Vec<u8>, Str
 fn destination(
     file: &PlannedFile,
     bytes: &[u8],
+    collection: &Path,
     vault: &Path,
-    manifest: &Manifest,
     listings: &mut Listings,
 ) -> Result<Outcome, String> {
-    if let Some(imported) = manifest.files.get(&file.destination)
-        && imported.sha256 != file.sha256
-    {
+    let path = vault.join(&file.destination);
+    let size = match spot(vault, &file.destination, listings)? {
+        Spot::Free => return Ok(Outcome::Copy),
+        Spot::NoWay(why) => return Ok(refused(why)),
+        Spot::Directory | Spot::Other => {
+            return Ok(refused("the vault has something other than a file there"));
+        }
+        Spot::File(size) => size,
+    };
+    // The size first, so that a huge file is not read to be refused.
+    if size != file.size || fs::read(&path).map_err(|e| at(&path, &e))? != bytes {
         return Ok(refused(
-            "an earlier import copied another version of it, and sources never change; to keep both, plan under another name",
+            "the vault already has a file there with other content, and sources never change; to keep both, plan under another name",
         ));
     }
-    let path = vault.join(&file.destination);
-    match spot(vault, &file.destination, listings)? {
-        Spot::Taken(why) | Spot::NoWay(why) => Ok(refused(why)),
-        Spot::File(size) => {
-            // The size first, so that a huge file is not read to be refused.
-            if size == file.size && fs::read(&path).map_err(|e| at(&path, &e))? == bytes {
-                Ok(Outcome::Present)
-            } else {
-                Ok(refused(
-                    "the vault already has a file there with other content, and sources never change; to keep both, plan under another name",
-                ))
-            }
-        }
-        Spot::Free => Ok(Outcome::Copy),
+    if same_file(&path, &collection.join(&file.source)) {
+        return Ok(refused(
+            "the vault has the original itself there (a hard link), so an edit of one would change the other; replace it with a copy",
+        ));
+    }
+    Ok(Outcome::Present)
+}
+
+/// Whether two paths are hard links to one file.
+fn same_file(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let id = |path| {
+            fs::symlink_metadata(path)
+                .map(|meta| (meta.dev(), meta.ino()))
+                .ok()
+        };
+        id(a).is_some() && id(a) == id(b)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (a, b);
+        false
     }
 }
 
@@ -244,9 +368,11 @@ enum Spot {
     Free,
     /// An ordinary file of this size, reached through ordinary directories.
     File(u64),
-    /// Something else, and what.
-    Taken(String),
-    /// A directory on the way is not one, or is spelled another way.
+    Directory,
+    /// A link, a pipe or the like.
+    Other,
+    /// The path cannot be used, and why: a directory on the way is not one, or something
+    /// on it is spelled another way.
     NoWay(String),
 }
 
@@ -255,14 +381,9 @@ fn spot(vault: &Path, rel: &str, listings: &mut Listings) -> Result<Spot, String
     let mut parts = rel.split('/').peekable();
     while let Some(part) = parts.next() {
         if let Some(other) = listings.other_spelling(&path, part)? {
-            let why = format!(
+            return Ok(Spot::NoWay(format!(
                 "the vault has {other:?} where this needs {part:?}: the names differ only in letter case or Unicode form"
-            );
-            return Ok(if parts.peek().is_none() {
-                Spot::Taken(why)
-            } else {
-                Spot::NoWay(why)
-            });
+            )));
         }
         path.push(part);
         let meta = match fs::symlink_metadata(&path) {
@@ -273,8 +394,10 @@ fn spot(vault: &Path, rel: &str, listings: &mut Listings) -> Result<Spot, String
         if parts.peek().is_none() {
             return Ok(if meta.is_file() {
                 Spot::File(meta.len())
+            } else if meta.is_dir() {
+                Spot::Directory
             } else {
-                Spot::Taken("the vault has something other than a file there".to_string())
+                Spot::Other
             });
         }
         if !meta.is_dir() {
@@ -328,29 +451,56 @@ fn fold(name: &str) -> String {
 // Copying
 // ---------------------------------------------------------------------------
 
-/// Copies the files whose outcome is [`Outcome::Copy`], then writes the manifest. True
-/// when the manifest changed.
+/// The manifest of a finished import.
+pub struct Written {
+    /// Its path in the vault.
+    pub manifest: String,
+    /// False when an earlier import of the same notes left it.
+    pub new: bool,
+}
+
+/// Copies the files whose outcome is [`Outcome::Copy`], looks at every note again, and
+/// then writes the manifest.
 ///
 /// Stopped at any moment, it leaves whole notes and at most one temporary file, which
 /// the server does not read. The next run finds the notes in place, copies the rest and
 /// ends with the same notes and manifest as a run that was never stopped. It leaves the
 /// temporary file: nothing proves whose it is.
-pub fn copy(plan: &Plan, work: &Work, collection: &Path, vault: &Path) -> Result<bool, String> {
+pub fn copy(plan: &Plan, work: &Work, collection: &Path, vault: &Path) -> Result<Written, String> {
+    let accepted = || {
+        let files = plan.files.iter().zip(&work.outcomes);
+        files.filter(|(_, outcome)| !matches!(outcome, Outcome::Refused(_)))
+    };
     let mut done = 0;
-    for (file, outcome) in plan.files.iter().zip(&work.outcomes) {
-        let result = match outcome {
-            Outcome::Refused(_) => continue,
-            Outcome::Present => still_there(file, collection, vault),
-            Outcome::Copy => copy_one(file, collection, vault).inspect(|()| done += 1),
-        };
-        result.map_err(|why| {
-            format!(
-                "stopped at {:?}: {why}\n{done} files were copied before it, and they are whole. Run the same command again to go on; if a file changed, plan again first.",
-                file.source
-            )
-        })?;
+    let stopped = |file: &PlannedFile, why: String, done: usize| {
+        format!(
+            "stopped at {:?}: {why}\n{done} files were copied and are whole; there is no manifest of this import yet. Run the same command again to go on; if a file changed, plan again first.",
+            file.source
+        )
+    };
+    for (file, outcome) in accepted() {
+        if *outcome == Outcome::Copy {
+            copy_one(file, collection, vault).map_err(|why| stopped(file, why, done))?;
+            done += 1;
+        }
     }
-    write_manifest(plan, work, vault)
+    // The manifest says that the vault has what the collection has. Someone may have
+    // worked in either since the check.
+    let mut checks = Checks::new(plan, vault)?;
+    let mut files = BTreeMap::new();
+    for (file, _) in accepted() {
+        match checks.outcome(file, collection, vault)? {
+            Outcome::Present => {}
+            Outcome::Copy => {
+                let why = "its copy in the vault went away meanwhile".to_string();
+                return Err(stopped(file, why, done));
+            }
+            Outcome::Refused(why) => return Err(stopped(file, why, done)),
+        }
+        let (size, sha256) = (file.size, file.sha256.clone());
+        files.insert(file.destination.clone(), Imported { size, sha256 });
+    }
+    write_manifest(plan, files, vault)
 }
 
 fn copy_one(file: &PlannedFile, collection: &Path, vault: &Path) -> Result<(), String> {
@@ -366,18 +516,6 @@ fn copy_one(file: &PlannedFile, collection: &Path, vault: &Path) -> Result<(), S
         }
         other => other.map_err(|e| at(&target, &e)),
     }
-}
-
-/// The manifest will say that the vault holds what the collection has, so a note that
-/// was in place is compared once more.
-fn still_there(file: &PlannedFile, collection: &Path, vault: &Path) -> Result<(), String> {
-    let bytes = read_source(file, collection)?;
-    let path = vault.join(&file.destination);
-    let is_file = fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file());
-    if is_file && fs::read(&path).is_ok_and(|there| there == bytes) {
-        return Ok(());
-    }
-    Err("its copy in the vault changed or went away meanwhile".to_string())
 }
 
 /// Makes the directories `destination` goes into where they are missing. A link on the
@@ -414,11 +552,7 @@ fn with_temporary(
         .write_all(bytes)
         .and_then(|()| file.sync_all())
         .and_then(|()| place(&temp));
-    match fs::remove_file(&temp) {
-        // Renamed into place.
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-        removed => removed?,
-    }
+    fs::remove_file(&temp)?;
     result?;
     target.parent().map_or(Ok(()), sync)
 }
@@ -427,89 +561,33 @@ fn sync(dir: &Path) -> io::Result<()> {
     File::open(dir)?.sync_all()
 }
 
-// ---------------------------------------------------------------------------
-// The manifest
-// ---------------------------------------------------------------------------
-
-/// The manifest of the subtree and the bytes of its file; empty when there is none.
-fn read_manifest(
+fn write_manifest(
     plan: &Plan,
+    files: BTreeMap<String, Imported>,
     vault: &Path,
-    listings: &mut Listings,
-) -> Result<(Manifest, Option<Vec<u8>>), String> {
-    let empty = Manifest {
+) -> Result<Written, String> {
+    let manifest = Manifest {
         version: 1,
         subtree: plan.subtree.clone(),
-        files: BTreeMap::new(),
+        files,
     };
-    let rel = format!("{}/{MANIFEST}", plan.subtree);
-    let path = vault.join(&rel);
-    let unusable = |why: String| {
-        format!(
-            "{} is not a manifest this program wrote ({why}); move it away or plan under another name",
-            path.display()
-        )
-    };
-    match spot(vault, &rel, listings)? {
-        // Every file is refused for the same reason, and says so.
-        Spot::Free | Spot::NoWay(_) => return Ok((empty, None)),
-        Spot::Taken(why) => return Err(unusable(why)),
-        Spot::File(_) => {}
+    let mut bytes = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
+    bytes.push(b'\n');
+    let manifest = format!("{}/{}", plan.subtree, manifest_name(&bytes));
+    let path = vault.join(&manifest);
+    // One that is there was read with the history, so it holds these very bytes.
+    if fs::symlink_metadata(&path).is_ok() {
+        return Ok(Written {
+            manifest,
+            new: false,
+        });
     }
-    let bytes = fs::read(&path).map_err(|e| at(&path, &e))?;
-    let manifest: Manifest = serde_json::from_slice(&bytes).map_err(|e| unusable(e.to_string()))?;
-    if manifest.version != 1 || manifest.subtree != plan.subtree {
-        return Err(unusable(format!(
-            "version {}, {}",
-            manifest.version, manifest.subtree
-        )));
-    }
-    // It is rewritten when files are added, which must not lose anything it holds.
-    if manifest.to_bytes()? != bytes {
-        return Err(unusable("it was edited".to_string()));
-    }
-    Ok((manifest, Some(bytes)))
-}
-
-impl Manifest {
-    fn to_bytes(&self) -> Result<Vec<u8>, String> {
-        let mut bytes = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
-        bytes.push(b'\n');
-        Ok(bytes)
-    }
-}
-
-/// Adds the files of the plan that are now in the vault to the manifest. It is written
-/// last, so a file it names was in the vault.
-fn write_manifest(plan: &Plan, work: &Work, vault: &Path) -> Result<bool, String> {
-    let mut manifest = work.manifest.clone();
-    for (file, outcome) in plan.files.iter().zip(&work.outcomes) {
-        if !matches!(outcome, Outcome::Refused(_)) {
-            manifest.files.insert(
-                file.destination.clone(),
-                Imported {
-                    size: file.size,
-                    sha256: file.sha256.clone(),
-                },
-            );
-        }
-    }
-    if manifest == work.manifest {
-        return Ok(false);
-    }
-    let bytes = manifest.to_bytes()?;
-    let destination = format!("{}/{MANIFEST}", plan.subtree);
-    let path = vault.join(&destination);
-    make_dirs(vault, &destination)?;
-    let place = |temp: &Path| match &work.manifest_file {
-        // Fails when one appeared since the check.
-        None => fs::hard_link(temp, &path),
-        Some(checked) if fs::read(&path)? == *checked => fs::rename(temp, &path),
-        Some(_) => Err(io::Error::other("it changed during the copy")),
-    };
-    with_temporary(&path, &bytes, place).map_err(|e| {
+    with_temporary(&path, &bytes, |temp| fs::hard_link(temp, &path)).map_err(|e| {
         let why = at(&path, &e);
         format!("the notes are copied, but not the manifest: {why}\nRun the same command again.")
     })?;
-    Ok(true)
+    Ok(Written {
+        manifest,
+        new: true,
+    })
 }

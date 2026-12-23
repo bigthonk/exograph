@@ -6,14 +6,13 @@ use std::collections::BTreeMap;
 
 use exograph::util::unsafe_in_a_line;
 
-use super::copy::{MANIFEST, Outcome, Work};
+use super::copy::{Outcome, Work, Written};
 use super::plan::Plan;
 use super::survey::{Construct, Listed, Survey, Trouble};
 
 pub struct State {
     pub asked_to_copy: bool,
-    pub wrote: bool,
-    pub manifest_changed: bool,
+    pub written: Option<Written>,
     pub skip_refused: bool,
     /// The most entries of one kind that are listed.
     pub limit: usize,
@@ -29,7 +28,7 @@ pub fn report(plan: &Plan, work: &Work, survey: &Survey, state: &State) -> Strin
     };
 
     let nothing = copies + present == 0;
-    out.line(if state.wrote {
+    out.line(if state.written.is_some() {
         "IMPORTED"
     } else if state.asked_to_copy && refused > 0 && !state.skip_refused {
         "NOT IMPORTED: files were refused, so nothing was written."
@@ -39,20 +38,20 @@ pub fn report(plan: &Plan, work: &Work, survey: &Survey, state: &State) -> Strin
         "PREVIEW: nothing was written."
     });
     out.line(&format!("Place in the vault: {}/", shown(&plan.subtree)));
-    let copied = if state.wrote { "copied" } else { "to copy" };
+    let copied = if state.written.is_some() {
+        "copied"
+    } else {
+        "to copy"
+    };
     out.line(&format!("{:>6} {copied}", copies));
     out.line(&format!("{present:>6} already there with the same content"));
     out.line(&format!("{refused:>6} refused"));
     out.line(&format!("{:>6} left out by the plan", plan.ignored.len()));
-    if state.wrote {
+    if let Some(written) = &state.written {
         out.line(&format!(
-            "The manifest {}/{MANIFEST} {}.",
-            shown(&plan.subtree),
-            if state.manifest_changed {
-                "lists every imported file with its checksum"
-            } else {
-                "already listed all of them and was not touched"
-            }
+            "{} lists the notes of this import with their checksums{}.",
+            shown(&written.manifest),
+            if written.new { "" } else { ", as before" }
         ));
     }
 
@@ -84,7 +83,7 @@ pub fn report(plan: &Plan, work: &Work, survey: &Survey, state: &State) -> Strin
     }
 
     out.heading("Next", "");
-    if state.wrote {
+    if state.written.is_some() {
         out.line(
             "The original files were only read. Exograph indexes the copies on its next pass.",
         );
@@ -113,17 +112,17 @@ fn exclusions(out: &mut Out, plan: &Plan) {
         "Left out",
         "Exograph would not read these, so they are not copied.",
     );
-    let mut by_reason: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    let mut by_reason: BTreeMap<&str, Listed> = BTreeMap::new();
     for ignored in &plan.ignored {
-        let sources = by_reason.entry(&ignored.reason).or_default();
-        // Two names that are not UTF-8 can read the same; their bytes do not.
-        let bytes = ignored
-            .source_hex
-            .as_ref()
-            .map(|hex| format!(" (bytes {})", shown(hex)));
-        sources.push(shown(&ignored.source) + &bytes.unwrap_or_default());
+        let listed = by_reason.entry(&ignored.reason).or_default();
+        listed.push(out.limit, || {
+            // Two names that are not UTF-8 can read the same; their bytes do not.
+            let hex = ignored.source_hex.as_ref();
+            let bytes = hex.map_or(String::new(), |hex| format!(" (bytes {})", shown(hex)));
+            shown(&ignored.source) + &bytes
+        });
     }
-    for (reason, sources) in by_reason {
+    for (reason, listed) in by_reason {
         let words = match reason {
             "not_markdown" => "The name does not end in .md (in lower case)",
             "hidden_directory" => {
@@ -134,10 +133,11 @@ fn exclusions(out: &mut Out, plan: &Plan) {
             "not_regular" => "Not an ordinary file",
             "non_utf8_name" => "The name is not UTF-8",
             "unreadable" => "Could not be read",
+            "unreadable_entry" => "Directories with an entry that could not be read",
             other => other,
         };
-        out.line(&format!("{} ({}):", shown(words), sources.len()));
-        out.list(sources.into_iter());
+        out.line(&format!("{} ({}):", shown(words), listed.total));
+        out.listed(&listed);
     }
 }
 
@@ -154,7 +154,7 @@ fn links(out: &mut Out, links: &BTreeMap<Trouble, Listed>) {
             Trouble::Nothing => "Nothing in the collection or the vault has this name",
             Trouble::LeftOut => "The file is not copied",
             Trouble::OtherName => "The note is there, but Exograph finds it only by this path",
-            Trouble::Several => "Several notes have this name; the first is taken",
+            Trouble::Several => "Several notes have this name",
         };
         out.line(&format!("{words} ({}):", listed.total));
         out.listed(listed);
@@ -162,13 +162,13 @@ fn links(out: &mut Out, links: &BTreeMap<Trouble, Listed>) {
 }
 
 fn constructs(out: &mut Out, plan: &Plan, found: &BTreeMap<Construct, Listed>) {
-    let boards: Vec<&str> = plan
-        .ignored
-        .iter()
-        .map(|i| i.source.as_str())
-        .filter(|source| source.ends_with(".canvas") || source.ends_with(".base"))
-        .collect();
-    if found.is_empty() && boards.is_empty() {
+    let mut boards = Listed::default();
+    for ignored in &plan.ignored {
+        if ignored.source.ends_with(".canvas") || ignored.source.ends_with(".base") {
+            boards.push(out.limit, || shown(&ignored.source));
+        }
+    }
+    if found.is_empty() && boards.total == 0 {
         return;
     }
     out.heading(
@@ -196,12 +196,12 @@ fn constructs(out: &mut Out, plan: &Plan, found: &BTreeMap<Construct, Listed>) {
         out.line(&format!("{words} ({}):", listed.total));
         out.listed(listed);
     }
-    if !boards.is_empty() {
+    if boards.total > 0 {
         out.line(&format!(
             "Canvas and Bases files: not copied ({}):",
-            boards.len()
+            boards.total
         ));
-        out.list(boards.into_iter().map(shown));
+        out.listed(&boards);
     }
 }
 

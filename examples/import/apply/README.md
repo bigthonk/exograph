@@ -25,9 +25,9 @@ read the vault can read the copies, so choose the vault with that in mind.
 - **It copies; it never syncs.** Notes land in `sources/<name>/`, byte for byte, where
   Exograph treats them as immutable. The originals are only read. Nothing flows back,
   and a later edit of an original does not reach the vault.
-- **It replaces none of your files.** A file with other content at the place is refused,
+- **It replaces nothing.** A file with other content at the place is refused,
   and so is a name that differs from a neighbour's only in letter case, or in how Unicode
-  spells the same letter. The one file it ever rewrites is its own manifest.
+  spells the same letter.
 - **It copies what was planned.** Every file is compared with its checksum in the plan
   when it is checked, and again when it is copied. A file that changed or went away since
   is refused. A file added since is not in the plan and not in the report: plan again.
@@ -39,12 +39,14 @@ read the vault can read the copies, so choose the vault with that in mind.
   command. There are never duplicates. A run that was killed can leave one file named
   `.import-<random>.tmp`. Exograph does not read it, and you can delete it; the program
   does not, because nothing proves whose it is.
-- **An original that changes during the copy** stops it there. The notes copied before it
-  are whole and stay. Plan again and run the command again to go on.
-- **It keeps a manifest**, `sources/<name>/import-manifest.json`: each imported file with
-  its size and checksum, and no time or path of your machine. A note the manifest lists
-  is refused when the plan has another version of it, even if the copy was deleted. A
-  manifest that was edited stops the import.
+- **It looks again before it finishes.** An original that changes during the copy, or a
+  file that appears in its way, stops it. The notes copied before that are whole and stay.
+  Plan again if a file changed, and run the command again to go on.
+- **It keeps a manifest of each import**, `sources/<name>/import-<checksum>.json`: every
+  note with its size and checksum, and no time or path of your machine. The name is the
+  checksum of the content, so the same import has the same manifest, an edited one is
+  noticed and stops the import, and none is ever rewritten. A note that a manifest lists
+  is refused when the plan has another version of it, even if the copy was deleted.
 - **It does not commit.** The copies are new files in the vault's git repository.
 
 To bring in a new version of a note you already imported, plan under another name, such
@@ -101,8 +103,9 @@ The file is not copied (1):
 Settle the refused files and plan again, or add --skip-refused to copy the others.
 ```
 
-The report names files, line numbers and link targets, and quotes no other text of a note. It scans
-line by line and is not a Markdown parser: a link over two lines is missed.
+The report names files, line numbers and link targets, and leaves out the rest of a note's
+text. It scans line by line and is not a Markdown parser: a link over two lines is missed,
+and text written like a link is taken for one.
 
 ## Limits
 

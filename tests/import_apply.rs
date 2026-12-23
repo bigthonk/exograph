@@ -117,15 +117,29 @@ impl Desk {
         self.vault.join("sources/notebook").join(rel)
     }
 
-    /// What `tool` answers in a new MCP session, after the index is brought up to date.
-    fn ask_new_session(&self, tool: &str, arguments: Value) -> Value {
+    /// The records of the imports so far.
+    fn manifests(&self) -> Vec<PathBuf> {
+        let entries = fs::read_dir(self.imported("")).into_iter().flatten();
+        let paths = entries.map(|entry| entry.unwrap().path());
+        paths
+            .filter(|path| path.extension().is_some_and(|e| e == "json"))
+            .collect()
+    }
+
+    /// What `tool` answers in a new MCP session. The server brings its index up to date by
+    /// itself, so new sessions ask until `done` accepts an answer, or time is up.
+    fn ask_new_sessions(&self, tool: &str, arguments: &Value, done: fn(&Value) -> bool) -> Value {
+        let started = std::time::Instant::now();
+        loop {
+            let answer = self.ask_new_session(tool, arguments);
+            if done(&answer) || started.elapsed().as_secs() > 60 {
+                return answer;
+            }
+        }
+    }
+
+    fn ask_new_session(&self, tool: &str, arguments: &Value) -> Value {
         let server = env!("CARGO_BIN_EXE_exograph");
-        let sync = Command::new(server)
-            .args(["sync", "--no-fetch", "--root"])
-            .arg(&self.root)
-            .output()
-            .unwrap();
-        assert!(sync.status.success(), "{sync:?}");
         let mut child = Command::new(server)
             .args(["serve", "--for", "person:alex", "--as"])
             .arg(format!("agent:{AGENT}"))
@@ -206,7 +220,14 @@ fn contents(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
 fn a_new_session_finds_an_imported_paragraph() {
     let desk = Desk::new();
     let question = json!({"query": "heron Quillmere sluice", "scope": ["notes"]});
-    let before = desk.ask_new_session("search", question.clone());
+    // The root has an index, made before the import.
+    let sync = Command::new(env!("CARGO_BIN_EXE_exograph"))
+        .args(["sync", "--no-fetch", "--root"])
+        .arg(&desk.root)
+        .output()
+        .unwrap();
+    assert!(sync.status.success(), "{sync:?}");
+    let before = desk.ask_new_session("search", &question);
     assert_eq!(before["hits"], json!([]));
 
     let original = snapshot(&desk.collection);
@@ -214,12 +235,13 @@ fn a_new_session_finds_an_imported_paragraph() {
     desk.copy();
     assert_eq!(original, snapshot(&desk.collection), "the originals");
 
-    let answer = desk.ask_new_session("search", question);
+    // As the README has it: nothing but a new session.
+    let answer = desk.ask_new_sessions("search", &question, |a| a["hits"] != json!([]));
     let found = &answer["hits"][0]["loc"];
     let note = "sources/notebook/field/Herons.md";
     assert_eq!(found["note"], note, "{answer}");
     assert_eq!(found["lines"], json!([3, 3]), "{answer}");
-    let read = desk.ask_new_session("read", json!({"note": note}));
+    let read = desk.ask_new_session("read", &json!({"note": note}));
     assert!(read.to_string().contains(PARAGRAPH), "{read}");
 }
 
@@ -245,12 +267,15 @@ fn repeating_an_import_changes_nothing() {
     desk.plan();
     desk.copy();
     let first = snapshot(&desk.vault);
+    let manifests = desk.manifests();
+    assert_eq!(manifests.len(), 1);
+    let manifest = manifests[0].strip_prefix(&desk.vault).unwrap();
     assert_eq!(
         contents(&desk.vault).into_keys().collect::<Vec<_>>(),
         [
             "sources/notebook/field/Herons.md",
             "sources/notebook/field/Sluice log.md",
-            "sources/notebook/import-manifest.json",
+            manifest.to_str().unwrap(),
             "sources/notebook/index.md",
         ]
         .map(PathBuf::from)
@@ -281,7 +306,7 @@ fn copies_are_exact_private_and_in_the_manifest() {
         fs::metadata(desk.imported("field")).unwrap().mode() & 0o777,
         0o700
     );
-    let text = fs::read_to_string(desk.imported("import-manifest.json")).unwrap();
+    let text = fs::read_to_string(&desk.manifests()[0]).unwrap();
     let manifest: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(
         manifest["files"]["sources/notebook/odd.md"],
@@ -390,7 +415,10 @@ fn a_link_in_the_vault_is_not_followed() {
     desk.plan();
     let outside = desk.root.with_file_name("outside");
     fs::create_dir(&outside).unwrap();
-    write(&outside.join("notebook/import-manifest.json"), "not one");
+    write(
+        &outside.join("notebook/import-0123456789abcdef.json"),
+        "not a manifest",
+    );
     let before = snapshot(&outside);
     for (link, target) in [
         ("sources", outside.clone()),
@@ -598,60 +626,113 @@ fn a_long_list_is_cut_unless_asked_for() {
 }
 
 #[test]
-fn a_manifest_of_another_kind_stops_the_import() {
+fn a_manifest_that_is_not_as_it_was_written_stops_the_import() {
     let desk = Desk::new();
     desk.plan();
     desk.copy();
     desk.write("new.md", "# New\n");
     desk.plan();
-    let path = desk.imported("import-manifest.json");
+    let path = desk.manifests().remove(0);
     let good = fs::read_to_string(&path).unwrap();
+    let mut empty: Value = serde_json::from_str(&good).unwrap();
+    empty["files"] = json!({});
+    for bad in [
+        good.replacen('{', "{\n  \"mine\": 1,", 1),
+        serde_json::to_string_pretty(&empty).unwrap() + "\n",
+        String::new(),
+    ] {
+        fs::write(&path, bad).unwrap();
+        desk.fails("its content does not match its name");
+    }
+    // Named for its content, but of another version, of another place, or no manifest.
+    fs::remove_file(&path).unwrap();
     for (bad, why) in [
         (
             good.replace("\"version\": 1", "\"version\": 2"),
-            "version 2",
+            "another version",
         ),
         (
             good.replace("\"sources/notebook\"", "\"sources/x\""),
-            "sources/x",
+            "or place",
         ),
-        ("{".to_string(), "not a manifest"),
-        // It would be rewritten without these.
-        (good.replacen('{', "{\n  \"mine\": 1,", 1), "it was edited"),
-        (good.clone() + "\n", "it was edited"),
+        ("{".to_string(), "EOF"),
     ] {
-        assert_ne!(bad, good);
-        fs::write(&path, bad).unwrap();
+        let name = format!("import-{}.json", &sha256_hex(bad.as_bytes())[..16]);
+        fs::write(desk.imported(&name), bad).unwrap();
         desk.fails(why);
+        fs::remove_file(desk.imported(&name)).unwrap();
     }
     // A good one, but reached through a link; a directory; a pipe, which is not waited on.
-    fs::remove_file(&path).unwrap();
     let away = desk.root.with_file_name("away.json");
     fs::write(&away, &good).unwrap();
     symlink(&away, &path).unwrap();
-    desk.fails("something other than a file");
+    desk.fails("not an ordinary file");
     fs::remove_file(&path).unwrap();
     fs::create_dir(&path).unwrap();
-    desk.fails("something other than a file");
+    desk.fails("not an ordinary file");
     fs::remove_dir(&path).unwrap();
     let made = Command::new("mkfifo").arg(&path).status().unwrap();
     assert!(made.success());
-    desk.fails("something other than a file");
+    desk.fails("not an ordinary file");
 }
 
 #[test]
-fn a_directory_cannot_take_the_name_of_the_manifest() {
-    for name in ["import-manifest.json", "Import-Manifest.JSON"] {
+fn every_import_has_a_manifest_of_its_own() {
+    let desk = Desk::new();
+    desk.plan();
+    desk.copy();
+    let first = desk.manifests().remove(0);
+    let before = fs::read(&first).unwrap();
+    desk.write("new.md", "# New\n");
+    desk.plan();
+    desk.copy();
+    assert_eq!(desk.manifests().len(), 2);
+    assert_eq!(fs::read(&first).unwrap(), before);
+}
+
+#[test]
+fn a_directory_cannot_take_the_name_of_a_manifest() {
+    for name in [
+        "import-0123456789abcdef.json",
+        "Import-0123456789ABCDEF.JSON",
+    ] {
         let desk = Desk::new();
         desk.write(&format!("{name}/chapter.md"), "# Chapter\n");
         desk.plan();
-        desk.refuses("is the name of the import's own record");
+        desk.refuses("a name that this program keeps for its own records");
         for _ in 0..2 {
             let (report, _) = desk.apply(&["--copy", "--skip-refused"]).unwrap();
             assert!(report.starts_with("IMPORTED"), "{report}");
-            assert!(desk.imported("import-manifest.json").is_file());
+            assert_eq!(desk.manifests().len(), 1);
         }
     }
+}
+
+#[test]
+fn a_note_and_a_directory_cannot_trade_places() {
+    let desk = Desk::new();
+    desk.write("pond.md", "# Pond\n");
+    desk.write("reeds.md/leaf.md", "# Leaf\n");
+    desk.plan();
+    desk.copy();
+    fs::remove_file(desk.imported("pond.md")).unwrap();
+    fs::remove_dir_all(desk.imported("reeds.md")).unwrap();
+    fs::remove_file(desk.collection.join("pond.md")).unwrap();
+    fs::remove_dir_all(desk.collection.join("reeds.md")).unwrap();
+    desk.write("pond.md/leaf.md", "# Leaf\n");
+    desk.write("reeds.md", "# Reeds\n");
+    desk.plan();
+    desk.refuses("pond.md/leaf.md: an earlier import has a note where");
+    desk.refuses("reeds.md: an earlier import has a note where");
+}
+
+#[test]
+fn a_hard_link_to_the_original_is_not_a_copy() {
+    let desk = Desk::new();
+    desk.plan();
+    fs::create_dir_all(desk.imported("")).unwrap();
+    fs::hard_link(desk.collection.join("index.md"), desk.imported("index.md")).unwrap();
+    desk.refuses("index.md: the vault has the original itself there");
 }
 
 #[test]
@@ -686,13 +767,13 @@ fn a_file_in_place_of_a_directory_is_refused_in_the_report() {
 }
 
 /// The copy of `desk`, with `change` made between its check and its first write.
-fn changed_meanwhile(desk: &Desk, change: impl FnOnce()) -> Result<bool, String> {
+fn changed_meanwhile(desk: &Desk, change: impl FnOnce()) -> Result<(), String> {
     let plan = plan::Plan::parse(&fs::read_to_string(&desk.plan).unwrap()).unwrap();
     let (collection, vault) = copy::directories(&desk.collection, &desk.vault).unwrap();
     let work = copy::check(&plan, &collection, &vault).unwrap();
     assert_eq!(work.refused(), 0);
     change();
-    copy::copy(&plan, &work, &collection, &vault)
+    copy::copy(&plan, &work, &collection, &vault).map(|_| ())
 }
 
 #[test]
@@ -714,7 +795,7 @@ fn an_original_that_changes_during_the_copy_stops_it_there() {
     let change = || desk.write("index.md", "# Index\nChanged meanwhile.\n");
     let error = changed_meanwhile(&desk, change).unwrap_err();
     assert!(error.contains("it changed since the plan"), "{error}");
-    assert!(error.contains("2 files were copied before it"), "{error}");
+    assert!(error.contains("2 files were copied"), "{error}");
     assert!(!desk.imported("index.md").exists());
     // Planning again goes on from there.
     desk.plan();
@@ -738,26 +819,20 @@ fn a_note_already_there_is_looked_at_again() {
         })
         .unwrap_err();
         assert!(error.contains("stopped at \"field/Herons.md\""), "{error}");
-        assert!(!desk.imported("import-manifest.json").exists());
+        assert!(desk.manifests().is_empty());
     }
 }
 
 #[test]
-fn the_manifest_is_looked_at_again_before_it_is_written() {
+fn another_spelling_that_appears_during_the_copy_leaves_no_manifest() {
     let desk = Desk::new();
     desk.plan();
-    let path = desk.imported("import-manifest.json");
-    // One appears where none was; then the one that was read changes.
-    let error = changed_meanwhile(&desk, || write(&path, "my own record")).unwrap_err();
-    assert!(error.contains("but not the manifest"), "{error}");
-    assert_eq!(fs::read_to_string(&path).unwrap(), "my own record");
-    fs::remove_file(&path).unwrap();
-    desk.copy();
-    desk.write("new.md", "# New\n");
-    desk.plan();
-    let error = changed_meanwhile(&desk, || write(&path, "my own record")).unwrap_err();
-    assert!(error.contains("it changed during the copy"), "{error}");
-    assert_eq!(fs::read_to_string(&path).unwrap(), "my own record");
+    let other = desk.imported("Index.md");
+    let error = changed_meanwhile(&desk, || write(&other, "# Mine\n")).unwrap_err();
+    // Which of the two checks meets it depends on the file system.
+    assert!(error.contains("stopped at \"index.md\""), "{error}");
+    assert!(desk.manifests().is_empty());
+    assert_eq!(fs::read_to_string(&other).unwrap(), "# Mine\n");
 }
 
 #[test]
@@ -840,7 +915,7 @@ fn a_rename_that_changes_only_case_does_not_bring_another_version() {
     fs::remove_file(desk.collection.join("index.md")).unwrap();
     desk.write("Index.md", "# Index\nRewritten.\n");
     desk.plan();
-    desk.refuses("Index.md: its name differs only in letter case");
+    desk.refuses("Index.md: an earlier import has it as \"sources/notebook/index.md\"");
 }
 
 #[test]
@@ -855,7 +930,7 @@ fn an_import_of_nothing_says_so() {
         report.starts_with("NOT IMPORTED: the plan has no note"),
         "{report}"
     );
-    assert!(!report.contains("manifest"), "{report}");
+    assert!(!report.contains("checksums"), "{report}");
     assert!(!desk.vault.join("sources").exists());
 }
 
@@ -893,7 +968,7 @@ fn words_that_only_look_like_a_link_are_not_quoted() {
     let desk = Desk::new();
     desk.write(
         "draft.md",
-        "Internal ](<private draft>) and ](secret)\n[![m](one.png)](two.md) [a [b] c](three.md)\n",
+        "Internal ](<private draft>) and ](secret) \\[x](private) \\[[private]]\n[![m](one.png)](two.md) [a [b] c](three.md)\n",
     );
     desk.plan();
     let (report, _) = desk.apply(&[]).unwrap();
@@ -904,4 +979,41 @@ fn words_that_only_look_like_a_link_are_not_quoted() {
     for target in ["one.png", "two.md", "three.md"] {
         assert!(report.contains(&format!("draft.md:2 {target}")), "{report}");
     }
+}
+
+#[test]
+fn a_link_relative_to_its_note_is_followed() {
+    let desk = Desk::new();
+    desk.write(
+        "field/log.md",
+        "[[../index]] [[./Herons]] [[../../out]] [[../gone]]\n",
+    );
+    desk.plan();
+    let (report, _) = desk.apply(&[]).unwrap();
+    let there = section(&report, "The note is there, but");
+    let link = "field/log.md:1 [[../index]] -> sources/notebook/index.md";
+    assert!(there.contains(&link), "{report}");
+    let nothing = section(&report, "Nothing in the collection");
+    for link in ["field/log.md:1 [[../../out]]", "field/log.md:1 [[../gone]]"] {
+        assert!(nothing.contains(&link), "{report}");
+    }
+    assert!(!report.contains("[[./Herons]]"), "{report}");
+}
+
+#[test]
+fn a_whole_path_goes_before_the_end_of_another() {
+    let desk = Desk::new();
+    desk.write("a/field/Herons.md", "# Other herons\n");
+    desk.write("b/Reeds/x.md", "# One\n");
+    desk.write("c/Reeds/x.md", "# Two\n");
+    desk.write("links.md", "[[field/Herons]] [[Reeds/x]]\n");
+    desk.plan();
+    let (report, _) = desk.apply(&[]).unwrap();
+    let there = section(&report, "The note is there, but");
+    let link = "links.md:1 [[field/Herons]] -> sources/notebook/field/Herons.md";
+    assert!(there.contains(&link), "{report}");
+    let several = section(&report, "Several notes have this name");
+    let link =
+        "links.md:1 [[Reeds/x]] -> sources/notebook/b/Reeds/x.md, sources/notebook/c/Reeds/x.md";
+    assert!(several.contains(&link), "{report}");
 }

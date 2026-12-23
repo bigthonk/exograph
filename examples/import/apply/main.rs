@@ -75,17 +75,14 @@ pub fn run(args: &[OsString], out: &mut dyn Write) -> Result<bool, String> {
     let refused = work.refused() > 0;
     let acceptable = work.outcomes.len() > work.refused();
     let write = options.copy && acceptable && (options.skip_refused || !refused);
-    let written = if write {
-        copy::copy(&plan, &work, &collection, &vault)?
-    } else {
-        false
-    };
+    let written = write
+        .then(|| copy::copy(&plan, &work, &collection, &vault))
+        .transpose()?;
     let limit = if options.full { usize::MAX } else { 20 };
     let survey = survey::survey(&plan, &work, &collection, &vault, limit);
     let state = report::State {
         asked_to_copy: options.copy,
-        wrote: write,
-        manifest_changed: written,
+        written,
         skip_refused: options.skip_refused,
         limit,
     };
