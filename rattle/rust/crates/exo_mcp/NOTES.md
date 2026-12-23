@@ -336,11 +336,16 @@ What differs, and is accepted:
 
 - Over stdio a message is handled before the next one is read. The contract asks for no
   more: calls run one at a time and all wait their turn there. But a `ping` sent during a
-  call is answered after it, and a cancel comes too late. In return the answers come in
+  call is answered after it, and a cancel comes too late. A call sent behind the running
+  one before a SIGTERM or SIGINT is not read any more, unless it came in one piece with
+  it: it does not run and gets no answer. The reference does not run it either, but
+  answers `refused`. In return the answers come in
   the order of the requests, which `exograph_rt_vs_rust` relies on.
 - The reference runs at most 28 reads and 4 writes at once over all sessions, to spare its
-  runtime's threads. Here a running call has a thread, so the cap on sessions bounds them.
-  For that a deleted session counts as open until its calls are over.
+  runtime's threads. Here a running call has a thread, so the cap on sessions bounds
+  those of sessions; for that a deleted session counts as open until its calls are over.
+  A request without a session runs on its connection's thread, and the cap on connections
+  bounds it.
 
 ## Agreement with the reference
 
@@ -371,7 +376,7 @@ Not compared: session caps under real descriptor limits.
 1. **Over stdio, one message is handled before the next is read**, and there is no limit
    on calls that wait: see "Concurrency".
 2. **No token-check semaphore** (`MAX_TOKEN_CHECKS`): `exo_http` bounds connections.
-3. **Replay**: the 32 request streams of a session that ended last are kept for 60 s; the
+3. **Replay**: the 33 request streams of a session that ended last are kept for 60 s; the
    reference has no such cap.
 4. **Id `9007199254740991.0`**: written back as `...991`; the reference writes `...990`
    because of how serde_json reads the float. All other float ids agree.

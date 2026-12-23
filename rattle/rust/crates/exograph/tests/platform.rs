@@ -407,9 +407,11 @@ fn a_signal_stops_an_idle_stdio_server_with_exit_code_0() {
     init(&sandbox);
     for name in ["TERM", "INT"] {
         let (mut child, _out, mut err) = serve_stdio(&sandbox);
+        // `wait` would close the server's standard input, which must stay open.
+        let input = child.stdin.take();
         assert!(Command::new("kill").args(["-s", name, &child.id().to_string()]).status().unwrap().success());
-        // Its standard input is still open.
         assert_eq!(child.wait().unwrap().code(), Some(0), "SIG{name}");
+        drop(input);
         let mut said = String::new();
         err.read_to_string(&mut said).unwrap();
         assert_eq!(said, format!("exograph: SIG{name}: stopping\n"));
@@ -434,6 +436,9 @@ fn a_signal_waits_for_the_write_of_a_stdio_server() {
     } else {
         std::thread::sleep(Duration::from_secs(1));
     }
+    // One sent behind it does not run any more.
+    writeln!(child.stdin.as_ref().unwrap(), "{}", append(3, "later.md")).unwrap();
+    std::thread::sleep(Duration::from_millis(200));
     assert!(Command::new("kill").args(["-s", "TERM", &child.id().to_string()]).status().unwrap().success());
     let mut said = String::new();
     while !said.contains("waiting up to 35 seconds for 1 running tool call(s) to finish") {
@@ -441,8 +446,11 @@ fn a_signal_waits_for_the_write_of_a_stdio_server() {
     }
     assert!(child.try_wait().unwrap().is_none());
     drop(lock);
+    let input = child.stdin.take();
     assert_eq!(child.wait().unwrap().code(), Some(0));
+    drop(input);
     assert!(sandbox.path("r/vaults/person/dan/late.md").exists());
+    assert!(!sandbox.path("r/vaults/person/dan/later.md").exists());
 }
 
 fn init(sandbox: &Sandbox) {

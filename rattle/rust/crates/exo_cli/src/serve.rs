@@ -88,10 +88,11 @@ impl<W: Write> Write for Prefixed<'_, W> {
 /// ends. `caller` is fixed for the whole session. One line per event goes to `log`,
 /// each starting `exograph: `.
 ///
-/// `shutdown` stops it as the end of the input does: no message is read after it, and
-/// the call that runs gets [`CALLS_GRACE`](exo_mcp::limits::CALLS_GRACE) to end. The
-/// input may never end by itself then, so the process is ended from the thread that
-/// waits for `shutdown` ([`Shutdown::exit`]) while this one still reads.
+/// `shutdown` stops it: the input counts as ended from then on, whatever the client has
+/// sent that was not read yet, and the call that runs gets
+/// [`CALLS_GRACE`](exo_mcp::limits::CALLS_GRACE) to end. A read that waits for the client
+/// cannot be interrupted, so the thread that waits for `shutdown` then ends the process
+/// ([`Shutdown::exit`]).
 ///
 /// `Ok` when the client closed the input. A client that opens with anything but a
 /// request ends the session with `internal: the MCP handshake failed: ...`.
@@ -139,8 +140,9 @@ pub(crate) fn serve_stdio_within<S: ToolSource, R: Read, W: Write, L: Write, D: 
     let _ = writeln!(log, "serving {} as {}", root_dir.display(), set.role());
     let tools = SessionTools::new(catalog, root_dir, config, set);
     let input = StoppableInput { inner: input, turn: turn.clone() };
-    let mut tools = StdioTools { inner: tools, turn };
+    let mut tools = StdioTools { inner: tools, turn: turn.clone() };
     let ended = stdio::serve(input, output, &mut log, server_info(), caller.as_ref(), &mut tools);
+    turn.settle();
     source.stop_serving();
     match ended {
         End::Closed => Ok(()),
@@ -163,10 +165,28 @@ struct StdioAt {
     calling: bool,
     /// A stop was asked for: no more input is given out.
     stopping: bool,
-    /// Has seen the stop, and ends by itself.
+    /// The session is over: the serving thread ends the server itself.
     over: bool,
-    /// All that a stop does is done, but for the end of the process.
+    /// The stop does not wait for the serving thread any more, and ends the server.
+    taken: bool,
+    /// It has done so, but for the end of the process.
     stopped: bool,
+}
+
+impl StdioTurn {
+    /// The session is over. Returns when the serving thread may end the process: when a
+    /// stop has taken that over, not before the stop is done.
+    fn settle(&self) {
+        let mut at = lock(&self.at);
+        at.over = true;
+        self.changed.notify_all();
+        while at.taken && !at.stopped {
+            at = match self.changed.wait(at) {
+                Ok(at) => at,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+        }
+    }
 }
 
 /// Standard input that ends when the server is told to stop.
@@ -180,8 +200,6 @@ impl<R: Read> Read for StoppableInput<R> {
         {
             let mut at = lock(&self.turn.at);
             if at.stopping {
-                at.over = true;
-                self.turn.changed.notify_all();
                 return Ok(0);
             }
             at.reading = true;
@@ -189,14 +207,7 @@ impl<R: Read> Read for StoppableInput<R> {
         let read = self.inner.read(buf);
         let mut at = lock(&self.turn.at);
         if at.stopping {
-            // What came too late is not served, and the thread that stops the server ends
-            // the process when it is done: this one must not end it sooner.
-            while !at.stopped {
-                at = match self.turn.changed.wait(at) {
-                    Ok(at) => at,
-                    Err(poisoned) => poisoned.into_inner(),
-                };
-            }
+            // What came too late is not served.
             return Ok(0);
         }
         at.reading = false;
@@ -257,6 +268,7 @@ impl<S: ToolSource> StdioStop<S> {
         if at.over {
             return false;
         }
+        at.taken = true;
         let (late, calling) = (!at.reading, at.calling);
         drop(at);
         if calling {

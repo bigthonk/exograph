@@ -217,9 +217,10 @@ struct Turn {
 
 /// How long a finished stream's answer can be asked for again, as in rmcp.
 pub const REPLAY_FOR: Duration = Duration::from_secs(60);
-/// How many finished streams a session remembers. rmcp has no such cap; an answer
-/// can be 256 KiB, so this one keeps a session's memory bounded.
-pub const REPLAY_KEEPS: usize = 32;
+/// How many finished streams a session remembers: a full queue and the call before it.
+/// rmcp has no such cap; an answer can be 256 KiB, so this one keeps a session's memory
+/// bounded.
+pub const REPLAY_KEEPS: usize = 33;
 
 /// An SSE event id of rmcp's: `index`, or `index/stream`.
 pub fn parse_event_id(text: &str) -> Option<(usize, Option<u64>)> {

@@ -1222,10 +1222,11 @@ fn a_stdio_server_whose_work_outlasts_the_grace_is_ended_all_the_same() {
     serving.join().unwrap().unwrap();
 }
 
-/// The input may close while the thread that stops the server still ends the background
-/// work: the server must not return, and so end the process, before that is done.
+/// The input may close, or a message that outlasted the grace be done, while the thread
+/// that stops the server still ends the background work: the server must not return, and
+/// so end the process, before that is done.
 #[test]
-fn a_stdio_server_whose_input_closes_during_a_stop_waits_for_the_stop() {
+fn a_stdio_server_that_is_over_during_a_stop_waits_for_the_stop() {
     /// Its background work takes until the test lets it end.
     struct Slow {
         inner: HookSource,
@@ -1250,30 +1251,36 @@ fn a_stdio_server_whose_input_closes_during_a_stop_waits_for_the_stop() {
     let root = new_root(&[]);
     let opened = open_root(&root).unwrap();
     let patience = std::time::Duration::from_secs(20);
-    let (say, input) = std::sync::mpsc::channel();
-    let (tell, told) = std::sync::mpsc::channel();
-    let (ended, exits) = std::sync::mpsc::channel();
-    let (answer, answers) = std::sync::mpsc::channel();
-    let (_held, wait) = std::sync::mpsc::channel::<()>();
-    let (stops, stopping) = std::sync::mpsc::channel();
-    let (go, gone) = std::sync::mpsc::channel();
-    let source = Arc::new(Slow { inner: HookSource::default(), stopping: Mutex::new(stops), go: Mutex::new(gone) });
-    let (dir, config) = (opened.dir.clone(), opened.config.clone());
-    let serving = std::thread::spawn(move || {
-        let mut output = HeldOutput { answer, wait, hold: false };
-        serve_stdio(&dir, config, None, source, OpenInput(input), &mut output, &mut Vec::new(), StopWhenTold { told, ended })
-    });
-    say.send(format!("{INITIALIZE}\n").into_bytes()).unwrap();
-    answers.recv_timeout(patience).unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(100));
-    tell.send(()).unwrap();
-    stopping.recv_timeout(patience).unwrap();
-    drop(say);
-    std::thread::sleep(std::time::Duration::from_millis(100));
-    assert!(!serving.is_finished(), "the background work has not ended");
-    go.send(()).unwrap();
-    serving.join().unwrap().unwrap();
-    exits.recv_timeout(patience).unwrap();
+    for busy in [false, true] {
+        let (say, input) = std::sync::mpsc::channel();
+        let (tell, told) = std::sync::mpsc::channel();
+        let (ended, exits) = std::sync::mpsc::channel();
+        let (answer, answers) = std::sync::mpsc::channel();
+        let (held, wait) = std::sync::mpsc::channel::<()>();
+        let (stops, stopping) = std::sync::mpsc::channel();
+        let (go, gone) = std::sync::mpsc::channel();
+        let source = Arc::new(Slow { inner: HookSource::default(), stopping: Mutex::new(stops), go: Mutex::new(gone) });
+        let (dir, config) = (opened.dir.clone(), opened.config.clone());
+        let serving = std::thread::spawn(move || {
+            let mut output = HeldOutput { answer, wait, hold: busy };
+            let grace = if busy { std::time::Duration::from_millis(20) } else { patience };
+            crate::serve::serve_stdio_within(&dir, config, None, source, OpenInput(input), &mut output, &mut Vec::new(), StopWhenTold { told, ended }, grace)
+        });
+        say.send(format!("{INITIALIZE}\n").into_bytes()).unwrap();
+        answers.recv_timeout(patience).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        tell.send(()).unwrap();
+        stopping.recv_timeout(patience).unwrap();
+        if busy {
+            held.send(()).unwrap();
+        }
+        drop(say);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(!serving.is_finished(), "the background work has not ended");
+        go.send(()).unwrap();
+        serving.join().unwrap().unwrap();
+        exits.recv_timeout(patience).unwrap();
+    }
 }
 
 /// Output whose first line, once passed on, is held back until the test lets it go.

@@ -950,9 +950,9 @@ fn the_answer_of_a_long_call_is_kept_past_later_requests() {
     fixture.hosted.host().gate.open();
     assert!(fixture.hosted.wait_idle(PATIENCE));
     assert_eq!(ids(&mut fixture.stream(&session, "GET", Some("1/0"), "")), ["1/0"]);
-    // Of the pings, the 31 that ended last are left.
-    assert_eq!(ids(&mut fixture.stream(&session, "GET", Some("0/9"), "")).len(), 0);
-    assert_eq!(ids(&mut fixture.stream(&session, "GET", Some("0/10"), "")).len(), 2);
+    // Of the pings, the 32 that ended last are left.
+    assert_eq!(ids(&mut fixture.stream(&session, "GET", Some("0/8"), "")).len(), 0);
+    assert_eq!(ids(&mut fixture.stream(&session, "GET", Some("0/9"), "")).len(), 2);
 }
 
 /// A stop waits for the calls in the queue too, whose turn comes meanwhile, and for one
