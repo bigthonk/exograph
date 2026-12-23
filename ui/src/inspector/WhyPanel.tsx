@@ -118,7 +118,7 @@ export function WhyPanel({
       </header>
       <LineagePanel line={line} raw={raw} asOf={asOf} viewer={viewer} />
       <div className="border-t border-line pt-1">
-        <Technical label="Technical details">
+        <Technical key={line.loc.line_id} label="Technical details">
           <Facts>
             <Fact term="Line id">
               <Mono>{line.loc.line_id ?? 'none'}</Mono>

@@ -764,7 +764,9 @@ in this order:
 - **Whether it is current** on the day shown: "Current since", "Replaced on"
   with a link to the line that replaced it, "Ended on", or "Not current yet".
   A replacement dated later has not happened yet, so the line is still
-  current and the sentence names the coming date.
+  current and the sentence names the coming date. When the replacement is in
+  another note and this line has an end of its own, its start is not known
+  here: the sentence claims no date and points to Replacement.
 - **The actions** below.
 - **The lineage**, in the six sections that follow.
 - **Technical details**, closed until opened: line id, path, checksum, write
@@ -793,7 +795,8 @@ not an account of why a line was written.
 5. **Cited by.** Lines that point at this one, including endorsements and
    contradictions, from `links` with `direction: "in"`.
 6. **Served to the session.** Evidence edges from `links` `kind:
-   ["evidence"]`, without what the line cites. It says that the server sent
+   ["evidence"]`, without what the line cites; another part or version of a
+   cited file is listed and marked so. It says that the server sent
    these to the writer's session before the line was written, and that nothing
    records whether they were read or used. Only notes the viewer may read are
    listed. The page says nothing, not even a count, about read-set entries

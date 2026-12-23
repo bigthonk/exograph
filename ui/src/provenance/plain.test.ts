@@ -72,6 +72,12 @@ describe('whose words a line is', () => {
     expect(headline(by(mixed, 'inferred'), 'person:ben')).toBe(
       'ada, a person working through an AI tool, inferred this',
     );
+    // A name of `[legacy]` can be mixed, and is no person.
+    const echo: Author = { ...NOBODY, kind: 'mixed', actor: 'agent:echo', chain: ['agent:echo'] };
+    expect(headline(by(echo, 'inferred'))).toBe(
+      'echo, recorded as part person, part AI, inferred this',
+    );
+    expect(meaning(by(echo, 'inferred'))).toMatch(/^A writer recorded as part person, part AI /);
   });
 
   it('does not guess a writer the record does not name', () => {
@@ -106,9 +112,14 @@ describe('whether a line is current', () => {
     });
     // With the text unread, `to` may be the line's own end, so no day is named for it.
     expect(standing(replaced, '2026-12-23').text).toBe(
-      'Replaced by a newer line. It was current from 2026-11-01 until 2026-11-28.',
+      'A newer line replaces this one, from the date given under Replacement. This line’s own dates run from 2026-11-01 until 2026-11-28.',
     );
     expect(standing(replaced, '2026-11-10').state).toBe('current');
+    // A start the note does give counts all the same, as in the list.
+    expect(standing(replaced, '2026-11-10', { startOf: () => '2026-11-05' })).toEqual({
+      state: 'replaced',
+      text: 'Replaced on 2026-11-05.',
+    });
   });
 
   it('keeps a line current until the day its replacement starts', () => {
@@ -124,7 +135,13 @@ describe('whether a line is current', () => {
     const { state, text } = standing(replaced, '2026-12-23', { raw });
     expect(state).toBe('replaced');
     expect(text).toBe(
-      'Replaced by a newer line. Nothing on this line says when. Its own dates run from 2026-11-01 until 2026-11-28.',
+      'A newer line replaces this one, from the date given under Replacement. This line’s own dates run from 2026-11-01 until 2026-11-28.',
+    );
+    // Before that end, the start of a replacement in another note is not known: no day
+    // is claimed, past or to come.
+    expect(standing(replaced, '2026-11-10', { raw }).text).toBe(text);
+    expect(standing(replaced, '2026-11-25', { raw, startOf: () => '2026-11-20' }).text).toBe(
+      'Replaced on 2026-11-20.',
     );
     const own = { valid: replaced.valid };
     expect(standing(own, '2026-12-23', { raw }).text).toBe(

@@ -220,7 +220,7 @@ describe('the Why panel', () => {
         .map((a) => a.textContent),
     ).toEqual(['payments', 'src/ledger.rs']);
     expect(region).toHaveTextContent(
-      'The server sent these to the writer’s session before the line was written. The line does not cite them. Nothing records whether they were read or used.',
+      'The server sent these to the writer’s session before the line was written. The line does not give them as evidence. Nothing records whether they were read or used.',
     );
     const evidence = screen.getByRole('region', { name: 'Evidence' });
     expect(evidence).toHaveTextContent('Pricing review 2026-11-28');
@@ -231,7 +231,12 @@ describe('the Why panel', () => {
 
   it('marks a served file whose other part the line cites, and knows a shortened commit', async () => {
     const file = { repo: 'example.test/acme/payments', path: 'src/refund.rs', commit: COMMIT };
-    const span = { ...file, symbol: 'RefundService.check_window' };
+    // Served with its lines too; the symbol is what the line cites.
+    const span = {
+      ...file,
+      symbol: 'RefundService.check_window',
+      lines: [10, 20] as [number, number],
+    };
     const line = {
       ...fixture(1),
       anchors: fixture(1).anchors.map((a) => ({
@@ -246,7 +251,7 @@ describe('the Why panel', () => {
     expect(within(served).getAllByRole('listitem')).toHaveLength(1);
     expect(served).toHaveTextContent('the line cites this file, at another part or version');
     expect(screen.getByRole('region', { name: 'Served to the session' })).toHaveTextContent(
-      'The line does not cite them, except the files marked as cited.',
+      'The line does not give them as evidence, except the files marked as cited.',
     );
   });
 
@@ -273,7 +278,7 @@ describe('the Why panel', () => {
     });
     const region = screen.getByRole('region', { name: 'Served to the session' });
     expect(await within(region).findByText(/could not be checked/)).toBeInTheDocument();
-    expect(region).not.toHaveTextContent('The line does not cite them');
+    expect(region).not.toHaveTextContent('The line does not give them as evidence');
     expect(within(region).getByRole('alert')).toHaveTextContent('The server is busy.');
   });
 

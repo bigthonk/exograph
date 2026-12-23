@@ -434,8 +434,12 @@ function citesCode(line: ObsLine, to: CodeLoc): 'span' | 'file' | undefined {
     return cited?.place === served.place ? [cited] : [];
   });
   // An anchor may shorten its commit (contract 4.3).
+  // The server may name a symbol and its lines; the line can cite either.
+  const byLines = { ...to };
+  delete byLines.symbol;
+  const fragments = [served.fragment, describeAnchor(anchorFor(byLines))?.fragment];
   const span = same.some(
-    (a) => a.fragment === served.fragment && served.commit.startsWith(a.commit),
+    (a) => fragments.includes(a.fragment) && served.commit.startsWith(a.commit),
   );
   return span ? 'span' : same.length > 0 ? 'file' : undefined;
 }
@@ -501,10 +505,10 @@ export function ServedSection({
           <p className="mb-3 text-md text-fg-muted">
             The server sent these to the writer’s session before the line was written.{' '}
             {unsorted
-              ? 'Which of them the line also cites could not be checked.'
+              ? 'Which of them the line also gives as evidence could not be checked.'
               : sameFile
-                ? 'The line does not cite them, except the files marked as cited.'
-                : 'The line does not cite them.'}{' '}
+                ? 'The line does not give them as evidence, except the files marked as cited.'
+                : 'The line does not give them as evidence.'}{' '}
             Nothing records whether they were read or used.
           </p>
           <ul className="flex flex-col gap-1" aria-label="Served to the session">
@@ -565,6 +569,7 @@ export function ServedSection({
       <PageError links={cited} loaded={evidence.edges.length > 0} />
       <Restarted links={evidence} />
       <MoreButton links={evidence} label="Show more of what was served" />
+      <MoreButton links={cited} label="Check more of what the line cites" />
     </Section>
   );
 }
@@ -691,7 +696,7 @@ function StepRow({
         {noteName(step)}
         {step.vault ? ` · ${step.vault}` : ''}
       </span>
-      {step.unresolved ? (
+      {step.unresolved || step.failed ? (
         <Technical label="The line it names">
           <Mono>{step.line_id}</Mono>
         </Technical>
@@ -853,6 +858,7 @@ export function LineagePanel({
   viewer?: string | undefined;
 }) {
   const cache = useReadCache();
+  const lineKey = line.loc.line_id ?? '';
   const subject = line.loc.line_id
     ? { note: line.loc.note, vault: line.loc.vault, line_id: line.loc.line_id }
     : null;
@@ -873,10 +879,17 @@ export function LineagePanel({
   );
   return (
     <div className="flex flex-col gap-6">
-      <AuthorSection author={line.author} viewer={viewer} />
-      <EvidenceSection line={line} cited={cited} asOf={asOf} />
+      {/* Keyed by line, so a disclosure opened on one line is closed on the next. */}
+      <AuthorSection key={`author-${lineKey}`} author={line.author} viewer={viewer} />
+      <EvidenceSection key={`evidence-${lineKey}`} line={line} cited={cited} asOf={asOf} />
       <TimeSection line={line} raw={raw} />
-      <ReplacementSection line={line} raw={raw} asOf={asOf} cache={cache} />
+      <ReplacementSection
+        key={`replacement-${lineKey}`}
+        line={line}
+        raw={raw}
+        asOf={asOf}
+        cache={cache}
+      />
       <CitedBySection citedBy={citedBy} asOf={asOf} />
       <ServedSection line={line} evidence={evidence} cited={cited} asOf={asOf} />
     </div>

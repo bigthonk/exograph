@@ -37,14 +37,17 @@ export function handedThrough(author: Pick<Author, 'chain'>): string[] {
 }
 
 /** What kind of writer the record names. */
-export function writerKind(author: Pick<Author, 'kind'>): string {
+export function writerKind(author: Pick<Author, 'actor' | 'kind'>): string {
   switch (author.kind) {
     case 'human':
       return 'a person';
     case 'ai':
       return 'an AI assistant';
     case 'mixed':
-      return 'a person working through an AI tool';
+      // A `[legacy]` name can be `mixed` and is not a person (contract 7.1).
+      return isPerson(author.actor)
+        ? 'a person working through an AI tool'
+        : 'recorded as part person, part AI';
     case 'unknown':
       return 'a person or an AI: not recorded which';
   }
@@ -114,7 +117,9 @@ export function meaning(line: { provenance: Provenance; author: Writer }, viewer
       : author.kind === 'ai'
         ? 'An AI assistant'
         : author.kind === 'mixed'
-          ? 'A person working through an AI tool'
+          ? isPerson(author.actor)
+            ? 'A person working through an AI tool'
+            : 'A writer recorded as part person, part AI'
           : 'The writer';
   const said = [`${who} wrote this${acting} and ${MARKED[provenance ?? 'none']}.`];
   if (author.kind === 'ai') {
@@ -160,17 +165,17 @@ export function standing(
   const unread = known.raw === undefined;
   const ownEnd = known.raw !== undefined && parseLine(known.raw).effective?.to !== undefined;
   const span = from && to && from < to ? ` It was current from ${from} until then.` : '';
-  const holds = unread && to !== undefined && day < to;
+  const starts = (line.superseded_by ?? []).flatMap((loc) => known.startOf?.(loc) ?? []).sort();
+  const started = starts.find((s) => s <= day);
+  const holds = unread && to !== undefined && day < to && started === undefined;
   if (replacedCount(line, day, known) > 0 && !holds) {
-    if (to && unread) {
-      const until = from && from < to ? ` It was current from ${from} until ${to}.` : '';
-      return { state: 'replaced', text: `Replaced by a newer line.${until}` };
-    }
-    if (to && !ownEnd) return { state: 'replaced', text: `Replaced on ${to}.${span}` };
-    const own = from ? ` Its own dates run from ${from}${to ? ` until ${to}` : ''}.` : '';
+    if (to && !ownEnd && !unread) return { state: 'replaced', text: `Replaced on ${to}.${span}` };
+    if (started) return { state: 'replaced', text: `Replaced on ${started}.` };
+    // The replacement is in a note not read here, so it may not have started yet.
+    const own = from ? ` This line’s own dates run from ${from}${to ? ` until ${to}` : ''}.` : '';
     return {
       state: 'replaced',
-      text: `Replaced by a newer line. Nothing on this line says when.${own}`,
+      text: `A newer line replaces this one, from the date given under Replacement.${own}`,
     };
   }
   const coming = (line.superseded_by?.length ?? 0) > 0;
@@ -178,10 +183,7 @@ export function standing(
   if (day < from) return { state: 'later', text: `Not current yet. It starts on ${from}.` };
   if (to && day >= to) return { state: 'ended', text: `Ended on ${to}.${span}` };
   // The next replacement this note knows the start of, when it comes before the line's own end.
-  const start = (line.superseded_by ?? [])
-    .flatMap((loc) => known.startOf?.(loc) ?? [])
-    .filter((s) => s > day && (!to || s < to))
-    .sort()[0];
+  const start = starts.find((s) => s > day && (!to || s < to));
   const next = start
     ? ` A newer line replaces it from ${start}.`
     : !to
