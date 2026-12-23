@@ -26,6 +26,7 @@ PAGE = 50          # hits per page: detailed hits of long lines stay under the a
 MAX_PAGES = 20     # pages read of one search
 NOTE_LINES = 400   # lines per page of a note read whole; fewer when they are long
 MAX_LINES = 200    # observation lines read for one answer
+MAX_SAME = 50      # notes of one name; a much longer list of them comes shortened
 RETRY_WAITS = (0.5, 1, 2, 4)   # the index follows a write within about 5 seconds
 SETTLE = 7   # seconds; the server looks for edited files at least every 5
 
@@ -226,7 +227,7 @@ class Line:
         self.key = key_of(obs["loc"])
         self.source_notes = []
         # The links leave out a citation of a line (`#^`) that its file does not hold.
-        self.cites_line = bool(re.search(r"src:\[\[[^\[\]]*#\^", quote))
+        self.cites_line = bool(re.search(r"(?<!\w)src:\[\[[^\[\]|]*#\^", quote))
         out = {"supersedes": [], "contradicts": [], "endorses": []}
         into = {"supersedes": [], "contradicts": [], "endorses": []}
         self.about_by_text = False   # another line than an observation replaces or contradicts it
@@ -501,6 +502,8 @@ class Reader:
         Which of path, title and file name goes first is not the same for a citation, a pointer
         and a `read`. So only a name that just one of the notes has, and that `read` finds it
         by, is sure."""
+        if odd(name):   # the server may not trim it as this does
+            return None
         having = [loc for loc in locs if self.has_name(loc, name) is not False]
         if len(having) == 1 and note_of(having[0]) in self.knows(locs[0]["vault"], name, locs):
             return having[0]
@@ -836,14 +839,33 @@ def _answer(client, query, on, project, vault):
                     raise Moved(note_of(loc))
         return True
 
+    def candidates(error):
+        """Every note that `project` names. Without a vault, an `ambiguous` answer stops at the
+        first vault with two of them."""
+        if vault:
+            return error.body["error"]["candidates"]
+        reader.search(query, {}, on)
+        locs = []
+        for name in reader.vaults or []:
+            try:
+                locs.append(reader.call("read", {"note": project, "max_lines": 1, "vault": name})["loc"])
+            except ToolError as each_error:
+                if each_error.code == "ambiguous":
+                    locs += each_error.body["error"]["candidates"]
+                elif each_error.code != "not_found":
+                    raise
+        return locs
+
     if project:
         target = {"note": project, "max_lines": 1, **({"vault": vault} if vault else {})}
         try:
             loc = reader.call("read", target)["loc"]
         except ToolError as error:
             if error.code == "ambiguous":
-                locs = error.body["error"]["candidates"]
-                return each(locs) if still(locs) else unknown("incomplete", on, leads=locs)
+                locs = candidates(error)
+                if len(locs) > MAX_SAME or not still(locs):
+                    return unknown("incomplete", on, leads=locs)
+                return each(locs)
             if error.code == "not_found":
                 return unknown("no_such_project", on)
             raise
@@ -857,7 +879,7 @@ def _answer(client, query, on, project, vault):
     return answer.result()
 
 
-def current_answer(client, query, on, project=None, vault=None, waits=RETRY_WAITS, settle=0):
+def current_answer(client, query, on, project=None, vault=None, waits=RETRY_WAITS, settle=SETTLE):
     """The answer to `query` on the day `on` (YYYY-MM-DD), as a dict (README.md).
 
     `project` is a note's title or path. One answer takes many calls, and another writer can
@@ -866,9 +888,9 @@ def current_answer(client, query, on, project=None, vault=None, waits=RETRY_WAIT
     asked again after each of `waits` seconds; then `Moved` is raised.
 
     The server reads the notes as they are, and knows titles, words and links as it last
-    indexed them. Right after an edit the two can differ, both times alike. With `settle`
-    seconds between the two, longer than the index takes, an edit made before the question is
-    in the index for the second.
+    indexed them. Right after an edit the two can differ, both times alike. So `settle` seconds
+    pass between the two: if indexing takes less, an edit made before the question is in the
+    index for the second. The tools do not say whether it is.
     """
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", on):
         raise ValueError("on must be a day, YYYY-MM-DD: %r" % on)
@@ -956,6 +978,13 @@ def show(answer, indent=""):
     return out
 
 
+def seconds(text):
+    """A number of seconds that one can wait."""
+    if not 0 <= float(text) <= 3600:   # `nan` too
+        raise ValueError(text)
+    return float(text)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("query", help="words the recorded line holds, such as 'support rota'")
@@ -963,7 +992,7 @@ def main():
     parser.add_argument("--vault", help="answer from this vault only, such as team/harbor")
     parser.add_argument("--on", default=datetime.date.today().isoformat(),
                         help="the day to answer for, YYYY-MM-DD; default today")
-    parser.add_argument("--settle", type=float, default=SETTLE, metavar="SECONDS",
+    parser.add_argument("--settle", type=seconds, default=SETTLE, metavar="SECONDS",
                         help="wait this long before checking the answer, so that edits made until now are "
                              "indexed; default %(default)s, 0 if no note was changed just now")
     parser.add_argument("--json", action="store_true", help="print the answer as JSON")

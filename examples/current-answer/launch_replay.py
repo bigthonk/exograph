@@ -69,7 +69,7 @@ def ask(binary, replay, correction):
         names = write(binary, root, replay, correction)
         subprocess.run([binary, "sync", "--root", root, "--no-fetch"], check=True, stdout=subprocess.DEVNULL)
         with Session(binary, root, identity(replay["reader"], replay["owner"])) as session:
-            answer = current_answer(session, "launch", datetime.date.today().isoformat())
+            answer = current_answer(session, "launch", datetime.date.today().isoformat(), settle=0)
     lists = {name: [names[x["id"].split("#^")[1]] for x in answer[name]]
              for name in ("current", "previous", "unconfirmed")}
     return {"state": answer["state"], **lists}

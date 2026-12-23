@@ -26,7 +26,7 @@ line would hold, not a sentence.
 | State | Means |
 |---|---|
 | `current` | One line holds on that day. |
-| `disputed` | More than one line holds: one contradicts another, or they match and neither replaces the other. All are shown, and the client picks none. |
+| `disputed` | More than one line holds: one contradicts another, they match and neither replaces the other, or an objection to an earlier line was never settled. All are shown, and the client picks none. |
 | `previous` | Nothing holds on that day, but something did. A change withdrawn before its first day is listed as `withdrawn`. |
 | `unknown` | The record does not settle it. `reason` says why: nothing matches, only an inference matches or replaced the stated line, the line that holds is tied to the match only by an objection, an inference or a planned change, a line has no date, several projects share the name, or not everything could be read and checked. |
 
@@ -69,8 +69,8 @@ The client calls `search`, `read` and `links` as they are. It never writes.
    change while the question is asked, not every series of them (see Limits).
 7. Leave 7 seconds between the two times. The server looks for edited files at least every 5,
    and until then it knows the old words, titles and links of an edited note. So an edit made
-   before the question is in the index for the second time. If no note was changed just now,
-   `--settle 0` saves the wait.
+   before the question is normally in the index for the second time. If no note was changed
+   just now, `--settle 0` saves the wait.
 
 A dated search alone is not enough. It finds nothing for `support rota`, because the
 replacement uses other words. For `dogs office` it still gives a replaced line, because
@@ -87,12 +87,15 @@ that line carries its own later `@effective` end date.
   the line objected to leaves the objection open, since the client cannot tell whether the
   new line answers it.
 - It answers from the notes the server has indexed. `exograph status` counts those it skipped,
-  such as notes that are too large, and a line in one of them is not seen. Nor may an
-  edit be that is not indexed yet: with `--settle 0`, or if indexing takes longer than the wait.
+  such as notes that are too large, and a line in one of them is not seen.
+- The tools do not say whether an edit is indexed yet, so the client cannot check that. If
+  indexing takes longer than the wait, or with `--settle 0`, the answer can be the one from
+  before the edit.
 - A line must hold at least one of the words itself: one that matches only by its note's title
   is not found, and disputes nothing.
 - The search finds a word inside a longer one only in a note that also has a word beginning
-  with it, accents aside: `apple` finds `pineapple` only beside an `apple` or `ápple`.
+  with it, accents aside: `apple` finds `pineapple` only beside an `apple` or `ápple`. Its index
+  also keeps a few letters apart that it otherwise takes for one, such as the ligatures `ﬅ` and `ﬆ`.
 - The tools give no snapshot of a vault. If a note that the answer never names changes back
   and forth in step with the calls, both times can agree on an answer that never held.
 - When the server's end date for a line is also the first day of a replacement that does not
@@ -145,7 +148,7 @@ and the five of [eval/disagreement](../../eval/disagreement/README.md). It check
 text, dates and replacements of each line against the answer keys kept there, and for the
 five its author, provenance, source and objections too. The one endorsement among them is an
 AI's, so the client gives only its place, as a lead.
-`test_properties.py` checks six rules on random vaults of two notes, asked in whole words: adding an inference never produces an
+`test_properties.py` checks six rules on random vaults of two notes, asked in whole words: adding an inference, to which no line points yet, never produces an
 answer that was not there, a line that answers alone holds and nothing disputes it, it is
 still the answer when asked for in words only it holds, no other line in effect, endorsements
 aside, leads to a dispute about it when asked for in words only that line holds, writing a

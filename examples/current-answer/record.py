@@ -28,7 +28,7 @@ def record(binary, path):
             client = Recorder(session)
             for case in document["cases"]:
                 answer = current_answer(client, case["query"], case["on"], case.get("project"),
-                                        case.get("vault"), waits=())
+                                        case.get("vault"), waits=(), settle=0)
                 for problem in wrong(answer, case, document):
                     sys.exit("record: %s: %s" % (case["id"], problem))
             score(client, document)

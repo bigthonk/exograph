@@ -73,7 +73,7 @@ def ask_current(session):
             label = "%s on %s" % (case["query"], on)
             check(label + " key", sorted("%s:%d" % x[:2] for x in want["current"]),
                   sorted(row.get("conflict") or row["effective"]))
-            answer = current_answer(session, case["query"], on)
+            answer = current_answer(session, case["query"], on, settle=0)
             # the key has replacements only, no objections
             state, reason = ("disputed", "no_replacement") if "conflict" in row else ("current", None)
             check_lists(label, answer, on, state, reason, want)
@@ -111,7 +111,7 @@ def ask_disagreement(session, key, root):
         return ("org/" + x["loc"]["note"], x["loc"]["lines"][0], ids([x["loc"]])[0], x["loc"]["checksum"], x["quote"],
                 x["valid"]["from"], x["valid"].get("to"))
     for ferry, want in key.items():
-        answer = current_answer(session, ferry, DISAGREEMENT_DAY)
+        answer = current_answer(session, ferry, DISAGREEMENT_DAY, settle=0)
         holds = {ids([x["loc"]])[0] for x in want["current"]}
         objects = any(holds & set(points(x, "contradicts")) for x in want["current"])
         state, reason = {"replaced": ("current", None),

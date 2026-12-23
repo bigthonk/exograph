@@ -29,7 +29,7 @@ NOT_LISTED = {"latency-endorsed", "battery-self-endorsed", "printer-endorsed", "
 
 def ask(case, client=None, **more):
     return ca.current_answer(client or Replay(RESPONSES), case["query"], case["on"],
-                             case.get("project"), case.get("vault"), **more)
+                             case.get("project"), case.get("vault"), **{"settle": 0, **more})
 
 
 class Changed:
@@ -537,11 +537,46 @@ class Trust(unittest.TestCase):
         self.assertEqual([x["file"] and x["file"]["note"] for x in answer.sources(ca.Line(line, quote, [edge]))],
                          [None, None])
 
+    def test_a_name_with_a_control_character_names_no_file(self):
+        loc = {"vault": "org", "note": "sources/b.md", "checksum": "x"}
+        self.assertIsNone(ca.Reader(None).named("b\x1c", [loc]))
+
+    def test_every_vault_is_asked_for_a_project_that_one_vault_has_twice(self):
+        """The server stops at the first vault that has two notes of the name."""
+        case = next(x for x in CASES.values() if x.get("project") and not x.get("vault")
+                    and x["expect"]["reason"] == "same_name")
+        whole = ask(case)
+
+        class First:
+            def call(self, tool, args):
+                ok, body = Replay(RESPONSES).call(tool, args)
+                if not ok and "candidates" in body["error"]:
+                    del body["error"]["candidates"][1:]
+                return ok, body
+        self.assertEqual(ask(case, First()), whole)
+        self.assertGreater(len(whole["projects"]), 1)
+
+    def test_a_list_of_notes_that_may_be_shortened_is_not_taken_for_all(self):
+        class Many:
+            def call(self, tool, args):
+                return False, {"error": {"code": "ambiguous", "message": "", "candidates": [
+                    {"vault": "org", "note": "%d/Launch.md" % n, "checksum": "x"} for n in range(ca.MAX_SAME + 1)]}}
+        answer = ca.current_answer(Many(), "launch", "2026-12-10", "Launch", "org", waits=(), settle=0)
+        self.assert_incomplete(answer)
+        self.assertEqual(len(answer["leads"]), ca.MAX_SAME + 1)
+
+    def test_only_a_time_one_can_wait_is_taken(self):
+        self.assertEqual([ca.seconds("0"), ca.seconds("2.5")], [0, 2.5])
+        for text in ("inf", "nan", "-1", "x"):
+            with self.assertRaises(ValueError):
+                ca.seconds(text)
+
     def test_a_line_that_cites_only_a_line_its_file_does_not_hold_is_given(self):
         """The citation is resolved, and the links do not have it."""
         line = {**self.any_line(), "sources": [{"target": "Radio", "resolved": True}]}
         for quote, fits in (("- [fact] x src:[[Radio#^0123456789ab]]", True), ("- [fact] x src:[[Radio#^dock#^0123456789ab]]", True),
-                            ("- [fact] x src:[[Radio]]", False)):
+                            ("- [fact] x src:[[Radio]]", False), ("- [fact] nosrc:[[A#^0123456789ab]] src:[[Radio]]", False),
+                            ("- [fact] x src:[[Radio|#^0123456789ab]]", False)):
             made = ca.Line({**line, "pointers": [], "superseded_by": []}, quote, [])
             self.assertEqual((made.edges_agree, made.cites_line), (fits, fits))
 

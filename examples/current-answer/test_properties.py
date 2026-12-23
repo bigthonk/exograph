@@ -75,11 +75,18 @@ class Model:
     def __init__(self, lines, again=()):
         self.lines = list({line.key: line for line in lines}.values())
         self.notes = {note: [x for x in self.lines + list(again) if x.note == note] for note in sorted(self.titles)}
-        self.checksums = {note: "sha256:" + hashlib.sha256("".join(x.text + self.ending for x in rows).encode()).hexdigest()
-                          for note, rows in self.notes.items()}
+        self.checksums = {note: "sha256:" + hashlib.sha256("".join(self.rows(note)).encode()).hexdigest()
+                          for note in self.notes}
+
+    def head(self, note):
+        """The heading that gives a title other than the file name."""
+        return ["# " + self.titles[note]] if self.titles[note] != note.removesuffix(".md") else []
+
+    def rows(self, note):
+        return [row + self.ending for row in self.head(note) + [line.text for line in self.notes[note]]]
 
     def places(self, line):
-        return [at for at, row in enumerate(self.notes[line.note], 1) if row is line]
+        return [at for at, row in enumerate(self.notes[line.note], 1 + len(self.head(line.note))) if row is line]
 
     def loc(self, line, at=None):
         at = at or self.places(line)[0]
@@ -102,10 +109,7 @@ class Model:
         if len(found) != 1:
             return False, {"error": {"code": "ambiguous" if found else "not_found", "message": "", "candidates": [
                 {"vault": "org", "note": note, "checksum": self.checksums[note]} for note in found]}}
-        ok, body = True, getattr(self, tool)(args)
-        if tool == "read" and args.get("max_lines") == 100 and self.titles[body["loc"]["note"]] != body["loc"]["note"][:-3]:
-            body["text"] = "# %s\n" % self.titles[body["loc"]["note"]]   # the heading, which `notes` leaves out
-        return ok, body
+        return True, getattr(self, tool)(args)
 
     def search(self, args):
         """Every line that holds a word, of the notes that hold them all; if there is none, the
@@ -123,7 +127,7 @@ class Model:
                 hits.append(itself)
             if "as_of" not in args and 2 * named >= len(words):
                 partial.append({**itself, "matched": named})
-            for at, line in enumerate(rows, 1):
+            for at, line in enumerate(rows, 1 + len(self.head(note))):
                 valid, held = self.valid(line), sum(holds(word, line.text) for word in words)
                 if "as_of" in args and not (valid and valid["from"] <= args["as_of"] < valid.get("to", "9")):
                     continue
@@ -145,17 +149,17 @@ class Model:
                 or [x for x, title in self.titles.items() if title.lower() == name.lower()])
 
     def read(self, args):
-        """At most `max_lines` of the `lines` asked for. The titles are not in the text."""
+        """At most `max_lines` of the `lines` asked for."""
         note = self.named(args["note"])[0]
-        rows = list(enumerate(self.notes[note], 1))
+        rows, head = self.rows(note), len(self.head(note))
         first, last = args.get("lines") or [1, len(rows)]
         last = min(last, len(rows))
         cut = min(last, first + args.get("max_lines", 400) - 1)
-        text = "".join(line.text + self.ending for _, line in rows[first - 1:cut])
         return {"loc": {"vault": "org", "note": note, "checksum": self.checksums[note], "lines": [first, cut]},
-                "text": text, "truncated": cut < last, **({"next": [cut + 1, last]} if cut < last else {}),
-                **({"lines": [self.observation(at, line) for at, line in rows[first - 1:cut]]}
-                   if args.get("verbosity") == "detailed" else {})}
+                "text": "".join(rows[first - 1:cut]), "truncated": cut < last,
+                **({"next": [cut + 1, last]} if cut < last else {}),
+                **({"lines": [self.observation(at, line) for at, line in enumerate(self.notes[note], 1 + head)
+                              if first <= at <= cut]} if args.get("verbosity") == "detailed" else {})}
 
     def observation(self, at, line):
         points = POINTS.get(line.category)
@@ -206,7 +210,7 @@ def random_vault(rng):
 
 
 def ask(lines, query="apple", again=()):
-    return ca.current_answer(Model(lines, again), query, ON, waits=())
+    return ca.current_answer(Model(lines, again), query, ON, waits=(), settle=0)
 
 
 class Truth:
@@ -386,14 +390,14 @@ class Properties(unittest.TestCase):
                 more[-1].note = more[-2].note
             before, after = Model(lines), Model(more)
             count = Written(before, after, 10 ** 6)
-            ca.current_answer(count, "apple", ON, waits=())
+            ca.current_answer(count, "apple", ON, waits=(), settle=0)
             try:
-                got = ca.current_answer(Written(before, after, self.rng.randrange(count.calls)), "apple", ON, waits=())
+                got = ca.current_answer(Written(before, after, self.rng.randrange(count.calls)), "apple", ON, waits=(), settle=0)
             except ca.Moved:
                 refused += 1
                 continue
             given += 1
-            self.assertIn(got, (answer, ca.current_answer(after, "apple", ON, waits=())), self.vault)
+            self.assertIn(got, (answer, ca.current_answer(after, "apple", ON, waits=(), settle=0)), self.vault)
         self.assertGreater(given, VAULTS // 20)
         self.assertGreater(refused, VAULTS // 20)
 
@@ -417,15 +421,15 @@ class Properties(unittest.TestCase):
             answers = [ask(before), ask(after)]
             self.assertEqual(tuple(x["state"] for x in answers), states)
             count = Written(Model(before), None, 10 ** 6)
-            ca.current_answer(count, "apple", ON, waits=())
+            ca.current_answer(count, "apple", ON, waits=(), settle=0)
             for at in range(count.calls + 1):
                 written = Written(Model(before), Model(after), at)
                 try:
-                    self.assertIn(ca.current_answer(written, "apple", ON, waits=()), answers)
+                    self.assertIn(ca.current_answer(written, "apple", ON, waits=(), settle=0), answers)
                 except ca.Moved:
                     self.assertIn(at, range(1, count.calls))
                 written.calls = 0   # and asked again, the answer is there
-                self.assertIn(ca.current_answer(written, "apple", ON, waits=(0,)), answers)
+                self.assertIn(ca.current_answer(written, "apple", ON, waits=(0,), settle=0), answers)
 
     def test_the_same_line_in_two_notes_is_two_lines(self):
         def line(category, words, day, *targets, **more):
@@ -461,9 +465,9 @@ class Properties(unittest.TestCase):
             about_guess = line(category, "apple", "stated", guess)
             for client in (Uneven([guess, other, about_other], guess, more=[(about_other, guess)]),
                            Uneven([guess, about_guess], guess, less=[(about_guess, guess)])):
-                ca.current_answer(Model(client.lines), "apple", ON, waits=())
+                ca.current_answer(Model(client.lines), "apple", ON, waits=(), settle=0)
                 with self.assertRaises(ca.Moved):
-                    ca.current_answer(client, "apple", ON, waits=())
+                    ca.current_answer(client, "apple", ON, waits=(), settle=0)
 
     def test_an_inference_that_the_answer_contradicts_disputes_it(self):
         def line(category, words, provenance, day, *targets):
@@ -537,7 +541,7 @@ class Properties(unittest.TestCase):
             model = Model([])
             model.ending = ending
             model.__init__([fact], again=[fact])
-            receipt = ca.current_answer(model, "apple", ON, waits=())["current"][0]
+            receipt = ca.current_answer(model, "apple", ON, waits=(), settle=0)["current"][0]
             self.assertEqual([receipt["quote"], receipt["copies"][0]["quote"]], [fact.text + rest] * 2)
 
     def test_a_word_of_the_title_counts_for_every_line(self):
@@ -546,8 +550,8 @@ class Properties(unittest.TestCase):
 
         class Named(Model):
             titles = {"n.md": "n of the North", "m.md": "m"}
-        self.assertEqual(ca.current_answer(Named([nine, ten]), "north apple", ON, waits=())["state"], "disputed")
-        self.assertEqual(ca.current_answer(Model([nine, ten]), "north apple", ON, waits=())["state"], "unknown")
+        self.assertEqual(ca.current_answer(Named([nine, ten]), "north apple", ON, waits=(), settle=0)["state"], "disputed")
+        self.assertEqual(ca.current_answer(Model([nine, ten]), "north apple", ON, waits=(), settle=0)["state"], "unknown")
 
     def test_case_does_not_hide_a_rival(self):
         for word in ("STOP", "\u017ftop", "\u017fTOP"):
@@ -562,7 +566,7 @@ class Properties(unittest.TestCase):
             titles = {"n.md": "\ufb05op", "m.md": "m"}
         nine = Line("fact", "apple nine", "stated", "ai", "2026-12-01", None, [])
         ten = Line("fact", "apple \ufb05op ten", "stated", "ai", "2026-12-02", None, [])
-        answer = ca.current_answer(Named([nine, ten]), "apple \ufb05op", ON, waits=())
+        answer = ca.current_answer(Named([nine, ten]), "apple \ufb05op", ON, waits=(), settle=0)
         self.assertEqual((answer["state"], len(answer["current"])), ("disputed", 2))
 
     def test_a_replacement_not_yet_among_the_links_is_not_missed(self):
@@ -584,7 +588,7 @@ class Properties(unittest.TestCase):
             prose = Line("fact", "ferry", "hunch", "ai", "2026-12-30", None, [], note="m.md")
             model = Behind([nine, noon, prose])
             with self.assertRaises(ca.Moved):
-                ca.current_answer(Written(model, None, 10 ** 6), query, ON, waits=())
+                ca.current_answer(Written(model, None, 10 ** 6), query, ON, waits=(), settle=0)
             self.assertGreater(model.asked, 0)
             self.assertEqual(ask([nine, noon, prose], query)["current"][0]["id"], noon.key)
 
@@ -605,10 +609,10 @@ class Properties(unittest.TestCase):
         noon = Line("supersedes", "apple", "stated", "ai", "2026-12-02", None, [nine], note="o.md")
         prose = Line("fact", "ferry", "hunch", "ai", "2026-12-30", None, [], note="o.md")
         model = Behind([nine, ten])
-        self.assertEqual(ca.current_answer(model, "apple ferry", ON, waits=())["reason"], "same_name")
+        self.assertEqual(ca.current_answer(model, "apple ferry", ON, waits=(), settle=0)["reason"], "same_name")
         model = Behind([nine, ten, noon, prose])
         with self.assertRaises(ca.Moved):
-            ca.current_answer(Written(model, None, 10 ** 6), "apple ferry", ON, waits=())
+            ca.current_answer(Written(model, None, 10 ** 6), "apple ferry", ON, waits=(), settle=0)
         self.assertGreater(model.asked, 0)
 
     def test_a_replacement_that_only_another_project_shows_is_not_missed(self):
@@ -627,9 +631,54 @@ class Properties(unittest.TestCase):
         ten = Line("fact", "apple ten", "stated", "ai", "2026-12-01", None, [], note="m.md")
         for note, lines in (("m.md", [nine, ten]), ("n.md", [ten, nine])):
             noon = Line("supersedes", "pear", "stated", "ai", "2026-12-02", None, [lines[0]], note=note)
-            self.assertEqual(ca.current_answer(Behind(lines), "apple", ON, waits=())["reason"], "same_name")
+            self.assertEqual(ca.current_answer(Behind(lines), "apple", ON, waits=(), settle=0)["reason"], "same_name")
             with self.assertRaises(ca.Moved):
-                ca.current_answer(Written(Behind([*lines, noon]), None, 10 ** 6), "apple", ON, waits=())
+                ca.current_answer(Written(Behind([*lines, noon]), None, 10 ** 6), "apple", ON, waits=(), settle=0)
+
+    def test_letters_the_index_keeps_apart_can_hide_a_rival(self):
+        """A limit that the README names: the two notes hold the same word to the comparison."""
+        nine = Line("fact", "\ufb05op nine", "stated", "ai", "2026-12-01", None, [])
+        ten = Line("fact", "\ufb06op ten", "stated", "ai", "2026-12-02", None, [], note="m.md")
+        self.assertEqual(ca.fold("\ufb05"), ca.fold("\ufb06"))
+        self.assertEqual(ask([nine, ten], "\ufb05op")["state"], "current")
+
+    def test_an_edit_not_yet_indexed_can_be_missed(self):
+        """A limit that the README names, for no tool says that the links are older than the text."""
+        nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
+        plain = Line("fact", "", "stated", "ai", "2026-12-01", None, [])
+        plain.text = "- contradicts [[n#^%s]]" % nine.id
+
+        class Behind(Model):
+            indexed = False
+
+            def observation(self, at, line):
+                return None if line is plain else super().observation(at, line)
+
+            def read(self, args):
+                body = super().read(args)
+                return {**body, **({"lines": [x for x in body["lines"] if x]} if "lines" in body else {})}
+
+            def links(self, args):
+                body = super().links(args)
+                if self.indexed:
+                    end = {k: v for k, v in self.loc(plain).items() if k != "line_id"}
+                    body["edges"].append({"name": "contradicts", "from": end, "to": self.loc(nine)})
+                return body
+
+            def sleep(self, seconds):
+                self.indexed = seconds >= takes
+        sleep = ca.time.sleep
+        for takes, state in ((5, "unknown"), (9, "current")):
+            model = Behind([nine, plain])
+            ca.time.sleep = model.sleep
+            try:
+                if state == "current":
+                    self.assertEqual(ca.current_answer(model, "apple", ON, waits=())["state"], state)
+                else:
+                    with self.assertRaises(ca.Moved):
+                        ca.current_answer(model, "apple", ON, waits=())
+            finally:
+                ca.time.sleep = sleep
 
     def test_an_edit_before_the_question_is_in_the_answer_once_it_has_settled(self):
         """Whatever the server tells wrongly until then, both parts of the first time included."""
@@ -669,7 +718,7 @@ class Properties(unittest.TestCase):
                 body["edges"].append({"name": name, "from": {**loc, "lines": [9, 9]}, "to": self.loc(nine)})
                 return body
         for name, state in (("supersedes", "unknown"), ("contradicts", "unknown"), ("endorses", "current")):
-            self.assertEqual(ca.current_answer(Plain([nine]), "apple", ON, waits=())["state"], state)
+            self.assertEqual(ca.current_answer(Plain([nine]), "apple", ON, waits=(), settle=0)["state"], state)
 
     def test_the_index_can_miss_a_word_of_a_title(self):
         nine = Line("fact", "c\u00f3op nine", "stated", "ai", "2026-12-01", None, [])
@@ -682,11 +731,7 @@ class Properties(unittest.TestCase):
                 if args["query"] == "co-op":
                     return {"hits": [], "more": False, "vaults": ["org"]}
                 return {**super().search({**args, "query": "c\u00f3op"}), "more": False}
-
-            def read(self, args):
-                body = super().read(args)
-                return {**body, "text": "# MyCo-op\n"} if args.get("max_lines") == 100 else body
-        self.assertEqual(ca.current_answer(Shop([nine, ten]), "c\u00f3op co-op", ON, waits=())["reason"], "incomplete")
+        self.assertEqual(ca.current_answer(Shop([nine, ten]), "c\u00f3op co-op", ON, waits=(), settle=0)["reason"], "incomplete")
 
     def test_a_later_search_must_tell_the_same_of_a_line_read_before(self):
         old = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
@@ -711,7 +756,7 @@ class Properties(unittest.TestCase):
         self.assertEqual(ask(lines)["state"], "current")
         for change in (guess, replaced):
             with self.assertRaises(ca.Moved):
-                ca.current_answer(Other(lines), "apple", ON, waits=())
+                ca.current_answer(Other(lines), "apple", ON, waits=(), settle=0)
 
     def test_the_order_of_a_receipt_does_not_depend_on_copies(self):
         guess = Line("fact", "apple", "inferred", "ai", "2026-12-01", None, [])
@@ -761,14 +806,9 @@ class Properties(unittest.TestCase):
             return json.loads(json.dumps(body).replace('"org"', '"team"'))
 
         class Two:
-            one, other, title = Model([fact, doubt]), Model([fact]), None   # of the note in org
+            one, other = Model([fact, doubt]), Model([fact])
 
             def call(self, tool, args):
-                if self.title and args.get("vault") == "org" and args["note"] == self.title:
-                    args = {**args, "note": "n.md"}
-                elif self.title and args.get("vault") == "org" and args.get("max_lines") == 100:
-                    ok, body = self.one.call(tool, args)
-                    return ok, {**body, "text": "# %s\n" % self.title}
                 if tool == "search":
                     vaults = args.get("vault", ["org", "team"])
                     hits = [x for vault, model in (("org", self.one), ("team", self.other)) if vault in vaults
@@ -777,11 +817,14 @@ class Properties(unittest.TestCase):
                 if args["vault"] == "team":
                     return True, renamed(getattr(self.other, tool)(args))
                 return self.one.call(tool, args)
-        answer = ca.current_answer(Two(), "apple", ON, waits=())
+        answer = ca.current_answer(Two(), "apple", ON, waits=(), settle=0)
         self.assertEqual([(x["vault"], x["answer"]["state"]) for x in answer["projects"]],
                          [("org", "disputed"), ("team", "current")])
-        Two.title, Two.one.titles = "North", {"n.md": "North", "m.md": "m"}   # so the two are not taken for one project
-        answer = ca.current_answer(Two(), "apple", ON, waits=())
+
+        class Named(Model):
+            titles = {"n.md": "North", "m.md": "m"}
+        Two.one = Named([fact, doubt])   # so the two are not taken for one project
+        answer = ca.current_answer(Two(), "apple", ON, waits=(), settle=0)
         self.assertEqual((answer["state"], len(answer["current"])), ("disputed", 3))
 
     def test_links_in_a_circle_are_refused(self):
@@ -795,7 +838,7 @@ class Properties(unittest.TestCase):
                     body["edges"].append({"name": "endorses", "from": self.loc(guess), "to": self.loc(seen)})
                 return body
         with self.assertRaises(ca.Moved):
-            ca.current_answer(Circle([guess, seen]), "apple", ON, waits=())
+            ca.current_answer(Circle([guess, seen]), "apple", ON, waits=(), settle=0)
 
     def test_an_objection_only_the_whole_note_shows_is_not_missed(self):
         fact = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
@@ -805,7 +848,7 @@ class Properties(unittest.TestCase):
             def links(self, args):
                 return {**super().links(args), "edges": []}
         with self.assertRaises(ca.Moved):
-            ca.current_answer(Silent([fact, doubt]), "apple", ON, waits=())
+            ca.current_answer(Silent([fact, doubt]), "apple", ON, waits=(), settle=0)
 
     def test_a_long_history_is_answered(self):
         """Quickly, and without deep recursion: older Pythons stop at 1,000 calls."""
