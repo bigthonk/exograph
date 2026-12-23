@@ -32,15 +32,16 @@ check its author and evidence in **Why this line**.
   follows Inspector. Resume uses its complete detailed read, makes no extra
   calls and never writes to the vault. It does not follow links, include
   source bodies or consult the writer's session. An unavailable source is
-  marked. Each item cites the note revision, line number and ID, writer,
-  provenance and available evidence.
+  marked. The heading identifies the note revision. Each item cites a line
+  number and ID, writer, provenance and available evidence.
 - For a mixed note, **Limit to text** keeps only observations whose body
   contains that text, ignoring case. This is literal. A correction using
   other words may be filtered out. The replaced line stays out too.
 - Inspect the default 4096-byte draft or set a budget of 256 to 65536 UTF-8
   bytes. Complete items fit in priority order, starting with actions and
-  decisions. The report counts excluded observations, including items too
-  long to fit, and unresolved items before packing. The size counts the
+  decisions. A smaller item can fit after a larger one is skipped. The report
+  names the kinds left out for space and counts excluded observations and
+  unresolved items before packing. The size counts the
   entire draft, including that report. It measures clipboard text, not the
   server's response or model tokens.
 - Edits are local to this view. The byte count updates as you type. Reset
@@ -50,10 +51,18 @@ check its author and evidence in **Why this line**.
 ## Reading the record
 
 Only dated, stated `next`, `todo` and `follow-up` lines can supply actions.
-A `supersedes` line stays a correction. Open questions, objections, guesses
-and lines needing review count as unresolved. An objection in this note
-marks its target disputed even when the filter hides the objection. Dates
-and replacement links come from the server. The client does not infer
+The draft also takes decisions, questions, rejected alternatives and code
+anchors. Other stated categories such as facts and rules are omitted unless
+anchored or flagged for review. Guesses in any category are unconfirmed.
+Open questions, objections, guesses and lines needing review count as
+unresolved. An objection in this note marks its target disputed even when
+the filter hides the objection.
+
+A dated, stated `supersedes` with resolved pointers is a correction.
+If only guesses or replacements outside this note could have replaced a
+line, Resume marks the replacement unverified. It keeps objections open.
+A historical view still excludes text outside the displayed validity range.
+Dates and replacement links come from the server. The client does not infer
 agreement, resolve conflicting prose or search other notes for objections.
 Use [current-answer](../current-answer/) for a question across records.
 

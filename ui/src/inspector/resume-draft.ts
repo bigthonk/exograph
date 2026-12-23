@@ -1,5 +1,5 @@
 import type { NoteLoc, ObsLine, ReadResult } from '../api/generated';
-import { holdsOn, lineBody, replacedCount, type NoteView } from '../provenance';
+import { holdsOn, lineBody, parseLine, type NoteView } from '../provenance';
 
 export function bytes(text: string): number {
   return new TextEncoder().encode(text).length;
@@ -53,6 +53,7 @@ const priorities = [
   'Correction',
   'Open question',
   'Disputed',
+  'Replacement unverified',
   'Needs review',
   'Affected file',
   'Rejected',
@@ -103,13 +104,32 @@ function item(kind: string, body: string, line: ObsLine, number: number, id: str
 }
 
 /** Only observations of this note. No source bodies, session evidence or linked notes. */
-export function handoff(note: NoteView, day: string, filter: string, budget: number) {
+export function handoff(
+  note: NoteView,
+  day: string,
+  filter: string,
+  budget: number,
+  historical = false,
+) {
   const observations = note.rows.filter((row) => row.kind === 'observation');
-  const starts = new Map(observations.map(({ line }) => [line.loc.line_id, line.valid?.from]));
-  const startOf = (loc: NoteLoc) => (belongs(loc, note) ? starts.get(loc.line_id) : undefined);
-  const current = observations.filter(
-    ({ line, raw }) => holdsOn(line, day) && !replacedCount(line, day, { raw, startOf }),
-  );
+  const byId = new Map(observations.map(({ line }) => [line.loc.line_id, line]));
+  const unverified = new Set<ObsLine>();
+  const current = observations.filter(({ line, raw }) => {
+    if (!line.superseded_by?.length) return holdsOn(line, day);
+    if (line.valid && line.valid.from > day) return false;
+    // valid.to may come from an inference. Only an explicit end or a dated,
+    // stated replacement in this note can close an objection with certainty.
+    const end = raw && parseLine(raw).effective?.to;
+    if (end && end <= day) return false;
+    for (const loc of line.superseded_by) {
+      const newer = belongs(loc, note) ? byId.get(loc.line_id) : undefined;
+      const start = newer?.valid?.from ?? (!end ? line.valid?.to : undefined);
+      if (start && start > day) continue;
+      if (newer?.valid && newer.provenance === 'stated') return false;
+      unverified.add(line);
+    }
+    return true;
+  });
   // A filter or a small budget must never hide an objection and promote its target.
   const disputed = new Set<string>();
   for (const { line } of current) {
@@ -123,31 +143,51 @@ export function handoff(note: NoteView, day: string, filter: string, budget: num
   let filtered = 0;
   let unresolved = 0;
   for (const { line, raw, number } of current) {
-    if (!raw || !line.loc.line_id) continue;
+    if (!raw || !line.loc.line_id || (historical && !holdsOn(line, day))) continue;
     const body = lineBody(raw);
     if (!body.toLowerCase().includes(match)) {
       filtered++;
       continue;
     }
-    const kind = label(line, disputed);
+    const kind = unverified.has(line) ? 'Replacement unverified' : label(line, disputed);
     if (!kind || !body) continue;
-    if (['Open question', 'Disputed', 'Needs review', 'Unconfirmed'].includes(kind)) unresolved++;
+    if (
+      [
+        'Open question',
+        'Disputed',
+        'Needs review',
+        'Unconfirmed',
+        'Replacement unverified',
+      ].includes(kind)
+    )
+      unresolved++;
     items.push({
+      kind,
       rank: priorities.indexOf(kind),
       text: item(kind, body, line, number, line.loc.line_id),
     });
   }
   items.sort((a, b) => a.rank - b.rank);
 
-  const heading = `# Resume ${quote(`${note.vault ?? ''}/${note.path}`)} · ${day}\n${quote(note.checksum)}\n\n`;
+  const heading = `# Resume ${quote(`${note.vault ?? ''}/${note.path}`)} · ${day}\n${quote(note.checksum)}\n\nThis note only. No linked notes, source bodies or session history.\n\n`;
   const other = current.length - filtered - items.length;
-  const summary = (included: number) =>
-    `\nUnresolved: ${unresolved}. Omitted at generation: ${observations.length - current.length} replaced or outside date, ${filtered} filtered, ${other} other or incomplete, ${items.length - included} over budget.`;
+  const remaining = new Map<string, number>();
+  for (const { kind } of items) remaining.set(kind, (remaining.get(kind) ?? 0) + 1);
+  const summary = (included: number) => {
+    const omitted = [...remaining].filter(([, count]) => count).map(([kind]) => kind);
+    const kinds = omitted.length ? ` (${omitted.join(', ')})` : '';
+    return `\nUnresolved: ${unresolved}. Omitted at generation: ${observations.length - current.length} replaced or outside date, ${filtered} filtered, ${other} other or incomplete, ${items.length - included} over budget${kinds}.`;
+  };
   let size = bytes(heading);
   const included: string[] = [];
-  for (const { text } of items) {
+  for (const { kind, text } of items) {
     const cost = bytes(text);
-    if (size + cost + bytes(summary(included.length + 1)) > budget) continue;
+    const count = remaining.get(kind) ?? 0;
+    remaining.set(kind, count - 1);
+    if (size + cost + bytes(summary(included.length + 1)) > budget) {
+      remaining.set(kind, count);
+      continue;
+    }
     included.push(text);
     size += cost;
   }

@@ -24,7 +24,11 @@ test('Resume carries the selected project across clients without the transcript'
   async function resume(root: string, vault: string, note: string, check: () => Promise<void>) {
     const server = await startUi(root, 'person:alice');
     try {
-      await open(page, server, `/inspect?${new URLSearchParams({ vault, note }).toString()}`);
+      await open(
+        page,
+        server,
+        `/inspect?${new URLSearchParams({ vault, note, as_of: '2026-12-10' }).toString()}`,
+      );
       await page.getByRole('button', { name: 'Resume' }).click();
       await check();
     } finally {
@@ -60,6 +64,13 @@ test('Resume carries the selected project across clients without the transcript'
       expect(text).toMatch(/Unconfirmed.*hunch.*certificates/);
       expect(text).toMatch(/Next action.*rehearse the rollback/);
       expect(text).not.toMatch(/Thursday|Spruce|forty hours/);
+      const id = /Next action.*\n.*#\^([a-f0-9]{12})/.exec(text)?.[1];
+      expect(id).toBeTruthy();
+      await page.getByRole('option', { name: /rehearse the rollback/ }).click();
+      const panel = page.getByRole('complementary', { name: 'Why this line' });
+      await expect(panel.getByRole('blockquote')).toContainText('rehearse the rollback');
+      await panel.getByText('Technical details').click();
+      await expect(panel.getByText(id ?? '', { exact: true })).toBeVisible();
     });
 
     await resume(fixture('eval/context_cost'), 'org', 'handoffs/export-service.md', async () => {

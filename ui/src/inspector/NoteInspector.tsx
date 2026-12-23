@@ -36,7 +36,7 @@ import { optionId, provisionalId, type ProvisionalRow } from './ids';
 import { LineList } from './LineList';
 import { LineageDrawer } from './LineageDrawer';
 import { Resume } from './Resume';
-import { complete } from './resume';
+import { complete } from './resume-draft';
 import { WhyPanel } from './WhyPanel';
 import { noteTicks } from './ticks';
 import { useAsOf } from './useAsOf';
@@ -730,9 +730,10 @@ export function NoteInspector({
           </header>
 
           <Resume
-            key={JSON.stringify([note.vault, note.path, note.checksum, day])}
+            key={JSON.stringify([note.vault, note.path, note.checksum, day, !!asOf])}
             note={note}
             day={day.slice(0, 10)}
+            historical={!!asOf}
             ready={
               !query.busy &&
               !query.error &&

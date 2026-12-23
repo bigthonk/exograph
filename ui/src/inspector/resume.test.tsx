@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { RouterProvider, createMemoryRouter } from 'react-router';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 
 import { ROUTES } from '../app/router';
 import { SessionProvider } from '../app/session';
@@ -9,7 +9,7 @@ import { buildNote } from '../provenance';
 import { NOTE, NOTE_READ, VAULT, noteLoc, obsLine, scriptedClient } from '../provenance/testing';
 import { SESSION } from '../test/fixtures';
 import { ThemeProvider } from '../theme/theme';
-import { bytes, complete, handoff } from './resume';
+import { bytes, complete, handoff } from './resume-draft';
 
 it('lets a read-only client edit and copy just the displayed handoff', async () => {
   const user = userEvent.setup();
@@ -41,6 +41,15 @@ it('lets a read-only client edit and copy just the displayed handoff', async () 
   ).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Copy Markdown' }));
   expect(await navigator.clipboard.readText()).toBe(edited);
+  await user.type(editor, 'jkcsen');
+  expect(editor.value).toContain('jkcsen');
+  const limit = screen.getByLabelText('Budget in bytes');
+  fireEvent.change(limit, { target: { value: '-1' } });
+  expect(screen.getByRole('button', { name: 'Copy Markdown' })).toBeDisabled();
+  fireEvent.change(limit, { target: { value: '4096' } });
+  vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new Error('Denied'));
+  await user.click(screen.getByRole('button', { name: 'Copy Markdown' }));
+  expect(await screen.findByText(/Clipboard unavailable/)).toBeVisible();
   expect(client.calls).toEqual([
     { tool: 'read', args: { vault: VAULT, note: NOTE, verbosity: 'detailed' } },
   ]);
@@ -56,6 +65,7 @@ if (!note) throw new Error('Missing fixture note');
 
 it('requires complete reads in one vault, note and revision', () => {
   expect(complete(note, [NOTE_READ])).toBe(true);
+  expect(complete(note, [{ ...NOTE_READ, truncated: true }, NOTE_READ])).toBe(true);
   expect(complete(note, [{ ...NOTE_READ, truncated: true }])).toBe(false);
   expect(complete(note, [{ ...NOTE_READ, cut: true }])).toBe(false);
   for (const loc of [
@@ -66,6 +76,76 @@ it('requires complete reads in one vault, note and revision', () => {
     expect(complete(note, [{ ...NOTE_READ, loc, truncated: true }, NOTE_READ])).toBe(false);
     expect(complete(note, [{ ...NOTE_READ, lines: [obsLine({ loc })] }])).toBe(false);
   }
+});
+
+it('does not let a guessed replacement settle a dispute or silently hide a statement', () => {
+  const valid = { from: '2026-01-01', to: '2026-02-01' };
+  const superseded_by = [noteLoc(4, 'd')];
+  const project = buildNote([
+    {
+      ...NOTE_READ,
+      text: [
+        '- [decision] Release on Friday #stated',
+        '- [contradiction] Venue closed #stated',
+        '- [decision] Use the annex #stated',
+        '- [supersedes] Venue reopened #hunch',
+      ].join('\n'),
+      lines: [
+        obsLine({ loc: noteLoc(1, 'a'), category: 'decision', valid: { from: valid.from } }),
+        obsLine({
+          loc: noteLoc(2, 'b'),
+          category: 'contradiction',
+          valid,
+          superseded_by,
+          pointers: [{ type: 'contradicts', target: NOTE, line_id: 'a', resolved: true }],
+        }),
+        obsLine({ loc: noteLoc(3, 'c'), category: 'decision', valid, superseded_by }),
+        obsLine({
+          loc: noteLoc(4, 'd'),
+          category: 'supersedes',
+          provenance: 'hunch',
+          valid: { from: valid.to },
+          pointers: ['b', 'c'].map((line_id) => ({
+            type: 'supersedes',
+            target: NOTE,
+            line_id,
+            resolved: true,
+          })),
+        }),
+      ],
+    },
+  ]);
+  if (!project) throw new Error('Missing project');
+  const { markdown } = handoff(project, '2026-03-01', '', 4096);
+  expect(markdown).toMatch(/Disputed.*Friday/);
+  expect(markdown).toMatch(/Replacement unverified.*annex/);
+  expect(markdown).toMatch(/Unconfirmed.*hunch.*reopened/);
+  expect(markdown).not.toContain('**Decision**');
+  const past = handoff(project, '2026-02-10', '', 4096, true);
+  expect(past.markdown).toMatch(/Disputed.*Friday/);
+  expect(past.markdown).not.toMatch(/annex|Venue closed/);
+});
+
+it('respects explicit ends and never imports a replacement from another note', () => {
+  const project = buildNote([
+    {
+      ...NOTE_READ,
+      text: '- [decision] @effective[2026-01-01,2026-03-01) Use the hall #stated',
+      lines: [
+        obsLine({
+          loc: noteLoc(1, 'a'),
+          category: 'decision',
+          valid: { from: '2026-01-01', to: '2026-03-01' },
+          superseded_by: [noteLoc(4, 'd', VAULT, 'outside.md')],
+        }),
+      ],
+    },
+  ]);
+  if (!project) throw new Error('Missing project');
+  const draft = handoff(project, '2026-02-01', '', 4096);
+  expect(draft.markdown).toContain('Replacement unverified');
+  expect(draft.markdown).not.toContain('outside.md');
+  expect(handoff(project, '2026-03-01', '', 4096).markdown).toBe('');
 });
 
 it('keeps objections even when their wording is filtered, and never acts on a guess', () => {

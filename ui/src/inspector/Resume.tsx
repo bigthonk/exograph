@@ -2,11 +2,19 @@ import { useId, useMemo, useState } from 'react';
 
 import { Button } from '../components/Button';
 import type { NoteView } from '../provenance';
-import { bytes, handoff } from './resume';
+import { bytes, handoff } from './resume-draft';
 
 const input = 'rounded-md border border-line-control bg-surface px-2 py-1 text-md text-fg';
 
-export function Resume({ note, day, ready }: { note: NoteView; day: string; ready: boolean }) {
+interface Props {
+  note: NoteView;
+  day: string;
+  historical: boolean;
+  ready: boolean;
+}
+
+export function Resume(props: Props) {
+  const { ready } = props;
   // Defer generation until first use, then keep edits when folded.
   const [open, setOpen] = useState<boolean>();
   const id = useId();
@@ -16,25 +24,28 @@ export function Resume({ note, day, ready }: { note: NoteView; day: string; read
         <Button
           aria-expanded={open ?? false}
           aria-controls={id}
-          disabled={!ready}
-          onClick={() => setOpen(!open)}
+          aria-disabled={!ready || undefined}
+          aria-describedby={`${id}-reason`}
+          onClick={() => {
+            if (ready) setOpen(!open);
+          }}
         >
           Resume
         </Button>
-        <span className="text-sm text-fg-muted">
+        <span id={`${id}-reason`} className="text-sm text-fg-muted">
           {ready
             ? 'Create a handoff from this note'
             : 'Resume needs a complete, consistent read of this note.'}
         </span>
       </div>
-      <div id={id} hidden={!open}>
-        {ready && open !== undefined ? <Editor note={note} day={day} /> : null}
+      <div id={id} hidden={!open || !ready}>
+        {open !== undefined ? <Editor {...props} /> : null}
       </div>
     </div>
   );
 }
 
-function Editor({ note, day }: { note: NoteView; day: string }) {
+function Editor({ note, day, historical, ready }: Props) {
   const [limit, setLimit] = useState('4096');
   const [filter, setFilter] = useState('');
   const [edit, setEdit] = useState<string>();
@@ -42,8 +53,11 @@ function Editor({ note, day }: { note: NoteView; day: string }) {
   const budget = Number(limit);
   const valid = Number.isInteger(budget) && budget >= 256 && budget <= 65536;
   const { markdown, report } = useMemo(
-    () => handoff(note, day, filter, valid ? budget : 0),
-    [note, day, filter, valid, budget],
+    () =>
+      ready
+        ? handoff(note, day, filter, valid ? budget : 0, historical)
+        : { markdown: '', report: '' },
+    [note, day, filter, valid, budget, ready, historical],
   );
   const text = edit ?? markdown;
   const size = bytes(text);
@@ -57,6 +71,7 @@ function Editor({ note, day }: { note: NoteView; day: string }) {
     }
   }
 
+  if (!ready) return null;
   return (
     <section aria-label="Resume project" className="mt-4 space-y-3 text-sm text-fg-muted">
       <p>
@@ -135,7 +150,7 @@ function Editor({ note, day }: { note: NoteView; day: string }) {
             Reset draft
           </Button>
         ) : null}
-        <span aria-live="polite">
+        <span>
           {size} / {limit} bytes {valid && size > budget ? '· Over budget' : ''}
         </span>
       </div>
