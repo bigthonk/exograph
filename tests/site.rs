@@ -1,7 +1,7 @@
 //! The project website in `site/`, checked as files: what it shows is what the program
 //! writes, every link leads somewhere, it can reach nothing but its own files, and it stays
 //! light. No network and no browser. `site/demo/` has its own owner and its own checks; here
-//! it only has to exist.
+//! it only has to exist, and the repository's README has to say how a visitor reaches it.
 #![cfg(unix)]
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -361,6 +361,160 @@ fn every_link_leads_somewhere() {
         root().join("site/demo/index.html").is_file(),
         "the page links to demo/, and site/demo/index.html is missing"
     );
+}
+
+/// What GitHub names the section under a Markdown heading: lower case, spaces to hyphens,
+/// other punctuation dropped.
+fn slug(heading: &str) -> String {
+    heading
+        .trim()
+        .to_lowercase()
+        .chars()
+        .filter_map(|c| match c {
+            ' ' => Some('-'),
+            c if c.is_alphanumeric() || c == '-' || c == '_' => Some(c),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The lines of a Markdown file that are not inside a fenced block.
+fn prose(markdown: &str) -> Vec<&str> {
+    let mut fenced = false;
+    markdown
+        .lines()
+        .filter(|line| {
+            let fence = line.trim_start().starts_with("```");
+            fenced ^= fence;
+            !fenced && !fence
+        })
+        .collect()
+}
+
+/// The sections of a Markdown file, as `slug` names them.
+fn sections(markdown: &str) -> Vec<String> {
+    prose(markdown)
+        .iter()
+        .filter(|line| line.starts_with('#'))
+        .map(|line| slug(line.trim_start_matches('#')))
+        .collect()
+}
+
+/// The targets of the links in a Markdown file. Those to its own sections, to files and to
+/// sections of other Markdown files lead somewhere; those to other sites are not followed.
+fn links_that_lead_somewhere(rel: &str) -> Vec<String> {
+    let text = read(rel);
+    let dir = root().join(rel).parent().unwrap().to_path_buf();
+    let own = sections(&text);
+    let mut links = Vec::new();
+    for line in prose(&text) {
+        let mut rest = line;
+        while let Some(at) = rest.find("](") {
+            rest = &rest[at + 2..];
+            let end = rest
+                .find(')')
+                .unwrap_or_else(|| panic!("{rel}: a link does not end: {line}"));
+            links.push(rest[..end].to_string());
+            rest = &rest[end..];
+        }
+    }
+    for link in links.iter().filter(|link| !link.contains("://")) {
+        let (file, section) = link.split_once('#').unwrap_or((link, ""));
+        let target = dir.join(file);
+        assert!(
+            file.is_empty() || target.exists(),
+            "{rel}: no file for {link}"
+        );
+        let found = if section.is_empty() {
+            true
+        } else if file.is_empty() {
+            own.iter().any(|s| s == section)
+        } else if file.ends_with(".md") {
+            let other = std::fs::read_to_string(&target).unwrap();
+            sections(&other).iter().any(|s| s == section)
+        } else {
+            true
+        };
+        assert!(found, "{rel}: no section for {link}");
+    }
+    links
+}
+
+/// The pages that send a reader to the browser demo.
+const GUIDES: [&str; 3] = ["README.md", "docs/GUIDE.md", "demo/README.md"];
+
+/// The sentence of `site/README.md` that says the site is not served anywhere. The tests
+/// below take the site for deployed when it is gone, and quote it in the failures that
+/// turn on that.
+const NOT_DEPLOYED: &str = "Nothing here is deployed yet.";
+
+fn nothing_is_deployed() -> bool {
+    let about = read("site/README.md");
+    let folded = about.split_whitespace().collect::<Vec<_>>().join(" ");
+    folded.contains(NOT_DEPLOYED)
+}
+
+#[test]
+fn the_links_of_the_readme_and_the_guides_lead_somewhere() {
+    for rel in GUIDES {
+        let links = links_that_lead_somewhere(rel);
+        assert!(!links.is_empty(), "{rel}: no links found");
+        // The address the site is to have answers nothing until the site is served there.
+        let site = BASE.trim_end_matches('/');
+        assert!(
+            !nothing_is_deployed() || !read(rel).contains(site),
+            "{rel} links to {site}, and site/README.md says \"{NOT_DEPLOYED}\""
+        );
+    }
+}
+
+/// Most visitors arrive at the repository's README, not at this site. It offers the browser
+/// demo only as it can be reached, in its opening lines or in a section that those link to.
+/// While `site/README.md` says that nothing is deployed, that is `site/demo/index.html` in a
+/// copy of the repository. Once the site is served, it is a link to `demo/` there, and the
+/// README no longer says that the page is not hosted.
+#[test]
+fn the_readme_leads_to_the_demo_as_it_can_be_reached() {
+    let readme = read("README.md");
+    let lines = prose(&readme);
+    let heads: Vec<usize> = (0..lines.len())
+        .filter(|&i| lines[i].starts_with("## "))
+        .collect();
+    let opening = lines[..heads[0]].join("\n");
+    let offers = |what: &str| {
+        opening.contains(what)
+            || heads.iter().enumerate().any(|(n, &at)| {
+                let end = heads.get(n + 1).copied().unwrap_or(lines.len());
+                lines[at..end].join("\n").contains(what)
+                    && opening.contains(&format!("](#{})", slug(&lines[at][3..])))
+            })
+    };
+    if nothing_is_deployed() {
+        assert!(
+            root().join("site/demo/index.html").is_file(),
+            "site/demo/index.html is missing"
+        );
+        assert!(
+            offers("site/demo/index.html"),
+            "neither the README's opening lines nor a section they link to names \
+             site/demo/index.html, the demo that needs no install"
+        );
+    } else {
+        let hosted = format!("]({BASE}demo/)");
+        assert!(
+            offers(&hosted),
+            "site/README.md no longer says \"{NOT_DEPLOYED}\", and neither the README's \
+             opening lines nor a section they link to has a link to {BASE}demo/"
+        );
+        let folded = readme.split_whitespace().collect::<Vec<_>>().join(" ");
+        for stale in ["not hosted anywhere yet", "not hosted either"] {
+            assert!(
+                !folded.contains(stale),
+                "site/README.md no longer says \"{NOT_DEPLOYED}\", and the README says \
+                 \"{stale}\""
+            );
+        }
+    }
 }
 
 /// The public site never connects to an Exograph on the visitor's machine, asks for nothing

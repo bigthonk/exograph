@@ -35,6 +35,9 @@ installed. Windows is not supported yet.
 With Rust 1.100 or later and a C compiler, `cargo install exograph` builds it instead,
 and `cargo binstall exograph` fetches the prebuilt binary.
 
+To see a handoff before you install anything, open `site/demo/index.html` from a copy of
+this repository ([how](../README.md#try-a-handoff-without-installing)).
+
 ## Set up for one person
 
 If the installer said `~/.local/bin` is not on your `PATH`, run the line it printed. A line
