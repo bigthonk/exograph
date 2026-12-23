@@ -347,11 +347,26 @@ class Destination(Root):
         shown = preview(self.root, DRAFT)
         self.assertEqual((shown.ok, shown.request), (False, None))
         self.assertIn("would grow past", shown.blocks[0])
+        # A note without the heading the line goes under: the server would add it, and
+        # a heading can become the note's title.
+        note.write_bytes(kept.replace(b"## Observations\n", b"## Notes\n"))
+        shown = preview(self.root, DRAFT)
+        self.assertEqual((shown.ok, shown.request, shown.destination), (False, None, None))
+        self.assertIn("## Observations", shown.blocks[0])
         note.write_bytes(kept)
-        # A line longer than the server writes.
-        shown = preview(self.root, dataclasses.replace(DRAFT, category="a" * P.MAX_LINE_BYTES))
-        self.assertEqual((shown.ok, shown.request), (False, None))
-        self.assertIn("bytes long", shown.blocks[0])
+        self.assertEqual(preview(self.root, DRAFT).line, LINE)
+        # A vault whose `sources` is a link, or is spelled another way beside the real one.
+        team = self.root / "vaults" / TEAM
+        for name, make in (("sources", lambda path: path.symlink_to(team / "projects")),
+                           ("Sources", lambda path: path.mkdir()),
+                           ("sources", lambda path: path.write_text("a file\n"))):
+            make(team / name)
+            shown = preview(self.root, DRAFT)
+            self.assertEqual((shown.ok, shown.request), (False, None), name)
+            self.assertIn("under the name sources", shown.blocks[0])
+            (team / name).rmdir() if (team / name).is_dir() and not (
+                team / name).is_symlink() else (team / name).unlink()
+        (team / "sources").mkdir()
         self.assertEqual(preview(self.root, DRAFT).line, LINE)
 
     def test_an_author_record_already_in_the_vault_must_be_the_sharers(self):
@@ -403,9 +418,27 @@ class Destination(Root):
             file.write_bytes((kept or b"# Note\n\n") + text.encode())
             shown = preview(self.root, DRAFT)
             self.assertEqual((shown.ok, shown.request, shown.line), (False, None, None), path)
-            self.assertIn("already holds this exact line, or a pointer at its id", shown.blocks[0])
+            self.assertIn("already holds this exact line", shown.blocks[0])
             file.write_bytes(kept) if kept is not None else file.unlink()
         self.assertEqual(preview(self.root, DRAFT).line, LINE)
+        # A line that was written once and then removed by hand is still in the write
+        # log, and the server would serve a new copy with the first write's id.
+        log = team / ".exograph/writes/2026-12/0123456789ab.jsonl"
+        log.parent.mkdir(parents=True)
+        log.write_text(json.dumps({"v": 1, "id": "0123456789ab.1", "lines": ["- [a] x"]}) + "\n")
+        self.assertEqual(preview(self.root, DRAFT).line, LINE)
+        log.write_text(json.dumps({"v": 1, "id": "0123456789ab.1", "lines": [LINE]}) + "\n")
+        shown = preview(self.root, DRAFT)
+        self.assertEqual((shown.ok, shown.request), (False, None))
+        self.assertIn("in its write log", shown.blocks[0])
+        log.unlink()
+        log.parent.rmdir()
+        log.parent.symlink_to(team / "projects", target_is_directory=True)
+        self.assertEqual(preview(self.root, DRAFT).line, LINE, "a linked month is not read")
+        log.parent.unlink()
+        log.parent.parent.rmdir()
+        log.parent.parent.write_text("not a directory\n")
+        self.assertFalse(preview(self.root, DRAFT).ok)
 
     def test_a_note_the_server_does_not_index_is_no_destination(self):
         big = self.root / "vaults" / TEAM / "big.md"
@@ -529,9 +562,21 @@ class Selection(Root):
         self.assertNotIn("later.md", crossing(shown))
         self.assertEqual(preview(self.root, dataclasses.replace(DRAFT, line=CONCERN)).warnings, [])
 
+    def test_a_file_whose_name_is_not_utf8_is_no_note(self):
+        # The server's walk leaves such a name out, so nothing in the file counts.
+        odd = os.fsencode(self.root / "vaults/person/alice") + b"/odd\xff.md"
+        try:
+            with open(odd, "wb") as file:
+                file.write(f"See [[Peregrine#^{BLUE}]]\n".encode())
+        except OSError:
+            self.skipTest("this file system keeps no such name")
+        shown = preview(self.root, DRAFT)
+        self.assertEqual((shown.warnings, shown.line), ([], LINE))
+        json.dumps(dataclasses.asdict(shown)).encode("utf-8")
+
     def test_a_line_that_replaces_another_points_at_a_line_of_the_team(self):
         # `supersedes` without a pointer is written by the server and replaces nothing.
-        for category in ("supersedes", "superseded", "endorsed", "contradiction"):
+        for category in ("supersedes", "superseded"):
             shown = with_text("Exports go through the amber queue", category=category)
             self.assertEqual((shown.ok, shown.request), (False, None))
             self.assertIn("point at no line of team/platform", shown.blocks[0])
@@ -688,6 +733,28 @@ class Words(unittest.TestCase):
             self.assertEqual((shown.ok, shown.request, shown.author), (False, None, None), client)
             self.assertIn("client's name", shown.blocks[0])
         self.assertTrue(preview(FIXTURE, dataclasses.replace(DRAFT, client="Tool_2/v1.0-rc " + "x" * 185)).ok)
+
+    def test_a_record_is_matched_as_the_server_writes_it(self):
+        # A value YAML would read as a word or a number is written in quotes.
+        for value, written in (("fe6f4814", "fe6f4814"), ("share-preview 1", "share-preview 1"),
+                               ("null", '"null"'), ("True", '"True"'), ("off", '"off"'),
+                               ("12345678", '"12345678"'), ("123e4567", '"123e4567"'),
+                               ("1.5", '"1.5"'), ("5.", '"5."'), ("inf", '"inf"'),
+                               ("NaN", '"NaN"'), ("1e", "1e"), ("0x10", "0x10"),
+                               ("1_0", "1_0"), ("v1.5", "v1.5")):
+            self.assertEqual(P.scalar(value), written)
+        with tempfile.TemporaryDirectory(prefix="exograph-sharing-") as directory:
+            root = Path(directory) / "root"
+            shutil.copytree(FIXTURE, root)
+            draft = dataclasses.replace(DRAFT, client="null")
+            author = preview(root, draft).author
+            record = root / "vaults" / TEAM / ".exograph/authors" / (author["id"] + ".md")
+            head = P.record_of(author)
+            self.assertIn('harness: "null"\n', head)
+            record.write_text(head + "created: 2026-12-01\n---\n")
+            self.assertTrue(preview(root, draft).ok)
+            record.write_text(head.replace('"null"', "null") + "created: 2026-12-01\n---\n")
+            self.assertFalse(preview(root, draft).ok)
         unnamed = preview(FIXTURE, dataclasses.replace(DRAFT, client=None))
         self.assertIn("a client that reports no name", P.render(unnamed))
         self.assertNotIn("harness", unnamed.author)
@@ -699,9 +766,18 @@ class Words(unittest.TestCase):
             shown = preview(FIXTURE, dataclasses.replace(DRAFT, where=where))
             self.assertEqual((shown.ok, shown.request), (False, None), repr(where))
 
-    def test_the_category_is_one_the_server_writes(self):
-        for category in ("Bad", "two words", "x", "-a"):
-            self.assertFalse(with_text("Exports", category=category).ok, category)
+    def test_the_category_is_one_the_sharers_word_is_evidence_for(self):
+        # The unsourced marker is "only for a rule or decision the owner states directly"
+        # (tools-v2.json). The server writes it under any category; the prototype does not.
+        for category in ("decision", "rule"):
+            self.assertTrue(with_text("Exports", category=category).ok, category)
+        pointer = f"Exports [[projects/peregrine#^{TEAM_LINE}]]"
+        for category in ("status", "fact", "concern", "endorsed", "contradiction", "Bad",
+                         "two words", "x", "-a", "Decision", "decision "):
+            for words in ("Exports", pointer):
+                shown = with_text(words, category=category)
+                self.assertEqual((shown.ok, shown.request), (False, None), category)
+                self.assertIn("shares a decision, a rule", shown.blocks[0])
         shown = with_text(f"Exports [[projects/peregrine#^{TEAM_LINE}]]", category="superseded")
         self.assertEqual(shown.request["observations"][0]["category"], "supersedes")
         self.assertTrue(shown.line.startswith("- [supersedes] Exports [[projects/"))

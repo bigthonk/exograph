@@ -56,12 +56,13 @@ DATE = r"[0-9]{4}(?:-[0-9]{2}(?:-[0-9]{2})?)?"
 SPACE = (" \t\n\x0b\x0c\r\x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007"
          "\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000")
 
-CATEGORY = r"[a-z][a-z0-9_-]*"
 # A client name the server keeps as typed, and writes into a record without quoting.
 CLIENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._/-]{0,199}")
 WIKI = re.compile(r"\[\[([^\[\]]+)\]\]")
-# Categories whose pointer is a review of the line pointed at (contract 4.4).
-REVIEWS = ("endorsed", "supersedes", "contradiction")
+# What a share may be. Its only evidence is the sharer's word for where it was decided,
+# the unsourced marker, which the tool keeps "for a rule or decision the owner states
+# directly" (docs/contract/tools-v2.json). The server writes it under any category.
+SHARED = ("decision", "rule", "supersedes")
 SEGMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]*")
 # What the server writes itself, or reads as evidence, and so what the words and the
 # "where" of a share may not hold. The list is wider than the server's own.
@@ -107,8 +108,8 @@ def afterwards(vault):
         "shared line with a second share that supersedes it.",
         leaving + " What they were served before stays with them.",
         "If you leave the organisation, the line stays, with you as its author. New "
-        f"sessions of yours are refused. {members} can supersede the line. Nobody reaches "
-        "your private note.",
+        f"sessions of yours are refused. {members} can supersede the line. No new "
+        "session of anyone reaches your private note.",
         "A local server that was already running, a reader's or yours, goes on reading and "
         "writing until it is closed.",
     ]
@@ -201,6 +202,15 @@ def directory_of(root, *names):
     return directory
 
 
+def well_named(name):
+    """Whether a file name is UTF-8, as the names the server's walk keeps."""
+    try:
+        name.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def read_file(entry):
     with os.fdopen(os.open(entry.path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as file:
         return file.read()
@@ -218,7 +228,7 @@ def notes_of(root, vault):
         try:
             with os.scandir(directory) as entries:
                 for entry in entries:
-                    if entry.is_symlink():
+                    if entry.is_symlink() or not well_named(entry.name):
                         continue
                     if entry.is_dir(follow_symlinks=False):
                         if not entry.name.startswith("."):
@@ -249,11 +259,11 @@ def category_of(line):
     return category
 
 
-def observations(data):
-    """(line number, line) of the observation lines of a derived note, or None when this
-    prototype does not read the note as the server would. Frontmatter is the server's
-    (`frontmatter::parse`). The server's rules for fenced code are not written again:
-    a note with a line that starts a fence is not read at all."""
+def lines_of(data):
+    """(line number, line) of the lines of a derived note after its frontmatter, or None
+    when this prototype does not read the note as the server would. Frontmatter is the
+    server's (`frontmatter::parse`). The server's rules for fenced code are not written
+    again: a note with a line that starts a fence is not read at all."""
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
@@ -266,8 +276,13 @@ def observations(data):
         start = 0 if end is None else end + 1
     if any(line.lstrip(SPACE).startswith(("```", "~~~")) for line in lines[start:]):
         return None
-    return [(number, line) for number, line in enumerate(lines[start:], start + 1)
-            if category_of(line)]
+    return list(enumerate(lines[start:], start + 1))
+
+
+def observations(data):
+    """(line number, line) of the observation lines of a derived note, or None."""
+    lines = lines_of(data)
+    return lines and [(number, line) for number, line in lines if category_of(line)]
 
 
 def hard_to_see(char):
@@ -367,15 +382,27 @@ def author_of(sharer, client):
     return dict(record, id=author_id(record))
 
 
+def scalar(value):
+    """A value as the server writes it in a record (`write_scalar` in
+    src/vault/frontmatter.rs), for an id or a client name held to `CLIENT`: plain,
+    or in double quotes when YAML would read the plain form as something else, a word
+    such as `null` or a number such as `12345678` or `123e4567`."""
+    number = re.fullmatch(r"[+-]?(?:inf|infinity|nan|(?:[0-9]+\.?[0-9]*|\.[0-9]+)"
+                          r"(?:e[+-]?[0-9]+)?)", value, re.IGNORECASE | re.ASCII)
+    plain = (value.lower() not in ("null", "true", "false", "yes", "no", "on", "off")
+             and not number and ": " not in value and " #" not in value
+             and not value.endswith(":"))
+    return value if plain else f'"{value}"'
+
+
 def record_of(author):
-    """The record file the server writes for this author, up to its `created` day. The
-    client's name is held to `CLIENT`, so no value needs quoting as YAML or reads as
-    anything but itself."""
-    lines = ["---", "type: author", f"id: {author['id']}", f"kind: {author['kind']}",
+    """The record file the server writes for this author, up to its `created` day."""
+    lines = ["---", "type: author", f"id: {scalar(author['id'])}", f"kind: {author['kind']}",
              f"actor: {author['actor']}", f"chain: {' > '.join(author['chain'])}",
              f"identity_trust: {author['identity_trust']}"]
     if "harness" in author:
-        lines += [f"harness: {author['harness']}", f"harness_trust: {author['harness_trust']}"]
+        lines += [f"harness: {scalar(author['harness'])}",
+                  f"harness_trust: {author['harness_trust']}"]
     return "\n".join(lines) + "\n"
 
 
@@ -427,6 +454,30 @@ def check_record(root, vault, author):
     except OSError:
         mine = False
     return [] if mine else refusal
+
+
+def logged(root, vault, written):
+    """Whether the vault's write log holds this exact line. The server gives a line to
+    the earliest write that claims it, so a line that was written once, removed by hand
+    and written again would be served with the first write's id and read-set."""
+    held = directory_of(root, "vaults", *vault.split("/"))
+    for name in (".exograph", "writes"):
+        if held is not None and listed(held, name) is None:
+            return False  # No log yet.
+        held = held and directory_of(held, name)
+    if held is None:
+        return True  # No vault, or a link or a file where the server keeps a directory.
+    forms = {json.dumps(written, ensure_ascii=flag)[1:-1].encode() for flag in (True, False)}
+    try:
+        with os.scandir(held) as months:
+            for month in [entry for entry in months if entry.is_dir(follow_symlinks=False)]:
+                with os.scandir(month.path) as files:
+                    for file in files:
+                        if any(form in read_file(file) for form in forms):
+                            return True
+    except OSError:
+        return True
+    return False
 
 
 def tokens_in(what, value):
@@ -526,8 +577,18 @@ def preview(root, draft):
         # The server writes the line where the note's own lines are, and refuses when
         # that is inside a fence.
         result.blocks.append(f"{draft.to_note}: {UNREADABLE}")
+    elif "## Observations" not in [line for _, line in lines_of(team_notes[draft.to_note])]:
+        # The server would add the heading, which can become the note's title and so
+        # change what a link elsewhere in the vault opens.
+        result.blocks.append(f"{draft.to_note} has no line `## Observations` for the "
+                             "share to go under")
     else:
         result.destination = {"vault": vault, "note": draft.to_note}
+    sources, clash = spelled(directory_of(root, "vaults", *vault.split("/")), "sources")
+    if clash or (sources is not None and (sources.is_symlink()
+                                          or not sources.is_dir(follow_symlinks=False))):
+        result.blocks.append(f"what {vault} holds under the name sources is not one plain "
+                             "directory: the server may refuse to write beside it")
 
     # The words, and what they would open for the team.
     text, category = draft.text, draft.category
@@ -545,12 +606,15 @@ def preview(root, draft):
             result.blocks.append(
                 f"{link['link']} is not the path of a note, or a line, that {vault} holds: "
                 "say it in plain words, leave it out, or link by the note's path")
-    if not re.fullmatch(CATEGORY, category) or category == "x":
-        result.blocks.append(f"category {category!r} is not one the server writes")
     category = "supersedes" if category == "superseded" else category
-    if category in REVIEWS and not pointed_at:
+    if category not in SHARED:
         result.blocks.append(
-            f"a line of category {category} is about the line it points at, and these "
+            f"category {category!r}: this prototype shares a decision, a rule, or a line "
+            "that supersedes one. The share's only evidence is your word for where it was "
+            "decided, which the tool keeps for a rule or decision you state yourself")
+    if category == "supersedes" and not pointed_at:
+        result.blocks.append(
+            "a line of category supersedes replaces the line it points at, and these "
             f"words point at no line of {vault}: point at the team's line "
             "([[path of the note#^line id]]), or choose another category")
     where = draft.where.strip(SPACE) if draft.where is not None else None
@@ -582,11 +646,12 @@ def preview(root, draft):
     # A line the vault already holds, or already points at, would be the same line to
     # every pointer (contract 4.4): shared again, it has whatever was said about it.
     body, pointer = written[2:].encode(), b"#^" + line_id(written).encode()
-    if any(body in data or pointer in data for data in team_notes.values()):
+    if (any(body in data or pointer in data for data in team_notes.values())
+            or logged(root, vault, written)):
         result.blocks.append(
-            f"{vault} already holds this exact line, or a pointer at its id: written "
-            "again it would be one line with the first, and with whatever has been said "
-            "about it")
+            f"{vault} already holds this exact line, in a note or in its write log, or a "
+            "pointer at its id: written again it would be one line with the first, with "
+            "whatever has been said about it and with the first write's id")
     if size > MAX_LINE_BYTES:
         result.blocks.append(f"the line would be {size} bytes long: a line is at most "
                              f"{MAX_LINE_BYTES}")

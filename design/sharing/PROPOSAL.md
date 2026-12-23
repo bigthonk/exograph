@@ -72,8 +72,8 @@ The rules the preview keeps:
   writer, tag, sources or neighbours are (`preview_test.py`). An earlier draft of the
   prototype took the category and the dates from a line "in the form `note_append`
   writes". No reading of a line's form can tell who wrote it, and review kept finding
-  lines that passed, so the prototype stopped. The server could do this safely: its
-  write log says which lines it wrote (decision 7).
+  lines that passed, so the prototype stopped. A preview made in the server knows more
+  (decision 7).
 - **What was said about the line does not travel.** A later line that supersedes,
   endorses or contradicts the selected one changes how your own vault reads it, and
   is written on neither. The preview warns when any note of yours points at the
@@ -81,10 +81,20 @@ The rules the preview keeps:
 - **Not the same line twice.** A line the team vault already holds, or already points
   at by id, is blocked: identical lines share an id
   ([4.4](../../docs/CONTRACT.md#44-line-ids-and-pointers)), so the second copy would at once
-  be superseded by whatever superseded the first.
-- **A correction points at what it corrects.** A line of category `supersedes`,
-  `endorsed` or `contradiction` must point at a line the team vault holds. The server
-  writes one that points at nothing, and it then replaces nothing.
+  be superseded by whatever superseded the first. So is a line the vault's write log
+  holds though no note does, one written once and then edited out by hand: the server
+  gives a line to the first write that claims it, and would serve the new copy with
+  that write's id and whatever that session had been served.
+- **A decision, a rule, or a correction of one.** The line's only evidence is the
+  sharer's word for where it was decided. The tool keeps that marker "for a rule or
+  decision the owner states directly"
+  ([tools-v2.json](../../docs/contract/tools-v2.json)), though the server writes it
+  under any category. The prototype keeps to the description: the category is
+  `decision`, `rule` or `supersedes`. A status, or a fact about somebody else, is not
+  shared on the sharer's word alone (decision 2).
+- **A correction points at what it corrects.** A line of category `supersedes` must
+  point at a line the team vault holds. The server writes one that points at nothing,
+  and it then replaces nothing.
 - **A clear author.** The team line is written by a person, acting directly, and is
   `#stated` by them. Who wrote the private line, with what model, is not carried. The
   author is the record of [7.5](../../docs/CONTRACT.md#75-author-records): actor,
@@ -101,7 +111,9 @@ The rules the preview keeps:
   the others: what a title or a file name opens depends on every other note of the
   vault, which the server knows and a second reader of the files should not guess.
 - **Into a note the team already has.** A new note takes a title and a path, and so can
-  change what links already in the vault open. The prototype does not create one.
+  change what links already in the vault open. The prototype does not create one. Nor
+  does it share into a note without a line `## Observations`: the server would add
+  that heading, and in a note with no title of its own the heading becomes one.
 - **Only what the server reads.** A vault is the directory of exactly its name (row
   90). A symbolic link is not followed, a directory whose name starts with a dot is
   not entered, and a note over 8 MiB is no note, as in the server's index. A note with
@@ -161,7 +173,7 @@ fixture again, with the index deleted and rebuilt, and compares the answers.
 | You correct your private note | Nothing changes for the team. The team line is not marked, and no reader can tell there was a private original. Pointers resolve inside one vault (row 39) |
 | You share the correction | Sharing your correcting line as it stands is blocked: it points at your private line. Pointing it at the team line instead, the team sees both lines, the first with `superseded_by` |
 | A reader leaves the team (for a share into the organisation's vault: the organisation) | Their new sessions answer `not_found` for the team note, as for a vault that never existed, and search finds nothing there. A note of their own that repeats the decision is still theirs. A local server they left running still reads the team note, and writes in the team vault, until it is closed. A hosted server checks the config on every request (row 52), which is not tested here |
-| You leave the organisation | The line stays, with the same author record: `person:alice`, by id. A new server of yours no longer starts, nor does your assistant's, so a new session of yours cannot correct the line. A local server of yours that was already running still reads and writes until it is closed. Nobody reaches your private note, which stays on disk. Any member of the team can supersede the line |
+| You leave the organisation | The line stays, with the same author record: `person:alice`, by id. A new server of yours no longer starts, nor does your assistant's, so a new session of yours cannot correct the line. A local server of yours that was already running still reads and writes until it is closed. No new session of anyone reaches your private note, which stays on disk; that running server of yours still reads it. Any member of the team can supersede the line |
 | Someone joins the team later | They read every line shared before they joined |
 
 ## Decisions for the owner
@@ -172,12 +184,12 @@ can run. None is decided.
 | # | Question | The prototype assumes | The alternative, and what it costs |
 |---|---|---|---|
 | 1 | Who may confirm a share? | A person, acting directly, as the web UI's writes already require (row 101) | An agent acting for the person. The assistant that read the private notes then also decides what leaves them, and the author is the agent |
-| 2 | What does the team line claim? | `#stated` by the sharer, with the sharer's own "where" as its evidence, and a category and date the sharer types | Carry the private line's tag (`#inferred`, `#hunch`), category and dates. The team then reads a claim whose evidence it cannot open, and the carrying needs the server (decision 7) |
+| 2 | What does the team line claim? | `#stated` by the sharer, with the sharer's own "where" as its evidence, a date the sharer types, and one of three categories: `decision`, `rule`, or `supersedes` for a correction of one. That is what the tool's description allows the unsourced marker for | Wider: any category, which the server accepts today, so that a status or a fact about a colleague is shared on the sharer's word. Or carry the private line's tag (`#inferred`, `#hunch`), category and dates: the team then reads a claim whose evidence it cannot open, and the carrying needs the server (decision 7) |
 | 3 | Which lines may be shared this way? | Any observation line of a derived note in the sharer's own vault. Not a note under `sources/`, not a whole note, not a line in an agent's vault that the sharer reads as its owner | Only `decision` and `rule`, which is what the unsourced marker was made for ([4.2](../../docs/CONTRACT.md#42-lines)). Or wider: other vaults, whole notes. Each widening needs its own preview |
 | 4 | May the team line say where it came from? | No. It holds no pointer to the private line, and the private note gains no "shared" line | A private receipt, appended to the private note. It tells the sharer what to correct later, and it is a write in the private vault |
 | 5 | Does a correction travel? | No, in either direction. The sharer corrects the team line with a second share | Tell the sharer when a shared original is superseded. That needs the receipt of decision 4 |
 | 6 | Can a share be undone? | No. The preview says so before the write | Suppression from normal recall, which is the open question of the forgetting proposal |
-| 7 | Where is the preview made? | Offline, by a second formatter that is given the client and the date, that takes nothing from the selected line, and that blocks what it cannot be sure of: a link by title, a new note, a note with fenced code | In the server, which knows from its write log which lines it wrote and so could carry a line's category and dates, by the code that writes, so that the author id, the date and the note are exact, and a confirmation that would write another line is refused. A new route or argument changes the frozen contract and needs a decision note |
+| 7 | Where is the preview made? | Offline, by a second formatter that is given the client and the date, that takes nothing from the selected line, and that blocks what it cannot be sure of: a link by title, a new note, a note with fenced code | In the server, by the code that writes, so that the author id, the date and the note are exact, and a confirmation that would write another line is refused. The server also has the write log, which records the lines it wrote and what each session had been served. That is a start for carrying a line's category and dates, not proof of who wrote a line: a line edited out and typed back in is given to the first write that claims it. A new route or argument changes the frozen contract and needs a decision note |
 | 8 | Does a copy by hand stay possible? | Yes. `note_append` with a `vault` is unchanged | Warn in the tool's description, or refuse a write into a wider vault from a session that was served narrower notes. Both change the contract |
 | 9 | May the words carry a code anchor? | No. An anchor is evidence: it names a repository, a path and a commit, and the server reads it as such. The share is blocked until the sharer says it in plain words | Show each anchor in the preview as evidence, with its repository and commit, and carry it when the sharer confirms it. The team may not read that repository, and the preview would have to say so |
 
@@ -202,8 +214,10 @@ Not part of this proposal, and nothing is started.
 - **The prototype is narrower than the server, on purpose.** It blocks things the
   server accepts: a link by title, file name, heading or `./`; a code anchor; a date in
   brackets; a new note; a note path with other than plain ASCII names; a note with a
-  fenced code block; a joiner or an unusual space in the words; a client whose name
-  holds more than letters, digits, spaces and `. _ / -`. What it lets through,
+  fenced code block or without `## Observations`; a category other than the three of
+  decision 2; a joiner or an unusual space in the words; a client whose name holds
+  more than letters, digits, spaces and `. _ / -`; a vault whose `sources` is not one
+  plain directory. What it lets through,
   the server wrote exactly as shown in every case `run.py` plays. That is evidence for
   those cases and no proof for all: the two are separate programs, and only a preview
   made in the server (decision 7) can promise that what is shown is what is written.

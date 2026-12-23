@@ -90,7 +90,8 @@ its text unchanged, fails the check on answers.
   other notes of the sharer point at it.
 - It is narrower than the server. It blocks a link that is not the path of a team note,
   a code anchor, a date in brackets, a destination that does not exist yet, a note with
-  a fenced code block, a character that is hard to see, and a line the team vault
+  a fenced code block, a character that is hard to see, a category other than
+  `decision`, `rule` or `supersedes`, and a line the team vault or its write log
   already holds. It is still a second program: the server can refuse a request it lets
   through. A refusal for what the request says writes nothing; a write that fails
   part-way can leave the line in the team vault's write log (`PROPOSAL.md`).

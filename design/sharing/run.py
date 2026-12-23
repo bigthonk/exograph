@@ -223,15 +223,41 @@ def check_hidden(server, vault, note):
     return {"hidden": got}
 
 
-def check_no_private_answer(label, answers, reads=()):
+def check_no_private_answer(label, answers):
     """No answer holds anything that only Alice's private vault holds: in the text of a
     note, and in everything else an answer carries (authors, sources, places, paths,
-    line ids). `reads` is the caller's reach: the name of an agent whose vault the
-    caller reads is in every list of the vaults searched."""
+    line ids). No word is excused: what an answer rightly names of her (the vaults
+    searched, the caller's own chain) is compared exactly elsewhere and left out here,
+    by `rest` and `check_status`."""
     said = json.dumps(answers, ensure_ascii=False, sort_keys=True)
     for word in PRIVATE:
-        if word in said and "agent/" + word not in reads:
+        if word in said:
             raise AssertionError(f"{label}: an answer holds {word!r}")
+
+
+def rest(answer, reads):
+    """An answer without its list of the vaults searched, which must be the caller's
+    reach or, for one note, a vault of it."""
+    answer = dict(answer)
+    if "vaults" in answer:
+        searched = answer.pop("vaults")
+        if searched != reads and not (len(searched) == 1 and searched[0] in reads):
+            raise AssertionError(f"vaults searched: got {searched!r}, the caller reads {reads!r}")
+    return answer
+
+
+def check_status(root, chain, status):
+    """The caller the server says it serves is the whole chain, not its first link, in
+    the organisation of the config; what it reads and may write is the model's. Nothing
+    else status says holds a private word."""
+    served = dict(status["server"])
+    model = reach.reach(organisation(root), list(chain))
+    check(f"{chain} served as",
+          (served.pop("agent"), served.pop("chain"), served.pop("identity_trust"),
+           served.pop("principal"), served.pop("vaults"), sorted(served.pop("write_vaults"))),
+          (chain[-1], identities(chain), "local", "example", sorted(model),
+           sorted(vault for vault, mode in model.items() if mode == "rw")))
+    check_no_private_answer(f"{chain} status", {**status, "server": served})
 
 
 def read_team(server):
@@ -245,16 +271,9 @@ def view(binary, root, chain):
     if not reach.reach(organisation(root), list(chain)):
         return {"refused": refused(binary, root, chain)}
     with session(binary, root, chain) as server:
-        # The caller the server says it serves is the whole chain, not its first link.
-        # What it may write is the model's too.
-        status = call(server, "status", {})["server"]
-        seen = {"status": status}
-        model = reach.reach(organisation(root), list(chain))
-        check(f"{chain} served as",
-              (status["chain"], status["identity_trust"], status["vaults"],
-               sorted(status["write_vaults"])),
-              (identities(chain), "local", server.reads,
-               sorted(vault for vault, mode in model.items() if mode == "rw")))
+        status = call(server, "status", {})
+        check_status(root, chain, status)
+        seen = {"status": status["server"]}
         for name, vault in (("team", TEAM), ("private", "person/alice")):
             if vault not in server.reads:
                 seen[name] = check_hidden(server, vault, NOTE)
@@ -278,10 +297,10 @@ def view(binary, root, chain):
         check(f"{chain} private", list(seen["private"]), ["hidden"])
         for word in WORDS:
             check(f"{chain} search {word!r}", seen["found"][word]["hits"], [])
-        check_no_private_answer(chain, [seen["team"], seen["private"],
-                                        *seen["found"].values()], reads)
+        check_no_private_answer(chain, [rest(seen["team"], reads), seen["private"], *(
+            rest(page, reads) for page in seen["found"].values())])
     # What anyone is answered about the team's note holds nothing of hers.
-    check_no_private_answer(f"{chain} team note", seen["team"])
+    check_no_private_answer(f"{chain} team note", rest(seen["team"], reads))
     return seen
 
 
@@ -477,11 +496,22 @@ def share(binary, root):
     check("reworded", linked.words, "your own: they are not in the selected line as typed")
     confirm(binary, root, linked)
     with session(binary, root, ("bob",)) as server:
-        edges = call(server, "links", {"vault": TEAM, "note": NOTE, "direction": "out"})["edges"]
+        links = call(server, "links", {"vault": TEAM, "note": NOTE, "direction": "out"})
+        reads = server.reads
     check("the link opens the team's note for a reader",
-          [(e["kind"], e["name"], e["from"]["line_id"], e["to"]["vault"], e["to"]["note"])
-           for e in edges],
-          [("relation", "mentions", linked.line_id, TEAM, "runbook.md")])
+          [(e["kind"], e["name"], e["by"], e["from"]["vault"], e["from"]["note"],
+            e["from"]["line_id"], e["to"]["vault"], e["to"]["note"]) for e in links["edges"]],
+          [("relation", "mentions", {"actor": "person:alice", "kind": "human"}, TEAM, NOTE,
+            linked.line_id, TEAM, "runbook.md")])
+    check_no_private_answer("links", rest(links, reads))
+    # Controls: a link said to be written by her agent, and a list of vaults searched
+    # that is not the caller's, are caught.
+    wrong = json.loads(json.dumps(links))
+    wrong["edges"][0]["by"]["actor"] = "agent:alice-assistant"
+    must_fail("a private author on a link", lambda: check_no_private_answer(
+        "control", rest(wrong, reads)), "an answer holds 'alice-assistant'")
+    must_fail("another caller's vaults", lambda: rest(
+        {**links, "vaults": [*reads, "person/alice"]}, reads), "vaults searched")
 
     # The note changed between the first preview and its confirmation, and changes
     # again in a colleague's hands: nothing is written, and a new preview is needed.
@@ -508,6 +538,19 @@ def share(binary, root):
     body = confirm(binary, root, shown)
     again = preview(root, draft)
     check("the same line twice", (again.ok, again.request), (False, None))
+    # So is the same share after the line was edited out of the note by hand: the
+    # vault's write log still holds it, and the server gives a line to the first write
+    # that claims it. This is the log the server wrote, read by the preview.
+    with tempfile.TemporaryDirectory(prefix="exograph-sharing-") as directory:
+        edited = Path(directory) / "root"
+        shutil.copytree(root, edited)
+        note = edited / "vaults" / TEAM / NOTE
+        note.write_text(note.read_text().replace(shown.line + "\n", ""))
+        again = preview(edited, draft)
+        check("a line the write log holds", (again.ok, again.request, "write log" in again.blocks[0]),
+              (False, None, True))
+        shutil.rmtree(edited / "vaults" / TEAM / ".exograph" / "writes")
+        check("with no log it is a new line", preview(edited, draft).line, shown.line)
     check("the private vault is as it was", under(files(root / "vaults"), "person/alice"),
           under(before, "person/alice"))
     line = body["written"][0]["line"]
@@ -542,6 +585,24 @@ def share(binary, root):
         must_fail("something private in an answer's metadata",
                   lambda: check_no_private_answer("control", leaked),
                   f"an answer holds {caught!r}")
+    # Controls, for a caller who reads the vault of Alice's agent and not her own: a
+    # hit said to be written by that agent, and a status that names somebody else or
+    # holds a private word in a field no check names, are caught.
+    proxy = ("alice", "build-bot")
+    reads = sorted(reach.reach(org, list(proxy)))
+    check("the control's caller", ("agent/alice-assistant" in reads, "person/alice" in reads),
+          (True, False))
+    page = json.loads(json.dumps(seen[proxy]["found"]["Peregrine"]))
+    page["hits"][-1]["by"]["actor"] = "agent:alice-assistant"
+    must_fail("a private author on a hit", lambda: check_no_private_answer(
+        "control", rest(page, reads)), "an answer holds 'alice-assistant'")
+    with session(binary, root, proxy) as server:
+        status = call(server, "status", {})
+    check_status(root, proxy, status)
+    for change, caught in (({"principal": "Dana"}, "served as"), ({"agent": "alice-assistant"}, "served as"),
+                           ({"note": "ask Dana"}, "an answer holds 'Dana'")):
+        must_fail("a status that says more", lambda: check_status(root, proxy, {
+            **status, "server": {**status["server"], **change}}), caught)
     served = [chain for chain in callers if "refused" not in seen[chain]]
     print(f"  shared: {len(listed)} callers read the line as previewed, "
           f"{len(served) - len(listed)} cannot tell it exists, "
@@ -651,8 +712,9 @@ def depart(binary, root, seen, callers):
     sync(binary, root)
     # A new session of his writes nothing there: refused, in the words a vault that
     # never existed gets (7.8 row 36), and no file changes.
-    kept_files = files(root / "vaults")
     with session(binary, root, ("bob",)) as server:
+        call(server, "status", {})
+        kept_files = tree(root / "vaults")
         current = checksum((root / "vaults" / TEAM / "runbook.md").read_bytes())
         ok, got, _ = team_write(server, "Bob writes after leaving", current)
         absent = server.call("note_append", {
@@ -662,7 +724,8 @@ def depart(binary, root, seen, callers):
               (False, "refused"))
         check("refused as for a vault that never existed", (False, json.dumps(got, sort_keys=True)),
               (absent[0], json.dumps(absent[1], sort_keys=True).replace("team/nowhere", TEAM)))
-    check("the refused write changed no file", files(root / "vaults"), kept_files)
+        check("the refused write changed nothing, git's files included",
+              tree(root / "vaults"), kept_files)
     mine = [("person/bob", "kept.md", kept["written"][0]["line_id"], "person:bob", "human")]
     left = view(binary, root, ("bob",))
     check("bob after leaving", (left["status"]["vaults"], reads_team(left),
@@ -680,6 +743,11 @@ def depart(binary, root, seen, callers):
         edit_config(root, '[people.alice]\nteams = ["platform"]\n\n', "")
         check("a running server reads on", read_team(running), seen)
         write_on(root, running, "Alice hands over the export schedule")
+        # Her own notes too: only new sessions are refused. (Read last: a team write
+        # after it would put a read line in her vault's own log, contract 5.2.)
+        check("a running server reads her private note on",
+              call(running, "read", {"vault": "person/alice", "note": NOTE})["text"],
+              (root / "vaults/person/alice" / NOTE).read_text())
     sync(binary, root)
     for chain in (("alice",), ("alice-assistant",), ("alice", "alice-assistant")):
         refused(binary, root, chain)
