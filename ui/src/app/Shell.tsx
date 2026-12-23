@@ -32,6 +32,7 @@ import { useTheme } from '../theme/theme-context';
 import type { ThemePreference } from '../theme/theme-context';
 import { FEATURES } from './features';
 import { useReadySession, useSession } from './session-context';
+import { useViewHref } from './useViewHref';
 
 const SHORTCUTS_KEY = 'exograph.shortcuts';
 
@@ -39,7 +40,7 @@ const SHORTCUTS_KEY = 'exograph.shortcuts';
 const CURRENT =
   'bg-accent-soft text-accent-soft-fg font-semibold before:absolute before:rounded-full before:bg-accent';
 
-function Sidebar() {
+function Sidebar({ hrefOf }: { hrefOf: (path: string) => string }) {
   return (
     <nav aria-label="Views" className="flex flex-col gap-1 p-3">
       {FEATURES.map((feature) => {
@@ -47,7 +48,7 @@ function Sidebar() {
         return (
           <NavLink
             key={feature.id}
-            to={feature.path}
+            to={hrefOf(feature.path)}
             title={feature.summary}
             className={({ isActive }) =>
               `relative flex min-h-9 items-center gap-3 rounded-md px-3 py-2 text-md transition-colors duration-(--duration-fast) ${
@@ -68,9 +69,19 @@ function Sidebar() {
 }
 
 /** The same views, under the top bar on narrow screens, where the sidebar is hidden. */
-function TabBar() {
+function TabBar({ hrefOf }: { hrefOf: (path: string) => string }) {
+  const { pathname } = useLocation();
+  const bar = useRef<HTMLElement>(null);
+  // The bar scrolls sideways: a view reached by a key or the palette may have its tab out
+  // of sight, and then nothing on a narrow screen would say where the person is.
+  useEffect(() => {
+    bar.current
+      ?.querySelector('[aria-current="page"]')
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [pathname]);
   return (
     <nav
+      ref={bar}
       aria-label="Views"
       className="flex shrink-0 gap-1 overflow-x-auto border-b border-line bg-surface p-2 md:hidden"
     >
@@ -79,7 +90,7 @@ function TabBar() {
         return (
           <NavLink
             key={feature.id}
-            to={feature.path}
+            to={hrefOf(feature.path)}
             className={({ isActive }) =>
               `relative flex min-h-8 shrink-0 items-center gap-2 rounded-md px-3 py-1 text-sm ${
                 isActive
@@ -182,6 +193,7 @@ export function Shell() {
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
   const { setPreference } = useTheme();
+  const hrefOf = useViewHref();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
   const [characterKeys, setCharacterKeys] = useStoredSwitch(SHORTCUTS_KEY);
@@ -236,7 +248,7 @@ export function Shell() {
       FEATURES.map((f) => [
         f.chord,
         () => {
-          void navigate(f.path);
+          void navigate(hrefOf(f.path));
         },
       ]),
     ),
@@ -258,14 +270,15 @@ export function Shell() {
   );
   const context = useMemo<CommandContext>(
     () => ({
+      // A command that asks for a view by its path goes where the sidebar goes.
       navigate: (to) => {
-        void navigate(to);
+        void navigate(hrefOf(to));
       },
       location: { pathname, search },
       setTheme: setPreference,
       openKeyboardMap,
     }),
-    [navigate, pathname, search, setPreference, openKeyboardMap],
+    [navigate, hrefOf, pathname, search, setPreference, openKeyboardMap],
   );
   const keyboard = useMemo<KeyboardValue>(
     () => ({ characterKeys, setCharacterKeys, overlayOpen, openKeyboardMap, registerOverlay }),
@@ -287,7 +300,7 @@ export function Shell() {
             <LogoMark size={22} className="text-accent" />
             <span className="text-lg font-semibold text-fg">Exograph</span>
           </div>
-          <Sidebar />
+          <Sidebar hrefOf={hrefOf} />
           <p className="mt-auto border-t border-line p-4 text-sm text-fg-subtle">
             Every line here carries who wrote it, for whom, and on what evidence.
           </p>
@@ -326,7 +339,7 @@ export function Shell() {
               <Identity />
             </div>
           </header>
-          <TabBar />
+          <TabBar hrefOf={hrefOf} />
           <main id="main" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto">
             <Suspense
               fallback={
