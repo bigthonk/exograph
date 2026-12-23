@@ -13,6 +13,8 @@ import subprocess
 import sys
 import tempfile
 
+from local import SOURCE
+
 HERE = Path(__file__).resolve().parent
 EVAL = HERE.parent
 SETS = EVAL / "compare/sets"
@@ -79,10 +81,18 @@ def access_results(done, counts):
     return results
 
 
+def fixture_hashes():
+    files = [EVAL / "context_cost/fixture/vaults/org" / SOURCE,
+             EVAL / "current/cases.json", EVAL / "time_axes/case.json"]
+    for suite in ("current", "time_axes"):
+        files.extend(p for p in (EVAL / suite / "root").rglob("*") if p.is_file())
+    return {str(p.relative_to(EVAL)): sha256(p.read_bytes()).hexdigest() for p in files}
+
+
 def prepare_set2(work, rows, inputs):
     for name in ("org.json", "questions.json"):
         data = (SETS / ("set2-" + name)).read_bytes()
-        inputs["set2-" + name] = sha256(data).hexdigest()
+        inputs["compare/sets/set2-" + name] = sha256(data).hexdigest()
         (work / name).write_bytes(data)
     questions = json.loads((work / "questions.json").read_bytes())["questions"]
     counts = Counter(q["class"] for q in questions)
@@ -114,6 +124,7 @@ def evaluate(binary, revision):
     report = dict(binary=info, platform=f"{platform.system()} {platform.machine()}", classes=rows, inputs={})
     try:
         info["sha256"] = sha256(binary.read_bytes()).hexdigest()
+        report["inputs"] = fixture_hashes()
         with tempfile.TemporaryDirectory(prefix="rewrite-") as temp:
             work = Path(temp).resolve()
             counts = prepare_set2(work, rows, report["inputs"])

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Offline runner checks. Pass a real rewrite to also exercise the full evaluation."""
 
+import argparse
 import json
 from pathlib import Path
 import subprocess
@@ -11,7 +12,7 @@ import unittest
 import run
 
 HERE = Path(__file__).resolve().parent
-BINARY = Path(sys.argv.pop()).resolve() if len(sys.argv) == 2 and not sys.argv[1].startswith("-") else None
+BINARY = None
 
 
 class Runner(unittest.TestCase):
@@ -40,10 +41,17 @@ class Runner(unittest.TestCase):
             other.write_text(f'#!/bin/sh\ntouch "{marker}"\n')
             other.chmod(0o755)
             script = path / "check.py"
-            script.write_text(f'import subprocess\nsubprocess.run([{str(other)!r}, "sync"])\n')
+            script.write_text(f"""import subprocess, sys
+subprocess.run([sys.executable, "--version"], check=True)
+try:
+    subprocess.run([{str(other)!r}, "sync"])
+except RuntimeError:
+    print("PASS")
+""")
             done = subprocess.run([sys.executable, HERE / "checked.py", sys.executable, script],
                                   capture_output=True, text=True)
             self.assertFalse(marker.exists())
+            self.assertIn("PASS", done.stdout)
             self.assertNotEqual(done.returncode, 0)
             self.assertIn("unexpected executable", done.stderr)
 
@@ -72,22 +80,31 @@ esac
         for name in ("chain", "access-person", "access-delegated", "access2"):
             self.assertEqual(rows["set2/" + name]["status"], "error")
 
-    @unittest.skipUnless(BINARY, "supply a rewrite binary for integration")
     def test_selected_rewrite(self):
+        if BINARY is None:
+            self.skipTest("supply --binary for integration")
         done = self.invoke("--binary", BINARY)
         self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
         report = json.loads(done.stdout)
         self.assertEqual(report["binary"]["path"], str(BINARY))
         self.assertEqual(report["binary"]["revision_as_given"], "test")
         self.assertTrue(report["platform"])
+        for fixture in ("current/cases.json", "time_axes/root/exograph.toml", "compare/sets/set2-org.json"):
+            self.assertEqual(len(report["inputs"][fixture]), 64)
         rows = report["classes"]
         for name in ("source_read", "write", "rebuild", "current", "time_axes"):
             self.assertEqual(rows[name]["status"], "pass")
         self.assertGreater(rows["rebuild"]["identical"], 0)
+        self.assertEqual(rows["write"]["known_shape_counts"], {"note_append: unknown field 'vault'": 1})
         self.assertEqual(rows["set2/seed"]["writes"], 529)
         self.assertEqual(sum(row["correct"] for row in rows.values() if "correct" in row), 54)
         self.assertEqual(rows["set2/code"]["status"], "skip")
 
 
 if __name__ == "__main__":
-    unittest.main()
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--binary", type=Path)
+    options, tests = parser.parse_known_args()
+    if options.binary:
+        BINARY = options.binary.resolve()
+    unittest.main(argv=[sys.argv[0], *tests])

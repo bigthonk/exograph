@@ -14,8 +14,8 @@ the repository root, with Cargo's default target directory for the rewrite:
 cargo build --manifest-path rattle/rust/Cargo.toml --release --locked -p exograph
 bin=rattle/rust/target/release/exograph
 python3 eval/rewrite/run.py --binary "$bin" --revision "$(git rev-parse HEAD)" > rewrite.json
-python3 eval/rewrite/run_test.py "$bin"  # includes another full run
-python3 eval/rewrite/run_test.py         # runner checks alone
+python3 eval/rewrite/run_test.py --binary "$bin"  # includes another full run
+python3 eval/rewrite/run_test.py                  # runner checks alone
 ```
 
 The JSON report includes the resolved path, version, SHA-256, platform and
@@ -28,8 +28,9 @@ Every run uses new temporary roots, a private home and local fixtures. A
 Python audit hook checks subprocess launches by the evaluation scripts.
 Only Git and the selected absolute executable are allowed. A script that
 uses its default instead, or never launches the selected binary, fails.
-The runner checks for the rewrite's `index/rattle-v1/vault/index` after sync
-and rebuild because the original can print the same version. This guards
+In the local session the runner checks for the rewrite's
+`index/rattle-v1/vault/index` after sync and rebuild because the original
+can print the same version. This guards
 against harness mistakes. It cannot inspect what an executable or wrapper
 does internally. Pass the binary itself.
 
@@ -38,6 +39,12 @@ does internally. Pass the binary itself.
 Portable release build of `17560a35cbb21d2a6066e60c64f08545851f4f74`,
 `exograph 0.1.0`, at `target/x86_64-unknown-linux-gnu/release/exograph`
 with SHA-256 `798fa8043d87f59670a0c7e25bb5e631b6434fc0af2baadfa6190436a93f2594`.
+The measured build used the following command at the repository root.
+
+```sh
+CARGO_TARGET_DIR="$PWD/target" cargo build --manifest-path rattle/rust/Cargo.toml \
+  --release --locked --target x86_64-unknown-linux-gnu -p exograph
+```
 
 | Check | Result |
 |---|---|

@@ -95,8 +95,10 @@ def capture(binary, root, pin, head, source, rows):
                 and saved["text"].encode() == (root / "vaults/org/timer.md").read_bytes(),
                 "write was not served intact")
         require(not s.problems, s.problems)
-        known = {message: n for (_, message, _), n in zip(session.KNOWN, s.known) if n}
-        rows["write"] = dict(status="pass", lines=len(saved["lines"]), known_shape_counts=known)
+        known = {message: n for (tool, message, _), n in zip(session.KNOWN, s.known)
+                 if tool == "note_append"}
+        for message, count in known.items():
+            require(count, f"known difference no longer occurs: {message}")
 
         # As in session.py, replay answers from the final state of the vault.
         final = []
@@ -107,9 +109,10 @@ def capture(binary, root, pin, head, source, rows):
                 s.shape(record["label"], "read", record["args"], ok, body)
                 final.append(dict(record, body=body))
         require(not s.problems, s.problems)
-        return final
     finally:
         require(server.close() == 0, "server failed on shutdown")
+    rows["write"] = dict(status="pass", lines=len(saved["lines"]), known_shape_counts=known)
+    return final
 
 
 def main(binary, work):
