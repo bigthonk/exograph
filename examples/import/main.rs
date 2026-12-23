@@ -41,6 +41,8 @@ struct File {
     status: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    existing: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -86,11 +88,18 @@ fn inspect(path: &Path, rel: &str) -> io::Result<Entry> {
 
 /// Mirror vault::index::walk_from, retaining non-notes for exclusions and conflicts.
 fn scan(root: &Path) -> io::Result<(Tree, Vec<Ignored>)> {
+    scan_with(root, read_dir_entered)
+}
+
+fn scan_with<I: Iterator<Item = io::Result<fs::DirEntry>>>(
+    root: &Path,
+    list: impl Fn(&Path) -> io::Result<I>,
+) -> io::Result<(Tree, Vec<Ignored>)> {
     let mut tree = Tree::new();
     let mut ignored = Vec::new();
     let mut pending = vec![PathBuf::new()];
     while let Some(dir) = pending.pop() {
-        let entries = match read_dir_entered(&root.join(&dir)) {
+        let entries = match list(&root.join(&dir)) {
             Ok(entries) => entries,
             Err(e) if dir.as_os_str().is_empty() => return Err(e),
             Err(_) => {
@@ -102,7 +111,17 @@ fn scan(root: &Path) -> io::Result<(Tree, Vec<Ignored>)> {
             }
         };
         for entry in entries {
-            let entry = entry?;
+            let Ok(entry) = entry else {
+                // No name is available. Keep readable siblings but mark the
+                // parent incomplete so we cannot infer a free destination.
+                let parent = if dir.as_os_str().is_empty() {
+                    ".".to_owned()
+                } else {
+                    dir.to_string_lossy().into_owned()
+                };
+                tree.insert(parent, Entry::Skipped("unreadable_entry"));
+                continue;
+            };
             let path = dir.join(entry.file_name());
             let Some(rel) = path.to_str() else {
                 ignored.push(Ignored {
@@ -142,12 +161,24 @@ fn prefixes(path: &str) -> impl Iterator<Item = &str> {
         .chain([path])
 }
 
+fn compare(entry: &Entry, note: &Note) -> &'static str {
+    match entry {
+        Entry::Note(existing) if note.sha256 == existing.sha256 => "identical",
+        Entry::Note(_) | Entry::Skipped("oversize") => "changed",
+        _ => "blocked",
+    }
+}
+
 fn classify(
     path: &str,
     note: &Note,
+    root: &Path,
     vault: &Tree,
     spellings: &Spellings,
 ) -> (&'static str, Option<String>) {
+    if vault.contains_key(".") {
+        return ("blocked", Some("incomplete vault listing".into()));
+    }
     for prefix in prefixes(path) {
         if let Some(other) = spellings[&fold(prefix)].iter().find(|s| *s != prefix) {
             return (
@@ -156,26 +187,32 @@ fn classify(
             );
         }
         match vault.get(prefix) {
-            None => {}
+            // An absent spelling may still resolve on the destination filesystem.
+            // Check one component at a time, never descending through an alias.
+            None => match root.join(prefix).symlink_metadata() {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Ok(_) => {
+                    return (
+                        "case_collision",
+                        Some(format!("{prefix} resolves to another spelling")),
+                    );
+                }
+                Err(_) => return ("blocked", Some(format!("cannot check {prefix}"))),
+            },
             Some(Entry::Directory) if prefix != path => {}
-            Some(Entry::Note(existing)) if prefix == path => {
-                return if note.sha256 == existing.sha256 {
-                    ("identical", None)
-                } else {
-                    ("changed", None)
-                };
+            Some(item @ (Entry::Note(_) | Entry::Skipped("oversize"))) if prefix == path => {
+                return (compare(item, note), None);
             }
-            Some(Entry::Skipped("oversize")) if prefix == path => return ("changed", None),
             Some(_) => return ("blocked", Some(format!("incompatible entry at {prefix}"))),
         }
     }
     ("copy", None)
 }
 
-fn inventory(collection: &Path, vault: &Path, name: &str) -> io::Result<Plan> {
+fn inventory(collection: &Path, root: &Path, name: &str) -> io::Result<Plan> {
     let subtree = format!("sources/{name}");
     let (source, mut ignored) = scan(collection)?;
-    let (vault, _) = scan(vault)?;
+    let (vault, _) = scan(root)?;
     let mut spellings = Spellings::new();
     let mut titles = BTreeMap::<String, BTreeSet<String>>::new();
     for (path, item) in &vault {
@@ -218,7 +255,11 @@ fn inventory(collection: &Path, vault: &Path, name: &str) -> io::Result<Plan> {
     }
     let mut files = Vec::new();
     for (source, destination, note) in candidates {
-        let (status, reason) = classify(&destination, &note, &vault, &spellings);
+        let (status, reason) = classify(&destination, &note, root, &vault, &spellings);
+        let existing = match status {
+            "case_collision" => vault.get(&destination).map(|item| compare(item, &note)),
+            _ => None,
+        };
         files.push(File {
             source,
             destination,
@@ -226,6 +267,7 @@ fn inventory(collection: &Path, vault: &Path, name: &str) -> io::Result<Plan> {
             sha256: note.sha256,
             status,
             reason,
+            existing,
         });
     }
     ignored.sort_by(|a, b| (&a.source, &a.source_hex).cmp(&(&b.source, &b.source_hex)));
@@ -267,11 +309,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let name = name.to_str().ok_or("NAME must be UTF-8")?;
     if name.trim().is_empty()
+        || name.len() > 255
         || name.starts_with('.')
         || name.contains(['/', '\\'])
         || name.chars().any(unsafe_in_a_path)
     {
-        return Err("NAME must be one visible directory name".into());
+        return Err("NAME must be one visible directory name of at most 255 UTF-8 bytes".into());
     }
     let collection = directory(Path::new(collection))?;
     let vault = directory(Path::new(vault))?;
@@ -282,4 +325,49 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     serde_json::to_writer_pretty(io::stdout().lock(), &plan)?;
     println!();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unreadable_entry_keeps_siblings_and_blocks_a_partial_vault() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("ok.md"), b"").unwrap();
+        let (tree, _) = scan_with(dir.path(), |path| {
+            Ok(
+                std::iter::once(Err(io::Error::other("listing interrupted")))
+                    .chain(read_dir_entered(path)?),
+            )
+        })
+        .unwrap();
+        assert!(matches!(tree["."], Entry::Skipped("unreadable_entry")));
+        let Entry::Note(note) = &tree["ok.md"] else {
+            panic!("missing sibling")
+        };
+        let status = classify("ok.md", note, dir.path(), &tree, &Spellings::new());
+        assert_eq!(status.0, "blocked");
+    }
+
+    #[test]
+    fn absent_spelling_that_resolves_on_disk_is_a_collision() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("sources")).unwrap();
+        // Model an alias: lookup succeeds although the listing lacks this spelling.
+        let spellings = Spellings::from([("sources".into(), BTreeSet::from(["sources".into()]))]);
+        let note = Note {
+            size: 0,
+            sha256: String::new(),
+            title: String::new(),
+        };
+        let status = classify(
+            "sources/notes/a.md",
+            &note,
+            dir.path(),
+            &Tree::new(),
+            &spellings,
+        );
+        assert_eq!(status.0, "case_collision");
+    }
 }

@@ -11,7 +11,8 @@ examples/import/plan notes myroot/vaults/person/alex research
 For example, `notes/trips/log.md` maps to `sources/research/trips/log.md` in the
 vault. Use two existing, separate directories without symbolic links in their
 paths. An empty directory works for a new vault. The name must be one visible
-directory name. The planner reads files directly. It creates no files, takes no
+directory name of at most 255 UTF-8 bytes. The planner reads files directly.
+It creates no files, takes no
 lock and runs no sync. Use stable trees while it runs. A plan is a snapshot,
 so check the inputs again before copying anything.
 
@@ -29,20 +30,25 @@ destination paths, byte size, SHA-256 of the original bytes and one status.
 | `case_collision` | Two spellings conflict in the proposed paths or the vault, possibly at a parent directory. |
 | `blocked` | An incompatible or unreadable entry, such as a symlink, is in the way. |
 
-A collision takes precedence over byte comparison. The planner checks paths
-conservatively across filesystems by decomposing Unicode and comparing case
-variants. It does not test write permissions or predict every filesystem rule.
+A case collision takes precedence. If an exact destination also exists,
+`existing` reports `changed`, `identical` or `blocked` alongside the collision.
+The planner checks Unicode decomposition, case variants and whether a missing
+spelling resolves on disk. It cannot test write permissions or predict every
+filesystem rule.
 
 `ignored` lists exclusions with reasons. Only regular files ending in exactly
 `.md` and at most 8 MiB count. A dot file can qualify. Hidden directories and
-symlinks are reported once without descending into them. A non-UTF-8 name has
+symlinks are reported once without descending into them. An `unreadable_entry`
+marks a partial directory listing by its parent path (`.` for the root). An
+incomplete vault listing blocks candidates below it. A non-UTF-8 name has
 a lossy display path and the exact relative bytes in `source_hex`. Non-UTF-8
 *contents* are searchable with replacement characters, as in the vault.
 
-`ambiguous_titles` groups vault paths that may compete for a title, including
+`ambiguous_titles` conservatively groups paths with equal lowercased titles, including
 existing notes and all candidates, even ones with conflicts. The loader takes
 the frontmatter title, first heading or filename stem. A lookup tries paths
-and exact titles before falling back to a case-insensitive title. Use a full
+and exact titles before falling back to a case-insensitive title. Even `A`
+and `a` are grouped, though each exact spelling resolves uniquely. Use a full
 path to disambiguate. These warnings do not prevent indexing.
 
 Only paths and metadata appear in the plan. Treat it as private because names
@@ -56,6 +62,7 @@ with SQLite supporting FTS5 and `contentless_delete` (SQLite 3.43 or newer).
 
 ```sh
 cargo build --locked --bin exograph --example import
+cargo test --locked --example import
 python3 examples/import/fixture.py target/collection-example
 examples/import/plan target/collection-example/collection target/collection-example/vault notes
 python3 eval/import_plan.py

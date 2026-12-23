@@ -81,9 +81,12 @@ class Inventory(unittest.TestCase):
         for size in (8388608, 8388609):
             (self.source / f"{size}.md").write_bytes(b"x" * size)
         (self.source / "bytes.md").write_bytes(b"\xff\n")
+        (self.source / "one.md").write_bytes(b"# A\n")
+        (self.source / "two.md").write_bytes(b"# a\n")
         plan = self.plan()
         self.assertTrue(all(f["status"] == "copy" for f in plan["files"]))
         self.assertIn({"source": "8388609.md", "reason": "oversize"}, plan["ignored"])
+        self.assertIn(["sources/notes/one.md", "sources/notes/two.md"], plan["ambiguous_titles"])
         # Copy *everything*, independently of the planner, into a disposable root.
         root = self.base / "root"
         shutil.copytree(self.source, root / "vaults/person/alex/sources/notes", symlinks=True)
@@ -107,6 +110,13 @@ class Inventory(unittest.TestCase):
                 self.assertEqual(list(hits), [("sources/notes/field/東京.md",)])
             finally:
                 db.close()
+            # Case-only groups warn conservatively. Each exact spelling still wins.
+            for title, path in (("A", "one.md"), ("a", "two.md")):
+                answer = subprocess.check_output([
+                    BINARY, "call", "--root", root, "--as", "person:alex", "read",
+                    json.dumps({"note": title}),
+                ])
+                self.assertEqual(json.loads(answer)["loc"]["note"], "sources/notes/" + path)
             shutil.rmtree(root / "index")
 
     def test_collisions_and_obstructions(self):
@@ -133,18 +143,23 @@ class Inventory(unittest.TestCase):
         if (self.source / "both.md").exists():
             self.skipTest("case-insensitive filesystem")
         (self.source / "both.md").touch()
+        (self.vault / "sources/notes/both.md").write_bytes(b"Different\n")
         rows = {f["source"]: f for f in self.plan()["files"]}
         for path in ("Both.md", "both.md"):
             self.assertEqual(rows[path]["status"], "case_collision")
+        self.assertEqual(rows["both.md"]["existing"], "changed")
+        self.assertNotIn("existing", rows["Both.md"])
 
     def test_invalid_roots_and_names(self):
         link = self.base / "linked"
         link.symlink_to(self.vault, target_is_directory=True)
+        parent = self.base / "parent"
+        parent.symlink_to(self.source, target_is_directory=True)
         before = snapshot(self.base)
         cases = [(self.source, self.vault, name)
-                 for name in ["", ".", "..", ".secret", "/tmp", "a/b", "a\\b", "a\nb"]]
+                 for name in ["", ".", "..", ".secret", "/tmp", "a/b", "a\\b", "a\nb", "a" * 256]]
         cases += [(self.source, self.source, "notes"), (self.source, str(link) + "/", "notes"),
-                  (link / "sources", self.vault, "notes"), (self.base, self.vault, "notes")]
+                  (parent / "field", self.vault, "notes"), (self.base, self.vault, "notes")]
         for args in cases:
             run = subprocess.run([IMPORT / "plan", *args], capture_output=True)
             self.assertNotEqual(run.returncode, 0, args)
