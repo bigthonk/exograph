@@ -98,6 +98,16 @@ def note_of(loc):
     return "%s:%s" % (loc["vault"], loc["note"])
 
 
+def locations(body):
+    """Every place in a note that an answer names, however deep."""
+    if isinstance(body, dict):
+        if "note" in body and "checksum" in body:
+            yield body
+        body = list(body.values())
+    for part in body if isinstance(body, list) else []:
+        yield from locations(part)
+
+
 def each_once(locs):
     """`locs` without repeats: links name the ends of a line written twice more than once."""
     return list({key_of(loc) if "line_id" in loc else note_of(loc): loc for loc in reversed(locs)}.values())[::-1]
@@ -157,8 +167,8 @@ class Line:
             self.start = first_day(obs["written"])
         self.end = valid.get("to")
         text = quote   # nothing in an anchor or a link is a token
-        for anchor in obs["anchors"]:
-            text = text.replace(anchor["anchor"], " ")
+        for anchor in sorted((a["anchor"] for a in obs["anchors"]), key=len, reverse=True):
+            text = text.replace(anchor, " ")   # the longest first: one can begin another
         text = re.sub(r"\[\[.*?\]\]", " ", text)
         spans = [span for span in EFFECTIVE.findall(text) if all(map(is_date, filter(None, span)))]
         self.end_written = bool(spans and spans[-1][2])   # the last one counts (contract 4.2)
@@ -192,6 +202,8 @@ class Reader:
         ok, body = self.client.call(tool, args)
         if not ok:
             raise ToolError(tool, body)
+        for loc in locations(body):
+            self.same(loc)
         return body
 
     def known(self, tool, args):
@@ -204,7 +216,7 @@ class Reader:
             raise
 
     def same(self, loc):
-        if "line_id" in loc:
+        if "line_id" in loc and "lines" in loc:
             self.seen[key_of(loc), loc["lines"][0]] = loc
         known = self.checksums.setdefault(note_of(loc), loc["checksum"])
         if known != loc["checksum"]:
@@ -232,10 +244,7 @@ class Reader:
         hits, whole = self.pages("search", args, "hits")
         self.full |= not whole
         for hit in hits:
-            self.same(hit["loc"])
             if "line_id" in hit["loc"]:
-                for loc in hit.get("superseded_by") or []:
-                    self.same(loc)
                 by = {key_of(loc) for loc in hit.get("superseded_by") or []}
                 if self.replaced_in_search.setdefault(key_of(hit["loc"]), by) != by:
                     raise Moved(key_of(hit["loc"]))
@@ -243,7 +252,6 @@ class Reader:
 
     def line(self, loc):
         """The line at `loc`, or None past the limit on lines."""
-        self.same(loc)
         key = key_of(loc)
         if key in self.lines:
             return self.lines[key]
@@ -255,11 +263,6 @@ class Reader:
         edges, whole = self.pages("links", {
             **target, "line_id": loc["line_id"], "kind": ["relation"], "limit": PAGE}, "edges")
         self.full |= not whole
-        for read in [body["loc"]] + [o["loc"] for o in body.get("lines") or []]:
-            self.same(read)
-        for edge in edges:
-            self.same(edge["from"])
-            self.same(edge["to"])
         quote = body["text"].rstrip("\r\n")
         found = [o for o in body.get("lines") or [] if key_of(o["loc"]) == key]
         if (body.get("cut") or body["truncated"] or len(found) != 1
@@ -290,7 +293,6 @@ class Reader:
         self.notes[note_of(loc)] = None
         for _ in range(MAX_PAGES):
             body = self.known("read", {**args, "max_lines": size})
-            self.same(body["loc"])
             if body.get("cut") and size > 1:   # too much for one answer
                 size //= 2
                 continue
@@ -322,8 +324,6 @@ class Reader:
         for note in filter(None, self.notes.values()):
             rows, found = note
             for at, o in found.items():
-                for loc in [o["loc"]] + (o.get("superseded_by") or []):
-                    self.same(loc)
                 line = self.lines.get(key_of(o["loc"]))
                 if (line_id(rows.get(at, "")) != o["loc"]["line_id"]
                         or line and said(o) != said(line.obs)):
@@ -346,7 +346,6 @@ class Reader:
             return self.titles[note_of(loc)]
         target = {"vault": loc["vault"], "note": loc["note"], "lines": [1, 100]}
         body = self.known("read", target)
-        self.same(body["loc"])
         found = (re.search(r"^title:[ \t]*(?:\"([^\"]+)\"|'((?:[^']|'')+)'|([^\"'\s][^\n]*))$", body["text"], re.M)
                  or re.search(r"^#{1,6}[ \t]+(\S[^\n]*)$", body["text"], re.M))
         stem = loc["note"].rsplit("/", 1)[-1].removesuffix(".md")

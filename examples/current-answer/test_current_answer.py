@@ -375,10 +375,16 @@ class Trust(unittest.TestCase):
         def change(tool, args, body):   # a change to it replaces a line that is no part of the answer
             if tool == "read" and "max_lines" in args and args["note"].endswith("hosting.md"):
                 other = next(x for x in body["lines"] if x["loc"]["line_id"] == outage)
-                other["superseded_by"] = [{"vault": "org", "note": "sources/policy-day-2026-10-05.md", "lines": [9, 9],
+                other["superseded_by"] = [{"vault": "org", "note": "reviews/contracts.md", "lines": [13, 13],
                                            "checksum": "sha256:" + "0" * 64, "line_id": "0" * 12}]
         outage = DOCUMENT["lines"]["outage-dns"].split("^")[1]
         self.assert_refused("explicit-contradiction", change)
+
+        def title(tool, args, body):   # told by a read that gives no more than the text
+            if tool == "read" and args.get("lines") == [1, 100]:
+                body["superseded"] = [{"line": 12, "by": [{"vault": "org", "note": "policies/office.md", "lines": [13, 13],
+                                                           "checksum": "sha256:" + "0" * 64, "line_id": "0" * 12}]}]
+        self.assert_refused("words-in-the-title", title)
 
     def test_a_place_only_a_replacement_names_is_checked(self):
         for place in (999, 12):   # past the end, and another line
