@@ -12,6 +12,11 @@ import { readAtlasLocation, type AtlasLocation } from '../atlas/url';
 export interface ComparisonAddress {
   /** What the address selects and compares. */
   at: AtlasLocation;
+  /**
+   * The selection contract's `decision`: the id of the first line of the decision in
+   * view. The atlas does not read it; the comparison starts from it when it is there.
+   */
+  decision: string | null;
   /** Writes `compare` and `source`, and nothing else. A history entry unless `replace`. */
   set: (
     patch: Partial<Pick<AtlasLocation, 'compare' | 'source'>>,
@@ -37,5 +42,6 @@ export function useComparisonAddress(): ComparisonAddress {
     },
     [search, navigate, pathname],
   );
-  return { at, set };
+  const decision = useMemo(() => new URLSearchParams(search).get('decision'), [search]);
+  return { at, decision, set };
 }

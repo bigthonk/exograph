@@ -46,10 +46,13 @@ export function unnamedChanges(lines: readonly Side[]): number {
     .length;
 }
 
-/** A note as a pointer may name it: by its path or by its title. */
+/**
+ * A note as a pointer may name it: by its path or by its title. The title is undefined
+ * when what was read of the note does not settle it.
+ */
 export interface NoteName {
   path: string;
-  title: string;
+  title: string | undefined;
 }
 
 /** What a line's own `supersedes` pointers say it replaces, against the lines read. */
@@ -60,6 +63,8 @@ export interface Replaces {
   unread: number;
   /** Other notes it replaces a line of, as the pointers name them. */
   elsewhere: string[];
+  /** Names that may be this note or another: its title is not known. */
+  unsure: string[];
   /** Pointers the server could not resolve. */
   unresolved: number;
 }
@@ -74,18 +79,24 @@ const bare = (name: string) =>
 /**
  * What a line says it replaces. A pointer names its note by title or by path: one that
  * names another note is elsewhere whatever ids this note holds, and one that names this
- * note and a line that was not read is unread, not elsewhere.
+ * note and a line that was not read is unread, not elsewhere. While this note's title is
+ * not known, a name that is not its path is not said to be either.
  */
 export function replaces(line: ObsLine, lines: readonly Side[], self: NoteName): Replaces {
   const read = new Set(lines.map((side) => side.line.loc.line_id));
-  const out: Replaces = { here: 0, unread: 0, elsewhere: [], unresolved: 0 };
+  const out: Replaces = { here: 0, unread: 0, elsewhere: [], unsure: [], unresolved: 0 };
+  const add = (to: string[], name: string) => {
+    if (!to.includes(name)) to.push(name);
+  };
   for (const p of line.pointers) {
     if (p.type !== 'supersedes') continue;
+    const mine =
+      bare(p.target) === bare(self.path) ||
+      (self.title !== undefined && bare(p.target) === bare(self.title));
     if (!p.resolved) out.unresolved += 1;
-    else if (bare(p.target) !== bare(self.path) && bare(p.target) !== bare(self.title)) {
-      if (!out.elsewhere.includes(p.target)) out.elsewhere.push(p.target);
-    } else if (read.has(p.line_id)) out.here += 1;
-    else out.unread += 1;
+    else if (mine) out[read.has(p.line_id) ? 'here' : 'unread'] += 1;
+    else if (self.title === undefined) add(out.unsure, p.target);
+    else add(out.elsewhere, p.target);
   }
   return out;
 }
@@ -127,13 +138,14 @@ export function compareValue(change: Change | null): string {
  * Which change to show. A pair the address names is that pair or nothing: -1 when it is
  * not among the changes, so that another change is never shown under its name. With no
  * pair named: the first change of the selected line, as the line replaced or as the
- * replacement in the same note; with no line selected, the note's first. -1 when there is
- * none.
+ * replacement in the same note; with no line selected, the first change of the decision
+ * in view (the id of its first line), else the note's first. -1 when there is none.
  */
 export function pickChange(
   changes: readonly Change[],
   compared: Compared | null,
   line: string | null,
+  decision: string | null = null,
 ): number {
   const before = (change: Change) => change.before.line.loc;
   if (compared) {
@@ -149,6 +161,9 @@ export function pickChange(
     if (replaced >= 0) return replaced;
     return changes.findIndex((c) => c.after.line_id === line && c.after.note === before(c).note);
   }
+  const ofDecision =
+    decision === null ? -1 : changes.findIndex((c) => before(c).line_id === decision);
+  if (ofDecision >= 0) return ofDecision;
   return changes.length > 0 ? 0 : -1;
 }
 
@@ -475,10 +490,15 @@ function mark(own: readonly string[], kept: ReadonlySet<number>): WordPart[] {
 
 /** The most words of a line the word comparison runs on; a longer one is shown unmarked. */
 export const DIFF_WORDS = 300;
+/**
+ * The most words and marks of punctuation together: the comparison's work grows with the
+ * product of both lines' counts, whatever they are made of.
+ */
+export const DIFF_TOKENS = 2 * DIFF_WORDS;
 
 /**
  * Both lines' words, each marked where the other line does not have it. `marked` is false
- * when the lines were too long to compare: both are then given whole, unmarked.
+ * when a line was too long to compare: both are then given whole, unmarked.
  */
 export function changedWords(
   before: string,
@@ -487,9 +507,10 @@ export function changedWords(
   const a = tokens(before);
   const b = tokens(after);
   const [wordsA, wordsB] = [words(a), words(b)];
-  // The limit is in words: a mark of punctuation is compared, and not counted.
+  // The limit is in words: a mark of punctuation is compared, and not counted as one.
   const count = (all: readonly string[]) => all.filter((t) => /[\p{L}\p{N}]/u.test(t)).length;
-  if (count(wordsA) > DIFF_WORDS || count(wordsB) > DIFF_WORDS) return unmarked(before, after);
+  const long = (all: readonly string[]) => count(all) > DIFF_WORDS || all.length > DIFF_TOKENS;
+  if (long(wordsA) || long(wordsB)) return unmarked(before, after);
   const [keptA, keptB] = align(wordsA, wordsB);
   return { before: mark(a, keptA), after: mark(b, keptB), marked: true };
 }

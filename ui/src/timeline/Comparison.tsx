@@ -51,6 +51,7 @@ import { locatorText } from '../provenance/plain';
 import { useComparisonAddress } from './address';
 import {
   COMPARE_OPEN,
+  DIFF_TOKENS,
   DIFF_WORDS,
   changedWords,
   changesOf,
@@ -285,6 +286,13 @@ function useQuote(
     'read',
     vault !== null && source !== null ? { vault, note: source, max_lines: QUOTE_LINES } : null,
   );
+  // Each time a source is opened it is read anew: the answer of an earlier opening is not
+  // taken for it, as the name may stand for another note by now.
+  const closed = source === null;
+  const { reload } = read;
+  useEffect(() => {
+    if (closed) reload();
+  }, [closed, reload]);
   const loc = read.data && 'note' in read.data.loc ? read.data.loc : undefined;
   // While the same note is read again under its path, its text stays.
   const mine =
@@ -445,6 +453,8 @@ interface SideProps {
   today: string;
   asOf: string | null;
   viewer: string;
+  /** The selected note: a side from another note says which. */
+  home: string;
   quote: Quote;
   /** Opens the source a citation names, or closes it with null; `from` is the citation. */
   onSource: (target: string | null, from: HTMLElement) => void;
@@ -459,6 +469,7 @@ function SideCard({
   today,
   asOf,
   viewer,
+  home,
   quote,
   onSource,
 }: SideProps) {
@@ -479,6 +490,11 @@ function SideCard({
       <p className="text-md font-medium text-fg">
         <Words parts={words} />
       </p>
+      {line.loc.note === home ? null : (
+        <p className="text-fg-muted">
+          In another note: <span className="break-all text-fg">{line.loc.note}</span>
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-1">
         <CategoryTag category={line.category} />
         <AuthorChip author={line.author} />
@@ -619,7 +635,7 @@ function jumps(before: Side, after: Side | undefined, today: string) {
 }
 
 const CAVEAT =
-  'These dates are read from the lines as the vault holds them today. A stamp is the day a line says it was written down: it does not prove when the vault first held the line, and a line without one is given no date from anywhere else. This is not the note as it stood on an earlier day: a line edited or removed since does not appear.';
+  'These dates are read from the lines as the vault holds them today. A stamp is the date a line says it was written down: it does not prove when the vault first held the line, and a line without one is given no date from anywhere else. This is not the note as it stood on an earlier day: a line edited or removed since does not appear.';
 
 function OpenComparison({
   asOf,
@@ -628,7 +644,7 @@ function OpenComparison({
   vault,
   note,
 }: ComparisonProps & { vault: string; note: string }) {
-  const { at, set } = useComparisonAddress();
+  const { at, decision, set } = useComparisonAddress();
   const session = useReadySession();
   const { overlayOpen } = useKeyboard();
   const read = useToolQuery('read', {
@@ -644,7 +660,7 @@ function OpenComparison({
     [data],
   );
   const changes = useMemo(() => changesOf(lines), [lines]);
-  const index = pickChange(changes, readCompare(at.compare), at.line);
+  const index = pickChange(changes, readCompare(at.compare), at.line, decision);
   const change = changes[index];
 
   // The replacement, from this read when it holds it; else its own span of its note.
@@ -721,10 +737,18 @@ function OpenComparison({
 
   const stated = asOf === null ? null : (resolved ?? asOf);
   const day = stated === null ? null : (asOfDay(stated) ?? stated.slice(0, 10));
-  // Today as the server stamps it, from every line on show: a replacement read from
-  // another note counts as the note's own lines do.
-  const today = currentDay([...lines.map((l) => l.line.written), after?.line.written]);
+  // Today as the server stamps it, from every line seen of this note's comparison: a
+  // replacement read from another note counts as the note's own lines do, and what one
+  // change showed of the server's day still holds for the next.
+  const counted = currentDay([...lines.map((l) => l.line.written), after?.line.written]);
+  const [seen, setSeen] = useState({ note, day: counted });
+  if (seen.note !== note || counted > seen.day) setSeen({ note, day: counted });
+  const today = seen.note === note && seen.day > counted ? seen.day : counted;
   const title = data ? noteTitle(textByLine(data), note) : null;
+  // A note read in part, with no title in that part, is named by its file: that is not
+  // known to be its title, which may come further down.
+  const fileName = (note.split('/').pop() ?? note).replace(/\.md$/i, '');
+  const sureTitle = title !== null && !(data?.truncated && title === fileName) ? title : undefined;
   const heading = useId();
   const { ref, room } = useCovered();
 
@@ -785,7 +809,7 @@ function OpenComparison({
     if (to && focusLost()) (to.isConnected ? to : top.current)?.focus();
   });
 
-  const shared = { day, today, asOf, viewer: session.caller.actor, quote, onSource };
+  const shared = { day, today, asOf, viewer: session.caller.actor, home: note, quote, onSource };
   const part = data?.truncated ? 'the part of this note that was read' : 'this note';
   let body: ReactNode;
   if (read.error && !read.loading) {
@@ -833,7 +857,7 @@ function OpenComparison({
         {after && !words.marked ? (
           <p className="text-fg-muted">
             {both
-              ? `The words that differ are not marked: a line is longer than ${String(DIFF_WORDS)} words.`
+              ? `The words that differ are not marked: a line is longer than ${String(DIFF_WORDS)} words, or than ${String(DIFF_TOKENS)} words and marks of punctuation.`
               : 'The words that differ are not marked: the text of a line was not read.'}
           </p>
         ) : null}
@@ -880,9 +904,11 @@ function OpenComparison({
     // What the selected line's own pointers say it replaces, when its details are whole.
     const says =
       alone && !alone.line.cut
-        ? replaces(alone.line, lines, { path: note, title: title ?? note })
+        ? replaces(alone.line, lines, { path: note, title: sureTitle })
         : null;
-    const pointers = says ? says.here + says.unread + says.elsewhere.length + says.unresolved : 0;
+    const pointers = says
+      ? says.here + says.unread + says.elsewhere.length + says.unsure.length + says.unresolved
+      : 0;
     let none: string;
     if (stale) {
       none =
@@ -928,6 +954,13 @@ function OpenComparison({
             is not this note: select that note to see the two side by side.
           </p>
         ) : null}
+        {says && says.unsure.length > 0 ? (
+          <p className="text-md text-fg">
+            It replaces a line of {says.unsure.map((name) => `“${name}”`).join(' and ')}. The part
+            of this note that was read does not give its title, so whether that is this note is not
+            known here.
+          </p>
+        ) : null}
         {says && says.unresolved > 0 ? (
           <p className="text-md text-fg">
             It names a line to replace that the server could not find.
@@ -938,7 +971,9 @@ function OpenComparison({
             <Button
               className="h-8 text-sm"
               onClick={() => {
+                // The button goes with what it replaces: the heading takes the focus.
                 set({ compare: compareValue(changes[0] ?? null), source: null });
+                top.current?.focus();
               }}
             >
               {changes.length === 1

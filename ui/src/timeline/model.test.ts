@@ -9,6 +9,7 @@ import { HARBOR_LINES, HARBOR_READ } from './harbor';
 import { without } from './test-helpers';
 import {
   COMPARE_OPEN,
+  DIFF_TOKENS,
   DIFF_WORDS,
   changedWords,
   changesOf,
@@ -81,7 +82,7 @@ describe('changes of a note', () => {
     const late = sides.find((s) => s.line.loc.line_id === HARBOR_LINES.late);
     if (!late) throw new Error('the fixture has no late line');
     const self = { path: 'decisions/harbor-refunds.md', title: 'Harbor refunds' };
-    const none = { here: 0, unread: 0, elsewhere: [], unresolved: 0 };
+    const none = { here: 0, unread: 0, elsewhere: [], unsure: [], unresolved: 0 };
     // Its pointer names this note, by title, and the line is among those read.
     expect(replaces(late.line, sides, self)).toEqual({ ...none, here: 1 });
     // The same pointer when that line was not read: unread, and not another note.
@@ -106,6 +107,16 @@ describe('changes of a note', () => {
       pointers: late.line.pointers.map((p) => ({ ...p, resolved: false })),
     };
     expect(replaces(unresolved, others, self)).toEqual({ ...none, unresolved: 1 });
+    // While this note's title is not known, a name is neither this note nor another:
+    // only its path settles it.
+    const untitled = { path: self.path, title: undefined };
+    expect(replaces(late.line, sides, untitled)).toEqual({ ...none, unsure: ['Harbor refunds'] });
+    expect(replaces(away, sides, untitled)).toEqual({ ...none, unsure: ['Harbor limits'] });
+    const byPath = {
+      ...late.line,
+      pointers: late.line.pointers.map((p) => ({ ...p, target: self.path })),
+    };
+    expect(replaces(byPath, others, untitled)).toEqual({ ...none, unread: 1 });
     // A line with no supersedes pointer replaces nothing.
     expect(replaces(first, sides, self)).toEqual(none);
   });
@@ -166,6 +177,36 @@ describe('the address', () => {
     expect(pickChange(changes, null, HARBOR_LINES.unstamped)).toBe(-1);
     expect(pickChange(changes, null, null)).toBe(0);
     expect(pickChange([], pair, null)).toBe(-1);
+  });
+
+  it('starts from the decision in view, after the pair and the selected line', () => {
+    const [harbor] = changes;
+    if (!harbor) throw new Error('the fixture has no change');
+    // A second decision of the same note, corrected once, after the first.
+    const second: Side = {
+      raw: undefined,
+      line: {
+        ...harbor.before.line,
+        loc: { ...harbor.before.line.loc, line_id: 'bbbbbbbbbbbb' },
+        superseded_by: [{ ...harbor.after, line_id: 'cccccccccccc' }],
+      },
+    };
+    const two = changesOf([harbor.before, second]);
+    expect(two).toHaveLength(2);
+    expect(pickChange(two, null, null)).toBe(0);
+    expect(pickChange(two, null, null, 'bbbbbbbbbbbb')).toBe(1);
+    // A decision that has no change of its own leaves the note's first.
+    expect(pickChange(two, null, null, 'gone')).toBe(0);
+    // The selected line and a named pair come first.
+    expect(pickChange(two, null, HARBOR_LINES.first, 'bbbbbbbbbbbb')).toBe(0);
+    expect(
+      pickChange(
+        two,
+        { before: HARBOR_LINES.first, after: HARBOR_LINES.late },
+        null,
+        'bbbbbbbbbbbb',
+      ),
+    ).toBe(0);
   });
 });
 
@@ -468,6 +509,14 @@ describe('changed words', () => {
     expect(long.marked).toBe(false);
     expect(long.before).toEqual([{ text: of(301), changed: false }]);
     expect(long.after).toEqual([{ text: 'short', changed: false }]);
+    // Marks alone do not get past the limit: the work is bounded whatever a line is made of.
+    expect(DIFF_TOKENS).toBe(600);
+    const started = Date.now();
+    const marks = changedWords('! '.repeat(10_000), '? '.repeat(10_000));
+    expect(marks.marked).toBe(false);
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(changedWords('! '.repeat(600), '? '.repeat(600)).marked).toBe(true);
+    expect(changedWords('! '.repeat(601), '?').marked).toBe(false);
     // Marks of punctuation are compared, and are not words: 151 sentences of one word fit.
     const yes = changedWords(Array.from({ length: 151 }, () => 'Yes.').join(' '), 'Yes. No.');
     expect(yes.marked).toBe(true);

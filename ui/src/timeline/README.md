@@ -28,7 +28,7 @@ that differ are marked), its author, what it cites, and three dates that are nev
 | ------- | ----------------------------------------------------------------- | ----------------------------------------------------------------- |
 | Applies | `valid`, as the Atlas reads `as_of`: from inclusive, to exclusive | "Unknown: the line has no effective date and no date it was said" |
 | Said    | `date`, the observation date                                      | "Unknown: no date on the line"                                    |
-| Stamp   | `written`, the stamp's day                                        | "None: when the line was written down is unknown"                 |
+| Stamp   | `written`, the stamp's date                                       | "None: when the line was written down is unknown"                 |
 
 A line whose stamp is after the start of its range is marked **Backdated**, with the days
 between when both are written as days. On the scrubber's day each side says whether it
@@ -46,8 +46,8 @@ a day only when the whole of it is before or after that day; otherwise the sheet
 it does not tell.
 
 Words are marked on lines of up to 300 words whose text was read (marks of punctuation are
-compared and not counted); otherwise both lines are shown whole and the sheet says that
-nothing is marked.
+compared and not counted as words, up to 600 words and marks together); otherwise both
+lines are shown whole and the sheet says that nothing is marked.
 
 A selected line that is part of no change is shown alone, with the same rows.
 
@@ -66,8 +66,10 @@ what could have been known is specified, not built, in
 
 `/atlas?vault=…&folder=…&note=…&line=…&compare=<before id>..<after id>&source=<path>&as_of=…`
 
-- `compare` is `open` until an action names a pair. Opening a source, stepping to another
-  change and choosing the note's change write both line ids. A replacement in another note
+- `compare` is `open` until an action names a pair: the sheet then shows the change of the
+  selected line, else of the decision in view (the selection contract's `decision`, the id
+  of its first line), else the note's first. Opening a source, stepping to another change
+  and choosing the note's change write both line ids. A replacement in another note
   is written as `<before id>..<after id>@<its note>`, since a line id is unique only within
   a note. A pair that is not among the note's changes is said to be missing: no other
   change is shown under its name.
@@ -77,7 +79,7 @@ what could have been known is specified, not built, in
   Which citation holds the open source is asked of the server, with a `read` of one line for
   each name cited on the sides shown: a title rebuilt from a source's first lines is not
   taken for it. The answers are kept for the note as it was read, and only while a source
-  is open. A source that neither side cites is not shown, and its name stays in the address
+  is open, and a source is read anew each time it is opened. A source that neither side cites is not shown, and its name stays in the address
   as written.
 - The comparison's own writes set these two parameters and leave every other one as it is.
   A change of day goes through the scrubber, which writes the address as the Atlas does on
@@ -92,10 +94,11 @@ what could have been known is specified, not built, in
 ## Limits
 
 - The before side is a line of the selected note. A replacement in another note of the same
-  vault is read from there. A line that replaces a line of another note is not paired from
+  vault is read from there, and its card says which note that is. A line that replaces a line of another note is not paired from
   its own note: the sheet names that note, where the pair is shown. What a selected line
   replaces is read from its own `supersedes` pointers, and a line of this note that was not
-  read, or that lost its details, is said to be so.
+  read, or that lost its details, is said to be so. When the note was read in part and
+  that part holds no title, a pointer by title is not said to name this note or another.
 - A line marked as replaced by a line the server gives no id is said to be replaced, with
   no pair to show.
 - A note longer than one `read` (2,000 lines) is compared over what was read, and the sheet
