@@ -836,4 +836,128 @@ fn differential_repo_ids()
         assert!(is_local_path(url) == exo_config::is_local_path(url));
         assert!(is_agent_name(url) == exo_config::is_agent_name(url));
     }
+    // The one message that quotes an id also when it is unusable.
+    let ids = [
+        ("", false),
+        ("a\nb", false),
+        ("a\\b", false),
+        ("a//b", false),
+        ("a/-rf", false),
+        ("a/./b", false),
+        ("a\u{200b}", true),
+        ("a\"b/\u{e9}", true),
+        ("git@h:x/y", true),
+        ("example.test/a", true),
+    ];
+    for (id, usable) in ids {
+        match (validate_repo_id(id), exo_config::validate_repo_id(id)) {
+            (Ok(()), Ok(())) => assert!(usable, "{id:?} is accepted"),
+            (Err(a), Err(b)) => {
+                assert!(a.message() == b.to_string(), "{id:?}");
+                assert!(!usable, "{id:?} is refused");
+            }
+            _ => assert!(false, "validate_repo_id disagreed on {id:?}"),
+        }
+    }
+}
+
+/// What is said of a `[[repo]]` table that is refused: its place in the file, or an id
+/// of the owner's own, and never the URL or an id made from it.
+#[test]
+#[partial]
+#[unconfined]
+fn differential_repo_tables()
+    panics_only_if { ⊤ }
+{
+    let head = "schema = 2\norganisation = \"alex\"\n\n[people.alex]\n";
+    let good = "[[repo]]\nurl = \"https://example.test/a?token=s3cret\"\n";
+    let tables = [
+        "[[repo]]\nurl = \"/srv/a\"\nid = \"https://me:s3cret@example.test/a\"\n",
+        "[[repo]]\nurl = \"https://me:s3cret@example.test/\"\n",
+        "[[repo]]\nurl = \"https://example.test/a?token=s3cret\"\n",
+        "[[repo]]\nurl = \"https://example.test/b?token=s3cret\"\nrefs = []\n",
+        "[[repo]]\nurl = \"https://example.test/b?token=s3cret\"\nrefs = [\"x\", \"x\"]\n",
+        "[[repo]]\nurl = \"https://example.test/-b?token=s3cret\"\n",
+        "[[repo]]\nurl = \"https://example.test/c?token=s3cret\"\nid = \"acme/pay\"\nrefs = [\" \"]\n",
+        "[[repo]]\nurl = \"\"\n",
+        "[[repo]]\nurl = \"x\"\nid = \"\"\n",
+        "[[repo]]\nurl = \"x\"\nid = \"a\\\\b\"\n",
+        // Ids of the owner's that `Debug` escapes.
+        "[[repo]]\nurl = \"https://example.test/c?token=s3cret\"\nid = \"a\\\"b\"\nrefs = []\n",
+        "[[repo]]\nurl = \"https://example.test/c?token=s3cret\"\nid = \"a\\u200Bb/\\u00E9\"\nrefs = []\n",
+    ];
+    let other = "[[repo]]\nurl = \"https://example.test/z?token=s3cret\"\n";
+    for table in tables {
+        // After a table that is read, so the refused one is the second or the third.
+        for doc in [format!("{head}{good}{table}"), format!("{head}{other}{good}{table}")] {
+            same_doc(&doc);
+            let said = config_native(&doc);
+            assert!(said.starts_with("err config: [[repo]] table ") || said.starts_with("err config: repository \"a"));
+            assert!(!said.contains("s3cret"));
+            assert!(!said.contains("example.test"));
+        }
+        // Alone, where the one that only repeats `good` is read.
+        let alone = format!("{head}{table}");
+        same_doc(&alone);
+        let said = config_native(&alone);
+        if said.starts_with("err ") {
+            assert!(said.starts_with("err config: "));
+            assert!(!said.contains("s3cret"));
+            assert!(!said.contains("example.test"));
+        } else {
+            assert!(table == good);
+        }
+    }
+    // The TOML layer shows the line a message is about, as the twin's does: a fault
+    // of syntax, and a key or a value that the tables do not take.
+    let list = "url = [\"https://me:s3cret@example.test/a\"]";
+    let inline = "repo = [{ url = \"https://me:s3cret@example.test/a\", ref = [\"main\"] }]";
+    let open = "url = \"https://me:s3cret@example.test/a";
+    let shown = [
+        (format!("{head}[[repo]]\n{list}\n"), list),
+        (format!("{inline}\n{head}"), inline),
+        (format!("{head}[[repo]]\n{open}\n"), open),
+    ];
+    for (doc, line) in shown {
+        same_doc(&doc);
+        let said = config_native(&doc);
+        assert!(said.starts_with("err config: exograph.toml: TOML parse error at line "));
+        assert!(said.contains(format!(" | {line}\n").as_str()));
+    }
+    // An id the owner wrote is shown as written, also where it is a URL that passes
+    // for an id.
+    let written = format!("{head}[[repo]]\nurl = \"git@h:tok3n/a\"\nid = \"git@h:tok3n/a\"\nrefs = []\n");
+    same_doc(&written);
+    assert!(config_native(&written) == "err config: repository \"git@h:tok3n/a\": refs must name at least one ref");
+}
+
+/// `Config::read` and `Config::load` on the same directories: a file, none, and
+/// something that is no regular file.
+#[test]
+#[partial]
+#[unconfined]
+fn differential_read()
+    panics_only_if { ⊤ }
+{
+    let dir = std::env::temp_dir().join(format!("exo_config_rt-read-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("held/exograph.toml")).unwrap();
+    std::fs::create_dir_all(dir.join("file")).unwrap();
+    std::fs::create_dir_all(dir.join("bytes")).unwrap();
+    std::fs::write(dir.join("file/exograph.toml"), "# mine\r\nschema = 2\norganisation = \"o\"\n").unwrap();
+    std::fs::write(dir.join("bytes/exograph.toml"), [0xffu8, 0xfe]).unwrap();
+    for name in ["file", "held", "none", "bytes"] {
+        let root = dir.join(name);
+        match (Config::read(&root), exo_config::Config::read(&root)) {
+            (Ok(a), Ok(b)) => assert!(a == b && name == "file"),
+            (Err(a), Err(b)) => assert!(a.message() == b.to_string() && name != "file"),
+            _ => assert!(false, "read disagreed"),
+        }
+        match (Config::load(&root), exo_config::Config::load(&root)) {
+            (Ok(a), Ok(b)) => assert!(a.principal == b.principal && name == "file"),
+            (Err(a), Err(b)) => assert!(a.message() == b.to_string() && name != "file"),
+            _ => assert!(false, "load disagreed"),
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
