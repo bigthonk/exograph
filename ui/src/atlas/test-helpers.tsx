@@ -17,6 +17,7 @@ import type { Graph, GraphQuery } from './types';
 
 export interface GraphClient extends ApiClient {
   calls: Array<{ tool: string; args: unknown }>;
+  sessions: ReturnType<typeof fakeClient>['sessions'];
   graphCalls: GraphQuery[];
 }
 

@@ -43,6 +43,8 @@ export interface FolderCount {
 
 export interface VaultState {
   status: 'loading' | 'ready' | 'error';
+  /** A new listing is in flight while the previous one stays visible. */
+  refreshing?: boolean;
   folders: readonly GraphFolder[];
   /**
    * Every top folder of the vault with its count (`folder_index`), held or not, so a
@@ -349,6 +351,7 @@ export class AtlasStore {
    */
   async load(asOf: string | null = this.snapshot.asOf, keepError = false): Promise<boolean> {
     const generation = ++this.generation;
+    const previousListings = new Map(this.listings);
     this.set({
       pendingAsOf: asOf,
       ...(this.snapshot.overview ? {} : { status: 'loading' as const }),
@@ -395,6 +398,14 @@ export class AtlasStore {
         // map yet, the last good date is Now.
         this.set({ pendingAsOf: undefined, asOfError: failure });
         if (!this.snapshot.overview) return this.load(null, true).then(() => false);
+        // Only listings invalidated by this date change need restarting.
+        // Those begun while the date was pending still use the accepted map.
+        for (const [id, state] of this.snapshot.vaults) {
+          if (previousListings.get(id) !== this.listings.get(id)) continue;
+          if (state.refreshing || state.status === 'loading') {
+            void this.fetchVault(id, state.folder, state.refreshing === true);
+          }
+        }
       } else {
         this.set({
           status: this.snapshot.overview ? 'ready' : 'error',
@@ -531,6 +542,7 @@ export class AtlasStore {
     let folderIndex = previous?.folderIndex ?? null;
     // A refresh keeps the old notes on screen until the new ones arrive.
     if (!refresh || !previous) this.putVault(id, emptyVault(total, folder, folderIndex));
+    else this.putVault(id, { ...previous, refreshing: true });
     const folders = new Map<string, GraphFolder>();
     let sources: VaultState['sources'] = [];
     const edges: GraphEdge[] = [];
@@ -622,6 +634,7 @@ export class AtlasStore {
       this.putVault(id, {
         ...(current ?? emptyVault(total, folder, folderIndex)),
         status: 'error',
+        refreshing: false,
         error: this.held(failure),
       });
     }
