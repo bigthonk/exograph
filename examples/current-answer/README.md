@@ -93,7 +93,9 @@ that line carries its own later `@effective` end date.
   the line objected to leaves the objection open, since the client cannot tell whether the
   new line answers it.
 - It answers from the notes the server has indexed. `exograph status` counts those it skipped,
-  such as notes that are too large, and a line in one of them is not seen.
+  such as notes that are too large, and a line in one of them is not seen. Nor is a line in a note
+  with a backslash in its file name: the Rust build indexes such a note and passes over it in a
+  search without saying so, and with the other build the question ends with an error.
 - **An edit that is indexed late can be missed.** The tools do not say whether an edit is
   indexed yet, so the client cannot check that. It works each answer out twice, 7 seconds
   apart, and answers only if both agree. An edit that takes longer than that to index can
@@ -184,7 +186,8 @@ AI's, so the client gives only its place, as a lead.
 `letters_replay.py` first checks against the server's own comparison which spellings each letter
 has, except in scripts without case and for the letters that make a question `unknown`. Then it
 writes notes with words made of these letters, in each spelling and with a single letter in
-another, and checks that the client finds all of them from each, with a date too.
+another, and checks that the client finds all of them from each, with a date too. Where the index
+does not find one spelling for another, it also asks in a note that has only that one.
 `test_properties.py` checks six rules on random vaults of two notes, asked in whole words: adding an inference, to which no line points yet, never produces an
 answer that was not there, a line that answers alone holds and nothing disputes it, it is
 still the answer when asked for in words only it holds, no other line in effect, endorsements

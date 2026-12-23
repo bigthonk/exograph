@@ -624,7 +624,7 @@ class Reader:
     def places(self, line):
         """(line number, exact text) wherever the line is written. The lines of a note that
         are equal but for space at their ends share an id, and what is said of one is said
-        of each (contract 4.4), but links name only the first."""
+        of each (contract 4.4), but a link to the line names only the first of them."""
         rows, found = self.whole(line.obs["loc"]) or ({}, {})
         return [(at, rows.get(at, "")) for at, o in sorted(found.items()) if key_of(o["loc"]) == line.key]
 
@@ -668,6 +668,12 @@ class Reader:
                 if (re.match(MARKER + r"\[", row) and key_of({**loc, "line_id": line_id(row)}) not in known
                         and any((loc["vault"], at) in by_id for _, at, _, _ in links_of(row))):
                     self.whole(loc)   # the server says if it is an observation, and what it points at
+            # A row of text with the id of a line that replaces another can be a copy of it that no list
+            # has yet, or stand in a code fence. Its note is read whole: the server says which.
+            replacing, written = {key: at for _, _, by in self.replaced for key, at in by}, self.known_places()
+            for (note, at), key in list(self.ids.items()):
+                if key in replacing and (note, at) not in written:
+                    self.whole(self.seen[key, replacing[key]])
             self.full |= bool(self.unread)
             if len(self.asked) == asked:   # else there can be more to check, and more to check it against
                 break

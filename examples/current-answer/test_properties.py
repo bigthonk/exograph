@@ -161,7 +161,8 @@ class Model:
 
     def search(self, args):
         """Every line that holds a word, of the notes that hold them all; if there is none, the
-        lines that hold at least half the words, as partial matches."""
+        lines that hold at least half the words, as partial matches. The hits are in the order of the
+        notes: the model does not rank them as the server does (contract 3.2)."""
         if len(args["query"].encode()) > 4096:
             raise AssertionError("a query longer than the server takes")
         if args.get("mode") == "regex":
@@ -1419,7 +1420,7 @@ class Properties(unittest.TestCase):
             self.assertEqual([(hit["loc"]["lines"], "matched" in hit) for hit in hits], [([len(front + prose) + 1] * 2, not whole)], (front, prose))
         ring = [Line("fact", words, "stated", "ai", "2026-12-01", None, [], note=note) for words, note in (("apple \u20dd", "n.md"), ("apple", "m.md"))]
         body = Model(ring).search({"query": "apple \u20dd"})   # not as the servers: both find the first of them whole (see for_index)
-        self.assertEqual((body.get("match"), [(hit["loc"]["note"], hit["matched"]) for hit in body["hits"]]), ("partial", [("m.md", 1), ("n.md", 2)]))
+        self.assertEqual((body.get("match"), sorted((hit["loc"]["note"], hit["matched"]) for hit in body["hits"])), ("partial", [("m.md", 1), ("n.md", 2)]))
         for title, found in (("pineapple", 0), ("apple", 1)):   # of a note without lines
             model = Model([])
             model.titles = {"n.md": title, "m.md": "m"}
@@ -1635,6 +1636,26 @@ class Properties(unittest.TestCase):
                     self.assertRaises(ca.Moved, ca.current_answer, model, "fig", ON, waits=waits, settle=0)
             finally:
                 ca.time.sleep = sleep
+
+        class Fenced(Model):   # the same row above the line, where it is no line
+            def head(self, note):
+                return super().head(note) + ["```", noon.text, "```"] * (note == "m.md")
+        # The copy is known only as a row of text, from a read without details: then the note is read
+        # whole, and the server says whether the row is a line.
+        for model, indexed, reads, fine in ((Behind([nine, noon, figs[0]], [noon]), False, True, False), (Behind([nine, noon, figs[0]], [noon]), True, False, True),
+                                            (Fenced([nine, noon, figs[0]]), True, True, True), (Model([nine, noon, figs[0]]), True, False, True)):
+            model.indexed = indexed
+            reader = ca.Reader(model)
+            reader.read_all([model.loc(figs[0])])
+            for note in ("n.md", "m.md"):
+                reader.ask("read", {"note": note})
+            self.assertEqual((list(reader.lines), list(reader.notes)), ([figs[0].key], []))
+            if fine:
+                reader.check_ends()
+            else:
+                self.assertRaises(ca.Moved, reader.check_ends)
+            self.assertEqual(list(reader.notes), ["org:m.md"] * reads)
+            self.assertFalse(reader.full)
 
     def test_two_replacements_are_listed_by_note_and_line(self):
         """Also of a line that is only shown, while the two are read."""

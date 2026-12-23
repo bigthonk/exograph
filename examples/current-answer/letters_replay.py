@@ -8,7 +8,8 @@ depends on the build. First the client's groups of such letters are checked agai
 server's comparison, and its expressions for a letter against the groups. Two letters of different groups differ in a bit of their group's number,
 so for each bit the letters that have it are sought, whatever the case, among those that do
 not: none may be found. And no letter may be left that is not one with the first of its group.
-Then words of several letters are asked for in every spelling.
+Then words of several letters are asked for in every spelling, and where the index does not find
+one spelling for another, also in a note that has only that one.
 """
 
 import argparse
@@ -174,29 +175,56 @@ class Asked(Reader):
         return super().ask(tool, args)
 
 
+def by_index(live, word, where):
+    """The notes in which a search of the index finds the word. The server is asked without the client."""
+    found, args = set(), {"query": word, "scope": ["notes"], "path": where}
+    while True:
+        ok, body = live.call("search", args)
+        if not ok or any(body.get(short) for short in ("cut", "partial", "unindexed")):
+            sys.exit("letters_replay: %s" % body)
+        found.update(hit["loc"]["note"] for hit in body["hits"] if "lines" in hit["loc"] and "matched" not in hit)
+        if not body["more"]:
+            return found
+        args = {**args, "cursor": body["cursor"]}
+
+
+def find(live, word, where, files):
+    """Asks the client for a word in the notes `where`, which are `files`, each with the word that it
+    holds. Checks what find() got, what the server was sent for it, and that every row is found."""
+    reader = Asked(live)
+    ever, that_day = reader.find(word, {"path": where}, DAY)
+    last = reader.sent[-2:]
+    # A search of the index is for the word as it is, and one of every note for an expression that the word fits.
+    if reader.words != [word] or [args.get("as_of") for args in last] != [None, DAY] or not all(
+            re.fullmatch(args["query"], word) if args.get("mode") == "regex" else args["query"] == word for args in last):
+        sys.exit("letters_replay: %s: find() got %s, and sent %s" % (ascii(word), ascii(reader.words), ascii(last)))
+    for hits, ats in ((ever, [1, 2, 3]), (that_day, [1, 3])):   # one of them is over by then
+        found = sorted((hit["loc"]["note"], *hit["loc"]["lines"], *hit["text"], *re.findall(r"\] (.*?)(?:, over| #stated)", *hit["text"]))
+                       for hit in hits if "matched" not in hit)
+        want = sorted((note, row, row, rows(other)[row - 1], other) for note, other in files for row in ats)
+        if found != want or reader.full or not all(reader.matches(hit, [word]) for hit in hits):
+            sys.exit("letters_replay: %s in %s: found %s" % (ascii(word), where, ascii(found)))
+
+
 def check_words(live, some):
-    """The words asked for, and the pairs of letters of which one was asked for and the other found.
-    Both are of what find() got and what the server was sent, not of the word that was meant."""
-    asked, pairs = [], set()
+    """The words asked for, the pairs of letters of which one was asked for and the other found, and
+    how often a word was asked for where only another spelling of it is written."""
+    asked, pairs, alone = [], set(), 0
     for n, same in some:
-        for meant in same:
-            reader = Asked(live)
-            ever, that_day = reader.find(meant, {"path": "words/%d" % n}, DAY)
-            (word,), last = reader.words, reader.sent[-2:]
-            # A search of the index is for the word as it is, and one of every note for an expression that the word fits.
-            if [args.get("as_of") for args in last] != [None, DAY] or not all(
-                    re.fullmatch(args["query"], word) if args.get("mode") == "regex" else args["query"] == word for args in last):
-                sys.exit("letters_replay: %s: sent %s" % (ascii(word), ascii(last)))
-            for hits, ats in ((ever, [1, 2, 3]), (that_day, [1, 3])):   # one of them is over by then
-                found = sorted((hit["loc"]["note"], *hit["loc"]["lines"], *hit["text"], *re.findall(r"\] (.*?)(?:, over| #stated)", *hit["text"]))
-                               for hit in hits if "matched" not in hit)
-                want = sorted(("words/%d/%d-%d.md" % (n, n, at), row, row, rows(other)[row - 1], other)
-                              for at, other in enumerate(same) for row in ats)
-                if found != want or reader.full or not all(reader.matches(hit, [word]) for hit in hits):
-                    sys.exit("letters_replay: %s among %s: found %s" % (ascii(word), ascii(same), found))
+        files = [("words/%d/%d-%d.md" % (n, n, at), other) for at, other in enumerate(same)]
+        for word in same:
+            find(live, word, "words/%d" % n, files)
+            # Where the index does not find another spelling for this one, the client has to look beyond
+            # it, also if no note has the spelling asked for. So the word is asked for in the file of each
+            # such spelling by itself: in the directory, a probe for the wrong letters still finds the word.
+            direct = by_index(live, word, "words/%d" % n)
+            for note, other in files:
+                if note not in direct:
+                    find(live, word, note, [(note, other)])
+                    alone += 1
             asked.append(word)
             pairs.update(pair for other in same for pair in zip(word, other))
-    return asked, pairs
+    return asked, pairs, alone
 
 
 def check_answers(live):
@@ -233,7 +261,7 @@ def main():
                 asked = [pool.submit(ask, check_words, words()[n::SESSIONS]) for n in range(SESSIONS)]
                 for check in checks:
                     check.result()
-                asked, pairs = zip(*(part.result() for part in asked))
+                asked, pairs, alone = zip(*(part.result() for part in asked))
                 asked = sum(asked, [])
                 pairs = set().union(*pairs)
                 missing = [pair for same in spelled() for pair in itertools.permutations(
@@ -241,7 +269,9 @@ def main():
                 missing += [word for word in NOT_IN_THE_INDEX if word not in asked]
                 if missing:
                     sys.exit("letters_replay: not asked for: %.300s" % ascii(missing))
-                print("%d words found in every spelling" % len(asked))
+                if not sum(alone):
+                    sys.exit("letters_replay: no word was asked for where only another spelling is written")
+                print("%d words found in every spelling, %d times where only one that the index does not find is written" % (len(asked), sum(alone)))
 
 
 if __name__ == "__main__":
