@@ -214,7 +214,7 @@ fn run<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Write>(
             };
             let caller = caller_from_flags(&root.config.org, &identity, None)
                 .map_err(|e| Error::refused(format!("cannot start as {identity}: {e}")))?;
-            crate::api::local::serve(root, caller, port, open, platform.tools, platform.shutdown)?;
+            crate::api::local::serve(root, caller, port, open, platform)?;
             Ok(EXIT_OK)
         }
         Command::ServeHttp { root, addr, allow_remote, allowed_hosts, ui } => {

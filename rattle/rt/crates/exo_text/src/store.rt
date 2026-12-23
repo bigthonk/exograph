@@ -616,13 +616,25 @@ impl RunDir {
         self.dir.join(run_file_name(n))
     }
 
-    /// Writes `bytes` under `name` by way of a temporary file and a rename.
+    /// Writes `bytes` under `name` by way of a temporary file and a rename. The runs are
+    /// part of a root's index, so the file is open to its owner only (0600), however
+    /// open the umask (`docs/CONTRACT.md`, section 1). What a run that was stopped left
+    /// under the temporary name is removed first, so the file is this call's own
+    /// (`O_EXCL`): it never keeps an older mode, and is never opened through a link.
     #[unconfined]
     fn write_file(&self, name: &str, bytes: &[u8]) -> Result<(), StoreError> {
+        use std::io::Write as _;
+        use std::os::unix::fs::OpenOptionsExt as _;
         let mut tmp_name = String::from(name);
         tmp_name.push_str(".tmp");
         let tmp = self.dir.join(tmp_name);
-        std::fs::write(&tmp, bytes)?;
+        let _ = std::fs::remove_file(&tmp);
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        options.mode(0o600);
+        let mut file = options.open(&tmp)?;
+        file.write_all(bytes)?;
+        drop(file);
         std::fs::rename(&tmp, self.dir.join(name))?;
         Ok(())
     }

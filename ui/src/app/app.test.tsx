@@ -201,6 +201,8 @@ describe('the command palette', () => {
       'Review',
       'Status',
       'Setup',
+      'Add a memoryRecord a decision, a fact or a rule in your own words',
+      'Correct a memoryReplace something that is wrong; the earlier version is kept',
       'New observation',
       'New note',
       'Toggle live firingLight the notes agents touch on the atlas',
@@ -220,6 +222,33 @@ describe('the command palette', () => {
     await user.keyboard('dark theme{Enter}');
     await act(() => Promise.resolve());
     expect(document.documentElement.dataset['theme']).toBe('dark');
+  });
+});
+
+describe('quick capture', () => {
+  it('opens from the top bar on any view, and gives focus back', async () => {
+    const user = userEvent.setup();
+    renderApp(fakeClient({ status: STATUS }), '/status');
+    const add = await screen.findByRole('button', { name: 'Add a memory' });
+    await user.click(add);
+    const dialog = await screen.findByRole('dialog', { name: 'Add a memory' });
+    const text = within(dialog).getByLabelText('What should be remembered?');
+    expect(text).toHaveFocus();
+    // The frame's keys are text here.
+    await user.keyboard('g?');
+    expect(text).toHaveValue('g?');
+    expect(text).toHaveFocus();
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(add).toHaveFocus();
+  });
+
+  it('has no button for an assistant signed in on its own', async () => {
+    const caller = { actor: 'agent:codex', chain: [], identity_trust: 'local' as const };
+    renderApp(fakeClient({ status: STATUS }, { ...SESSION, caller }), '/status');
+    await screen.findByRole('heading', { name: 'Status', level: 1 });
+    expect(screen.queryByRole('button', { name: 'Add a memory' })).not.toBeInTheDocument();
   });
 });
 

@@ -440,14 +440,15 @@ fn sweep_ref_dir(dir: &Path, keep: &Oid) {
     }
 }
 
-/// Copies the files of `from` (no directories) into `to`. Best effort: what cannot
-/// be copied is left out, and the caller copes with a partial copy.
+/// Copies the files of `from` (no directories) into `to`, which is made open to its
+/// owner only, as the copies are. Best effort: what cannot be copied is left out, and
+/// the caller copes with a partial copy.
 fn copy_flat_dir(from: &Path, to: &Path) {
     let entries = match std::fs::read_dir(from) {
         Ok(entries) => entries,
         Err(_) => return,
     };
-    if std::fs::create_dir_all(to).is_err() {
+    if exo_write::fsio::create_private_dir_all(to).is_err() {
         return;
     }
     for entry in entries {
@@ -457,7 +458,7 @@ fn copy_flat_dir(from: &Path, to: &Path) {
         };
         let path = entry.path();
         if path.is_file() {
-            let _ = std::fs::copy(&path, to.join(entry.file_name()));
+            let _ = store::copy_private(&path, &to.join(entry.file_name()));
         }
     }
 }

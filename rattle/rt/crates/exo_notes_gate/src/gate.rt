@@ -291,7 +291,8 @@ impl Gate {
 
     /// The decision for the vault at place `v` of the index.
     fn admit_at(&self, v: u32) -> bool
-        ensures { result ≡ true → specs.Visible self.now v }
+        ensures shown { result ≡ true → specs.Visible self.now v }
+        ensures complete { specs.Visible self.now v → result ≡ true }
     {
         let i = v as usize;
         if i >= self.seen.len() {
@@ -461,6 +462,13 @@ impl Gate {
     /// The notes of a vault, in id order (path order: the index is sealed).
     pub fn notes(&self, vault: VVault) -> Vec<VNote>
         ensures { specs.all (λ x. specs.NoteOf self.now x.id vault.v) result }
+        ensures complete {
+            specs.Visible self.now vault.v →
+            result ≡ specs.notes_from vault.v 0 (specs.parts self.now).notes
+        }
+        ensures member {
+            (id : ℕ) → specs.NoteOf self.now id vault.v → specs.In result (record { id = id })
+        }
     {
         let p = self.snap.index.parts();
         let mut out: Vec<VNote> = Vec::new();
