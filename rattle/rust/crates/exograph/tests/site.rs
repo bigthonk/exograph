@@ -522,11 +522,13 @@ fn links_and_code(prose: &str) -> (BTreeSet<String>, BTreeSet<String>) {
             });
         if let Some((open, _)) = open.map(|(at, c)| (paragraph + at, c))
             && !plain[..open].ends_with('!')
-            && !plain[open + 1..close].trim().is_empty()
             && !found.iter().any(|&inner| inner > open)
         {
+            // With nothing to select it leads nowhere, and is still a link inside another.
             found.push(open);
-            links.insert(plain[from..from + len].to_string());
+            if !plain[open + 1..close].trim().is_empty() {
+                links.insert(plain[from..from + len].to_string());
+            }
         }
     }
     (links, code)
