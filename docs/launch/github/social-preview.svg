@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640">
   <title>Exograph — Who moved Heron’s launch?</title>
-  <desc>Larkspur demo placeholder. Dario stated June 2. The triage bot inferred February 3, despite citing a calendar that says June 2.</desc>
+  <desc>Larkspur demo placeholder. Dario stated 2 June 2027. The triage bot inferred 3 February 2027, but the release calendar it cited still says 2 June 2027.</desc>
   <rect width="1280" height="640" fill="#102e30"/>
   <g font-family="DejaVu Sans" fill="#fff8e7">
     <text x="72" y="100" font-size="54" font-weight="bold" letter-spacing="-2">Exograph</text>
@@ -16,14 +16,14 @@
       <text x="72" y="483">assistant’s memory back</text>
       <text x="72" y="530">to its source.</text>
     </g>
-    <path d="M753 222V502" stroke="#9bcec1" stroke-width="4" fill="none"/>
+    <path d="M753 222V358" stroke="#9bcec1" stroke-width="4" fill="none"/>
     <circle cx="753" cy="222" r="13" fill="#81e2c4"/>
     <path d="M753 341l17 17-17 17-17-17z" fill="#ffbe72"/>
     <rect x="741" y="490" width="24" height="24" fill="#fff8e7"/>
     <g font-family="DejaVu Sans Mono" font-size="27">
       <text x="798" y="231" fill="#81e2c4">Dario · stated</text>
       <text x="798" y="367" fill="#ffbe72">triage-bot · inferred</text>
-      <text x="798" y="511">Release calendar</text>
+      <text x="798" y="511">Calendar cited by bot</text>
     </g>
     <g font-size="44" font-weight="bold">
       <text x="798" y="286">2 June 2027</text>
