@@ -380,8 +380,9 @@ fn read_history(file: &Path) -> Option<History> {
     }
 }
 
-/// The history index of a head: the one on disk, or the old head's extended, or one
-/// built from the start; written when it was not there.
+/// The history index of a head: the one on disk, or the old head's extended, when they
+/// were made with this `max_text_bytes`, or one built from the start; written when it was
+/// not there.
 #[unconfined]
 #[partial]
 fn sync_history(
@@ -394,7 +395,9 @@ fn sync_history(
 ) -> Result<History> {
     if files.history.exists() {
         match read_history(&files.history) {
-            Some(index) => return Ok(index),
+            Some(index) => if index.max_text_bytes == max_text_bytes {
+                return Ok(index);
+            },
             None => {}
         }
     }
@@ -509,9 +512,15 @@ fn sync_repo(root_dir: &Path, config: &Config, repo: &RepoConfig, fetcher: Optio
     let targets = resolve_targets(&mut source, repo, &mut report)?;
 
     let dir = store::repo_dir(root_dir, repo.id.as_str());
-    // An index made with another `max_text_bytes` is made again.
+    // An index made with another `max_text_bytes` is made again, and reported as new.
+    let mut rebuilt = false;
     let old_heads: Vec<Head> = match store::read_state(root_dir, repo.id.as_str()) {
-        Some(state) => if state.max_text_bytes == config.max_text_bytes { state.heads } else { Vec::new() },
+        Some(state) => if state.max_text_bytes == config.max_text_bytes {
+            state.heads
+        } else {
+            rebuilt = true;
+            Vec::new()
+        },
         None => Vec::new(),
     };
 
@@ -539,7 +548,7 @@ fn sync_repo(root_dir: &Path, config: &Config, repo: &RepoConfig, fetcher: Optio
     let options = Options { max_text_bytes: config.max_text_bytes };
     let mut cache = CacheDir::new(&store::facts_dir(&dir));
     let now = store::now_unix();
-    let old_blobs = files::read_blob_set(&dir);
+    let old_blobs = if rebuilt { BTreeSet::new() } else { files::read_blob_set(&dir) };
     let mut blobs: BTreeSet<String> = BTreeSet::new();
     let mut commits: BTreeSet<exo_history_rt::Oid> = BTreeSet::new();
     let mut counts = Counts::default();

@@ -1,0 +1,651 @@
+{
+ "about": "What the original does through the operating system: it stops when told to, and a hosted server commits what was written to each vault (issue #349).",
+ "scenarios": [
+  {
+   "name": "SIGTERM",
+   "steps": [
+    {
+     "run": ["init","--root","r","--no-clients"],
+     "expect": {
+      "exit": 0,
+      "stdout": [
+       "Made a root at {S}/work/r, with you as person:dan.",
+       "",
+       "No client was registered. A client connects by running this, with its own agent",
+       "(claude-code, claude-desktop, cursor, codex) after --as:",
+       "  {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:dan",
+       ""
+      ]
+     }
+    },
+    {
+     "run": ["credential","issue","--root","r","--as","person:dan"],
+     "save": {"DAN":"/token"},
+     "expect": {
+      "exit": 0,
+      "json": {
+       "chain": ["person:dan"],
+       "created": "{now}",
+       "expires": null,
+       "id": "{credential1}",
+       "parent": null,
+       "ref": "{credential-ref1}",
+       "revoked": null,
+       "state": "live",
+       "token": "{token1}"
+      },
+      "stderr": ["exograph: the token is shown once; the root keeps only its SHA-256",""]
+     }
+    },
+    {"hold":true},
+    {
+     "http": ["--root","r"],
+     "headers": {
+      "accept": "application/json, text/event-stream",
+      "content-type": "application/json",
+      "authorization": "Bearer {DAN}"
+     },
+     "requests": [
+      {
+       "body": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}
+       },
+       "expect": {
+        "status": "HTTP/1.1 200 OK",
+        "headers": [
+         "content-type: text/event-stream",
+         "cache-control: no-cache",
+         "x-accel-buffering: no",
+         "mcp-session-id: {uuid1}",
+         ""
+        ],
+        "body": [
+         "data: ",
+         "id: 0",
+         "retry: 3000",
+         "",
+         "data: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}",
+         "",
+         ""
+        ]
+       }
+      }
+     ],
+     "stop": "TERM",
+     "expect": {
+      "exit": 0,
+      "stderr": [
+       "exograph: serving {S}/work/r as reader over HTTP at http://{host}/mcp",
+       "exograph: SIGTERM: stopping",
+       ""
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "SIGINT",
+   "steps": [
+    {
+     "run": ["init","--root","r","--no-clients"],
+     "expect": {
+      "exit": 0,
+      "stdout": [
+       "Made a root at {S}/work/r, with you as person:dan.",
+       "",
+       "No client was registered. A client connects by running this, with its own agent",
+       "(claude-code, claude-desktop, cursor, codex) after --as:",
+       "  {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:dan",
+       ""
+      ]
+     }
+    },
+    {
+     "run": ["credential","issue","--root","r","--as","person:dan"],
+     "save": {"DAN":"/token"},
+     "expect": {
+      "exit": 0,
+      "json": {
+       "chain": ["person:dan"],
+       "created": "{now}",
+       "expires": null,
+       "id": "{credential1}",
+       "parent": null,
+       "ref": "{credential-ref1}",
+       "revoked": null,
+       "state": "live",
+       "token": "{token1}"
+      },
+      "stderr": ["exograph: the token is shown once; the root keeps only its SHA-256",""]
+     }
+    },
+    {"hold":true},
+    {
+     "http": ["--root","r"],
+     "headers": {
+      "accept": "application/json, text/event-stream",
+      "content-type": "application/json",
+      "authorization": "Bearer {DAN}"
+     },
+     "requests": [
+      {
+       "body": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}
+       },
+       "expect": {
+        "status": "HTTP/1.1 200 OK",
+        "headers": [
+         "content-type: text/event-stream",
+         "cache-control: no-cache",
+         "x-accel-buffering: no",
+         "mcp-session-id: {uuid1}",
+         ""
+        ],
+        "body": [
+         "data: ",
+         "id: 0",
+         "retry: 3000",
+         "",
+         "data: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}",
+         "",
+         ""
+        ]
+       }
+      }
+     ],
+     "stop": "INT",
+     "expect": {
+      "exit": 0,
+      "stderr": [
+       "exograph: serving {S}/work/r as reader over HTTP at http://{host}/mcp",
+       "exograph: SIGINT: stopping",
+       ""
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "a hosted write is committed when the server stops",
+   "git": true,
+   "steps": [
+    {
+     "file": "work/r/exograph.toml",
+     "text": ["schema = 2","organisation = \"larkspur\"","","[hosted]","commit_seconds = 3600","","[people.dan]",""]
+    },
+    {
+     "run": ["sync","--root","r"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "ok": true,
+       "repos": [],
+       "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     }
+    },
+    {
+     "run": ["credential","issue","--root","r","--as","person:dan"],
+     "save": {"DAN":"/token"},
+     "expect": {
+      "exit": 0,
+      "json": {
+       "chain": ["person:dan"],
+       "created": "{now}",
+       "expires": null,
+       "id": "{credential1}",
+       "parent": null,
+       "ref": "{credential-ref1}",
+       "revoked": null,
+       "state": "live",
+       "token": "{token1}"
+      },
+      "stderr": ["exograph: the token is shown once; the root keeps only its SHA-256",""]
+     }
+    },
+    {"hold":true},
+    {
+     "http": ["--root","r"],
+     "headers": {
+      "accept": "application/json, text/event-stream",
+      "content-type": "application/json",
+      "authorization": "Bearer {DAN}"
+     },
+     "requests": [
+      {
+       "body": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}
+       },
+       "save": {"SID":"mcp-session-id"},
+       "expect": {
+        "status": "HTTP/1.1 200 OK",
+        "headers": [
+         "content-type: text/event-stream",
+         "cache-control: no-cache",
+         "x-accel-buffering: no",
+         "mcp-session-id: {uuid1}",
+         ""
+        ],
+        "body": [
+         "data: ",
+         "id: 0",
+         "retry: 3000",
+         "",
+         "data: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}",
+         "",
+         ""
+        ]
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "a.md",
+        "title": "A",
+        "observations": [
+         {
+          "category": "rule",
+          "text": "Commit what is written",
+          "provenance": "stated",
+          "unsourced": "owner fiat",
+          "date": "2026-11-30"
+         }
+        ]
+       },
+       "headers": {"mcp-session-id":"{SID}"},
+       "expect": {
+        "answer": {
+         "author": {
+          "actor": "person:dan",
+          "chain": ["person:dan"],
+          "harness": "t 1",
+          "harness_trust": "client-reported",
+          "id": "8296520d",
+          "identity_trust": "credential",
+          "kind": "human",
+          "origin": "record",
+          "owners": {}
+         },
+         "checksum": "sha256:{hash of person/dan/a.md}",
+         "note": "a.md",
+         "vault": "person/dan",
+         "write_id": "{session1}.1",
+         "written": [{"line":12,"line_id":"{line id of person/dan/a.md:12}"}]
+        },
+        "events": ["0/0","1/0"]
+       }
+      },
+      {
+       "call": "status",
+       "args": {"verbosity":"detailed"},
+       "headers": {"mcp-session-id":"{SID}"},
+       "expect": {
+        "answer": {
+         "author": {
+          "actor": "person:dan",
+          "chain": ["person:dan"],
+          "harness": "t 1",
+          "harness_trust": "client-reported",
+          "id": "8296520d",
+          "identity_trust": "credential",
+          "kind": "human",
+          "origin": "record",
+          "owners": {}
+         },
+         "repos": [],
+         "server": {
+          "agent": "dan",
+          "chain": ["person:dan"],
+          "identity_trust": "credential",
+          "principal": "larkspur",
+          "role": "reader",
+          "schema": 1,
+          "vaults": ["org","person/dan"],
+          "version": "0.1.0",
+          "write_vaults": ["person/dan","org"]
+         },
+         "totals": {"behind":0,"max_lag_seconds":0,"repos":0},
+         "vault": {
+          "defects": 0,
+          "drifted": 0,
+          "lines": 0,
+          "notes": 0,
+          "rejected_authors": 0,
+          "skipped": {"oversize":0,"unreadable":0}
+         }
+        },
+        "events": ["0/1","1/1"]
+       },
+       "differs": {
+        "why": "exo_tools/3",
+        "rewrite": {
+         "answer": {
+          "author": {
+           "actor": "person:dan",
+           "chain": ["person:dan"],
+           "harness": "t 1",
+           "harness_trust": "client-reported",
+           "id": "8296520d",
+           "identity_trust": "credential",
+           "kind": "human",
+           "origin": "record",
+           "owners": {}
+          },
+          "repos": [],
+          "server": {
+           "agent": "dan",
+           "chain": ["person:dan"],
+           "identity_trust": "credential",
+           "principal": "larkspur",
+           "role": "reader",
+           "schema": 1,
+           "vaults": ["org","person/dan"],
+           "version": "0.1.0",
+           "write_vaults": ["person/dan","org"]
+          },
+          "totals": {"behind":0,"max_lag_seconds":0,"repos":0},
+          "vault": {
+           "defects": 0,
+           "drifted": 0,
+           "lines": 1,
+           "notes": 1,
+           "rejected_authors": 0,
+           "skipped": {"oversize":0,"unreadable":0}
+          }
+         },
+         "events": ["0/1","1/1"]
+        }
+       }
+      }
+     ],
+     "stop": "TERM",
+     "expect": {
+      "exit": 0,
+      "stderr": [
+       "exograph: serving {S}/work/r as reader over HTTP at http://{host}/mcp",
+       "exograph: SIGTERM: stopping",
+       "exograph: committed 1 write to vault person/dan",
+       ""
+      ]
+     }
+    },
+    {
+     "files": "work/r/vaults/person/dan",
+     "expect": {
+      ".exograph/ (private)": "",
+      ".exograph/authors/ (private)": "",
+      ".exograph/authors/8296520d.md (private)": [
+       "---",
+       "type: author",
+       "id: 8296520d",
+       "kind: human",
+       "actor: person:dan",
+       "chain: person:dan",
+       "identity_trust: credential",
+       "harness: t 1",
+       "harness_trust: client-reported",
+       "created: {today}",
+       "---",
+       ""
+      ],
+      ".exograph/writes/ (private)": "",
+      ".exograph/writes/{month}/ (private)": "",
+      ".exograph/writes/{month}/{session1}.jsonl (private)": [
+       "{\"v\":1,\"id\":\"{session1}.1\",\"order\":1,\"time\":\"{now}\",\"session\":\"{session1}\",\"author\":\"8296520d\",\"credential\":\"{credential-ref1}\",\"vault\":\"person/dan\",\"note\":\"a.md\",\"before\":null,\"after\":\"sha256:{hash of person/dan/a.md}\",\"lines\":[\"- [rule] Commit what is written #stated (by:dan@8296520d {today}) (unsourced - owner fiat, owner fiat) (2026-11-30)\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[],\"tools\":{}}}",
+       ""
+      ],
+      "a.md (private)": [
+       "---",
+       "title: A",
+       "type: note",
+       "derived: true",
+       "author: dan",
+       "created: {today}",
+       "---",
+       "# A",
+       "",
+       "## Observations",
+       "",
+       "- [rule] Commit what is written #stated (by:dan@8296520d {today}) (unsourced - owner fiat, owner fiat) (2026-11-30)",
+       ""
+      ]
+     }
+    },
+    {
+     "git": ["log","--all","--name-status","--format=%an <%ae>%n%B"],
+     "in": "work/r/vaults/person/dan",
+     "expect": [
+      "exograph <exograph@localhost>",
+      "exograph: 1 write",
+      "",
+      "Exograph-Write: {session1}.1",
+      "",
+      "",
+      "A\t.exograph/authors/8296520d.md",
+      "A\t.exograph/writes/{month}/{session1}.jsonl",
+      "A\ta.md",
+      ""
+     ]
+    },
+    {"git":["status","--short"],"in":"work/r/vaults/person/dan","expect":""}
+   ]
+  },
+  {
+   "name": "a write by `call` is not committed",
+   "git": true,
+   "steps": [
+    {
+     "file": "work/r/exograph.toml",
+     "text": ["schema = 2","organisation = \"larkspur\"","","[hosted]","commit_seconds = 3600","","[people.dan]",""]
+    },
+    {
+     "run": ["sync","--root","r"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "ok": true,
+       "repos": [],
+       "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     }
+    },
+    {
+     "run": [
+      "call",
+      "--root",
+      "r",
+      "--as",
+      "person:dan",
+      "note_append",
+      "{\"note\": \"a.md\", \"title\": \"A\", \"observations\": [{\"category\": \"rule\", \"text\": \"Commit what is written\", \"provenance\": \"stated\", \"unsourced\": \"owner fiat\", \"date\": \"2026-11-30\"}]}"
+     ],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "author": {
+        "actor": "person:dan",
+        "chain": ["person:dan"],
+        "id": "d1d35707",
+        "identity_trust": "local",
+        "kind": "human",
+        "origin": "record",
+        "owners": {}
+       },
+       "checksum": "sha256:{hash of person/dan/a.md}",
+       "note": "a.md",
+       "vault": "person/dan",
+       "write_id": "{session1}.1",
+       "written": [{"line":12,"line_id":"{line id of person/dan/a.md:12}"}]
+      }
+     }
+    },
+    {"git":["log","--all","--oneline"],"in":"work/r/vaults/person/dan","expect":""},
+    {"git":["status","--short"],"in":"work/r/vaults/person/dan","expect":["?? .exograph/","?? a.md",""]},
+    {
+     "files": "work/r/vaults",
+     "expect": {
+      "person/ (private)": "",
+      "person/dan/ (private)": "",
+      "person/dan/.exograph/ (private)": "",
+      "person/dan/.exograph/authors/ (private)": "",
+      "person/dan/.exograph/authors/d1d35707.md (private)": [
+       "---",
+       "type: author",
+       "id: d1d35707",
+       "kind: human",
+       "actor: person:dan",
+       "chain: person:dan",
+       "identity_trust: local",
+       "created: {today}",
+       "---",
+       ""
+      ],
+      "person/dan/.exograph/writes/ (private)": "",
+      "person/dan/.exograph/writes/{month}/ (private)": "",
+      "person/dan/.exograph/writes/{month}/{session1}.jsonl (private)": [
+       "{\"v\":1,\"id\":\"{session1}.1\",\"order\":1,\"time\":\"{now}\",\"session\":\"{session1}\",\"author\":\"d1d35707\",\"vault\":\"person/dan\",\"note\":\"a.md\",\"before\":null,\"after\":\"sha256:{hash of person/dan/a.md}\",\"lines\":[\"- [rule] Commit what is written #stated (by:dan@d1d35707 {today}) (unsourced - owner fiat, owner fiat) (2026-11-30)\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[],\"tools\":{}}}",
+       ""
+      ],
+      "person/dan/a.md (private)": [
+       "---",
+       "title: A",
+       "type: note",
+       "derived: true",
+       "author: dan",
+       "created: {today}",
+       "---",
+       "# A",
+       "",
+       "## Observations",
+       "",
+       "- [rule] Commit what is written #stated (by:dan@d1d35707 {today}) (unsourced - owner fiat, owner fiat) (2026-11-30)",
+       ""
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "a write over stdio is not committed",
+   "git": true,
+   "steps": [
+    {
+     "file": "work/r/exograph.toml",
+     "text": ["schema = 2","organisation = \"larkspur\"","","[hosted]","commit_seconds = 3600","","[people.dan]",""]
+    },
+    {
+     "run": ["sync","--root","r"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "ok": true,
+       "repos": [],
+       "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     }
+    },
+    {
+     "stdio": ["--root","r","--as","person:dan"],
+     "send": [
+      {
+       "call": "note_append",
+       "args": {
+        "note": "a.md",
+        "title": "A",
+        "observations": [
+         {
+          "category": "rule",
+          "text": "Commit what is written",
+          "provenance": "stated",
+          "unsourced": "owner fiat",
+          "date": "2026-11-30"
+         }
+        ]
+       },
+       "expect": {
+        "answer": {
+         "author": {
+          "actor": "person:dan",
+          "chain": ["person:dan"],
+          "harness": "compat 1",
+          "harness_trust": "client-reported",
+          "id": "f02431f6",
+          "identity_trust": "local",
+          "kind": "human",
+          "origin": "record",
+          "owners": {}
+         },
+         "checksum": "sha256:{hash of person/dan/a.md}",
+         "note": "a.md",
+         "vault": "person/dan",
+         "write_id": "{session1}.1",
+         "written": [{"line":12,"line_id":"{line id of person/dan/a.md:12}"}]
+        }
+       }
+      }
+     ],
+     "expect": {
+      "exit": 0,
+      "stderr": ["exograph: serving {S}/work/r as indexer",""],
+      "opened": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}"
+     }
+    },
+    {"git":["log","--all","--oneline"],"in":"work/r/vaults/person/dan","expect":""},
+    {"git":["status","--short"],"in":"work/r/vaults/person/dan","expect":["?? .exograph/","?? a.md",""]},
+    {
+     "files": "work/r/vaults",
+     "expect": {
+      "person/ (private)": "",
+      "person/dan/ (private)": "",
+      "person/dan/.exograph/ (private)": "",
+      "person/dan/.exograph/authors/ (private)": "",
+      "person/dan/.exograph/authors/f02431f6.md (private)": [
+       "---",
+       "type: author",
+       "id: f02431f6",
+       "kind: human",
+       "actor: person:dan",
+       "chain: person:dan",
+       "identity_trust: local",
+       "harness: compat 1",
+       "harness_trust: client-reported",
+       "created: {today}",
+       "---",
+       ""
+      ],
+      "person/dan/.exograph/writes/ (private)": "",
+      "person/dan/.exograph/writes/{month}/ (private)": "",
+      "person/dan/.exograph/writes/{month}/{session1}.jsonl (private)": [
+       "{\"v\":1,\"id\":\"{session1}.1\",\"order\":1,\"time\":\"{now}\",\"session\":\"{session1}\",\"author\":\"f02431f6\",\"vault\":\"person/dan\",\"note\":\"a.md\",\"before\":null,\"after\":\"sha256:{hash of person/dan/a.md}\",\"lines\":[\"- [rule] Commit what is written #stated (by:dan@f02431f6 {today}) (unsourced - owner fiat, owner fiat) (2026-11-30)\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[],\"tools\":{}}}",
+       ""
+      ],
+      "person/dan/a.md (private)": [
+       "---",
+       "title: A",
+       "type: note",
+       "derived: true",
+       "author: dan",
+       "created: {today}",
+       "---",
+       "# A",
+       "",
+       "## Observations",
+       "",
+       "- [rule] Commit what is written #stated (by:dan@f02431f6 {today}) (unsourced - owner fiat, owner fiat) (2026-11-30)",
+       ""
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}

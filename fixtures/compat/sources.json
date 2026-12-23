@@ -1,0 +1,1119 @@
+{
+ "about": "Where sync fetches from, other than an open HTTP server: a path, a file URL, ssh, and HTTP with a credential helper (issue #348).",
+ "scenarios": [
+  {
+   "name": "a local path",
+   "git": true,
+   "steps": [
+    {"upstream":"web"},
+    {
+     "file": "work/r/exograph.toml",
+     "text": [
+      "schema = 2",
+      "organisation = \"larkspur\"",
+      "",
+      "[fetch]",
+      "poll_seconds = 3600",
+      "",
+      "[[repo]]",
+      "url = \"{S}/up/web.git\"",
+      "id  = \"example.test/acme/web\"",
+      "",
+      "[people.dan]",
+      ""
+     ]
+    },
+    {
+     "run": ["sync","--root","r"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "ok": true,
+       "repos": [
+        {
+         "cloned": true,
+         "error": null,
+         "fetched": true,
+         "missing_refs": [],
+         "new_blobs": 8,
+         "refs": [
+          {
+           "files": 8,
+           "moved": true,
+           "new_head": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/web",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        }
+       ],
+       "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     },
+     "differs": {
+      "why": "exo_tools/1",
+      "rewrite": {
+       "exit": 1,
+       "json": {
+        "ok": false,
+        "repos": [
+         {
+          "cloned": false,
+          "error": "repository example.test/acme/web has no mirror yet, and {S}/up/web.git: this build fetches over https:// and http:// only",
+          "fetched": false,
+          "missing_refs": [],
+          "new_blobs": 0,
+          "refs": [],
+          "removed_blobs": 0,
+          "repo": "example.test/acme/web",
+          "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+         }
+        ],
+        "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
+       }
+      }
+     }
+    },
+    {
+     "run": ["sync","--root","r"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "ok": true,
+       "repos": [
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": true,
+         "missing_refs": [],
+         "new_blobs": 0,
+         "refs": [
+          {
+           "files": 0,
+           "moved": false,
+           "new_head": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "old_head": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/web",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        }
+       ],
+       "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     },
+     "differs": {
+      "why": "exo_tools/1",
+      "rewrite": {
+       "exit": 1,
+       "json": {
+        "ok": false,
+        "repos": [
+         {
+          "cloned": false,
+          "error": "repository example.test/acme/web has no mirror yet, and {S}/up/web.git: this build fetches over https:// and http:// only",
+          "fetched": false,
+          "missing_refs": [],
+          "new_blobs": 0,
+          "refs": [],
+          "removed_blobs": 0,
+          "repo": "example.test/acme/web",
+          "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+         }
+        ],
+        "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
+       }
+      }
+     }
+    },
+    {
+     "run": [
+      "call",
+      "--root",
+      "r",
+      "read",
+      "{\"repo\":\"example.test/acme/web\",\"path\":\"package.json\",\"lines\":[1,3]}"
+     ],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "loc": {
+        "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+        "lines": [1,3],
+        "path": "package.json",
+        "repo": "example.test/acme/web"
+       },
+       "text": "{\n  \"name\": \"@acme/web\",\n  \"version\": \"1.5.0\",\n",
+       "truncated": false
+      }
+     },
+     "differs": {
+      "why": "exo_tools/1",
+      "rewrite": {
+       "exit": 1,
+       "json": {"error":{"code":"not_indexed","message":"repository example.test/acme/web has not been fetched yet"}},
+       "stderr": ["exograph: repository example.test/acme/web has not been fetched yet",""]
+      }
+     }
+    },
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "work/": "",
+      "work/r/": "",
+      "work/r/exograph.toml": [
+       "schema = 2",
+       "organisation = \"larkspur\"",
+       "",
+       "[fetch]",
+       "poll_seconds = 3600",
+       "",
+       "[[repo]]",
+       "url = \"{S}/up/web.git\"",
+       "id  = \"example.test/acme/web\"",
+       "",
+       "[people.dan]",
+       ""
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "a file URL",
+   "git": true,
+   "steps": [
+    {"upstream":"web"},
+    {
+     "file": "work/r/exograph.toml",
+     "text": [
+      "schema = 2",
+      "organisation = \"larkspur\"",
+      "",
+      "[fetch]",
+      "poll_seconds = 3600",
+      "",
+      "[[repo]]",
+      "url = \"file://{S}/up/web.git\"",
+      "id  = \"example.test/acme/web\"",
+      "",
+      "[people.dan]",
+      ""
+     ]
+    },
+    {
+     "run": ["sync","--root","r"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "ok": true,
+       "repos": [
+        {
+         "cloned": true,
+         "error": null,
+         "fetched": true,
+         "missing_refs": [],
+         "new_blobs": 8,
+         "refs": [
+          {
+           "files": 8,
+           "moved": true,
+           "new_head": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/web",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        }
+       ],
+       "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     },
+     "differs": {
+      "why": "exo_tools/1",
+      "rewrite": {
+       "exit": 1,
+       "json": {
+        "ok": false,
+        "repos": [
+         {
+          "cloned": false,
+          "error": "repository example.test/acme/web has no mirror yet, and file://{S}/up/web.git: this build fetches over https:// and http:// only",
+          "fetched": false,
+          "missing_refs": [],
+          "new_blobs": 0,
+          "refs": [],
+          "removed_blobs": 0,
+          "repo": "example.test/acme/web",
+          "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+         }
+        ],
+        "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
+       }
+      }
+     }
+    },
+    {
+     "run": [
+      "call",
+      "--root",
+      "r",
+      "read",
+      "{\"repo\":\"example.test/acme/web\",\"path\":\"package.json\",\"lines\":[1,3]}"
+     ],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "loc": {
+        "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+        "lines": [1,3],
+        "path": "package.json",
+        "repo": "example.test/acme/web"
+       },
+       "text": "{\n  \"name\": \"@acme/web\",\n  \"version\": \"1.5.0\",\n",
+       "truncated": false
+      }
+     },
+     "differs": {
+      "why": "exo_tools/1",
+      "rewrite": {
+       "exit": 1,
+       "json": {"error":{"code":"not_indexed","message":"repository example.test/acme/web has not been fetched yet"}},
+       "stderr": ["exograph: repository example.test/acme/web has not been fetched yet",""]
+      }
+     }
+    },
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "work/": "",
+      "work/r/": "",
+      "work/r/exograph.toml": [
+       "schema = 2",
+       "organisation = \"larkspur\"",
+       "",
+       "[fetch]",
+       "poll_seconds = 3600",
+       "",
+       "[[repo]]",
+       "url = \"file://{S}/up/web.git\"",
+       "id  = \"example.test/acme/web\"",
+       "",
+       "[people.dan]",
+       ""
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "an ssh URL",
+   "git": true,
+   "steps": [
+    {"upstream":"web"},
+    {
+     "file": "bin/ssh",
+     "text": ["#!/bin/sh","for word; do last=$word; done","eval \"exec git ${last#git-}\"",""],
+     "runs": true
+    },
+    {
+     "file": "work/r/exograph.toml",
+     "text": [
+      "schema = 2",
+      "organisation = \"larkspur\"",
+      "",
+      "[fetch]",
+      "poll_seconds = 3600",
+      "",
+      "[[repo]]",
+      "url = \"ssh://git@host.example.test{S}/up/web.git\"",
+      "id  = \"example.test/acme/web\"",
+      "",
+      "[people.dan]",
+      ""
+     ]
+    },
+    {
+     "run": ["sync","--root","r"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "ok": true,
+       "repos": [
+        {
+         "cloned": true,
+         "error": null,
+         "fetched": true,
+         "missing_refs": [],
+         "new_blobs": 8,
+         "refs": [
+          {
+           "files": 8,
+           "moved": true,
+           "new_head": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/web",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        }
+       ],
+       "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     },
+     "differs": {
+      "why": "exo_tools/1",
+      "rewrite": {
+       "exit": 1,
+       "json": {
+        "ok": false,
+        "repos": [
+         {
+          "cloned": false,
+          "error": "repository example.test/acme/web has no mirror yet, and ssh://***@host.example.test{S}/up/web.git: this build fetches over https:// and http:// only",
+          "fetched": false,
+          "missing_refs": [],
+          "new_blobs": 0,
+          "refs": [],
+          "removed_blobs": 0,
+          "repo": "example.test/acme/web",
+          "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+         }
+        ],
+        "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
+       }
+      }
+     }
+    },
+    {
+     "run": [
+      "call",
+      "--root",
+      "r",
+      "read",
+      "{\"repo\":\"example.test/acme/web\",\"path\":\"package.json\",\"lines\":[1,3]}"
+     ],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "loc": {
+        "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+        "lines": [1,3],
+        "path": "package.json",
+        "repo": "example.test/acme/web"
+       },
+       "text": "{\n  \"name\": \"@acme/web\",\n  \"version\": \"1.5.0\",\n",
+       "truncated": false
+      }
+     },
+     "differs": {
+      "why": "exo_tools/1",
+      "rewrite": {
+       "exit": 1,
+       "json": {"error":{"code":"not_indexed","message":"repository example.test/acme/web has not been fetched yet"}},
+       "stderr": ["exograph: repository example.test/acme/web has not been fetched yet",""]
+      }
+     }
+    },
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "work/": "",
+      "work/r/": "",
+      "work/r/exograph.toml": [
+       "schema = 2",
+       "organisation = \"larkspur\"",
+       "",
+       "[fetch]",
+       "poll_seconds = 3600",
+       "",
+       "[[repo]]",
+       "url = \"ssh://git@host.example.test{S}/up/web.git\"",
+       "id  = \"example.test/acme/web\"",
+       "",
+       "[people.dan]",
+       ""
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "user@host:path",
+   "git": true,
+   "steps": [
+    {"upstream":"web"},
+    {
+     "file": "bin/ssh",
+     "text": ["#!/bin/sh","for word; do last=$word; done","eval \"exec git ${last#git-}\"",""],
+     "runs": true
+    },
+    {
+     "file": "work/r/exograph.toml",
+     "text": [
+      "schema = 2",
+      "organisation = \"larkspur\"",
+      "",
+      "[fetch]",
+      "poll_seconds = 3600",
+      "",
+      "[[repo]]",
+      "url = \"git@host.example.test:{S}/up/web.git\"",
+      "id  = \"example.test/acme/web\"",
+      "",
+      "[people.dan]",
+      ""
+     ]
+    },
+    {
+     "run": ["sync","--root","r"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "ok": true,
+       "repos": [
+        {
+         "cloned": true,
+         "error": null,
+         "fetched": true,
+         "missing_refs": [],
+         "new_blobs": 8,
+         "refs": [
+          {
+           "files": 8,
+           "moved": true,
+           "new_head": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/web",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        }
+       ],
+       "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     },
+     "differs": {
+      "why": "exo_tools/1",
+      "rewrite": {
+       "exit": 1,
+       "json": {
+        "ok": false,
+        "repos": [
+         {
+          "cloned": false,
+          "error": "repository example.test/acme/web has no mirror yet, and git@host.example.test:{S}/up/web.git: this build fetches over https:// and http:// only",
+          "fetched": false,
+          "missing_refs": [],
+          "new_blobs": 0,
+          "refs": [],
+          "removed_blobs": 0,
+          "repo": "example.test/acme/web",
+          "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+         }
+        ],
+        "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
+       }
+      }
+     }
+    },
+    {
+     "run": [
+      "call",
+      "--root",
+      "r",
+      "read",
+      "{\"repo\":\"example.test/acme/web\",\"path\":\"package.json\",\"lines\":[1,3]}"
+     ],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "loc": {
+        "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+        "lines": [1,3],
+        "path": "package.json",
+        "repo": "example.test/acme/web"
+       },
+       "text": "{\n  \"name\": \"@acme/web\",\n  \"version\": \"1.5.0\",\n",
+       "truncated": false
+      }
+     },
+     "differs": {
+      "why": "exo_tools/1",
+      "rewrite": {
+       "exit": 1,
+       "json": {"error":{"code":"not_indexed","message":"repository example.test/acme/web has not been fetched yet"}},
+       "stderr": ["exograph: repository example.test/acme/web has not been fetched yet",""]
+      }
+     }
+    },
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "work/": "",
+      "work/r/": "",
+      "work/r/exograph.toml": [
+       "schema = 2",
+       "organisation = \"larkspur\"",
+       "",
+       "[fetch]",
+       "poll_seconds = 3600",
+       "",
+       "[[repo]]",
+       "url = \"git@host.example.test:{S}/up/web.git\"",
+       "id  = \"example.test/acme/web\"",
+       "",
+       "[people.dan]",
+       ""
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "ssh refuses",
+   "git": true,
+   "steps": [
+    {
+     "file": "bin/ssh",
+     "text": ["#!/bin/sh","echo \"git@host.example.test: Permission denied (publickey).\" >&2","exit 255",""],
+     "runs": true
+    },
+    {
+     "file": "work/r/exograph.toml",
+     "text": [
+      "schema = 2",
+      "organisation = \"larkspur\"",
+      "",
+      "[fetch]",
+      "poll_seconds = 3600",
+      "",
+      "[[repo]]",
+      "url = \"git@host.example.test:web.git\"",
+      "id  = \"example.test/acme/web\"",
+      "",
+      "[people.dan]",
+      ""
+     ]
+    },
+    {
+     "run": ["sync","--root","r"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "ok": false,
+       "repos": [
+        {
+         "cloned": false,
+         "error": "git: git clone failed (exit status: 128): git@host.example.test: Permission denied (publickey). | fatal: Could not read from remote repository. |  | Please make sure you have the correct access rights | and the repository exists.",
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 0,
+         "refs": [],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/web",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        }
+       ],
+       "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     },
+     "differs": {
+      "why": "exo_tools/1",
+      "rewrite": {
+       "exit": 1,
+       "json": {
+        "ok": false,
+        "repos": [
+         {
+          "cloned": false,
+          "error": "repository example.test/acme/web has no mirror yet, and git@host.example.test:web.git: this build fetches over https:// and http:// only",
+          "fetched": false,
+          "missing_refs": [],
+          "new_blobs": 0,
+          "refs": [],
+          "removed_blobs": 0,
+          "repo": "example.test/acme/web",
+          "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+         }
+        ],
+        "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
+       }
+      }
+     }
+    },
+    {
+     "files": "work/r",
+     "expect": {
+      "exograph.toml": [
+       "schema = 2",
+       "organisation = \"larkspur\"",
+       "",
+       "[fetch]",
+       "poll_seconds = 3600",
+       "",
+       "[[repo]]",
+       "url = \"git@host.example.test:web.git\"",
+       "id  = \"example.test/acme/web\"",
+       "",
+       "[people.dan]",
+       ""
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "a path that is not there",
+   "git": true,
+   "steps": [
+    {
+     "file": "work/r/exograph.toml",
+     "text": [
+      "schema = 2",
+      "organisation = \"larkspur\"",
+      "",
+      "[fetch]",
+      "poll_seconds = 3600",
+      "",
+      "[[repo]]",
+      "url = \"{S}/up/none.git\"",
+      "id  = \"example.test/acme/none\"",
+      "",
+      "[people.dan]",
+      ""
+     ]
+    },
+    {
+     "run": ["sync","--root","r"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "ok": false,
+       "repos": [
+        {
+         "cloned": false,
+         "error": "git: git clone failed (exit status: 128): fatal: repository '{S}/up/none.git' does not exist",
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 0,
+         "refs": [],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/none",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        }
+       ],
+       "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     },
+     "differs": {
+      "why": "exo_tools/1",
+      "rewrite": {
+       "exit": 1,
+       "json": {
+        "ok": false,
+        "repos": [
+         {
+          "cloned": false,
+          "error": "repository example.test/acme/none has no mirror yet, and {S}/up/none.git: this build fetches over https:// and http:// only",
+          "fetched": false,
+          "missing_refs": [],
+          "new_blobs": 0,
+          "refs": [],
+          "removed_blobs": 0,
+          "repo": "example.test/acme/none",
+          "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+         }
+        ],
+        "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
+       }
+      }
+     }
+    },
+    {
+     "files": "work/r",
+     "expect": {
+      "exograph.toml": [
+       "schema = 2",
+       "organisation = \"larkspur\"",
+       "",
+       "[fetch]",
+       "poll_seconds = 3600",
+       "",
+       "[[repo]]",
+       "url = \"{S}/up/none.git\"",
+       "id  = \"example.test/acme/none\"",
+       "",
+       "[people.dan]",
+       ""
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "a password from a credential helper",
+   "git": true,
+   "steps": [
+    {"upstream":"web","at":"private/web"},
+    {"file":"home/.gitconfig","text":["[credential]","\thelper = store",""]},
+    {"file":"home/.git-credentials","text":["http://dan:sesame@{git host}",""]},
+    {
+     "file": "work/r/exograph.toml",
+     "text": [
+      "schema = 2",
+      "organisation = \"larkspur\"",
+      "",
+      "[fetch]",
+      "poll_seconds = 3600",
+      "",
+      "[[repo]]",
+      "url = \"{git}/private/web.git\"",
+      "id  = \"example.test/acme/web\"",
+      "",
+      "[people.dan]",
+      ""
+     ]
+    },
+    {
+     "run": ["sync","--root","r"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "ok": true,
+       "repos": [
+        {
+         "cloned": true,
+         "error": null,
+         "fetched": true,
+         "missing_refs": [],
+         "new_blobs": 8,
+         "refs": [
+          {
+           "files": 8,
+           "moved": true,
+           "new_head": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/web",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        }
+       ],
+       "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     },
+     "differs": {
+      "why": "exo_tools/1",
+      "rewrite": {
+       "exit": 1,
+       "json": {
+        "ok": false,
+        "repos": [
+         {
+          "cloned": false,
+          "error": "git: HTTP 401: the server asks for credentials (or there is no such repository); for a private one, put a user and token in the repository URL",
+          "fetched": false,
+          "missing_refs": [],
+          "new_blobs": 0,
+          "refs": [],
+          "removed_blobs": 0,
+          "repo": "example.test/acme/web",
+          "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+         }
+        ],
+        "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
+       }
+      }
+     }
+    },
+    {
+     "run": [
+      "call",
+      "--root",
+      "r",
+      "read",
+      "{\"repo\":\"example.test/acme/web\",\"path\":\"package.json\",\"lines\":[1,3]}"
+     ],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "loc": {
+        "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+        "lines": [1,3],
+        "path": "package.json",
+        "repo": "example.test/acme/web"
+       },
+       "text": "{\n  \"name\": \"@acme/web\",\n  \"version\": \"1.5.0\",\n",
+       "truncated": false
+      }
+     },
+     "differs": {
+      "why": "exo_tools/1",
+      "rewrite": {
+       "exit": 1,
+       "json": {"error":{"code":"not_indexed","message":"repository example.test/acme/web has not been fetched yet"}},
+       "stderr": ["exograph: repository example.test/acme/web has not been fetched yet",""]
+      }
+     }
+    },
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "home/.git-credentials (private)": ["http://dan:sesame@{git host, encoded}",""],
+      "home/.gitconfig": ["[credential]","\thelper = store",""],
+      "work/": "",
+      "work/r/": "",
+      "work/r/exograph.toml": [
+       "schema = 2",
+       "organisation = \"larkspur\"",
+       "",
+       "[fetch]",
+       "poll_seconds = 3600",
+       "",
+       "[[repo]]",
+       "url = \"http://{git host}/private/web.git\"",
+       "id  = \"example.test/acme/web\"",
+       "",
+       "[people.dan]",
+       ""
+      ]
+     },
+     "differs": {
+      "why": "exo_tools/1",
+      "rewrite": {
+       "home/": "",
+       "home/.git-credentials": ["http://dan:sesame@{git host}",""],
+       "home/.gitconfig": ["[credential]","\thelper = store",""],
+       "work/": "",
+       "work/r/": "",
+       "work/r/exograph.toml": [
+        "schema = 2",
+        "organisation = \"larkspur\"",
+        "",
+        "[fetch]",
+        "poll_seconds = 3600",
+        "",
+        "[[repo]]",
+        "url = \"http://{git host}/private/web.git\"",
+        "id  = \"example.test/acme/web\"",
+        "",
+        "[people.dan]",
+        ""
+       ]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "no password to give",
+   "git": true,
+   "steps": [
+    {"upstream":"web","at":"private/web"},
+    {
+     "file": "work/r/exograph.toml",
+     "text": [
+      "schema = 2",
+      "organisation = \"larkspur\"",
+      "",
+      "[fetch]",
+      "poll_seconds = 3600",
+      "",
+      "[[repo]]",
+      "url = \"{git}/private/web.git\"",
+      "id  = \"example.test/acme/web\"",
+      "",
+      "[people.dan]",
+      ""
+     ]
+    },
+    {
+     "run": ["sync","--root","r"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "ok": false,
+       "repos": [
+        {
+         "cloned": false,
+         "error": "git: git clone failed (exit status: 128): fatal: could not read Username for 'http://{git host}': terminal prompts disabled",
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 0,
+         "refs": [],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/web",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        }
+       ],
+       "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     },
+     "differs": {
+      "why": "exo_tools/1",
+      "rewrite": {
+       "exit": 1,
+       "json": {
+        "ok": false,
+        "repos": [
+         {
+          "cloned": false,
+          "error": "git: HTTP 401: the server asks for credentials (or there is no such repository); for a private one, put a user and token in the repository URL",
+          "fetched": false,
+          "missing_refs": [],
+          "new_blobs": 0,
+          "refs": [],
+          "removed_blobs": 0,
+          "repo": "example.test/acme/web",
+          "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+         }
+        ],
+        "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
+       }
+      }
+     }
+    },
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "work/": "",
+      "work/r/": "",
+      "work/r/exograph.toml": [
+       "schema = 2",
+       "organisation = \"larkspur\"",
+       "",
+       "[fetch]",
+       "poll_seconds = 3600",
+       "",
+       "[[repo]]",
+       "url = \"http://{git host}/private/web.git\"",
+       "id  = \"example.test/acme/web\"",
+       "",
+       "[people.dan]",
+       ""
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "the password in the URL",
+   "git": true,
+   "steps": [
+    {"upstream":"web","at":"private/web"},
+    {
+     "file": "work/r/exograph.toml",
+     "text": [
+      "schema = 2",
+      "organisation = \"larkspur\"",
+      "",
+      "[fetch]",
+      "poll_seconds = 3600",
+      "",
+      "[[repo]]",
+      "url = \"http://dan:sesame@{git host}/private/web.git\"",
+      "id  = \"example.test/acme/web\"",
+      "",
+      "[people.dan]",
+      ""
+     ]
+    },
+    {
+     "run": ["sync","--root","r"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "ok": true,
+       "repos": [
+        {
+         "cloned": true,
+         "error": null,
+         "fetched": true,
+         "missing_refs": [],
+         "new_blobs": 8,
+         "refs": [
+          {
+           "files": 8,
+           "moved": true,
+           "new_head": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/web",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        }
+       ],
+       "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     }
+    },
+    {
+     "run": [
+      "call",
+      "--root",
+      "r",
+      "read",
+      "{\"repo\":\"example.test/acme/web\",\"path\":\"package.json\",\"lines\":[1,3]}"
+     ],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "loc": {
+        "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+        "lines": [1,3],
+        "path": "package.json",
+        "repo": "example.test/acme/web"
+       },
+       "text": "{\n  \"name\": \"@acme/web\",\n  \"version\": \"1.5.0\",\n",
+       "truncated": false
+      }
+     }
+    },
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "work/": "",
+      "work/r/": "",
+      "work/r/exograph.toml": [
+       "schema = 2",
+       "organisation = \"larkspur\"",
+       "",
+       "[fetch]",
+       "poll_seconds = 3600",
+       "",
+       "[[repo]]",
+       "url = \"http://dan:sesame@{git host}/private/web.git\"",
+       "id  = \"example.test/acme/web\"",
+       "",
+       "[people.dan]",
+       ""
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}
