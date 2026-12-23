@@ -57,7 +57,9 @@ use that instead. The line is stamped with the client's agent and with you.
 To index code as well, give the repositories the first time you run `init`:
 `exograph init --repo .` inside one, or `--repo` with a clone URL. On a memory that exists,
 `init` refuses `--repo`: add a table for each repository to `exograph.toml`, in the folder
-`init` printed (`~/exograph` by default), then restart the client.
+`init` printed (`~/exograph` by default). Running servers from a source build follow the
+file without a restart. Release 0.1.0 does not: when any client runs it, restart them all,
+because one server indexes for all of them, and it may be that one.
 
 ```toml
 [[repo]]
@@ -65,14 +67,17 @@ url = "https://github.com/BurntSushi/memchr.git"   # or the path of a local repo
 ```
 
 A shallow clone cannot be indexed: use a full clone or its URL. A running server clones and
-indexes in the background.
+indexes in the background: usually within seconds, though one that is busy with other
+repositories finishes those first.
 
 `init` prints what it did for each client. One that already has a server named `exograph`
 is left as it is, so it may point at another memory: to connect it to this one, remove that
-server in the client and run `init` again. Codex 0.179.0 is the exception: it replaces the
-entry without asking, so run `codex mcp get exograph` first. Running `init` again only
-registers clients: it never rewrites `exograph.toml`. `exograph init --help` lists the
-options.
+server in the client and run `init` again. Codex is the exception in 0.1.0: that `init`
+replaces the entry without asking (seen with Codex 0.179.0), so run
+`codex mcp get exograph` first. The rewrite in `rattle/rust`, which releases do not build
+yet, leaves Codex's entry too, and says for each client what the server that is there runs
+and how to replace it. Running `init` again only registers clients: it never rewrites
+`exograph.toml`. `exograph init --help` lists the options.
 
 What an assistant should do with the memory when a task starts and ends is one page of
 instructions for any client, with steps for registering by hand:

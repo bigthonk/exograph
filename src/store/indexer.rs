@@ -132,6 +132,17 @@ pub struct RepoSync {
     pub skipped_not_utf8: u64,
     /// The failure that stopped this repository; the others were still synced.
     pub error: Option<String>,
+    /// When it first failed, in Unix seconds; `None` stands for the time of the pass that
+    /// writes the failure down.
+    pub failing_since: Option<i64>,
+    /// It was synced in an earlier run, whose catalog could not be written: a failure
+    /// recorded before that is over, even if it has failed again since. Says nothing of the
+    /// remote as it is now.
+    pub recovered: bool,
+    /// When the remote last answered with what is indexed now, in Unix seconds: in this
+    /// run, or in an earlier one whose catalog could not be written, even if it has failed
+    /// since.
+    pub asked_at: Option<i64>,
 }
 
 /// What a whole run did.
@@ -180,7 +191,7 @@ pub fn sync_all(root: &Root, lease: &Lease, options: &SyncOptions) -> Result<Syn
     if outcome.as_ref().is_err_and(Error::is_damaged_index) {
         // A damaged file showed only now. Each damaged file is deleted; the shards
         // among them are built again here, from mirrors that were fetched above.
-        let removed = db::remove_damaged(root)?;
+        let (removed, done) = db::remove_damaged(root, lease);
         for repo in &root.config.repos {
             if !removed.shards.contains(&repo.id) {
                 continue;
@@ -188,17 +199,20 @@ pub fn sync_all(root: &Root, lease: &Lease, options: &SyncOptions) -> Result<Syn
             let again = sync_one(repo, false);
             match repos.iter_mut().find(|r| r.repo_id == repo.id) {
                 Some(done) => {
-                    let (cloned, fetched) = (done.cloned, done.fetched);
-                    *done = again;
-                    done.cloned = cloned;
-                    done.fetched = fetched;
+                    let before = std::mem::replace(done, again);
+                    done.cloned = before.cloned;
+                    done.fetched = before.fetched;
+                    done.asked_at = before.asked_at;
+                    // Built again from the mirror; the fetch had failed all the same.
+                    done.error = before.error.or(done.error.take());
                 }
                 // Not one this run was asked for: indexed again all the same, since
                 // the catalog needs it.
                 None => drop(again),
             }
         }
-        outcome = sync_catalog(root, lease, &repos);
+        // What was deleted is built again even when another file could not be.
+        outcome = done.and_then(|()| sync_catalog(root, lease, &repos));
     }
     Ok(match outcome {
         Ok(vault) => SyncReport {
@@ -222,20 +236,31 @@ pub fn sync_all(root: &Root, lease: &Lease, options: &SyncOptions) -> Result<Syn
 /// The `head` row of each ref is written last, so a reader either sees a ref wholly at
 /// its old head or wholly at its new one.
 pub fn sync_repo(root: &Root, lease: &Lease, repo: &RepoConfig, fetch: bool) -> Result<RepoSync> {
-    match sync_repo_once(root, lease, repo, fetch) {
+    let mut asked_at = None;
+    match sync_repo_once(root, lease, repo, fetch, &mut asked_at) {
         Err(e) if e.is_damaged_index() => {
             // The shard is damaged. It is derived: delete it and build it again from
             // the mirror, which the first attempt has already brought up to date.
+            lease.check()?;
             db::remove_shard(root, &repo.id)?;
-            let mut again = sync_repo_once(root, lease, repo, false)?;
+            let mut again = sync_repo_once(root, lease, repo, false, &mut None)?;
             again.fetched = fetch;
+            again.asked_at = asked_at;
             Ok(again)
         }
         other => other,
     }
 }
 
-fn sync_repo_once(root: &Root, _lease: &Lease, repo: &RepoConfig, fetch: bool) -> Result<RepoSync> {
+fn sync_repo_once(
+    root: &Root,
+    lease: &Lease,
+    repo: &RepoConfig,
+    fetch: bool,
+    asked_at: &mut Option<i64>,
+) -> Result<RepoSync> {
+    // The mirror is outside `index/`, but it too is written by the holder only.
+    lease.check()?;
     let url = repo.clone_url(root.dir());
     let mirror_path = root.mirror_path(&repo.id);
     let mut report = RepoSync {
@@ -245,6 +270,7 @@ fn sync_repo_once(root: &Root, _lease: &Lease, repo: &RepoConfig, fetch: bool) -
 
     let mirror = if fetch {
         let (mut mirror, cloned) = Mirror::ensure(&mirror_path, &url)?;
+        lease.check()?;
         // A clone takes branches, tags and notes; a tracked ref elsewhere is fetched on
         // its own.
         if !cloned || repo.refs.iter().any(|r| Mirror::needs_own_refspec(r)) {
@@ -252,6 +278,8 @@ fn sync_repo_once(root: &Root, _lease: &Lease, repo: &RepoConfig, fetch: bool) -
         }
         report.cloned = cloned;
         report.fetched = true;
+        *asked_at = Some(now_unix());
+        report.asked_at = *asked_at;
         mirror
     } else if mirror_path.join("HEAD").exists() {
         Mirror::open(&mirror_path)?
@@ -276,10 +304,21 @@ fn sync_repo_once(root: &Root, _lease: &Lease, repo: &RepoConfig, fetch: bool) -
         }
     }
 
-    let mut shard = Shard::open_rw(root, &repo.id, mirror.object_format())?;
-    let outcome = index_into(root, &mirror, &targets, &mut shard.conn, &mut report);
+    // Opening replaces a shard that was made under other settings, so it too is not for
+    // a pass that lost its lease or was given up.
+    let mut shard = crate::git::keep(|| {
+        lease.check()?;
+        Shard::open_rw(root, &repo.id, mirror.object_format())
+    })
+    .ok_or_else(|| Error::internal("the sync was given up"))??;
+    if shard.replaced {
+        // The refs it held are gone. The index of the old entry is what is to be served
+        // until the new one was synced, so it is made whole.
+        crate::git::see_it_through();
+    }
+    let outcome = index_into(root, lease, &mirror, &targets, &mut shard.conn, &mut report);
     if outcome.is_err() {
-        release_after_failure(shard);
+        release_after_failure(shard, lease);
     }
     outcome?;
     Ok(report)
@@ -290,15 +329,16 @@ fn sync_repo_once(root: &Root, _lease: &Lease, repo: &RepoConfig, fetch: bool) -
 /// The transaction was rolled back, but its pages are still in the write-ahead log,
 /// which SQLite does not shrink by itself; on a full disk that log then kept every
 /// other repository from being indexed. The log is truncated. A shard that describes
-/// no ref yet (a first index that failed) is deleted with its log: it holds nothing.
-fn release_after_failure(shard: Shard) {
-    let empty = db::heads(&shard.conn).map_or(true, |heads| heads.is_empty());
+/// no ref yet (a first index that failed) is deleted with its log: it holds nothing. Not
+/// when `index/` was deleted meanwhile: the file at that path is then the next holder's.
+fn release_after_failure(shard: Shard, lease: &Lease) {
+    let empty = db::heads(&shard.conn).is_ok_and(|heads| heads.is_empty());
     let _ = shard
         .conn
         .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
     let path = shard.path.clone();
     drop(shard);
-    if empty {
+    if empty && lease.still_held() {
         let _ = db::remove_index_files(&path);
     }
 }
@@ -307,6 +347,7 @@ fn release_after_failure(shard: Shard) {
 /// commit.
 fn index_into(
     root: &Root,
+    lease: &Lease,
     mirror: &Mirror,
     targets: &[crate::git::RefTarget],
     conn: &mut Connection,
@@ -328,10 +369,12 @@ fn index_into(
             history_shrank = true;
         }
     }
-    let mut next_ref_id: i64 =
-        tx.query_row("SELECT coalesce(max(ref_id), 0) + 1 FROM head", [], |r| {
-            r.get(0)
-        })?;
+    // An id is never given out twice: a reader that picked a ref which was then dropped
+    // finds nothing under its id, never the files of another ref. The last one is kept
+    // in SQLite's own field for such a number, since it is not an answer to anything.
+    let last_ref_id: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    let most = existing.iter().map(|h| h.ref_id).max().unwrap_or(0);
+    let mut next_ref_id = last_ref_id.max(most) + 1;
 
     for (position, target) in targets.iter().enumerate() {
         let known = existing.iter().find(|h| h.ref_name == target.name);
@@ -421,6 +464,7 @@ fn index_into(
     // Notes under refs/notes/ai can change while no tracked head moves.
     history::refresh_notes(&tx, mirror)?;
 
+    tx.pragma_update(None, "user_version", next_ref_id - 1)?;
     let tracked: Vec<&str> = targets.iter().map(|t| t.name.as_str()).collect();
     db::meta_set(&tx, db::META_TRACKED_REFS, &tracked.join("\n"))?;
     if targets.is_empty() {
@@ -444,7 +488,12 @@ fn index_into(
         let total = (db::meta_count(&tx, key)? + added).saturating_sub(removed);
         db::meta_set(&tx, key, &total.to_string())?;
     }
-    tx.commit()?;
+    // Not when the config dropped or replaced the repository meanwhile.
+    crate::git::keep(|| {
+        lease.check()?;
+        Ok::<(), Error>(tx.commit()?)
+    })
+    .ok_or_else(|| Error::internal("the sync was given up"))??;
     Ok(())
 }
 
@@ -643,7 +692,8 @@ pub fn sync_catalog(root: &Root, lease: &Lease, synced: &[RepoSync]) -> Result<V
             // delete and build again ([`db::remove_damaged`]): this function does not
             // index repositories.
             let catalog = root.catalog_path();
-            if catalog.exists() && !db::is_sound(&catalog) {
+            if catalog.exists() && db::is_damaged(&catalog).unwrap_or(false) {
+                lease.check()?;
                 db::remove_index_files(&catalog)?;
                 return sync_catalog_once(root, lease, synced);
             }
@@ -653,7 +703,8 @@ pub fn sync_catalog(root: &Root, lease: &Lease, synced: &[RepoSync]) -> Result<V
     }
 }
 
-fn sync_catalog_once(root: &Root, _lease: &Lease, synced: &[RepoSync]) -> Result<VaultStats> {
+fn sync_catalog_once(root: &Root, lease: &Lease, synced: &[RepoSync]) -> Result<VaultStats> {
+    lease.check()?;
     let mut catalog = Catalog::open_rw(root)?;
     let tx = db::begin_write(&mut catalog.conn)?;
     let now = now_unix();
@@ -693,8 +744,15 @@ fn sync_catalog_once(root: &Root, _lease: &Lease, synced: &[RepoSync]) -> Result
     }
     for done in synced {
         match &done.error {
-            Some(message) => db::record_sync_error(&tx, &done.repo_id, now, message)?,
-            None if done.fetched => db::clear_sync_error(&tx, &done.repo_id)?,
+            Some(message) => {
+                if done.recovered {
+                    // The failure that is recorded was over before this one.
+                    db::clear_sync_error(&tx, &done.repo_id)?;
+                }
+                let since = done.failing_since.unwrap_or(now);
+                db::record_sync_error(&tx, &done.repo_id, since, message)?;
+            }
+            None if done.fetched || done.recovered => db::clear_sync_error(&tx, &done.repo_id)?,
             None => {}
         }
     }
@@ -702,6 +760,11 @@ fn sync_catalog_once(root: &Root, _lease: &Lease, synced: &[RepoSync]) -> Result
     // A repository that had a default head and has none any more.
     let mut lost_head = false;
     for repo in &configured {
+        let before: Option<String> = tx
+            .query_row("SELECT url FROM repo WHERE name = ?1", [&repo.id], |r| {
+                r.get(0)
+            })
+            .optional()?;
         tx.execute(
             "INSERT INTO repo (name, url) VALUES (?1, ?2)
              ON CONFLICT (name) DO UPDATE SET url = excluded.url",
@@ -710,15 +773,23 @@ fn sync_catalog_once(root: &Root, _lease: &Lease, synced: &[RepoSync]) -> Result
         let repo_row = db::catalog_repo_id(&tx, &repo.id)?
             .ok_or_else(|| Error::internal("a repo row vanished inside its transaction"))?;
 
+        if before.is_some_and(|url| url != repo.url) {
+            // These say what the remote before this one answered.
+            tx.execute(
+                "UPDATE repo_ref SET remote_head = NULL, checked_at = NULL, behind_since = NULL
+                 WHERE repo_id = ?1",
+                [repo_row],
+            )?;
+        }
+
         // repo_ref: a copy of the shard's head table.
         let heads = match Shard::open_ro(root, &repo.id) {
             Ok(shard) => db::heads(&shard.conn)?,
             Err(Error::NotIndexed(_)) => Vec::new(),
             Err(e) => return Err(e),
         };
-        let contacted = synced
-            .iter()
-            .any(|s| s.repo_id == repo.id && s.fetched && s.error.is_none());
+        let done = synced.iter().find(|s| s.repo_id == repo.id);
+        let asked_at = done.and_then(|s| s.asked_at);
         let kept: Vec<String> = {
             let mut stmt = tx.prepare("SELECT ref_name FROM repo_ref WHERE repo_id = ?1")?;
             stmt.query_map([repo_row], |r| r.get(0))?
@@ -740,12 +811,13 @@ fn sync_catalog_once(root: &Root, _lease: &Lease, synced: &[RepoSync]) -> Result
                      indexed_head = excluded.indexed_head, indexed_at = excluded.indexed_at",
                 (repo_row, &head.ref_name, &head.commit, head.indexed_at),
             )?;
-            if contacted {
-                // The mirror was just fetched, so the remote's head is the indexed one.
+            if let Some(asked_at) = asked_at {
+                // The mirror was fetched then, so the remote's head was the indexed one.
+                // Nothing has asked since: a server polls only once the catalog has this.
                 tx.execute(
                     "UPDATE repo_ref SET remote_head = indexed_head, checked_at = ?3, behind_since = NULL
                      WHERE repo_id = ?1 AND ref_name = ?2",
-                    (repo_row, &head.ref_name, now),
+                    (repo_row, &head.ref_name, asked_at),
                 )?;
             }
         }
@@ -801,21 +873,24 @@ fn sync_catalog_once(root: &Root, _lease: &Lease, synced: &[RepoSync]) -> Result
     }
 
     let stats = index_vault_in(&tx, root)?;
+    lease.check()?;
     tx.commit()?;
     // After the catalog stopped listing a repository, its shard goes: the index holds
     // what the config lists and nothing else. Its mirror is truth and stays.
-    db::remove_unlisted_shards(root)?;
+    db::remove_unlisted_shards(root, lease)?;
     Ok(stats)
 }
 
 /// Rebuilds only the vault tables of the catalog, in one catalog transaction. The
 /// server's indexer runs this when files in the vault changed, for example after a
 /// `note_append`.
-pub fn sync_vault(root: &Root, _lease: &Lease) -> Result<VaultStats> {
+pub fn sync_vault(root: &Root, lease: &Lease) -> Result<VaultStats> {
     let once = || -> Result<VaultStats> {
+        lease.check()?;
         let mut catalog = Catalog::open_rw(root)?;
         let tx = db::begin_write(&mut catalog.conn)?;
         let stats = index_vault_in(&tx, root)?;
+        lease.check()?;
         tx.commit()?;
         Ok(stats)
     };
@@ -824,7 +899,8 @@ pub fn sync_vault(root: &Root, _lease: &Lease) -> Result<VaultStats> {
             // A damaged catalog is deleted. The vault tables are written again here;
             // the repository rows come back with the next `sync_catalog`.
             let catalog = root.catalog_path();
-            if catalog.exists() && !db::is_sound(&catalog) {
+            if catalog.exists() && db::is_damaged(&catalog).unwrap_or(false) {
+                lease.check()?;
                 db::remove_index_files(&catalog)?;
                 return once();
             }
@@ -851,8 +927,8 @@ fn index_vault_in(catalog: &Connection, root: &Root) -> Result<VaultStats> {
 pub struct Polled {
     /// Repositories that are behind and should be synced.
     pub behind: Vec<String>,
-    /// Repositories whose remote could not be asked, with the reason.
-    pub failed: Vec<(String, String)>,
+    /// Repositories whose remote could not be asked, with the reason and the time.
+    pub failed: Vec<RepoSync>,
 }
 
 /// Asks every remote for the commits its tracked refs point at (`git ls-remote`) and
@@ -880,7 +956,8 @@ pub fn poll_remotes_except(root: &Root, lease: &Lease, skip: &[String]) -> Resul
             // A damaged catalog is deleted; with no catalog every repository counts as
             // behind, and the sync that follows writes it again.
             let catalog = root.catalog_path();
-            if catalog.exists() && !db::is_sound(&catalog) {
+            if catalog.exists() && db::is_damaged(&catalog).unwrap_or(false) {
+                lease.check()?;
                 db::remove_index_files(&catalog)?;
                 return poll_once(root, lease, skip);
             }
@@ -890,7 +967,8 @@ pub fn poll_remotes_except(root: &Root, lease: &Lease, skip: &[String]) -> Resul
     }
 }
 
-fn poll_once(root: &Root, _lease: &Lease, skip: &[String]) -> Result<Polled> {
+fn poll_once(root: &Root, lease: &Lease, skip: &[String]) -> Result<Polled> {
+    lease.check()?;
     let mut catalog = Catalog::open_rw(root)?;
     let mut polled = Polled::default();
     for repo in &root.config.repos {
@@ -898,13 +976,19 @@ fn poll_once(root: &Root, _lease: &Lease, skip: &[String]) -> Result<Polled> {
             continue;
         }
         let now = now_unix();
-        match poll_one(root, &mut catalog.conn, repo, now) {
+        match poll_one(root, lease, &mut catalog.conn, repo, now) {
             Ok(true) => polled.behind.push(repo.id.clone()),
             Ok(false) => {}
             Err(e) => {
                 let message = e.to_string();
+                lease.check()?;
                 db::record_sync_error(&catalog.conn, &repo.id, now, &message)?;
-                polled.failed.push((repo.id.clone(), message));
+                polled.failed.push(RepoSync {
+                    repo_id: repo.id.clone(),
+                    error: Some(message),
+                    failing_since: Some(now),
+                    ..Default::default()
+                });
             }
         }
     }
@@ -912,7 +996,13 @@ fn poll_once(root: &Root, _lease: &Lease, skip: &[String]) -> Result<Polled> {
 }
 
 /// Asks one remote. True when the repository is behind.
-fn poll_one(root: &Root, catalog: &mut Connection, repo: &RepoConfig, now: i64) -> Result<bool> {
+fn poll_one(
+    root: &Root,
+    lease: &Lease,
+    catalog: &mut Connection,
+    repo: &RepoConfig,
+    now: i64,
+) -> Result<bool> {
     let mirror_path = root.mirror_path(&repo.id);
     if !mirror_path.join("HEAD").exists() {
         return Ok(true);
@@ -990,6 +1080,7 @@ fn poll_one(root: &Root, catalog: &mut Connection, repo: &RepoConfig, now: i64) 
         repo_behind = true;
     }
     db::clear_sync_error(&tx, &repo.id)?;
+    lease.check()?;
     tx.commit()?;
     Ok(repo_behind)
 }
@@ -1041,6 +1132,38 @@ mod tests {
         (tmp, repo, root)
     }
 
+    /// A reader that holds the head of a ref the config just dropped must not be given
+    /// the files of the ref that came instead.
+    #[test]
+    fn a_ref_that_replaces_another_does_not_take_its_id() {
+        let (_tmp, repo, t) = fixture();
+        repo.git(&["branch", "dev"]);
+        repo.git(&["branch", "topic"]);
+        let id = "example.test/acme/payments";
+        let lease = t.lease();
+        let mut entry = t.root.config.repo(id).unwrap().clone();
+        sync_repo(&t.root, &lease, &entry, true).unwrap();
+        let head = || RepoView::open(&t.root, id).unwrap().default_head().clone();
+        let before = head();
+        entry.refs = vec!["dev".into()];
+        sync_repo(&t.root, &lease, &entry, true).unwrap();
+        let after = head();
+        assert_eq!(after.ref_name, "refs/heads/dev");
+        assert_ne!(after.ref_id, before.ref_id);
+        // Nor when it comes after a sync in which neither was there.
+        let mut ids = vec![before.ref_id, after.ref_id];
+        for refs in [&["dev", "HEAD"][..], &["dev"], &["dev", "topic"]] {
+            entry.refs = refs.iter().map(|name| name.to_string()).collect();
+            sync_repo(&t.root, &lease, &entry, true).unwrap();
+            let heads = RepoView::open(&t.root, id).unwrap().heads;
+            if let Some(added) = heads.get(1) {
+                assert!(!ids.contains(&added.ref_id), "{ids:?} {heads:?}");
+                ids.push(added.ref_id);
+            }
+        }
+        assert_eq!(ids.len(), 4);
+    }
+
     /// A shard transaction that failed must not keep disk space: on a full disk the
     /// left-over log of one repository kept every other from being indexed.
     #[test]
@@ -1060,17 +1183,17 @@ mod tests {
             names.sort();
             names
         };
+        let lease = t.lease();
         // A shard that describes no ref: what a first index that failed leaves.
         let shard = Shard::open_rw(&t.root, id, crate::git::ObjectFormat::Sha1).unwrap();
         assert!(!files(&t.root).is_empty());
-        release_after_failure(shard);
+        release_after_failure(shard, &lease);
         assert_eq!(files(&t.root), Vec::<String>::new());
 
         // A shard that describes a ref is kept, and its log is cut to nothing.
-        let lease = t.lease();
         sync_all(&t.root, &lease, &SyncOptions::default()).unwrap();
         let shard = Shard::open_rw(&t.root, id, crate::git::ObjectFormat::Sha1).unwrap();
-        release_after_failure(shard);
+        release_after_failure(shard, &lease);
         assert!(files(&t.root).contains(&"payments-v1.sqlite".to_string()));
         let mut wal = t.root.shard_path(id).into_os_string();
         wal.push("-wal");
@@ -1082,6 +1205,353 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    /// After `index/` was deleted, what is there is another holder's: whoever had the lease
+    /// before neither deletes it nor writes into it. On Unix, where a lease can tell.
+    #[cfg(unix)]
+    #[test]
+    fn a_lost_lease_leaves_the_next_holders_index_alone() {
+        let (_tmp, repo, t) = fixture();
+        let id = "example.test/acme/payments";
+        let lease = t.lease();
+        let shard = Shard::open_rw(&t.root, id, crate::git::ObjectFormat::Sha1).unwrap();
+        std::fs::remove_dir_all(t.root.index_dir()).unwrap();
+        let theirs = t.lease();
+        sync_all(&t.root, &theirs, &SyncOptions::default()).unwrap();
+        release_after_failure(shard, &lease);
+        assert!(t.root.shard_path(id).exists());
+
+        // Nor does a pass that began under the lost lease write into those files.
+        let old = t.root.config.repo(id).unwrap();
+        let branch = RepoConfig {
+            refs: vec!["late".into()],
+            ..old.clone()
+        };
+        repo.git(&["branch", "late"]);
+        let mirror = Mirror::open(&t.root.mirror_path(id)).unwrap();
+        for pass in [
+            poll_remotes(&t.root, &lease).map(|_| ()),
+            sync_repo(&t.root, &lease, &branch, true).map(|_| ()),
+            sync_catalog(&t.root, &lease, &[]).map(|_| ()),
+            sync_vault(&t.root, &lease).map(|_| ()),
+        ] {
+            assert!(pass.unwrap_err().to_string().contains("the lease with it"));
+        }
+        assert!(mirror.resolve_ref("late").is_err(), "nothing was fetched");
+        // Not even one with other settings, or whose config lists nothing, which would
+        // delete the shard.
+        let mut other = t.root.clone();
+        other.config.max_text_bytes += 1;
+        sync_repo(&other, &lease, old, true).unwrap_err();
+        other.config.repos.clear();
+        db::remove_unlisted_shards(&other, &lease).unwrap_err();
+        let heads = RepoView::open(&t.root, id).unwrap().heads;
+        assert!(heads.iter().all(|head| head.ref_name != "refs/heads/late"));
+
+        // Nor does it repair what looks damaged, or clear away what looks left behind.
+        let shard = t.root.shard_path(id);
+        let mut making = shard.clone().into_os_string();
+        making.push(".creating-0-3");
+        std::fs::write(&making, "").unwrap();
+        db::remove_unlisted_shards(&t.root, &lease).unwrap_err();
+        assert!(std::path::Path::new(&making).exists());
+        db::remove_index_files(&shard).unwrap();
+        std::fs::write(&shard, "no database").unwrap();
+        db::remove_damaged(&t.root, &lease).1.unwrap_err();
+        assert!(shard.exists());
+    }
+
+    /// A sync of one repository meets damaged shards of others, one of which cannot be
+    /// deleted: those that can are built again, and the report says what stopped the
+    /// catalog.
+    #[test]
+    fn a_damaged_shard_that_cannot_be_deleted_does_not_cost_the_others_theirs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut repo = TestRepo::init(tmp.path().join("upstream"));
+        repo.write("a.txt", "a\n");
+        repo.commit("Add a");
+        let head = repo.head();
+        let ids = ["x/a", "x/b", "x/c", "x/d"];
+        let t = TestRoot::new(tmp.path().join("root"), &ids.map(|id| (id, &repo)));
+        let lease = t.lease();
+        sync_all(&t.root, &lease, &SyncOptions::default()).unwrap();
+        for id in ["x/a", "x/c"] {
+            // The page of its `head` table is garbled, which shows when that is read.
+            let path = t.root.shard_path(id);
+            let conn = Connection::open(&path).unwrap();
+            let number = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, u32>(0)).unwrap();
+            number("PRAGMA wal_checkpoint(TRUNCATE)");
+            let page = number("SELECT rootpage FROM sqlite_master WHERE name = 'head'") as usize;
+            let size = number("PRAGMA page_size") as usize;
+            drop(conn);
+            let mut bytes = std::fs::read(&path).unwrap();
+            bytes[(page - 1) * size..page * size].fill(0xff);
+            std::fs::write(&path, bytes).unwrap();
+        }
+        let stuck = t.root.shard_path("x/b");
+        db::remove_index_files(&stuck).unwrap();
+        std::fs::create_dir(&stuck).unwrap();
+        // The remote is away too: what was fetched before is indexed, and that said.
+        std::fs::rename(repo.path(), tmp.path().join("gone")).unwrap();
+        let options = SyncOptions {
+            repo: Some("x/a".into()),
+            ..Default::default()
+        };
+        let report = sync_all(&t.root, &lease, &options).unwrap();
+        assert!(report.catalog_error.is_some());
+        assert!(report.repos[0].error.is_some(), "{:?}", report.repos);
+        for id in ["x/a", "x/c", "x/d"] {
+            let view = RepoView::open(&t.root, id).unwrap();
+            assert_eq!(view.default_head().commit, head, "{id}");
+        }
+    }
+
+    /// A repair deletes what is damaged, and no file it could not look at.
+    #[cfg(unix)]
+    #[test]
+    fn a_repair_leaves_a_shard_that_cannot_be_read_now() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let mut repo = TestRepo::init(tmp.path().join("upstream"));
+        repo.write("a.txt", "a\n");
+        repo.commit("Add a");
+        let repos = [("x/a", &repo), ("x/b", &repo), ("x/c", &repo)];
+        let t = TestRoot::new(tmp.path().join("root"), &repos);
+        let lease = t.lease();
+        sync_all(&t.root, &lease, &SyncOptions::default()).unwrap();
+        let [a, b, c] = ["x/a", "x/b", "x/c"].map(|id| t.root.shard_path(id));
+        for damaged in [&a, &c] {
+            db::remove_index_files(damaged).unwrap();
+            std::fs::write(damaged, "no database").unwrap();
+        }
+        let mode = |mode| std::fs::set_permissions(&b, std::fs::Permissions::from_mode(mode));
+        mode(0o000).unwrap();
+        // Run by a user no mode stops (root), the file is read, and found to be whole.
+        let can_read = std::fs::read(&b).is_ok();
+        let (removed, done) = db::remove_damaged(&t.root, &lease);
+        mode(0o600).unwrap();
+        assert_eq!(removed.shards, ["x/a", "x/c"]);
+        assert_eq!(done.is_ok(), can_read);
+        let kept = Shard::open_ro(&t.root, "x/b").unwrap();
+        assert_eq!(db::heads(&kept.conn).unwrap().len(), 1);
+    }
+
+    /// Where there was no ref yet, opening the shard loses none, whether the file is whole,
+    /// damaged or of other settings: the sync that would bring the first ref can be given
+    /// up at every step.
+    #[test]
+    fn a_first_ref_is_given_up_like_any_other() {
+        for before in ["whole", "damaged", "other settings"] {
+            let (_tmp, repo, t) = fixture();
+            let mut root = t.root.clone();
+            root.config.repos[0].refs = vec!["release".into()];
+            let mut other = root.clone();
+            other.config.max_text_bytes += 1;
+            let entry = &root.config.repos[0];
+            let path = root.shard_path(&entry.id);
+            let lease = t.lease();
+            sync_repo(&root, &lease, entry, true).unwrap();
+            let format = Shard::open_ro(&root, &entry.id)
+                .unwrap()
+                .object_format()
+                .unwrap();
+            repo.git(&["branch", "release"]);
+            for nth in 1.. {
+                match before {
+                    "damaged" => {
+                        db::remove_index_files(&path).unwrap();
+                        std::fs::write(&path, "no database").unwrap();
+                    }
+                    "other settings" => {
+                        Shard::open_rw(&other, &entry.id, format).unwrap();
+                    }
+                    _ => {}
+                }
+                let (done, reached) = std::thread::scope(|scope| {
+                    let pass = scope.spawn(|| {
+                        crate::git::give_up_at(nth);
+                        let done = sync_repo(&root, &lease, entry, true);
+                        (done, crate::git::was_given_up())
+                    });
+                    pass.join().unwrap()
+                });
+                let shard = Shard::open_ro(&root, &entry.id);
+                let refs = shard.map_or(0, |shard| db::heads(&shard.conn).unwrap().len());
+                assert_eq!(
+                    (done.is_ok(), refs),
+                    (!reached, usize::from(!reached)),
+                    "{before}, step {nth}"
+                );
+                if !reached {
+                    break;
+                }
+            }
+        }
+    }
+
+    /// Work that is given up, at whichever of its steps, leaves the index as it was: before
+    /// any git starts, before the shard is opened, and before the commit.
+    #[test]
+    fn a_sync_that_is_given_up_at_any_step_changes_nothing() {
+        let (_tmp, mut repo, t) = fixture();
+        let entry = &t.root.config.repos[0];
+        let lease = t.lease();
+        sync_repo(&t.root, &lease, entry, true).unwrap();
+        let before = RepoView::open(&t.root, &entry.id).unwrap().heads;
+        repo.write("src/later.rs", "fn later() {}\n");
+        repo.commit("Later");
+        let mut steps = 0;
+        loop {
+            let nth = steps + 1;
+            // A thread of its own: what was given up stays given up.
+            let done = std::thread::scope(|scope| {
+                let pass = scope.spawn(|| {
+                    crate::git::give_up_at(nth);
+                    let done = sync_repo(&t.root, &lease, entry, true);
+                    assert_eq!(done.is_err(), crate::git::was_given_up(), "{done:?}");
+                    done
+                });
+                pass.join().unwrap()
+            });
+            let heads = RepoView::open(&t.root, &entry.id).unwrap().heads;
+            if done.is_ok() {
+                assert_eq!(heads[0].commit, repo.head());
+                break;
+            }
+            assert_eq!(heads, before, "step {nth}");
+            steps = nth;
+        }
+        assert!(
+            steps >= 4,
+            "a fetch, a look, the shard, the commit: {steps}"
+        );
+
+        // Under other settings the shard is replaced when it is opened. From there on the
+        // sync is not given up, so the repository is never without an index.
+        let mut seen_through = false;
+        for nth in 1.. {
+            let mut other = t.root.clone();
+            other.config.max_text_bytes += u64::from(nth);
+            let (done, reached) = std::thread::scope(|scope| {
+                let pass = scope.spawn(|| {
+                    crate::git::give_up_at(nth);
+                    let done = sync_repo(&other, &lease, entry, true);
+                    (done, crate::git::was_given_up())
+                });
+                pass.join().unwrap()
+            });
+            let heads = RepoView::open(&t.root, &entry.id).unwrap().heads;
+            assert_eq!(heads[0].commit, repo.head(), "step {nth}");
+            seen_through |= done.is_ok() && reached;
+            if !reached {
+                break;
+            }
+        }
+        assert!(seen_through, "no step after the shard was opened");
+    }
+
+    /// Whenever a pass finds the lease lost, it stops, and what it was about to write or
+    /// delete is as it was. Each pass is run once for each of its checks. On Unix, where a
+    /// lease can tell that its lock file was replaced.
+    #[cfg(unix)]
+    #[test]
+    fn a_pass_that_loses_its_lease_at_any_check_changes_nothing() {
+        let (_tmp, mut repo, t) = fixture();
+        let id = "example.test/acme/payments";
+        sync_all(&t.root, &t.lease(), &SyncOptions::default()).unwrap();
+        repo.write("src/later.rs", "fn later() {}\n");
+        repo.commit("Later");
+        let entry = t.root.config.repo(id).unwrap();
+        let mut gone = t.root.clone();
+        gone.config.repos[0].url = "/no/such/repository".into();
+        let mut none = t.root.clone();
+        none.config.repos.clear();
+
+        let rows = |conn: &Connection, table: &str| -> Vec<Vec<rusqlite::types::Value>> {
+            let mut stmt = conn.prepare(&format!("SELECT * FROM {table}")).unwrap();
+            let columns = stmt.column_count();
+            stmt.query_map([], |r| (0..columns).map(|i| r.get(i)).collect())
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap()
+        };
+        let index = || {
+            let catalog = Catalog::open_ro(&t.root).unwrap().conn;
+            let shard = Shard::open_ro(&t.root, id).unwrap().conn;
+            let catalog = ["repo_ref", "meta", "note"].map(|table| rows(&catalog, table));
+            (catalog, rows(&shard, "head"))
+        };
+        let mirrored = || {
+            let mirror = Mirror::open(&t.root.mirror_path(id)).unwrap();
+            mirror.resolve_ref("HEAD").unwrap().commit
+        };
+        type Pass<'a> = &'a dyn Fn(&Lease) -> Result<()>;
+        let passes: [(&str, u32, Pass); 6] = [
+            ("poll", 2, &|lease| poll_remotes(&t.root, lease).map(|_| ())),
+            ("failed poll", 2, &|lease| {
+                poll_remotes(&gone, lease).map(|_| ())
+            }),
+            ("sync", 4, &|lease| {
+                sync_repo(&t.root, lease, entry, true).map(|_| ())
+            }),
+            ("catalog", 4, &|lease| {
+                sync_catalog(&t.root, lease, &[]).map(|_| ())
+            }),
+            ("vault", 2, &|lease| sync_vault(&t.root, lease).map(|_| ())),
+            // Last: it deletes the shard and its two directories.
+            ("removal", 5, &|lease| {
+                sync_catalog(&none, lease, &[]).map(|_| ())
+            }),
+        ];
+        for (name, checks, pass) in passes {
+            for nth in 1..=checks {
+                if name == "removal" {
+                    // What the last round deleted is there again.
+                    sync_all(&t.root, &t.lease(), &SyncOptions::default()).unwrap();
+                }
+                // Every round has something new to say of the vault too.
+                t.write_note(&format!("{name}-{nth}.md"), "# New\n\n- [fact] One line\n");
+                let (before, mirror) = (index(), mirrored());
+                let lease = t.lease();
+                crate::store::testkit::lose_lease_at(nth);
+                let result = pass(&lease);
+                assert!(crate::store::testkit::lease_was_lost(), "{name} {nth}");
+                let e = result.expect_err(name).to_string();
+                assert!(e.contains("the lease with it"), "{name} {nth}: {e}");
+                if ["catalog", "removal"].contains(&name) && nth > 2 {
+                    // The catalog was committed while the lease was held. What is left
+                    // is deleting the shard, its directory and the one above, in turn.
+                    let shard = t.root.shard_path(id);
+                    let kept = |path: &std::path::Path, check| {
+                        assert_eq!(path.exists(), name == "catalog" || nth <= check);
+                    };
+                    kept(&shard, 3);
+                    kept(shard.parent().unwrap(), 4);
+                    kept(shard.parent().unwrap().parent().unwrap(), 5);
+                    continue;
+                }
+                assert_eq!(index(), before, "{name} {nth}");
+                if name != "sync" || nth <= 2 {
+                    assert_eq!(mirrored(), mirror, "{name} {nth}");
+                }
+            }
+            if name == "removal" {
+                sync_all(&t.root, &t.lease(), &SyncOptions::default()).unwrap();
+            }
+            t.write_note(&format!("{name}-last.md"), "# New\n\n- [fact] One line\n");
+            let before = index();
+            let lease = t.lease();
+            crate::store::testkit::lose_lease_at(checks + 1);
+            pass(&lease).expect(name);
+            if name != "removal" {
+                assert_ne!(index(), before, "{name} does something here");
+            }
+            assert!(
+                !crate::store::testkit::lease_was_lost(),
+                "{name}: more checks"
+            );
+        }
     }
 
     /// GC-5: a pushed tree that names a file twice is indexed with the path once, and

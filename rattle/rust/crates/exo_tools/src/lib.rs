@@ -26,6 +26,10 @@
 #![allow(clippy::question_mark)]
 #![allow(clippy::too_many_arguments)]
 
+pub mod activity;
+pub mod graph;
+pub mod review;
+pub mod triage;
 pub mod call;
 pub mod commits;
 pub mod cursor;
@@ -80,7 +84,7 @@ pub struct Ctx<'a> {
     /// The anchors the session has checked for drift.
     pub drift: &'a mut DriftCache,
     /// What the session was served before this call.
-    pub reads: &'a SessionReads,
+    pub reads: &'a mut SessionReads,
     /// Twelve hex digits chosen when the session opened.
     pub session: &'a str,
     pub session_started: i64,
@@ -293,14 +297,21 @@ impl Tools {
             views: &mut self.views,
             notes: &mut self.notes,
             drift: &mut self.drift,
-            reads: &self.reads,
+            reads: &mut self.reads,
             session: &self.session,
             session_started: self.session_started,
             writes: &mut self.writes,
             root_state: &self.root_state,
             pending: self.pending.as_deref(),
         };
+        // Only the UI router invokes these jobs. They share the session's caller,
+        // reads and writer, but they are not announced or dispatched as MCP tools.
         let result = match name {
+            "graph" => return Some(graph::answer(&mut ctx, args)),
+            "activity" => return Some(activity::answer(&mut ctx, args)),
+            "review" => return Some(review::answer(&mut ctx, args)),
+            "review/draft" | "review/accept" | "review/correct" | "review/dismiss" =>
+                return Some(triage::answer(&mut ctx, name, args)),
             "status" => status::run(&mut ctx, &call),
             "read" => read::run(&mut ctx, &call),
             "symbol" => symbol::run(&mut ctx, &call),
@@ -344,6 +355,10 @@ impl exo_cli::ToolSet for Tools {
             None => None,
         };
         self.run(name, args, context.given, caller, client, session.root_dir, session.config)
+    }
+
+    fn session_id(&self) -> Option<&str> {
+        Some(&self.session)
     }
 
     fn role(&self) -> &'static str {

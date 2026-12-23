@@ -1,0 +1,257 @@
+# A made-up webhook client in seven commits, as a `git fast-import` stream.
+# Each commit is tagged with the name of its revision.
+#
+# 1. pinned
+commit refs/heads/main
+mark :1
+author Mara <mara@example.test> 1772442000 +0000
+committer Mara <mara@example.test> 1772442000 +0000
+data <<END
+Retry failed webhooks
+END
+M 100644 inline retry.py
+data <<END
+"""Deliver webhooks to the print gateway."""
+
+ATTEMPTS = 5
+
+
+def retry_delay(attempt):
+    return 30
+
+
+def deliver(post, event, sleep):
+    for attempt in range(1, ATTEMPTS + 1):
+        if post(event):
+            return True
+        if attempt < ATTEMPTS:
+            sleep(retry_delay(attempt))
+    return False
+END
+
+reset refs/tags/pinned
+from :1
+
+# 2. shifted
+commit refs/heads/main
+mark :2
+author Theo <theo@example.test> 1773997200 +0000
+committer Theo <theo@example.test> 1773997200 +0000
+data <<END
+Sign each webhook
+END
+from :1
+M 100644 inline retry.py
+data <<END
+"""Deliver webhooks to the print gateway."""
+
+import hmac
+
+ATTEMPTS = 5
+
+
+def sign(key, body):
+    return hmac.new(key, body, "sha256").hexdigest()
+
+
+def retry_delay(attempt):
+    return 30
+
+
+def deliver(post, event, sleep):
+    for attempt in range(1, ATTEMPTS + 1):
+        if post(event):
+            return True
+        if attempt < ATTEMPTS:
+            sleep(retry_delay(attempt))
+    return False
+END
+
+reset refs/tags/shifted
+from :2
+
+# 3. documented
+commit refs/heads/main
+mark :3
+author Theo <theo@example.test> 1775898000 +0000
+committer Theo <theo@example.test> 1775898000 +0000
+data <<END
+Say what the retry wait means
+END
+from :2
+M 100644 inline retry.py
+data <<END
+"""Deliver webhooks to the print gateway."""
+
+import hmac
+
+ATTEMPTS = 5
+
+
+def sign(key, body):
+    return hmac.new(key, body, "sha256").hexdigest()
+
+
+def retry_delay(attempt):
+    """Seconds to wait after a failed attempt."""
+    return 30
+
+
+def deliver(post, event, sleep):
+    for attempt in range(1, ATTEMPTS + 1):
+        if post(event):
+            return True
+        if attempt < ATTEMPTS:
+            sleep(retry_delay(attempt))
+    return False
+END
+
+reset refs/tags/documented
+from :3
+
+# 4. doubled
+commit refs/heads/main
+mark :4
+author Theo <theo@example.test> 1780909200 +0000
+committer Theo <theo@example.test> 1780909200 +0000
+data <<END
+Double the wait between retries
+END
+from :3
+M 100644 inline retry.py
+data <<END
+"""Deliver webhooks to the print gateway."""
+
+import hmac
+
+ATTEMPTS = 5
+
+
+def sign(key, body):
+    return hmac.new(key, body, "sha256").hexdigest()
+
+
+def retry_delay(attempt):
+    """Seconds to wait after a failed attempt."""
+    return 30 * 2 ** (attempt - 1)
+
+
+def deliver(post, event, sleep):
+    for attempt in range(1, ATTEMPTS + 1):
+        if post(event):
+            return True
+        if attempt < ATTEMPTS:
+            sleep(retry_delay(attempt))
+    return False
+END
+
+reset refs/tags/doubled
+from :4
+
+# 5. renamed
+commit refs/heads/main
+mark :5
+author Nadia <nadia@example.test> 1784019600 +0000
+committer Nadia <nadia@example.test> 1784019600 +0000
+data <<END
+Tidy names in the webhook client
+END
+from :4
+M 100644 inline retry.py
+data <<END
+"""Deliver webhooks to the print gateway."""
+
+import hmac
+
+ATTEMPTS = 5
+
+
+def sign(key, body):
+    return hmac.new(key, body, "sha256").hexdigest()
+
+
+def wait_before(attempt):
+    """Seconds to wait after a failed attempt."""
+    return 30 * 2 ** (attempt - 1)
+
+
+def send(post, event, sleep):
+    for attempt in range(1, ATTEMPTS + 1):
+        if post(event):
+            return True
+        if attempt < ATTEMPTS:
+            sleep(wait_before(attempt))
+    return False
+END
+
+reset refs/tags/renamed
+from :5
+
+# 6. moved
+commit refs/heads/main
+mark :6
+author Nadia <nadia@example.test> 1785747600 +0000
+committer Nadia <nadia@example.test> 1785747600 +0000
+data <<END
+Lay out the client by task
+END
+from :5
+D retry.py
+M 100644 inline delivery.py
+data <<END
+"""Deliver webhooks to the print gateway."""
+
+import hmac
+
+ATTEMPTS = 5
+
+
+def sign(key, body):
+    return hmac.new(key, body, "sha256").hexdigest()
+
+
+def wait_before(attempt):
+    """Seconds to wait after a failed attempt."""
+    return 30 * 2 ** (attempt - 1)
+
+
+def send(post, event, sleep):
+    for attempt in range(1, ATTEMPTS + 1):
+        if post(event):
+            return True
+        if attempt < ATTEMPTS:
+            sleep(wait_before(attempt))
+    return False
+END
+
+reset refs/tags/moved
+from :6
+
+# 7. removed
+commit refs/heads/main
+mark :7
+author Theo <theo@example.test> 1789981200 +0000
+committer Theo <theo@example.test> 1789981200 +0000
+data <<END
+Leave retries to the queue
+END
+from :6
+M 100644 inline delivery.py
+data <<END
+"""Deliver webhooks to the print gateway."""
+
+import hmac
+
+
+def sign(key, body):
+    return hmac.new(key, body, "sha256").hexdigest()
+
+
+def send(post, event):
+    return post(event)
+END
+
+reset refs/tags/removed
+from :7
+
+done

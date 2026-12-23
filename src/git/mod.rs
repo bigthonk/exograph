@@ -459,6 +459,9 @@ thread_local! {
     /// Set by a thread that wants its git subprocesses ended early: see [`cancel_when`].
     static CANCEL: std::cell::RefCell<Option<Arc<AtomicBool>>> =
         const { std::cell::RefCell::new(None) };
+    /// Set by a thread whose work may be given up: see [`give_up_when`].
+    static GIVE_UP: std::cell::RefCell<Option<Arc<GiveUp>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// From now on, every git subprocess this thread starts is killed soon after `flag`
@@ -466,6 +469,88 @@ thread_local! {
 /// it, so that a closing server does not leave a clone running.
 pub fn cancel_when(flag: Arc<AtomicBool>) {
     CANCEL.with(|slot| *slot.borrow_mut() = Some(flag));
+}
+
+/// Work on another thread that nobody may want any more before it is done: see
+/// [`give_up_when`].
+#[derive(Debug, Default)]
+pub(crate) struct GiveUp(std::sync::Mutex<bool>);
+
+impl GiveUp {
+    /// From when this returns, the work keeps nothing it had not kept before: it waits
+    /// for a [`keep`] that has begun, and later ones do not run.
+    pub(crate) fn give_up(&self) {
+        *self.lock() = true;
+    }
+
+    pub(crate) fn given_up(&self) -> bool {
+        *self.lock()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, bool> {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+/// From now on, once `work` is given up, this thread starts no git subprocess, and
+/// [`keep`] keeps nothing. Unlike [`cancel_when`] this kills none that is running: a git
+/// that is killed while it writes a mirror leaves its lock files, and the server that
+/// goes on would find them at every later fetch.
+pub(crate) fn give_up_when(work: Arc<GiveUp>) {
+    GIVE_UP.with(|slot| *slot.borrow_mut() = Some(work));
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many calls of [`keep`] on this thread are left until its work is given up.
+    static GIVE_UP_IN: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// This thread's work is given up right before its `nth` step from now (1 is the next).
+#[cfg(test)]
+pub(crate) fn give_up_at(nth: u32) {
+    give_up_when(Arc::default());
+    GIVE_UP_IN.set(nth);
+}
+
+/// Whether the step [`give_up_at`] named was reached.
+#[cfg(test)]
+pub(crate) fn was_given_up() -> bool {
+    GIVE_UP_IN.get() == 0
+}
+
+#[cfg(test)]
+fn count_step() {
+    let left = GIVE_UP_IN.get();
+    GIVE_UP_IN.set(left.saturating_sub(1));
+    if left == 1 {
+        GIVE_UP.with(|slot| {
+            if let Some(work) = slot.borrow().as_ref() {
+                work.give_up();
+            }
+        });
+    }
+}
+
+/// From now on this thread's work can no longer be given up: it goes on to its end.
+pub(crate) fn see_it_through() {
+    GIVE_UP.with(|slot| *slot.borrow_mut() = None);
+}
+
+/// Runs `step` unless this thread's work was given up: the commit that makes the work
+/// last, or the start of a git. `None` when it was given up. [`GiveUp::give_up`] waits
+/// for a step that has begun.
+pub(crate) fn keep<T>(step: impl FnOnce() -> T) -> Option<T> {
+    #[cfg(test)]
+    count_step();
+    let work = GIVE_UP.with(|slot| slot.borrow().clone());
+    let given_up = work.as_ref().map(|work| work.lock());
+    if given_up.as_deref() == Some(&true) {
+        return None;
+    }
+    Some(step())
 }
 
 fn cancelled() -> bool {
@@ -501,8 +586,13 @@ fn ssh_command_is_free() -> bool {
     // repository the server was started in is not read: only the user's and the system's.
     let configured = git_command(None).and_then(|mut cmd| {
         cmd.args(["config", "--get", "core.sshCommand"])
-            .stderr(Stdio::null())
-            .output()
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        // Only the start is guarded: giving up does not wait for this git to end.
+        keep(|| cmd.spawn())
+            .ok_or_else(|| Error::git("the work was given up"))?
+            .and_then(|child| child.wait_with_output())
             .map_err(|e| Error::git(format!("could not run system git (config): {e}")))
     });
     // Exit status 1 means the key is not set anywhere.
@@ -604,8 +694,12 @@ where
         .first()
         .map(|a| a.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let mut child = cmd
-        .spawn()
+    let mut child = keep(|| cmd.spawn())
+        .ok_or_else(|| {
+            Error::git(format!(
+                "git {shown} was not started: its result is no longer wanted"
+            ))
+        })?
         .map_err(|e| Error::git(format!("could not run system git ({shown}): {e}")))?;
     if let (Some(input), Some(mut pipe)) = (input, child.stdin.take()) {
         // Written from another thread, so a command that does not read it all cannot
@@ -766,6 +860,61 @@ pub(crate) fn write_git_bomb(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Giving up waits for a commit that has begun, and none begins after it.
+    #[test]
+    fn work_that_is_given_up_keeps_nothing_from_then_on() {
+        let work = Arc::new(GiveUp::default());
+        give_up_when(work.clone());
+        let (said, heard) = std::sync::mpsc::channel();
+        let giving_up = keep(|| {
+            assert!(work.0.try_lock().is_err(), "held for as long as this runs");
+            let work = work.clone();
+            let thread = std::thread::spawn(move || {
+                work.give_up();
+                said.send(()).unwrap();
+            });
+            let early = heard.recv_timeout(Duration::from_millis(100));
+            assert!(early.is_err(), "given up in the middle of a commit");
+            thread
+        });
+        giving_up.expect("not given up yet").join().unwrap();
+        assert_eq!(keep(|| ()), None);
+        let e = run_git(None, ["version"], None, LOCAL_LIMIT).unwrap_err();
+        assert!(e.to_string().contains("was not started"), "{e}");
+    }
+
+    /// A git that writes a mirror is not killed when its work is given up: it would leave
+    /// its lock files there.
+    #[cfg(unix)]
+    #[test]
+    fn a_git_that_runs_when_its_work_is_given_up_ends_by_itself() {
+        let tmp = tempfile::tempdir().unwrap();
+        let work = Arc::new(GiveUp::default());
+        // Says that it runs, waits until it may end, and says that it did.
+        let script = "alias.w=!touch runs; until [ -e go ]; do sleep 0.01; done; echo ended";
+        std::thread::scope(|scope| {
+            let git = scope.spawn(|| {
+                give_up_when(work.clone());
+                let first = run_git(Some(tmp.path()), ["-c", script, "w"], None, LOCAL_LIMIT);
+                let next = run_git(Some(tmp.path()), ["version"], None, LOCAL_LIMIT);
+                (first, next, keep(|| ()))
+            });
+            let started = Instant::now();
+            while !tmp.path().join("runs").exists() {
+                assert!(started.elapsed() < LOCAL_LIMIT, "git did not start");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            work.give_up();
+            // Long enough for the loop that waits for the git to look again.
+            std::thread::sleep(Duration::from_millis(300));
+            std::fs::write(tmp.path().join("go"), "").unwrap();
+            let (first, next, kept) = git.join().unwrap();
+            assert_eq!(first.unwrap(), b"ended\n");
+            assert!(next.unwrap_err().to_string().contains("was not started"));
+            assert_eq!(kept, None);
+        });
+    }
 
     /// GC-7: a new vault is created with no hooks and no fsmonitor, as every other
     /// git call runs.

@@ -14,7 +14,10 @@ cargo test --locked -p exo_cli -p exograph --test reference
 The tests need `git` on `PATH` and a umask that lets others read, such as 022, and fail
 without them. A missing
 fixture, a missing expectation and a fixture no test plays are failures too, never skips.
-The answers were recorded on Linux.
+The answers were recorded on Linux. The original UI fixtures use an API-only build.
+When the rewrite is built with `--features ui`, the same tests require the exact
+`ui/dist/index.html`, its entity tag and the embedded page policy at each fallback
+route, and the local startup message without the build warning.
 
 ## Files
 
@@ -51,6 +54,8 @@ differences" in `rattle/rust/crates/exo_cli/NOTES.md`. There, `kind` is `deliber
 a difference that stays, and `gap` for something the rewrite still lacks, with the
 `issue` that adds it. A mark with `"only": "skeleton"` is about the skeleton binary of
 `exo_cli` alone, which lacks, as a Rattle build does, what only cargo's build can do.
+Where the two programs differ from the original each in their own way, `differs` is a
+list: the rewrite's mark, then the skeleton's.
 One that no fixture shows says why in `not_recorded`.
 
 The rewrite has to do exactly what a mark says. When it comes to do what the original

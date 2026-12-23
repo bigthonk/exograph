@@ -12,7 +12,8 @@
 //!   the caller the process was started with: the actor's name under `agent`, the
 //!   `chain` and its `identity_trust` (contract 7.6); `vaults`, the vaults the caller
 //!   reads, and `write_vaults`, those it may write to, the default of `note_append`
-//!   first.
+//!   first. `config_error` says why the `exograph.toml` on disk is not in force, when
+//!   the server goes on with the last good one.
 //! - `totals`: over every configured repository, whatever `repo` selects: how many there
 //!   are, how many are behind, and the largest known lag.
 //! - `repos`: one [`RepoStatus`] per repository and tracked ref, by repository id and
@@ -45,6 +46,8 @@
 //! `lag_seconds` is then at least the time since that failure was first seen, because
 //! the index may be that far behind a remote nobody could ask. The contract has no
 //! field for the reason; it is on the server's standard error.
+//! So is one whose URL changed until the catalog has the new one: what it holds of the
+//! remote before is not shown.
 //!
 //! # Already checked before `run`
 //!
@@ -80,6 +83,31 @@ pub struct Session<'a> {
 pub type AuthorOf<'a> = &'a dyn Fn(&Root, Option<&Caller>, Option<&str>) -> Result<Author>;
 
 pub(crate) fn run(ctx: &mut Ctx, call: &Call<'_>) -> Result<StatusResult> {
+    let answer = answer(ctx, call);
+    // There is no `config_error` in a failure of the index. Its rebuild may be waiting for
+    // the config, so its message says that this is not in force.
+    answer.map_err(|e| match ctx.root.config_refused() {
+        Some(refused) => with_note(e, &format!("the config is not in force: {refused}")),
+        None => e,
+    })
+}
+
+/// A failure of the index with `note` after its message; its code, and whether it tells of
+/// damage, stay. Any other error as it is.
+fn with_note(e: Error, note: &str) -> Error {
+    match e {
+        Error::NotIndexed(why) => Error::NotIndexed(format!("{why}; {note}")),
+        Error::Sqlite(rusqlite::Error::SqliteFailure(failure, why)) => {
+            let why = why.unwrap_or_else(|| failure.to_string());
+            let why = Some(format!("{why}; {note}"));
+            Error::Sqlite(rusqlite::Error::SqliteFailure(failure, why))
+        }
+        e if e.is_contract_code() => e,
+        e => Error::Internal(format!("{e}; {note}")),
+    }
+}
+
+fn answer(ctx: &mut Ctx, call: &Call<'_>) -> Result<StatusResult> {
     let patterns = call.strings("repo");
     let session = Session {
         role: ctx.role,
@@ -156,6 +184,19 @@ fn ref_states(catalog: &Connection) -> Result<BTreeMap<(String, String), RefStat
         ))
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The repositories the catalog has under another URL than the config: they were not
+/// synced since that changed, and the states of their refs are of the remote before.
+fn moved_repos(root: &Root, catalog: &Connection) -> Result<BTreeSet<String>> {
+    let mut stmt = catalog.prepare("SELECT name, url FROM repo")?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+    let rows: Vec<(String, String)> = rows.collect::<rusqlite::Result<_>>()?;
+    let moved = |(id, url): &(String, String)| {
+        let listed = root.config.repo(id);
+        listed.is_some_and(|repo| repo.url != *url)
+    };
+    Ok(rows.into_iter().filter(moved).map(|(id, _)| id).collect())
 }
 
 /// `lag_seconds` of an indexed ref: see the table at the top of this file.
@@ -311,14 +352,19 @@ pub fn status(
 ) -> Result<StatusResult> {
     let selected: BTreeSet<String> = expand_repos(&root.config, patterns)?.into_iter().collect();
     let named = patterns.is_some();
-    let states = match catalog {
-        Some(conn) => ref_states(conn)?,
-        None => BTreeMap::new(),
+    // One snapshot, so that no answer of a remote is shown for the URL of another.
+    let (mut states, moved, failing) = match catalog {
+        Some(conn) => {
+            let snapshot = conn.unchecked_transaction()?;
+            (
+                ref_states(&snapshot)?,
+                moved_repos(root, &snapshot)?,
+                db::sync_errors(&snapshot)?,
+            )
+        }
+        None => Default::default(),
     };
-    let failing = match catalog {
-        Some(conn) => db::sync_errors(conn)?,
-        None => BTreeMap::new(),
-    };
+    states.retain(|(id, _), _| !moved.contains(id));
 
     let mut configured: Vec<_> = root.config.repos.iter().collect();
     configured.sort_by(|a, b| a.id.cmp(&b.id));
@@ -330,7 +376,7 @@ pub fn status(
     for repo in configured {
         let is_selected = selected.contains(&repo.id);
         // Counts are read only for a repository that will be listed.
-        let report = repo_report(
+        let mut report = repo_report(
             root,
             &repo.id,
             &repo.refs,
@@ -339,6 +385,8 @@ pub fn status(
             detailed && is_selected,
             now,
         );
+        // The remote it has now has not been asked yet, as far as the catalog knows.
+        report.behind |= moved.contains(&repo.id);
         if report.behind {
             totals.behind += 1;
         }
@@ -397,6 +445,7 @@ pub fn status(
                 .iter()
                 .map(ToString::to_string)
                 .collect(),
+            config_error: root.config_refused().map(str::to_string),
         },
         totals,
         repos,

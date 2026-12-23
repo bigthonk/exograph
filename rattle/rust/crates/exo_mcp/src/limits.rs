@@ -293,10 +293,10 @@ impl NoRoom {
     pub fn message(self) -> String {
         match self {
             NoRoom::Line(cap) => format!(
-                "this credential, and those exchanged from the same issued credential, have {cap} MCP sessions open, the most they may; end one (DELETE /mcp with its Mcp-Session-Id) or wait until one has had no request for five minutes"
+                "this credential, and those exchanged from the same issued credential, have {cap} sessions open (MCP sessions and the web UI's write sessions together), the most they may; end one (DELETE /mcp with its Mcp-Session-Id) or wait until one has had no request for five minutes"
             ),
             NoRoom::Server(cap) => {
-                format!("the server has {cap} MCP sessions open, the most it serves at once; try again later")
+                format!("the server has {cap} sessions open (MCP sessions and the web UI's write sessions together), the most it serves at once; try again later")
             }
         }
     }

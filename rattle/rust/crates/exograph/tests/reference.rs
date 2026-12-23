@@ -9,7 +9,12 @@ use exo_json::Value;
 
 fn check(group: &str) {
     let program = Path::new(env!("CARGO_BIN_EXE_exograph"));
-    exo_compat::check(program, exo_compat::Program::Rewrite, group);
+    let build = if cfg!(feature = "ui") {
+        exo_compat::Program::Embedded
+    } else {
+        exo_compat::Program::Rewrite
+    };
+    exo_compat::check(program, build, group);
 }
 
 macro_rules! groups {
@@ -136,13 +141,12 @@ fn marks(node: &Value, found: &mut BTreeSet<String>) {
     match node {
         Value::Array(items) => items.iter().for_each(|item| marks(item, found)),
         Value::Object(map) => {
+            for mark in exo_compat::marks(node) {
+                found.extend(mark["why"].as_str().map(str::to_string));
+            }
             for (key, value) in map.iter() {
-                match (key, value["why"].as_str()) {
-                    ("differs", Some(why)) => {
-                        found.insert(why.to_string());
-                    }
-                    ("expect", _) => {}
-                    _ => marks(value, found),
+                if !matches!(key, "expect" | "differs") {
+                    marks(value, found);
                 }
             }
         }

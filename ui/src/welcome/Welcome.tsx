@@ -150,9 +150,15 @@ export function Welcome({ onOpenAtlas }: { onOpenAtlas: () => void }) {
             ) : (
               <BringNotes />
             )}
-            <Button className="self-end" onClick={close}>
-              Close
-            </Button>
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button onClick={close}>Close</Button>
+              {/* Setup connects a local root only. */}
+              {action === 'Connect a client' && session.mode === 'local' ? (
+                <Button variant="primary" onClick={() => void navigate('/setup')}>
+                  Open Setup
+                </Button>
+              ) : null}
+            </div>
           </div>
         </Dialog>
       ) : null}

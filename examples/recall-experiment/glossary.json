@@ -1,0 +1,11 @@
+{
+  "weekly rotation": "on-call rota",
+  "postmortem": "incident review",
+  "time off": "annual leave",
+  "PTO": "annual leave",
+  "DR": "disaster recovery",
+  "SLO": "service level objective",
+  "Kestrel": "Harrier",
+  "Mercury": "Harbour",
+  "bridge": ["incident call", "payment gateway"]
+}

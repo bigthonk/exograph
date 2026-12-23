@@ -1,0 +1,8 @@
+schema = 2
+organisation = "market"
+
+[people.alex]
+
+[agents.scout]
+kind = "ai"
+owner = "person:alex"

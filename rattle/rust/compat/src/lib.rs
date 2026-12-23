@@ -183,11 +183,23 @@ fn fits(key: &str, value: &Value) -> bool {
         "text" => value.as_str().is_some() || words(),
         "times" | "pages" | "body_times" => value.as_i64().is_some_and(|n| n >= 1),
         "answers" | "wait" => value.as_i64().is_some_and(|n| n >= 0),
-        "differs" => value.as_object().is_some_and(|d| {
-            // A mark about one program names the only one there is a name for.
-            d.get("only")
-                .is_none_or(|only| only.as_str() == Some("skeleton"))
-        }),
+        "differs" => {
+            // A mark about one program names the only one there is a name for. Of two
+            // marks, the first is the rewrite's.
+            let only = |mark: &Value| {
+                mark.get("only")
+                    .map(|only| only.as_str() == Some("skeleton"))
+            };
+            match value.as_array() {
+                Some([both, skeleton]) => {
+                    both.as_object().is_some()
+                        && only(both).is_none()
+                        && only(skeleton) == Some(true)
+                }
+                Some(_) => false,
+                None => value.as_object().is_some() && only(value) != Some(false),
+            }
+        }
         "headers" | "save" | "args" => value.as_object().is_some(),
         "body" | "expect" => true,
         _ => value.as_str().is_some(),
@@ -201,27 +213,46 @@ pub enum Program {
     Original,
     /// Expected to do the same, but where a fixture marks a difference (`differs`).
     Rewrite,
+    /// The same rewrite with the built Inspector in place of the build instructions.
+    Embedded,
     /// The rewrite as Rattle builds it, without the seams that only cargo's build fills:
     /// expected to do what the rewrite does, but where a mark is `"only": "skeleton"`.
     Skeleton,
 }
 
 impl Program {
-    /// Whether a mark is about this program.
-    pub fn is_marked_by(self, differs: &Value) -> bool {
+    /// The mark of a place that is about this program. The skeleton's own goes first.
+    pub fn mark_in(self, node: &Value) -> Option<&Value> {
+        let marks = marks(node);
+        let common = marks.iter().find(|mark| mark.get("only").is_none());
         match self {
-            Program::Original => false,
-            Program::Rewrite => differs.get("only").is_none(),
-            Program::Skeleton => true,
+            Program::Original => None,
+            Program::Rewrite | Program::Embedded => common,
+            Program::Skeleton => marks
+                .iter()
+                .find(|mark| mark.get("only").is_some())
+                .or(common),
         }
+    }
+}
+
+/// What `differs` holds: one mark, or the rewrite's and then the skeleton's.
+pub fn marks(node: &Value) -> &[Value] {
+    match node.get("differs") {
+        Some(Value::Array(marks)) => marks,
+        Some(mark) => std::slice::from_ref(mark),
+        None => &[],
     }
 }
 
 /// Plays every scenario of `group` with `binary` and says where it does something else
 /// than the fixture expects; empty when it does not.
 pub fn compare(binary: &Path, program: Program, group: &str) -> Vec<String> {
-    let fixture = load(&format!("{group}.json"));
+    let mut fixture = load(&format!("{group}.json"));
     validate(&fixture, group);
+    if group == "ui" && program == Program::Embedded {
+        embedded_pages(&mut fixture);
+    }
     let differences = load("differences.json");
     let mut wrong = Vec::new();
     let places = places(&fixture);
@@ -251,7 +282,7 @@ pub fn compare(binary: &Path, program: Program, group: &str) -> Vec<String> {
             wrong.push(format!("{}: nothing is recorded for it", place()));
             continue;
         }
-        let marked = node.get("differs").filter(|d| program.is_marked_by(d));
+        let marked = program.mark_in(node);
         let found = seen.iter().find(|(a, _)| a == at).map(|(_, v)| v);
         let Some(found) = found else {
             if !server_is_marked(&fixture, at, program) {
@@ -288,6 +319,49 @@ pub fn compare(binary: &Path, program: Program, group: &str) -> Vec<String> {
     wrong
 }
 
+/// The original was recorded without assets. For a build with assets, require
+/// the exact built document, its entity tag, the page policy and the same
+/// remaining headers. The local server no longer prints the missing-UI warning.
+fn embedded_pages(fixture: &mut Value) {
+    let dist = fixtures().join("../../ui/dist");
+    let html = std::fs::read_to_string(dist.join("index.html")).expect("built Inspector page");
+    let tag = exo_hash::sha256_hex_prefix(html.as_bytes(), 16);
+    for at in places(fixture) {
+        let node = fixture.pointer_mut(&at).unwrap();
+        if node.get("ui").is_some() {
+            let lines = node
+                .pointer_mut("/expect/serves")
+                .unwrap()
+                .as_array_mut()
+                .unwrap();
+            assert!(
+                lines[0]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("exograph: the web UI is not built")
+            );
+            lines.remove(0);
+        }
+        if node.pointer("/differs/why").and_then(Value::as_str) != Some("exograph/fallback") {
+            continue;
+        }
+        let page = node.pointer_mut("/differs/rewrite").unwrap();
+        *page.get_mut("body").unwrap() = Value::Array(html.split('\n').map(Value::from).collect());
+        let headers = page.get_mut("headers").unwrap().as_array_mut().unwrap();
+        headers[1] = Value::from(
+            "content-security-policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+        );
+        let cache = headers
+            .iter()
+            .position(|h| h.as_str() == Some("cache-control: no-cache"))
+            .unwrap();
+        headers.insert(cache, Value::from(format!("etag: \"{tag}\"")));
+        if dist.join("index.html.gz").exists() {
+            headers.insert(headers.len() - 1, Value::from("vary: Accept-Encoding"));
+        }
+    }
+}
+
 /// Fails, with the first places, when [`compare`] finds any.
 pub fn check(binary: &Path, program: Program, group: &str) {
     let wrong = compare(binary, program, group);
@@ -311,8 +385,8 @@ fn server_is_marked(fixture: &Value, at: &str, program: Program) -> bool {
         .and_then(|(step, _)| fixture.pointer(step));
     step.is_some_and(|s| {
         // It ended by itself; one that was stopped has answered first.
-        s.get("differs")
-            .filter(|d| program.is_marked_by(d))
+        program
+            .mark_in(s)
             .and_then(|d| d.pointer("/rewrite/exit"))
             .and_then(Value::as_i64)
             .is_some_and(|exit| exit != 0)
@@ -381,6 +455,40 @@ mod tests {
     fn refused(text: &str) -> bool {
         let fixture = exo_json::parse(text).expect("JSON");
         std::panic::catch_unwind(|| validate(&fixture, "g")).is_err()
+    }
+
+    #[test]
+    fn a_place_has_a_mark_for_each_program() {
+        let node =
+            |differs: &str| exo_json::parse(&format!(r#"{{"differs":{differs}}}"#)).expect("JSON");
+        let why = |program: Program, differs: &str| {
+            let node = node(differs);
+            program
+                .mark_in(&node)
+                .and_then(|mark| text(mark, "why"))
+                .map(str::to_string)
+        };
+        let (both, own) = (r#"{"why":"a/1"}"#, r#"{"why":"a/2","only":"skeleton"}"#);
+        let two = format!("[{both},{own}]");
+        for (differs, rewrite, skeleton) in [
+            (both, Some("a/1"), Some("a/1")),
+            (own, None, Some("a/2")),
+            (&two, Some("a/1"), Some("a/2")),
+        ] {
+            assert_eq!(why(Program::Original, differs), None);
+            assert_eq!(why(Program::Rewrite, differs).as_deref(), rewrite);
+            assert_eq!(why(Program::Embedded, differs).as_deref(), rewrite);
+            assert_eq!(why(Program::Skeleton, differs).as_deref(), skeleton);
+            assert!(fits("differs", &node(differs)["differs"]));
+        }
+        for wrong in [
+            format!("[{own},{both}]"),
+            format!("[{both},{both}]"),
+            format!("[{both}]"),
+            "[]".to_string(),
+        ] {
+            assert!(!fits("differs", &node(&wrong)["differs"]), "{wrong}");
+        }
     }
 
     #[test]

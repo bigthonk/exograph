@@ -64,8 +64,11 @@ error. Both builds use the same rules for selecting refs and publishing mirrors
 
 ## Deliberate differences
 
-- **There is no web UI**: no `exograph ui`, no `serve --http --ui`, no `/api/*` (issue
-  #350).
+- **Inspector build instructions.** Both `exograph ui` and `serve --http <addr> --ui`
+  serve the API. Without embedded assets the page gives the build command for this
+  workspace. The [Inspector decision](../../../../docs/decisions/2026-12-23-brain-inspector-rewrite.md)
+  describes how to build with the frontend in `ui/` and how the review inbox uses the
+  same current index as MCP.
 
 `fixtures/compat/differences.json` lists this and the differences the other crates'
 notes number.

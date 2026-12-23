@@ -114,8 +114,12 @@ _SCRIPT = "\n".join([
     '  if cmp -s "$T/rt.out" "$T/rust.out" && cmp -s "$T/rt.err" "$T/rust.err" && cmp -s "$T/rt.codes" "$T/rust.codes"; then',
     '    echo "same: $1: exit $(tr "\\n" " " <"$T/rt.codes" | sed "s/ $//")" >>"$REPORT"',
     "  else",
-    '    echo "DIFFERENT: $1" >>"$REPORT"',
-    '    for part in codes out err; do diff "$T/rust.$part" "$T/rt.$part" >>"$REPORT"; done',
+    '    echo "different: $1: exit $(tr "\\n" " " <"$T/rt.codes" | sed "s/ $//")" >>"$REPORT"',
+    '    for part in codes out err; do',
+    '      if ! cmp -s "$T/rust.$part" "$T/rt.$part"; then',
+    '        echo "$part" >>"$REPORT"; diff "$T/rust.$part" "$T/rt.$part" >>"$REPORT"',
+    '      fi',
+    '    done',
     "  fi",
     "}",
 ] + _CASE_LINES + [
@@ -123,9 +127,49 @@ _SCRIPT = "\n".join([
     for i, case in enumerate(_CASES)
 ] + ['rm -rf "$T"'])
 
+# Only the dialect program serves the Inspector. Require the exact diff, on
+# the right stream, including the hunk positions. Usage errors have two
+# lines before the help, and serve-help-flag prints two copies back to back.
+_HELP_DIFF = """%s
+<   exograph serve --root <dir> --http <addr> [--allow-remote] [--allowed-host <name>]... [--ui]
+---
+>   exograph serve --root <dir> --http <addr> [--allow-remote] [--allowed-host <name>]...
+%s
+<       Origin header is refused, except as --ui allows. Writes are committed to each
+<       vault's git every [hosted] commit_seconds (default 30). --ui also serves the web
+<       UI: its pages at http://<addr>/ hold no data and need no token, and its API at
+<       /api/* takes the bearer token of each person's own credential, as /mcp does, and
+<       accepts an Origin only when it is this server itself.
+<   exograph ui [--root <dir>] [--as person:<name>] [--port <port>] [--open]
+<       Preview. Serve the web UI to one person on this machine, at http://127.0.0.1:<port>/
+<       (4747 by default, or a free port when it is taken; --port 0 picks one). It acts
+<       as --as, else as the root's one person or the one named like your login. It
+<       prints a link with a token made at start; only that link opens the UI. --open
+<       opens it in your browser.
+---
+>       Origin header is refused. Writes are committed to each vault's git every
+>       [hosted] commit_seconds (default 30).
+"""
+_HELP = "out\n" + _HELP_DIFF % ("15c15", "23,33c23,24")
+_USAGE_ERROR = "err\n" + _HELP_DIFF % ("17c17", "25,35c25,26")
+_EXPECTED_DIFF = {
+    "help": _HELP,
+    "help-short": _HELP,
+    "help-word-and-more": _HELP,
+    "credential-help": _HELP,
+    "credential-help-short": _HELP,
+    "serve-help-flag": _HELP + _HELP_DIFF % ("71c62", "79,89c70,71"),
+}
+
 _EXPECTED = "".join([
-    "same: %s: exit %s\n" % (case[0], " ".join([str(code) for code in case[2]]))
-    for case in _CASES
+    "%s: %s: exit %s\n%s" % (
+        "different" if delta else "same",
+        name,
+        " ".join([str(code) for code in codes]),
+        delta,
+    )
+    for name, steps, codes in _CASES
+    for delta in [_USAGE_ERROR if 2 in codes else _EXPECTED_DIFF.get(name, "")]
 ])
 
 genrule(
@@ -142,8 +186,8 @@ genrule(
     tags = ["runs_program"],
 )
 
-# Passes when both binaries gave the same output, error output and exit codes in every
-# case, and those exit codes are the ones listed above.
+# Require the listed exit codes and byte-for-byte agreement except for the exact
+# Inspector help differences above.
 file_test(
     name = "exograph_rt_vs_rust",
     size = "small",

@@ -1,0 +1,18 @@
+{
+  "vault": "org",
+  "note": "retries.md",
+  "expected_checksum": "sha256:8a963846cf74f9a2146c9eec1a646d86c00abfc0f22df24c3090b6ad4b17b9d6",
+  "observations": [
+    {
+      "category": "supersedes",
+      "text": "Double the wait after each failed webhook. The gateway was down for five minutes, and attempts 30 seconds apart gave up after two. [[Webhook retries#^36cd3fcafaac]] code://example.test/juniper/webhooks/retry.py#retry_delay@f70b2196e42f9d4929242d6da20b4a80449b0650",
+      "provenance": "stated",
+      "sources": [
+        {
+          "title": "Gateway restart"
+        }
+      ],
+      "date": "2026-06-09"
+    }
+  ]
+}

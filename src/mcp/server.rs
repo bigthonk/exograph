@@ -12,7 +12,10 @@
 //! │                         number of calls of all sessions at once (CallSlots)
 //! │   └── ping
 //! └── the indexer thread
+//!     ├── every tick:       read exograph.toml again; a changed [[repo]] list is in force
 //!     ├── with the lease:   sync everything once, then every tick
+//!     │   ├── the [[repo]] list changed            -> sync_repo for each repository added
+//!     │   │                                           or changed, sync_catalog
 //!     │   ├── the vault's files changed            -> sync_vault
 //!     │   └── [fetch] poll_seconds have passed     -> poll_remotes, sync_repo for each
 //!     │                                               repository that is behind, sync_catalog
@@ -40,7 +43,7 @@
 //! not answered, and a client that stops reading standard output when it closes
 //! standard input can get a cut answer. A client keeps reading until the process exits.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
 use std::io::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -64,8 +67,8 @@ use super::{schema::tool_defs, served};
 use crate::access::Caller;
 use crate::error::{Error, Result};
 use crate::store::{
-    Lease, Polled, RepoConfig, RepoSync, Root, poll_remotes_except, sync_catalog, sync_repo,
-    sync_vault,
+    CONFIG_SETTLE, Lease, Polled, RepoChanges, RepoConfig, RepoSync, Root, poll_remotes_except,
+    sync_catalog, sync_repo, sync_vault,
 };
 
 /// How often the indexer looks at the vault's files, at most. A shorter
@@ -786,6 +789,9 @@ impl Handler {
                     &arguments,
                 ),
                 None => run_tool_prepared(&shared, &tool, &arguments, |ctx| {
+                    // Over HTTP the config is read for each request; here for each call.
+                    // The indexer thread logs what changed.
+                    ctx.follow_repos();
                     if let Some(client) = &client {
                         ctx.set_client(client);
                     }
@@ -1105,15 +1111,53 @@ struct Indexer {
     shared: Shared,
     signal: Arc<Signal>,
     lease: Option<Arc<Lease>>,
+    /// True once this process, while it held the lease, found its list of repositories
+    /// to be that of the file on disk. Before that another holder may have indexed by a
+    /// newer list, and a pass would delete what this one lacks.
+    confirmed: bool,
     /// True once every repository and the catalog went through a first pass.
     synced: bool,
     last_poll: Option<Instant>,
-    /// Repositories whose last sync or remote check failed: how often in a row, and
-    /// when to try again.
-    failing: HashMap<String, (u32, Instant)>,
+    /// True when a full pass that is owed does not wait for the poll: files of the index
+    /// went, or the config changed. Any such pass that begins, even one that then fails,
+    /// has answered it.
+    at_once: bool,
+    /// Repositories whose last sync or remote check failed.
+    failing: HashMap<String, Failing>,
+    /// Repositories that were synced and the catalog was not told yet, because the pass
+    /// could not write it, and when their remotes were asked, in Unix seconds. One that has
+    /// failed since is in `failing` too.
+    recovered: BTreeMap<String, Option<i64>>,
+    /// When to look for damaged files again, and after how many repairs in a row that
+    /// could not look at one or delete it.
+    repair_again: Option<(Instant, u32)>,
     /// The failing repository that is being tried again right now, on a thread of its
     /// own, and where its result will arrive.
     retrying: Option<(String, std::sync::mpsc::Receiver<RepoSync>)>,
+    /// The URL that retry asks.
+    retry_url: Option<String>,
+    /// Set when the config drops or replaces the entry that retry runs for: the retry
+    /// then ends early and leaves the shard as it was, unless it had replaced it by an
+    /// empty one ([`sync_repo`]). Each retry has one of its own.
+    given_up: Arc<crate::git::GiveUp>,
+    /// Repositories `exograph.toml` added or changed since the last pass over them.
+    changed: BTreeSet<String>,
+    /// True when `exograph.toml` stopped listing a repository whose rows and shard may
+    /// still be in the index.
+    unlisted: bool,
+}
+
+/// What is known of a repository that failed.
+#[derive(Debug)]
+struct Failing {
+    /// How often in a row.
+    times: u32,
+    /// When to try again.
+    retry_at: Instant,
+    /// When the first of them was, in Unix seconds.
+    since: i64,
+    /// What went wrong the last time.
+    error: String,
 }
 
 /// The longest a repository that keeps failing waits for its next try.
@@ -1138,6 +1182,8 @@ fn sync_one(root: &Root, lease: &Lease, repo: &RepoConfig) -> RepoSync {
             RepoSync {
                 repo_id: repo.id.clone(),
                 error: Some(e.to_string()),
+                // Now, not when the pass it is part of ends.
+                failing_since: Some(crate::util::now_unix()),
                 ..Default::default()
             }
         }
@@ -1153,6 +1199,38 @@ impl Indexer {
                 .poll_seconds
                 .clamp(1, VAULT_CHECK_SECONDS.max(1)),
         )
+    }
+
+    /// The indexer beside `ctx`, the process's own session. The lease that one may have
+    /// is the indexer's alone until its list is confirmed, which it is here already
+    /// unless the config changes or goes bad at this moment.
+    fn start(root: Root, mut ctx: Ctx) -> (Indexer, Shared, Arc<Signal>) {
+        let lease = ctx.shared_lease();
+        ctx.give_up_lease();
+        let shared: Shared = Arc::new(Mutex::new(ctx));
+        let signal = Arc::new(Signal::default());
+        let mut indexer = Indexer {
+            root,
+            shared: shared.clone(),
+            signal: signal.clone(),
+            lease,
+            confirmed: false,
+            synced: false,
+            last_poll: None,
+            at_once: false,
+            failing: HashMap::new(),
+            recovered: BTreeMap::new(),
+            repair_again: None,
+            retrying: None,
+            retry_url: None,
+            given_up: Arc::default(),
+            changed: BTreeSet::new(),
+            unlisted: false,
+        };
+        if let Some(lease) = indexer.lease.clone() {
+            indexer.confirm_for(&lease);
+        }
+        (indexer, shared, signal)
     }
 
     fn poll_due(&self) -> bool {
@@ -1187,23 +1265,32 @@ impl Indexer {
             lock(&self.shared).give_up_lease();
             self.lease = None;
             self.synced = false;
-            self.last_poll = None;
+            self.at_once = true;
+            // What a retry finds now is the new holder's to index. Should that be this
+            // process, it builds everything again, whatever failed before; and should it
+            // be another, this one does not see which of them recover.
+            self.given_up.give_up();
+            self.retry_url = None;
+            self.failing.clear();
+            self.recovered.clear();
         }
-        if self.signal.take_damage()
-            && let Some(lease) = self.lease.clone()
-        {
-            self.repair(&lease);
-        }
+        self.follow_config();
         if self.lease.is_none() {
             match Lease::try_acquire(&self.root) {
                 Ok(Some(lease)) => {
-                    let lease = Arc::new(lease);
-                    lock(&self.shared).adopt_lease(lease.clone());
-                    self.lease = Some(lease);
-                    log("took the indexer lease; this process indexes now");
+                    self.lease = Some(Arc::new(lease));
+                    // Read under the lease: from now on nobody else indexes.
+                    self.confirmed = false;
+                    self.follow_config();
                 }
-                Ok(None) => return,
+                Ok(None) => {
+                    // Its holder catches up; a full pass comes first if this process
+                    // ever takes over.
+                    self.caught_up();
+                    return;
+                }
                 Err(e) => {
+                    self.caught_up();
                     log(format!("could not ask for the indexer lease: {e}"));
                     return;
                 }
@@ -1212,10 +1299,30 @@ impl Indexer {
         let Some(lease) = self.lease.clone() else {
             return;
         };
+        // Not even a repair or a vault pass before that: each may delete an index file,
+        // which could not be built again yet. Another process may be able to read the
+        // file, so the lease is free until the next tick.
+        if !self.confirmed {
+            if !self.confirm_for(&lease) {
+                self.lease = None;
+                self.caught_up();
+                return;
+            }
+            log("took the indexer lease; this process indexes now");
+        }
+        let again = self
+            .repair_again
+            .is_some_and(|(at, _)| at <= Instant::now());
+        if self.signal.take_damage() || again {
+            self.repair(&lease);
+        }
+        self.collect_retry(&lease);
         if !self.synced {
             // A first pass that failed is tried again at the pace of the poll, not at
             // every tick: it fetches every repository.
-            if self.poll_due() {
+            // One with a very long poll does not wait as long for what is owed.
+            let long = |at: Instant| at.elapsed() >= LONGEST_BACKOFF;
+            if self.at_once || self.poll_due() || self.last_poll.is_some_and(long) {
                 self.first_sync(&lease);
             }
             // The vault does not wait for a first pass that keeps failing.
@@ -1224,12 +1331,134 @@ impl Indexer {
             }
             return;
         }
-        self.collect_retry(&lease);
-        if self.poll_due() {
+        self.sync_changed(&lease);
+        // Unless that failed and a full pass is owed: a later tick does it.
+        if self.synced && self.poll_due() {
             self.poll(&lease);
         }
         self.start_retry(&lease);
         self.check_vault(&lease);
+    }
+
+    /// Confirms the list under `lease`. Only then do the sessions have the lease too, and
+    /// index what they write.
+    fn confirm_for(&mut self, lease: &Arc<Lease>) -> bool {
+        if self.confirm(|| std::thread::sleep(CONFIG_SETTLE)) {
+            // The pause, and a call that has the session, leave time to lose it.
+            let mut session = lock(&self.shared);
+            if lease.still_held() {
+                session.adopt_lease(lease.clone());
+                self.confirmed = true;
+            }
+        }
+        self.confirmed
+    }
+
+    /// Whether the list in force is that of the file, now and again after `pause`: a file
+    /// that is being saved can hold, for a moment, just what this process knew before.
+    /// What it found before it had the lease counts for neither look.
+    fn confirm(&mut self, pause: impl FnOnce()) -> bool {
+        self.follow_config();
+        if !self.root.config_is_current() {
+            return false;
+        }
+        let list = self.root.config.repos.clone();
+        pause();
+        self.follow_config();
+        self.root.config_is_current() && self.root.config.repos == list
+    }
+
+    /// Reads `exograph.toml` again ([`Root::refresh_repos`]) and notes what the passes of
+    /// this tick have to catch up with. A process without the lease does it too: its
+    /// list is current when it takes the lease over.
+    fn follow_config(&mut self) {
+        let refused = self.root.config_refused().map(str::to_string);
+        let before = self.root.config.repos.clone();
+        let RepoChanges { changed, removed } = self.root.refresh_repos();
+        if self.root.config_refused() != refused.as_deref() {
+            log(match self.root.config_refused() {
+                Some(why) => format!(
+                    "exograph.toml changed and cannot be used, so the last good one stays in force: {why}"
+                ),
+                None => "exograph.toml can be used again".to_string(),
+            });
+        }
+        if changed.is_empty() && removed.is_empty() {
+            return;
+        }
+        log(format!(
+            "the repositories of exograph.toml changed: {} added or changed, {} removed",
+            changed.len(),
+            removed.len()
+        ));
+        for id in changed.iter().chain(&removed) {
+            let old = before.iter().find(|repo| repo.id == *id);
+            let new = self.root.config.repo(id);
+            if old.map(|repo| &repo.url) != new.map(|repo| &repo.url) {
+                // What is known of it was of another remote, or nobody asks. That a failure
+                // was over by then stays true until the catalog has it.
+                self.failing.remove(id);
+                if let Some(asked_at) = self.recovered.get_mut(id) {
+                    *asked_at = None;
+                }
+            } else if let Some(failing) = self.failing.get_mut(id) {
+                // The same remote is asked for other refs: at once, and if it fails
+                // again, it has failed since then.
+                failing.times = 0;
+                failing.retry_at = Instant::now();
+            }
+        }
+        // A pass that failed waits for the poll; one over a new list does not.
+        self.at_once = true;
+        if self
+            .being_retried()
+            .is_some_and(|id| removed.contains(id) || changed.contains(id))
+        {
+            self.given_up.give_up();
+        }
+        self.unlisted |= !removed.is_empty();
+        for id in &removed {
+            self.changed.remove(id);
+        }
+        self.changed.extend(changed);
+    }
+
+    /// The id of the repository a retry is running for.
+    fn being_retried(&self) -> Option<&String> {
+        self.retrying.as_ref().map(|(id, _)| id)
+    }
+
+    /// Forgets the config changes a pass has caught up with: all but the repository
+    /// that a retry still runs for, with the entry it had before.
+    fn caught_up(&mut self) {
+        let retried = self.being_retried().cloned();
+        self.changed.retain(|id| Some(id) == retried.as_ref());
+        self.unlisted = false;
+    }
+
+    /// Syncs what `exograph.toml` added or changed, and drops from the index what it no
+    /// longer lists, without waiting for the next poll.
+    fn sync_changed(&mut self, lease: &Lease) {
+        let root = self.root.clone();
+        let repos: Vec<&RepoConfig> = self
+            .changed
+            .iter()
+            .filter(|id| Some(*id) != self.being_retried())
+            .filter_map(|id| root.config.repo(id))
+            .collect();
+        if repos.is_empty() && !self.unlisted {
+            return;
+        }
+        self.at_once = false;
+        // Unless this pass does its work, a full one is owed, at the pace of the poll, as
+        // after a first pass that failed. Noted first: a panic does not come back here.
+        self.caught_up();
+        self.synced = false;
+        let polled = self.last_poll.replace(Instant::now());
+        if self.sync(lease, &repos) {
+            self.synced = true;
+            self.last_poll = polled;
+        }
     }
 
     /// Tries one failing repository again, when one is due and none is being tried: on
@@ -1243,7 +1472,7 @@ impl Indexer {
         let mut due: Vec<&String> = self
             .failing
             .iter()
-            .filter(|(_, (_, retry_at))| *retry_at <= now)
+            .filter(|(_, failing)| failing.retry_at <= now)
             .map(|(id, _)| id)
             .collect();
         due.sort();
@@ -1257,10 +1486,14 @@ impl Indexer {
         let (done_tx, done_rx) = std::sync::mpsc::channel();
         let (root, lease, signal) = (self.root.clone(), lease.clone(), self.signal.clone());
         let id = repo.id.clone();
+        self.retry_url = Some(repo.url.clone());
+        self.given_up = Arc::default();
+        let given_up = self.given_up.clone();
         let started = std::thread::Builder::new()
             .name("exograph-retry".into())
             .spawn(move || {
                 crate::git::cancel_when(signal.closing());
+                crate::git::give_up_when(given_up);
                 let done = sync_one(&root, &lease, &repo);
                 let _ = done_tx.send(done);
                 // The indexer picks the result up now, not at its next tick.
@@ -1288,9 +1521,41 @@ impl Indexer {
             },
         };
         self.retrying = None;
-        self.note_outcome(&done.repo_id, done.error.is_some());
-        if let Err(e) = sync_catalog(&self.root, lease, std::slice::from_ref(&done)) {
+        if self.given_up.given_up() || !lease.still_held() {
+            // The config dropped or replaced its entry, or the lease was lost: the
+            // result counts for nothing, and the passes after this see to what is
+            // listed now, a full pass that is owed at once.
+            let listed = self.root.config.repo(&done.repo_id);
+            // One that had committed before that, under this lease, was the end of the
+            // failure. What its remote answered holds if that is still the one to ask.
+            if let Some(asked) = self.retry_url.take()
+                && done.error.is_none()
+                && lease.still_held()
+            {
+                let same = listed.is_some_and(|repo| repo.url == asked);
+                if same {
+                    self.failing.remove(&done.repo_id);
+                }
+                let asked_at = done.asked_at.filter(|_| same);
+                self.recovered.insert(done.repo_id.clone(), asked_at);
+            }
+            if listed.is_some() {
+                self.changed.insert(done.repo_id);
+            } else {
+                self.unlisted = true;
+            }
+            self.at_once = true;
+            return;
+        }
+        self.note_outcome(&done);
+        if let Err(e) = self.write_catalog(lease, vec![done]) {
             log(format!("could not update the catalog: {e}"));
+            // The poll finds a repository whose shard is current in order, so a full
+            // pass brings the catalog up to date. One that is owed already is not put off.
+            if self.synced {
+                self.synced = false;
+                self.last_poll = Some(Instant::now());
+            }
             if e.is_damaged_index() {
                 self.signal.report_damage();
             }
@@ -1335,25 +1600,35 @@ impl Indexer {
         })
     }
 
+    /// How long to wait after a failure that `before` others came before.
+    fn backoff(&self, before: u32) -> Duration {
+        // At most a year, which can still be added to the time it is now.
+        let poll = Duration::from_secs(self.root.config.poll_seconds.clamp(1, 365 * 86_400));
+        poll.saturating_mul(1u32 << before.min(10))
+            .min(LONGEST_BACKOFF.max(poll))
+    }
+
     /// Notes which repositories failed and which recovered. A repository that keeps
     /// failing is tried less and less often, so that one remote which stalls every
     /// time does not take a share of every pass.
-    fn note_outcome(&mut self, repo_id: &str, failed: bool) {
-        if !failed {
+    fn note_outcome(&mut self, done: &RepoSync) {
+        let repo_id = &done.repo_id;
+        let Some(error) = &done.error else {
             self.failing.remove(repo_id);
+            self.recovered.insert(repo_id.clone(), done.asked_at);
             return;
-        }
-        let poll = Duration::from_secs(self.root.config.poll_seconds.max(1));
-        let (count, _) = self
-            .failing
-            .get(repo_id)
-            .copied()
-            .unwrap_or((0, Instant::now()));
-        let wait = poll
-            .saturating_mul(1u32 << count.min(10))
-            .min(LONGEST_BACKOFF.max(poll));
-        self.failing
-            .insert(repo_id.to_string(), (count + 1, Instant::now() + wait));
+        };
+        let (count, since) = match self.failing.get(repo_id) {
+            Some(failing) => (failing.times, failing.since),
+            None => (0, done.failing_since.unwrap_or_else(crate::util::now_unix)),
+        };
+        let failing = Failing {
+            times: count + 1,
+            retry_at: Instant::now() + self.backoff(count),
+            since,
+            error: error.clone(),
+        };
+        self.failing.insert(repo_id.clone(), failing);
     }
 
     /// Repositories that failed lately and are not due for another try yet.
@@ -1362,7 +1637,7 @@ impl Indexer {
         let now = Instant::now();
         self.failing
             .iter()
-            .filter(|(_, (_, retry_at))| *retry_at > now)
+            .filter(|(_, failing)| failing.retry_at > now)
             .map(|(id, _)| id.clone())
             .collect()
     }
@@ -1392,13 +1667,17 @@ impl Indexer {
         let Some(synced) = synced else {
             return false;
         };
+        if !lease.still_held() {
+            // What failed may have failed for that alone: the next tick starts over.
+            return false;
+        }
         for done in &synced {
-            self.note_outcome(&done.repo_id, done.error.is_some());
+            self.note_outcome(done);
         }
         if self.signal.stopped() {
             return false;
         }
-        match sync_catalog(&self.root, lease, &synced) {
+        match self.write_catalog(lease, synced) {
             // The pass stored the vault summary it started from in the catalog, so a
             // file that changed during it is seen as a change on the next tick.
             Ok(_) => true,
@@ -1414,33 +1693,101 @@ impl Indexer {
         }
     }
 
+    /// Brings the catalog up to date after repositories were synced. It is told of every
+    /// failure that lasts and every recovery, not only of these: the pass that met one
+    /// may have been unable to write it down.
+    fn write_catalog(
+        &mut self,
+        lease: &Lease,
+        mut synced: Vec<RepoSync>,
+    ) -> Result<crate::vault::VaultStats> {
+        for (repo_id, failing) in &self.failing {
+            let recovered = self.recovered.contains_key(repo_id);
+            let asked_at = self.recovered.get(repo_id).copied().flatten();
+            match synced.iter_mut().find(|done| done.repo_id == *repo_id) {
+                Some(done) => {
+                    done.failing_since = Some(failing.since);
+                    done.recovered = recovered;
+                    done.asked_at = done.asked_at.or(asked_at);
+                }
+                None => synced.push(RepoSync {
+                    repo_id: repo_id.clone(),
+                    error: Some(failing.error.clone()),
+                    failing_since: Some(failing.since),
+                    recovered,
+                    asked_at,
+                    ..Default::default()
+                }),
+            }
+        }
+        for (repo_id, asked_at) in &self.recovered {
+            if synced.iter().all(|done| done.repo_id != *repo_id) {
+                synced.push(RepoSync {
+                    repo_id: repo_id.clone(),
+                    recovered: true,
+                    asked_at: *asked_at,
+                    ..Default::default()
+                });
+            }
+        }
+        let vault = sync_catalog(&self.root, lease, &synced)?;
+        self.recovered.clear();
+        Ok(vault)
+    }
+
     /// Deletes every index file SQLite finds damaged and has the next pass build them
     /// again. Run when a tool call or an index pass met a damaged file.
-    fn repair(&mut self, _lease: &Lease) {
-        match crate::store::db::remove_damaged(&self.root) {
-            Ok(removed) if removed.is_empty() => {}
-            Ok(removed) => {
-                if removed.catalog {
-                    log("the catalog was damaged; it was deleted and is being rebuilt");
-                }
-                for repo_id in &removed.shards {
-                    log(format!(
-                        "the index of {repo_id} was damaged; it was deleted and is being rebuilt"
-                    ));
-                }
-                // A full pass: unchanged repositories cost a fetch and nothing more.
-                self.synced = false;
-                self.last_poll = None;
-            }
-            Err(e) => log(format!("could not remove a damaged index file: {e}")),
+    fn repair(&mut self, lease: &Lease) {
+        let (removed, done) = crate::store::db::remove_damaged(&self.root, lease);
+        // What could not be looked at may be damaged, and nobody need report it again.
+        let failed = self.repair_again.take().map_or(0, |(_, times)| times);
+        if let Err(e) = done {
+            log(format!("could not check or remove an index file: {e}"));
+            self.repair_again = Some((Instant::now() + self.backoff(failed), failed + 1));
         }
+        if removed.is_empty() {
+            return;
+        }
+        if removed.catalog {
+            log("the catalog was damaged; it was deleted and is being rebuilt");
+        }
+        for repo_id in &removed.shards {
+            log(format!(
+                "the index of {repo_id} was damaged; it was deleted and is being rebuilt"
+            ));
+            // Not left out of that pass, even if it failed lately.
+            if let Some(failing) = self.failing.get_mut(repo_id) {
+                failing.retry_at = Instant::now();
+            }
+            // Whatever a retry of it did or met was before that.
+            if self.being_retried() == Some(repo_id) {
+                self.given_up.give_up();
+            }
+        }
+        // A full pass: unchanged repositories cost a fetch and nothing more.
+        self.synced = false;
+        self.at_once = true;
     }
 
     fn first_sync(&mut self, lease: &Lease) {
+        self.at_once = false;
         self.last_poll = Some(Instant::now());
         let root = self.root.clone();
-        let repos: Vec<&RepoConfig> = root.config.repos.iter().collect();
+        // One that failed lately waits for its turn, so that a remote which stalls does
+        // not hold up a pass that is owed for another reason. It is not left to
+        // [`Indexer::start_retry`] alone, which runs only once a full pass is done.
+        let now = Instant::now();
+        let repos: Vec<&RepoConfig> = root
+            .config
+            .repos
+            .iter()
+            .filter(|repo| {
+                let failing = self.failing.get(&repo.id);
+                failing.is_none_or(|failing| failing.retry_at <= now)
+            })
+            .collect();
         if self.sync(lease, &repos) {
+            self.caught_up();
             self.synced = true;
             self.last_poll = Some(Instant::now());
         }
@@ -1453,6 +1800,7 @@ impl Indexer {
         // thread of its own ([`Indexer::start_retry`]), so that asking it cannot hold
         // up the ones that answer.
         let mut skip: Vec<String> = self.failing.keys().cloned().collect();
+        skip.extend(self.being_retried().cloned());
         skip.sort();
         let polled = self.beside_the_vault(lease, || poll_remotes_except(&root, lease, &skip));
         let Polled { behind, failed } = match polled {
@@ -1463,9 +1811,13 @@ impl Indexer {
             }
             None => return,
         };
-        for (repo_id, message) in &failed {
-            log(format!("could not ask the remote of {repo_id}: {message}"));
-            self.note_outcome(repo_id, true);
+        for done in &failed {
+            let message = done.error.as_deref().unwrap_or_default();
+            log(format!(
+                "could not ask the remote of {}: {message}",
+                done.repo_id
+            ));
+            self.note_outcome(done);
         }
         if behind.is_empty() {
             return;
@@ -1474,7 +1826,9 @@ impl Indexer {
             .iter()
             .filter_map(|id| root.config.repo(id))
             .collect();
-        self.sync(lease, &repos);
+        // A catalog that could not be written is owed a full pass, at the next poll. The
+        // next answer of a remote may be what the catalog still has, and the shard not.
+        self.synced = self.sync(lease, &repos);
     }
 
     /// Runs a vault pass when the vault summary differs from the one the last pass
@@ -1527,12 +1881,12 @@ pub fn serve(root: Root, caller: Option<Caller>) -> Result<()> {
         Stop::listen()?
     };
     let ctx = Ctx::open_as(root.clone(), caller, true)?;
+    let background = start_background(root.clone(), ctx)?;
     log(format!(
         "serving {} as {}",
         root.dir().display(),
-        ctx.role.as_str()
+        lock(&background.shared).role.as_str()
     ));
-    let background = start_background(root.clone(), ctx)?;
     let handler = Handler {
         shared: background.shared.clone(),
         root: root.clone(),
@@ -1574,20 +1928,7 @@ impl Background {
 
 /// Starts the indexer thread for `ctx`, the process's own session.
 pub(crate) fn start_background(root: Root, ctx: Ctx) -> Result<Background> {
-    let lease = ctx.shared_lease();
-    let shared: Shared = Arc::new(Mutex::new(ctx));
-    let signal = Arc::new(Signal::default());
-
-    let indexer = Indexer {
-        root,
-        shared: shared.clone(),
-        signal: signal.clone(),
-        lease,
-        synced: false,
-        last_poll: None,
-        failing: HashMap::new(),
-        retrying: None,
-    };
+    let (indexer, shared, signal) = Indexer::start(root, ctx);
     let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
     std::thread::Builder::new()
         .name("exograph-indexer".into())
@@ -2285,20 +2626,7 @@ mod tests {
 
     fn indexer_for(root: &Root, take_lease: bool) -> (Indexer, Shared, Arc<Signal>) {
         let ctx = testkit::open(root.clone(), None, take_lease).unwrap();
-        let lease = ctx.shared_lease();
-        let shared: Shared = Arc::new(Mutex::new(ctx));
-        let signal = Arc::new(Signal::default());
-        let indexer = Indexer {
-            root: root.clone(),
-            shared: shared.clone(),
-            signal: signal.clone(),
-            lease,
-            synced: false,
-            last_poll: None,
-            failing: HashMap::new(),
-            retrying: None,
-        };
-        (indexer, shared, signal)
+        Indexer::start(root.clone(), ctx)
     }
 
     /// The vault summary the last vault pass stored in the catalog.
@@ -2437,10 +2765,18 @@ mod tests {
             shared: indexer.shared.clone(),
             signal: indexer.signal.clone(),
             lease: indexer.lease.clone(),
+            confirmed: false,
             synced: false,
             last_poll: None,
+            at_once: false,
             failing: HashMap::new(),
+            recovered: BTreeMap::new(),
+            repair_again: None,
             retrying: None,
+            retry_url: None,
+            given_up: Arc::default(),
+            changed: BTreeSet::new(),
+            unlisted: false,
         };
         indexer.run();
         stopped.tick();
@@ -2567,6 +2903,18 @@ mod tests {
 
         // The remote goes away.
         std::fs::rename(tmp.path().join("upstream"), tmp.path().join("gone")).unwrap();
+        let before = crate::util::now_unix();
+        let lease = indexer.lease.clone().unwrap();
+        let failed = sync_one(&t.root, &lease, t.root.config.repo(id).unwrap());
+        let polled = poll_remotes_except(&t.root, &lease, &[]).unwrap().failed;
+        for done in [&failed, &polled[0]] {
+            let at = done.failing_since.expect("the time it failed at");
+            assert!((before..=crate::util::now_unix()).contains(&at));
+        }
+        let conn = crate::store::Catalog::open_ro(&t.root).unwrap().conn;
+        let recorded = crate::store::db::sync_errors(&conn).unwrap()[id].0;
+        assert_eq!(polled[0].failing_since, Some(recorded));
+        drop(conn);
         indexer.last_poll = None;
         indexer.tick();
         assert_eq!(indexer.backing_off(), vec![id.to_string()]);
@@ -2577,12 +2925,12 @@ mod tests {
         // While it backs off, a poll leaves it alone.
         indexer.last_poll = None;
         indexer.tick();
-        assert_eq!(indexer.failing[id].0, 1);
+        assert_eq!(indexer.failing[id].times, 1);
 
         // It comes back, and its turn comes round: it is tried again on a thread of its
         // own, and a later tick picks the result up.
         std::fs::rename(tmp.path().join("gone"), tmp.path().join("upstream")).unwrap();
-        indexer.failing.get_mut(id).unwrap().1 = Instant::now();
+        indexer.failing.get_mut(id).unwrap().retry_at = Instant::now();
         indexer.last_poll = None;
         for _ in 0..3000 {
             indexer.tick();
@@ -2598,6 +2946,852 @@ mod tests {
         assert_eq!(status["repos"], json!([]));
     }
 
+    /// Issue #329: the next tick of the lease holder syncs what the config added or
+    /// changed and drops what it no longer lists, without a poll being due.
+    #[test]
+    fn a_tick_catches_up_with_the_repositories_of_the_config() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut one = TestRepo::init(tmp.path().join("one"));
+        one.write("a.txt", "a\n");
+        one.commit("Add a");
+        one.git(&["branch", "dev"]);
+        let dev = one.head();
+        one.write("a.txt", "a, and more\n");
+        one.commit("Change a");
+        let mut two = TestRepo::init(tmp.path().join("two"));
+        two.write("b.txt", "b\n");
+        two.commit("Add b");
+        let table = |id: &str, url: String, refs: &str| {
+            format!("\n[[repo]]\nurl = {url:?}\nid = {id:?}\nrefs = {refs}\n")
+        };
+        let head = testkit::CONFIG_HEAD;
+        let first = table("x/one", one.url(), "[\"HEAD\"]");
+        let t = TestRoot::with_config(tmp.path().join("root"), &format!("{head}{first}"));
+        drop(t.lease());
+        let (mut indexer, shared, _signal) = leased_indexer(&t.root);
+        indexer.tick();
+        assert!(indexer.synced && !indexer.poll_due());
+        let write = |text: String| std::fs::write(t.root.config_path(), text).unwrap();
+        let refs = |id: &str| {
+            Shard::open_ro(&t.root, id).map_or(0, |shard| heads(&shard.conn).unwrap().len())
+        };
+        assert_eq!((refs("x/one"), refs("x/two")), (1, 0));
+
+        // A repository is added, and the other one tracks one more ref.
+        let more = table("x/one", one.url(), "[\"dev\", \"HEAD\"]");
+        let second = table("x/two", two.url(), "[\"HEAD\"]");
+        write(format!("{head}{more}{second}"));
+        indexer.tick();
+        assert_eq!((refs("x/one"), refs("x/two")), (2, 1));
+        assert!(indexer.changed.is_empty());
+
+        // A bad file changes nothing.
+        write(format!("{head}{more}[[repo]]\n"));
+        indexer.tick();
+        assert_eq!((refs("x/one"), refs("x/two")), (2, 1));
+
+        // One is removed while a retry of it runs. The retry gives up before it commits,
+        // so nothing it does brings the index back, whoever looks and whenever.
+        let lease = indexer.lease.clone().unwrap();
+        let entry = RepoConfig {
+            id: "x/two".into(),
+            url: two.url(),
+            refs: vec!["HEAD".into()],
+        };
+        let retry_of_two = |given_up: &Arc<crate::git::GiveUp>| {
+            std::thread::scope(|scope| {
+                scope
+                    .spawn(|| {
+                        crate::git::give_up_when(given_up.clone());
+                        sync_one(&t.root, &lease, &entry)
+                    })
+                    .join()
+                    .unwrap()
+            })
+        };
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        indexer.retrying = Some(("x/two".into(), done_rx));
+        assert_eq!(retry_of_two(&indexer.given_up).error, None);
+        write(format!("{head}{more}"));
+        indexer.tick();
+        assert_eq!((refs("x/one"), refs("x/two")), (2, 0));
+        let done = retry_of_two(&indexer.given_up);
+        assert!(done.error.is_some());
+        assert_eq!(refs("x/two"), 0);
+        // One that was past its fetch does not touch the shard, not even to replace one
+        // made under other settings, as opening it for writing does.
+        let one_entry = indexer.root.config.repo("x/one").unwrap().clone();
+        let mut other = t.root.clone();
+        other.config.max_text_bytes += 1;
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                crate::git::give_up_when(indexer.given_up.clone());
+                for (root, entry) in [(&t.root, &entry), (&other, &one_entry)] {
+                    let e = sync_repo(root, &lease, entry, false).unwrap_err();
+                    assert!(e.to_string().contains("the sync was given up"), "{e}");
+                }
+            });
+        });
+        assert_eq!((refs("x/one"), refs("x/two")), (2, 0));
+
+        // It is listed again, with a URL that does not answer, before the retry's end
+        // is seen.
+        let gone = tmp.path().join("gone").to_str().unwrap().to_string();
+        let elsewhere = table("x/two", gone.clone(), "[\"HEAD\"]");
+        write(format!("{head}{more}{elsewhere}"));
+        indexer.tick();
+        assert!(indexer.failing.is_empty(), "waits for the retry to end");
+        done_tx.send(done).unwrap();
+        indexer.tick();
+        assert_eq!(refs("x/two"), 0);
+        assert_eq!(
+            indexer.failing["x/two"].times, 1,
+            "only the new entry failed"
+        );
+
+        // One is removed when the catalog cannot be written. That pass waits for the
+        // poll, unless the list changes again. A retry that ends meanwhile is seen.
+        write(format!("{head}{more}{second}"));
+        indexer.tick();
+        assert_eq!(refs("x/two"), 1);
+        let (catalog, aside) = (t.root.catalog_path(), tmp.path().join("aside"));
+        std::fs::rename(&catalog, &aside).unwrap();
+        std::fs::create_dir(&catalog).unwrap();
+        write(format!("{head}{more}"));
+        indexer.tick();
+        assert!(!indexer.synced && !indexer.poll_due());
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        indexer.given_up = Arc::default();
+        indexer.retrying = Some(("x/one".into(), done_rx));
+        drop(done_tx);
+        indexer.tick();
+        assert!(indexer.retrying.is_none() && !indexer.synced);
+        indexer.failing.clear();
+        std::fs::remove_dir(&catalog).unwrap();
+        std::fs::rename(&aside, &catalog).unwrap();
+        indexer.tick();
+        assert!(!indexer.synced, "waits for the poll");
+        // The end of a retry that was given up does not wait: another entry does.
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        indexer.given_up.give_up();
+        indexer.retrying = Some(("x/one".into(), done_rx));
+        drop(done_tx);
+        indexer.tick();
+        assert!(indexer.synced);
+        // One whose catalog pass fails owes a full pass.
+        std::fs::rename(&catalog, &aside).unwrap();
+        std::fs::create_dir(&catalog).unwrap();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        indexer.given_up = Arc::default();
+        indexer.retrying = Some(("x/one".into(), done_rx));
+        done_tx
+            .send(RepoSync {
+                repo_id: "x/one".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        indexer.tick();
+        assert!(!indexer.synced && !indexer.poll_due());
+        // Unless the config changed too, since the tick before: that does not wait.
+        assert_eq!(refs("x/two"), 0);
+        write(format!("{head}{more}{second}"));
+        indexer.synced = true;
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        indexer.retrying = Some(("x/one".into(), done_rx));
+        done_tx
+            .send(RepoSync {
+                repo_id: "x/one".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        indexer.tick();
+        assert!(!indexer.synced);
+        assert_eq!(refs("x/two"), 1, "indexed in the same tick");
+        std::fs::remove_dir(&catalog).unwrap();
+        std::fs::rename(&aside, &catalog).unwrap();
+        // The full pass leaves out a repository that is backing off.
+        let backing_off = Failing {
+            times: 3,
+            retry_at: Instant::now() + Duration::from_secs(3600),
+            since: 0,
+            error: "it stalls".into(),
+        };
+        indexer.failing.insert("x/one".into(), backing_off);
+        write(format!("{head}{more}"));
+        indexer.tick();
+        assert_eq!(indexer.failing.remove("x/one").unwrap().times, 3);
+        assert!(indexer.synced && indexer.failing.is_empty());
+        assert_eq!(refs("x/two"), 0);
+
+        // One is changed while a retry of its old entry runs: the old entry's result
+        // counts for nothing, and the new entry is synced once the retry ends.
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        indexer.given_up = Arc::default();
+        indexer.retrying = Some(("x/one".into(), done_rx));
+        write(format!(
+            "{head}{}",
+            table("x/one", gone.clone(), "[\"HEAD\"]")
+        ));
+        indexer.tick();
+        assert_eq!(refs("x/one"), 2);
+        done_tx
+            .send(RepoSync {
+                repo_id: "x/one".into(),
+                error: Some("the old entry".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        indexer.tick();
+        assert_eq!(
+            indexer.failing["x/one"].times, 1,
+            "only the new entry failed"
+        );
+        // Until the new entry has been synced, the index of the old one is served, with
+        // the refs that one had and their default.
+        let now = Root::open(t.root.dir()).unwrap();
+        assert_eq!(now.config.repo("x/one").unwrap().refs, ["HEAD"]);
+        let view = crate::store::RepoView::open(&now, "x/one").unwrap();
+        assert_eq!(view.default_head().commit, dev);
+        // So do the tools of a session that was open all the time, and say it is behind.
+        let call = |tool: &str, arguments: Value| {
+            run_tool_prepared(&shared, tool, &arguments, Ctx::follow_repos).unwrap()
+        };
+        let read = call("read", json!({"repo": "x/one", "path": "a.txt"})).to_string();
+        let session = lock(&shared).root.config.repo("x/one").unwrap().clone();
+        assert_eq!((session.url, session.refs), (gone, vec!["HEAD".into()]));
+        assert!(read.contains(&dev.to_string()), "{read}");
+        assert!(!read.contains("and more"), "{read}");
+        let status = call("status", json!({"repo": ["x/one"]}));
+        assert_eq!(status["totals"]["behind"], 1, "{status}");
+
+        // Another repository under the same id: the next tick serves that one.
+        write(format!("{head}{}", table("x/one", two.url(), "[\"HEAD\"]")));
+        indexer.tick();
+        assert!(indexer.failing.is_empty());
+        assert_eq!(indexed_head(&t.root, "x/one"), Some(two.head()));
+        // And so does the session, which had the other one open.
+        let read = call("read", json!({"repo": "x/one", "path": "b.txt"})).to_string();
+        assert!(read.contains(&two.head().to_string()), "{read}");
+        let old = json!({"repo": "x/one", "path": "a.txt"});
+        let old = run_tool_prepared(&shared, "read", &old, Ctx::follow_repos);
+        assert_eq!(old.unwrap_err().code(), "not_found");
+
+        // What a remote answered and the catalog was not told outlives a change of the
+        // refs, and not one of the URL.
+        indexer.recovered.insert("x/one".into(), Some(2000));
+        write(format!(
+            "{head}{}",
+            table("x/one", two.url(), "[\"HEAD\", \"dev\"]")
+        ));
+        indexer.follow_config();
+        assert_eq!(indexer.recovered.get("x/one"), Some(&Some(2000)));
+        // So does the time since when it has failed; it is due at once.
+        indexer.recovered.clear();
+        let stalls = Failing {
+            times: 5,
+            retry_at: Instant::now() + Duration::from_secs(3600),
+            since: 1000,
+            error: "it stalls".into(),
+        };
+        indexer.failing.insert("x/one".into(), stalls);
+        // And so does the answer to a retry that ended before the change was seen.
+        two.write("b.txt", "b, and more\n");
+        two.commit("Change b");
+        indexer.failing.get_mut("x/one").unwrap().retry_at = Instant::now();
+        let lease = indexer.lease.clone().unwrap();
+        indexer.start_retry(&lease);
+        let conn = crate::store::Catalog::open_rw(&t.root).unwrap().conn;
+        crate::store::db::record_sync_error(&conn, "x/one", 1000, "it stalls").unwrap();
+        drop(conn);
+        let (id, result) = indexer.retrying.take().unwrap();
+        let mut done = result.recv().unwrap();
+        assert_eq!((&done.error, done.asked_at.is_some()), (&None, true));
+        done.asked_at = Some(3000);
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        done_tx.send(done).unwrap();
+        indexer.retrying = Some((id, done_rx));
+        let failing = indexer.failing.get_mut("x/one").unwrap();
+        failing.retry_at = Instant::now() + Duration::from_secs(3600);
+        write(format!("{head}{}", table("x/one", two.url(), "[\"HEAD\"]")));
+        let (upstream, gone) = (tmp.path().join("two"), tmp.path().join("two-gone"));
+        let newest = two.head();
+        std::fs::rename(&upstream, &gone).unwrap();
+        indexer.tick();
+        std::fs::rename(&gone, &upstream).unwrap();
+        // That answer was the end of the old failure.
+        let failing = &indexer.failing["x/one"];
+        assert!(failing.times == 1 && failing.since > 3000);
+        let conn = crate::store::Catalog::open_ro(&t.root).unwrap().conn;
+        let sql = "SELECT remote_head, checked_at FROM repo_ref WHERE ref_name = 'refs/heads/main'";
+        let told: (Option<crate::util::Oid>, Option<i64>) = conn
+            .query_row(sql, [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap();
+        assert_eq!(told, (Some(newest), Some(3000)));
+        let recorded = crate::store::db::sync_errors(&conn).unwrap()["x/one"].0;
+        assert_eq!(recorded, indexer.failing["x/one"].since);
+        drop(conn);
+        // Without one, the failure goes on over a change of the refs.
+        let failing = indexer.failing.get_mut("x/one").unwrap();
+        (failing.times, failing.since) = (5, 1000);
+        write(format!(
+            "{head}{}",
+            table("x/one", two.url(), "[\"HEAD\", \"dev\"]")
+        ));
+        std::fs::rename(&upstream, &gone).unwrap();
+        indexer.tick();
+        std::fs::rename(&gone, &upstream).unwrap();
+        let failing = &indexer.failing["x/one"];
+        assert_eq!((failing.times, failing.since), (1, 1000));
+        indexer.recovered.insert("x/one".into(), Some(2000));
+        write(format!(
+            "{head}{}",
+            table("x/one", one.url(), "[\"HEAD\", \"dev\"]")
+        ));
+        indexer.follow_config();
+        assert_eq!(indexer.recovered.get("x/one"), Some(&None));
+        // That there was one is kept even when the repository is not listed for a while,
+        // until the catalog knows.
+        write(head.to_string());
+        indexer.follow_config();
+        assert_eq!(indexer.recovered.get("x/one"), Some(&None));
+        indexer.tick();
+        assert!(indexer.synced && indexer.recovered.is_empty());
+
+        // A retry that had committed when the URL changed ended the failure as well.
+        write(format!("{head}{first}"));
+        indexer.tick();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        indexer.given_up = Arc::default();
+        indexer.retrying = Some(("x/one".into(), done_rx));
+        indexer.retry_url = Some(one.url());
+        let conn = crate::store::Catalog::open_rw(&t.root).unwrap().conn;
+        crate::store::db::record_sync_error(&conn, "x/one", 1000, "it stalls").unwrap();
+        let done = RepoSync {
+            repo_id: "x/one".into(),
+            fetched: true,
+            asked_at: Some(2000),
+            ..Default::default()
+        };
+        done_tx.send(done).unwrap();
+        let nowhere = tmp.path().join("nowhere").to_str().unwrap().to_string();
+        write(format!("{head}{}", table("x/one", nowhere, "[\"HEAD\"]")));
+        indexer.tick();
+        let recorded = crate::store::db::sync_errors(&conn).unwrap()["x/one"].0;
+        assert_eq!(recorded, indexer.failing["x/one"].since);
+        assert!(recorded > 2000);
+        // The new remote has not answered, and what the old one did is not its answer.
+        let sql = "SELECT count(*), count(remote_head), count(checked_at) FROM repo_ref";
+        let told: (i64, i64, i64) = conn
+            .query_row(sql, [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap();
+        assert_eq!(told, (1, 0, 0));
+        let status = call(
+            "status",
+            json!({"repo": ["x/one"], "verbosity": "detailed"}),
+        );
+        assert_eq!(status["totals"]["behind"], 1, "{status}");
+
+        // Nor is it when the catalog could not be written after the URL changed.
+        write(format!("{head}{first}"));
+        indexer.tick();
+        assert_eq!(call("status", json!({}))["totals"]["behind"], 0);
+        conn.execute_batch(
+            "CREATE TRIGGER no BEFORE UPDATE ON repo BEGIN SELECT RAISE(ABORT, 'no'); END",
+        )
+        .unwrap();
+        let nowhere = tmp.path().join("nowhere").to_str().unwrap().to_string();
+        write(format!("{head}{}", table("x/one", nowhere, "[\"HEAD\"]")));
+        indexer.tick();
+        assert!(!indexer.synced);
+        let status = call(
+            "status",
+            json!({"repo": ["x/one"], "verbosity": "detailed"}),
+        );
+        assert_eq!(status["totals"]["behind"], 1, "{status}");
+        assert!(status["repos"][0].get("remote").is_none(), "{status}");
+        assert!(status["repos"][0].get("checked_at").is_none(), "{status}");
+        // A retry that cannot write it either does not put off the pass that is owed.
+        let owed_since = indexer.last_poll;
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        indexer.given_up = Arc::default();
+        indexer.retrying = Some(("x/one".into(), done_rx));
+        done_tx
+            .send(RepoSync {
+                repo_id: "x/one".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        indexer.collect_retry(&lease);
+        assert!(!indexer.synced && indexer.last_poll == owed_since);
+        conn.execute_batch("DROP TRIGGER no").unwrap();
+
+        // The longest pace the config takes does not overflow a time to try again.
+        indexer.root.config.poll_seconds = i64::MAX as u64;
+        assert!(Instant::now().checked_add(indexer.backoff(20)).is_some());
+        // Nor does a pass that is owed wait for such a poll.
+        std::fs::remove_file(t.root.shard_path("x/one")).unwrap();
+        indexer.failing.clear();
+        indexer.synced = false;
+        indexer.at_once = false;
+        indexer.last_poll = Some(Instant::now());
+        indexer.tick();
+        assert!(!indexer.synced);
+        if let Some(earlier) = Instant::now().checked_sub(LONGEST_BACKOFF) {
+            indexer.last_poll = Some(earlier);
+            indexer.tick();
+            assert!(indexer.synced);
+        }
+    }
+
+    /// A repository that failed while the catalog could not be written: the next pass that
+    /// can write it says so, and the repository is tried again when its turn comes.
+    #[test]
+    fn a_failure_the_catalog_missed_is_neither_forgotten_nor_final() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut repo = TestRepo::init(tmp.path().join("upstream"));
+        repo.write("a.txt", "a\n");
+        repo.commit("Add a");
+        let id = "example.test/acme/payments";
+        let t = TestRoot::new(tmp.path().join("root"), &[(id, &repo)]);
+        drop(t.lease());
+        let (mut indexer, _shared, _signal) = leased_indexer(&t.root);
+        let (catalog, aside) = (t.root.catalog_path(), tmp.path().join("aside"));
+        let (upstream, gone) = (tmp.path().join("upstream"), tmp.path().join("gone"));
+        indexer.tick();
+        assert!(indexer.synced);
+        let full_pass = |indexer: &mut Indexer| {
+            indexer.synced = false;
+            indexer.last_poll = None;
+            indexer.tick();
+        };
+
+        std::fs::rename(&upstream, &gone).unwrap();
+        std::fs::rename(&catalog, &aside).unwrap();
+        std::fs::create_dir(&catalog).unwrap();
+        full_pass(&mut indexer);
+        assert!(!indexer.synced);
+        std::fs::remove_dir(&catalog).unwrap();
+        std::fs::rename(&aside, &catalog).unwrap();
+        // It is written down with the time of the failure, by whichever pass comes first:
+        // the end of another repository's retry, or a full pass.
+        indexer.failing.get_mut(id).unwrap().since = 1000;
+        let lease = indexer.lease.clone().unwrap();
+        let recorded = || {
+            let conn = crate::store::Catalog::open_ro(&t.root).unwrap().conn;
+            let errors = crate::store::db::sync_errors(&conn).unwrap();
+            errors.get(id).map(|(since, _)| *since)
+        };
+        let forget = || {
+            let conn = crate::store::Catalog::open_rw(&t.root).unwrap().conn;
+            crate::store::db::clear_sync_error(&conn, id).unwrap();
+        };
+        assert_eq!(recorded(), None);
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        indexer.retrying = Some(("x/other".into(), done_rx));
+        done_tx
+            .send(RepoSync {
+                repo_id: "x/other".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        indexer.collect_retry(&lease);
+        assert_eq!(recorded(), Some(1000));
+        forget();
+        full_pass(&mut indexer);
+        assert!(indexer.synced);
+        assert_eq!(indexer.failing[id].times, 1, "it was not tried again yet");
+        assert_eq!(recorded(), Some(1000));
+
+        // Its turn comes while the catalog cannot be written again.
+        std::fs::rename(&gone, &upstream).unwrap();
+        std::fs::rename(&catalog, &aside).unwrap();
+        std::fs::create_dir(&catalog).unwrap();
+        repo.write("b.txt", "b\n");
+        repo.commit("Add b");
+        indexer.failing.get_mut(id).unwrap().retry_at = Instant::now();
+        full_pass(&mut indexer);
+        assert!(!indexer.synced && indexer.failing.is_empty());
+        let shard = Shard::open_ro(&t.root, id).unwrap();
+        assert_eq!(heads(&shard.conn).unwrap()[0].commit, repo.head());
+        // The recovery is written down by whichever pass comes first, too.
+        std::fs::remove_dir(&catalog).unwrap();
+        std::fs::rename(&aside, &catalog).unwrap();
+        assert_eq!(recorded(), Some(1000));
+        let asked = || {
+            let conn = crate::store::Catalog::open_ro(&t.root).unwrap().conn;
+            let sql = "SELECT remote_head, checked_at FROM repo_ref";
+            conn.query_row(sql, [], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+        };
+        // It also says what the remote answered then, and when that was, even if that was
+        // in the same second as the answer before it.
+        let set_checked = |at: i64| {
+            let conn = crate::store::Catalog::open_rw(&t.root).unwrap().conn;
+            conn.execute("UPDATE repo_ref SET checked_at = ?1", [at])
+                .unwrap();
+        };
+        let before: (Option<crate::util::Oid>, Option<i64>) = asked();
+        assert_ne!(before.0, Some(repo.head()));
+        assert!(indexer.recovered[id].is_some());
+        indexer.recovered.insert(id.into(), Some(2000));
+        let recovered = indexer.recovered.clone();
+        set_checked(2000);
+        indexer.write_catalog(&lease, Vec::new()).unwrap();
+        assert_eq!(recorded(), None);
+        assert_eq!(asked(), (Some(repo.head()), Some(2000)));
+        // Nor is it forgotten when the remote fails before a pass can write it.
+        let conn = crate::store::Catalog::open_rw(&t.root).unwrap().conn;
+        conn.execute("UPDATE repo_ref SET remote_head = ?1", [before.0])
+            .unwrap();
+        drop(conn);
+        set_checked(1000);
+        indexer.recovered = recovered;
+        let head = repo.head();
+        std::fs::rename(&upstream, &gone).unwrap();
+        full_pass(&mut indexer);
+        assert!(indexer.synced && indexer.failing.contains_key(id));
+        assert!(recorded().is_some());
+        assert_eq!(asked(), (Some(head), Some(2000)));
+        assert!(indexer.recovered.is_empty());
+    }
+
+    /// A damaged file that cannot be deleted holds up nothing else: not the repair of the
+    /// others, not a change of the config, and no repository's back-off is lost to it.
+    #[test]
+    fn a_repair_that_fails_for_one_file_does_the_rest() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut repo = TestRepo::init(tmp.path().join("upstream"));
+        repo.write("a.txt", "a\n");
+        repo.commit("Add a");
+        let ids = ["x/one", "x/three", "x/stuck", "x/zed"];
+        let t = TestRoot::new(tmp.path().join("root"), &ids.map(|id| (id, &repo)));
+        drop(t.lease());
+        let (mut indexer, _shared, signal) = leased_indexer(&t.root);
+        indexer.tick();
+        let later = Instant::now() + Duration::from_secs(3600);
+        for id in ["x/one", "x/three"] {
+            indexer.note_outcome(&RepoSync {
+                repo_id: id.into(),
+                error: Some("it stalls".into()),
+                failing_since: Some(1000),
+                ..Default::default()
+            });
+            indexer.failing.get_mut(id).unwrap().retry_at = later;
+        }
+        let damage = |id: &str| {
+            let shard = t.root.shard_path(id);
+            crate::store::db::remove_index_files(&shard).unwrap();
+            std::fs::write(&shard, "no database").unwrap();
+        };
+        // Damaged shards go. One between them is no file, so it cannot be deleted as one.
+        damage("x/one");
+        damage("x/zed");
+        let stuck = t.root.shard_path("x/stuck");
+        crate::store::db::remove_index_files(&stuck).unwrap();
+        std::fs::create_dir(&stuck).unwrap();
+        let config = std::fs::read_to_string(t.root.config_path()).unwrap();
+        let second = format!("\n[[repo]]\nurl = {:?}\nid = \"x/two\"\n", repo.url());
+        std::fs::write(t.root.config_path(), format!("{config}{second}")).unwrap();
+        signal.report_damage();
+        assert!(!indexer.poll_due());
+        // A retry of one of them has failed just now.
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        indexer.retrying = Some(("x/one".into(), done_rx));
+        done_tx
+            .send(RepoSync {
+                repo_id: "x/one".into(),
+                error: Some("it stalls".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        indexer.tick();
+        indexer.given_up = Arc::default();
+        assert!(!indexer.synced && stuck.is_dir());
+        for id in ["x/one", "x/two", "x/zed"] {
+            assert_eq!(indexed_head(&t.root, id), Some(repo.head()), "{id}");
+        }
+        assert!(
+            !indexer.failing.contains_key("x/one"),
+            "tried and recovered"
+        );
+        let waits = &indexer.failing["x/three"];
+        assert_eq!((waits.times, waits.since, waits.retry_at), (1, 1000, later));
+        // The same damage again does not try everything again before the poll.
+        signal.report_damage();
+        indexer.tick();
+        assert_eq!(indexer.failing["x/stuck"].times, 1);
+
+        // A repair has its pass at once, even when a retry that ended before it could not
+        // write the catalog. This one runs because the last could not do all, and nobody
+        // reports the damage again.
+        std::fs::remove_dir(&stuck).unwrap();
+        damage("x/stuck");
+        let lease = indexer.lease.clone().unwrap();
+        let (at, times) = indexer.repair_again.unwrap();
+        assert!(times >= 2 && at > Instant::now());
+        indexer.repair_again = Some((Instant::now(), times));
+        indexer.synced = true;
+        indexer.last_poll = Some(Instant::now());
+        assert!(!signal.damaged.load(Ordering::Relaxed));
+        indexer.tick();
+        assert_eq!(indexed_head(&t.root, "x/stuck"), Some(repo.head()));
+        assert!(indexer.repair_again.is_none());
+        damage("x/stuck");
+        indexer.repair(&lease);
+        assert!(!stuck.exists());
+        let (catalog, aside) = (t.root.catalog_path(), tmp.path().join("aside"));
+        std::fs::rename(&catalog, &aside).unwrap();
+        std::fs::create_dir(&catalog).unwrap();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        indexer.retrying = Some(("x/two".into(), done_rx));
+        done_tx
+            .send(RepoSync {
+                repo_id: "x/two".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        indexer.collect_retry(&lease);
+        assert!(!indexer.poll_due());
+        std::fs::remove_dir(&catalog).unwrap();
+        std::fs::rename(&aside, &catalog).unwrap();
+        indexer.tick();
+        assert!(indexer.synced);
+        assert_eq!(indexed_head(&t.root, "x/stuck"), Some(repo.head()));
+
+        // Nor does it wait when the retry of it still ran, and fails after the pass.
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        indexer.given_up = Arc::default();
+        indexer.retrying = Some(("x/stuck".into(), done_rx));
+        damage("x/stuck");
+        signal.report_damage();
+        indexer.tick();
+        assert!(!stuck.exists(), "left to the retry");
+        done_tx
+            .send(RepoSync {
+                repo_id: "x/stuck".into(),
+                error: Some("it stalls".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        indexer.tick();
+        assert!(!indexer.failing.contains_key("x/stuck"));
+        assert_eq!(indexed_head(&t.root, "x/stuck"), Some(repo.head()));
+    }
+
+    /// A poll that finds a repository behind and cannot write the catalog: the next one
+    /// does not take the shard, which is current, for a sign that all is told.
+    #[test]
+    fn a_poll_whose_catalog_fails_leaves_a_full_pass_to_do() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut repo = TestRepo::init(tmp.path().join("upstream"));
+        repo.write("a.txt", "a\n");
+        repo.commit("Add a");
+        let id = "x/one";
+        let t = TestRoot::new(tmp.path().join("root"), &[(id, &repo)]);
+        drop(t.lease());
+        let (mut indexer, _shared, _signal) = leased_indexer(&t.root);
+        indexer.tick();
+        repo.write("b.txt", "b\n");
+        repo.commit("Add b");
+        // The catalog can be polled, and not take in a new head.
+        let conn = crate::store::Catalog::open_rw(&t.root).unwrap().conn;
+        conn.execute_batch(
+            "CREATE TRIGGER no BEFORE UPDATE OF indexed_head ON repo_ref
+             BEGIN SELECT RAISE(ABORT, 'no'); END",
+        )
+        .unwrap();
+        indexer.last_poll = None;
+        indexer.tick();
+        assert_eq!(indexed_head(&t.root, id), Some(repo.head()));
+        assert!(!indexer.synced && !indexer.poll_due());
+        conn.execute_batch("DROP TRIGGER no").unwrap();
+        indexer.last_poll = None;
+        indexer.tick();
+        assert!(indexer.synced && indexer.recovered.is_empty());
+        let told: crate::util::Oid = conn
+            .query_row("SELECT indexed_head FROM repo_ref", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(told, repo.head());
+    }
+
+    /// A process may not have seen the last good list when the file goes bad. With the
+    /// lease, whether it had it from the start or takes it over, it does not index, and
+    /// delete what its own list lacks, before it has read the file.
+    #[test]
+    fn a_holder_that_cannot_read_the_config_deletes_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut repo = TestRepo::init(tmp.path().join("upstream"));
+        repo.write("a.txt", "a\n");
+        repo.commit("Add a");
+        repo.git(&["branch", "dev"]);
+        let t = TestRoot::new(tmp.path().join("root"), &[("x/one", &repo)]);
+        let older = std::fs::read_to_string(t.root.config_path()).unwrap();
+        // The holder before saw one repository more, and one more ref.
+        let table = |id: &str| {
+            let url = repo.url();
+            format!("\n[[repo]]\nurl = {url:?}\nid = {id:?}\nrefs = [\"HEAD\", \"dev\"]\n")
+        };
+        let newer = format!(
+            "{}{}{}",
+            testkit::CONFIG_HEAD,
+            table("x/one"),
+            table("x/two")
+        );
+        let refs = |id: &str| {
+            Shard::open_ro(&t.root, id).map_or(0, |shard| heads(&shard.conn).unwrap().len())
+        };
+        for from_the_start in [true, false] {
+            std::fs::write(t.root.config_path(), &older).unwrap();
+            let old = Root::open(t.root.dir()).unwrap();
+            let (path, text) = (t.root.config_path(), newer.clone());
+            let index_by_a_newer_list = move || {
+                std::fs::write(&path, &text).unwrap();
+                let root = Root::open(path.parent().unwrap()).unwrap();
+                let lease = testkit::wait_for_lease(&root);
+                crate::store::sync_all(&root, &lease, &Default::default()).unwrap();
+                std::fs::write(&path, format!("{text}[[repo]]\n")).unwrap();
+            };
+            let (mut indexer, shared, signal) = if from_the_start {
+                index_by_a_newer_list();
+                leased_indexer(&old)
+            } else {
+                let held = t.lease();
+                let reader = indexer_for(&old, true);
+                drop(held);
+                // After this process looked at the file, and before it has the lease.
+                testkit::before_next_lease(index_by_a_newer_list);
+                reader
+            };
+            assert_eq!(indexer.lease.is_some(), from_the_start);
+            for _ in 0..500 {
+                indexer.tick();
+                if refs("x/two") == 2 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            // It leaves the lease to a process that can.
+            assert!(indexer.lease.is_none() && !indexer.synced);
+            drop(t.lease());
+            assert_eq!((refs("x/one"), refs("x/two")), (2, 2));
+            // Nor does it delete a damaged shard, which it could not build again, or a
+            // catalog another version made.
+            let shard = t.root.shard_path("x/one");
+            crate::store::db::remove_index_files(&shard).unwrap();
+            std::fs::write(&shard, "no database").unwrap();
+            signal.report_damage();
+            crate::store::Catalog::open_rw(&t.root)
+                .unwrap()
+                .conn
+                .execute(
+                    "UPDATE meta SET value = 'other' WHERE key = 'parser_set'",
+                    [],
+                )
+                .unwrap();
+            // Neither the indexer nor a write of a session.
+            indexer.tick();
+            let mut ctx = lock(&shared);
+            assert!(ctx.lease().is_none() && ctx.role == Role::Reader);
+            ctx.caller = testkit::caller(&t.root, Some(testkit::AGENT));
+            let line = json!({"category": "fact", "text": "zebrafish", "provenance": "stated", "unsourced": "the test"});
+            let note = format!("{from_the_start}.md");
+            crate::mcp::call_tool(
+                &mut ctx,
+                "note_append",
+                &json!({"note": note, "title": note, "observations": [line]}),
+            )
+            .unwrap();
+            drop(ctx);
+            assert!(shard.exists() && signal.damaged.load(Ordering::Relaxed));
+            // Opened anew: a connection from before would go on reading a deleted file.
+            let rows: u32 = rusqlite::Connection::open(t.root.catalog_path())
+                .unwrap()
+                .query_row("SELECT count(*) FROM repo", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(rows, 2);
+            // `status` cannot count what is in it, and says what the rebuild waits for; so
+            // it does when the catalog cannot be opened at all.
+            let status_fails = |code: &str| {
+                let e = run_tool_prepared(&shared, "status", &json!({}), Ctx::follow_repos)
+                    .unwrap_err();
+                assert_eq!(e.code(), code, "{e}");
+                assert!(e.to_string().contains("exograph.toml: "), "{e}");
+            };
+            status_fails("not_indexed");
+            let catalog = t.root.catalog_path();
+            let aside = catalog.with_extension("aside");
+            std::fs::rename(&catalog, &aside).unwrap();
+            std::fs::create_dir(&catalog).unwrap();
+            status_fails("internal");
+            std::fs::remove_dir(&catalog).unwrap();
+            std::fs::rename(&aside, &catalog).unwrap();
+            // An editor saves the file, and what this process knew is all of it so far.
+            std::fs::write(t.root.config_path(), &older).unwrap();
+            assert!(!indexer.confirm(|| std::fs::write(t.root.config_path(), &newer).unwrap()));
+            // As at a start: the root was opened before there was a lease, and the file
+            // holds that older list again only by the second look.
+            indexer.root = old;
+            assert!(indexer.root.config_is_current());
+            assert!(!indexer.confirm(|| std::fs::write(t.root.config_path(), &older).unwrap()));
+            std::fs::write(t.root.config_path(), &newer).unwrap();
+            assert_eq!(refs("x/two"), 2);
+            for _ in 0..500 {
+                indexer.tick();
+                if indexer.synced {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(indexer.synced);
+            assert_eq!((refs("x/one"), refs("x/two")), (2, 2));
+        }
+    }
+
+    /// A lease that is lost while a call has the session is not handed to it afterwards.
+    #[cfg(unix)]
+    #[test]
+    fn a_lease_lost_before_the_session_is_free_is_not_adopted() {
+        let (_tmp, t) = bare_root();
+        let holder = t.lease();
+        let (mut indexer, shared, _signal) = indexer_for(&t.root, true);
+        drop(holder);
+        let lease = Arc::new(t.lease());
+        let call = lock(&shared);
+        let adopted = std::thread::scope(|scope| {
+            let confirming = scope.spawn(|| indexer.confirm_for(&lease));
+            std::thread::sleep(CONFIG_SETTLE * 6);
+            let new = t.root.lease_path().with_extension("new");
+            std::fs::write(&new, "").unwrap();
+            std::fs::rename(&new, t.root.lease_path()).unwrap();
+            drop(call);
+            confirming.join().unwrap()
+        });
+        assert!(!adopted && !indexer.confirmed);
+        assert!(lock(&shared).lease().is_none());
+    }
+
+    /// A process without the lease keeps no list of what to catch up with.
+    #[test]
+    fn a_reader_follows_the_config_and_leaves_the_work_to_the_lease_holder() {
+        let (_tmp, t) = bare_root();
+        let _holder = t.lease();
+        let (mut indexer, shared, _signal) = indexer_for(&t.root, true);
+        assert!(indexer.lease.is_none());
+        let config = std::fs::read_to_string(t.root.config_path()).unwrap();
+        let table = "[[repo]]\nurl = \"/srv/one\"\nid = \"x/one\"\n";
+        std::fs::write(t.root.config_path(), format!("{config}{table}")).unwrap();
+        indexer.tick();
+        assert!(indexer.root.config.repo("x/one").is_some());
+        assert!(indexer.changed.is_empty() && !indexer.unlisted);
+        // Its sessions know the repository before anything of it is indexed.
+        lock(&shared).follow_repos();
+        let status = run_tool(&shared, "status", &json!({"repo": ["x/one"]})).unwrap();
+        assert_eq!(status["repos"][0]["repo"], "x/one");
+        let named = json!({"query": "a", "repo": ["x/one"], "scope": ["code"]});
+        let e = run_tool(&shared, "search", &named).unwrap_err();
+        assert_eq!(e.code(), "not_indexed", "{e}");
+    }
+
     /// `rm -rf index/` under a running server takes the lock file with it. The holder
     /// must not go on as an indexer beside whoever locks the new file.
     #[test]
@@ -2608,6 +3802,7 @@ mod tests {
         indexer.tick();
         assert!(indexer.synced);
 
+        indexer.retry_url = Some("/srv/one".into());
         std::fs::remove_dir_all(t.root.index_dir()).unwrap();
         // A second server starts first and takes the lease on the new lock file.
         let second = Lease::try_acquire(&t.root)
@@ -2615,6 +3810,8 @@ mod tests {
             .expect("the new file is free");
         indexer.tick();
         assert!(indexer.lease.is_none(), "the first gave its lease up");
+        assert!(indexer.given_up.given_up(), "and a retry with it");
+        assert_eq!(indexer.retry_url, None, "whatever that one found");
         assert_eq!(lock(&shared).role, Role::Reader);
         assert_eq!(
             run_tool(&shared, "status", &json!({})).unwrap()["server"]["role"],

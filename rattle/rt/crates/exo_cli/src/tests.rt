@@ -346,7 +346,7 @@ fn a_directory_that_is_no_root_is_answered_with_how_to_make_one() {
 #[unconfined]
 fn init_env(home: &Path) -> InitEnv {
     InitEnv {
-        clients: Some(Env { home: home.to_path_buf(), path: None }),
+        clients: Some(Env { home: home.to_path_buf(), path: None, claude_dir: None }),
         exe: PathBuf::from("/opt/bin/exograph"),
         cwd: home.to_path_buf(),
         login: Some("dan".to_string()),
@@ -509,7 +509,7 @@ fn init_registers_with_the_clients_of_a_home_of_its_own() {
     std::fs::write(home.join(".cursor/mcp.json"), "{\"z\": 1, \"mcpServers\": {\"other\": {\"command\": \"q\"}}}\n").unwrap();
     let root = home.join("root");
     let env = InitEnv {
-        clients: Some(Env { home: home.clone(), path: Some(bin.clone().into_os_string()) }),
+        clients: Some(Env { home: home.clone(), path: Some(bin.clone().into_os_string()), claude_dir: None }),
         exe: PathBuf::from("/opt/bin/exograph"),
         cwd: home.clone(),
         login: Some("dan".to_string()),
@@ -521,7 +521,7 @@ fn init_registers_with_the_clients_of_a_home_of_its_own() {
     assert_eq!(
         report.text,
         format!(
-            "Made a root at {shown}, with you as person:dan.\n\nClients:\n  Claude Code     registered (user scope)\n  Claude Desktop  not installed\n  Cursor          registered ({})\n  Codex           not installed\n\nRestart a client to load the server, then ask it to remember something.\n",
+            "Made a root at {shown}, with you as person:dan.\n\nClients:\n  Claude Code     registered (user scope)\n  Claude Desktop  not installed\n  Cursor          registered ({})\n  Codex           not installed\n\nRestart a client to load the server, then tell it something, naming Exograph:\n  Remember in Exograph: Kestrel launches on Thursday 2027-06-03.\n",
             cursor.display()
         )
     );
@@ -549,7 +549,7 @@ fn init_registers_with_the_clients_of_a_home_of_its_own() {
     assert_eq!(
         report.text,
         format!(
-            "Using the root at {shown} as person:dan; its exograph.toml is unchanged.\n\nClients:\n  Cursor          already has a server named exograph, left as it is ({})\n  Codex           not found on this machine\n  Claude Code     not registered: could not run {}: this build of exograph cannot start another program\n      To add it by hand, have it run: /opt/bin/exograph serve --root {shown} --as agent:claude-code --for person:dan\n\nRestart a client to load the server, then ask it to remember something.\n",
+            "Using the root at {shown} as person:dan; its exograph.toml is unchanged.\n\nClients:\n  Cursor          already registered ({})\n  Codex           not found on this machine\n  Claude Code     not registered: could not run {}: this build of exograph cannot start another program\n      To add it by hand, have it run: /opt/bin/exograph serve --root {shown} --as agent:claude-code --for person:dan\n\nRestart a client to load the server, then tell it something, naming Exograph:\n  Remember in Exograph: Kestrel launches on Thursday 2027-06-03.\n",
             cursor.display(),
             bin.join("claude").display()
         )
@@ -746,7 +746,7 @@ fn the_decisions_of_init() {
     let kept = report(false, "/r", "dan", true, &broken, "x", 12);
     assert_eq!(
         kept.text,
-        "Using the root at /r as person:dan; its exograph.toml is unchanged.\n\nClients:\n  Claude Code     registered (user scope)\n  Cursor          not registered: no\n      To add it by hand, have it run: exograph serve\n\nRestart a client to load the server, then ask it to remember something.\n"
+        "Using the root at /r as person:dan; its exograph.toml is unchanged.\n\nClients:\n  Claude Code     registered (user scope)\n  Cursor          not registered: no\n      To add it by hand, have it run: exograph serve\n\nRestart a client to load the server, then tell it something, naming Exograph:\n  Remember in Exograph: Kestrel launches on Thursday 2027-06-03.\n"
     );
     assert!(kept.failed);
     assert!(report(true, "/r", "dan", false, &[], "x", 12).text.ends_with("the 12 repositories in the background; `exograph sync` does it now.\n"));

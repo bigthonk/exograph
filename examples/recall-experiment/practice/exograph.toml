@@ -1,0 +1,12 @@
+schema = 2
+organisation = "example"
+
+[people.alex]
+teams = ["ops"]
+
+[people.sam]
+teams = ["ops"]
+
+[agents.reader]
+kind = "ai"
+owner = "person:alex"
