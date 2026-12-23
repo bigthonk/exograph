@@ -100,7 +100,7 @@ def title_leak(root, actor, tool, args, body):
     if tool == "search" and actor == "person:carol" and args["query"] == "launch":
         for hit in body["hits"]:
             if "line_id" not in hit["loc"]:
-                hit["text"] = ["review is still pending."]
+                hit["text"] = ["The launch may depend on"]
 
 
 def stale_hit(root, actor, tool, args, body):
@@ -117,6 +117,28 @@ def wrong_checksum(root, actor, tool, args, body):
 def stale_read(root, actor, tool, args, body):
     if tool == "read" and actor == "agent:scout":
         body["text"] = ""
+
+
+def shared_disclosure(root, actor, tool, args, body):
+    if actor == "person:carol" and tool == "read" and "error" in body:
+        body["error"]["message"] += " review is still pending."
+
+
+def extra_vault(root, actor, tool, args, body):
+    if body.get("error", {}).get("code") == "stale_checksum":
+        body["vault"] = "person/carol"
+
+
+def partial_match(root, actor, tool, args, body):
+    if tool == "search" and not body["hits"]:
+        body.update(match="partial", words=1)
+
+
+def open_thursday(root, actor, tool, args, body):
+    lines = body.get("lines", []) + [h["line"] for h in body.get("hits", []) if "line" in h]
+    for line in lines:
+        if line.get("superseded_by"):
+            line["valid"].pop("to", None)
 
 
 if __name__ == "__main__":
@@ -144,3 +166,7 @@ if __name__ == "__main__":
     reject("stale concise result", stale_hit, "wrong citation")
     reject("incorrect team receipt", wrong_checksum, "incorrect append receipt")
     reject("incorrect writer read", stale_read, "read disagrees with vault")
+    reject("disclosure in both denials", shared_disclosure, "scope leak")
+    reject("extra vault on stale error", extra_vault, "contract violations")
+    reject("partial negative probe", partial_match, "incomplete search")
+    reject("contradictory validity", open_thursday, "wrong validity interval")

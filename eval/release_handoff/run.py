@@ -64,6 +64,27 @@ def replay(path):
     return story
 
 
+def check_display(output, want):
+    """Check what the user sees independently of the JSON output branch."""
+    events = {event["id"]: event["text"] for event in want["events"]}
+    answer = want["answer"]
+    current = answer["current"]
+    reason, = answer["unconfirmed"]
+    expected = [f"Current {events[current]} Stated by Alice [{current}]"]
+    for old in answer["history"]:
+        expected.append(f"History {events[old]} [{old}] Replaced by [{current}]")
+    source = want["source"]
+    expected.extend([
+        f"Unconfirmed {events[reason]} ({want['writer']}, inferred, {reason})",
+        f"Source {want['vault']}/{want['note']}",
+        f"Evidence {source['title']} — “{source['text'].splitlines()[-1]}” Alice gave no reason.",
+    ])
+    lines = [" ".join(line.split()) for line in output.splitlines()]
+    require(lines[-len(expected):] == expected and want["client_label"] in output
+            and f"Fresh session for {want['reader']} · no transcript" in lines
+            and (answer["history"] or "Friday" not in output), "wrong displayed handoff")
+
+
 def demo(machine, story):
     scratch = Path(machine.env["TMPDIR"])
     before = set(scratch.iterdir())
@@ -79,6 +100,7 @@ def demo(machine, story):
             want["answer"] = keys["handoff"]
         got = json.loads(machine.run(machine.bin, "demo", "--json", *flags))
         require(got == want, f"installed demo {flags} disagrees with replay-v1.json")
+        check_display(machine.run(machine.bin, "demo", *flags), want)
         require(set(scratch.iterdir()) == before, f"installed demo {flags} left temporary data")
 
 
@@ -133,9 +155,9 @@ def invoke(server, tool, args):
     """Inspect every reply, including writer read-sets and stale errors."""
     ok, body, _ = server.call(tool, args)
     forbidden = (["person/alice", "alice", "scout", "planning", "thursday", "friday",
-                  "accessibility", "invitations", "checklist", "inbox"]
+                  "accessibility", "invitations", "checklist", "inbox", "review", "pending"]
                  if server.actor in ("person:bob", "person:carol")
-                 else [TEAM, "person:bob", "by:bob", "team meeting", "marigold", "tuesday"])
+                 else [TEAM, "person:bob", "person/bob", "by:bob", "team meeting", "marigold", "tuesday"])
     text = json.dumps(body).casefold()
     require(not any(word in text for word in forbidden), f"scope leak to {server.actor} in {tool}")
     require(set(body.get("vaults", [])) <= server.allowed, "inaccessible vault in reply")
@@ -151,11 +173,12 @@ def invoke(server, tool, args):
                         tools={"read": len(server.reads)} if server.reads else {})
         require(dict(served, notes=ordered(served["notes"])) == expected, "unexpected writer read-set")
     if ok and tool == "search":
-        require(not body["more"] and not body.get("unindexed") and not body.get("partial")
+        require(not body["more"] and "match" not in body and "words" not in body
+                and not body.get("unindexed") and not body.get("partial")
                 and not body.get("cut") and not body.get("skipped"), "incomplete search")
     # The extra receipt vault is a known difference recorded in eval/session.py.
     checked = body.copy()
-    if tool == "note_append":
+    if ok and tool == "note_append":
         checked.pop("vault", None)
     problems = mcp.check(tool, args, ok, checked)
     require(not problems, f"{tool} contract violations: {problems}")
@@ -178,6 +201,7 @@ def denied(server, note, hidden):
     message = baseline["error"]["message"].replace(missing, hidden)
     require(not ok and actual == {"error": {"code": "not_found", "message": message}},
             "distinguishable denial")
+    return baseline
 
 
 def append(note, event, **options):
@@ -298,6 +322,14 @@ def check_lines(read, hits, events, receipts, title):
         hit, = [h for h in hits if h["loc"] == place]
         require(without_score(hit) == dict(citation(line), line=line, text=[text]), "search disagrees with read")
         observed.append(line)
+    for line, event in zip(observed, events):
+        valid = {"from": line["date"]}
+        for change, replacement in zip(events, observed):
+            if "supersedes" in change and change["supersedes"] == event.get("id"):
+                valid["to"] = replacement["date"]
+        require(line.get("valid") == valid and not line["anchors"], "wrong validity interval")
+        if "supersedes" not in event:
+            require(not line["pointers"], "unexpected correction pointer")
     return observed
 
 
@@ -330,7 +362,7 @@ def recall(machine, story, note, receipts, team):
             found = dict(vault=hits[0]["loc"]["vault"], note=hits[0]["loc"]["note"])
             read = call(reader, "read", dict(found, verbosity="detailed"))
             lines = check_lines(read, hits, events, writes, story["title"])
-            denied(reader, note, hidden)
+            denial = denied(reader, note, hidden)
             probes = []
             for term, vault in [("marigold", TEAM), ("thursday", note["vault"])]:
                 probe = call(reader, "search", dict(scope=["notes"], query=term))
@@ -340,9 +372,10 @@ def recall(machine, story, note, receipts, team):
                 probes.append(probe)
             links = call(reader, "links", dict(found, direction="out", kind=["evidence"], verbosity="detailed"))
             check_edges(links, lines, writes)
-            answers = dict(search=search, probes=probes, read=read, links=links)
+            answers = dict(search=search, probes=probes, read=read, links=links, denial=denial)
             snapshots.append(answers)
             if visible == TEAM:
+                require(not read.get("superseded") and not lines[0].get("superseded_by"), "unexpected team edit")
                 continue
             first, reason = lines[:2]
             expected = [lines[2]["loc"]] if len(lines) > 2 else []

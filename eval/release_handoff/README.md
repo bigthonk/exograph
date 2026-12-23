@@ -61,10 +61,10 @@ SHA-256, original version and replay version.
 ## What a pass covers
 
 1. Install the native archive through its actual installer in a disposable
-   home and compare executable bytes. Run the [demo](../memory.md) with
-   `--json`, also with `--same-client` and with `--without-correction`.
-   Compare the whole replay and answer against the fixture. A build without
-   the demo command cannot pass.
+   home and compare executable bytes. Run the [demo](../memory.md) in
+   plain text and with `--json`, also with `--same-client` and with
+   `--without-correction`. Check the displayed answer and the whole JSON
+   replay against the fixture. A build without the demo command cannot pass.
 2. Replay the story through separate stdio processes. Start with Thursday
    and Scout's inference from the checklist. In a different team, Bob
    writes a Tuesday plan with the same title and path. Carol and Alice's
@@ -78,7 +78,7 @@ SHA-256, original version and replay version.
    reapply just the stale edit once. Check each writer's read-set against
    that session's actual reads. Any uncertain outcome fails the run.
 4. Restart with fresh readers. Check both edits, the replacement in both
-   directions, line hashes, locations, authors, provenance, write IDs and
+   directions, validity dates, line hashes, locations, authors, provenance, write IDs and
    checklist evidence. Stop all clients, copy only `exograph.toml` and
    the complete `vaults/` working trees to an empty root, remove the old
    one, run `sync --no-fetch` and require identical answers.
