@@ -191,6 +191,16 @@ fn one_command_adds_a_checkout_to_every_running_server() {
     let (list, _) = machine.json(&["repo", "list"], None);
     assert_eq!(list, json!({"repos": [added.clone()]}));
 
+    // `sync` has nothing to do beside a server, and says so.
+    let out = machine.run(&["sync"], None);
+    assert_eq!(out.status.code(), Some(1));
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(
+        said.contains("within seconds") && said.contains("every 90 seconds"),
+        "{said}"
+    );
+    assert!(said.contains("`status`"), "{said}");
+
     // Removed: gone from every session at its next call.
     let (removed, _) = machine.json(&["repo", "remove", &id], None);
     assert_eq!(removed, added);

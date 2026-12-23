@@ -974,9 +974,15 @@ fn run(command: Command) -> std::result::Result<ExitCode, Failure> {
         Command::Sync { root, fetch, repo } => {
             let root = open_root(root)?;
             let lease = Lease::try_acquire(&root)?.ok_or_else(|| {
-                Error::refused(
-                    "another exograph process is indexing this root; it holds index/lease.lock",
-                )
+                Error::refused(format!(
+                    "another exograph process is indexing this root (it holds \
+                     index/lease.lock), so nothing was synced here. If that is a running \
+                     server, there is no need to: it takes up a change of exograph.toml \
+                     within seconds and asks the remotes every {} seconds, and the `status` \
+                     tool says how far each repository is. If it is another `exograph sync`, \
+                     run this again when that has ended",
+                    root.config.poll_seconds
+                ))
             })?;
             let report = sync_all(&root, &lease, &SyncOptions { fetch, repo })?;
             print_json(&report_json(&report))?;

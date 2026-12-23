@@ -35,6 +35,12 @@ hand, in which the URL, the refs and the id had to be right.
    is renamed into place, under the root's write lock.
 7. **An entry that cannot be reached now is added all the same,** with a warning: a remote
    can be away. `status` says so until it answers.
+8. **`exograph sync` beside a running server still refuses, and says what to do.** The server
+   syncs by itself: a change of the file within seconds, the remotes at every poll. Having
+   the command ask the server and wait for its report was drafted and left out: it needs
+   requests and answers between processes, with every way either side can end in between, and
+   saves a wait of one poll at most. So a script that must know when a repository is indexed
+   asks `status`.
 
 ## Where to change it
 
