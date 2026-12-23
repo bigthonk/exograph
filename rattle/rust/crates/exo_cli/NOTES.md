@@ -366,8 +366,9 @@ which the skeleton never is.
       `--ref x` when the remote has only `refs/heads/a/x`, which no sync would index.
       Here that is said: `<url> has no ref x now`. The branch a checkout is on is asked
       about by its full name under the same rule, where the original takes that name
-      alone; they part only for an origin that has a branch literally named
-      `refs/heads/<name>` and none named `<name>`.
+      alone; they part only for an origin that has no branch `<name>` and has a
+      branch, a tag or another ref under `refs/` or `refs/remotes/` literally named
+      `refs/heads/<name>`.
     - With `NoRunner` (the Rattle build, and the skeleton) there is no git to look at a
       directory with: a path, or a `file://` URL of this machine, is refused with
       `git: this build of exograph cannot start another program`. The Rattle build asks a remote over http and https in process
