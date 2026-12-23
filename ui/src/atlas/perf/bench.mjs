@@ -29,6 +29,7 @@ import { cpus, freemem, loadavg, totalmem, release, platform, arch } from 'node:
 import { dirname, join, resolve } from 'node:path';
 
 import { chromium } from '@playwright/test';
+import { format } from 'prettier';
 
 import {
   REPO,
@@ -216,7 +217,15 @@ function truncation(page) {
       foldersNotLoaded: rows.filter((row) =>
         (row.getAttribute('aria-label') ?? '').includes(', not loaded, '),
       ).length,
-      error: document.querySelector('[role="alert"]')?.innerText ?? null,
+      // The alert's words, element by element: its message and its code are neighbours.
+      error: (() => {
+        const alert = document.querySelector('[role="alert"]');
+        if (!alert) return null;
+        const words = [];
+        const walker = document.createTreeWalker(alert, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) words.push(walker.currentNode.textContent.trim());
+        return words.filter(Boolean).join(' ');
+      })(),
     };
   });
 }
@@ -1092,6 +1101,7 @@ await browser.close();
 await proto?.close();
 await modules.close();
 mkdirSync(dirname(out), { recursive: true });
-writeFileSync(out, `${JSON.stringify(results, null, 2)}\n`);
+// As `npm run lint` wants a file under ui/.
+writeFileSync(out, await format(JSON.stringify(results), { parser: 'json', printWidth: 100 }));
 log(`results in ${out}; write-report.mjs turns them into RESULTS.md`);
 process.exit(failed ? 1 : 0);

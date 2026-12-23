@@ -285,7 +285,7 @@ describe('the report', () => {
       '| 1,000 | production | 3 | 399 of 600 | 396 of 600 (p95 0.0, most 0.0 px) |',
     );
     expect(text).toContain(
-      '| frame planned, painted and drawn by the browser at 0.7 (titles and edges) | 69 (590 in view) |',
+      '| frame planned, painted and drawn by the browser at 0.7 (titles and edges) | 69 (590 drawn) |',
     );
     expect(text).toContain(
       '| 1,000 | cold | 130 / 140 | 200 / 210 | 330 / 360 | 500 / 600 | 5 | 600 | 41 of 615 |',

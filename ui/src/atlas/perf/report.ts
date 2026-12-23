@@ -825,7 +825,7 @@ function profile(results: Results): string[] {
   const out: string[] = [
     '## Rendering profile',
     '',
-    "Read-only: the production functions, called in a browser on the largest vault's real listing (up to three times the cap, to show what lifting it would cost), with nothing else on the page and the camera on the middle of the island. Each figure is the mean, in milliseconds, of the runs that fit in 40 ms after one unmeasured run. “Drawn by the browser” reads one pixel back after the frame, which makes the browser finish drawing before the clock stops.",
+    "Read-only: the production functions, called in a browser on the largest vault's real listing (up to three times the cap, to show what lifting it would cost), with nothing else on the page and the camera on the middle of the island. Each figure is the mean, in milliseconds, of the runs that fit in 40 ms after one unmeasured run. Beside each frame is the number of notes it drew. “Drawn by the browser” reads one pixel back after the frame, which makes the browser finish drawing before the clock stops.",
     '',
   ];
   let any = false;
@@ -846,7 +846,7 @@ function profile(results: Results): string[] {
             const stage = scenario.stages?.find((s) => s.stage === name && s.notes === count);
             if (!stage) return 'n/a';
             return name.startsWith('frame')
-              ? `${ms(stage.ms)} (${int(stage.out)} in view)`
+              ? `${ms(stage.ms)} (${int(stage.out)} drawn)`
               : ms(stage.ms);
           }),
         ]),

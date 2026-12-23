@@ -25,8 +25,8 @@ node src/atlas/perf/write-report.mjs
 ```
 
 The benchmark needs the Chromium that `npx playwright install chromium` fetches. It
-writes its roots under `TMPDIR`, removes them afterwards, and takes about ten minutes
-for the two default sizes.
+writes its roots under `TMPDIR`, removes them afterwards, and takes about a quarter of
+an hour for the two default sizes.
 
 | Option               | Meaning                                                                   |
 | -------------------- | ------------------------------------------------------------------------- |
@@ -95,7 +95,8 @@ untouched, and changes three things around them:
   arrived. A listing the server ends with `cursor_expired` starts again behind what is
   shown; a vault that keeps changing keeps what it has and says its notes may be out of
   date. The page looks for changes on a timer, with one request while nothing has
-  changed, and merges what it finds into what is shown.
+  changed and a vault of more than one page is held, and merges what it finds into what
+  is shown.
 - **Stable layout** (`stable-layout.ts`). A note's place comes from its own path and its
   folder's capacity, not from its rank, so pages arriving and notes being written move
   no note that is drawn. A reload gives one arrangement for one set of notes.

@@ -1,0 +1,1945 @@
+{
+  "schema": 1,
+  "date": "2026-12-23T08:24:23.417Z",
+  "revision": {
+    "commit": "3257c971a6ded7fd19ed2b13f574bc1f23a05b69",
+    "dirty": false
+  },
+  "binary": "exograph 0.1.0",
+  "browser": "Chromium 161.0.8219.4 (headless)",
+  "machine": {
+    "cpu": "AMD EPYC 9R14",
+    "cores": 64,
+    "memoryGb": 246,
+    "freeMemoryGb": 199,
+    "os": "linux 7.0.0 x64",
+    "loadAverage": [45.2, 77.2, 90.7]
+  },
+  "options": {
+    "samples": 5,
+    "warm": 10,
+    "clients": 3,
+    "writeEveryMs": 400,
+    "viewport": "1440x900",
+    "memoryCap": 2000,
+    "scenarios": ["open", "link", "switch", "frames", "profile", "prototype", "write", "concurrent"]
+  },
+  "sizes": [
+    {
+      "notes": 1000,
+      "lines": 4000,
+      "sources": 48,
+      "vaults": [
+        {
+          "id": "org",
+          "notes": 100
+        },
+        {
+          "id": "person/ada",
+          "notes": 100
+        },
+        {
+          "id": "team/payments",
+          "notes": 200
+        },
+        {
+          "id": "team/platform",
+          "notes": 600
+        }
+      ],
+      "bigVault": {
+        "id": "team/platform",
+        "notes": 600,
+        "folders": [
+          {
+            "path": "decisions",
+            "notes": 180
+          },
+          {
+            "path": "services",
+            "notes": 120
+          },
+          {
+            "path": "incidents",
+            "notes": 90
+          },
+          {
+            "path": "runbooks",
+            "notes": 60
+          },
+          {
+            "path": "projects",
+            "notes": 60
+          },
+          {
+            "path": "people",
+            "notes": 36
+          },
+          {
+            "path": "glossary",
+            "notes": 30
+          },
+          {
+            "path": "research",
+            "notes": 18
+          },
+          {
+            "path": "",
+            "notes": 6
+          }
+        ]
+      },
+      "seed": {
+        "files": 1048,
+        "writeMs": 32,
+        "syncMs": 75,
+        "vaultBytes": 578959,
+        "indexBytes": 619133
+      },
+      "scenarios": {
+        "open": {
+          "cold": {
+            "shell": {
+              "n": 5,
+              "p50": 381.5999999977648,
+              "p95": 384.20000000298023,
+              "min": 377.69999999925494,
+              "max": 384.20000000298023
+            },
+            "text": {
+              "n": 5,
+              "p50": 416.80000000074506,
+              "p95": 420.3999999985099,
+              "min": 415.4000000022352,
+              "max": 420.3999999985099
+            },
+            "fit": {
+              "n": 5,
+              "p50": 409,
+              "p95": 412.5999999977648,
+              "min": 408.1000000014901,
+              "max": 412.5999999977648
+            }
+          },
+          "warm": {
+            "shell": {
+              "n": 10,
+              "p50": 344.5,
+              "p95": 345.69999999925494,
+              "min": 339.4000000022352,
+              "max": 345.69999999925494
+            },
+            "text": {
+              "n": 10,
+              "p50": 368.3999999985099,
+              "p95": 382.5,
+              "min": 362.70000000298023,
+              "max": 382.5
+            },
+            "fit": {
+              "n": 10,
+              "p50": 361.8999999985099,
+              "p95": 377.1000000014901,
+              "min": 356.20000000298023,
+              "max": 377.1000000014901
+            }
+          }
+        },
+        "link": {
+          "note": "decisions/note-000000.md",
+          "held": 1000,
+          "cold": {
+            "text": {
+              "n": 5,
+              "p50": 420.19999999925494,
+              "p95": 432.0999999977648,
+              "min": 414.1000000014901,
+              "max": 432.0999999977648
+            },
+            "panel": {
+              "n": 5,
+              "p50": 537.5,
+              "p95": 544.0999999977648,
+              "min": 523.1999999992549,
+              "max": 544.0999999977648
+            },
+            "drawn": {
+              "n": 5,
+              "p50": 524.5,
+              "p95": 532.1999999992549,
+              "min": 515.1999999992549,
+              "max": 532.1999999992549
+            },
+            "settled": {
+              "n": 5,
+              "p50": 723.4000000022352,
+              "p95": 730.8000000007451,
+              "min": 711.1000000014901,
+              "max": 730.8000000007451
+            },
+            "answers": {
+              "n": 5,
+              "p50": 217.69999999925494,
+              "p95": 226.80000000074506,
+              "min": 194.30000000447035,
+              "max": 226.80000000074506
+            },
+            "requests": 8,
+            "bytes": 1175396
+          },
+          "warm": {
+            "text": {
+              "n": 10,
+              "p50": 392.69999999925494,
+              "p95": 411.70000000298023,
+              "min": 374.8999999985099,
+              "max": 411.70000000298023
+            },
+            "panel": {
+              "n": 10,
+              "p50": 504.1000000014901,
+              "p95": 521.1000000014901,
+              "min": 486,
+              "max": 521.1000000014901
+            },
+            "drawn": {
+              "n": 10,
+              "p50": 494.69999999925494,
+              "p95": 512.9000000022352,
+              "min": 474.3999999985099,
+              "max": 512.9000000022352
+            },
+            "settled": {
+              "n": 10,
+              "p50": 680.7999999970198,
+              "p95": 706.1000000014901,
+              "min": 670.0999999977648,
+              "max": 706.1000000014901
+            },
+            "answers": {
+              "n": 10,
+              "p50": 203.19999999925494,
+              "p95": 250.79999999701977,
+              "min": 192.80000000074506,
+              "max": 250.79999999701977
+            },
+            "requests": 7,
+            "bytes": 1067337
+          },
+          "heapMb": {
+            "n": 10,
+            "p50": 12.77923583984375,
+            "p95": 12.77923583984375,
+            "min": 12.77923583984375,
+            "max": 12.77923583984375
+          },
+          "truncation": {
+            "held": 1000,
+            "summary": "1,000 of 1,000 notes loaded",
+            "notices": [],
+            "vaults": [
+              "agent/ada-assistant, 0 notes",
+              "org, 100 notes",
+              "person/ada, 100 notes",
+              "team/payments, 200 notes",
+              "team/platform, 600 notes"
+            ],
+            "foldersNotLoaded": 0,
+            "error": null
+          }
+        },
+        "switch": {
+          "rounds": 11,
+          "first": [
+            {
+              "vault": "team/platform",
+              "ms": 140.69999999925494,
+              "requests": 3,
+              "held": 600
+            },
+            {
+              "vault": "team/payments",
+              "ms": 65.09999999776483,
+              "requests": 1,
+              "held": 800
+            }
+          ],
+          "repeat": {
+            "ms": {
+              "n": 20,
+              "p50": 1.800000000745058,
+              "p95": 2.300000000745058,
+              "min": 1.5999999977648258,
+              "max": 2.300000000745058
+            },
+            "requests": {
+              "n": 20,
+              "p50": 0,
+              "p95": 0,
+              "min": 0,
+              "max": 0
+            }
+          },
+          "heldAfter": 800,
+          "truncation": {
+            "held": 800,
+            "summary": "800 of 1,000 notes loaded",
+            "notices": [],
+            "vaults": [
+              "agent/ada-assistant, 0 notes",
+              "org, 100 notes",
+              "person/ada, 100 notes",
+              "team/payments, 200 notes",
+              "team/platform, 600 notes"
+            ],
+            "foldersNotLoaded": 0,
+            "error": null
+          }
+        },
+        "frames": {
+          "budgetMs": 16.7,
+          "levels": [
+            {
+              "label": "fit view, below 0.35: islands",
+              "zoom": 0.16,
+              "held": 1000,
+              "all": {
+                "n": 222,
+                "p50": 0.2,
+                "p95": 0.3,
+                "min": 0.1,
+                "max": 0.7
+              },
+              "crisp": {
+                "n": 222,
+                "p50": 0.2,
+                "p95": 0.3,
+                "min": 0.1,
+                "max": 0.7
+              },
+              "interval": {
+                "n": 424,
+                "p50": 16.7,
+                "p95": 16.7,
+                "min": 16.6,
+                "max": 16.8
+              }
+            },
+            {
+              "label": "0.35 to 0.70: discs",
+              "zoom": 0.5,
+              "held": 1000,
+              "all": {
+                "n": 229,
+                "p50": 0.9,
+                "p95": 1.4,
+                "min": 0.6,
+                "max": 2
+              },
+              "crisp": {
+                "n": 229,
+                "p50": 0.9,
+                "p95": 1.4,
+                "min": 0.6,
+                "max": 2
+              },
+              "interval": {
+                "n": 440,
+                "p50": 16.7,
+                "p95": 16.8,
+                "min": 16.5,
+                "max": 50.1
+              }
+            },
+            {
+              "label": "0.70 to 1.20: titles and edges",
+              "zoom": 0.97,
+              "held": 1000,
+              "all": {
+                "n": 220,
+                "p50": 1.3,
+                "p95": 1.5,
+                "min": 0.9,
+                "max": 2.1
+              },
+              "crisp": {
+                "n": 220,
+                "p50": 1.3,
+                "p95": 1.5,
+                "min": 0.9,
+                "max": 2.1
+              },
+              "interval": {
+                "n": 616,
+                "p50": 16.7,
+                "p95": 50,
+                "min": 16.5,
+                "max": 66.6
+              }
+            },
+            {
+              "label": "above 1.20: glyphs",
+              "zoom": 1.52,
+              "held": 1000,
+              "all": {
+                "n": 220,
+                "p50": 1.3,
+                "p95": 1.5,
+                "min": 1.1,
+                "max": 2.2
+              },
+              "crisp": {
+                "n": 220,
+                "p50": 1.3,
+                "p95": 1.5,
+                "min": 1.1,
+                "max": 2.2
+              },
+              "interval": {
+                "n": 630,
+                "p50": 16.7,
+                "p95": 50,
+                "min": 16.5,
+                "max": 66.7
+              }
+            }
+          ]
+        },
+        "profile": {
+          "vault": "team/platform",
+          "notes": 600,
+          "pages": 3,
+          "pageMs": {
+            "n": 3,
+            "p50": 35.9,
+            "p95": 44.8,
+            "min": 34.5,
+            "max": 44.8
+          },
+          "stages": [
+            {
+              "stage": "islands laid out (buildWorld)",
+              "notes": 600,
+              "ms": 0.109,
+              "runs": 368,
+              "out": 5
+            },
+            {
+              "stage": "scene built, production layout (buildScene)",
+              "notes": 600,
+              "ms": 1.929,
+              "runs": 21,
+              "out": 600
+            },
+            {
+              "stage": "scene built, prototype stable layout",
+              "notes": 600,
+              "ms": 1.752,
+              "runs": 23,
+              "out": 600
+            },
+            {
+              "stage": "tree rows, every folder open (treeRows)",
+              "notes": 600,
+              "ms": 0.191,
+              "runs": 211,
+              "out": 613
+            },
+            {
+              "stage": "frame planned at 0.2 (islands only)",
+              "notes": 600,
+              "ms": 0.004,
+              "runs": 500,
+              "out": 0
+            },
+            {
+              "stage": "frame planned and painted at 0.2 (islands only)",
+              "notes": 600,
+              "ms": 1.255,
+              "runs": 374,
+              "out": 0
+            },
+            {
+              "stage": "frame planned, painted and drawn by the browser at 0.2 (islands only)",
+              "notes": 600,
+              "ms": 1.224,
+              "runs": 33,
+              "out": 0
+            },
+            {
+              "stage": "frame planned at 0.35 (discs)",
+              "notes": 600,
+              "ms": 0.152,
+              "runs": 264,
+              "out": 600
+            },
+            {
+              "stage": "frame planned and painted at 0.35 (discs)",
+              "notes": 600,
+              "ms": 0.482,
+              "runs": 83,
+              "out": 600
+            },
+            {
+              "stage": "frame planned, painted and drawn by the browser at 0.35 (discs)",
+              "notes": 600,
+              "ms": 6.967,
+              "runs": 6,
+              "out": 600
+            },
+            {
+              "stage": "frame planned at 0.7 (titles and edges)",
+              "notes": 600,
+              "ms": 0.79,
+              "runs": 51,
+              "out": 600
+            },
+            {
+              "stage": "frame planned and painted at 0.7 (titles and edges)",
+              "notes": 600,
+              "ms": 1.386,
+              "runs": 29,
+              "out": 600
+            },
+            {
+              "stage": "frame planned, painted and drawn by the browser at 0.7 (titles and edges)",
+              "notes": 600,
+              "ms": 65.2,
+              "runs": 1,
+              "out": 600
+            },
+            {
+              "stage": "frame planned at 1.21 (glyphs)",
+              "notes": 600,
+              "ms": 0.777,
+              "runs": 52,
+              "out": 519
+            },
+            {
+              "stage": "frame planned and painted at 1.21 (glyphs)",
+              "notes": 600,
+              "ms": 1.656,
+              "runs": 25,
+              "out": 519
+            },
+            {
+              "stage": "frame planned, painted and drawn by the browser at 1.21 (glyphs)",
+              "notes": 600,
+              "ms": 137.5,
+              "runs": 1,
+              "out": 519
+            }
+          ]
+        },
+        "prototype": {
+          "held": 600,
+          "cold": {
+            "text": {
+              "n": 5,
+              "p50": 116.39999999850988,
+              "p95": 139.80000000074506,
+              "min": 109.69999999925494,
+              "max": 139.80000000074506
+            },
+            "firstNotes": {
+              "n": 5,
+              "p50": 157.69999999925494,
+              "p95": 182.19999999925494,
+              "min": 149.40000000223517,
+              "max": 182.19999999925494
+            },
+            "allNotes": {
+              "n": 5,
+              "p50": 304.20000000298023,
+              "p95": 316.5,
+              "min": 280.9000000022352,
+              "max": 316.5
+            },
+            "answers": {
+              "n": 5,
+              "p50": 183.90000000596046,
+              "p95": 202.29999999701977,
+              "min": 179.59999999776483,
+              "max": 202.29999999701977
+            },
+            "requests": 5
+          },
+          "warm": {
+            "text": {
+              "n": 10,
+              "p50": 79.89999999850988,
+              "p95": 94.5,
+              "min": 75.39999999850988,
+              "max": 94.5
+            },
+            "firstNotes": {
+              "n": 10,
+              "p50": 113.29999999701977,
+              "p95": 127.19999999925494,
+              "min": 111.60000000149012,
+              "max": 127.19999999925494
+            },
+            "allNotes": {
+              "n": 10,
+              "p50": 222.5,
+              "p95": 237.89999999850988,
+              "min": 211.40000000223517,
+              "max": 237.89999999850988
+            },
+            "answers": {
+              "n": 10,
+              "p50": 154.80000000074506,
+              "p95": 170.6000000089407,
+              "min": 150.5000000037253,
+              "max": 170.6000000089407
+            },
+            "requests": 5
+          },
+          "status": "team/platform: 600 of 600 notes shown.",
+          "rows": {
+            "listed": 614,
+            "inDocument": 41
+          }
+        },
+        "write": {
+          "writeMs": {
+            "n": 2,
+            "p50": 8.64,
+            "p95": 9.26,
+            "min": 8.64,
+            "max": 9.26
+          },
+          "listing": {
+            "pages": 3,
+            "steadyMs": {
+              "n": 5,
+              "p50": 113.88,
+              "p95": 140.28,
+              "min": 112.27,
+              "max": 140.28
+            },
+            "pageMs": {
+              "n": 15,
+              "p50": 28.64,
+              "p95": 34.73,
+              "min": 27.83,
+              "max": 34.73
+            },
+            "overviewMs": {
+              "n": 5,
+              "p50": 24.74,
+              "p95": 39.98,
+              "min": 23.88,
+              "max": 39.98
+            },
+            "afterWrite": {
+              "firstPageMs": 65.18,
+              "slowPageMs": {
+                "n": 23,
+                "p50": 64.61,
+                "p95": 66.47,
+                "min": 61.82,
+                "max": 67.16
+              },
+              "recoveredAfterMs": 3809
+            }
+          },
+          "openPage": {
+            "vaultBefore": "team/platform, 600 notes",
+            "vaultAfter3s": "team/platform, 600 notes",
+            "vaultAfterReload": "team/platform, 601 notes",
+            "shownWithoutReload": false,
+            "reloadPanelMs": 605.0999999977648
+          },
+          "moved": {
+            "sortsFirst": {
+              "production": {
+                "compared": 600,
+                "moved": 104,
+                "movedOffPlace": 104,
+                "median": 0,
+                "p95": 215.1,
+                "max": 386.9,
+                "added": 1,
+                "removed": 0
+              },
+              "prototype": {
+                "compared": 600,
+                "moved": 0,
+                "movedOffPlace": 0,
+                "median": 0,
+                "p95": 0,
+                "max": 0,
+                "added": 1,
+                "removed": 0
+              },
+              "prototypeReloaded": {
+                "compared": 600,
+                "moved": 5,
+                "movedOffPlace": 5,
+                "median": 0,
+                "p95": 0,
+                "max": 223.8,
+                "added": 1,
+                "removed": 0
+              }
+            },
+            "sortsLast": {
+              "production": {
+                "compared": 601,
+                "moved": 0,
+                "movedOffPlace": 0,
+                "median": 0.1,
+                "p95": 0.1,
+                "max": 0.1,
+                "added": 1,
+                "removed": 0
+              },
+              "prototype": {
+                "compared": 601,
+                "moved": 0,
+                "movedOffPlace": 0,
+                "median": 0,
+                "p95": 0,
+                "max": 0,
+                "added": 1,
+                "removed": 0
+              },
+              "prototypeReloaded": {
+                "compared": 601,
+                "moved": 0,
+                "movedOffPlace": 0,
+                "median": 0,
+                "p95": 0,
+                "max": 0,
+                "added": 1,
+                "removed": 0
+              }
+            }
+          },
+          "pageByPage": {
+            "production": {
+              "steps": 2,
+              "notes": 600,
+              "movedAtLeastOnce": 399,
+              "worstStep": {
+                "compared": 400,
+                "moved": 396,
+                "movedOffPlace": 396,
+                "median": 357,
+                "p95": 724,
+                "max": 906.6,
+                "added": 200,
+                "removed": 0
+              }
+            },
+            "prototype": {
+              "steps": 2,
+              "notes": 600,
+              "movedAtLeastOnce": 0,
+              "worstStep": {
+                "compared": 200,
+                "moved": 0,
+                "movedOffPlace": 0,
+                "median": 0,
+                "p95": 0,
+                "max": 0,
+                "added": 200,
+                "removed": 0
+              }
+            }
+          },
+          "prototype": {
+            "pollSeconds": 2,
+            "shownAfterMs": 1386
+          }
+        },
+        "concurrent": {
+          "clients": 3,
+          "writeEveryMs": 400,
+          "writtenTo": "person/ada",
+          "readersOnly": {
+            "loads": 15,
+            "outcomes": {
+              "complete": 15
+            },
+            "panel": {
+              "n": 15,
+              "p50": 562.4000000022352,
+              "p95": 674.8000000007451,
+              "min": 532.8999999985099,
+              "max": 674.8000000007451
+            },
+            "settled": {
+              "n": 15,
+              "p50": 771.1999999992549,
+              "p95": 981.5,
+              "min": 720.3999999985099,
+              "max": 981.5
+            },
+            "requests": {
+              "n": 15,
+              "p50": 8,
+              "p95": 9,
+              "min": 8,
+              "max": 9
+            },
+            "details": []
+          },
+          "withWriter": {
+            "loads": 15,
+            "outcomes": {
+              "complete": 8,
+              "restarted": 7
+            },
+            "panel": {
+              "n": 15,
+              "p50": 823.6000000014901,
+              "p95": 982.1999999992549,
+              "min": 689,
+              "max": 982.1999999992549
+            },
+            "settled": {
+              "n": 15,
+              "p50": 1223.699999999255,
+              "p95": 1444.5999999977648,
+              "min": 949.5,
+              "max": 1444.5999999977648
+            },
+            "requests": {
+              "n": 15,
+              "p50": 9,
+              "p95": 13,
+              "min": 8,
+              "max": 13
+            },
+            "details": []
+          },
+          "writer": {
+            "writes": 45,
+            "refused": 0,
+            "refusals": [],
+            "ms": {
+              "n": 45,
+              "p50": 3.19,
+              "p95": 5.14,
+              "min": 2.53,
+              "max": 9.72
+            }
+          },
+          "prototype": {
+            "loads": 5,
+            "outcomes": {
+              "complete": 3,
+              "restarted": 2
+            },
+            "firstNotes": {
+              "n": 5,
+              "p50": 212.80000000074506,
+              "p95": 277.30000000074506,
+              "min": 207.80000000074506,
+              "max": 277.30000000074506
+            },
+            "ready": {
+              "n": 5,
+              "p50": 574.0999999977648,
+              "p95": 670.5,
+              "min": 484.8999999985099,
+              "max": 670.5
+            },
+            "restarts": {
+              "n": 5,
+              "p50": 0,
+              "p95": 1,
+              "min": 0,
+              "max": 1
+            },
+            "held": 603
+          }
+        }
+      }
+    },
+    {
+      "notes": 10000,
+      "lines": 40000,
+      "sources": 48,
+      "vaults": [
+        {
+          "id": "org",
+          "notes": 1000
+        },
+        {
+          "id": "person/ada",
+          "notes": 1000
+        },
+        {
+          "id": "team/payments",
+          "notes": 2000
+        },
+        {
+          "id": "team/platform",
+          "notes": 6000
+        }
+      ],
+      "bigVault": {
+        "id": "team/platform",
+        "notes": 6000,
+        "folders": [
+          {
+            "path": "decisions",
+            "notes": 1800
+          },
+          {
+            "path": "services",
+            "notes": 1200
+          },
+          {
+            "path": "incidents",
+            "notes": 900
+          },
+          {
+            "path": "runbooks",
+            "notes": 600
+          },
+          {
+            "path": "projects",
+            "notes": 600
+          },
+          {
+            "path": "people",
+            "notes": 360
+          },
+          {
+            "path": "glossary",
+            "notes": 300
+          },
+          {
+            "path": "research",
+            "notes": 180
+          },
+          {
+            "path": "",
+            "notes": 60
+          }
+        ]
+      },
+      "seed": {
+        "files": 10048,
+        "writeMs": 256,
+        "syncMs": 741,
+        "vaultBytes": 5793706,
+        "indexBytes": 6084624
+      },
+      "scenarios": {
+        "open": {
+          "cold": {
+            "shell": {
+              "n": 5,
+              "p50": 395.5,
+              "p95": 406.69999999925494,
+              "min": 381.5,
+              "max": 406.69999999925494
+            },
+            "text": {
+              "n": 5,
+              "p50": 636,
+              "p95": 684.8999999985099,
+              "min": 635.5999999977648,
+              "max": 684.8999999985099
+            },
+            "fit": {
+              "n": 5,
+              "p50": 629.7000000029802,
+              "p95": 677.1999999992549,
+              "min": 629.0999999977648,
+              "max": 677.1999999992549
+            }
+          },
+          "warm": {
+            "shell": {
+              "n": 10,
+              "p50": 344.5,
+              "p95": 362.80000000074506,
+              "min": 341.69999999925494,
+              "max": 362.80000000074506
+            },
+            "text": {
+              "n": 10,
+              "p50": 594.7000000029802,
+              "p95": 614.5,
+              "min": 577.5999999977648,
+              "max": 614.5
+            },
+            "fit": {
+              "n": 10,
+              "p50": 590,
+              "p95": 609.6999999992549,
+              "min": 573,
+              "max": 609.6999999992549
+            }
+          }
+        },
+        "link": {
+          "note": "decisions/note-000000.md",
+          "held": 2000,
+          "cold": {
+            "text": {
+              "n": 5,
+              "p50": 675.4000000022352,
+              "p95": 728.3000000007451,
+              "min": 643.5,
+              "max": 728.3000000007451
+            },
+            "panel": {
+              "n": 5,
+              "p50": 3928.800000000745,
+              "p95": 4089.2000000029802,
+              "min": 3753.599999997765,
+              "max": 4089.2000000029802
+            },
+            "drawn": {
+              "n": 5,
+              "p50": 3853,
+              "p95": 4009.7000000029802,
+              "min": 3668.800000000745,
+              "max": 4009.7000000029802
+            },
+            "settled": {
+              "n": 5,
+              "p50": 3853,
+              "p95": 4009.7000000029802,
+              "min": 3668.800000000745,
+              "max": 4009.7000000029802
+            },
+            "answers": {
+              "n": 5,
+              "p50": 3337.400000002235,
+              "p95": 3482.8999999947846,
+              "min": 3185.89999999851,
+              "max": 3482.8999999947846
+            },
+            "requests": 11,
+            "bytes": 2378840
+          },
+          "warm": {
+            "text": {
+              "n": 10,
+              "p50": 623.0999999977648,
+              "p95": 704.2999999970198,
+              "min": 597.5,
+              "max": 704.2999999970198
+            },
+            "panel": {
+              "n": 10,
+              "p50": 3188.89999999851,
+              "p95": 3325.199999999255,
+              "min": 3075.60000000149,
+              "max": 3325.199999999255
+            },
+            "drawn": {
+              "n": 10,
+              "p50": 3126.300000000745,
+              "p95": 3251.7999999970198,
+              "min": 3023.10000000149,
+              "max": 3251.7999999970198
+            },
+            "settled": {
+              "n": 10,
+              "p50": 3126.300000000745,
+              "p95": 3251.7999999970198,
+              "min": 3023.10000000149,
+              "max": 3251.7999999970198
+            },
+            "answers": {
+              "n": 10,
+              "p50": 2647.900000002235,
+              "p95": 2773.39999999851,
+              "min": 2609.10000000149,
+              "max": 2773.39999999851
+            },
+            "requests": 11,
+            "bytes": 2378840
+          },
+          "heapMb": {
+            "n": 10,
+            "p50": 61.03515625,
+            "p95": 61.03515625,
+            "min": 61.03515625,
+            "max": 61.03515625
+          },
+          "truncation": {
+            "held": 2000,
+            "summary": "2,000 of 10,000 notes loaded",
+            "notices": [
+              "team/platform has 6,000 notes; 2,000 are drawn. Pick a folder in Filters to draw the rest; notes at the vault's top that are not drawn can be found with Search.",
+              "8,000 notes are not drawn, to keep the map fast. Focus a vault to draw its notes."
+            ],
+            "vaults": [
+              "agent/ada-assistant, 0 notes",
+              "org, 1,000 notes",
+              "person/ada, 1,000 notes",
+              "team/payments, 2,000 notes",
+              "team/platform, 6,000 notes"
+            ],
+            "foldersNotLoaded": 6,
+            "error": null
+          },
+          "beyondCap": {
+            "note": "services/note-000001.md",
+            "shown": false,
+            "held": 2000,
+            "settled": 3015.800000000745,
+            "truncation": {
+              "held": 2000,
+              "summary": "2,000 of 10,000 notes loaded",
+              "notices": [
+                "team/platform has 6,000 notes; 2,000 are drawn. Pick a folder in Filters to draw the rest; notes at the vault's top that are not drawn can be found with Search.",
+                "8,000 notes are not drawn, to keep the map fast. Focus a vault to draw its notes."
+              ],
+              "vaults": [
+                "agent/ada-assistant, 0 notes",
+                "org, 1,000 notes",
+                "person/ada, 1,000 notes",
+                "team/payments, 2,000 notes",
+                "team/platform, 6,000 notes"
+              ],
+              "foldersNotLoaded": 6,
+              "error": null
+            }
+          }
+        },
+        "switch": {
+          "rounds": 11,
+          "first": [
+            {
+              "vault": "team/platform",
+              "ms": 2479.699999999255,
+              "requests": 10,
+              "held": 2000
+            },
+            {
+              "vault": "team/payments",
+              "ms": 271.30000000074506,
+              "requests": 1,
+              "held": 2000
+            }
+          ],
+          "repeat": {
+            "ms": {
+              "n": 20,
+              "p50": 1.800000000745058,
+              "p95": 12.699999999254942,
+              "min": 1.3999999985098839,
+              "max": 12.800000000745058
+            },
+            "requests": {
+              "n": 20,
+              "p50": 0,
+              "p95": 0,
+              "min": 0,
+              "max": 0
+            }
+          },
+          "heldAfter": 2000,
+          "truncation": {
+            "held": 2000,
+            "summary": "2,000 of 10,000 notes loaded",
+            "notices": [
+              "team/platform has 6,000 notes; 2,000 are drawn. Pick a folder in Filters to draw the rest; notes at the vault's top that are not drawn can be found with Search.",
+              "team/payments has 2,000 notes; 0 are drawn. Pick a folder in Filters to draw the rest; notes at the vault's top that are not drawn can be found with Search.",
+              "8,000 notes are not drawn, to keep the map fast. Focus a vault to draw its notes."
+            ],
+            "vaults": [
+              "agent/ada-assistant, 0 notes",
+              "org, 1,000 notes",
+              "person/ada, 1,000 notes",
+              "team/payments, 2,000 notes",
+              "team/platform, 6,000 notes"
+            ],
+            "foldersNotLoaded": 0,
+            "error": null
+          }
+        },
+        "frames": {
+          "budgetMs": 16.7,
+          "levels": [
+            {
+              "label": "fit view, below 0.35: islands",
+              "zoom": 0.15,
+              "held": 2000,
+              "all": {
+                "n": 250,
+                "p50": 0.2,
+                "p95": 0.3,
+                "min": 0,
+                "max": 0.4
+              },
+              "crisp": {
+                "n": 250,
+                "p50": 0.2,
+                "p95": 0.2,
+                "min": 0,
+                "max": 0.3
+              },
+              "interval": {
+                "n": 461,
+                "p50": 16.7,
+                "p95": 16.8,
+                "min": 16.5,
+                "max": 33.4
+              }
+            },
+            {
+              "label": "0.35 to 0.70: discs",
+              "zoom": 0.57,
+              "held": 2000,
+              "all": {
+                "n": 222,
+                "p50": 1.9,
+                "p95": 2.8,
+                "min": 1.5,
+                "max": 7.1
+              },
+              "crisp": {
+                "n": 222,
+                "p50": 1.9,
+                "p95": 2.7,
+                "min": 1.5,
+                "max": 7.1
+              },
+              "interval": {
+                "n": 648,
+                "p50": 16.7,
+                "p95": 66.7,
+                "min": 16.5,
+                "max": 116.7
+              }
+            },
+            {
+              "label": "0.70 to 1.20: titles and edges",
+              "zoom": 1.12,
+              "held": 2000,
+              "all": {
+                "n": 216,
+                "p50": 2,
+                "p95": 2.5,
+                "min": 0,
+                "max": 21.8
+              },
+              "crisp": {
+                "n": 213,
+                "p50": 2,
+                "p95": 2.5,
+                "min": 1.5,
+                "max": 9.3
+              },
+              "interval": {
+                "n": 609,
+                "p50": 16.7,
+                "p95": 33.4,
+                "min": 16.5,
+                "max": 100.1
+              }
+            },
+            {
+              "label": "above 1.20: glyphs",
+              "zoom": 1.75,
+              "held": 2000,
+              "all": {
+                "n": 222,
+                "p50": 1.9,
+                "p95": 2.2,
+                "min": 1.4,
+                "max": 2.5
+              },
+              "crisp": {
+                "n": 222,
+                "p50": 1.9,
+                "p95": 2.2,
+                "min": 1.4,
+                "max": 2.5
+              },
+              "interval": {
+                "n": 583,
+                "p50": 16.7,
+                "p95": 16.8,
+                "min": 16.5,
+                "max": 66.7
+              }
+            }
+          ]
+        },
+        "profile": {
+          "vault": "team/platform",
+          "notes": 6000,
+          "pages": 30,
+          "pageMs": {
+            "n": 30,
+            "p50": 236.3,
+            "p95": 240.5,
+            "min": 234.7,
+            "max": 240.9
+          },
+          "stages": [
+            {
+              "stage": "islands laid out (buildWorld)",
+              "notes": 1000,
+              "ms": 0.089,
+              "runs": 447,
+              "out": 5
+            },
+            {
+              "stage": "scene built, production layout (buildScene)",
+              "notes": 1000,
+              "ms": 2.441,
+              "runs": 17,
+              "out": 1000
+            },
+            {
+              "stage": "scene built, prototype stable layout",
+              "notes": 1000,
+              "ms": 6.8,
+              "runs": 6,
+              "out": 1000
+            },
+            {
+              "stage": "tree rows, every folder open (treeRows)",
+              "notes": 1000,
+              "ms": 0.276,
+              "runs": 145,
+              "out": 1006
+            },
+            {
+              "stage": "frame planned at 0.2 (islands only)",
+              "notes": 1000,
+              "ms": 0.003,
+              "runs": 500,
+              "out": 0
+            },
+            {
+              "stage": "frame planned and painted at 0.2 (islands only)",
+              "notes": 1000,
+              "ms": 2.024,
+              "runs": 374,
+              "out": 0
+            },
+            {
+              "stage": "frame planned, painted and drawn by the browser at 0.2 (islands only)",
+              "notes": 1000,
+              "ms": 2.02,
+              "runs": 20,
+              "out": 0
+            },
+            {
+              "stage": "frame planned at 0.35 (discs)",
+              "notes": 1000,
+              "ms": 0.194,
+              "runs": 206,
+              "out": 1000
+            },
+            {
+              "stage": "frame planned and painted at 0.35 (discs)",
+              "notes": 1000,
+              "ms": 0.62,
+              "runs": 65,
+              "out": 1000
+            },
+            {
+              "stage": "frame planned, painted and drawn by the browser at 0.35 (discs)",
+              "notes": 1000,
+              "ms": 8.62,
+              "runs": 5,
+              "out": 1000
+            },
+            {
+              "stage": "frame planned at 0.7 (titles and edges)",
+              "notes": 1000,
+              "ms": 1.013,
+              "runs": 40,
+              "out": 957
+            },
+            {
+              "stage": "frame planned and painted at 0.7 (titles and edges)",
+              "notes": 1000,
+              "ms": 1.468,
+              "runs": 28,
+              "out": 957
+            },
+            {
+              "stage": "frame planned, painted and drawn by the browser at 0.7 (titles and edges)",
+              "notes": 1000,
+              "ms": 60,
+              "runs": 1,
+              "out": 957
+            },
+            {
+              "stage": "frame planned at 1.21 (glyphs)",
+              "notes": 1000,
+              "ms": 0.855,
+              "runs": 47,
+              "out": 664
+            },
+            {
+              "stage": "frame planned and painted at 1.21 (glyphs)",
+              "notes": 1000,
+              "ms": 82.104,
+              "runs": 24,
+              "out": 664
+            },
+            {
+              "stage": "frame planned, painted and drawn by the browser at 1.21 (glyphs)",
+              "notes": 1000,
+              "ms": 78.3,
+              "runs": 1,
+              "out": 664
+            },
+            {
+              "stage": "islands laid out (buildWorld)",
+              "notes": 2000,
+              "ms": 0.087,
+              "runs": 458,
+              "out": 5
+            },
+            {
+              "stage": "scene built, production layout (buildScene)",
+              "notes": 2000,
+              "ms": 5.113,
+              "runs": 8,
+              "out": 2000
+            },
+            {
+              "stage": "scene built, prototype stable layout",
+              "notes": 2000,
+              "ms": 8.46,
+              "runs": 5,
+              "out": 2000
+            },
+            {
+              "stage": "tree rows, every folder open (treeRows)",
+              "notes": 2000,
+              "ms": 0.532,
+              "runs": 76,
+              "out": 2007
+            },
+            {
+              "stage": "frame planned at 0.2 (islands only)",
+              "notes": 2000,
+              "ms": 0.001,
+              "runs": 500,
+              "out": 0
+            },
+            {
+              "stage": "frame planned and painted at 0.2 (islands only)",
+              "notes": 2000,
+              "ms": 2.02,
+              "runs": 374,
+              "out": 0
+            },
+            {
+              "stage": "frame planned, painted and drawn by the browser at 0.2 (islands only)",
+              "notes": 2000,
+              "ms": 2.04,
+              "runs": 20,
+              "out": 0
+            },
+            {
+              "stage": "frame planned at 0.35 (discs)",
+              "notes": 2000,
+              "ms": 0.382,
+              "runs": 105,
+              "out": 2000
+            },
+            {
+              "stage": "frame planned and painted at 0.35 (discs)",
+              "notes": 2000,
+              "ms": 1.103,
+              "runs": 37,
+              "out": 2000
+            },
+            {
+              "stage": "frame planned, painted and drawn by the browser at 0.35 (discs)",
+              "notes": 2000,
+              "ms": 17.233,
+              "runs": 3,
+              "out": 2000
+            },
+            {
+              "stage": "frame planned at 0.7 (titles and edges)",
+              "notes": 2000,
+              "ms": 1.538,
+              "runs": 26,
+              "out": 1632
+            },
+            {
+              "stage": "frame planned and painted at 0.7 (titles and edges)",
+              "notes": 2000,
+              "ms": 2.35,
+              "runs": 18,
+              "out": 1632
+            },
+            {
+              "stage": "frame planned, painted and drawn by the browser at 0.7 (titles and edges)",
+              "notes": 2000,
+              "ms": 202,
+              "runs": 1,
+              "out": 1632
+            },
+            {
+              "stage": "frame planned at 1.21 (glyphs)",
+              "notes": 2000,
+              "ms": 0.918,
+              "runs": 44,
+              "out": 695
+            },
+            {
+              "stage": "frame planned and painted at 1.21 (glyphs)",
+              "notes": 2000,
+              "ms": 1.827,
+              "runs": 22,
+              "out": 695
+            },
+            {
+              "stage": "frame planned, painted and drawn by the browser at 1.21 (glyphs)",
+              "notes": 2000,
+              "ms": 252.1,
+              "runs": 1,
+              "out": 695
+            },
+            {
+              "stage": "islands laid out (buildWorld)",
+              "notes": 6000,
+              "ms": 0.073,
+              "runs": 500,
+              "out": 5
+            },
+            {
+              "stage": "scene built, production layout (buildScene)",
+              "notes": 6000,
+              "ms": 16.1,
+              "runs": 3,
+              "out": 6000
+            },
+            {
+              "stage": "scene built, prototype stable layout",
+              "notes": 6000,
+              "ms": 21.1,
+              "runs": 2,
+              "out": 6000
+            },
+            {
+              "stage": "tree rows, every folder open (treeRows)",
+              "notes": 6000,
+              "ms": 2.095,
+              "runs": 20,
+              "out": 6013
+            },
+            {
+              "stage": "frame planned at 0.2 (islands only)",
+              "notes": 6000,
+              "ms": 0,
+              "runs": 500,
+              "out": 0
+            },
+            {
+              "stage": "frame planned and painted at 0.2 (islands only)",
+              "notes": 6000,
+              "ms": 1.995,
+              "runs": 374,
+              "out": 0
+            },
+            {
+              "stage": "frame planned, painted and drawn by the browser at 0.2 (islands only)",
+              "notes": 6000,
+              "ms": 2.055,
+              "runs": 20,
+              "out": 0
+            },
+            {
+              "stage": "frame planned at 0.35 (discs)",
+              "notes": 6000,
+              "ms": 1.081,
+              "runs": 37,
+              "out": 5453
+            },
+            {
+              "stage": "frame planned and painted at 0.35 (discs)",
+              "notes": 6000,
+              "ms": 2.971,
+              "runs": 14,
+              "out": 5453
+            },
+            {
+              "stage": "frame planned, painted and drawn by the browser at 0.35 (discs)",
+              "notes": 6000,
+              "ms": 53.7,
+              "runs": 1,
+              "out": 5453
+            },
+            {
+              "stage": "frame planned at 0.7 (titles and edges)",
+              "notes": 6000,
+              "ms": 3.115,
+              "runs": 13,
+              "out": 2032
+            },
+            {
+              "stage": "frame planned and painted at 0.7 (titles and edges)",
+              "notes": 6000,
+              "ms": 4.922,
+              "runs": 9,
+              "out": 2032
+            },
+            {
+              "stage": "frame planned, painted and drawn by the browser at 0.7 (titles and edges)",
+              "notes": 6000,
+              "ms": 1042.5,
+              "runs": 1,
+              "out": 2032
+            },
+            {
+              "stage": "frame planned at 1.21 (glyphs)",
+              "notes": 6000,
+              "ms": 2.278,
+              "runs": 18,
+              "out": 695
+            },
+            {
+              "stage": "frame planned and painted at 1.21 (glyphs)",
+              "notes": 6000,
+              "ms": 4.1,
+              "runs": 10,
+              "out": 695
+            },
+            {
+              "stage": "frame planned, painted and drawn by the browser at 1.21 (glyphs)",
+              "notes": 6000,
+              "ms": 705.4,
+              "runs": 1,
+              "out": 695
+            }
+          ]
+        },
+        "prototype": {
+          "held": 2000,
+          "cold": {
+            "text": {
+              "n": 5,
+              "p50": 335.70000000298023,
+              "p95": 338.9000000022352,
+              "min": 332.30000000074506,
+              "max": 338.9000000022352
+            },
+            "firstNotes": {
+              "n": 5,
+              "p50": 602,
+              "p95": 604.5,
+              "min": 600.0999999977648,
+              "max": 604.5
+            },
+            "allNotes": {
+              "n": 5,
+              "p50": 3211,
+              "p95": 3219.800000000745,
+              "min": 3185.60000000149,
+              "max": 3219.800000000745
+            },
+            "answers": {
+              "n": 5,
+              "p50": 3107.6999999955297,
+              "p95": 3111.599999997765,
+              "min": 3098.0000000037253,
+              "max": 3111.599999997765
+            },
+            "requests": 12
+          },
+          "warm": {
+            "text": {
+              "n": 10,
+              "p50": 283.5999999977648,
+              "p95": 291.30000000074506,
+              "min": 279.80000000074506,
+              "max": 291.30000000074506
+            },
+            "firstNotes": {
+              "n": 10,
+              "p50": 536.3999999985099,
+              "p95": 544.1999999992549,
+              "min": 529.2000000029802,
+              "max": 544.1999999992549
+            },
+            "allNotes": {
+              "n": 10,
+              "p50": 2743.300000000745,
+              "p95": 2751.39999999851,
+              "min": 2720,
+              "max": 2751.39999999851
+            },
+            "answers": {
+              "n": 10,
+              "p50": 2655.7000000029802,
+              "p95": 2675.5999999940395,
+              "min": 2638.4000000059605,
+              "max": 2675.5999999940395
+            },
+            "requests": 12
+          },
+          "status": "team/platform: 2,000 of 6,000 notes shown. The map keeps at most 2,000 notes; the folders not loaded are named in the list.",
+          "rows": {
+            "listed": 2014,
+            "inDocument": 41
+          }
+        },
+        "write": {
+          "writeMs": {
+            "n": 2,
+            "p50": 73.71,
+            "p95": 81.44,
+            "min": 73.71,
+            "max": 81.44
+          },
+          "listing": {
+            "pages": 10,
+            "steadyMs": {
+              "n": 5,
+              "p50": 2720.86,
+              "p95": 2793.13,
+              "min": 2652.91,
+              "max": 2793.13
+            },
+            "pageMs": {
+              "n": 50,
+              "p50": 245.34,
+              "p95": 263.44,
+              "min": 234.52,
+              "max": 265.95
+            },
+            "overviewMs": {
+              "n": 5,
+              "p50": 240.24,
+              "p95": 256.23,
+              "min": 230.12,
+              "max": 256.23
+            },
+            "afterWrite": {
+              "firstPageMs": 643.54,
+              "slowPageMs": {
+                "n": 6,
+                "p50": 590.67,
+                "p95": 643.54,
+                "min": 588.35,
+                "max": 643.54
+              },
+              "recoveredAfterMs": 4213
+            }
+          },
+          "openPage": {
+            "vaultBefore": "team/platform, 6,000 notes",
+            "vaultAfter3s": "team/platform, 6,000 notes",
+            "vaultAfterReload": "team/platform, 6,001 notes",
+            "shownWithoutReload": false,
+            "reloadPanelMs": 3356.39999999851
+          },
+          "moved": {
+            "sortsFirst": {
+              "production": {
+                "compared": 1999,
+                "moved": 864,
+                "movedOffPlace": 864,
+                "median": 0,
+                "p95": 1088.1,
+                "max": 1180.8,
+                "added": 1,
+                "removed": 1
+              },
+              "prototype": {
+                "compared": 1999,
+                "moved": 0,
+                "movedOffPlace": 0,
+                "median": 0,
+                "p95": 0,
+                "max": 0,
+                "added": 1,
+                "removed": 1
+              },
+              "prototypeReloaded": {
+                "compared": 1999,
+                "moved": 2,
+                "movedOffPlace": 2,
+                "median": 0,
+                "p95": 0,
+                "max": 41.4,
+                "added": 1,
+                "removed": 1
+              }
+            },
+            "sortsLast": {
+              "production": {
+                "compared": 2000,
+                "moved": 0,
+                "movedOffPlace": 0,
+                "median": 0,
+                "p95": 0,
+                "max": 0,
+                "added": 0,
+                "removed": 0
+              },
+              "prototype": {
+                "compared": 2000,
+                "moved": 0,
+                "movedOffPlace": 0,
+                "median": 0,
+                "p95": 0,
+                "max": 0,
+                "added": 0,
+                "removed": 0
+              },
+              "prototypeReloaded": {
+                "compared": 2000,
+                "moved": 0,
+                "movedOffPlace": 0,
+                "median": 0,
+                "p95": 0,
+                "max": 0,
+                "added": 0,
+                "removed": 0
+              }
+            }
+          },
+          "pageByPage": {
+            "production": {
+              "steps": 9,
+              "notes": 2000,
+              "movedAtLeastOnce": 1793,
+              "worstStep": {
+                "compared": 1800,
+                "moved": 1793,
+                "movedOffPlace": 1793,
+                "median": 745,
+                "p95": 1674.1,
+                "max": 1892.9,
+                "added": 200,
+                "removed": 0
+              }
+            },
+            "prototype": {
+              "steps": 9,
+              "notes": 2000,
+              "movedAtLeastOnce": 0,
+              "worstStep": {
+                "compared": 200,
+                "moved": 0,
+                "movedOffPlace": 0,
+                "median": 0,
+                "p95": 0,
+                "max": 0,
+                "added": 200,
+                "removed": 0
+              }
+            }
+          },
+          "prototype": {
+            "pollSeconds": 2,
+            "shownAfterMs": 6727
+          }
+        },
+        "concurrent": {
+          "clients": 3,
+          "writeEveryMs": 400,
+          "writtenTo": "person/ada",
+          "readersOnly": {
+            "loads": 15,
+            "outcomes": {
+              "complete": 15
+            },
+            "panel": {
+              "n": 15,
+              "p50": 3408.39999999851,
+              "p95": 3554.800000000745,
+              "min": 3226.10000000149,
+              "max": 3554.800000000745
+            },
+            "settled": {
+              "n": 15,
+              "p50": 3337,
+              "p95": 3481.10000000149,
+              "min": 3169.099999997765,
+              "max": 3481.10000000149
+            },
+            "requests": {
+              "n": 15,
+              "p50": 11,
+              "p95": 11,
+              "min": 11,
+              "max": 11
+            },
+            "details": []
+          },
+          "withWriter": {
+            "loads": 15,
+            "outcomes": {
+              "failed": 15
+            },
+            "panel": null,
+            "settled": {
+              "n": 15,
+              "p50": 4741.199999999255,
+              "p95": 5104,
+              "min": 4466.29999999702,
+              "max": 5104
+            },
+            "requests": {
+              "n": 15,
+              "p50": 9,
+              "p95": 9,
+              "min": 9,
+              "max": 9
+            },
+            "details": [
+              "200 notes held; The server refused this an indexed head moved since this cursor was issued; make the call again without cursorcursor_expired Try again"
+            ]
+          },
+          "writer": {
+            "writes": 260,
+            "refused": 0,
+            "refusals": [],
+            "ms": {
+              "n": 260,
+              "p50": 16.1,
+              "p95": 21.47,
+              "min": 13.11,
+              "max": 37.92
+            }
+          },
+          "prototype": {
+            "loads": 5,
+            "outcomes": {
+              "stale": 5
+            },
+            "firstNotes": {
+              "n": 5,
+              "p50": 1371.5,
+              "p95": 1553.5999999977648,
+              "min": 1325.7999999970198,
+              "max": 1553.5999999977648
+            },
+            "ready": {
+              "n": 5,
+              "p50": 11884.300000000745,
+              "p95": 12980.300000000745,
+              "min": 11599.599999997765,
+              "max": 12980.300000000745
+            },
+            "restarts": {
+              "n": 5,
+              "p50": 9,
+              "p95": 9,
+              "min": 9,
+              "max": 9
+            },
+            "held": 200
+          }
+        }
+      }
+    }
+  ]
+}
