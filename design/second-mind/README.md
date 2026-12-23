@@ -30,6 +30,9 @@ The people, the agent, the note and the words of its three lines are those of is
 This fixture adds what the design needs and that story does not have: two sources for
 the launch, two notes that depend on it, an unrelated decision whose source is gone
 (Pricing), and a decision only the agent inferred (Launch measure). Everything is invented.
+In the replay of issue 365 (`demo/memory/replay-v1.json`) the two dates name no source and
+the reason cites a review checklist. Here Thursday and the reason cite the launch plan and
+Friday the release check, so that there are sources to inspect.
 The lines carry dates from 2 to 16 December 2026, and the server stamped them on the day
 of the capture.
 
