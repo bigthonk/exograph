@@ -34,6 +34,9 @@ What is in git:
   which finds the Rattle compiler in a checkout of Rattle beside this repository.
 - `rattle/TOOLCHAIN.md`: how to bootstrap the compiler and build and test both rewrites,
   and what is still unknown.
+- `rattle/toolchain/proof_report.py`: records one run of the proved build as a report
+  that names the revisions of Exograph and Rattle and every target's outcome
+  (`rattle/toolchain/REPORT.md`).
 - `rattle/CONVENTIONS.md`: the rules the crates are written to.
 - `rattle/rust/crates/`: each crate has a `BUILD.bazel` that declares a `rattle_library`
   or, for the two programs, a `rattle_binary`, and a `rattle_test` that runs the crate's
