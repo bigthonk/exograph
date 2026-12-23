@@ -374,7 +374,10 @@ describe('what the suites say', () => {
     const error = Object.assign(new Error('spawnSync'), { code: 'ETIMEDOUT' });
     for (const stdout of ['running 1 test\n', 'test a ... ok\n']) {
       const done = { status: null, stdout, error };
-      expect(scenarioOutcome('a', done, ['given']).reason).toBe('timed-out');
+      expect(scenarioOutcome('a', done, ['given'])).toEqual({
+        status: 'failed',
+        reason: 'timed-out',
+      });
     }
   });
 
