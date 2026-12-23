@@ -1,8 +1,11 @@
 # Contributing to Exograph
 
-Thank you for looking. Exograph is pre-alpha: the contract in `docs/CONTRACT.md` is still
-a draft, and things change quickly. Open an issue before starting anything large, so that
-the work fits the plan in `KICKOFF.md` and `docs/VISION.md`.
+**New here?** [Run the offline demo and a first test](docs/contributing/README.md)
+or [choose a starter task](docs/contributing/starters.md). Neither needs an AI account.
+
+Exograph is pre-alpha. The [v2 contract is frozen](docs/decisions/2026-12-05-contract-v2-frozen.md).
+Open an issue before starting anything large, so that the work fits the plan in
+`KICKOFF.md` and `docs/VISION.md`.
 
 ## Sign off every commit (DCO)
 
