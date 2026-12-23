@@ -9,6 +9,7 @@ import { BUILTIN_COMMANDS } from '../command/builtins';
 import { CommandPalette } from '../command/CommandPalette';
 import type { Command, CommandContext } from '../command/types';
 import { CAPTURE_COMMANDS, CaptureHost, requestCapture } from '../compose/capture';
+import { onCaptureRequest } from '../compose/capture-request';
 import { Kbd } from '../components/Kbd';
 import { modKeyLabel } from '../components/keys';
 import {
@@ -246,7 +247,17 @@ export function Shell() {
       setViewOverlays((n) => n - 1);
     };
   }, []);
-  const overlayOpen = frameOverlayOpen || viewOverlays > 0;
+  // Quick capture is the frame's own dialog, beside the frame: counted apart from the
+  // views', from the moment it is asked for, so that the frame is inert behind it.
+  const [captureOverlays, setCaptureOverlays] = useState(0);
+  const registerCapture = useCallback(() => {
+    setCaptureOverlays((n) => n + 1);
+    return () => {
+      setCaptureOverlays((n) => n - 1);
+    };
+  }, []);
+  const captureOpen = captureOverlays > 0;
+  const overlayOpen = frameOverlayOpen || captureOpen || viewOverlays > 0;
   // The control that had focus before the first overlay opened. It is read here, before
   // the frame turns inert and the browser blurs it, and gets focus back on close.
   const opener = useRef<Element | null>(null);
@@ -257,6 +268,28 @@ export function Shell() {
   const rememberOpener = useCallback(() => {
     if (!overlayOpenRef.current) opener.current = document.activeElement;
   }, []);
+
+  // The same for quick capture: read when it is asked for, as its form takes focus before
+  // the frame hears that it opened. From the palette, it is what the palette opened over.
+  const captureOpener = useRef<Element | null>(null);
+  const captureOpenRef = useRef(false);
+  useEffect(
+    () =>
+      onCaptureRequest(() => {
+        if (captureOpenRef.current) return;
+        captureOpener.current = overlayOpenRef.current ? opener.current : document.activeElement;
+      }),
+    [],
+  );
+  useEffect(() => {
+    const closed = captureOpenRef.current && !captureOpen;
+    captureOpenRef.current = captureOpen;
+    // Not when something else took focus as it closed, as a view it led to does.
+    const back = captureOpener.current;
+    if (closed && document.activeElement === document.body && back instanceof HTMLElement) {
+      back.focus();
+    }
+  }, [captureOpen]);
 
   const togglePalette = useCallback(() => {
     rememberOpener();
@@ -324,11 +357,15 @@ export function Shell() {
     () => ({ characterKeys, setCharacterKeys, overlayOpen, openKeyboardMap, registerOverlay }),
     [characterKeys, setCharacterKeys, overlayOpen, openKeyboardMap, registerOverlay],
   );
+  const captureKeyboard = useMemo<KeyboardValue>(
+    () => ({ ...keyboard, registerOverlay: registerCapture }),
+    [keyboard, registerCapture],
+  );
 
   return (
     <KeyboardContext.Provider value={keyboard}>
       {/* While an overlay is open, the frame behind it can be neither reached nor read. */}
-      <div className="flex h-full" inert={frameOverlayOpen}>
+      <div className="flex h-full" inert={frameOverlayOpen || captureOpen}>
         <a
           href="#main"
           className="sr-only rounded-md bg-surface px-3 py-2 text-md text-fg shadow-md focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50"
@@ -394,7 +431,12 @@ export function Shell() {
           </main>
         </div>
         <LiveHost />
-        <CaptureHost />
+      </div>
+      {/* The palette can open over quick capture too, which keeps its draft. */}
+      <div inert={frameOverlayOpen}>
+        <KeyboardContext.Provider value={captureKeyboard}>
+          <CaptureHost />
+        </KeyboardContext.Provider>
       </div>
       <CommandPalette
         open={paletteOpen}

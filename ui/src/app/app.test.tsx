@@ -192,16 +192,19 @@ describe('quick capture', () => {
     const add = await screen.findByRole('button', { name: 'Add a memory' });
     await user.click(add);
     const dialog = await screen.findByRole('dialog', { name: 'Add a memory' });
-    expect(within(dialog).getByLabelText('What should be remembered?')).toHaveFocus();
+    const text = within(dialog).getByLabelText('What should be remembered?');
+    expect(text).toHaveFocus();
     // The frame's keys are text here.
     await user.keyboard('g?');
+    expect(text).toHaveValue('g?');
+    expect(text).toHaveFocus();
     expect(screen.getAllByRole('dialog')).toHaveLength(1);
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(add).toHaveFocus();
   });
 
-  it('is not offered to an assistant signed in on its own', async () => {
+  it('has no button for an assistant signed in on its own', async () => {
     const caller = { actor: 'agent:codex', chain: [], identity_trust: 'local' as const };
     renderApp(fakeClient({ status: STATUS }, { ...SESSION, caller }), '/status');
     await screen.findByRole('heading', { name: 'Status', level: 1 });

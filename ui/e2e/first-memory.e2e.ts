@@ -4,7 +4,7 @@
 // (issue 375): the earlier line survives, a stale edit keeps the draft, Cancel writes
 // nothing.
 
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
 import { noteLines, vaultDigest } from './support/disk.ts';
 import { call, removeRoot, run, startUi, tempRoot, type UiServer } from './support/exograph.ts';
@@ -101,7 +101,11 @@ test('a first-time user goes from an empty root to a decision, why it holds and 
     const lines = observations(root);
     expect(lines).toHaveLength(2);
     expect(lines[0]).toBe(thursday);
-    expect(lines[1]).toContain('The launch is on Friday');
+    // And the new one says which line it replaces.
+    const replaced = new URL(page.url()).searchParams.get('line');
+    expect(lines[1]).toContain(
+      `[supersedes] The launch is on Friday, replacing [[Launch date#^${replaced}]]`,
+    );
     await saved.getByRole('link', { name: 'Open this memory' }).click();
     await expect(page.locator('[role="option"][aria-selected="true"]')).toContainText('Friday');
 
@@ -119,6 +123,83 @@ test('a first-time user goes from an empty root to a decision, why it holds and 
     expect(new URL(page.url()).search).toBe(inspected.search);
     await page.goBack();
     await expect(page.locator('[role="option"][aria-selected="true"]')).toContainText('Friday');
+    // The panel tells its history: what this decision replaced.
+    await expect(why).toContainText('The launch is on Thursday');
+  });
+});
+
+/** Presses Escape and expects the open quick capture gone and focus on `control`. */
+async function escapeTo(page: Page, control: Locator) {
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(control).toBeFocused();
+}
+
+test('quick capture holds the keyboard while it loads and while it is open, and gives it back', async ({
+  page,
+}) => {
+  await withFreshRoot(async (_root, ui) => {
+    // Its code comes only when the test lets it.
+    let arrive = () => {};
+    const arrived = new Promise<void>((resolve) => {
+      arrive = resolve;
+    });
+    await page.route(/QuickCapture-.*\.js$/, async (route) => {
+      await arrived;
+      await route.continue();
+    });
+    await open(page, ui, '/status');
+    const add = page.getByRole('banner').getByRole('button', { name: 'Add a memory' });
+    await add.focus();
+    const asked = page.waitForRequest(/QuickCapture-.*\.js$/);
+    await page.keyboard.press('Enter');
+    await asked;
+    await page.keyboard.press('Tab');
+    arrive();
+    const dialog = page.getByRole('dialog', { name: 'Add a memory' });
+    await expect(dialog.getByLabel('What should be remembered?')).toBeFocused();
+    await escapeTo(page, add);
+
+    // From the palette it returns to what had focus before the palette, each time.
+    const refresh = page.getByRole('main').getByRole('button', { name: 'Refresh' });
+    await refresh.focus();
+    for (const name of ['Correct a memory', 'Add a memory', 'Correct a memory']) {
+      await page.keyboard.press('ControlOrMeta+k');
+      await page.keyboard.type(name);
+      await page.keyboard.press('Enter');
+      await expect(page.getByRole('dialog', { name })).toBeVisible();
+      await expect(page.getByRole('dialog').locator(':focus')).toHaveCount(1);
+      await escapeTo(page, refresh);
+    }
+
+    // While the line to correct loads, no key leads out to the page behind.
+    await add.click();
+    await addLaunchDate(page);
+    await page.getByRole('button', { name: 'Done' }).click();
+    await page.keyboard.press('ControlOrMeta+k');
+    await page.keyboard.type('Correct a memory');
+    await page.keyboard.press('Enter');
+    const correct = page.getByRole('dialog', { name: 'Correct a memory' });
+    await expect(correct).toBeVisible();
+    await page.keyboard.type('launch');
+    const line = correct
+      .getByRole('list', { name: 'Memories' })
+      .getByRole('button', { name: /The launch is on Thursday/ });
+    await expect(line).toBeVisible();
+    await page.route('**/api/read**', () => new Promise<void>(() => {}));
+    await line.focus();
+    await page.keyboard.press('Enter');
+    await expect(line).toHaveCount(0);
+    for (const key of ['Shift+Tab', 'Shift+Tab', 'Tab', 'Tab', 'Tab']) {
+      await page.keyboard.press(key);
+      expect(
+        await page.evaluate(() => {
+          const at = document.activeElement;
+          return at === document.body || at?.closest('[role="dialog"]') !== null;
+        }),
+        `${key} stays out of the page behind`,
+      ).toBe(true);
+    }
   });
 });
 
@@ -167,12 +248,23 @@ test('quick capture: Cancel writes nothing, and a stale edit keeps the draft bes
     });
     const stale = observations(root);
     expect(stale).toHaveLength(2);
+    const files = vaultDigest(root);
     await page.keyboard.press('ControlOrMeta+Enter');
     await expect(correct.getByRole('region', { name: 'What changed' })).toContainText(
       'The venue is booked',
     );
     await expect(text).toHaveValue('The launch is on Friday');
-    expect(observations(root)).toEqual(stale);
+    // Nothing was written, to this note or any other file.
+    expect(vaultDigest(root)).toEqual(files);
     await expectAccessible(page, 'the comparison after a stale edit');
+
+    // Saved again, now that the change was shown: the correction is there once.
+    await expect(correct.getByRole('button', { name: /^Save/ })).toBeEnabled();
+    await page.keyboard.press('ControlOrMeta+Enter');
+    await expect(page.getByRole('dialog', { name: 'Memory saved' })).toBeVisible();
+    const after = observations(root);
+    expect(after.slice(0, 2)).toEqual(stale);
+    expect(after).toHaveLength(3);
+    expect(after[2]).toContain('[supersedes] The launch is on Friday');
   });
 });

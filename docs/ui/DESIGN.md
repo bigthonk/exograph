@@ -437,8 +437,8 @@ only cue. The foot of the sidebar holds one sentence: "Every line
 here carries who wrote it, for whom, and on what evidence."
 
 The top bar holds the command-palette trigger (placeholder "Search or jump
-to…", with the platform chord), Add a memory (its icon alone below 1024px, and
-not for a caller that is not a single person), a Help button that opens the keyboard map,
+to…", with the platform chord), Add a memory (only for a single-person
+caller, and its icon alone below 1024px), a Help button that opens the keyboard map,
 the theme switch (`light` / `dark` / `system` as a radio group), and the
 identity chip: actor name, `local` or `hosted`, and the count of vaults
 the caller reads. Hosted mode adds Sign out, which clears the tab token.
