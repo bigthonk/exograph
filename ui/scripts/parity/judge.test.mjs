@@ -605,6 +605,8 @@ describe('the report', () => {
 
   it('leaves what was said in a folder that git ignores', () => {
     const { repo, git } = checkout();
+    // By this repository's own rules alone.
+    writeFileSync(join(repo, '.git', 'info', 'exclude'), '');
     copyFileSync(join(UI, '..', '.gitignore'), join(repo, '.gitignore'));
     expect(git('check-ignore', 'target/ui-parity/original-x/raw.log').toString()).toContain(
       'raw.log',

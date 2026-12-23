@@ -29,6 +29,7 @@ import {
   writeFileSync,
   writeSync,
 } from 'node:fs';
+import { constants as os } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -42,7 +43,7 @@ import {
   tripleOf,
   playwrightEnv,
 } from './parity/judge.mjs';
-import { runGroup } from './parity/run.mjs';
+import { SIGNALS, runGroup } from './parity/run.mjs';
 
 const UI = join(dirname(fileURLToPath(import.meta.url)), '..');
 const REPO = resolve(UI, '..');
@@ -96,17 +97,18 @@ const TAKEN = [
   ...['.cargo', 'src', 'tests', 'ui'],
   ...['node_modules', 'dist', 'coverage', '**/*.tsbuildinfo'].map((p) => `:!ui/${p}`),
 ];
-const isClean = () => {
+/** What differs from HEAD in this checkout, by git's marks; empty when nothing does. */
+const differences = () => {
   const status = ['status', '--porcelain', '--untracked-files=all'];
   const ignored = git([...status, '--ignored=matching', '--', ...TAKEN]);
   // `status` says nothing of a file marked `assume-unchanged` or `skip-worktree`.
   const marked = git(['ls-files', '-v'])
     .split('\n')
-    .some((l) => !l.startsWith('H '));
+    .filter((l) => !l.startsWith('H '));
   const changed = git([...status, '--', '.', ...APART.map((p) => `:!${p}`)]);
-  return changed === '' && ignored === '' && !marked;
+  return [changed, ignored, ...marked].filter((l) => l !== '').join('\n');
 };
-const harnessClean = isClean();
+const before = differences();
 const head = git(['rev-parse', 'HEAD']);
 
 /** The commit asked for, in full. */
@@ -126,6 +128,13 @@ process.on('exit', () => {
   for (const name of ['cargo', 'exograph'])
     rmSync(join(RUN, name), { recursive: true, force: true });
 });
+// Between two programs, too, an interruption goes through that. While one runs, runGroup()
+// listens as well: it ends the program first, and then this process.
+for (const signal of SIGNALS) {
+  process.on(signal, () => {
+    if (process.listenerCount(signal) === 1) process.exit(128 + os.signals[signal]);
+  });
+}
 /** Everything the programs and the browser said. It may hold sign-in tokens. */
 const RAW = join(RUN, 'raw.log');
 const raw = openSync(RAW, 'a', 0o600);
@@ -177,7 +186,7 @@ async function buildUi() {
 /** The original, built from HEAD here: the path cargo says it wrote. */
 async function buildOriginal() {
   // It carries no commit of its own: it is known by being built from a clean checkout.
-  if (!harnessClean) fail('--original needs a checkout without uncommitted changes');
+  if (before !== '') fail('--original needs a checkout without uncommitted changes');
   await buildUi();
   console.error('parity: building the original');
   try {
@@ -346,6 +355,11 @@ if (listedJourneys(browserList) !== null) {
   }
   browser = { status, report };
 }
+// Still, too: what ran was read from the checkout until now.
+const after = differences();
+const still = git(['rev-parse', 'HEAD']) === head;
+if (before + after !== '')
+  keep('what differs from HEAD', 'at the start:', before, 'at the end:', after);
 closeSync(raw);
 
 /** @type {import('./parity/judge.mjs').Matrix} */
@@ -355,8 +369,7 @@ const { ok, run, verdict, markdown } = assess(matrix, {
   triple,
   revision,
   head,
-  // Still, too: what ran was read from the checkout until now.
-  clean: harnessClean && isClean() && git(['rev-parse', 'HEAD']) === head,
+  clean: before === '' && after === '' && still,
   acceptOmissions: opts['accept-omissions'],
   version: started.stdout ?? '',
   node: process.version,
