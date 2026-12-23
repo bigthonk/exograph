@@ -13,7 +13,8 @@ python3 eval/freshness/freshness_test.py
 
 Pass `--binary PATH` for another build with the same `serve` and `call`
 commands. The tests on the last line need no build. They check stale
-corrections, mixed checksums, alternating successes and a stalled handshake.
+corrections, mixed checksums, alternating successes, roles, timeouts,
+shutdown errors and transcript fallback.
 
 ## Procedure
 
@@ -24,9 +25,10 @@ departure with a `supersedes` pointer to the first line. Later writes use
 the previous acknowledgement's checksum.
 
 Lee exits. The evaluation waits for exactly one surviving session to report
-`indexer` through `status`, then another reader writes. Lee starts again as
-a reader, verifies all three answers for the previous version, and then a
-different reader writes. We check the roles before each write. The root has
+`indexer` through `status`, then another reader writes. No write is timed
+during the vacancy. Lee starts again as a reader, verifies all three answers
+for the previous version, and then a different reader writes. We check roles
+before each write and after the final round. The root has
 a synthetic source and no repositories. The evaluator issues no sync command
 and needs no network or model. The server handles vault checks and takeover
 on its own schedule.
@@ -69,5 +71,6 @@ Exit 1 means failure. To reproduce, rerun with the same binary (identified
 by `binary_sha256`) and `--deadline`. The transcript gives monotonic
 seconds since start, process lifetimes, calls with arguments and answers,
 role changes, phase checksums, per-tool `first_ms` and `stale`, and
-`together_ms` for the first complete round. A missing time is null.
+`together_ms` for the first complete round. The separate `restart` sample
+times the previous version from process startup. A missing time is null.
 The winning successor, generated IDs and timings can vary between runs.

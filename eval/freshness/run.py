@@ -67,6 +67,7 @@ class Client:
         event = dict(sent=self.run.now(), deadline=deadline, tool=tool, args=args)
         self.log["calls"].append(event)
         if event["sent"] >= deadline:
+            event.update(timeout=True, skipped=True)
             raise TimeoutError(f"{self.name} deadline before {tool}")
         # Bound even a server that never finishes a JSON line.
         timer = threading.Timer(deadline - event["sent"], self.server.proc.kill)
@@ -77,6 +78,9 @@ class Client:
             else:
                 ok, body, _ = self.server.call(tool, args)
             event.update(answered=self.run.now(), ok=ok, body=body)
+        except Exception as e:
+            event["error"] = f"{type(e).__name__}: {e}"
+            raise
         finally:
             timer.cancel()
             if event.get("answered", self.run.now()) > deadline:
@@ -91,16 +95,13 @@ class Client:
             raise ValueError(f"unexpected role {self.role}")
         return self.role
 
-    def warm(self, deadline, previous=None):
+    def warm(self, deadline):
         for tool, args in PROBES.items():
             event = self.call(tool, args, deadline)
             while not event["ok"] and event["body"]["error"]["code"] == "not_indexed":
                 time.sleep(min(PACING, max(0, deadline - self.run.now())))
                 event = self.call(tool, args, deadline)
-            if previous:
-                if not event["ok"] or not previous.correct(tool, event["body"]):
-                    raise ValueError(f"{self.name} did not see the previous version via {tool}")
-            elif tool == "search":
+            if tool == "search":
                 if not event["ok"] or event["body"]["hits"]:
                     raise ValueError("expected empty search before creation")
             elif event["ok"]:
@@ -128,6 +129,7 @@ class Fresh:
         event = dict(sent=self.run.now(), deadline=deadline, tool=tool, args=args)
         self.calls.append(event)
         if event["sent"] >= deadline:
+            event.update(timeout=True, skipped=True)
             raise TimeoutError(f"fresh deadline before {tool}")
         command = [self.run.binary, "call", "--root", self.run.root, "--as", "person:pat",
                    tool, json.dumps(args)]
@@ -149,7 +151,8 @@ class Fresh:
 
 def observe(client, decision, phase):
     """Sample until all three answers are correct in one sweep, under one deadline."""
-    ack, deadline = phase["ack"], phase["deadline"]
+    start = phase["ack"] if "ack" in phase else phase["start"]
+    deadline = phase["deadline"]
     results = {tool: dict(first_ms=None, stale=0) for tool in PROBES}
     row = phase["clients"][client.name] = dict(role=client.role, tools=results, together_ms=None)
     while client.run.now() < deadline:
@@ -159,12 +162,12 @@ def observe(client, decision, phase):
             event["correct"] = event["ok"] and decision.correct(tool, event["body"])
             if event["correct"]:
                 if results[tool]["first_ms"] is None:
-                    results[tool]["first_ms"] = (event["answered"] - ack) * 1000
+                    results[tool]["first_ms"] = (event["answered"] - start) * 1000
             else:
                 results[tool]["stale"] += 1
                 together = False
         if together:
-            row["together_ms"] = (event["answered"] - ack) * 1000
+            row["together_ms"] = (event["answered"] - start) * 1000
             return
         time.sleep(max(0, min(PACING, deadline - client.run.now())))
     raise TimeoutError(f"{client.name} did not converge in {phase['step']}")
@@ -238,12 +241,19 @@ class Run:
             readers = [name for name in self.clients if name != successor]
             self.measure(3, readers[0], successor)
 
-            deadline = self.now() + OPERATION_TIMEOUT
-            restarted = Client(self, "lee_restarted", holder, deadline)
+            start = self.now()
+            warmup = self.report["restart"] = dict(step="restart", start=start, clients={},
+                                                   deadline=start + OPERATION_TIMEOUT,
+                                                   checksum=self.previous.digest)
+            restarted = Client(self, "lee_restarted", holder, warmup["deadline"])
             cleanup.callback(restarted.close)
             self.clients[restarted.name] = restarted
-            restarted.warm(deadline, self.previous)
+            if restarted.status(warmup["deadline"]) != "reader":
+                raise ValueError("restarted process took the lease")
+            observe(restarted, self.previous, warmup)
             self.measure(4, readers[1], successor)
+            if self.roles() != successor:
+                raise ValueError("lease changed during the final measurement")
 
 
 def main():

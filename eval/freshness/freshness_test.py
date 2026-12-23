@@ -1,6 +1,9 @@
 """Negative controls for the evaluator, using only the standard library."""
 
+from contextlib import redirect_stderr, redirect_stdout
 from hashlib import sha256
+import io
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -10,7 +13,7 @@ import unittest
 from unittest.mock import patch
 
 from decision import Decision, NOTE, SOURCE, SOURCE_PATH, append_args, checksum
-from run import Client, Run, observe
+from run import Client, Run, main, mcp, observe
 
 
 def corrected():
@@ -43,12 +46,21 @@ class Checks(unittest.TestCase):
         self.assertFalse(d.correct("search", dict(hits=[dict(loc=d.locations[0]), *hits[1:]])))
         self.assertFalse(d.correct("read", dict(read, lines=[])))
         self.assertFalse(d.correct("links", {}))
+        self.assertFalse(d.correct("read", dict(read, loc=dict(d.note, checksum="old"))))
+        old = dict(hits[0]["loc"], checksum="old")
+        stale = dict(hits[0], loc=old, line=dict(lines[0], loc=old))
+        self.assertFalse(d.correct("search", dict(hits=[stale, *hits[1:]])))
+        self.assertFalse(d.correct("read", dict(read, truncated=True)))
+        self.assertFalse(d.correct("search", dict(hits=hits, more=True)))
+        self.assertFalse(d.correct("links", dict(edges=edges, cut=True)))
         edges[-1]["to"] = dict(d.locations[0], checksum="old")
         self.assertFalse(d.correct("links", dict(edges=edges)))
         read.pop("superseded")
         hits[0].pop("superseded_by")
         edges.pop()
         self.assertFalse(d.correct("read", read))
+        self.assertFalse(d.correct("search", dict(hits=hits)))
+        hits[0]["line"].pop("superseded_by")
         self.assertFalse(d.correct("search", dict(hits=hits)))
         self.assertFalse(d.correct("links", dict(edges=edges)))
 
@@ -79,12 +91,38 @@ class Checks(unittest.TestCase):
             binary = root / "stalled"
             binary.write_text(f"#!{sys.executable}\nimport time\ntime.sleep(60)\n")
             binary.chmod(0o700)
-            run = Run(binary, root, 0.3)
-            with self.assertRaises(TimeoutError):
-                Client(run, "lee", "lee", run.now() + run.limit)
+            run = Run(binary, root, 1)
+            # Start the stub before timing the handshake, so a slow spawn cannot
+            # substitute a pre-send deadline miss for the blocked read.
+            with patch.object(mcp, "Server", return_value=mcp.Server(binary, root)):
+                with self.assertRaises(TimeoutError):
+                    Client(run, "lee", "lee", run.now() + run.limit)
             log = run.report["processes"]["lee"]
             self.assertNotEqual(log["code"], 0)
             self.assertTrue(log["calls"][0]["timeout"])
+            self.assertNotIn("skipped", log["calls"][0])
+
+    def test_roles_and_expired_control(self):
+        run = Run("unused", Path("."), 1)
+        for role in ("reader", "indexer"):
+            run.clients = {name: SimpleNamespace(status=lambda deadline: role)
+                           for name in ("a", "b")}
+            with self.assertRaises(ValueError):
+                run.roles()
+        with self.assertRaises(TimeoutError):
+            run.fresh.call("read", NOTE, 0)
+        self.assertTrue(run.report["control_calls"][0]["timeout"])
+
+    def test_transcript_survives_unwritable_output(self):
+        stderr = io.StringIO()
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+                sys, "argv", ["run.py", "--out", directory]):
+            with patch.object(Run, "exercise", side_effect=TimeoutError("first")):
+                with redirect_stdout(io.StringIO()), redirect_stderr(stderr):
+                    self.assertEqual(main(), 1)
+        report = json.loads(stderr.getvalue())
+        self.assertIn("first", report["error"])
+        self.assertTrue(report["output_error"])
 
     def test_shutdown_failure_preserves_probe_error(self):
         client = Client.__new__(Client)
