@@ -44,7 +44,7 @@ move the meeting to Maple.
    for the current room and still explain the change.
 
 Only observations in derived notes can be targets of [supersession](../CONTRACT.md#44-line-ids-and-pointers).
-For prose, relations or [immutable source files](../CONTRACT.md#41-notes),
+For titles, frontmatter, prose, relations or [immutable source files](../CONTRACT.md#41-notes),
 a writer can add a new observation in a derived note, but the original text
 will carry no replacement marker. An end date limits when a statement holds.
 It does not hide the text.
@@ -57,7 +57,7 @@ hits cannot establish that.
 
 | Place | After correction and an index rebuild |
 | --- | --- |
-| Vault files | The Markdown still contains the original. Copies in other notes, quotations and immutable `sources/` inputs remain independently readable within their own vaults. |
+| Vault files | The Markdown still contains the original. An interrupted write can also leave a temporary copy beside the note, excluded from hosted commits. Copies in other notes, quotations and immutable `sources/` inputs remain independently readable within their own vaults. |
 | Write logs and authors | For a tool write, `.exograph/writes/` keeps the exact appended lines, checksums and author reference. Author records persist. The `served` read-set records locations, with some references logged in the other vault under §7.5. Even an abandoned write can leave text in the log. Rebuilding ignores abandoned entries and never replays them into notes. |
 | Vault Git history | The server creates a repository per vault. [Local mode](../ARCHITECTURE.md#local-and-hosted) leaves commits to the user. Hosted mode periodically commits writes, skipping vaults without their own `.git`. Older committed versions of notes and logs remain in history and may also exist in clones. Rebuilding reads the working files, without rewinding Git. |
 | Derived indexes and activity | The catalog reconstructs search terms, observations, links and write attribution from the vault. An index-only exclusion would vanish. The separate, bounded [live event log](../decisions/2026-12-21-live-activity-events.md) can contain query fragments and locations. Lost live events are not reconstructed. |
@@ -79,13 +79,16 @@ web views such as review and activity. Lowering its rank or clearing an
 inbox item would fail this test.
 
 Scope the request to a vault, note path and line id. Confirm the matches
-first because identical lines in a note share an id. The proposed approver
-is the person for a personal vault, a designated human member for a team
-or organisation vault, and the agent's owner for an agent vault (the
-designated member if a team owns it). Without an authorised approver the
-request stays pending. The server would need separate authority to append
-a verified approval without copying the text or granting the approver
-general write access to the agent's vault.
+first because identical lines in a note share an id. Titles, source files
+and other text outside the targeted observation remain readable.
+
+The proposed approver is the person for a personal vault, a designated
+human member for a team or organisation vault, and the agent's owner for
+an agent vault (the designated member if a team owns it). Without an
+authorised approver the request stays pending. The server would need
+separate authority to append a verified approval without copying the text
+or granting the approver general write access to the agent's vault.
+A local `--as` flag alone cannot prove that a person approved the request.
 
 Every rebuild would have to honour the record. Withhold the entire vault
 from ordinary reads if approval records cannot be checked. Older servers
