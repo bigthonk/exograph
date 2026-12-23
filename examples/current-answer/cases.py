@@ -28,6 +28,14 @@ def summary(answer, document):
     return out
 
 
+def receipts(answer):
+    """Every line an answer lists, those of its projects included."""
+    for name in LISTS:
+        yield from answer[name]
+    for project in answer.get("projects", []):
+        yield from receipts(project["answer"])
+
+
 def expected(expect):
     out = {k: set(v) if k in LISTS else v for k, v in expect.items()}
     if "projects" in out:

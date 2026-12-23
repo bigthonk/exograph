@@ -11,7 +11,7 @@ import unittest
 
 import baseline
 import current_answer as ca
-from cases import LISTS, RESPONSES, expected, load_cases, summary
+from cases import LISTS, RESPONSES, expected, load_cases, receipts, summary
 from fixture_root import FIXTURE
 from tool_client import Recorder, Replay, Session
 
@@ -24,22 +24,20 @@ def ask(case, client=None, **more):
                              case.get("project"), case.get("vault"), **more)
 
 
-def receipts(answer):
-    for name in LISTS:
-        yield from answer[name]
-    for project in answer.get("projects", []):
-        yield from receipts(project["answer"])
-
-
 class Changed:
-    """The recorded responses, each passed through `change(tool, args, body)`."""
+    """The recorded responses, each passed through `change(tool, args, body)`. With
+    `lenient`, a call that was not recorded finds nothing."""
 
-    def __init__(self, change):
-        self.replay, self.change, self.calls = Replay(RESPONSES), change, 0
+    def __init__(self, change, lenient=False):
+        self.replay, self.change, self.lenient = Replay(RESPONSES), change, lenient
 
     def call(self, tool, args):
-        self.calls += 1
-        ok, body = self.replay.call(tool, args)
+        try:
+            ok, body = self.replay.call(tool, args)
+        except LookupError:
+            if not self.lenient:
+                raise
+            return False, {"error": {"code": "not_found", "message": "not recorded"}}
         self.change(tool, args, body)
         return ok, body
 
@@ -53,7 +51,7 @@ class Answers(unittest.TestCase):
     def test_the_first_hit_alone_does_not_do(self):
         scores = baseline.score(Replay(RESPONSES), DOCUMENT).values()
         self.assertEqual((sum(p for p, _ in scores), sum(d for _, d in scores), len(scores)),
-                         (10, 17, 43))
+                         (10, 17, 48))
 
     def test_quotes_and_sources_are_in_the_files(self):
         seen = 0
@@ -77,6 +75,20 @@ class Answers(unittest.TestCase):
                     self.assertEqual(receipt["has_source"], bool(receipt["source_notes"]))
                     seen += 1
         self.assertGreater(seen, 40)
+
+    def test_each_line_cites_what_cases_json_says(self):
+        names = {place: name for name, place in DOCUMENT["lines"].items()}
+        seen = set()
+        for case in CASES.values():
+            for receipt in receipts(ask(case)):
+                name = names[receipt["id"]]
+                self.assertEqual(receipt["sources"], DOCUMENT["cites"].get(name, []), name)
+                seen.add(name)
+        self.assertLessEqual(set(DOCUMENT["cites"]), seen)
+
+    def test_a_line_that_goes_on_after_a_withdrawn_change_shows_no_end(self):
+        answer = ask(CASES["withdrawn-change-on-its-day"])
+        self.assertEqual([x["to"] for x in answer["current"]], [None, None])
 
     def test_raw_history_search_still_leads_with_the_old_wording(self):
         ok, body = Replay(RESPONSES).call("search", {
@@ -218,6 +230,39 @@ class Trust(unittest.TestCase):
                 for line in body.get("lines", []):
                     line.pop("superseded_by", None)
         self.assert_refused("replaced-inside-its-range", change)
+
+    def test_a_missing_edge_is_refused(self):
+        def without(name):
+            def change(tool, args, body):
+                if tool == "links":
+                    body["edges"] = [e for e in body["edges"] if e["name"] != name]
+            return change
+        self.assert_refused("two-replacements", without("supersedes"))
+        self.assert_refused("contradiction-found-first", without("contradicts"))
+        self.assert_refused("found-by-its-endorsement", without("endorses"))
+        self.assert_refused("changed-wording", without("src"))
+
+    def test_a_title_that_was_not_read_whole_is_not_trusted(self):
+        def cut(tool, args, body):
+            if tool == "read" and args.get("lines") == [1, 100]:
+                body.update(text="---\n", truncated=True)
+
+        def mistaken(tool, args, body):
+            if tool == "read" and args.get("lines") == [1, 100]:
+                body["text"] = body["text"].replace("title: Office", "title: Offices")
+        self.assert_incomplete(ask(CASES["words-in-the-title"], Changed(cut)))
+        self.assert_incomplete(ask(CASES["words-in-the-title"], Changed(mistaken, lenient=True)))
+
+    def test_links_that_name_no_vault_and_are_cut_short(self):
+        def change(tool, args, body):
+            if tool == "links":
+                body.update(partial=True, vaults=[])
+        self.assert_incomplete(ask(CASES["explicit-contradiction"], Changed(change)))
+
+        def no_vaults(tool, args, body):
+            if tool == "links":
+                body["vaults"] = []
+        self.assertEqual(ask(self.case, Changed(no_vaults)), ask(self.case))
 
     def test_a_shortened_hit_is_read_before_it_is_judged(self):
         def change(tool, args, body):

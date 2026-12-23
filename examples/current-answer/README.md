@@ -42,14 +42,15 @@ The client calls `search`, `read` and `links` as they are. It never writes.
    `as_of`, for what the server says holds that day.
 2. Keep the lines that, with their note's title, hold every word. A `words` search also
    returns lines holding only one of the words when the note holds them all. Those become leads.
-3. Read each line exactly. Follow what replaces it and what it replaces, to the end, and
-   any objection to one of those lines, old ones included.
+3. Read each line exactly. Follow what replaces it, what it replaces, and any objection to
+   one of those lines, old ones included, until nothing new turns up.
 4. Sort by date. A line stops holding on the day a replacement starts, not the day the
    replacement was written. A stated line counts. An inference counts once a person has
    endorsed it. Until then it cannot be the answer or settle one, but one marked
    `[contradiction]` does open a dispute.
-5. Check that the calls agree: note checksums, the line id against the quote, and the
-   dated search against the dates read. If they do not, ask again, then stop with an error.
+5. Check that the calls agree: note checksums, the line id against the quote, each pointer
+   against the links, and the dated search against the dates read. If they do not, ask
+   again, then stop with an error.
 
 A dated search alone is not enough. It finds nothing for `support rota`, because the
 replacement uses other words. For `dogs office` it still gives a replaced line, because
@@ -64,11 +65,12 @@ that line carries its own later `@effective` end date.
 - To settle a dispute, write one `[supersedes]` line that points at both. Replacing only
   the line objected to leaves the objection open, since the client cannot tell whether the
   new line answers it.
+- A line edited by hand gets a new id, so older lines that point at it no longer do.
 - `--on` defaults to today on this machine, as the dates `exograph serve` stamps do.
 
 ## Fixture and checks
 
-`fixture/` is an invented organisation with hand-dated notes. `cases.json` holds 43
+`fixture/` is an invented organisation with hand-dated notes. `cases.json` holds 48
 questions with the expected lines, and `responses.json` what a real server answered.
 
 ```sh
@@ -77,6 +79,6 @@ python3 examples/current-answer/record.py --binary target/release/exograph --che
 python3 examples/current-answer/baseline.py                                                 # the first observation hit alone
 ```
 
-Taking the first observation hit as the answer is right on 10 of the 43, and on 17 with a
+Taking the first observation hit as the answer is right on 10 of the 48, and on 17 with a
 dated search.
 The cases were chosen to be hard for it, so these are not rates to expect in general.

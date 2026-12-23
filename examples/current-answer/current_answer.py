@@ -108,8 +108,12 @@ class Line:
             self.start = first_day(obs["written"])
         self.end = valid.get("to")
         self.end_written = bool(re.search(r"@effective\[[^],]*,\s*\d[^])]*\)", quote))
-        self.edges_agree = ({key_of(x) for x in self.replaced_by}
-                            == {key_of(x) for x in into["supersedes"]})
+        # The line and its links tell the same story twice; both must be whole.
+        self.edges_agree = (
+            {key_of(x) for x in self.replaced_by} == {key_of(x) for x in into["supersedes"]}
+            and {(p["type"], p["line_id"]) for p in obs["pointers"] if p["resolved"]}
+            == {(name, x["line_id"]) for name, ends in out.items() for x in ends}
+            and any(x["resolved"] for x in obs["sources"]) == bool(self.source_notes))
 
     def started(self, on):
         return self.start is not None and self.start <= on
@@ -143,7 +147,8 @@ class Reader:
         for _ in range(MAX_PAGES):
             body = self.call(tool, args)
             items += body.get(field) or []
-            self.vaults = body.get("vaults")
+            if tool == "search":
+                self.vaults = body.get("vaults")
             if body.get("cut") or body.get("partial") or body.get("unindexed"):
                 return items, False
             if not body["more"]:
@@ -199,29 +204,28 @@ class Reader:
     def read_all(self, locs):
         return [line for line in map(self.line, locs) if line]
 
-    def thread(self, lines):
-        """`lines` with every line that replaces, or is replaced by, one of them, directly
-        or not. Two replacements of one line are both in its thread."""
-        out, todo = {}, list(lines)
-        while todo:
-            line = todo.pop(0)
-            if line.key not in out:
-                out[line.key] = line
-                todo += self.read_all(line.replaced_by + line.replaces)
-        return out
-
     def title(self, loc):
         """The note's title, case folded: frontmatter, else first heading, else file name."""
         if note_of(loc) in self.titles:
             return self.titles[note_of(loc)]
-        body = self.call("read", {"vault": loc["vault"], "note": loc["note"], "lines": [1, 40]})
+        target = {"vault": loc["vault"], "note": loc["note"], "lines": [1, 100]}
+        body = self.call("read", target)
         self.same(body["loc"])
-        found = (re.search(r"^title:[ \t]*(\"[^\"\n]+\"|'[^'\n]+'|[^\"'\s][^\n]*)$", body["text"], re.M)
+        found = (re.search(r"^title:[ \t]*(?:\"([^\"]+)\"|'((?:[^']|'')+)'|([^\"'\s][^\n]*))$", body["text"], re.M)
                  or re.search(r"^#{1,6}[ \t]+(\S[^\n]*)$", body["text"], re.M))
         stem = loc["note"].rsplit("/", 1)[-1].removesuffix(".md")
-        title = (found.group(1).strip().strip("\"'") if found else stem).casefold()
-        self.titles[note_of(loc)] = title
-        return title
+        title = next(g for g in found.groups() if g) if found else stem
+        title = " ".join(title.replace("''", "'").split())
+        if body.get("cut") or body["truncated"] or not self.named(title, loc):
+            self.full = True   # words of the real title could match more lines
+        self.titles[note_of(loc)] = title.casefold()
+        return self.titles[note_of(loc)]
+
+    def named(self, title, loc):
+        """True when the server, too, knows the note by this title."""
+        ok, body = self.client.call("read", {"vault": loc["vault"], "note": title, "lines": [1, 1]})
+        found = [body["loc"]] if ok else body["error"].get("candidates", [])
+        return note_of(loc) in map(note_of, found)
 
     def matches(self, hit, words):
         """True for an observation line that, with its note's title, holds every word. The
@@ -267,7 +271,7 @@ class Answer:
     def void(self, line):
         """True for a change that was itself replaced before its first day."""
         return line.start is not None and any(
-            other.start is not None and other.start < line.start
+            other.started(self.on) and other.start < line.start and not self.void(other)
             for other in self.reader.read_all(line.replaced_by))
 
     def replacements(self, line):
@@ -279,13 +283,15 @@ class Answer:
         """The first day of a replacement, or None."""
         return min((other.start for other in self.replacements(line)), default=None)
 
-    def ended(self, line):
-        """The day the line's own dates end it, or None. The server also ends a line on
-        the first day of a replacement that was withdrawn; that end does not count."""
-        if line.end is None or self.on < line.end:
-            return None
+    def end(self, line):
+        """The day the line stops, or None. The server also ends a line on the first day
+        of a replacement that was withdrawn; that end does not count."""
         withdrawn = [other.start for other in self.reader.read_all(line.replaced_by) if self.void(other)]
         return None if line.end in withdrawn and not line.end_written else line.end
+
+    def ended(self, line):
+        end = self.end(line)
+        return end if end and end <= self.on else None
 
     def holds(self, line):
         return line.started(self.on) and self.ended(line) is None and self.replaced(line) is None
@@ -303,26 +309,31 @@ class Answer:
         return any(self.confirmed(other) or (self.replaced(other) and self.settled(other))
                    for other in self.replacements(line))
 
-    def _sort(self):
-        read = self.reader
-        seeds = []
-        for line in self.seeds:   # an endorsement is a review: answer with what it endorses
-            if line.obs["category"] == "endorsed":
-                self.leads.append({"loc": line.obs["loc"]})
-                seeds += read.read_all(line.endorses)
-            else:
-                seeds.append(line)
-        lines = read.thread(seeds)
-        for line in list(lines.values()):   # an objection to an old line is still open
-            lines.update(read.thread(read.read_all(line.contradicted_by)))
+    def related(self, seeds):
+        """Every line tied to `seeds`: what replaces or is replaced by a line, objects to
+        it or endorses it, and what a line that holds objects to or endorses."""
+        out, todo = {}, list(seeds)
+        while todo:
+            line = todo.pop(0)
+            if line.key in out:
+                continue
+            out[line.key] = line
+            near = line.replaced_by + line.replaces + line.contradicted_by + line.endorsed_by
             if self.holds(line):
-                lines.update(read.thread(read.read_all(line.contradicts)))
+                near = near + line.contradicts + line.endorses
+            todo += self.reader.read_all(near)
+        return out
 
+    def objects(self, line):
+        """True for a line that objects to one that counts, or did."""
+        return any(self.confirmed(x) for x in self.reader.read_all(line.contradicts))
+
+    def _sort(self):
+        self.leads += [{"loc": x.obs["loc"]} for x in self.seeds if x.obs["category"] == "endorsed"]
+        lines = {k: x for k, x in self.related(self.seeds).items()
+                 if x.obs["category"] != "endorsed"}   # a review of a line, not an answer
         holding = {k: x for k, x in lines.items() if self.holds(x)}
-        claims = {k for k, x in holding.items() if self.confirmed(x)}
-        self.objections = [(x.key, key_of(t)) for x in holding.values() for t in x.contradicts
-                           if key_of(t) in holding and {x.key, key_of(t)} & claims]
-        claims.update(k for pair in self.objections for k in pair)
+        claims = {k for k, x in holding.items() if self.confirmed(x) or self.objects(x)}
         self.current = [x for k, x in holding.items() if k in claims]
         self.unconfirmed = [x for k, x in holding.items() if k not in claims]
         self.undated = [x for x in lines.values() if x.start is None and self.replaced(x) is None]
@@ -330,20 +341,21 @@ class Answer:
                          if x.start and x.start > self.on and self.replaced(x) is None]
         shown = set(holding) | {x.key for x in self.undated + self.upcoming}
         self.previous = [x for k, x in lines.items() if k not in shown]
-        self.unsettled = [x for x in self.previous
-                          if self.confirmed(x) and self.replaced(x) and not self.settled(x)]
+        self.unsettled = [x for x in self.previous if self.replaced(x) and not self.settled(x)
+                          and (self.confirmed(x) or self.objects(x))]
 
     def state(self):
-        if not self.reader.vaults:
-            return "unknown", "no_vault"
         if self.reader.full:
             return "unknown", "incomplete"
+        if not self.reader.vaults:
+            return "unknown", "no_vault"
         if len(self.current) > 1:
-            if self.objections:
+            keys = {x.key for x in self.current}
+            if any(key_of(t) in keys for x in self.current for t in x.contradicts):
                 return "disputed", "contradiction"
-            objects = any(line.contradicts for line in self.current)
+            objects = any(x.contradicts for x in self.current)
             return "disputed", "open_objection" if objects else "no_replacement"
-        if any(self.confirmed(line) for line in self.undated):
+        if any(self.confirmed(x) or x.contradicts or x.replaces for x in self.undated):
             return "unknown", "undated"
         if self.unsettled:
             return "unknown", "unconfirmed_replacement"
@@ -367,7 +379,7 @@ class Answer:
             "checksum": loc["checksum"], "quote": line.quote, "category": obs["category"],
             "provenance": obs["provenance"],
             "by": {k: obs["author"][k] for k in ("actor", "kind", "chain")},
-            "written": obs.get("written"), "from": line.start, "to": line.end,
+            "written": obs.get("written"), "from": line.start, "to": self.end(line),
             "sources": obs["sources"],
             "source_notes": [{k: n[k] for k in ("vault", "note", "checksum")} for n in line.source_notes],
             "anchors": anchors, "unsourced": obs.get("unsourced"),
@@ -379,7 +391,7 @@ class Answer:
             "endorsed_by": [{"id": e.key, "actor": e.obs["author"]["actor"]} for e in self.endorsers(line)],
         }
 
-    def end(self, line):
+    def how_ended(self, line):
         """How and when a previous line stopped holding."""
         if self.void(line):
             return {"how": "withdrawn", "on": self.replaced(line)}
@@ -393,10 +405,10 @@ class Answer:
             lines = sorted(getattr(self, name), key=lambda x: (x.start or "", x.key))
             lists[name] = [self.receipt(line) for line in lines]
         for receipt in lists["previous"]:
-            receipt["ended"] = self.end(self.reader.lines[receipt["id"]])
+            receipt["ended"] = self.how_ended(self.reader.lines[receipt["id"]])
         leads = [h["loc"] for h in self.leads]
         state, reason = self.state()   # last: a receipt can read more, and find the reading cut short
-        if reason == "incomplete":     # nothing is known to hold, so nothing is listed as if it did
+        if reason in ("incomplete", "no_vault"):   # nothing is known to hold, so nothing is listed as if it did
             read = [x.obs["loc"] for x in self.reader.lines.values()]
             return unknown(reason, self.on, leads=read + [loc for loc in leads if loc not in read])
         return {"state": state, "reason": reason, "on": self.on, **lists, "leads": leads}
