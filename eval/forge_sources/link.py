@@ -41,6 +41,13 @@ def duplicates(note_text):
     return twice
 
 
+def cut(value):
+    """Does an answer say, anywhere in it, that something was cut from it (contract 3.2)?"""
+    if isinstance(value, dict):
+        return value.get("cut") is True or any(cut(v) for v in value.values())
+    return isinstance(value, list) and any(cut(v) for v in value)
+
+
 def held(body):
     """unstamped line -> its line id, for every observation line `read` typed."""
     text = body["text"].split("\n")
@@ -53,7 +60,11 @@ def link(server, case, stages, blind=False):
     note, vault = case["note"], case["vault"]
     target = {"vault": vault, "note": note["path"]}
     ok, body, _ = server.call("read", dict(target, verbosity="detailed", max_lines=2000))
-    if ok and (body["truncated"] or "lines" in body["loc"]):
+    if not ok and body.get("error", {}).get("code") != "not_found":
+        # Only a note that is not there may be started. Anything else, and the lines that
+        # are in it are not known, so writing would risk every one of them twice.
+        raise RuntimeError("read of the note: %s" % json.dumps(body))
+    if ok and (body["truncated"] or "lines" in body["loc"] or cut(body)):
         raise RuntimeError("the note did not come whole in one answer")
     checksum = body["loc"]["checksum"] if ok else None
     have = held(body) if ok and not blind else {}

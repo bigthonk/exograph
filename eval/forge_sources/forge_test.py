@@ -31,12 +31,12 @@ DAY = "2026-12-23"
 COMMENT = "example.test/juniper/webhooks/pull-14/review-comment-3001/"
 
 GOLDEN = '''---
-title: "juniper/webhooks pull 14 review comment 3001 (20260303T101200Z-b7f6497f6a37)"
+title: "juniper/webhooks pull 14 review comment 3001 (20260303T101200Z-0cf3c6a7a8e9)"
 type: source
 forge: example.test
 repository: juniper/webhooks
 kind: review_comment
-revision: 20260303T101200Z-b7f6497f6a37
+revision: 20260303T101200Z-0cf3c6a7a8e9
 id: 3001
 url: "https://example.test/juniper/webhooks/pull/14#discussion_r3001"
 by: mara
@@ -140,15 +140,44 @@ class Fixture(unittest.TestCase):
         for a in pins:
             path, commit = re.match(r"code://example\.test/juniper/webhooks/([^#]+)#\S+@([0-9a-f]{40})$", a["anchor"]).groups()
             if a["pinned"] is not None:
-                self.assertIn("\n\n" + a["pinned"] + "\n", run.git(self.repo, "show", "%s:%s" % (commit, path)))
+                rows = run.git(self.repo, "show", "%s:%s" % (commit, path)).split("\n")
+                first, last = a["lines"]
+                self.assertEqual("\n".join(rows[first - 1:last]) + "\n", a["pinned"])
+                self.assertTrue(rows[first - 1].startswith("def retry_delay("))
+                self.assertEqual((rows[first - 2], rows[last]), ("", ""))       # the whole function, no more
+            else:
+                self.assertIsNone(a["lines"])
 
 
 class Render(unittest.TestCase):
     def test_one_wording_is_this_file(self):
         files, current = render.render(SECOND)
         path = current["pull-14/review-comment-3001"]
-        self.assertEqual(path, COMMENT + "20260303T101200Z-b7f6497f6a37.md")
+        self.assertEqual(path, COMMENT + "20260303T101200Z-0cf3c6a7a8e9.md")
         self.assertEqual(files[path].decode(), GOLDEN)
+        # The name's hash is of the file itself, as it is with no revision in it.
+        bare = GOLDEN.replace("revision: 20260303T101200Z-0cf3c6a7a8e9", 'revision: ""').replace(
+            "(20260303T101200Z-0cf3c6a7a8e9)", "()")
+        self.assertNotIn("0cf3c6a7a8e9", bare)
+        self.assertEqual(hashlib.sha256(bare.encode()).hexdigest()[:12], "0cf3c6a7a8e9")
+
+    def test_a_reading_that_leaves_a_file_as_it_was_gives_no_second_file(self):
+        """Not every change of an export is a change of a file: nothing where an empty text
+        was, a last newline more. Two names for the same content could not be told apart."""
+        was = copy.deepcopy(FIRST)
+        was["issues"][0]["comments"][0]["body"] = "Twice."
+        was["pulls"][0]["reviews"][0]["body"] = ""
+        now = copy.deepcopy(was)
+        now["issues"][0]["comments"][0]["body"] = "Twice.\n"
+        now["pulls"][0]["reviews"][0]["body"] = None
+        self.assertEqual(render.render(was), render.render(now))
+        for export in (was, now):
+            for ref, path in render.render(export)[1].items():
+                self.assertEqual(expected.revision_of(expected.item_of(export, ref)) + ".md", path.rsplit("/", 1)[1])
+        case = dict(copy.deepcopy(CASE), stages=[{"export": "was"}, {"export": "now"}])
+        both = expected.wordings(case, {"was": was, "now": now}, 1)
+        self.assertEqual(len(both), len(render.render(was)[0]))
+        self.assertEqual({at for _, at, _, _ in both}, {0})
 
     def test_every_file_is_named_by_time_and_hash_under_plain_directories(self):
         for export in EXPORTS.values():
@@ -353,6 +382,30 @@ class Link(unittest.TestCase):
         self.assertEqual((len(note.lines), link.duplicates(note.text())), (3, []))
         self.assertEqual(link.link(note, case, stages, blind=True), 4)
 
+    def test_only_a_note_that_is_not_there_is_started(self):
+        """A read that failed for another reason says nothing of the lines in the note."""
+        class Failing(Note):
+            def __init__(self, answer):
+                super().__init__()
+                self.answer = answer
+
+            def call(self, tool, args):
+                return (False, self.answer, 0) if tool == "read" and "error" in self.answer else (
+                    super().call(tool, args) if tool != "read" else (True, dict(super().call(tool, args)[1], **self.answer), 0))
+
+        for code in ("internal", "unavailable", "forbidden"):
+            note = Failing({"error": {"code": code, "message": "SQLite failure"}})
+            with self.assertRaisesRegex(RuntimeError, code):
+                link.link(note, CASE, staged(0))
+            self.assertEqual(note.appends, 0)
+        for more in ({"cut": True}, {"truncated": True}, {"lines": [{"loc": {"lines": [8, 8], "line_id": "x"}, "cut": True}]}):
+            note = Failing(more)
+            note.lines.append("- [proposal] Something else #human (by:scribe@2efb2ecc %s) (2026-03-01)" % DAY)
+            with self.assertRaisesRegex(RuntimeError, "did not come whole"):
+                link.link(note, CASE, staged(0))
+            self.assertEqual(note.appends, 0)
+        self.assertEqual(link.link(Failing({"error": {"code": "not_found", "message": ""}}), CASE, staged(0)), 3)
+
     def test_a_line_already_there_is_found_whoever_stamped_it(self):
         note = Note()
         link.link(note, CASE, staged(0))
@@ -415,6 +468,14 @@ class Key(unittest.TestCase):
         unfit(lambda c: c["facts"][1]["git"].update(diffs=[]), "in the diffs of a commit")
         unfit(lambda c: c["facts"][0]["git"].update(messages=[]), "in the messages of a commit")
         unfit(lambda c: c["questions"].pop(), "unknown")
+        # A correction that repeats what it corrects, citing the edited comment all the same.
+        unfit(lambda c: second(c)["lines"][0].update(text=second(c)["lines"][0]["text"].replace(
+            "seven and a half minutes", "fifteen minutes")), "fact reason: 'seven and a half minutes' is in ['source']")
+        unfit(lambda c: second(c)["lines"][0].update(text=second(c)["lines"][0]["text"].replace(
+            "seven and a half minutes", "fifteen minutes")), "fact edit: 'fifteen minutes' is in ['line', 'replaced']")
+        unfit(lambda c: c["facts"][4].update({"in": ["source"]}), "is in ['line', 'source'] of the answer")
+        unfit(lambda c: c["facts"].pop(5), "no fact is only in what was replaced")
+        unfit(lambda c: [c["facts"].pop(i) for i in (6, 4, 2)], "no fact is in the line that holds now and its source")
         unfit(lambda c: first(c).update(in_the_mirror=["start", "first"]), "loses one later")
         # A phrase must be listed with exactly the wordings that hold it.
         unfit(lambda c: second(c)["source_hits"].update({"fifteen minutes": []}), "is in the wordings")
@@ -487,13 +548,13 @@ class Key(unittest.TestCase):
         was, now = old["sources"][0], new["sources"][0]
         self.assertEqual(new["replaces"][0]["sources"], old["sources"])
         self.assertTrue(was["target"].startswith("sources/forge/" + COMMENT + "20260303T094000Z-"))
-        self.assertEqual(now["target"], "sources/forge/" + COMMENT + "20260303T101200Z-b7f6497f6a37.md")
+        self.assertEqual(now["target"], "sources/forge/" + COMMENT + "20260303T101200Z-0cf3c6a7a8e9.md")
         self.assertEqual((was["later"], now["later"], was["same_time"], now["same_time"]), ([now["target"]], [], [], []))
         self.assertEqual(now["text"], GOLDEN)
         self.assertEqual(now["place"]["checksum"], "sha256:" + hashlib.sha256(GOLDEN.encode()).hexdigest())
         self.assertIn("fifteen minutes", was["text"])
         self.assertEqual(new["anchors"], [{"anchor": "code://example.test/juniper/webhooks/retry.py#L7@" + CASE["commits"]["first"],
-                                           "drift": "unresolved", "pinned": None}])
+                                           "drift": "unresolved", "pinned": None, "lines": None}])
         self.assertEqual(new["place"]["text"], self.note.lines[3])
         self.assertEqual(new["line_id"], hashlib.sha256(self.note.lines[3][2:].encode()).hexdigest()[:12])
         # Open until the correction is recorded; from then on the replaced line has an end.
@@ -556,12 +617,13 @@ class Key(unittest.TestCase):
                 (second, lambda t: earlier, "line 2 is 'title: ")):
             before = self.rewrite(path, change)
             self.assertNotEqual(before, self.rewrite(path, lambda t: t), said)     # the change took
-            with self.assertRaisesRegex(RuntimeError, "0 files are the wording.*" + re.escape(said)):
+            with self.assertRaisesRegex(RuntimeError, "which says other than the export: .*" + re.escape(said)):
                 self.answers()
             self.rewrite(path, lambda t: before)
         self.answers()
-        os.remove(second)
-        with self.assertRaisesRegex(RuntimeError, "0 files"):
+        # A file of the right content under another name is not the item's file either.
+        os.rename(second, second.replace("0cf3c6a7a8e9", "0cf3c6a7a8e8"))
+        with self.assertRaisesRegex(RuntimeError, "0cf3c6a7a8e9.md, which is not there"):
             self.answers()
 
     def test_the_key_writes_every_file_as_the_renderer_does(self):
@@ -692,6 +754,16 @@ class Key(unittest.TestCase):
             off = copy.deepcopy(right)
             change(off["lines"][0])
             self.assertTrue(run.score(want["rejected"], off))
+        # Where an answer has a phrase: what was corrected is only in what was replaced.
+        self.assertEqual(run.places(want["rejected"], "fifteen minutes"), ["replaced"])
+        self.assertEqual(run.places(want["rejected"], "seven and a half minutes"), ["line", "source"])
+        self.assertEqual(run.places(want["rejected"], "30 * 2 ** (attempt - 1)"), ["source", "replaced"])
+        self.assertEqual(run.places(want["decision"], "return 30"), ["code"])
+        self.assertEqual(run.places(want["decision"], "tripling"), [])
+        repeats = copy.deepcopy(want["rejected"])
+        repeats[0]["place"]["text"] = repeats[0]["place"]["text"].replace("seven and a half", "fifteen")
+        self.assertEqual(run.places(repeats, "fifteen minutes"), ["line", "replaced"])
+        self.assertEqual(run.places(repeats, "seven and a half minutes"), ["source"])
         both = {"lines": right["lines"] + copy.deepcopy(want["decision"]), "passed_over": 0}
         self.assertTrue(run.score(want["rejected"], both))
         self.assertEqual(run.score([], {"lines": [], "passed_over": 2}), [])
@@ -726,17 +798,28 @@ class Whole(unittest.TestCase):
 
     def test_code_at_a_pin_comes_from_the_pin(self):
         code = {"loc": self.LOC, "text": "def retry_delay(attempt):\n    return 30\n", "truncated": False}
-        self.assertEqual(self.pinned(code, "none"), {"anchor": self.PIN, "drift": "none", "pinned": code["text"]})
-        for field, value in (("commit", CASE["commits"]["start"]), ("path", "queue.py"), ("repo", "example.test/juniper/other")):
+        self.assertEqual(self.pinned(code, "none"),
+                         {"anchor": self.PIN, "drift": "none", "pinned": code["text"], "lines": [6, 7]})
+        for field, value in (("commit", CASE["commits"]["start"]), ("path", "queue.py"), ("path", None),
+                             ("repo", "example.test/juniper/other"), ("repo", "example.test/juniper"),
+                             ("symbol", "deliver"), ("symbol", None), ("lines", None), ("lines", [6])):
             with self.assertRaisesRegex(RuntimeError, "another place"):
                 self.pinned(dict(code, loc=dict(self.LOC, **{field: value})), "none")
+        # A pin to a line is read where that line is.
+        line = {"anchor": self.PIN.replace("#retry_delay@", "#L7@"), "drift": "none"}
+        read = lambda lines: engineer.Engineer(Scripted(dict(code, loc=dict(self.LOC, lines=lines)))).pinned(line)   # noqa: E731
+        self.assertEqual((read([7, 7])["lines"], read([6, 7])["lines"]), ([7, 7], [6, 7]))
+        for lines in ([8, 9], [1, 6], [10, 16]):
+            with self.assertRaisesRegex(RuntimeError, "another place"):
+                read(lines)
         for more in ({"truncated": True}, {"cut": True}):
             with self.assertRaisesRegex(RuntimeError, "the whole of it"):
                 self.pinned(dict(code, **more), "none")
 
     def test_only_a_commit_the_server_says_it_lacks_is_an_unresolved_pin(self):
         gone = {"error": {"code": "not_found", "message": "commit of the anchor is not in the mirror"}}
-        self.assertEqual(self.pinned(gone, "unresolved"), {"anchor": self.PIN, "drift": "unresolved", "pinned": None})
+        self.assertEqual(self.pinned(gone, "unresolved"),
+                         {"anchor": self.PIN, "drift": "unresolved", "pinned": None, "lines": None})
         with self.assertRaisesRegex(RuntimeError, "not_found"):
             self.pinned(gone, "none")
         for code in ("internal", "unavailable", "invalid_argument"):
@@ -752,6 +835,51 @@ class Whole(unittest.TestCase):
             one({"error": {"code": "internal", "message": ""}})
         with self.assertRaisesRegex(RuntimeError, "gave another"):
             one({"loc": {"repo": repo, "commit": CASE["commits"]["start"]}, "text": "", "truncated": False})
+        with self.assertRaisesRegex(RuntimeError, "gave another"):
+            one({"loc": {"repo": "example.test/juniper/other", "commit": commit}, "text": "", "truncated": False})
+        with self.assertRaisesRegex(RuntimeError, "did not give a whole answer"):
+            one({"loc": {"repo": repo, "commit": commit}, "text": "", "truncated": True, "cut": True})
+
+    def test_a_hit_counts_only_where_it_was_asked_for(self):
+        vault, repo, commit = "team/webhooks", self.LOC["repo"], self.LOC["commit"]
+        none = {"hits": [], "more": False}
+        note = {"loc": {"vault": vault, "note": "sources/forge/a/1-x.md"}, "scope": "notes", "score": 1.0}
+        message = {"loc": {"repo": repo, "commit": commit}, "scope": "commits", "score": 1.0}
+        diff = {"loc": {"repo": repo, "commit": commit, "path": "retry.py"}, "scope": "diffs", "score": 1.0}
+
+        def phrase(notes=(note,), messages=(message,), diffs=(diff,)):
+            answers = [{"hits": list(hits), "more": False} for hits in (notes, messages, diffs)]
+            return engineer.Engineer(Scripted(*answers)).phrase("return 30", vault, repo)
+
+        self.assertEqual(phrase(), {"sources": ["sources/forge/a/1-x.md"], "lines": [], "messages": [commit], "diffs": [commit]})
+        for wrong in ({"notes": [dict(note, loc=dict(note["loc"], vault="org"))]},
+                      {"notes": [dict(note, scope="code")]},
+                      {"messages": [dict(message, loc=dict(message["loc"], repo="example.test/juniper/other"))]},
+                      {"messages": [dict(message, scope="diffs")]},
+                      {"diffs": [dict(diff, scope="code")]},
+                      {"diffs": [dict(diff, loc=dict(diff["loc"], repo="example.test/juniper/other"))]}):
+            with self.assertRaisesRegex(RuntimeError, "gave a hit from elsewhere"):
+                phrase(**wrong)
+        # The other wordings of a comment are files of its own directory, in its own vault.
+        beside = lambda *hits: engineer.Engineer(Scripted({"hits": list(hits), "more": False})).beside(   # noqa: E731
+            vault, "sources/forge/a/1-x.md")
+        other = dict(note, loc=dict(note["loc"], note="sources/forge/a/2-y.md"))
+        self.assertEqual(beside(note, other), {"later": ["sources/forge/a/2-y.md"], "same_time": []})
+        for wrong in (dict(other, loc=dict(other["loc"], vault="org")),
+                      dict(other, loc=dict(other["loc"], note="sources/forge/b/2-y.md"))):
+            with self.assertRaisesRegex(RuntimeError, "from elsewhere"):
+                beside(note, wrong)
+        # A line of another vault is no line of the category asked for, and a category comes once.
+        line = {"loc": {"vault": "org", "note": "decisions/x.md", "line_id": "0" * 12}, "scope": "notes", "score": 1.0,
+                "line": {"category": "decision"}}
+        got = engineer.Engineer(Scripted({"hits": [line], "more": False}, {"groups": [], "more": False})).kinds(
+            "failed webhook", ["decision"], vault)
+        self.assertEqual((got["lines"], len(got["strays"]["decision"])), ({"decision": []}, 1))
+        twice = [{"key": "proposal", "count": 4}, {"key": "proposal", "count": 3}]
+        with self.assertRaisesRegex(RuntimeError, "name one twice"):
+            engineer.Engineer(Scripted({"groups": twice, "more": False})).kinds("failed webhook", [], vault)
+        self.assertEqual(engineer.Engineer(Scripted(none, {"groups": twice[1:], "more": False})).kinds(
+            "failed webhook", ["proposal"], vault)["counts"], {"proposal": 3})
 
     def test_a_search_that_did_not_look_at_everything_is_an_error(self):
         short = ({"unindexed": {"notes": True}}, {"unindexed": {"repos": ["example.test/juniper/webhooks"]}},
@@ -760,9 +888,9 @@ class Whole(unittest.TestCase):
         hit = {"loc": {"vault": "team/webhooks", "note": "sources/forge/a.md"}, "scope": "notes", "score": 1.0}
         for more in short:
             for ask in (lambda e: e.pages({"query": "fifteen minutes", "mode": "literal", "scope": ["diffs"]}),
-                        lambda e: e.phrase("fifteen minutes", "example.test/juniper/webhooks"),
-                        lambda e: e.kinds("failed webhook", []),
-                        lambda e: e.kinds("failed webhook", ["decision"]),
+                        lambda e: e.phrase("fifteen minutes", "team/webhooks", "example.test/juniper/webhooks"),
+                        lambda e: e.kinds("failed webhook", [], "team/webhooks"),
+                        lambda e: e.kinds("failed webhook", ["decision"], "team/webhooks"),
                         lambda e: e.answer("What is the decision for a failed webhook?")):
                 body = {"groups": [], "hits": [], "more": False}
                 with self.assertRaisesRegex(RuntimeError, "did not give a whole answer"):
@@ -774,22 +902,22 @@ class Whole(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "did not give a whole answer"):
             engineer.Engineer(Scripted({"hits": [], "more": False},
                                        {"groups": [{"key": "decision", "count": 1}], "more": False,
-                                        "unindexed": {"notes": True}})).kinds("failed webhook", ["decision"])
+                                        "unindexed": {"notes": True}})).kinds("failed webhook", ["decision"], "team/webhooks")
 
     def test_hits_that_hold_part_of_what_was_asked_answer_a_question_and_nothing_else(self):
         part = {"hits": [], "more": False, "match": "partial", "words": 4}
         asked = engineer.Engineer(Scripted(part))
         self.assertEqual(asked.answer("What is the decision for a failed webhook?"), ([], [], 0))
         for ask in (lambda e: e.pages({"query": "return 30", "mode": "literal", "scope": ["diffs"]}),
-                    lambda e: e.kinds("failed webhook", ["decision"]),
-                    lambda e: e.kinds("failed webhook", [])):
+                    lambda e: e.kinds("failed webhook", ["decision"], "team/webhooks"),
+                    lambda e: e.kinds("failed webhook", [], "team/webhooks")):
             with self.assertRaisesRegex(RuntimeError, "hold part of it"):
                 ask(engineer.Engineer(Scripted(dict(part, groups=[]))))
 
     def test_every_call_of_the_probes_is_kept(self):
         none = {"hits": [], "more": False}
         e = engineer.Engineer(Scripted(none, none, none, {"error": {"code": "not_found", "message": ""}}))
-        e.phrase("return 30", self.LOC["repo"])
+        e.phrase("return 30", "team/webhooks", self.LOC["repo"])
         e.has_commit(self.LOC["repo"], self.LOC["commit"])
         self.assertEqual([(c["tool"], c["ok"]) for c in e.calls],
                          [("search", True)] * 3 + [("read", False)])

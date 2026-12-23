@@ -38,8 +38,9 @@ at the start for the first reading, at the merge for the second. The pull reques
 commits never reach it. Then:
 
 1. **Import.** [`render.py`](render.py) turns the export into a Markdown collection with
-   one file per wording: `pull-14/review-comment-3001/20260303T101200Z-b7f6497f6a37.md` is
-   comment 3001 as edited at 10:12. `examples/import/plan` and `examples/import/apply`
+   one file per wording: `pull-14/review-comment-3001/20260303T101200Z-0cf3c6a7a8e9.md` is
+   comment 3001 as edited at 10:12, and the 12 hex digits are a hash of the file itself.
+   `examples/import/plan` and `examples/import/apply`
    (#377, #378) copy the collection into `sources/forge/` of the team's vault. The copy
    must add exactly the wordings that are new and change no file that was there.
 2. **Again.** The same export is rendered and copied a second time. Nothing may change:
@@ -113,13 +114,16 @@ not the pull request's text, and no proposal line is ever changed into it.
 | A phrase from one wording | `search` finds it in exactly the files that hold it, by path, however often its export was copied |
 | The note | Holds no line twice, stamps apart |
 
-"New" means that the forge says something else of an item than before. An edited text is
-a new file with a later time. A review whose state changed, a text whose author's login
-changed, and an edit the forge did not date are new files too, with the same time as the
-old one. They are second files of one text, and `forge_test.py` pins that.
+"New" means that the file of an item would read differently than before. An edited text
+is a new file with a later time. A review whose state changed, a text whose author's
+login changed, and an edit the forge did not date are new files too, with the same time
+as the old one. They are second files of one text, and `forge_test.py` pins that. What
+leaves the file as it was is not new: an empty text that the forge now gives as nothing,
+a last newline more or less.
 
 `note_append` appends what it is given, so the last row depends on the linker reading the
-note first. The control shows it: a copy of the root whose linker does not look ends with
+note first. It starts a note only when the server says there is none, and stops when the
+note cannot be read whole. The control shows it: a copy of the root whose linker does not look ends with
 all six lines twice, and the same check reports them.
 
 ## Linked sources, and Git alone
@@ -129,21 +133,31 @@ and the squashed merge. Each fact of the rationale is looked for in the engineer
 and in every commit message and every diff of the mirror, by the server and by `git`
 itself. This is judged at each reading, against the commits the mirror has then.
 
+Where in the answer a fact is counts too: in the line that holds now, in a source that
+line cites, in the code at its pin, or only in what the line replaced. The reviewer's
+corrected figure must be in the line that holds now and in its source. The figure she
+corrected must be nowhere but in what was replaced. A correction that cited the edited
+comment and repeated the old figure would fail, and the case is refused before anything
+runs if its own lines say so.
+
 The engineer takes no answer that says it is not whole: a search that names a scope it
 skipped, an index it lacks or a scan it stopped, and any answer with something cut from
-it, end the run. So does a pin the server cannot show for any other reason than "the
-mirror does not have this commit", and code that comes from another commit or file than
-the pin's.
+it, end the run. A hit counts only in the vault, the repository and the scope that were
+asked for. Code at a pin must come from the pin's repository, file and commit, and from
+the line or symbol it names; the lines it is on are part of the citation. A pin whose
+drift is unresolved must be answered with `not_found`, and any other failure ends the
+run. `not_found` does not say what is missing: that it is the commit is shown by asking
+the server and `git` for each commit at each reading.
 
 | Fact | Phrase | In the answer | In Git |
 |---|---|---|---|
-| What was accepted | every 30 seconds | yes | the message of the merge |
-| The code that was merged | return 30 | yes | the diff of the merge |
-| The alternative that was turned down | double the wait | yes | nowhere |
-| The code that was turned down | 30 * 2 ** (attempt - 1) | yes | nowhere |
-| Why it was turned down | seven and a half minutes | yes | nowhere |
-| What the reviewer said before correcting it | fifteen minutes | yes | nowhere |
-| A proposal nobody answered | once, after five minutes | yes | nowhere |
+| What was accepted | every 30 seconds | the line | the message of the merge |
+| The code that was merged | return 30 | the code at the pin | the diff of the merge |
+| The alternative that was turned down | double the wait | the line and its source | nowhere |
+| The code that was turned down | 30 * 2 ** (attempt - 1) | the source, and what was replaced | nowhere |
+| Why it was turned down | seven and a half minutes | the line and its source | nowhere |
+| What the reviewer said before correcting it | fifteen minutes | only what was replaced | nowhere |
+| A proposal nobody answered | once, after five minutes | the line and its source | nowhere |
 
 Git gives the outcome, its code and the pull request's number. With the number Ines could open the
 forge, if it is still there and she may read it. She would find the comment as it is now,
@@ -170,8 +184,8 @@ do about it.
 `note_append` returned. It predicts each line's bytes from the case and the contract
 (canonical order 4.2), hashes them into the line id (4.4), and computes the author id
 (7.5). It looks for a cited file by what the export says of the item: the directory of its
-id, a name that starts with the time of its last edit, and a content that is, byte for
-byte, the file the key writes out for the item itself. It shares no code with the
+id, a name made of the time of its last edit and a hash of the file, and a content that
+is, byte for byte, the file the key writes out for the item itself. It shares no code with the
 renderer, so the two have to agree on every file. `forge_test.py` checks that they do,
 also for forms the fixture lacks, and that the key refuses a file with the wrong author
 in its front matter or in its text, the wrong link, commit, line or wording, or both
@@ -197,4 +211,5 @@ expects of Git is what `git` finds.
 - **One small repository.** Rate limits, paging, large threads, attachments and renamed
   repositories are not here.
 
-Calls and response bytes are printed per question. They are measured, not judged.
+Calls and response bytes are printed per question. They are measured, not judged: the
+answers after rebuilding the index must say the same, whatever their size on the wire.

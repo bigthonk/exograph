@@ -20,9 +20,9 @@ one repository as they were at `fetched_at`. Each text in it becomes one file:
 A file is one item as one reading gave it: its text, and what the forge says of the text
 (who wrote it and when, when it was last edited, and for a review its state and commit).
 A revision is `<time>-<hash>`: when the text got this wording (its last edit, or else when
-it was written), and the first 12 hex digits of the SHA-256 of everything the file is
-made from. So the result depends on the export alone, and a name always means the same
-bytes:
+it was written), and the first 12 hex digits of the SHA-256 of the file itself, as it is
+with nothing where its revision goes. So the result depends on the export alone, a name
+always means the same bytes, and two files of an item differ in more than their names:
 
 - an item the forge gives again unchanged is the same file, and the copy leaves it;
 - an edited text is another file beside the first, with a later time, and both stay;
@@ -32,7 +32,8 @@ bytes:
 When the forge changes what it says of an item without a new time of edit, the next
 reading has a second file with the same time: a review that was dismissed, a text by
 somebody whose login was changed, an edit the forge did not date. Both files stay, and
-which is the later one cannot be told from their names.
+which is the later one cannot be told from their names. A change that leaves the file as
+it was is no change: an empty text given as nothing, a last newline more or less.
 
 What is no part of an item is left out. Whether an issue is open, where a branch points
 and when the export was read change without any item changing; the forge says such
@@ -156,20 +157,22 @@ class Collection:
         for commit in export["commits"]:
             self.commit(commit)
 
-    def add(self, item, kind, fields, stamp, meta, heading, lead, body):
-        """One wording as a file. `item` is its directory, `fields` what its name is the hash of."""
-        identity = dict(fields, kind=kind, forge=self.forge, repository=self.repository, item=item)
-        digest = hashlib.sha256(json.dumps(identity, sort_keys=True, separators=(",", ":"),
-                                           ensure_ascii=False).encode()).hexdigest()[:12]
-        revision = "%s-%s" % (re.sub(r"[-:]", "", stamp), digest)
-        front = [("title", "%s %s (%s)" % (self.repository, item.replace("/", " ").replace("-", " "), revision)),
-                 ("type", "source"), ("forge", self.forge), ("repository", self.repository),
-                 ("kind", kind), ("revision", revision)] + [(k, v) for k, v in meta if v is not None]
-        out = ["---"] + ["%s: %s" % (k, scalar(v)) for k, v in front] + ["---", "# " + heading, ""] + lead + [""]
+    def add(self, item, kind, stamp, meta, heading, lead, body):
+        """One wording as a file. `item` is its directory. The file's name is the time of the
+        wording and a hash of the file as `written("")` gives it, so that everything in the
+        file, and nothing else, decides whether a reading gives the same file again."""
+        def written(revision):
+            title = "%s %s (%s)" % (self.repository, item.replace("/", " ").replace("-", " "), revision)
+            front = [("title", title), ("type", "source"), ("forge", self.forge), ("repository", self.repository),
+                     ("kind", kind), ("revision", revision)] + [(k, v) for k, v in meta if v is not None]
+            out = ["---"] + ["%s: %s" % (k, scalar(v)) for k, v in front] + ["---", "# " + heading, ""] + lead + [""]
+            return ("\n".join(out) + "\n" + body + ("" if body.endswith("\n") or not body else "\n")).encode()
+
+        revision = "%s-%s" % (re.sub(r"[-:]", "", stamp), hashlib.sha256(written("")).hexdigest()[:12])
         path = "%s/%s/%s.md" % (self.base, item, revision)
         need(item not in self.current, "%s is in the export twice" % item)
         self.current[item] = path
-        self.files[path] = ("\n".join(out) + "\n" + body + ("" if body.endswith("\n") or not body else "\n")).encode()
+        self.files[path] = written(revision)
 
     def thread(self, thread, kind, url_part, state, more):
         lists = ("comments", "events") + more
@@ -181,7 +184,7 @@ class Collection:
         user, created = line(thread["user"], where + ": user"), time(thread["created_at"], where + ": created_at")
         last = edited(thread["edited_at"], where + ": edited_at")
         title, body = line(thread["title"], where + ": title"), text(thread["body"], where + ": body")
-        self.add(name + "/description", "description", {k: thread[k] for k in DESCRIPTION}, last or created,
+        self.add(name + "/description", "description", last or created,
                  [("id", n), ("url", url), ("by", user), ("written", created), ("edited", last)],
                  "Description of %s" % label, [said(user, "opened this", created, last), "", "Title: " + title], body)
         for key in lists:
@@ -191,7 +194,7 @@ class Collection:
             take(c, at, COMMENT)
             ident, by = number(c["id"], at + ": id"), line(c["user"], at + ": user")
             created, last = time(c["created_at"], at + ": created_at"), edited(c["edited_at"], at + ": edited_at")
-            self.add("%s/comment-%d" % (name, ident), "comment", {k: c[k] for k in COMMENT}, last or created,
+            self.add("%s/comment-%d" % (name, ident), "comment", last or created,
                      [("id", ident), ("url", "%s#issuecomment-%d" % (url, ident)), ("by", by),
                       ("written", created), ("edited", last)],
                      "Comment %d on %s" % (ident, label), [said(by, "wrote this", created, last)],
@@ -202,7 +205,7 @@ class Collection:
             ident, by = number(r["id"], at + ": id"), line(r["user"], at + ": user")
             created, last = time(r["submitted_at"], at + ": submitted_at"), edited(r["edited_at"], at + ": edited_at")
             state, commit = line(r["state"], at + ": state"), sha(r["commit_id"], at + ": commit_id")
-            self.add("%s/review-%d" % (name, ident), "review", {k: r[k] for k in REVIEW}, last or created,
+            self.add("%s/review-%d" % (name, ident), "review", last or created,
                      [("id", ident), ("url", "%s#pullrequestreview-%d" % (url, ident)), ("by", by),
                       ("written", created), ("edited", last), ("state", state), ("commit", commit)],
                      "Review %d of %s" % (ident, label),
@@ -217,8 +220,7 @@ class Collection:
             row, hunk = number(c["original_line"], at + ": original_line"), text(c["diff_hunk"], at + ": diff_hunk")
             number(c["review_id"], at + ": review_id")
             marks = fence(hunk)
-            self.add("%s/review-comment-%d" % (name, ident), "review_comment", {k: c[k] for k in REVIEW_COMMENT},
-                     last or created,
+            self.add("%s/review-comment-%d" % (name, ident), "review_comment", last or created,
                      [("id", ident), ("url", "%s#discussion_r%d" % (url, ident)), ("by", by), ("written", created),
                       ("edited", last), ("review", c["review_id"]), ("commit", commit), ("path", path), ("line", row)],
                      "Review comment %d on %s" % (ident, label),
@@ -234,7 +236,7 @@ class Collection:
             when = time(e["created_at"], at + ": created_at")
             need(isinstance(e["event"], str) and EVENT.fullmatch(e["event"]), at + ": event is not a name")
             commits = [(k, sha(e[k], "%s: %s" % (at, k))) for k in EVENT_COMMITS if k in e]
-            self.add("%s/event-%d" % (name, ident), "event", dict(e), when,
+            self.add("%s/event-%d" % (name, ident), "event", when,
                      [("id", ident), ("url", "%s#event-%d" % (url, ident)), ("by", by), ("written", when),
                       ("event", e["event"])] + [("commit" if k == "commit_id" else k, v) for k, v in commits],
                      "Event %d on %s: %s" % (ident, label, e["event"]),
@@ -250,7 +252,7 @@ class Collection:
             need(isinstance(c[key], list), "%s: %s is not a list" % (at, key))
         parents = [sha(p, at + ": a parent") for p in c["parents"]]
         files = [line(f, at + ": a file") for f in c["files"]]
-        self.add("commits/" + ident, "commit", {k: c[k] for k in COMMIT}, committed,
+        self.add("commits/" + ident, "commit", committed,
                  [("id", ident), ("url", "%s/commit/%s" % (self.url, ident)), ("by", author), ("written", committed),
                   ("commit", ident)],
                  "Commit %s of %s" % (ident, self.repository),

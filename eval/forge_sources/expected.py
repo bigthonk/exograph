@@ -9,8 +9,9 @@ returned. A line's bytes are predicted from the case and the contract's canonica
 (docs/CONTRACT.md 4.2), its id is the hash 4.4 gives, and its author's id the hash 7.5
 gives. The file a line cites is looked for in the vault by what the export says of the
 item: the directory of its number or id, a name that starts with the time of its last
-edit, and a content that is, byte for byte, the file this module writes out for the item
-from the export. Only the 12 hex digits at the end of the name are taken as found.
+edit and ends with a hash of the file, and a content that is, byte for byte, the file
+this module writes out for the item from the export. Nothing of the file is taken as
+found.
 """
 
 import hashlib
@@ -178,11 +179,17 @@ def first_difference(got, want):
     return "it has %d lines, the export says %d" % (got.count("\n"), want.count("\n"))
 
 
+def revision_of(item):
+    """The name of an item's file: the time of its wording, and the first 12 hex digits of
+    the SHA-256 of the file as it is with no revision in it."""
+    return "%s-%s" % (stamp(item["time"]), hashlib.sha256(item["file"]("").encode()).hexdigest()[:12])
+
+
 def source_file(root, case, exports, upto, ref):
     """The citation of the file in the vault that holds an item as the export of stage
     `upto` had it, with the other wordings of the item that are beside it now. Raises
-    unless exactly one file with the time of that wording is, byte for byte, the file of
-    the item as the export has it."""
+    unless the file of that name is, byte for byte, the file of the item as the export
+    has it."""
     export = exports[case["stages"][upto]["export"]]
     want = item_of(export, ref)
     if want is None:
@@ -191,20 +198,15 @@ def source_file(root, case, exports, upto, ref):
     directory = os.path.join(root, "vaults", *case["vault"].split("/"), *place.split("/"))
     names = sorted(os.listdir(directory))
     time = lambda name: name.split("-", 1)[0]       # noqa: E731
-    found, why = [], []
-    for name in names:
-        if time(name) != stamp(want["time"]):
-            continue
-        with open(os.path.join(directory, name), "rb") as f:
-            content = f.read()
-        if content == want["file"](name[:-3]).encode():
-            found.append((name, content))
-        else:
-            why.append("%s: %s." % (name, first_difference(content.decode(), want["file"](name[:-3]))))
-    if len(found) != 1:
-        raise RuntimeError("%s: %d files are the wording of %s as %s has it, expected one. %s" % (
-            place, len(found), want["time"], case["stages"][upto]["export"], " ".join(why)))
-    name, content = found[0]
+    name = revision_of(want) + ".md"
+    said = "%s: the wording of %s as %s has it is %s, " % (place, want["time"], case["stages"][upto]["export"], name)
+    if name not in names:
+        raise RuntimeError(said + "which is not there. There are %r." % names)
+    with open(os.path.join(directory, name), "rb") as f:
+        content = f.read()
+    if content != want["file"](name[:-3]).encode():
+        raise RuntimeError(said + "which says other than the export: %s." % first_difference(
+            content.decode(), want["file"](name[:-3])))
     return {"target": "%s/%s" % (place, name), "resolved": True, "text": content.decode(),
             "later": ["%s/%s" % (place, n) for n in names if time(n) > time(name)],
             "same_time": ["%s/%s" % (place, n) for n in names if time(n) == time(name) and n != name],
@@ -361,7 +363,8 @@ def check_case(case, exports):
                 names = [n for n, c in case["commits"].items() if c == commit]
                 # A commit that is not in the mirror when the line is written never comes later here.
                 if not names or (a["drift"] == "unresolved") != (names[0] not in stage["in_the_mirror"]) \
-                        or (a["pinned"] is None) != (a["drift"] == "unresolved"):
+                        or (a["pinned"] is None) != (a["drift"] == "unresolved") \
+                        or (a["lines"] is None) != (a["drift"] == "unresolved"):
                     problems.append("%s: %s is pinned to a commit the case does not name, or its drift "
                                     "or code does not fit what the mirror has" % (l["key"], a["anchor"]))
             problems += ["%s: %s" % (l["key"], p) for p in unsupported(case, exports[stage["export"]], l, every)]
@@ -402,6 +405,13 @@ def check_case(case, exports):
                           != item_of(exports[stages[old_at]["export"]], ref)["texts"]]
     if not edits:
         problems.append("no line is replaced by one that cites an edited wording of the same item")
+    # A correction must say the corrected thing: something the line that holds now and its
+    # source say that what it replaced did not, and something only what it replaced says.
+    for kind, fits in (("in the line that holds now and its source, and not in what it replaced",
+                        lambda f: {"line", "source"} <= set(f["in"]) and "replaced" not in f["in"]),
+                       ("only in what was replaced", lambda f: f["in"] == ["replaced"])):
+        if not any(fits(f) for f in case["facts"]):
+            problems.append("no fact is %s, so a correction that repeats the old wording would pass" % kind)
     if len({q["id"] for q in case["questions"]}) != len(case["questions"]):
         problems.append("a question id is used twice")
     if not any(not q["expect"][-1] for q in case["questions"]):
@@ -428,6 +438,12 @@ def check_case(case, exports):
         q = questions.get(f["question"])
         if q is None or not q["expect"][-1]:
             problems.append("fact %s: no answered question %r" % (f["id"], f["question"]))
+            continue
+        # Where the answer has the phrase is worked out from the lines and the exports.
+        there = sorted(where for where, texts in said_where(case, exports, q["expect"][-1]).items()
+                       if any(f["phrase"].lower() in t.lower() for t in texts))
+        if there != sorted(f["in"]):
+            problems.append("fact %s: %r is in %r of the answer, the case says %r" % (f["id"], f["phrase"], there, f["in"]))
         if (set(f["git"]["messages"]) | set(f["git"]["diffs"])) - set(stages[-1]["in_the_mirror"]):
             problems.append("fact %s: expects a commit the mirror does not have" % f["id"])
     # The comparison must be able to fail both ways and in both places Git keeps words.
@@ -437,6 +453,29 @@ def check_case(case, exports):
     if all(f["git"]["messages"] or f["git"]["diffs"] for f in case["facts"]):
         problems.append("every fact is expected in Git, so the comparison shows nothing")
     return problems
+
+
+def said_where(case, exports, keys):
+    """The texts of an answer made of the lines `keys`, by where they are in it: the `line`
+    as recorded, the `source` files it cites, the `code` at its pins, and `replaced`, the
+    line it replaced with that line's sources."""
+    stages = case["stages"]
+    at = {l["key"]: (i, l) for i, stage in enumerate(stages) for l in stage["lines"]}
+
+    def files(key):
+        i, l = at[key]
+        items = [item_of(exports[stages[i]["export"]], ref) for ref in l["sources"]]
+        return [item["file"]("") for item in items if item is not None]
+
+    out = {"line": [], "source": [], "code": [], "replaced": []}
+    for key in keys:
+        l = at[key][1]
+        out["line"].append(l["text"])
+        out["source"] += files(key)
+        out["code"] += [a["pinned"] or "" for a in l.get("anchors", [])]
+        if "replaces" in l:
+            out["replaced"] += [at[l["replaces"]][1]["text"]] + files(l["replaces"])
+    return out
 
 
 def unsupported(case, export, l, every):

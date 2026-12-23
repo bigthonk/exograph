@@ -26,13 +26,14 @@ is left. No such line means unknown. Two things are cited differently here:
 A second process is given **probes** instead of questions, by the same person:
 
     {"as": ..., "probes": {"kinds": {"query": "failed webhook", "of": ["decision", "proposal"]},
-     "phrases": ["seven and a half minutes", ...], "repository": "example.test/juniper/webhooks",
-     "commits": ["7bd53d7a...", ...]}}
+     "phrases": ["seven and a half minutes", ...], "vault": "team/webhooks",
+     "repository": "example.test/juniper/webhooks", "commits": ["7bd53d7a...", ...]}}
 
 `kinds` asks `search` for the lines of one category at a time, and for the count of each.
 `phrases` asks for each phrase, literally, in the notes, in the commit messages of the
 mirror and in its diffs, which together are all that Git alone has. `commits` asks whether
-the mirror has a commit.
+the mirror has a commit. A hit counts only where it was asked for: a note of that vault,
+a commit of that repository, in the scope of the search.
 
 In both processes an answer that says it is not whole is an error: a search that names a
 scope it skipped, an index it lacks or a scan it stopped (`skipped`, `unindexed`,
@@ -46,6 +47,7 @@ import argparse
 import importlib.util
 import json
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -81,12 +83,36 @@ def unfinished(body):
 
 
 def place_of(anchor):
-    """(what a `code://` pin starts with up to its `#`, its commit)."""
+    """(what a `code://` pin starts with up to its `#`, what it names there, its commit)."""
     place, _, rest = anchor.partition("#")
-    return place, rest.rpartition("@")[2]
+    fragment, _, commit = rest.rpartition("@")
+    return place, fragment, commit
+
+
+def at_fragment(loc, fragment):
+    """Is a place the server read from the one a pin names: that line, or that symbol?"""
+    lines = loc.get("lines")
+    if not (isinstance(lines, list) and len(lines) == 2):
+        return False
+    if re.fullmatch(r"L[0-9]+", fragment):
+        return lines[0] <= int(fragment[1:]) <= lines[1]
+    return loc.get("symbol") == fragment
+
+
+def only(hits, scope, **where):
+    """The hits, if each is of the scope and the vault or repository that was asked for."""
+    for h in hits:
+        if h["scope"] != scope or any(h["loc"].get(k) != v for k, v in where.items()):
+            raise RuntimeError("a search of %s in %s gave a hit from elsewhere: %s" % (
+                scope, json.dumps(where), json.dumps({"scope": h["scope"], "loc": h["loc"]})))
+    return hits
 
 
 class Engineer(handoff.Reader):
+    def __init__(self, server):
+        super().__init__(server)
+        self.siblings = {}      # the other wordings beside a source file, for one question
+
     def call(self, tool, args):
         body = super().call(tool, args)
         short = unfinished(body)
@@ -111,32 +137,40 @@ class Engineer(handoff.Reader):
         directory. A file's name starts with the time of its wording, so a later time is a
         later wording. Of two with the same time, nothing says which came first."""
         if (vault, note) not in self.siblings:
-            hits = self.pages({"query": "^revision: ", "mode": "regex", "scope": ["notes"], "vault": [vault],
-                               "path": note.rsplit("/", 1)[0], "limit": 50})
+            directory = note.rsplit("/", 1)[0]
+            hits = only(self.pages({"query": "^revision: ", "mode": "regex", "scope": ["notes"], "vault": [vault],
+                                    "path": directory, "limit": 50}), "notes", vault=vault)
             time = lambda path: path.rsplit("/", 1)[1].split("-", 1)[0]      # noqa: E731
             others = sorted({h["loc"]["note"] for h in hits} - {note})
+            if any(o.rsplit("/", 1)[0] != directory for o in others):
+                raise RuntimeError("a search under %s gave files from elsewhere: %r" % (directory, others))
             self.siblings[vault, note] = {"later": [o for o in others if time(o) > time(note)],
                                           "same_time": [o for o in others if time(o) == time(note)]}
         return self.siblings[vault, note]
 
     def pinned(self, anchor):
-        """The code at a pin, or None when the mirror does not have the pin's commit, which
-        is the one thing an unresolved pin may mean here. The server must say so itself, as
-        `not_found`: any other failure is an error, not an absent commit. Code that comes
-        must come from the pin's own repository, file and commit."""
+        """The code at a pin and the lines it is on, or None when the server says it finds
+        nothing there (`not_found`) for a pin whose drift is unresolved. Any other failure
+        is an error. `not_found` alone does not say what is missing: that it is the commit
+        is what the probes show, where the server and git are asked for each commit. Code
+        that comes must come from the pin's own repository, file and commit, and from the
+        line or the symbol the pin names."""
         args = {"anchor": anchor["anchor"]}
         ok, body, _ = self.server.call("read", args)
         self.calls.append({"tool": "read", "args": args, "ok": ok, "bytes": self.wire.last, "body": body})
         if not ok:
             if anchor["drift"] != "unresolved" or body.get("error", {}).get("code") != "not_found":
                 raise RuntimeError("read of %s, drift %s: %s" % (anchor["anchor"], anchor["drift"], json.dumps(body)))
-            return {"anchor": anchor["anchor"], "drift": anchor["drift"], "pinned": None}
+            return {"anchor": anchor["anchor"], "drift": anchor["drift"], "pinned": None, "lines": None}
         loc = body["loc"]
-        if ("code://%s/%s" % (loc.get("repo"), loc.get("path")), loc.get("commit")) != place_of(anchor["anchor"]):
+        place, fragment, commit = place_of(anchor["anchor"])
+        if not (isinstance(loc.get("repo"), str) and isinstance(loc.get("path"), str)) \
+                or "code://%s/%s" % (loc["repo"], loc["path"]) != place or loc.get("commit") != commit \
+                or not at_fragment(loc, fragment):
             raise RuntimeError("read of %s gave the code of another place: %s" % (anchor["anchor"], json.dumps(loc)))
         if body["truncated"] or unfinished(body):
             raise RuntimeError("read of %s did not give the whole of it: %s" % (anchor["anchor"], json.dumps(body)))
-        return {"anchor": anchor["anchor"], "drift": anchor["drift"], "pinned": body["text"]}
+        return {"anchor": anchor["anchor"], "drift": anchor["drift"], "pinned": body["text"], "lines": loc["lines"]}
 
     def cite(self, line):
         loc = line["loc"]
@@ -179,7 +213,7 @@ class Engineer(handoff.Reader):
             args = dict(args, cursor=body["cursor"])
         raise RuntimeError("search still had more after %d pages: %s" % (handoff.MAX_PAGES, json.dumps(args)))
 
-    def kinds(self, query, of):
+    def kinds(self, query, of, vault):
         """For each category: the ids of the lines the server gives for it that hold the
         query's words, and whatever else it gives, which should be nothing. Then the
         server's own count of each category."""
@@ -187,22 +221,27 @@ class Engineer(handoff.Reader):
         for kind in of:
             hits = self.pages({"query": query, "scope": ["notes"], "kind": [kind], "verbosity": "detailed",
                                "limit": 50})
-            typed = [h for h in hits if "line_id" in h["loc"] and h["line"]["category"] == kind]
+            typed = [h for h in hits if h["scope"] == "notes" and h["loc"].get("vault") == vault
+                     and "line_id" in h["loc"] and h["line"]["category"] == kind]
             lines[kind] = sorted(h["loc"]["line_id"] for h in typed)
             strays[kind] = sorted(json.dumps(h["loc"], sort_keys=True) for h in hits if h not in typed)
         body = self.exact({"query": query, "scope": ["notes"], "group_by": "kind"})
         if body["more"]:
             raise RuntimeError("the categories of %r did not come in one answer" % query)
+        keys = [g["key"] for g in body["groups"]]
+        if len(set(keys)) != len(keys):
+            raise RuntimeError("the categories of %r name one twice: %r" % (query, keys))
         # Hits in source files have no category; their group has the empty key.
         return {"lines": lines, "strays": strays,
                 "counts": {g["key"]: g["count"] for g in body["groups"] if g["key"]}}
 
-    def phrase(self, phrase, repository):
-        """Where a phrase is, word for word: in which source files and note lines, and in
-        which commits of the mirror, by message and by diff."""
-        notes = self.pages({"query": phrase, "mode": "literal", "scope": ["notes"], "limit": 50})
-        git = {scope: self.pages({"query": phrase, "mode": "literal", "scope": [scope], "repo": [repository],
-                                  "limit": 50}) for scope in ("commits", "diffs")}
+    def phrase(self, phrase, vault, repository):
+        """Where a phrase is, word for word: in which source files and note lines of the
+        vault, and in which commits of the mirror, by message and by diff."""
+        notes = only(self.pages({"query": phrase, "mode": "literal", "scope": ["notes"], "limit": 50}),
+                     "notes", vault=vault)
+        git = {scope: only(self.pages({"query": phrase, "mode": "literal", "scope": [scope], "repo": [repository],
+                                       "limit": 50}), scope, repo=repository) for scope in ("commits", "diffs")}
         places = [json.dumps(h["loc"], sort_keys=True) for h in notes]
         if len(set(places)) != len(places):
             raise RuntimeError("search gave one place twice for %r: %s" % (phrase, sorted(places)))
@@ -219,6 +258,9 @@ class Engineer(handoff.Reader):
         self.calls.append({"tool": "read", "args": args, "ok": ok, "bytes": self.wire.last, "body": body})
         if ok and (body["loc"].get("repo"), body["loc"].get("commit")) != (repository, commit):
             raise RuntimeError("read of commit %s gave another: %s" % (commit, json.dumps(body["loc"])))
+        if ok and unfinished(body):
+            # `truncated` alone is fine here: a commit is there however much of its diff came.
+            raise RuntimeError("read of commit %s did not give a whole answer: %s" % (commit, unfinished(body)))
         if not ok and body.get("error", {}).get("code") != "not_found":
             raise RuntimeError("read of commit %s: %s" % (commit, json.dumps(body)))
         return ok
@@ -246,8 +288,8 @@ def main():
         if "probes" in task:
             probes = task["probes"]
             engineer.calls, engineer.notes = [], {}
-            out["kinds"] = engineer.kinds(probes["kinds"]["query"], probes["kinds"]["of"])
-            out["phrases"] = {p: engineer.phrase(p, probes["repository"]) for p in probes["phrases"]}
+            out["kinds"] = engineer.kinds(probes["kinds"]["query"], probes["kinds"]["of"], probes["vault"])
+            out["phrases"] = {p: engineer.phrase(p, probes["vault"], probes["repository"]) for p in probes["phrases"]}
             out["commits"] = {c: engineer.has_commit(probes["repository"], c) for c in probes["commits"]}
             out["calls"] = engineer.calls
     finally:

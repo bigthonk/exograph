@@ -11,9 +11,10 @@ before any code talks to a live forge. Until then the answer to every row is "no
 The evaluation shows that linked sources carry what Git does not: the rejected
 alternative, the reason, and the comment as it was before its author edited it. It also
 shows the price. Sources never change, so the vault kept four things the forge had
-dropped by the second reading. One of them is a comment its author deleted because it
-named a customer's contact. A live connector would do that to real people's words, with
-a real account's credentials. Both need a rule before the first request is sent.
+dropped by the second reading. One of them is a comment that named a customer's
+contact, which its author deleted. A live connector would do that to real people's
+words, with a real account's credentials. Both need a rule before the first request is
+sent.
 
 ## Permissions
 

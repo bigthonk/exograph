@@ -241,7 +241,8 @@ def ask(binary, root, case):
     for q, a in zip(case["questions"], out["answers"]):
         a["id"] = q["id"]
     probes = engineer_process(binary, root, dict(case["reader"], probes={
-        "kinds": case["kinds"], "repository": case["repository"], "commits": sorted(case["commits"].values()),
+        "kinds": case["kinds"], "vault": case["vault"], "repository": case["repository"],
+        "commits": sorted(case["commits"].values()),
         "phrases": sorted({f["phrase"] for f in case["facts"]} | {p for s in case["stages"] for p in s["source_hits"]})}))
     return dict(probes, answers=out["answers"], violations=out["violations"] + probes["violations"])
 
@@ -333,16 +334,37 @@ def misplaced(want, phrases):
             for phrase, paths in want.items() if phrases[phrase]["sources"] != paths]
 
 
+def without_sizes(value):
+    """What the engineer was served, without the byte count of each response: two answers
+    that say the same are the same, however the server spaced them."""
+    if isinstance(value, dict):
+        return {k: without_sizes(v) for k, v in value.items() if k != "bytes"}
+    return [without_sizes(v) for v in value] if isinstance(value, list) else value
+
+
+def places(lines, phrase):
+    """Where an answer has a phrase: in the `line` that holds now, in a `source` it cites,
+    in the `code` at its pin, or in what it `replaced`, the old line and its sources."""
+    said = {"line": [l["place"]["text"] for l in lines],
+            "source": [s["text"] or "" for l in lines for s in l["sources"]],
+            "code": [a["pinned"] or "" for l in lines for a in l["anchors"]],
+            "replaced": [t or "" for l in lines for r in l["replaces"]
+                         for t in [(r["place"] or {}).get("text")] + [s["text"] for s in r["sources"] or []]]}
+    return [where for where, texts in said.items() if any(phrase.lower() in t.lower() for t in texts)]
+
+
 def compare_with_git(mirror, case, out):
-    """Each fact of the rationale: is it in the engineer's last answer, and in which commits
-    is it? That the server finds it in those commits and no other is judged at each reading."""
+    """Each fact of the rationale: where in the engineer's last answer is it, and in which
+    commits? What the reviewer corrected must be only in what was replaced, and what she
+    corrected it to in the line that holds now and in its source. That the server finds a
+    fact in those commits and no other is judged at each reading."""
     problems, rows = [], []
     answers = {a["id"]: a for a in out["answers"]}
     for f in case["facts"]:
-        answer = json.dumps(answers[f["question"]]["lines"], ensure_ascii=False).lower()
-        linked = f["phrase"].lower() in answer
-        if not linked:
-            problems.append("fact %s: %r is not in the answer to %r" % (f["id"], f["phrase"], f["question"]))
+        linked = places(answers[f["question"]]["lines"], f["phrase"])
+        if sorted(linked) != sorted(f["in"]):
+            problems.append("fact %s: %r should be in %r of the answer to %r, and is in %r" % (
+                f["id"], f["phrase"], f["in"], f["question"], linked))
         rows.append({"id": f["id"], "what": f["what"], "phrase": f["phrase"], "linked": linked,
                      "git": in_git(mirror, f["phrase"])})
     return problems, rows
@@ -422,7 +444,7 @@ def score_case(binary, tools, work, case, exports, report):
 
     last = len(case["stages"]) - 1
     rebuild(binary, root)
-    same = ask(binary, root, case) == outs[last]
+    same = without_sizes(ask(binary, root, case)) == without_sizes(outs[last])
     if not same:
         problems.append("the answers after deleting and rebuilding the index are not the same")
 
@@ -476,8 +498,8 @@ def show(result):
             "the same answers" if result["same_after_rebuild"] else "DIFFERENT ANSWERS"))
         for f in result["facts"]:
             git_has = ["the %s of %s" % (where[:-1], c[:12]) for where in ("messages", "diffs") for c in f["git"][where]]
-            print("  %-44s %-28r linked: %-3s git: %s" % (
-                f["what"], f["phrase"], "yes" if f["linked"] else "NO", ", ".join(git_has) or "nowhere"))
+            print("  %-44s %-28r linked: %-18s git: %s" % (
+                f["what"], f["phrase"], ", ".join(f["linked"]) or "NOWHERE", ", ".join(git_has) or "nowhere"))
         print("in the mirror: %s" % ", ".join("%s %s" % (n, "yes" if there else "no")
                                                for n, there in result["commits"].items()))
         print("kept in the vault after the forge dropped it: %s" % ", ".join(result["kept"]))
