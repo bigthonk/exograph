@@ -1,0 +1,284 @@
+# Guide
+
+How to install Exograph, set it up for one person or a team, write to it, and bring notes
+in. The commands were run with 0.1.0 on x86-64 Linux, installed by the script. The
+Homebrew and cargo routes were not run for this page, and "source build" marks what 0.1.0
+does not have.
+
+- [Install](#install)
+- [Set up for one person](#set-up-for-one-person)
+- [Read a line](#read-a-line)
+- [Teams and access, by hand](#teams-and-access-by-hand)
+- [Writing as a person](#writing-as-a-person)
+- [Bringing existing notes in](#bringing-existing-notes-in)
+- [The eight tools](#the-eight-tools)
+- [Browse your memory: source build](#browse-your-memory-source-build)
+
+## Install
+
+```sh
+curl -fsSL https://github.com/bigthonk/exograph/releases/latest/download/install.sh | sh
+```
+
+or
+
+```sh
+brew install bigthonk/tap/exograph
+```
+
+Both install a prebuilt binary for macOS (Apple silicon or Intel) or Linux (x86_64 or
+aarch64; static, so any distribution). The script checks the download against the
+release's `SHA256SUMS`, puts the binary in `~/.local/bin` and changes no shell profile;
+[install.sh](../install.sh) lists its settings. Exograph runs `git`, so that must be
+installed. Windows is not supported yet.
+
+With Rust 1.100 or later and a C compiler, `cargo install exograph` builds it instead,
+and `cargo binstall exograph` fetches the prebuilt binary.
+
+## Set up for one person
+
+```sh
+exograph init
+```
+
+That is the whole setup for one person. `init` makes your memory in `~/exograph`: an
+`exograph.toml` with you as its one person (named after your login name; `--name`
+chooses another) and an agent for each AI client. Then it registers the server with
+Claude Code, Claude Desktop, Cursor and Codex, whichever are installed, each as its own
+agent acting for you. Restart the client and name Exograph when you ask it to remember
+something ("Remember in Exograph: ..."): some clients have a memory of their own and may
+use that instead. The line is stamped with the client's agent and with you.
+
+To index code as well, give the repositories the first time you run `init`:
+`exograph init --repo .` inside one, or `--repo` with a clone URL. On a memory that exists,
+`init` refuses `--repo`: add a table to `~/exograph/exograph.toml` for each repository, then
+restart the client.
+
+```toml
+[[repo]]
+url = "https://github.com/BurntSushi/memchr.git"   # or the path of a local repository
+```
+
+A shallow clone cannot be indexed: use a full clone or its URL. A running server clones and
+indexes in the background.
+
+`init` prints what it did for each client. One that already has a server named `exograph`
+is left as it is, so it may point at another memory. Running `init` again only registers
+clients: it never rewrites `exograph.toml`. Every command uses `~/exograph` unless `--root`
+or `EXOGRAPH_ROOT` names another root. `exograph init --help` lists the options.
+
+## Read a line
+
+A note is still Markdown. Each line carries its category, whether it was stated,
+inferred or a hunch, its author, its source and its date. These four lines are as the
+server wrote them when the demo was seeded on 2026-12-11; the first three are from one
+note, `Heron`:
+
+```markdown
+- [fact] Heron launches on 2027-06-07 #stated (by:dario@ffdb742f 2026-12-11) src:[[Heron kickoff 2026-04-06]] (2026-04-06)
+- [supersedes] Heron launches on 2027-06-02, before the June change freeze; replaces [[Heron#^89414d231c29]] #stated (by:dario@ffdb742f 2026-12-11) src:[[Platform planning 2026-08-10]] (2026-08-10)
+- [supersedes] Heron launches on 2027-02-03, to match the release calendar; replaces [[Heron#^f7f3588d9414]] #inferred (by:triage-bot@ba1f5765 2026-12-11) src:[[Release calendar 2026-11]] (2026-11-30)
+- [risk] Staying on cobra means Heron inherits the argument handling of code://github.com/spf13/cobra/command.go#Command.ExecuteC@bf11ab6321f2831be5390fdd71ab0bb2edbd9ed5, which has changed since that commit #inferred (by:amara-assistant@4cf02506 2026-12-11) src:[[Heron sync 2026-12-02]] (2026-12-02)
+```
+
+Dario is a person; triage-bot and amara-assistant are AI agents. Each `replaces` link
+names the line above it by its line id.
+
+From lines like these, Exograph can answer questions a folder of notes can't:
+
+| Question | How it is answered |
+|---|---|
+| What did Dario state, and what did an agent only infer? | Every line has an author, `#stated`/`#inferred`/`#hunch`, and the person an agent acted for |
+| When does Heron launch now, and what did the note say before? | Replacement lines and dates: `[supersedes]`, `@effective`, and the "superseded by" link on the old line |
+| What had triage-bot read when it moved the date? | Each write records what the writer was served first |
+| Has the code that note points at changed? | `code://` anchors are checked against the indexed code |
+| Who can see this? | One vault per scope (you, your team, the organisation, each agent), and answers follow the caller's identity. Hosted mode proves that identity with a credential; local mode takes it from the command line |
+
+Exograph never rewrites a line. It only appends to notes, so unwinding a bad idea
+means finding its line and the lines that cite it, not reconstructing a rewritten file.
+
+## Teams and access, by hand
+
+`exograph init` makes a root for one person. The steps below build one by hand, with two
+people, a team and an agent, to show what the access rules do. To build from a checkout
+instead of installing, you need Rust 1.100 or later, a C compiler (the build compiles
+SQLite and the tree-sitter grammars) and `git`:
+
+```sh
+cargo build --release          # the binary is target/release/exograph
+export PATH="$PWD/target/release:$PATH"   # so the steps below can say `exograph`
+```
+
+`demo/` and `eval/` also need Python 3.9 or later, and the optional check of the
+visualization uses Chrome. Built and run on macOS (arm64) and on Linux (arm64, glibc and
+musl, in containers); CI runs on `ubuntu-latest`. The demo scripts need a Unix shell.
+
+**1. Make a root,** a directory for the config, vaults, mirrors and index. Run
+`mkdir myroot` and put this in `myroot/exograph.toml`:
+
+```toml
+schema       = 2
+organisation = "acme"
+
+[people.alice]
+teams = ["platform"]
+
+[people.bob]
+
+[agents.alice-assistant]
+owner = "person:alice"
+
+[[repo]]
+url  = "https://github.com/BurntSushi/memchr.git"
+refs = ["HEAD"]
+```
+
+**Private repositories** work the way they do for `git` on the same machine: with an ssh
+key or agent, or with a credential helper set in your git configuration. Exograph
+runs git with a cleared environment, so a token that only lives in an environment
+variable (`GH_TOKEN`, `GITHUB_TOKEN`, `GCM_*`) does not reach it. Log the helper in
+instead (`gh auth login`, say), so it keeps the token in its own store. Do not put a
+password in a repository URL: git's command line would show it. The variables that do
+reach git are listed in `docs/ASSUMPTIONS.md`, "Git runs with a cleared environment".
+
+**2. Index it.** The first sync clones memchr and indexes it: 14 s on 2026-12-11 on an
+Apple M4 Max, 52 s on an earlier day. It prints nothing until it is done.
+
+```sh
+exograph sync --root myroot
+```
+
+**3. Try it from the shell.** Alice's assistant records a team decision. Alice finds it,
+along with who wrote it. Bob isn't on the platform team, so he can't.
+
+```sh
+# This creates the note, so run it once. "Writing as a person" shows how to add to it.
+exograph call --root myroot --as agent:alice-assistant --for person:alice note_append \
+  '{"vault": "team/platform", "note": "decisions/deploys.md", "title": "Deploys",
+    "observations": [{"category": "decision", "text": "Deploys happen on Thursdays",
+                      "provenance": "stated", "unsourced": "agreed at stand-up"}]}'
+exograph sync --root myroot --no-fetch       # a running server does this by itself
+
+exograph call --root myroot --as person:alice search '{"query": "deploys thursdays", "verbosity": "detailed"}'   # 1 hit: the line, by agent:alice-assistant for person:alice
+exograph call --root myroot --as person:bob   search '{"query": "deploys thursdays"}'   # no hits
+exograph call --root myroot --as person:alice search '{"query": "memchr_iter", "limit": 3}'
+
+git -C myroot/vaults/team/platform add -A        # local mode never commits a vault:
+git -C myroot/vaults/team/platform commit -m "Deploy decisions"   # its history is yours to make
+```
+
+Local mode does not prove who is calling. Over stdio the identity is whatever `--as` and
+`--for` say when the process starts, and the vaults are plain files on disk, so `status`
+reports `identity_trust: local`. The server applies the access rules to the identity it
+is given in both modes, as Bob's empty answer shows; they protect a note only in hosted
+mode, where a credential says who is calling. They cover notes: code, commits and diffs
+are served to every caller of a root.
+
+**4. Connect your assistant.** In Claude Code:
+
+```sh
+claude mcp add exograph -- /path/to/exograph serve --root /path/to/myroot \
+  --as agent:alice-assistant --for person:alice
+```
+
+In any client that takes JSON:
+
+```json
+{ "mcpServers": { "exograph": {
+    "command": "/path/to/exograph",
+    "args": ["serve", "--root", "/path/to/myroot", "--as", "agent:alice-assistant", "--for", "person:alice"]
+} } }
+```
+
+The server indexes in the background and follows pushes, polling each remote every 90 s
+by default. Several clients can share a root.
+
+A client that ends a session by closing the server's standard input should go on
+reading its standard output until the process exits: the server first finishes the
+calls it has received, and an answer it writes then can be larger than a pipe holds. The
+protocol library writes answers for 5 seconds after the end of input and no longer;
+contract 7.4 says what happens to a call that takes longer.
+
+## Writing as a person
+
+A person writes as an assistant does, through `note_append`, and the server stamps the
+line `(by:alice@8f5c015b 2026-12-11)`, with the day's date. With no `vault`, the line
+goes to the caller's private vault:
+
+```sh
+exograph call --root myroot --as person:alice note_append \
+  '{"note": "notes/rota.md", "title": "Rota",
+    "observations": [{"category": "fact", "text": "The on-call rota changes on Mondays",
+                      "provenance": "stated", "unsourced": "from the rota"}]}'
+```
+
+To add to a note that exists, leave out `title` and give the note's checksum as
+`expected_checksum`: `read` returns it, and it is `sha256:` and the SHA-256 of the file.
+
+**Editing a note by hand is not supported.** The server cannot tell who typed a line.
+A line with no stamp is given to the author in the note's frontmatter: in a note an
+assistant created it is reported as that assistant's, and in a note a person created
+as that person's with kind `unknown`. `sync` counts a line with no provenance tag or no
+evidence as a defect. Paragraphs and plain bullets outside `sources/` are stored and
+`read` returns them, but `search` finds only a note's title and its `- [category]`
+lines.
+
+## Bringing existing notes in
+
+There is no import command. What works today is to copy a folder of Markdown into
+`sources/` of a vault and run a sync:
+
+```sh
+mkdir -p myroot/vaults/person/alice/sources
+cp -R /path/to/your/notes myroot/vaults/person/alice/sources/notes
+exograph sync --root myroot --no-fetch
+```
+
+`search` then finds every line of every `.md` file there and `read` returns the files.
+The lines have no author, the server never writes under `sources/`, and a new line can
+cite a file by title as its source (`"sources": [{"title": "Kestrel plan"}]`). Other
+file types, and directories whose names start with a dot, are not indexed. A folder
+copied anywhere else in a vault falls under the hand-edit rules above. Copy the
+folder rather than linking a vault to it: a vault directory that is a symbolic link is
+refused. If the vault did not exist, run `git init` in it: the server does that only
+for a vault it creates.
+
+## The eight tools
+
+| Tool | What it does |
+|---|---|
+| `search` | Ranked hits over code, notes, commit messages and diffs |
+| `read` | Exact text: a file at any commit, a symbol, a `code://` anchor, a note or a diff |
+| `symbol` | Definitions, references, callers, callees and file outlines, in 10 languages |
+| `map` | The shape of the organisation, a repository or a directory, with the notes attached |
+| `history` | Log, blame, pickaxe and activity, for a path, a symbol or a line range |
+| `links` | Links between repositories, from notes to code and between notes, and what a writer had read |
+| `note_append` | The only write: adds lines to a note, stamps the author and records what was read |
+| `status` | How far each repository and vault is indexed |
+
+Answers give locations, and the exact text from `read` or with
+`"verbosity": "detailed"`; never summaries. An incomplete answer says so, and every
+answer is capped at 256 KiB. The contract is `docs/CONTRACT.md`, and the tool schemas
+are in `docs/contract/tools-v2.json`.
+
+Hosted mode, `exograph serve --http`, is a preview: each client has its own credential,
+and writes are committed to each vault's git. It has no TLS of its own, so run it behind
+a proxy, and name the host clients use with `--allowed-host`: the server answers only
+its loopback names and its own address otherwise. The details are in
+`docs/CONTRACT.md` section 7.4.
+
+## Browse your memory: source build
+
+The Brain Inspector is a web UI for your own memory. It is a preview and is **not in
+0.1.0**: build it from a checkout, with Node 22.12 or later (`ui/README.md`):
+
+```sh
+(cd ui && npm ci && npm run build)
+cargo build --release --features ui
+target/release/exograph ui --open
+```
+
+It serves on `127.0.0.1` to you alone and prints a link to open (`--open` opens it). It
+shows what you may read and nothing more, through the same checks as every MCP client. A
+shared server adds the same UI with `exograph serve --http <addr> --ui`, where each person
+signs in with their own credential.
