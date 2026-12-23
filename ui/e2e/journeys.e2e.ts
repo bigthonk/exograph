@@ -1,18 +1,19 @@
 // One person's way through the app (issue 387): from a search to a line, its place on the
 // map and back, without losing what they were looking at. By pointer with the browser's
-// Back, by keyboard alone, and on a narrow display.
+// Back, by keyboard alone, and on a narrow display. And a new person's first step, from an
+// empty root to Setup.
 
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
-import type { UiServer } from './support/exograph.ts';
-import { expect, open, test } from './support/test.ts';
+import { removeRoot, run, startUi, tempRoot, type UiServer } from './support/exograph.ts';
+import { expect, expectAccessible, open, test } from './support/test.ts';
 import { HANDBOOK } from './support/vaults.ts';
 
 const NOTE = `vault=${HANDBOOK.vault}&note=${encodeURIComponent(HANDBOOK.path)}`;
 /** Its second line: the Inspector never comes to it without being told which line. */
 const LINE = /A deploy needs one approving review/;
 /** The source that line cites, at the page only it names. */
-const SOURCE = /Release notes\s*p\.2/;
+const SOURCE = /Release notes\s*page 2/;
 
 /** The line's address in the Inspector, with the line named. */
 const INSPECTED = new RegExp(`/inspect\\?${NOTE.replace(/[.]/g, '\\.')}&line=[^&]+$`);
@@ -47,6 +48,14 @@ async function noteIsInTheTree(page: Page) {
 
 function heading(page: Page, name: string) {
   return page.getByRole('heading', { level: 1, name });
+}
+
+/** Presses Tab until `target` has focus. */
+async function tabTo(page: Page, target: Locator) {
+  await expect(async () => {
+    await page.keyboard.press('Tab');
+    await expect(target).toBeFocused({ timeout: 100 });
+  }).toPass({ intervals: [0], timeout: 10_000 });
 }
 
 /** The page's path and query, without the origin. */
@@ -242,4 +251,43 @@ test.describe('on a narrow display', () => {
       page.getByRole('navigation', { name: 'Views' }).getByRole('link', { name: 'Status' }),
     ).toBeInViewport({ ratio: 0.95 });
   });
+});
+
+test.describe('an empty root', () => {
+  for (const width of [1280, 390]) {
+    test(`by keyboard alone, from the first screen to Setup and back, at ${width}px`, async ({
+      page,
+    }) => {
+      const root = tempRoot('first-setup');
+      let server: UiServer | undefined;
+      try {
+        run(['init', '--root', root, '--name', 'alice', '--no-clients']);
+        server = await startUi(root, 'person:alice');
+        await page.setViewportSize({ width, height: 800 });
+        await open(page, server, '/');
+        await expect(heading(page, 'Welcome to Exograph')).toBeVisible();
+
+        await tabTo(page, page.getByRole('button', { name: 'Connect a client' }));
+        await page.keyboard.press('Enter');
+        const connect = page.getByRole('dialog', { name: 'Connect a client' });
+        await expect(connect).toBeVisible();
+        await tabTo(page, connect.getByRole('button', { name: 'Open Setup' }));
+        await expectAccessible(page, 'the way from first run to Setup');
+        await page.keyboard.press('Enter');
+        await expect(heading(page, 'Setup')).toBeFocused();
+        expect(address(page)).toBe('/setup');
+
+        // Still nothing to read, so Back is the first screen again, without the dialog.
+        await page.goBack();
+        await expect(heading(page, 'Welcome to Exograph')).toBeVisible();
+        await expect(connect).toHaveCount(0);
+        await page.keyboard.press('g');
+        await page.keyboard.press('c');
+        await expect(heading(page, 'Setup')).toBeFocused();
+      } finally {
+        await server?.stop();
+        removeRoot(root);
+      }
+    });
+  }
 });

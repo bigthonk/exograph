@@ -414,6 +414,8 @@ it('offers hosted guidance without local commands or a write action for a reader
   expect(screen.queryByRole('button', { name: 'New note' })).toBeNull();
   await userEvent.click(connect);
   expect(screen.getByRole('dialog')).toHaveTextContent('separate credential');
+  // Setup connects a local root only.
+  expect(screen.queryByRole('button', { name: 'Open Setup' })).toBeNull();
   await userEvent.keyboard('{Escape}');
   await userEvent.click(screen.getByRole('button', { name: 'Bring notes' }));
   expect(screen.getByRole('dialog')).toHaveTextContent('Ask the root owner');
