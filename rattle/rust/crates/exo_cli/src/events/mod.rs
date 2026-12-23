@@ -104,8 +104,7 @@ pub fn trace(root: &Path, caller: &Caller, token: Option<&str>, args: &Map) -> T
             }
             None => u64::MAX,
         };
-        // Reserve room for the cursors, surrounding object and array.
-        let mut size = 256usize;
+        // This is an HTTP trace page, limited by event count like EventHub::recent.
         let mut last = None;
         for line in file.lines() {
             let line = line.map_err(read_error)?;
@@ -122,20 +121,6 @@ pub fn trace(root: &Path, caller: &Caller, token: Option<&str>, args: &Map) -> T
                 break;
             }
             if let Some(event) = viewer.event(&row) {
-                size = size
-                    .saturating_add(event.to_string().len())
-                    .saturating_add(1);
-                if size > crate::ANSWER_MAX_BYTES {
-                    match last {
-                        Some(seq) => {
-                            out.insert("older", head.id(seq));
-                        }
-                        None => {
-                            return Err(ToolError::internal("the event exceeds the answer limit"));
-                        }
-                    }
-                    break;
-                }
                 last = Some(row.seq);
                 events.push(event);
             }
@@ -240,9 +225,13 @@ impl Stream {
             self.include_ui,
         )?;
         if viewer != self.viewer {
-            self.pending.clear();
-            self.snapshot = None;
-            self.cursor = self.delivered.clone();
+            // A completed batch has already consumed its hidden calls. Only
+            // reconsider work still queued under the previous viewer.
+            if !self.pending.is_empty() {
+                self.pending.clear();
+                self.snapshot = None;
+                self.cursor = self.delivered.clone();
+            }
             self.viewer = viewer;
         }
         Ok(())
@@ -347,6 +336,7 @@ impl Stream {
                 self.recheck()?;
             }
             if self.pending.is_empty() {
+                self.delivered = self.cursor.clone();
                 self.fill()?;
             }
             // A disk read can outlive the viewer check at the start of fill.

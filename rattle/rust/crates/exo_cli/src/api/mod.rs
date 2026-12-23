@@ -27,6 +27,7 @@ const BODY_LIMIT: usize = 4 * 1024 * 1024;
 pub(crate) struct Inspector<S: ToolSource, L: Log> {
     server: Arc<Hosted<CliHost<S, L>>>,
     local: Option<local::Local>,
+    reaper: std::sync::Once,
 }
 
 pub(crate) enum Stream<T: Tools> {
@@ -117,15 +118,24 @@ impl<S: ToolSource, L: Log> Inspector<S, L> {
         if !assets::embedded() {
             server.host().log("the web UI is not built into this binary (built without the `ui` feature); its API is served, and its pages say how to build it");
         }
-        let weak = Arc::downgrade(&server);
-        std::thread::spawn(move || {
-            loop {
-                std::thread::sleep(Duration::from_secs(60));
-                let Some(server) = weak.upgrade() else { break };
-                server.host().api.reap();
-            }
+        Self {
+            server,
+            local,
+            reaper: std::sync::Once::new(),
+        }
+    }
+
+    fn start_reaper(&self) {
+        self.reaper.call_once(|| {
+            let weak = Arc::downgrade(&self.server);
+            std::thread::spawn(move || {
+                loop {
+                    std::thread::sleep(Duration::from_secs(60));
+                    let Some(server) = weak.upgrade() else { break };
+                    server.host().api.reap();
+                }
+            });
         });
-        Self { server, local }
     }
 
     fn access(&self, head: &Head, peer: SocketAddr) -> Result<Access, Box<Reply<S>>> {
@@ -188,6 +198,15 @@ impl<S: ToolSource, L: Log> Inspector<S, L> {
             Ok(value) => value,
             Err(e) => return error(400, e),
         };
+        if request.head.method == "POST"
+            && request.head.path() == "/api/session/new"
+            && !body.as_object().is_some_and(|map| map.is_empty())
+        {
+            return error(
+                400,
+                ToolError::invalid("body", "a write session takes no arguments: send {}"),
+            );
+        }
         match self.configuration(&access) {
             Ok(config) => self.route(access, request, body, config),
             Err(response) => *response,

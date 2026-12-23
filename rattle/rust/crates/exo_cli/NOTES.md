@@ -281,8 +281,10 @@ the four that differ are differences 1, 3 and 8 below (three `serve` lines and o
 13. **While an HTTP server stops** (cargo's build), a new connection is answered `503`,
     where the reference has closed its listener and the connection is refused. A call
     whose body is read but which is not counted yet when the stop begins is refused with
-    `503`, where the reference counts it and runs it. The answer of the last call is
-    written before the exit, where the reference can exit as soon as the call is over.
+    `503`, where the reference counts it and runs it. The MCP transport waits for
+    the final response write. The Inspector checks the stopping flag before serving
+    a page. Its API guard spans the handler through response construction. Exit can
+    race the connection writing the response.
 14. **An HTTP server that cannot bind its address** leaves the vaults as they are. The
     reference starts committing before it binds, so it commits what was uncommitted and
     then fails.

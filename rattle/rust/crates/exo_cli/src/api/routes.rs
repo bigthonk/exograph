@@ -188,15 +188,7 @@ impl<S: ToolSource, L: Log> Inspector<S, L> {
                     ),
                 );
             }
-            match value {
-                Value::Object(map) if map.is_empty() => {}
-                _ => {
-                    return error(
-                        400,
-                        ToolError::invalid("body", "a write session takes no arguments: send {}"),
-                    );
-                }
-            }
+            self.start_reaper();
             return match self.server.open_write_session(&access.line, || {
                 host.api.open(&access.owner, &access.line, create())
             }) {
@@ -226,6 +218,12 @@ impl<S: ToolSource, L: Log> Inspector<S, L> {
             if head.method != "GET" {
                 return not_allowed("GET");
             }
+            if name != "trace" && name != "events" {
+                return answer(host.api.read(name, || {
+                    let args = query_args(head.query(), keys)?;
+                    run(&mut create(), name, Ok(&args), caller)
+                }));
+            }
             let args = match query_args(head.query(), keys) {
                 Ok(args) => args,
                 Err(e) => return error(400, e),
@@ -235,31 +233,23 @@ impl<S: ToolSource, L: Log> Inspector<S, L> {
             } else {
                 None
             };
-            match name {
-                "events" => {
-                    let last = head.header("last-event-id");
-                    return match events::subscribe(&host.root_dir, caller, token, &args, last) {
-                        Ok(stream) => Response {
-                            status: 200,
-                            headers: Vec::new(),
-                            body: Body::Events(Stream::Activity(stream)),
-                        }
-                        .header("content-type", "text/event-stream; charset=utf-8")
-                        .header("cache-control", "no-store")
-                        .header("x-accel-buffering", "no")
-                        .header("x-content-type-options", "nosniff")
-                        .header("referrer-policy", "no-referrer"),
-                        Err(e) => answer(Err(e)),
-                    };
-                }
-                "trace" => return answer(events::trace(&host.root_dir, caller, token, &args)),
-                _ => {
-                    return answer(
-                        host.api
-                            .read(name, || run(&mut create(), name, Ok(&args), caller)),
-                    );
-                }
+            if name == "events" {
+                let last = head.header("last-event-id");
+                return match events::subscribe(&host.root_dir, caller, token, &args, last) {
+                    Ok(stream) => Response {
+                        status: 200,
+                        headers: Vec::new(),
+                        body: Body::Events(Stream::Activity(stream)),
+                    }
+                    .header("content-type", "text/event-stream; charset=utf-8")
+                    .header("cache-control", "no-store")
+                    .header("x-accel-buffering", "no")
+                    .header("x-content-type-options", "nosniff")
+                    .header("referrer-policy", "no-referrer"),
+                    Err(e) => answer(Err(e)),
+                };
             }
+            return answer(events::trace(&host.root_dir, caller, token, &args));
         }
         let triage = is_triage(name);
         if !triage && !TOOL_NAMES.contains(&name) {

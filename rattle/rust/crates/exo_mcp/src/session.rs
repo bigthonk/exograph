@@ -92,6 +92,13 @@ pub trait Tools {
     /// The tool definitions: [`Catalog::contract`] for the eight of the contract.
     fn catalog(&self) -> &Catalog;
 
+    /// Admit the entire operation, including validation and outcome recording.
+    /// A hosted session can acquire a shared permit around `run_admitted`.
+    fn dispatch(&mut self, name: &str, args: &Map, caller: Option<&Caller>, context: &CallContext<'_>) -> ToolResult
+    where Self: Sized {
+        run_admitted(self, name, args, caller, context)
+    }
+
     /// Observe the final outcome, including unknown names and invalid arguments.
     fn completed(&self, _name: &str, _who: Option<&Caller>, _context: &CallContext<'_>,
                  _result: &ToolResult, _elapsed: std::time::Duration) {}
@@ -382,6 +389,13 @@ pub fn run_tool<T: Tools>(
     arguments: &Map,
     caller: Option<&Caller>,
     context: &CallContext<'_>,
+) -> ToolResult {
+    tools.dispatch(name, arguments, caller, context)
+}
+
+/// Validate, run and record a call after session admission.
+pub fn run_admitted<T: Tools>(
+    tools: &mut T, name: &str, arguments: &Map, caller: Option<&Caller>, context: &CallContext<'_>,
 ) -> ToolResult {
     let started = std::time::Instant::now();
     let result = validated_call(tools, name, arguments, caller, context);

@@ -228,6 +228,11 @@ pub(super) fn resume(
         if i >= IN_ALL || row.seq == 0 || row.seq >= last || row.session.len() > 256 {
             return Ok(None);
         }
+        // Rows are newest first. For a live subscriber the rest of this
+        // generation has already been consumed, including any hidden calls.
+        if known.is_some_and(|c| c.epoch == head.epoch && row.seq <= c.seq) {
+            break;
+        }
         // Prune on publication, as the reference does, so idle readers
         // observe a stable snapshot until the next append.
         offsets.push((offset, n - 1));

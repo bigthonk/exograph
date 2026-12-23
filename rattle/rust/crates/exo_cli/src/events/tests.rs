@@ -491,7 +491,7 @@ fn summaries_and_places_are_bounded_without_capping_the_count() {
 }
 
 #[test]
-fn trace_paginates_at_the_answer_byte_limit_without_skipping_a_call() {
+fn trace_paginates_by_count_even_when_larger_than_a_tool_answer() {
     let dir = root();
     let alice = caller("person:alice");
     let args = ObjectBuilder::new()
@@ -513,12 +513,17 @@ fn trace_paginates_at_the_answer_byte_limit_without_skipping_a_call() {
     }
     flush();
     let mut query = Map::new();
+    query.insert("limit", "24");
     let mut next = 25;
     loop {
         let page = trace(&dir, &alice, &query).unwrap();
-        assert!(page.to_string().len() <= crate::ANSWER_MAX_BYTES);
         let events = page["events"].as_array().unwrap();
-        assert!(!events.is_empty() && events.len() < 25);
+        if next == 25 {
+            assert!(page.to_string().len() > crate::ANSWER_MAX_BYTES);
+            assert_eq!(events.len(), 24);
+        } else {
+            assert_eq!(events.len(), 1);
+        }
         for event in events {
             assert_eq!(event["seq"].as_u64(), Some(next));
             next -= 1;
@@ -581,12 +586,42 @@ fn projection_drops_unknown_fields_even_inside_places_and_writes() {
         body: r#"{"chain":["person:alice"],"tool":"note_append","ok":true,"ms":1,"transport":"http",
             "subject":{"kind":"repo","repo":"sample","extra":true},
             "touched":[{"kind":"note","vault":"org","note":"a.md","extra":true}],
-            "write":{"vault":"org","note":"a.md","line_ids":["one"],"extra":true}}"#,
+            "write":{"vault":"org","note":"a.md","line_ids":["abcdef012345"],"extra":true}}"#,
     };
     let event = viewer.event(&row).unwrap();
     assert_eq!(event["subject"]["repo"].as_str(), Some("sample"));
     assert_eq!(event["touched"][0]["note"].as_str(), Some("a.md"));
-    assert_eq!(event["write"]["line_ids"][0].as_str(), Some("one"));
+    assert_eq!(event["write"]["line_ids"][0].as_str(), Some("abcdef012345"));
     assert!(!event.to_string().contains("extra"));
+    for bad in [
+        row.body.replace("abcdef012345", "one"),
+        row.body.replace(r#""person:alice""#, r#""person:alice",7"#),
+    ] {
+        assert!(viewer.event(&store::Row { body: &bad, ..row }).is_none());
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_new_viewer_does_not_replay_previously_filtered_calls() {
+    let dir = root();
+    fs::write(
+        dir.join("exograph.toml"),
+        ORG.replace("person:alice", "person:bob"),
+    )
+    .unwrap();
+    let mut stream = open(&dir, &Map::new(), None);
+    call(&dir, "person:alice", "http", "status", "{}", "{}");
+    call(&dir, "agent:bot", "http", "map", "{}", "{}");
+    flush();
+    assert_eq!(data(next(&mut stream))["tool"].as_str(), Some("status"));
+    assert_eq!(stream.next(Duration::ZERO), Next::Idle);
+    let position = stream.cursor.clone();
+    fs::write(dir.join("exograph.toml"), ORG).unwrap();
+    call(&dir, "person:alice", "http", "read", "{}", "{}");
+    flush();
+    let mut unread = store::read(&dir, position.as_ref()).unwrap().unwrap();
+    assert_eq!(unread.lines().count(), 1);
+    assert_eq!(data(next(&mut stream))["tool"].as_str(), Some("read"));
     fs::remove_dir_all(dir).unwrap();
 }

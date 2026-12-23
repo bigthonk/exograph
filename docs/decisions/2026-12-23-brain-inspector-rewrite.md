@@ -49,7 +49,8 @@ alone.
   Removing the index gives the next snapshot a fresh random epoch. To clear only
   the event file, stop writers or take the exclusive `index/events-v1.lock` first.
   An unlocked deletion between a writer’s last identity check and its atomic
-  rename can be superseded by that rename. The bounded log keeps up to 24 hours,
-  1,000 calls per session and 5,000 overall. The write queue holds up to 16 MiB. The original SQLite event log
-  and the rewrite log are independent. Rebuilding the index leaves vaults and
+  rename can be superseded by that rename. Each append prunes calls older than 24 hours and keeps
+  up to 1,000 calls per session and 5,000 overall. An idle log stays unchanged.
+  The write queue holds up to 16 MiB. The original SQLite event log and the
+  rewrite log are independent. Rebuilding the index leaves vaults and
   their write logs intact.

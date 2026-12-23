@@ -123,6 +123,11 @@ impl Viewer {
         let body = exo_json::parse_bytes_with_depth(row.body.as_bytes(), 12).ok()?;
         let m = body.as_object()?;
         let chain = body["chain"].as_array()?;
+        if !chain.iter().all(|item| item.as_str().is_some())
+            || !matches!(text(m, "transport"), Some("http" | "stdio"))
+        {
+            return None;
+        }
         let first = chain.first()?.as_str()?;
         let own = chain == self.chain.as_slice();
         if !own
@@ -183,16 +188,19 @@ impl Viewer {
         }
         if self.reads(&body["write"]["vault"]) {
             let write = body["write"].as_object()?;
-            let ids: Vec<Value> = items(write, "line_ids")
-                .iter()
-                .filter_map(|v| v.as_str().map(Value::from))
-                .collect();
+            let ids = write.get("line_ids")?.as_array()?;
+            if !ids.iter().all(|item| {
+                item.as_str()
+                    .is_some_and(|id| id.len() == 12 && exo_hash::is_lower_hex(id))
+            }) {
+                return None;
+            }
             event.insert(
                 "write",
                 ObjectBuilder::new()
                     .field("vault", text(write, "vault")?)
                     .field("note", text(write, "note")?)
-                    .field("line_ids", Value::Array(ids))
+                    .field("line_ids", Value::Array(ids.to_vec()))
                     .build(),
             );
         }

@@ -394,14 +394,28 @@ mod tests {
 
     #[test]
     fn a_write_waits_for_evidence_but_a_refusal_does_not_wait() {
+        check_waiting_write(false);
+        check_waiting_write(true);
+    }
+
+    fn check_waiting_write(composer: bool) {
         let sessions = Arc::new(Sessions::new());
+        let id = if composer {
+            let opened = sessions.open("one", "line", tools()).unwrap();
+            Some(opened["session"].as_str().unwrap().to_string())
+        } else {
+            None
+        };
+        let first_id = id.clone();
+        let second_id = id.clone();
+        let third_id = id.clone();
         let first = sessions.clone();
         let seen = Arc::new(Mutex::new(Vec::new()));
         let read = seen.clone();
         let (ready, started) = std::sync::mpsc::channel();
         let (release, held) = std::sync::mpsc::channel();
         let running = std::thread::spawn(move || {
-            first.run("one", None, false, Ok(()), tools, |_| {
+            first.run("one", first_id.as_deref(), false, Ok(()), tools, |_| {
                 ready.send(()).unwrap();
                 held.recv().unwrap();
                 Ok(Value::Null)
@@ -410,7 +424,7 @@ mod tests {
         started.recv().unwrap();
         let second = sessions.clone();
         let evidence = std::thread::spawn(move || {
-            second.run("one", None, false, Ok(()), tools, |_| {
+            second.run("one", second_id.as_deref(), false, Ok(()), tools, |_| {
                 lock(&read).push(1);
                 Ok(Value::Null)
             })
@@ -423,7 +437,7 @@ mod tests {
         let invalid = Err(ToolError::invalid("provenance", "must be stated"));
         assert_eq!(
             sessions
-                .run("one", None, true, invalid, tools, |_| panic!(
+                .run("one", id.as_deref(), true, invalid, tools, |_| panic!(
                     "invalid write"
                 ))
                 .unwrap_err()
@@ -433,7 +447,7 @@ mod tests {
         let third = sessions.clone();
         let write = seen.clone();
         let writing = std::thread::spawn(move || {
-            third.run("one", None, true, Ok(()), tools, |_| {
+            third.run("one", third_id.as_deref(), true, Ok(()), tools, |_| {
                 lock(&write).push(2);
                 Ok(Value::Null)
             })
@@ -447,6 +461,9 @@ mod tests {
         evidence.join().unwrap().unwrap();
         writing.join().unwrap().unwrap();
         assert_eq!(*lock(&seen), vec![1, 2]);
+        if let Some(id) = id {
+            assert!(sessions.close("one", &id).is_err());
+        }
     }
 
     #[test]

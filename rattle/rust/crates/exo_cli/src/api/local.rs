@@ -22,7 +22,7 @@ fn bind(port: Option<u16>) -> Result<Server> {
         Err(e) if port.is_none() && e.kind() == std::io::ErrorKind::AddrInUse => {
             StderrLog.line("port 4747 is taken; listening on a free port instead");
             Server::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
-                .map_err(|e| Error::io("listen on loopback".to_string(), e))
+                .map_err(|e| Error::io(format!("listen on {}", Ipv4Addr::LOCALHOST), e))
         }
         Err(e) => Err(Error::io(format!("listen on {addr}"), e)),
     }

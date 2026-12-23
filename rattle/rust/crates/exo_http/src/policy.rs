@@ -219,7 +219,7 @@ pub fn refused_host_or_origin(head: &Head, hosts: &[AllowedHost]) -> Option<Refu
 pub fn refused_host_or_foreign_origin(head: &Head, hosts: &[AllowedHost]) -> Option<Refusal> {
     if head.headers.count("origin") > 0 {
         let own = match (head.header("host"), head.header("origin")) {
-            (Some(host), Some(origin)) if head.headers.count("origin") == 1 => origin
+            (Some(host), Some(origin)) if head.headers.count("origin") == 1 && head.headers.count("host") == 1 => origin
                 .strip_prefix("http://")
                 .or_else(|| origin.strip_prefix("https://"))
                 .is_some_and(|authority| authority.eq_ignore_ascii_case(host)),

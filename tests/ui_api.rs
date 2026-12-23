@@ -159,6 +159,7 @@ struct Org {
     _tmp: tempfile::TempDir,
     t: TestRoot,
     commit: String,
+    sync_window: std::ops::RangeInclusive<i64>,
 }
 
 fn write_file(t: &TestRoot, vault: &str, path: &str, body: &str) {
@@ -190,9 +191,18 @@ fn org() -> Org {
     let report = sync_all(&t.root, &lease, &SyncOptions::default()).unwrap();
     assert!(report.ok(), "{report:?}");
     drop(lease);
+    let now = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64
+    };
+    let start = now();
     ui_binary::sync_candidate(t.root.dir());
+    let sync_window = start..=now();
     Org {
         _tmp: tmp,
+        sync_window,
         t,
         commit,
     }
@@ -1568,7 +1578,13 @@ fn exograph_ui_answers_what_the_tools_answer_for_its_person() {
                 {
                     if repo.get("indexed_at").is_some() {
                         let time = &cli["repos"][i]["indexed_at"];
-                        exograph::util::parse_rfc3339(time.as_str().unwrap()).unwrap();
+                        let indexed =
+                            exograph::util::parse_rfc3339(time.as_str().unwrap()).unwrap();
+                        assert!(
+                            o.sync_window.contains(&indexed),
+                            "{time} outside {:?}",
+                            o.sync_window
+                        );
                         repo["indexed_at"] = time.clone();
                     }
                 }

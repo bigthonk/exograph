@@ -261,6 +261,8 @@ impl<S: ToolSet> SessionTools<S> {
         &mut self, name: &str, args: &Map, caller: &Caller, context: &CallContext<'_>, invalid: Option<ToolError>,
     ) -> ToolResult {
         let started = std::time::Instant::now();
+        let slots = self.slots.clone();
+        let _permit = slots.as_ref().and_then(|s| s.admit(name));
         let outcome = match invalid {
             Some(error) => Err(error),
             None => self.run(name, args, Some(caller), context),
@@ -285,7 +287,6 @@ impl<S: ToolSet> SessionTools<S> {
     }
 
     fn run(&mut self, name: &str, args: &Map, caller: Option<&Caller>, context: &CallContext<'_>) -> ToolResult {
-        let _permit = self.slots.as_ref().and_then(|slots| slots.admit(name));
         let (config, set) = match &mut self.open {
             Ok((config, set)) => (config, set),
             Err(why) => return Err(ToolError::new("internal", why)),
@@ -307,6 +308,12 @@ impl<S: ToolSet> SessionTools<S> {
 }
 
 impl<S: ToolSet> Tools for SessionTools<S> {
+    fn dispatch(&mut self, name: &str, args: &Map, caller: Option<&Caller>, context: &CallContext<'_>) -> ToolResult {
+        let slots = self.slots.clone();
+        let _permit = slots.as_ref().and_then(|s| s.admit(name));
+        exo_mcp::session::run_admitted(self, name, args, caller, context)
+    }
+
     fn completed(&self, name: &str, caller: Option<&Caller>, context: &CallContext<'_>,
                  result: &ToolResult, elapsed: std::time::Duration) {
         if let (Some(via), Ok((_, set))) = (self.via, &self.open) {
