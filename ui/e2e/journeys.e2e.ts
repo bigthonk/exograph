@@ -205,6 +205,30 @@ test.describe('on a narrow display', () => {
     answer();
     await expect(tabs.getByText(/to review/)).toHaveCount(1);
     await expect(status).toBeInViewport({ ratio: 0.95 });
+
+    // But not when the keyboard is on another tab: focus is never scrolled away.
+    let again = () => {};
+    const askedAgain = new Promise<void>((resolve) => {
+      again = resolve;
+    });
+    await page.unroute('**/api/review*');
+    await page.route('**/api/review*', async (route) => {
+      await askedAgain;
+      await route.continue();
+    });
+    await page.reload();
+    await expect(status).toBeInViewport({ ratio: 0.95 });
+    const atlas = tabs.getByRole('link', { name: 'Atlas' });
+    await atlas.focus();
+    await expect(atlas).toBeInViewport({ ratio: 0.95 });
+    again();
+    await expect(tabs.getByText(/to review/)).toHaveCount(1);
+    // Two frames: a resize is reported within one.
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    );
+    await expect(atlas).toBeFocused();
+    await expect(atlas).toBeInViewport({ ratio: 0.95 });
   });
 
   test('a window made narrow brings the current tab into sight', async ({ page, world }) => {

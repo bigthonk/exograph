@@ -84,7 +84,10 @@ function TabBar({ hrefOf }: { hrefOf: (path: string) => string }) {
     };
     show();
     if (!bar.current || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(show);
+    const observer = new ResizeObserver(() => {
+      // Never away from the tab the keyboard is on.
+      if (!bar.current?.contains(document.activeElement)) show();
+    });
     observer.observe(bar.current);
     for (const tab of bar.current.children) observer.observe(tab);
     return () => {

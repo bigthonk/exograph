@@ -336,13 +336,18 @@ describe('what is selected', () => {
   it.each([
     ['reads code', 'anchor=code%3A%2F%2Fpayments'],
     ['reads code cited by a note', 'anchor=code%3A%2F%2Fpayments&note=b.md'],
-    ['writes a new note', 'note=&compose=new'],
+    ['writes a new note', 'compose=new'],
+    ['is given an empty note', 'note=&compose=new'],
+    ['has nothing to show yet', 'from=palette'],
   ])('waits behind the Inspector while it %s', async (_, params) => {
     const router = renderApp(fakeClient(), `/atlas${NOTE}`);
     await screen.findByRole('heading', { name: 'Atlas', level: 1 });
     await act(() => router.navigate(`/inspect?${params}&as_of=2026-11-02`));
     await screen.findByRole('heading', { name: 'Inspector', level: 1 });
     expect(sidebarHref('Atlas')).toBe(`/atlas${NOTE}`);
+    // At Now, only the day is gone.
+    await act(() => router.navigate(`/inspect?${params}`));
+    expect(sidebarHref('Atlas')).toBe(`/atlas${NOTE.replace('&as_of=2026-11-02', '')}`);
   });
 
   it.each(['/ATLAS/', '/%61tlas'])('is read from %s, which the router opens too', async (path) => {
