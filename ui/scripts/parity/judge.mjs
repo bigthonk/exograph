@@ -124,16 +124,20 @@ export function tripleOf(bytes) {
   return null;
 }
 
+/** A list of tests, or null for one that names a test twice. @param {string[]} names */
+const unique = (names) => (new Set(names).size === names.length ? names : null);
+
 /**
- * The tests a test program says it holds (`--list`), or null when it does not say, or
- * says another number of them than it lists.
+ * The tests a test program says it holds (`--list`), or null when it does not say: every
+ * line has to be a test's or the count of them that ends the list.
  * @param {Done | null} done
  */
 export function listedTests(done) {
   if (!done || done.status !== 0 || done.stdout === null) return null;
-  const names = Array.from(done.stdout.matchAll(/^(.+): test$/gm), (m) => m[1] ?? '');
-  const count = /^(\d+) tests?, \d+ benchmarks?$/m.exec(done.stdout)?.[1];
-  return count === String(names.length) ? names : null;
+  const lines = done.stdout.split('\n').filter((l) => l !== '');
+  const count = /^(\d+) tests?, 0 benchmarks$/.exec(lines.pop() ?? '')?.[1];
+  const names = lines.map((l) => /^(\S+): test$/.exec(l)?.[1] ?? '');
+  return count === String(names.length) && !names.includes('') ? unique(names) : null;
 }
 
 /**
@@ -171,7 +175,7 @@ export function listedJourneys(done) {
     const report = JSON.parse(done.stdout);
     if (report.errors.length > 0) return null;
     const tests = testsOf(report).filter((t) => !isSetup(t.project));
-    return tests.map((t) => `${t.project} ${t.key}`);
+    return unique(tests.map((t) => `${t.project} ${t.key}`));
   } catch {
     return null;
   }
@@ -283,9 +287,16 @@ export function judge(matrix, target, lists, outcomes, others = []) {
       outcome = { status: 'failed', reason: 'not-in-suite' };
       problems.push({ code: 'not-in-suite', of: `${how} ${name}` });
     }
-    // A blanket omission excuses what could not run, never a check that ran and failed.
+    // An omission is of the target. It never excuses a list that is wrong, nor does a
+    // blanket one excuse a check that ran and failed.
+    const wrong =
+      outcome.status === 'failed' &&
+      (outcome.reason === 'list-unreadable' || outcome.reason === 'not-in-suite');
     const omission = omissions.find(
-      (o) => names(o, { how, name }) && (Array.isArray(o.journeys) || outcome.status === 'not run'),
+      (o) =>
+        !wrong &&
+        names(o, { how, name }) &&
+        (Array.isArray(o.journeys) || outcome.status === 'not run'),
     );
     items.push({ ...outcome, name, how, areas, ...(omission && { omission }) });
   };
@@ -301,7 +312,11 @@ export function judge(matrix, target, lists, outcomes, others = []) {
   for (const suite of /** @type {const} */ (['browser', 'process'])) {
     const list = lists[suite];
     if (list === null) problems.push({ code: 'list-unreadable', of: suite });
-    const more = (list ?? []).filter((key) => !known.has(key)).length;
+    // What ran counts beside what the suite said it holds: a run can hold more.
+    const ran = [...outcomes.keys()].filter(
+      (k) => k.startsWith('process ') === (suite === 'process'),
+    );
+    const more = [...new Set([...(list ?? []), ...ran])].filter((k) => !known.has(k)).length;
     if (more > 0) problems.push({ code: 'not-in-matrix', of: `${suite}, ${more}` });
   }
   for (const omission of omissions) {

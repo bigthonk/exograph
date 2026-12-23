@@ -137,7 +137,9 @@ describe('the verdict', () => {
   it('asks for a journey of one mode in that mode only', () => {
     const local = { ...matrix, journeys: [{ ...journey, mode: 'local' }] };
     const one = { ...lists, browser: [`local ${key}`] };
-    expect(passes(judge(local, target, one, allPass()), false)).toBe(true);
+    const outcomes = allPass();
+    outcomes.delete(`hosted ${key}`);
+    expect(passes(judge(local, target, one, outcomes), false)).toBe(true);
     // The suite holds it in the other mode too.
     expect(codes(judge(local, target, lists, allPass()))).toEqual(['not-in-matrix']);
     // No value of `mode` takes a journey out of the check, whatever is omitted.
@@ -170,13 +172,30 @@ describe('the verdict', () => {
     }
   });
 
-  it('fails a suite whose list cannot be read, and only that one', () => {
-    const omitted = { ...matrix, omissions: blanket };
-    const verdict = judge(omitted, target, { ...lists, process: null }, allPass());
-    expect(verdict.problems).toContainEqual({ code: 'list-unreadable', of: 'process' });
-    expect(verdict.failed).toMatchObject([{ how: 'process', reason: 'list-unreadable' }]);
-    expect(verdict.items.filter((i) => i.status === 'passed')).toHaveLength(2);
-    expect(passes(verdict, true)).toBe(false);
+  it('fails a suite whose list cannot be read, and only that one, whatever is omitted', () => {
+    for (const omissions of [blanket, [omit([key, scenarioKey(ACCEPTANCE, 'works')])]]) {
+      const omitted = { ...matrix, omissions };
+      const verdict = judge(omitted, target, { ...lists, process: null }, allPass());
+      expect(verdict.problems).toContainEqual({ code: 'list-unreadable', of: 'process' });
+      expect(verdict.failed).toMatchObject([{ how: 'process', reason: 'list-unreadable' }]);
+      expect(verdict.items.filter((i) => i.status === 'passed')).toHaveLength(2);
+      expect(passes(verdict, true)).toBe(false);
+      const browser = judge(omitted, target, { ...lists, browser: null }, allPass());
+      expect(browser.failed.map((i) => i.how)).toEqual(MODES);
+      const gone = judge(omitted, target, { ...lists, browser: [] }, allPass());
+      expect(gone.failed.map((i) => i.how)).toEqual(MODES);
+    }
+  });
+
+  it('fails when more ran than the suite said it holds', () => {
+    for (const [suite, name] of [
+      ['browser', 'local ui/e2e/c.e2e.ts: extra'],
+      ['process', 'process extra'],
+    ]) {
+      const verdict = judge(matrix, target, lists, allPass().set(String(name), failed));
+      expect(verdict.problems).toEqual([{ code: 'not-in-matrix', of: `${suite}, 1` }]);
+      expect(passes(verdict, true)).toBe(false);
+    }
   });
 
   it('reports an omission, which stops a release unless it is accepted', () => {
@@ -326,7 +345,7 @@ describe('what the suites say', () => {
   });
 
   it('reads the lists of the suites, or says that it cannot', () => {
-    const stdout = 'a: test\nin::b: test\nc: benchmark\n\n2 tests, 1 benchmark\n';
+    const stdout = 'a: test\nin::b: test\n\n2 tests, 0 benchmarks\n';
     expect(listedTests({ status: 0, stdout })).toEqual(['a', 'in::b']);
     const suite = {
       title: 'a.e2e.ts',
@@ -345,8 +364,16 @@ describe('what the suites say', () => {
       expect(read(null)).toBeNull();
     }
     expect(listedJourneys({ status: 0, stdout: 'no JSON' })).toBeNull();
+    expect(listedJourneys({ status: 0, stdout: report([suite, suite]) })).toBeNull();
     // A line that is not read, and a listing cut short.
-    for (const said of ['a: test\nb: TEST\n\n2 tests, 0 benchmarks\n', 'a: test\n', '']) {
+    for (const said of [
+      'a: test\nb: TEST\n\n2 tests, 0 benchmarks\n',
+      'a: test\nb: TEST\n\n1 test, 0 benchmarks\n',
+      'a: test\na: test\n\n2 tests, 0 benchmarks\n',
+      'a: test\n\n1 test, 0 benchmarks\nb: test\n\n1 test, 0 benchmarks\n',
+      'a: test\n',
+      '',
+    ]) {
       expect(listedTests({ status: 0, stdout: said })).toBeNull();
     }
     expect(listedTests({ status: 0, stdout: 'a: test\n\n1 test, 0 benchmarks\n' })).toEqual(['a']);
@@ -412,7 +439,7 @@ describe('the report', () => {
       node: text,
       scenarioList: {
         status: 0,
-        stdout: `works: test\n${more}: test\n${text}\n\n2 tests, 0 benchmarks\n`,
+        stdout: `works: test\n${more}: test\n\n2 tests, 0 benchmarks\n`,
       },
       scenarioRuns: new Map([
         [
@@ -505,7 +532,13 @@ describe('ui/e2e/parity.json', () => {
     const cli = join(UI, 'node_modules', '@playwright', 'test', 'cli.js');
     const args = [cli, 'test', '-c', 'e2e/playwright.config.ts', '--list', '--reporter=json'];
     const suite = listedJourneys(
-      spawnSync(process.execPath, args, { cwd: UI, encoding: 'utf8', env }),
+      spawnSync(process.execPath, args, {
+        cwd: UI,
+        encoding: 'utf8',
+        env,
+        timeout: 50_000,
+        killSignal: 'SIGKILL',
+      }),
     );
     const listed = real.journeys.flatMap((j) =>
       (j.mode === undefined ? MODES : [j.mode]).map((m) => `${m} ${journeyKey(j.file, j.title)}`),

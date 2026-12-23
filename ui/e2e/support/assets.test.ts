@@ -71,7 +71,7 @@ describe('the built UI', () => {
 
   it('is whole only when each of them is served', async () => {
     serve(['/app.js', '/app.css', '/icon.svg']);
-    await expect(expectBuiltUi(ORIGIN)).resolves.toBeUndefined();
+    await expect(expectBuiltUi(ORIGIN)).resolves.toEqual([`${ORIGIN}/icon.svg`]);
     for (const [missing, files] of [
       ['/icon.svg', ['/app.js', '/app.css']],
       ['/app.css', ['/app.js', '/icon.svg']],

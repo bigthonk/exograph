@@ -168,7 +168,7 @@
     {
       "file": "live.e2e.ts",
       "title": "live agent activity › the atlas fires live: the Live firing toggle, l, lights the notes an agent touches",
-      "areas": ["live activity", "graph"]
+      "areas": ["keyboard"]
     },
     {
       "file": "live.e2e.ts",
@@ -370,6 +370,11 @@
     }
   ],
   "missing": [
+    {
+      "area": "live activity",
+      "what": "A note that an agent touches lights up on the atlas: the journey to Live firing only turns it on.",
+      "checked_by": "`ui/src/atlas/live/pulse.test.ts` and `useLiveFiring.test.ts`"
+    },
     {
       "area": "editing",
       "what": "A correction of a note that changed after the composer opened (`stale_checksum`): the page reloads the note, keeps the draft and asks again.",

@@ -68,7 +68,8 @@ The runner exits 0 only when every journey passed. It fails, and says why, when:
 
 - there is no program at the path, it does not start here, or it names no commit or
   another one than asked for;
-- the page is not built in, or an asset the page names is missing;
+- the page is not built in or does not draw, or an asset it names is missing or not of its
+  kind;
 - a journey failed, was skipped or did not run;
 - a journey was omitted, unless `--accept-omissions` is given;
 - a suite does not say which tests it holds: all its checks fail, and the others still run;
@@ -100,8 +101,8 @@ matrix: `npm test` compares it with Playwright's own list. The runner compares b
 
 ## Where each target stands
 
-| Target | Report |
+| Target | Last recorded run |
 |---|---|
-| `original-x86_64-unknown-linux-gnu` | [passes every browser journey](parity/original-x86_64-unknown-linux-gnu.md) |
-| `rewrite-x86_64-unknown-linux-gnu` | [no UI yet](parity/rewrite-x86_64-unknown-linux-gnu.md) (issues 356 to 363) |
+| `original-x86_64-unknown-linux-gnu` | [report](parity/original-x86_64-unknown-linux-gnu.md) |
+| `rewrite-x86_64-unknown-linux-gnu` | [report](parity/rewrite-x86_64-unknown-linux-gnu.md) |
 | `rewrite-x86_64-unknown-linux-musl`, `rewrite-aarch64-unknown-linux-musl`, `rewrite-aarch64-apple-darwin`, `rewrite-x86_64-apple-darwin` | Never run. They are the released targets (issue 351): run the installed archive on a machine of each |

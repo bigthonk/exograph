@@ -202,7 +202,11 @@ if (opts.binary !== undefined) {
 const binary = join(RUN, 'exograph');
 writeFileSync(binary, bytes, { mode: 0o755 });
 
-const started = spawnSync(binary, ['--version'], { encoding: 'utf8', timeout: 30_000 });
+const started = spawnSync(binary, ['--version'], {
+  encoding: 'utf8',
+  timeout: 30_000,
+  killSignal: 'SIGKILL',
+});
 keep(
   `exograph --version, ${bytes.length} bytes, SHA-256 ${createHash('sha256').update(bytes).digest('hex')}`,
   started.error,
