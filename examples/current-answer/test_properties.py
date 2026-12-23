@@ -55,11 +55,13 @@ class Line:
         return "org:%s#^%s" % (self.note, self.id)
 
 
+WHITE = "\t\n\x0b\x0c\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+
+
 def id_of(text):
     """Contract 4.4: of the text after the marker, without space at its end, which is what Unicode
     calls white space. Python strips four control characters more."""
-    white = "\t\n\x0b\x0c\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
-    return hashlib.sha256(text.strip(white).removeprefix("- ").encode()).hexdigest()[:12]
+    return hashlib.sha256(text.strip(WHITE).removeprefix("- ").encode()).hexdigest()[:12]
 
 
 def with_text(line, text):
@@ -82,8 +84,10 @@ def words_in(query):
 def for_index(word):
     """Whether the server asks the full-text index for `word`, which it does if that has a letter or a
     digit. Letters in a circle and many marks are letters to it, and none to the index. Which marks is
-    not known here. All but the accents are taken for such, so the model finds less with them than the
-    server, never more."""
+    not known here. All but the accents are taken for such, so the model asks the index for a mark that
+    the server may not ask it for. It then takes fewer notes for ones to look in, never more, and finds
+    fewer whole matches. Where it finds none and the server has one, it gives the partial matches, which
+    the server then does not: `apple` with U+20DD is such a question, if another note has `apple` alone."""
     return any(c.isalnum() or unicodedata.category(c)[0] == "M" and not "\u0300" <= c <= "\u036f" for c in word) or bool(
         re.search("[\u0345\u24b6-\u24e9\U0001f130-\U0001f149\U0001f150-\U0001f169\U0001f170-\U0001f189]", word))
 
@@ -116,6 +120,14 @@ class Model:
 
     def rows(self, note):
         return [row + self.ending for row in self.head(note) + [line.text for line in self.notes[note]]]
+
+    def body(self, note):
+        """What the word index has of a note: all after its frontmatter (index_one() in src/vault/index.rs),
+        which a note has if its first row is `---` and a later one is `---` or `...`. A search compares
+        the words with every row, those too."""
+        rows = self.rows(note)
+        ends = [at for at, row in enumerate(rows) if at and row.rstrip(WHITE) in ("---", "...")]
+        return "".join(rows[ends[0] + 1 if ends and rows[0].lstrip("\ufeff").rstrip(WHITE) == "---" else 0:])
 
     def places(self, line):
         return [at for at, row in enumerate(self.notes[line.note], 1 + len(self.head(line.note))) if row == line]
@@ -159,7 +171,7 @@ class Model:
         for note, rows in self.notes.items():
             title = self.titles[note]
             everywhere = all(any(holds(word, row) for row in [title, *self.rows(note)]) for word in words)
-            held_by_index = [any(indexed(word, column) for column in (title, "".join(self.rows(note))))
+            held_by_index = [any(indexed(word, column) for column in (title, self.body(note)))
                              for word in words if for_index(word)]
             everywhere &= all(held_by_index)
             some = any(held_by_index) or not held_by_index   # of the note, as the server does it
@@ -1397,6 +1409,17 @@ class Properties(unittest.TestCase):
                 return super().head(note) + ["ferry", ""] * (note == "n.md")
         hits = Prose([lines[0]]).search({"query": "apple ferry"})["hits"]   # a word in the text of the note counts
         self.assertEqual([(hit["loc"]["lines"], "matched" in hit) for hit in hits], [([3, 3], False)])
+        for front, prose, whole in ((["---", "topic: ferry", "---"], [], False), (["---", "topic: ferry", "..."], [], False),
+                                    (["---", "topic: ferry", "---"], ["f\u00e9rry"], True), ([], ["f\u00e9rry"], False),
+                                    (["---", "topic: ferry"], [], True), (["", "---", "topic: ferry", "---"], [], True)):
+            class Front(Model):   # the index has no word of the frontmatter, and the comparison reads those rows too
+                def head(self, note):
+                    return (front + super().head(note) + prose) * (note == "n.md")
+            hits = Front([lines[0]]).search({"query": "apple ferry"})["hits"]
+            self.assertEqual([(hit["loc"]["lines"], "matched" in hit) for hit in hits], [([len(front + prose) + 1] * 2, not whole)], (front, prose))
+        ring = [Line("fact", words, "stated", "ai", "2026-12-01", None, [], note=note) for words, note in (("apple \u20dd", "n.md"), ("apple", "m.md"))]
+        body = Model(ring).search({"query": "apple \u20dd"})   # not as the servers: both find the first of them whole (see for_index)
+        self.assertEqual((body.get("match"), [(hit["loc"]["note"], hit["matched"]) for hit in body["hits"]]), ("partial", [("m.md", 1), ("n.md", 2)]))
         for title, found in (("pineapple", 0), ("apple", 1)):   # of a note without lines
             model = Model([])
             model.titles = {"n.md": title, "m.md": "m"}
@@ -1561,6 +1584,57 @@ class Properties(unittest.TestCase):
                     reader.check_ends()
                 else:
                     self.assertRaises(ca.Moved, reader.check_ends)
+
+    def test_a_list_names_each_copy_of_a_replacing_line_that_was_only_shown(self):
+        """A note shows a second copy of a line that replaces another, and the list of what is replaced
+        names only the first. Neither line is read by itself, only a third. The Rust build tells so of a
+        copy that was written and is not indexed yet, with the new checksum in both answers."""
+        nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
+        fig = Line("fact", "fig", "stated", "ai", "2026-12-01", None, [])
+        noon = Line("supersedes", "pear", "stated", "ai", "2026-12-02", None, [nine], note="m.md")
+        one, both = Model([nine, fig, noon]), Model([nine, fig, noon], [noon])
+        one.checksums = both.checksums
+        for index, fine in ((both, True), (one, False)):
+            reader = ca.Reader(index)
+            reader.read_all([index.loc(fig)])
+            reader.ask("read", {"note": "n.md"})   # the list, as the index has it
+            ca.Reader(both, reader).ask("read", {"note": "m.md", "verbosity": "detailed"})   # the file
+            self.assertEqual(list(reader.lines), [fig.key])
+            if fine:
+                reader.check_ends()
+            else:
+                self.assertRaises(ca.Moved, reader.check_ends)
+
+    def test_a_copy_of_a_replacing_line_that_is_not_indexed_yet_is_noticed(self):
+        """The whole client, asked for other lines of the two notes, with a server that is behind as
+        the Rust build is: the copy is in the text and among the lines of its note, and in no list
+        and no link until it is indexed."""
+        nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
+        noon = Line("supersedes", "pear", "stated", "ai", "2026-12-02", None, [nine], note="m.md")
+        figs = [Line("fact", "fig %d" % n, "stated", "ai", "2026-12-01", None, [], note=note) for n, note in enumerate(("n.md", "m.md"))]
+
+        class Behind(Model):
+            indexed = False
+
+            def places(self, line):   # as the lists and the links have them
+                return super().places(line)[:None if self.indexed else 1]
+
+            def sleep(self, seconds):
+                self.indexed = self.indexed or seconds >= 5
+        sleep = ca.time.sleep
+        for waits, fine in (((), False), ((0,), False), ((5,), True)):
+            model = Behind([nine, noon, *figs], [noon])
+            self.assertEqual(model.read({"note": "m.md", "verbosity": "detailed"})["lines"][2]["loc"]["lines"], [3, 3])
+            self.assertEqual([[loc["lines"] for loc in x["by"]] for x in model.read({"note": "n.md"})["superseded"]], [[[1, 1]]])
+            ca.time.sleep = model.sleep
+            try:
+                if fine:
+                    answer = ca.current_answer(model, "fig", ON, waits=waits, settle=0)
+                    self.assertEqual((answer["state"], len(answer["current"])), ("disputed", 2))
+                else:
+                    self.assertRaises(ca.Moved, ca.current_answer, model, "fig", ON, waits=waits, settle=0)
+            finally:
+                ca.time.sleep = sleep
 
     def test_two_replacements_are_listed_by_note_and_line(self):
         """Also of a line that is only shown, while the two are read."""

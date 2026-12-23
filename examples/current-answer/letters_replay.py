@@ -158,13 +158,35 @@ def check_groups(live):
         none(lines(firsts, name, "^"), "one to the client and not to the server")
 
 
+class Asked(Reader):
+    """Notes what find() was asked for, and each search that it sent to the server."""
+
+    def __init__(self, client):
+        super().__init__(client)
+        self.words, self.sent = [], []
+
+    def find(self, query, *more):
+        self.words.append(query)
+        return super().find(query, *more)
+
+    def ask(self, tool, args):
+        self.sent.append(args)
+        return super().ask(tool, args)
+
+
 def check_words(live, some):
-    """The words asked for, and the pairs of letters of which one was asked for and the other found."""
+    """The words asked for, and the pairs of letters of which one was asked for and the other found.
+    Both are of what find() got and what the server was sent, not of the word that was meant."""
     asked, pairs = [], set()
     for n, same in some:
-        for word in same:
-            reader = Reader(live)
-            ever, that_day = reader.find(word, {"path": "words/%d" % n}, DAY)
+        for meant in same:
+            reader = Asked(live)
+            ever, that_day = reader.find(meant, {"path": "words/%d" % n}, DAY)
+            (word,), last = reader.words, reader.sent[-2:]
+            # A search of the index is for the word as it is, and one of every note for an expression that the word fits.
+            if [args.get("as_of") for args in last] != [None, DAY] or not all(
+                    re.fullmatch(args["query"], word) if args.get("mode") == "regex" else args["query"] == word for args in last):
+                sys.exit("letters_replay: %s: sent %s" % (ascii(word), ascii(last)))
             for hits, ats in ((ever, [1, 2, 3]), (that_day, [1, 3])):   # one of them is over by then
                 found = sorted((hit["loc"]["note"], *hit["loc"]["lines"], *hit["text"], *re.findall(r"\] (.*?)(?:, over| #stated)", *hit["text"]))
                                for hit in hits if "matched" not in hit)

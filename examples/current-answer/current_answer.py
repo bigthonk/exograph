@@ -708,13 +708,20 @@ class Reader:
     def check_replaced(self):
         """What replaces a line must be one thing in every answer: said of any place where the line
         is written, and of the lines that replace it."""
-        told, known = {}, self.known_places()
+        told, known, rows = {}, self.known_places(), {}
+        for (_, row), key in known.items():
+            rows.setdefault(key, []).append(row)
         for note, at, by in self.replaced:
             key = known.get((note, at))
             if key:
                 told.setdefault(key, []).append(by)
             if list(by) != sorted(by, key=lambda x: (x[0].rpartition("#^")[0], x[1])):   # by note and line
                 raise Moved("%s line %d" % (note, at))
+            # Each copy of a line that replaces is listed, also of a line that was only shown. A copy
+            # that is not indexed yet is in its note and in no list.
+            for other in dict(by):
+                if any((other, row) not in by for row in rows.get(other, ())):
+                    raise Moved(other)
             for line in filter(None, map(self.lines.get, dict(by))):   # from each of its places, in order
                 if [x for x in by if x[0] == line.key] != sorted(
                         {one for name, one, other in line.edges if name == "supersedes" and (one[0], other[0]) == (line.key, key)}):

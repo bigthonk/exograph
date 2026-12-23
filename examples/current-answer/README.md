@@ -124,8 +124,10 @@ that line carries its own later `@effective` end date.
   it, the notes that it lists, which are named as leads, and the lines of a search in which only
   text was cut. Where it needs the text of such a line, it reads that again. If that is not possible, as for a very long line or list of
   links, the answer is `unknown`, and so is that of every other project of the same name.
-- The checks are for notes that change between two calls. They also catch some answers that
-  contradict each other, but the client relies on a server that keeps its contract.
+- The client assumes a server that keeps its contract: two answers with one checksum for a note
+  tell of the same text, and a row is listed as replaced only with the lines that replace it. The
+  checks are for notes that change between two calls. They catch only some answers that contradict
+  each other, so a server that breaks its own contract can lead the client to a wrong answer.
 - When several notes match, the client reads their titles, to notice notes of the same name:
   a `title:` of plain or quoted text, else the first heading, else the file name.
   Other YAML, a code fence above that heading, or a title that the first 100 lines do not
