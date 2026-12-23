@@ -46,17 +46,23 @@ class AssuranceTest(unittest.TestCase):
 
     def test_test_only_dependency_does_not_count(self):
         fake = 'rattle_binary(name="exograph_rt", test_deps=["//rt/crates/exo_tools:exo_tools_rt"])'
-        with patch.object(report, "original", return_value=fake):
-            with self.assertRaisesRegex(ValueError, "dependencies"):
-                report.dependencies("exograph", "rattle_binary", ["exo_tools"])
+        for side in ("checkout", report.REVISION):
+            versions = report.versions("rt/crates/exograph/BUILD.bazel")
+            versions[side] = fake
+            with patch.object(report, "versions", return_value=versions):
+                with self.assertRaisesRegex(ValueError, f"{side}: check native dependencies"):
+                    report.dependencies("exograph", "rattle_binary", ["exo_tools"])
 
     def test_disabled_example(self):
         path = "rust/crates/exo_graph/src/tests.rs"
         name = "a_graph_survives_encoding_and_decoding"
-        for attr in ("#[ignore]", "#[cfg(any())]"):
-            with patch.object(report, "original", return_value=f"{attr}\n#[test]\nfn {name}()"):
-                with self.assertRaisesRegex(ValueError, "attributes"):
-                    report.example("example", path, name)
+        for side in ("checkout", report.REVISION):
+            for attr in ("#[ignore]\n", "#[cfg(any())]"):
+                versions = report.versions(path)
+                versions[side] = f"{attr}\n#[test]\nfn {name}()"
+                with patch.object(report, "versions", return_value=versions):
+                    with self.assertRaisesRegex(ValueError, f"{side}: check test attributes"):
+                        report.example("example", path, name)
 
     def test_broken_evidence(self):
         with self.assertRaises(ValueError):
@@ -67,7 +73,7 @@ class AssuranceTest(unittest.TestCase):
             report.link("old name", "rt/crates/exo_graph/src/codec.rt", "fn absent(")
         with self.assertRaises(ValueError):
             report.link("ambiguous", "rt/crates/exo_graph/src/codec.rt", "#[total]")
-        with self.assertRaisesRegex(ValueError, "twin_file"):
+        with self.assertRaisesRegex(ValueError, "attributes"):
             report.example("helper", "rt/crates/exo_notes_gate/src/tests.rt", "twin_file")
 
     def test_missing_or_unproved_targets(self):
@@ -98,6 +104,19 @@ class AssuranceTest(unittest.TestCase):
             result = report.identify(path)
             self.assertIn("portable Rust", result)
             self.assertIn("unknown", result)
+            self.assertIn("is the file at", result)
+            copy = Path(tmp) / "copy"
+            copy.write_bytes(path.read_bytes())
+            self.assertIn("Same bytes", report.identify(copy))
+
+    def test_proof_scope_for_each_recorded_build(self):
+        for fingerprint, label in report.BINARIES.items():
+            with patch.object(report, "digest", return_value=fingerprint):
+                result = report.identify(Path("renamed"))
+            if "//rt/crates/exograph:" in label:
+                self.assertIn("only their contracts", result)
+            else:
+                self.assertIn("None of the native proofs below apply", result)
 
     def test_invalid_binary_prints_no_table(self):
         result = subprocess.run([sys.executable, report.__file__, "--binary", str(report.RATTLE)],

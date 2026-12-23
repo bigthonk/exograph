@@ -22,14 +22,14 @@ COMPILER = "3237c1496bb7566637d2bacf51c67d8c984d4e56"
 CRATES = ("exo_notes_gate", "exo_notes", "exo_graph")
 EXE = "exograph.exe" if os.name == "nt" else "exograph"
 RELEASE = "original Rust v0.1.0 at `a7041dd5e16ea144b6397e6aa8dd697a7ef82b04`"
+NATIVE = "1ffff06189573468bb1710f7d0123ee303800434633794ac33baefd526a0d82f"
 # Hash the executable inside each distribution archive, then the two Bazel binaries.
 BINARIES = {
     "d31f88c73edb766f257e0177c9f33525765fc6400a56cf40e9bb03dac544f3db": RELEASE + " (arm64 macOS)",
     "931feb9a30717cf06bcd668daaf018c32564a547edc349485e1b058a1f4beecc": RELEASE + " (arm64 Linux)",
     "346952e42494de96909d46cc0b4ca60dae410d8dae2577023ef1870e8735c5ee": RELEASE + " (x86-64 macOS)",
     "abf15d659a15d1d9b1616184bea069a106bc51f355e37213202c110a7b93bfad": RELEASE + " (x86-64 Linux)",
-    "1ffff06189573468bb1710f7d0123ee303800434633794ac33baefd526a0d82f":
-        f"native Rattle (//rt/crates/exograph:exograph_rt) at `{REVISION}`",
+    NATIVE: f"native Rattle (//rt/crates/exograph:exograph_rt) at `{REVISION}`",
     "780a15448529a8a3a84eff1e4345db1a9c69eea4b141731a9b6f380957970bcb":
         f"Rust dialect built by Rattle (//rust/crates/exograph:exograph) at `{REVISION}`",
 }
@@ -52,13 +52,21 @@ def identify(path):
     match = BINARIES.get(fingerprint)
     if match:
         result = f"Matches the recorded build of {match}."
+        if fingerprint == NATIVE:
+            result += " This build depends on the three libraries below. The proofs cover only their contracts."
+        else:
+            result += " None of the native proofs below apply to this binary."
     else:
         result = "Build and revision unknown."
         for folder, kind in [(RATTLE.parent, "original Rust"), (RATTLE / "rust", "portable Rust")]:
             for profile in ("debug", "release"):
                 candidate = folder / "target" / profile / EXE
-                if candidate.is_file() and digest(candidate) == fingerprint:
-                    result += f" Matches the default {kind} Cargo {profile} output location (hint only)."
+                if candidate.is_file():
+                    location = f"the default {kind} Cargo {profile} output location (hint only)."
+                    if path.samefile(candidate):
+                        result += f" This is the file at {location}"
+                    elif digest(candidate) == fingerprint:
+                        result += f" Same bytes as the file at {location}"
     return f"{result} SHA-256 `{fingerprint}`."
 
 
@@ -94,9 +102,15 @@ def link(label, path, anchor, *, test=False):
             raise ValueError(f"{version}: expected one {anchor!r} in {path}")
         start = matches[0].start()
         if test:
-            # These test declarations have a separate paragraph of attributes.
-            attrs = text[:start].rsplit("\n\n", 1)[-1]
-            if not re.fullmatch(r"#\[test\]\s+(?:#\[(?:partial|unconfined)\]\s+)*", attrs):
+            attrs = []
+            for line in reversed(text[:start].splitlines()):
+                line = line.strip()
+                if not line or line.startswith("//"):
+                    continue
+                if not line.startswith("#["):
+                    break
+                attrs.append(line)
+            if "#[test]" not in attrs or set(attrs) - {"#[test]", "#[partial]", "#[unconfined]"}:
                 raise ValueError(f"{version}: check test attributes for {anchor} in {path}")
         lines[version] = text.count("\n", 0, start) + 1
     line = lines[REVISION]
@@ -173,7 +187,8 @@ def guarantees():
 The native {binary} target depends on {tools}, which depends on all three
 libraries below. The contracts apply only to those libraries. They give no end-to-end guarantee
 about a server, installed package, access configuration or individual vault.
-No result is attributed to unknown binaries, Cargo builds or the Rust dialect.
+No result is attributed to unknown binaries, original Rust releases, Cargo
+builds or the Rust dialect.
 The checks below ran on x86-64 Linux with Bazel 9.3.1 and Rattle checkout
 `{COMPILER}`. This report checks references only. It runs no proofs or tests.
 

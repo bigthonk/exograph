@@ -27,9 +27,11 @@ without executing it and omits local paths from the report.
 
 - A byte match identifies one of the four original Rust
   [v0.1.0 distributions](https://github.com/bigthonk/exograph/releases/tag/v0.1.0)
-  or one of the two recorded Bazel outputs below. The native target depends
-  on the three libraries through `exo_tools_rt`. No match establishes how the program
-  was installed, its configuration, or whole-program correctness.
+  or one of the two recorded Bazel outputs below. **None of the native proofs
+  apply to those releases or the Rust dialect binary.** Only the native
+  target depends on the three native libraries through `exo_tools_rt`.
+  A match does not establish how the program was installed, its configuration,
+  or whole-program correctness.
 - For other files the revision stays unknown. A match with an executable
   in the default Cargo output directories (`target/` for the original,
   `rattle/rust/target/` for the portable rewrite) is a hint. Shared target
