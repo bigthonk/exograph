@@ -2,10 +2,12 @@
 //! (`src/store/mod.rs`), issue #329.
 //!
 //! A server reads `exograph.toml` again before each tool call and at every tick of its
-//! indexer thread, and puts a changed `[[repo]]` list in force without a restart. Every
-//! other setting stays as it was when the server started: a stdio session's identity is
-//! fixed at start, and the poller's pace and the index's limits belong to the running
-//! process.
+//! indexer thread, and puts a changed `[[repo]]` list in force without a restart. Only
+//! that list follows. The poller's pace and the index's limits belong to the running
+//! process and stay as they were when the server started, and so does the identity of
+//! a stdio session. A session of an HTTP server has the rest of its config from the
+//! file as it was when the session was opened (`CliHost::open` in `serve`), not from
+//! the start of the server.
 //!
 //! One [`Follow`] serves one process: its sessions and its indexer thread share it, so
 //! what one has taken the others take, even when the file is bad by the time they look.
@@ -76,8 +78,9 @@ struct Refused {
 /// The `[[repo]]` list in force for one process.
 #[derive(Debug)]
 struct Followed {
-    /// The text of the last `exograph.toml` that was good. `None` until the first
-    /// look: the server was handed the parsed file, not its text.
+    /// The text of the last `exograph.toml` that was good. At the start it is the
+    /// file's, when that still parses to the list the server was handed; `None` when
+    /// it does not or cannot be read, until a look finds a good one.
     text: Option<String>,
     /// Its `[[repo]]` tables.
     repos: Vec<RepoConfig>,
@@ -466,7 +469,10 @@ mod tests {
         }
         let a = repo_table("a", "[\"HEAD\"]");
         let started = Config::parse(&format!("{MINIMAL}{a}")).unwrap();
-        let follow = Follow::new(Path::new("/srv/root"), &started);
+        // A root that is not there, in a directory of this test's own.
+        let dir = crate::tests::temp_dir("follow-no-root");
+        let absent = dir.join("not-there");
+        let follow = Follow::new(&absent, &started);
         let mut repos = started.repos.clone();
         // Another pace, the same repositories: one read.
         let mut file = Reads(vec![Ok(format!("{MINIMAL}[fetch]\npoll_seconds = 7\n{a}"))]);
@@ -481,7 +487,7 @@ mod tests {
         );
         assert!(file.0.is_empty());
 
-        let follow = Follow::new(Path::new("/srv/root"), &started);
+        let follow = Follow::new(&absent, &started);
         let mut file = Reads(vec![Ok(MINIMAL.to_string()), Ok(MINIMAL.to_string())]);
         let looked = follow.refresh_from(&mut file, &mut repos, Duration::ZERO);
         assert_eq!(
@@ -492,6 +498,8 @@ mod tests {
             }
         );
         assert!(file.0.is_empty() && repos.is_empty());
+        assert!(!absent.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// What the second read of a changed file finds decides.

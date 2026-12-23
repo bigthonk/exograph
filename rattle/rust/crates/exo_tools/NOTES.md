@@ -192,17 +192,29 @@ of its catalog (`poll_remotes_except`, the `state` columns of `repo_ref`, the
   `state`, `remote` and `blobs`, the temporary file one of them is written through
   (`state.<process id>.tmp`, the id in decimal digits; `sync::is_repo_file`), the
   directories `facts` and `refs` with all that is in them, and then the directories
-  left empty. `state` goes first (`sync::state_first`): what a deletion that was cut
-  short leaves is then no index that a reader opens. The lease is asked again
-  (`sync::Holding`) before each file and each directory that goes, also inside `facts`
-  and `refs`: after `rm -rf index/` what is at a path may be the next holder's. What
-  is a symbolic link when its directory is listed is not followed. (A directory that
+  left empty. `facts` and `refs` are an index's only in a directory that holds one of
+  those files (`sync::holds_an_index`): an id may have a segment of that name
+  (`a/refs/x`), and under a directory with no such file the two names are segments
+  like any other, which the pass goes through. `state` goes first, then the two
+  directories, then the other files (`sync::state_first`): what a deletion that was
+  cut short leaves is then no index that a reader opens, and still has the files by
+  which the next pass knows its directories and finishes it. (Directories that a first
+  sync left with no file beside them, because it ended before it wrote one, are not
+  taken for an index and stay when their repository is dropped.) The lease is asked
+  again (`sync::Holding`) before each file and each directory that goes, also inside
+  `facts` and `refs`: after `rm -rf index/` what is at a path may be the next
+  holder's. What is a symbolic link when its directory is listed is not followed, and
+  neither is `repos` when it is a link itself: nothing is deleted through it, be it
+  an index kept elsewhere or anything else. (A directory that
   is replaced by a link after it was listed would be: `index/` is its owner's alone,
   and who can do that there can delete the link's target as well.) `exograph sync`
   deletes them too, and when an index could not be deleted
   its report has the reference's `catalog_error` (the JSON key only then) and is not
-  `ok`; the repositories were synced all the same. A pass over a new list that fails
-  leaves a full pass owed, at the pace of the poll. Because it deletes, a process that
+  `ok`; the repositories were synced all the same. Nothing is deleted in a pass whose
+  vaults could not be indexed, by `sync` or by a server: the reference's pass ends at
+  that failure, before it deletes, so a repository that is listed again before a pass
+  works still has its index, and the pass that works deletes. A pass over a new list
+  that fails leaves a full pass owed, at the pace of the poll. Because it deletes, a process that
   has the lease does not index before it has found its list to be that of the file,
   twice with `CONFIG_SETTLE` between (`Indexer::confirm_lease`; the pause is
   `between_looks`, which a test replaces by an edit of the file): until then it gives
@@ -225,12 +237,17 @@ of its catalog (`poll_remotes_except`, the `state` columns of `repo_ref`, the
   It is one record, written in one rename, so what is known of a remote and which
   remote that was cannot disagree. A writer keeps of the record on disk only what is
   of the URL it asked (`RemoteState::of_url`, in `record_sync`, `poll_one` and the
-  record of a poll that failed): a record of another URL tells it nothing, and neither
-  does one without the line, which an earlier build wrote while the config may have
-  said any URL. So the answers of one remote are never written down under the URL of
-  another: not when the first contact with the new one fails (the failure then begins
-  now, with no ref), and not when the record changed while the remote was asked (the
-  poll reads it again when the remote has answered, and applies the same rule).
+  record of a poll that failed): what a record of another URL saw of the refs tells
+  it nothing, and neither does what one saw that has no such line, which an earlier
+  build wrote while the config may have said any URL. So the answers of one remote
+  are never written down under the URL of another: not when the first contact with
+  the new one fails, and not when the record changed while the remote was asked (the
+  poll reads it again when the remote has answered, and applies the same rule). A
+  failure is not of a URL: it is the repository's, as the reference keeps its
+  `sync_error:<repository>` row through a change of the URL and clears only what the
+  refs were seen at. It stays, with the time it began, until a remote answers or a
+  fetch works, also through a `sync --no-fetch` of the new URL, and `status` goes on
+  saying since when.
   While the config has another URL for the id than the record
   (`RemoteState::is_of_another`, `remote::moved`), the index of the old URL is served,
   `status` shows nothing of what the refs of the remote before were seen at and
@@ -399,11 +416,13 @@ passes in, `Source::new().with_vault_git(git)`; cargo's `exograph` passes
      The deletion does, file by file.
    - There is no retry thread and no "given up" state: a repository the file added
      whose sync fails backs off like any other (11), and a change of its URL forgets
-     its failures, a change of its refs makes it due at once.
+     how often it failed in a row and how long it waits, a change of its refs makes
+     it due at once. (Since when it fails is in its record, and stays: "Which URL".)
    - A changed URL is known by the `source` line of the remote file, not by a catalog
      row. A record that an earlier build of this program wrote has none, so a URL
      changed while that build served is not seen as moved; the next sync or poll
-     writes a record with the line and keeps nothing of the one without ("Which URL").
+     writes a record with the line and keeps of the one without only its failure
+     ("Which URL").
    - A sync of one repository (`sync --repo`) writes nothing about another. So the
      record of a repository whose URL was changed and changed back with no sync of
      it in between still counts: it is of that URL, and says what that URL was seen
@@ -421,12 +440,23 @@ passes in, `Source::new().with_vault_git(git)`; cargo's `exograph` passes
      does. Its JSON has `catalog_error` when an index of an unlisted repository could
      not be deleted; there is no catalog, so that is all the key ever says.
    - The layout puts the index of `a/refs/x` inside the `refs` directory of `a`, and
-     of `a/facts/x` inside its `facts`. Where a config lists `a` and drops such an id,
-     the pass leaves what is under the listed repository's `facts` and `refs` alone,
-     and the sync of `a` sweeps its `refs` as it did before this change. The other
-     way round, where it drops `a` and lists `a/refs/x`, it deletes `a`'s `state`,
-     `remote` and `blobs` and leaves `a`'s `facts` and `refs`, which hold the listed
-     repository's index beside what was `a`'s. The layout is from before this change.
+     of `a/facts/x` inside its `facts`, where both ids were indexed. Where a config
+     lists `a` and drops such an id, the pass leaves what is under the listed
+     repository's `facts` and `refs` alone, and the sync of `a` sweeps its `refs` as
+     it did before this change. The other way round, where it drops `a` and lists
+     `a/refs/x`, it deletes `a`'s `state`, `remote`, `blobs` and `facts`, and leaves
+     what was `a`'s in its `refs`, the directory that leads to the listed
+     repository's index. And where it drops `a` while an unlisted `a/facts/x` is
+     there, that index goes with `a`'s `facts`, whatever else its directory holds.
+     Where no repository `a` was indexed, such ids are deleted as any other
+     (`an_index_under_a_segment_named_refs_or_facts_is_deleted_as_any_other`). The
+     layout is from before this change.
+   - A session of an HTTP server that could not load the config when it was opened
+     (the file was bad at that moment, after the request's own check read a good one)
+     answers every call with that failure, also once the file is good: `CliHost::open`
+     has no config to give such a session, which is so since before this change. The
+     client opens another session. A stdio session and a session that was opened on a
+     good file keep the last good list.
    - The tools of a hosted session are called with the people and agents of the
      config that was on disk when the session was opened (`CliHost::open` loads it
      then): the reference reads them per request since before its PR 339, and this

@@ -85,6 +85,11 @@ fn answer(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
             None => continue,
         };
         let is_selected = selected.iter().any(|s| s == id);
+        // The record of the remote is read before the heads, as the reference reads
+        // its catalog before a repository's heads: a sync writes the heads first and
+        // the record after, so a record read first is never of a sync later than the
+        // heads it is shown with.
+        let recorded = crate::remote::read(ctx.root_dir, id);
         let state = store::read_state(ctx.root_dir, id);
         let (heads, counts) = match &state {
             Some(state) => (state.heads.as_slice(), Some(state.counts)),
@@ -93,7 +98,6 @@ fn answer(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
         // Indexed from another URL than the config has now: what is known of the remote
         // is of the one before, and the one it has now has not been asked yet.
         // The record says itself which URL it is of, so both come from one read.
-        let recorded = crate::remote::read(ctx.root_dir, id);
         let moved = recorded.is_of_another(&configured.url);
         // Its failure stays, as the reference keeps a repository's failure apart from
         // what its refs were seen at: that the remote could not be asked since then is

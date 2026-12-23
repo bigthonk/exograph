@@ -166,11 +166,11 @@ pub fn after_sync(
 /// that worked clears it and sets every indexed head's remote to the indexed commit,
 /// checked now. Entries of refs the index no longer holds go. Best effort.
 ///
-/// `url` is the URL the sync was of. When the sync before it was of another, what the
-/// file held was of that remote and is dropped first: the new one has not been asked
-/// for those refs, and a failure of the old one is not its failure. The file that
-/// replaces it says the new URL in the same write; when that write fails the old
-/// record stays, still under the old URL.
+/// `url` is the URL the sync was of. When the record is of another, or says none, the
+/// refs it held are dropped first ([`RemoteState::of_url`]): this remote has not been
+/// asked for them. A failure is kept until a fetch works, as the reference keeps it
+/// across a change of URL. The file that replaces the record says the URL in the same
+/// write; when that write fails the old record stays, still under the old URL.
 #[unconfined]
 #[partial]
 pub fn record_sync(root_dir: &Path, url: &str, done: &RepoSync, asked_at: Option<i64>, now: i64) {

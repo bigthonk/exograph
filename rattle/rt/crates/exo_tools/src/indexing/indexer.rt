@@ -600,7 +600,9 @@ impl<L: Lister> Indexer<L> {
 
     /// Syncs the repositories named, in config order, then the vaults, and deletes the
     /// index of each repository the config no longer lists. False when it was stopped,
-    /// the vaults could not be indexed or such an index could not be deleted.
+    /// the vaults could not be indexed or such an index could not be deleted. Nothing
+    /// is deleted in a pass whose vaults could not be indexed, as the reference's pass
+    /// ends at that failure: the pass stays owed, and the one that works deletes.
     #[unconfined]
     #[partial]
     fn sync(&mut self, ids: &[String], background: &Background) -> bool {
@@ -613,7 +615,7 @@ impl<L: Lister> Indexer<L> {
             Ok(_) => {}
             Err(e) => {
                 (self.log)(format!("could not index the vault: {}", e.message).as_str());
-                done = false;
+                return false;
             }
         }
         let removed = match &self.lease {

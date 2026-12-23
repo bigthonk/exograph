@@ -8,9 +8,10 @@
 //! hold a password, and the file only has to tell one URL from another. It is one
 //! record, replaced whole, so a reader never has one remote's answers under another's
 //! URL. While the config has another URL for the id than the record's, the repository
-//! was not synced since the change: what the record holds is of the remote before, and
-//! `status` shows none of it and counts the repository as behind
-//! ([`RemoteState::is_of_another`]).
+//! was not synced since the change: what the record saw of the refs is of the remote
+//! before, and `status` shows none of that and counts the repository as behind
+//! ([`RemoteState::is_of_another`]). A failure the record holds is the repository's
+//! whichever URL it was, and `status` still shows since when.
 //!
 //! Two writers, as in the reference:
 //!
@@ -57,21 +58,25 @@ pub struct RemoteState {
 }
 
 impl RemoteState {
-    /// True when this is of another URL than `url`, the one the config has for the
-    /// repository now (the reference's `moved_repos`): what it says is then of the
-    /// remote before. False when no URL was recorded.
     /// What a record tells a writer that asked the remote at `url`: all of it when it
-    /// says that URL, and nothing when it says another, or none (an earlier build
-    /// wrote it, of whichever URL the config had then). Marked with `url` either way.
+    /// says that URL. When it says another, or none (an earlier build wrote it, of
+    /// whichever URL the config had then), what it saw of the refs is not of this
+    /// remote and goes, as the reference clears `remote_head`, `checked_at` and
+    /// `behind_since` of a repository whose URL changed. The failure stays: it is the
+    /// repository's (the reference's `sync_error:<repository>` row), and only a fetch
+    /// that worked clears it. Marked with `url` either way.
     pub fn of_url(mut self, url: &str) -> RemoteState {
         let mark = url_mark(url);
         if self.source.as_deref() != Some(mark.as_str()) {
-            self = RemoteState::default();
+            self.refs = Vec::new();
         }
         self.source = Some(mark);
         self
     }
 
+    /// True when this is of another URL than `url`, the one the config has for the
+    /// repository now (the reference's `moved_repos`): what it says is then of the
+    /// remote before. False when no URL was recorded.
     pub fn is_of_another(&self, url: &str) -> bool {
         match &self.source {
             Some(recorded) => *recorded != url_mark(url),
@@ -299,11 +304,11 @@ pub fn moved(root_dir: &Path, repo: &RepoConfig) -> bool {
 /// the mirror as it is (`unfetched`), also clears a failure: it did all this build can
 /// do, where the reference's git would have fetched. It says nothing of the remote.
 ///
-/// `url` is the URL the sync was of. When the record is of another, or says none, what
-/// it held is dropped first ([`RemoteState::of_url`]): this remote has not been asked
-/// for those refs, and a failure of another is not its failure. The file that replaces
-/// it says the URL in the same write; when that write fails the old record stays, still
-/// under the old URL.
+/// `url` is the URL the sync was of. When the record is of another, or says none, the
+/// refs it held are dropped first ([`RemoteState::of_url`]): this remote has not been
+/// asked for them. A failure is kept until a fetch works, as the reference keeps it
+/// across a change of URL. The file that replaces the record says the URL in the same
+/// write; when that write fails the old record stays, still under the old URL.
 ///
 /// `asked_at` is when the remote answered the fetch, which is what a fetch that worked
 /// was checked at (the reference's `asked_at`); `now`, when the sync ended, stands in

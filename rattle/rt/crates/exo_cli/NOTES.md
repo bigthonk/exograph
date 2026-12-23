@@ -462,7 +462,9 @@ the tools crate", has the account): one `Follow` per server, shared by its sessi
 and, through `ToolSource::start_serving`, by the source's indexer. `SessionTools::run`
 asks it before each call and hands the set the list in force and, over stdio, why the
 file on disk is not (`SessionInfo::config_error`, which `status` shows as
-`server.config_error`).
+`server.config_error`). Only the list follows: a stdio session has the rest of its
+config from the start of the server, and a session of an HTTP server from the file as
+it was when the session was opened (`CliHost::open`), as in the twin.
 
 What changes and what a reason says is total: `changes` (which ids a new list adds,
 changes or drops), `one_line` (the first line of a reason and what follows it, without
@@ -487,7 +489,8 @@ right, a file that was already refused, and the first look of a server, both of 
 that knows the text it started from (`Follow::new` reads the file of a root that is
 there, in both builds, and keeps the text when it lists the repositories of the
 config handed over) and of one that knows only its repositories (a root that is not
-there, or a file with other repositories); it compares what each look finds, the
+there, an absent directory inside one the test made, or a file with other
+repositories); it compares what each look finds, the
 list it leaves and how many reads it made. `differential_one_line_matches_the_twin` and
 `differential_repo_changes_match_the_twin` compare the two total parts on their own
 inputs, and `a_followed_config_keeps_everything_but_its_repositories` checks

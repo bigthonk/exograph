@@ -169,11 +169,16 @@ pub fn sync(root_dir: &Path, config: &Config, options: &SyncOptions) -> Result<S
         }
     };
     // What the config no longer lists goes, as the reference's catalog pass deletes the
-    // shards of unlisted repositories. A failure is the report's `catalog_error`, as
-    // there; the next run tries again.
-    let catalog_error = match remove_unlisted(root_dir, config, &lease) {
-        Ok(_) => None,
-        Err(e) => Some(e.message),
+    // shards of unlisted repositories: after the vaults were indexed, and not when that
+    // failed (there the pass ends at the failure, before the deletion). A failure of
+    // the deletion is the report's `catalog_error`, as there; the next run tries again.
+    let catalog_error = if vault.error.is_some() {
+        None
+    } else {
+        match remove_unlisted(root_dir, config, &lease) {
+            Ok(_) => None,
+            Err(e) => Some(e.message),
+        }
     };
     Ok(SyncReport { repos, vault, catalog_error })
 }
@@ -314,9 +319,11 @@ fn listed_by_name(dir: &Path) -> Result<Option<Vec<(std::ffi::OsString, bool)>>>
 }
 
 /// `entries` in the order an index is deleted in: `state` first, which is what says
-/// that there is an index, then the other files, then the directories. A reader that
+/// that there is an index, then the directories, then the other files. A reader that
 /// still lists the repository then finds no index, and not one whose state names files
-/// that are gone.
+/// that are gone. The other files go last because they are what says that the
+/// directories beside them are an index's ([`holds_an_index`]): a deletion that is cut
+/// short leaves them, and the next one finishes it.
 #[unconfined]
 #[partial]
 fn state_first(entries: Vec<(std::ffi::OsString, bool)>) -> Vec<(std::ffi::OsString, bool)> {
@@ -326,7 +333,7 @@ fn state_first(entries: Vec<(std::ffi::OsString, bool)>) -> Vec<(std::ffi::OsStr
             let is_state = !*is_dir && name.to_str() == Some("state");
             let at: usize = if is_state {
                 0
-            } else if !*is_dir {
+            } else if *is_dir {
                 1
             } else {
                 2
@@ -337,6 +344,39 @@ fn state_first(entries: Vec<(std::ffi::OsString, bool)>) -> Vec<(std::ffi::OsStr
         }
     }
     out
+}
+
+/// Whether a directory with these entries is the index of a repository: it holds one of
+/// the files an index is made of ([`is_repo_file`]). Only then are its `facts` and
+/// `refs` an index's directories. In any other directory those two names are segments
+/// of an id like any other (`a/refs/x`), and the walk goes on through them.
+#[unconfined]
+#[partial]
+fn holds_an_index(entries: &Vec<(std::ffi::OsString, bool)>) -> bool {
+    for (name, is_dir) in entries.iter() {
+        if *is_dir {
+            continue;
+        }
+        match name.to_str() {
+            Some(name) => {
+                if is_repo_file(name) {
+                    return true;
+                }
+            }
+            None => {}
+        }
+    }
+    false
+}
+
+/// True when `path` is a symbolic link itself.
+#[unconfined]
+#[partial]
+fn is_link(path: &Path) -> bool {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta.file_type().is_symlink(),
+        Err(_) => false,
+    }
 }
 
 /// Deletes the directory `top` of a repository's index (`facts` or `refs`) with all it
@@ -394,7 +434,9 @@ fn remove_tree<H: Holding>(top: &Path, holding: &mut H) -> Result<()> {
 ///
 /// Only the process that holds `lease` may call this, and it asks the lease again
 /// before each file and each directory it deletes: after `rm -rf index/` what is at a
-/// path may be the new holder's. A symbolic link found under `repos/` is not followed.
+/// path may be the new holder's. A symbolic link found under `repos/` is not followed,
+/// and neither is `repos` when it is one itself: what a link leads to is not this
+/// index's to delete, so nothing is deleted then.
 #[unconfined]
 #[partial]
 pub fn remove_unlisted(root_dir: &Path, config: &Config, lease: &Lease) -> Result<u64> {
@@ -408,6 +450,9 @@ pub fn remove_unlisted(root_dir: &Path, config: &Config, lease: &Lease) -> Resul
 pub fn remove_unlisted_while<H: Holding>(root_dir: &Path, config: &Config, holding: &mut H) -> Result<u64> {
     let base = store::index_dir(root_dir).join("repos");
     let mut removed = 0u64;
+    if is_link(&base) {
+        return Ok(removed);
+    }
     // Directories still to list, each with the id its path spells.
     let mut pending: Vec<(PathBuf, String)> = Vec::new();
     pending.push((base, String::new()));
@@ -423,6 +468,7 @@ pub fn remove_unlisted_while<H: Holding>(root_dir: &Path, config: &Config, holdi
         };
         // The index of a listed repository is left whole.
         let listed = config.repo(id.as_str()).is_some();
+        let index = !id.is_empty() && holds_an_index(&entries);
         let mut held = false;
         for (name, is_dir) in state_first(entries) {
             let path = dir.join(&name);
@@ -433,7 +479,7 @@ pub fn remove_unlisted_while<H: Holding>(root_dir: &Path, config: &Config, holdi
             };
             let child = if id.is_empty() { name.clone() } else { format!("{id}/{name}") };
             if is_dir {
-                let own = !id.is_empty() && is_repo_dir(name.as_str());
+                let own = index && is_repo_dir(name.as_str());
                 if own && listed {
                     continue;
                 }

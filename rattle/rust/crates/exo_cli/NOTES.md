@@ -96,8 +96,13 @@ read `CONFIG_SETTLE` (50 ms) later finds the same text, its `[[repo]]` list is i
 for the whole process. The file is read through `exo_config`'s `Config::read`, which
 refuses what is not a regular file (a pipe would block the server), and
 `Follow::refresh_from` is `refresh` with the reads and the pause handed in
-(`ConfigText`), for tests of what happens between the two reads. Only that list follows: every other setting stays as it was when
-the server started. A file that cannot be read or does not parse changes nothing, and
+(`ConfigText`), for tests of what happens between the two reads. Only that list
+follows. What belongs to the process (the poller's pace, the limits of the index) stays
+as it was when the server started, and so does the identity of a stdio session, with
+the people and agents it was checked against. A session of an HTTP server has those
+from the file as it was when the session was opened (`CliHost::open` loads the config
+then), not from the start of the server, and the request that opens or uses it is
+checked against the file as it is at that request. A file that cannot be read or does not parse changes nothing, and
 `Looked::refused` says why on one line: at most 500 characters, without the lines of
 the file a TOML error quotes, and with `<root>` for the root's path
 (`follow::one_line`). A stdio session hands that to the set as
@@ -409,9 +414,12 @@ which the skeleton never is.
 19. **A running server follows the `[[repo]]` list of `exograph.toml`** (#329; "The
     seam for the tools crate"). The reference does since its PR 339, which is after
     the tag: the tag serves the list it started with until it is restarted, and its
-    `status` has no `server.config_error`. Against the reference as it is on `main`
-    one thing differs in this crate: the reference is handed the text of the file it
-    parsed, and a server here is handed the parsed file and reads the text a moment
+    `status` has no `server.config_error`. Only the list follows, here as there; which
+    config a session has the rest from is said under "The seam for the tools crate"
+    (a stdio session from the start of the server, a hosted one from when it was
+    opened, which is older than this change: `exo_tools`' difference 12). Against the
+    reference as it is on `main` one thing of the following itself differs in this
+    crate: the reference is handed the text of the file it parsed, and a server here is handed the parsed file and reads the text a moment
     later (`Follow::new`). It keeps that text as its starting text when it lists the
     repositories of the config it was handed, and then every look compares texts, the
     first one too (`a_server_knows_the_text_it_started_from`). When the file changed

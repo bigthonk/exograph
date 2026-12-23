@@ -195,18 +195,24 @@ that of `remote.rs`:
 - `sync.rt`: `remove_unlisted` and `remove_unlisted_while` (the lease asked through the
   trait `Holding` before each file and directory that goes; `Held` is the lease as
   one, where the twin implements the trait for `&Lease`), `is_repo_file` (the
-  names an index is made of), `state_first` (the order of a deletion: the state file,
-  the other files, the directories), `lease_held` (what `exograph sync` says beside a
-  lease holder; the lease comes before the lookup of `--repo`) and `catalog_error` of
-  the report (`report.rt`). And an index of another `max_text_bytes` is replaced also
+  names an index is made of), `holds_an_index` (`facts` and `refs` are an index's
+  only in a directory that holds one of those files; elsewhere they are segments of an
+  id, as in `a/refs/x`), `state_first` (the order of a deletion: the state file, the
+  directories, the other files, by which the next pass knows a deletion that was cut
+  short), `is_link` (`repos` as a symbolic link is not gone through), `lease_held`
+  (what `exograph sync` says beside a lease holder; the lease comes before the lookup
+  of `--repo`) and `catalog_error` of the report (`report.rt`). Nothing is deleted in
+  a pass whose vaults could not be indexed, by `sync` or by the indexer
+  (`Indexer::sync` ends there, and the pass stays owed). And an index of another `max_text_bytes` is replaced also
   when no tracked ref is left to index (`changed` starts from `rebuilt`).
 - `files.rt`: `Lease::check`.
 - `tools/status/remote.rt` and `remote.rt`: the `source` line of the remote file
   (`url_mark`, `is_mark`, `RemoteState::is_of_another`, `moved`; written with the rest
   of the record by `record_sync` and `poll`), `RemoteState::of_url`, by which a writer
-  keeps of the record on disk only what is of the URL it asked (a record of another
-  URL or of none is dropped, also when it is read again after the remote was
-  listed), and `record_sync`'s `asked_at`.
+  keeps of the record on disk only what is of the URL it asked (the refs of a record
+  of another URL or of none are dropped, also when it is read again after the remote
+  was listed; a failure is the repository's and stays until a remote answers or a
+  fetch works), and `record_sync`'s `asked_at`.
 - `shared/store.rt`: `Views::keep_listed`, a repository hidden as soon as it is not
   listed, `Views::repo`, which opens a repository anew when its heads changed under
   the same stamp, and `RepoView::is_current`, which `shared/support.rt`'s
@@ -680,14 +686,16 @@ paths aside):
 - **`a_writer_keeps_of_a_record_only_what_is_of_the_url_it_asked_as_the_twin`**: a
   record that some remote answered long ago (another commit than is indexed, behind
   since then, a failure), marked with no URL, another URL and the config's. A sync
-  that fails and one that fetched on each; and a poll that fails and one that is
-  answered on each, while a second writer puts each of the three in its place as the
-  remote is asked (`Swapped`, a lister of both builds). The two trees are the same
-  after each of the 24 steps. The remote that answers has the branch where the old
-  record saw it, so since when it is ahead is the record's word alone: what the
-  record said survives in exactly the five cases where the record that counts (the
-  one on disk when the remote has answered) is of the config's URL, and is dropped
-  in the ten where it is not.
+  that fails, one that fetched and one that did not fetch on each; and a poll that
+  fails and one that is answered on each, while a second writer puts each of the
+  three in its place as the remote is asked (`Swapped`, a lister of both builds). The
+  two trees are the same after each of the 27 steps. The remote that answers has the
+  branch where the old record saw it, so since when it is ahead is the record's word
+  alone: what the record said of the refs survives in exactly the six cases where the
+  record that counts (the one on disk when the remote has answered) is of the
+  config's URL, and is dropped in the twelve where it is not. The failure is kept in
+  all of them until a remote answers or a fetch works, with the time it began: also
+  by the sync that did not fetch, of a record of another URL.
 - **`an_index_of_another_limit_goes_also_when_no_tracked_ref_is_left_as_in_the_twin`**:
   a config with another `max_text_bytes`, another URL and a ref the mirror lacks; both
   syncs report the same and leave a state file of the new limit with no head, and no
@@ -699,6 +707,30 @@ paths aside):
   ends: both ask as often, each check more deletes at most one thing more, the two
   trees are the same after every run, and nothing of an index goes before its state
   file (in six runs or more the state file is gone and more of the index is left).
+  While `facts` or `refs` is left, so are `blobs` and `remote`; and a whole pass
+  after each run that was cut short leaves only what was not of the index, in both.
+- **`an_index_under_a_segment_named_refs_or_facts_is_deleted_as_the_twin_deletes_it`**:
+  real indexes under `example.test/refs/service` and `example.test/facts/tool`, where
+  no repository `example.test` was indexed, and a file beside the state of the
+  first. The same scripted lease: both builds ask as often and leave the same tree
+  after every run, nothing of either index goes before its state file, the file
+  beside it and the listed repository stay, and the next whole pass finishes each
+  run. Then the other way round: `example.test` was indexed and only the repository
+  inside its `refs` is listed.
+- **`nothing_is_deleted_through_a_link_in_the_place_of_the_repositories_directory_in_either_build`**:
+  `repos` as a symbolic link to an index kept elsewhere and to the mirrors; both
+  builds delete nothing and say 0, and go through the directory itself as ever.
+- **`a_pass_whose_vaults_fail_deletes_no_index_in_either_build`**: a file where the
+  vaults' directory of the index is. A `sync` and the ticks of an indexer over a list
+  that dropped a repository: the reports, the lines logged and the trees are the
+  same, the index of the dropped repository is whole, it is there when the
+  repository is listed again, and the pass that works deletes it.
+- **`a_failing_repository_is_tried_when_its_entry_changes_as_in_the_twin`**: eight
+  ticks of both indexers over a repository without a mirror: listed (it fails and
+  waits), its URL changed (tried at that tick; one failure in a row, and the record
+  is of the new URL), its refs changed (tried at that tick), nothing changed (it
+  waits, also once its mirror is there), its refs changed again (indexed at that
+  tick). The lines logged, the trees and who waits are the same at each tick.
 - **`a_sync_reports_an_index_it_could_not_delete_as_the_twin_does`** (`catalog_error`,
   a directory that cannot be written to) and
   **`a_poll_pass_that_fails_leaves_a_full_pass_owed_as_in_the_twin`** (the same
@@ -712,8 +744,11 @@ paths aside):
   same scenario): the two looks one by one over a file that changes, breaks and is
   put back; then ticks over the index of a repository that the first look does not
   list, with an edit between the looks (no lease is kept) and with the lock file
-  deleted between them (the pass fails), where every file under `repos/` is as it
-  was after each.
+  deleted between them (the process is no indexer after that tick, has no lease and
+  made no vault pass), where every file under `repos/` is as it was after each; the
+  next tick over a file that holds still indexes.
+  **`a_tick_indexes_nothing_before_both_looks_agree`** has the same ticks on a root
+  with no index, where a sync that came too early would leave files.
 - **`the_sessions_and_the_indexer_of_a_server_follow_one_list`**: a server of each
   build whose indexer took a repository from the file; a session that looks for the
   first time when the file is no config has that list, and both say the same.
@@ -721,15 +756,18 @@ paths aside):
   builds with the tools of each, over an input that edits `exograph.toml` between the
   requests (a repository added, half a table, another list, no file, the first file
   again). The eleven answers and the log are the same, and `status` has
-  `server.config_error` exactly while the file cannot be used. After the other list
-  and after the first file again the first call is a search, not `status`: every
-  call follows the file. Another process holds the lease there.
+  `server.config_error` exactly while the file cannot be used. It runs twice: after
+  the other list and after the first file again the first call is a search in one
+  run (every call follows the file, not `status` alone) and a `status` in the other
+  (one that comes first says nothing of a file that is in force again). Another
+  process holds the lease there.
 - **`the_session_of_a_stdio_server_that_indexes_has_what_its_indexer_took`**: the same
   two `serve_stdio` with nobody else on the root, so each server indexes. The file
   gains a repository, the input waits until the server's own indexer has indexed it,
   and makes the file half a table; only then comes the session's first call. Its
   `status` lists the repository, says `indexer` and has `config_error`, a search
-  finds the repository's code, and the five answers are the same in both builds.
+  finds the repository's code, and the five answers are the same in both builds. So
+  is what each session logs: `serving <root> as indexer`, and nothing else.
 - In `shared/tests.rt`, **`a_view_is_opened_anew_when_the_heads_changed_under_the_same_stamp`**:
   a state file rewritten with its two heads in the other order and its time put back;
   the sessions of both builds answer with the new heads. In `tools/status/answers.rt`,

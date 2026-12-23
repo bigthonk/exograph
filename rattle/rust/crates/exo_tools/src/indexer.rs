@@ -177,15 +177,7 @@ pub(crate) fn start_with(
         }
     };
     fetcher.background = Some(background.clone());
-    let mut indexer = Indexer::new(
-        root_dir,
-        config,
-        background.clone(),
-        lease,
-        fetcher,
-        log_stderr,
-    )
-    .following(follow);
+    let mut indexer = Indexer::sharing(root_dir, config, background.clone(), lease, fetcher, log_stderr, follow);
     // The process is the indexer from the start when its list is the file's, which it
     // is unless the config changes or goes bad at this moment. Else the first tick
     // asks again.
@@ -260,6 +252,7 @@ pub fn backoff_seconds(poll_seconds: u64, count: u32) -> u64 {
 }
 
 impl<L: Lister> Indexer<L> {
+    /// An indexer that follows a list of its own.
     pub fn new(
         root_dir: &Path,
         config: &Config,
@@ -268,12 +261,26 @@ impl<L: Lister> Indexer<L> {
         lister: L,
         log: fn(&str),
     ) -> Indexer<L> {
+        let follow = Arc::new(Follow::new(root_dir, config));
+        Indexer::sharing(root_dir, config, background, lease, lister, log, follow)
+    }
+
+    /// An indexer that follows `follow`, the list its server's sessions follow.
+    pub fn sharing(
+        root_dir: &Path,
+        config: &Config,
+        background: Arc<Background>,
+        lease: Option<Lease>,
+        lister: L,
+        log: fn(&str),
+        follow: Arc<Follow>,
+    ) -> Indexer<L> {
         Indexer {
             root_dir: root_dir.to_path_buf(),
             config: config.clone(),
             background,
             lease,
-            follow: Arc::new(Follow::new(root_dir, config)),
+            follow,
             refused: None,
             current: true,
             confirmed: false,
@@ -288,12 +295,6 @@ impl<L: Lister> Indexer<L> {
             noted: Vec::new(),
             between_looks: settle,
         }
-    }
-
-    /// The same indexer, following the list its server's sessions follow.
-    pub fn following(mut self, follow: Arc<Follow>) -> Indexer<L> {
-        self.follow = follow;
-        self
     }
 
     fn poll_every(&self) -> Duration {
@@ -614,7 +615,9 @@ impl<L: Lister> Indexer<L> {
 
     /// Syncs the repositories named, in config order, then the vaults, and deletes the
     /// index of each repository the config no longer lists. False when it was stopped,
-    /// the vaults could not be indexed or such an index could not be deleted.
+    /// the vaults could not be indexed or such an index could not be deleted. Nothing
+    /// is deleted in a pass whose vaults could not be indexed, as the reference's pass
+    /// ends at that failure: the pass stays owed, and the one that works deletes.
     fn sync(&mut self, ids: &[String]) -> bool {
         self.sync_repos(ids);
         if self.background.stopped() {
@@ -623,7 +626,7 @@ impl<L: Lister> Indexer<L> {
         let mut done = true;
         if let Err(e) = sync::sync_vault(&self.root_dir, &self.config) {
             (self.log)(&format!("could not index the vault: {}", e.message));
-            done = false;
+            return false;
         }
         let removed = match &self.lease {
             Some(lease) => sync::remove_unlisted(&self.root_dir, &self.config, lease),

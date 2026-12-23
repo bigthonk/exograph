@@ -93,8 +93,15 @@ impl Fixture {
         cmd
     }
 
+    /// Replaces the config in one step, as `exograph repo` and an editor that saves
+    /// by rename do: no server reads a file that is half written here, so how often
+    /// one of them warns does not depend on when the writer was given time. (What a
+    /// server does with a file that changes between its two reads is the scripted
+    /// tests' matter, in `exo_cli` and `exo_tools`.)
     fn write_config(&self, text: &str) {
-        fs::write(self.root().join("exograph.toml"), text).unwrap();
+        let next = self.root().join("exograph.toml.next");
+        fs::write(&next, text).unwrap();
+        fs::rename(&next, self.root().join("exograph.toml")).unwrap();
     }
 
     /// How many heads the index of a repository has; 0 when there is none.
@@ -913,11 +920,22 @@ fn an_open_session_follows_the_repositories_of_the_config() {
         let found = server
             .call(session, "search", r#"{"query":"render_quokka"}"#)
             .unwrap();
-        assert!(
-            exo_json::to_string(&found).contains("src/page.rs"),
+        assert_eq!(
+            at(&found, "/isError"),
+            &Value::Bool(false),
             "{}",
             exo_json::to_string(&found)
         );
+        let hits = at(&found, "/structuredContent/hits").as_array().unwrap();
+        assert!(!hits.is_empty(), "{}", exo_json::to_string(&found));
+        for hit in hits {
+            assert_eq!(
+                (string(hit, "/loc/repo"), string(hit, "/loc/path")),
+                (WEB.to_string(), "src/page.rs".to_string()),
+                "{}",
+                exo_json::to_string(&found)
+            );
+        }
     }
 
     // While the file is bad requests are refused, and the reason stays on the server's
