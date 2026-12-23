@@ -5,20 +5,20 @@
 | | |
 |---|---|
 | Command | `npm run parity -- --binary <path>` |
-| Revision | `d10e8aa11f2a55a6221531ebb989668ee3e9ec41` (read from the binary) |
-| Journeys from | `d10e8aa11f2a55a6221531ebb989668ee3e9ec41` |
+| Revision | `f32e3880ef72f5a30afe7e6ff6a39fb56cfefdd1` (read from the binary) |
+| Journeys from | `f32e3880ef72f5a30afe7e6ff6a39fb56cfefdd1` |
 | Versions | exograph 0.1.0, Node 26.15.1, Playwright 1.66.1 |
 
 | Area | Local (`exograph ui`) | Hosted (`serve --http --ui`) | Process scenarios |
 |---|---|---|---|
 | sign-in | 0 of 4 | 0 of 4 | — |
-| graph | 0 of 11 | 0 of 11 | — |
+| graph | 0 of 10 | 0 of 10 | — |
 | search | 0 of 6 | 0 of 6 | — |
 | review | 0 of 5 | 0 of 5 | — |
 | editing | 0 of 7 | 0 of 7 | 0 of 2 |
 | attribution | 0 of 15 | 0 of 14 | 0 of 1 |
-| live activity | 0 of 7 | 0 of 7 | — |
-| keyboard | 0 of 19 | 0 of 16 | — |
+| live activity | 0 of 6 | 0 of 6 | — |
+| keyboard | 0 of 20 | 0 of 17 | — |
 | access | 0 of 7 | 0 of 7 | 0 of 2 |
 | assets | 0 of 3 | 0 of 3 | — |
 | disposable index | 0 of 1 | 0 of 1 | 0 of 1 |
@@ -112,6 +112,7 @@ Tracked in #350. 3 checks:
 
 ## Journeys nobody has written
 
+- **live activity**: A note that an agent touches lights up on the atlas: the journey to Live firing only turns it on. Checked by `ui/src/atlas/live/pulse.test.ts` and `useLiveFiring.test.ts`.
 - **editing**: A correction of a note that changed after the composer opened (`stale_checksum`): the page reloads the note, keeps the draft and asks again. Checked by `ui/src/compose/Composer.test.tsx`.
 - **live activity**: The event stream is cut and Retry reconnects. Checked by `ui/src/live/live.test.tsx`.
 - **review**: A drift item: a line whose `code://` anchor no longer matches the code. Checked by `tests/ui_api_review.rs`.
