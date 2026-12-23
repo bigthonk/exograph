@@ -33,7 +33,8 @@ Rules for both:
   others of its column apart, never the row of the open decision.
 - Every line in the graph has a word on it once a decision is chosen. The drawn lines are
   hidden from assistive technology; each card's description says them instead, such as
-  'Cited by "The launch is Friday."'.
+  'Cited by "The launch is Friday."'. A description that quotes an unconfirmed line says
+  whose it is and that nobody confirmed it.
 - One earlier line stands beside what holds: the one that is open, else the latest. When
   others lie between, the drawn line says "2 changes later", not "replaced by".
 - A card shows four lines of text at most, and two of what it was; the panel has the rest. No drawn line runs through

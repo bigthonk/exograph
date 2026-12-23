@@ -98,8 +98,13 @@ export class GraphView {
       .filter((e) => e.from === n.key || e.to === n.key)
       .map((e) => {
         const [here, there] = e.from === n.key ? [0, e.to] : [1, e.from];
-        const text = this.scene.nodes.find((o) => o.key === there)?.text ?? '';
-        const other = `“${text}”${/[.!?…]$/.test(text) ? '' : '.'}`;
+        const node = this.scene.nodes.find((o) => o.key === there);
+        const text = node?.text ?? '';
+        // A guess is never quoted without saying that it is one, and whose.
+        const guess = node?.badge?.state === 'unconfirmed';
+        const other = guess
+          ? `“${text}” (${node.badge?.word}: ${node.meta}).`
+          : `“${text}”${/[.!?…]$/.test(text) ? '' : '.'}`;
         const changes = e.changes ?? 1;
         // Not the next line, so neither replaced the other.
         if (changes > 1) return `${changes} changes ${here === 0 ? 'before' : 'after'} ${other}`;

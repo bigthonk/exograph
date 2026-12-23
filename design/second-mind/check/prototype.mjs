@@ -548,6 +548,51 @@ for (const view of ['map', 'list']) {
     }),
   );
 
+  check(`${view}: turning the phone keeps the drawer's focus in sight`, () =>
+    visit(
+      view,
+      '?note=projects%2Flaunch.md&line=fdc49d371ac7',
+      { viewport: PHONE },
+      async (page) => {
+        const names = ['Correct', /Release check/, /Back to the decision/];
+        for (const name of names) {
+          await page.setViewportSize(PHONE);
+          await panel(page).getByRole('button', { name }).first().focus();
+          await page.setViewportSize({ width: 844, height: 390 });
+          await until(`${name} in sight`, () =>
+            page.evaluate(() => {
+              const [f, p] = [document.activeElement, document.querySelector('.panel')].map((el) =>
+                el.getBoundingClientRect(),
+              );
+              return (
+                innerWidth === 844 &&
+                f.top >= p.top &&
+                f.bottom <= p.bottom &&
+                f.bottom <= innerHeight
+              );
+            }),
+          );
+        }
+      },
+    ),
+  );
+
+  check(`${view}: a phone's description never quotes the guess as a fact`, () =>
+    visit(view, '', { viewport: PHONE }, async (page) => {
+      await surface(page).getByRole('button', { name: FRIDAY }).last().click();
+      const said = await page.evaluate(() => {
+        const card = [...document.querySelectorAll('.graph .card')].find((c) =>
+          /The launch is Friday/.test(c.querySelector('.text').textContent),
+        );
+        return document.getElementById(card.getAttribute('aria-describedby')).textContent;
+      });
+      assert.match(
+        said,
+        /“The launch may depend on the accessibility review\.” \(Not confirmed: Scout, AI agent, 15 Dec 2026\)\./,
+      );
+    }),
+  );
+
   check(`${view}: every control in the panel keeps focus when the window narrows or widens`, () =>
     visit(view, '?note=projects%2Flaunch.md&line=fdc49d371ac7', {}, async (page) => {
       const drawer = page.locator('.panel[role=dialog]');

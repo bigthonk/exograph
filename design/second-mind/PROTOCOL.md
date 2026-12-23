@@ -80,7 +80,7 @@ as any other.
 
 | Before | Set the page to |
 |---|---|
-| T2, T3, T4 | Always: at Now and in the same story. Leave the rest as they have it. If they have written a line: Start again |
+| T2, T3, T4 | Always: at Now and in the same story. Leave the rest as they have it. |
 | T5 | Always: "After the correction" at Now: press Start again, then the overview with nothing chosen |
 | T6 | The release check, opened from the line that cites it |
 | T7 | The overview, with nothing chosen |
@@ -88,7 +88,8 @@ as any other.
 | T9 | Always: at Now, with the line open that replaced Thursday. If none did: Start again, and replace Thursday with Friday yourself, citing the release check |
 
 A line they write before T8 changes the story the tasks ask about. Do not stop them. Write it
-down, and score a task as not done if they answered it from a line of their own.
+down, and score a task as not done if they answered it from a line of their own. Before the
+next task press Start again, whatever the score was, and then follow the table.
 
 T4 matters most. A person who answers "because of the accessibility review" has been
 misled by the page, however quick they were.
