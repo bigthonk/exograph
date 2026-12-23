@@ -33,7 +33,7 @@ the page without a network or a browser. The tests verify that
 - the prompt it gives after `exograph init` is the README's first prompt, which names
   Exograph;
 - every link to a section, a file here or a file in the repository leads somewhere, and
-  the page links to `demo/` and to `scenarios/`;
+  the page links to `demo/` and to `scenarios/index.html`;
 - its policy lets it load only its own files and connect to nothing, so it cannot reach an
   Exograph on the visitor's machine;
 - its text has WCAG 2.2 AA contrast in both themes, and the first visit is at most 40 KiB;

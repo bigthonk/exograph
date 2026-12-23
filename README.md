@@ -122,7 +122,7 @@ no model and saves nothing.
 The same copy holds three decision stories, `site/scenarios/index.html`
 ([about them](site/scenarios/README.md)): a launch date that moves, an AI's date that its
 own citation contradicts, and a retry rule that the code no longer follows. Each replays a
-public sample in three steps, with simulated assistants, and leads on to the handoff page.
+public sample in three steps and leads on to the handoff page.
 
 ## The Larkspur demo
 
