@@ -321,7 +321,9 @@ describe('the report', () => {
     expect(text).toContain(
       '| 1,000 | 150 (3 requests) | 60 (1 request) | 2.0 / 3.0 | 5 | 0 | 800 |',
     );
-    expect(text).toContain('- 1,000 notes, `team/payments`: "team/payments, 200 notes"\n');
+    expect(text).toContain(
+      '- 1,000 notes, the row of `team/payments`: "team/payments, 200 notes"\n',
+    );
     expect(text).toContain(
       '| 1,000 | with the writer | production | 15 | 9 complete, 6 restarted | 780 / 1,000 | 1,100 / 1,400 | 8 / 11 |',
     );
@@ -463,6 +465,7 @@ describe('the report', () => {
         },
       },
       switch: {
+        ...size(10_000, 6).scenarios.switch,
         truncation: shown(2000, ['team/payments has 2,000 notes; 0 are drawn. Pick a folder.']),
       },
       concurrent: {
@@ -508,7 +511,12 @@ describe('the report', () => {
       '- 10,000 notes, the prototype under the same stream of writes: 5 of 5 loads stopped listing after starting again 8 times and kept the 200 notes they had, marked as possibly out of date.',
       '- 10,000 notes, the prototype on the same vault says: "team/platform: 2,000 of 6,000 notes shown. The map keeps at most 2,000 notes."',
     ]);
-    expect(renderReport(results([size(1000, 1), capped]))).toContain(lines[2]);
+    const text = renderReport(results([size(1000, 1), capped]));
+    expect(text).toContain(lines[2]);
+    // The switch table's own notes say what a switch to a vault with no room shows.
+    expect(text).toContain(
+      '- 10,000 notes, a notice: "team/payments has 2,000 notes; 0 are drawn. Pick a folder."\n',
+    );
   });
 
   it('says where the time goes, from what was measured', () => {

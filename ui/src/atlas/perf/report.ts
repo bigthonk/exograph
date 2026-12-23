@@ -677,7 +677,10 @@ function switching(results: Results): string[] {
       int(scenario.first[1]?.heldByPage ?? 0),
     ]);
     for (const [vault, row] of Object.entries(scenario.rows ?? {})) {
-      if (row !== null) said.push(`- ${int(size.notes)} notes, \`${vault}\`: "${row}"`);
+      if (row !== null) said.push(`- ${int(size.notes)} notes, the row of \`${vault}\`: "${row}"`);
+    }
+    for (const notice of scenario.truncation?.notices ?? []) {
+      said.push(`- ${int(size.notes)} notes, a notice: "${notice}"`);
     }
   }
   return [
@@ -698,7 +701,7 @@ function switching(results: Results): string[] {
       rows,
     ),
     ...(said.length > 0
-      ? ['What the tree said of each vault after the switches:', '', ...said, '']
+      ? ['What the page said after the switches, in the tree and in its notices:', '', ...said, '']
       : []),
   ];
 }
