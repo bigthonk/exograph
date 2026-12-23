@@ -8,10 +8,13 @@ rattle_library(
     # Constants that run std's `const fn`s: `Duration::from_secs` (src/serve.rs) and,
     # in tests, `AtomicU32::new` (src/tests.rs). Rattle's REFERENCE.md: these need const_eval.
     const_eval = True,
+    # Cargo sets this from ../../Cargo.toml; tests/version.rs fails when the two differ.
+    crate_env = {"CARGO_PKG_VERSION": "0.1.0"},
     deps = [
         "@rattle//library/std",
         "//rust/crates/exo_access",
         "//rust/crates/exo_config",
+        "//rust/crates/exo_hash",
         "//rust/crates/exo_http",
         "//rust/crates/exo_json",
         "//rust/crates/exo_mcp",

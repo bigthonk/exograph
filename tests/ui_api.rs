@@ -24,6 +24,8 @@
 //!   refusing every `Origin`; the UI's pages are served without a token and carry their
 //!   security headers; without `--ui` nothing of this is served.
 
+mod ui_binary;
+
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
@@ -157,6 +159,7 @@ struct Org {
     _tmp: tempfile::TempDir,
     t: TestRoot,
     commit: String,
+    sync_window: std::ops::RangeInclusive<i64>,
 }
 
 fn write_file(t: &TestRoot, vault: &str, path: &str, body: &str) {
@@ -188,8 +191,18 @@ fn org() -> Org {
     let report = sync_all(&t.root, &lease, &SyncOptions::default()).unwrap();
     assert!(report.ok(), "{report:?}");
     drop(lease);
+    let now = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64
+    };
+    let start = now();
+    ui_binary::sync_candidate(t.root.dir());
+    let sync_window = start..=now();
     Org {
         _tmp: tmp,
+        sync_window,
         t,
         commit,
     }
@@ -291,7 +304,7 @@ impl Answer {
 }
 
 fn spawn(args: &[&str], root: &Path) -> (Child, Receiver<String>) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_exograph"))
+    let mut child = Command::new(ui_binary::binary())
         .args(&args[..1])
         .arg("--root")
         .arg(root)
@@ -367,16 +380,14 @@ impl Server {
     }
 
     /// One request on a connection of its own, with `Host` the server's address unless
-    /// `headers` names another. With `until`, reading a chunked answer stops once the
-    /// body so far satisfies it (an MCP event stream stays open).
-    fn send(
+    /// `headers` names another.
+    fn start_request(
         &self,
         method: &str,
         path: &str,
         headers: &[(&str, &str)],
         body: &str,
-        until: Option<&dyn Fn(&str) -> bool>,
-    ) -> Answer {
+    ) -> TcpStream {
         let mut stream = TcpStream::connect(&self.addr).unwrap();
         stream.set_read_timeout(Some(ANSWER)).unwrap();
         let mut head = format!("{method} {path} HTTP/1.1\r\n");
@@ -393,6 +404,19 @@ impl Server {
         head.push_str("\r\n");
         stream.write_all(head.as_bytes()).unwrap();
         stream.write_all(body.as_bytes()).unwrap();
+        stream
+    }
+
+    /// With `until`, reading a chunked answer stops once the body so far satisfies it.
+    fn send(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: &str,
+        until: Option<&dyn Fn(&str) -> bool>,
+    ) -> Answer {
+        let stream = self.start_request(method, path, headers, body);
         let mut reader = BufReader::new(stream);
         let mut line = String::new();
         reader.read_line(&mut line).unwrap();
@@ -615,7 +639,7 @@ fn issue(root: &Path, chain: &str) -> String {
     for earlier in before {
         args.extend(["--for", earlier]);
     }
-    let out = Command::new(env!("CARGO_BIN_EXE_exograph"))
+    let out = Command::new(ui_binary::binary())
         .args(&args)
         .output()
         .unwrap();
@@ -1071,6 +1095,160 @@ fn over_http_a_write_in_a_session_is_a_persons_stated_lines() {
     }
 }
 
+/// A call may already have its session turn and still be waiting behind UI writers.
+/// Cancelling it then must free the turn without writing a note or logging a call.
+#[test]
+fn cancelling_an_mcp_write_waiting_for_an_inspector_slot() {
+    let o = org();
+    let root = o.t.root.dir();
+    let server = Server::hosted(root, true);
+    let token = issue(root, "person:alice");
+    let auth = format!("Bearer {token}");
+    let mut mcp = Mcp::open(&server, &token);
+    let args = |i: usize| {
+        json!({
+            "note": format!("queued-{i}.md"), "title": format!("Queued {i}"),
+            "observations": one_line(&o.commit, "waiting")
+        })
+    };
+    let sessions: Vec<_> = (0..4).map(|_| server.opened(&token)).collect();
+    let held = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(root.join(".lock"))
+        .unwrap();
+    held.lock().unwrap();
+    let mut writers = Vec::new();
+    for (i, session) in sessions.iter().enumerate() {
+        writers.push(server.start_request(
+            "POST",
+            "/api/note_append",
+            &[
+                ("Authorization", &auth),
+                ("Content-Type", "application/json"),
+                ("Exograph-Session", session),
+            ],
+            &args(i).to_string(),
+        ));
+    }
+    // Each connection must still be waiting on the vault lock.
+    for writer in &writers {
+        writer
+            .set_read_timeout(Some(Duration::from_millis(100)))
+            .unwrap();
+        let err = writer.peek(&mut [0u8; 1]).unwrap_err();
+        assert!(matches!(
+            err.kind(),
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+        ));
+        writer.set_read_timeout(Some(ANSWER)).unwrap();
+    }
+    let id = mcp.next_id;
+    mcp.next_id += 1;
+    let call = server.send(
+        "POST",
+        "/mcp",
+        &[
+            ("Authorization", &auth),
+            ("Content-Type", "application/json"),
+            ("Accept", "application/json, text/event-stream"),
+            ("Mcp-Session-Id", mcp.session.as_ref().unwrap()),
+            ("MCP-Protocol-Version", "2025-06-18"),
+        ],
+        &json!({"jsonrpc":"2.0","id":id,"method":"tools/call",
+        "params":{"name":"note_append","arguments":args(4),
+        "_meta":{"io.modelcontextprotocol/clientInfo":{"name":"withdrawn","version":"1"}}}})
+        .to_string(),
+        Some(&|body| body.contains("id:")),
+    );
+    assert_eq!(call.status, 200);
+    assert!(message_with_id(&call.body, id).is_none());
+    let (status, _) = mcp.post(
+        &json!({"jsonrpc":"2.0","method":"notifications/cancelled",
+        "params":{"requestId":id,"reason":"test"}}),
+        None,
+    );
+    assert_eq!(status, 202);
+    // A later read in the same session can run while all four writes are still blocked.
+    assert!(!mcp.call("status", &json!({})).0);
+    // A stateless request waits for the same permit, even for schema validation.
+    let mut direct = server.start_request(
+        "POST",
+        "/mcp",
+        &[
+            ("Authorization", &auth),
+            ("Content-Type", "application/json"),
+            ("Accept", "application/json, text/event-stream"),
+            ("MCP-Protocol-Version", "2026-07-28"),
+            ("Mcp-Method", "tools/call"),
+            ("Mcp-Name", "note_append"),
+        ],
+        &json!({"jsonrpc":"2.0","id":10,"method":"tools/call","params":{
+            "name":"note_append","arguments":{}, "_meta":{
+                "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities":{},
+                "io.modelcontextprotocol/clientInfo":{"name":"direct","version":"1"}
+            }
+        }})
+        .to_string(),
+    );
+    direct
+        .set_read_timeout(Some(Duration::from_millis(300)))
+        .unwrap();
+    let mut reply = String::new();
+    let err = direct.read_to_string(&mut reply).unwrap_err();
+    assert!(matches!(
+        err.kind(),
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+    ));
+    assert!(message_with_id(&reply, 10).is_none(), "{reply}");
+    drop(held);
+    direct.set_read_timeout(Some(ANSWER)).unwrap();
+    direct.read_to_string(&mut reply).unwrap();
+    let result = message_with_id(&reply, 10).unwrap_or_else(|| panic!("{reply}"));
+    assert_eq!(result["result"]["isError"], true, "{result}");
+    for mut writer in writers {
+        let mut response = String::new();
+        writer.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    }
+    let vault = root.join("vaults/person/alice");
+    for i in 0..4 {
+        assert!(vault.join(format!("queued-{i}.md")).exists());
+    }
+    assert!(!vault.join("queued-4.md").exists());
+    // Recording is asynchronous. Wait for the two HTTP calls we expect.
+    let started = Instant::now();
+    loop {
+        let trace = server
+            .send(
+                "GET",
+                "/api/trace?own=1",
+                &[("Authorization", &auth)],
+                "",
+                None,
+            )
+            .json();
+        let events = trace["events"].as_array().unwrap();
+        let status = events
+            .iter()
+            .any(|e| e["tool"] == "status" && e["ok"] == true && e["client"] == "parity-check 1");
+        let writes: Vec<_> = events
+            .iter()
+            .filter(|e| e["tool"] == "note_append" && e["via"] != "ui")
+            .collect();
+        if status && !writes.is_empty() {
+            assert_eq!(writes.len(), 1, "{trace}");
+            assert_eq!(writes[0]["client"], "direct 1", "{trace}");
+            assert_eq!(writes[0]["ok"], false, "{trace}");
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_secs(5), "{trace}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 #[test]
 fn over_http_a_lines_write_sessions_and_mcp_sessions_share_one_cap() {
     let o = org();
@@ -1111,6 +1289,14 @@ fn over_http_a_lines_write_sessions_and_mcp_sessions_share_one_cap() {
     let full = refused.expect("the MCP session and the write sessions share the line's cap");
     assert_eq!(full.status, 429, "{}", full.body);
     assert_eq!(full.json()["error"]["code"], "refused");
+    assert_eq!(full.header("cache-control"), Some("no-store"));
+    assert_eq!(full.header("x-content-type-options"), Some("nosniff"));
+    assert!(
+        full.json()["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("DELETE /api/session/<id>")
+    );
     Contract::load().assert_valid("ErrorBody", &full.json(), "a full line");
     assert!(!open.is_empty(), "no write session opened");
     // The line is full for MCP too, and for both credentials; another line is not.
@@ -1350,6 +1536,35 @@ fn over_http_the_api_refuses_what_is_not_a_json_call() {
     let mut line = String::new();
     BufReader::new(stream).read_line(&mut line).unwrap();
     assert!(line.starts_with("HTTP/1.1 413"), "{line}");
+    // Route, method and media checks precede body collection.
+    for (route, status) in [("session", 405), ("unknown", 404), ("status", 415)] {
+        let mut stream = TcpStream::connect(&server.addr).unwrap();
+        stream.set_read_timeout(Some(ANSWER)).unwrap();
+        write!(
+            stream,
+            "POST /api/{route} HTTP/1.1\r\nHost: {}\r\nAuthorization: {auth}\r\n\
+             Content-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            server.addr,
+            limit + 1
+        )
+        .unwrap();
+        let mut line = String::new();
+        BufReader::new(stream).read_line(&mut line).unwrap();
+        assert!(
+            line.starts_with(&format!("HTTP/1.1 {status} ")),
+            "{route}: {line}"
+        );
+    }
+    let no_session = server.api(
+        &token,
+        "status",
+        &json!([]),
+        &[("Exograph-Session", "ended")],
+    );
+    assert_no_session(
+        &no_session,
+        "session selection precedes argument validation",
+    );
     let get = server.send("GET", "/api/search", &[("Authorization", &auth)], "", None);
     assert_eq!(get.status, 405);
     assert_eq!(get.header("allow"), Some("POST"));
@@ -1506,6 +1721,39 @@ fn exograph_ui_answers_what_the_tools_answer_for_its_person() {
             let over_api = server.api(&token, tool, &args, &[]);
             let mut body = comparable(tool, &over_api.json());
             let mut direct = comparable(tool, &direct);
+            // The two independent indexing passes can finish in different seconds.
+            // Check the second index's time against its own CLI, preserving every
+            // other comparison with the in-process reference.
+            if tool == "status"
+                && let Some(binary) = std::env::var_os("EXOGRAPH_UI_TEST_BIN")
+            {
+                let out = Command::new(binary)
+                    .args(["call", "--root"])
+                    .arg(&root)
+                    .args(["--as", who.chain, tool, &args.to_string()])
+                    .output()
+                    .unwrap();
+                assert!(out.status.success(), "{out:?}");
+                let cli: Value = serde_json::from_slice(&out.stdout).unwrap();
+                for (i, repo) in direct["repos"]
+                    .as_array_mut()
+                    .unwrap()
+                    .iter_mut()
+                    .enumerate()
+                {
+                    if repo.get("indexed_at").is_some() {
+                        let time = &cli["repos"][i]["indexed_at"];
+                        let indexed =
+                            exograph::util::parse_rfc3339(time.as_str().unwrap()).unwrap();
+                        assert!(
+                            o.sync_window.contains(&indexed),
+                            "{time} outside {:?}",
+                            o.sync_window
+                        );
+                        repo["indexed_at"] = time.clone();
+                    }
+                }
+            }
             // The server holds the indexer lease; the direct session is a reader.
             for answer in [&mut body, &mut direct] {
                 if let Some(server) = answer.get_mut("server") {
@@ -1650,7 +1898,7 @@ fn exograph_ui_starts_only_as_a_person_who_may_act() {
         ("person:dave", "dave"),
         ("person:nobody", "nobody"),
     ] {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_exograph"));
+        let mut command = Command::new(ui_binary::binary());
         command.args([
             "ui",
             "--root",
@@ -1666,7 +1914,7 @@ fn exograph_ui_starts_only_as_a_person_who_may_act() {
         assert!(err.contains(why), "{who}: {err}");
     }
     // Several people and no --as: the server cannot tell who you are, and says so.
-    let mut command = Command::new(env!("CARGO_BIN_EXE_exograph"));
+    let mut command = Command::new(ui_binary::binary());
     command
         .args(["ui", "--root", root.to_str().unwrap(), "--port", "0"])
         .env("USER", "nobody-here")
@@ -1708,7 +1956,7 @@ fn exograph_ui_open_hands_the_browser_a_private_page_not_the_token() {
         bin.display(),
         std::env::var("PATH").unwrap_or_default()
     );
-    let mut child = Command::new(env!("CARGO_BIN_EXE_exograph"))
+    let mut child = Command::new(ui_binary::binary())
         .args(["ui", "--root", root.to_str().unwrap()])
         .args(["--as", "person:carol", "--port", "0", "--open"])
         .env("PATH", path)

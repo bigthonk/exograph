@@ -3,12 +3,21 @@
 // edges, labelled "Had read", spec 8.1 and 8.3); and the note's `[supersedes]` steps
 // both ways. Selecting a line puts it in the address (`line=`), so Back restores it.
 
-import { useId, useRef, type KeyboardEvent } from 'react';
+import { useId, useLayoutEffect, useRef, type KeyboardEvent } from 'react';
 
 import type { ApiError } from '../api/client';
 import { useRetryAfter } from '../api/useRetryAfter';
 import type { NoteLoc, ObsLine } from '../api/generated';
-import { CodeGlyph, LineRow, SupersededGlyph } from '../provenance';
+import {
+  CodeGlyph,
+  CategoryTag,
+  LineRow,
+  SupersededGlyph,
+  SupersededMark,
+  ProvenanceChip,
+  replacedCount,
+} from '../provenance';
+import { decisionText } from './decisionText';
 import type { EvidenceItem, Replacement } from './links';
 
 export interface ShownLine {
@@ -96,6 +105,16 @@ export function LineList({
   const ids = lines.map((l) => l.line.loc.line_id);
   const at = selected === null ? -1 : ids.indexOf(selected);
   const optionId = (i: number) => `${base}-line-${String(i)}`;
+  const lastOption = useRef<Element | null>(null);
+  useLayoutEffect(() => {
+    // Clearing a selection expands the list. Keep the old option visible in the
+    // outer panel, but never scroll to a row removed by a date or note change.
+    const list = listRef.current;
+    const next = at >= 0 ? list?.children[at] : null;
+    const target = next ?? lastOption.current;
+    if (target && list?.contains(target)) target.scrollIntoView({ block: 'nearest' });
+    lastOption.current = next ?? null;
+  }, [at, selected]);
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const last = lines.length - 1;
     const next =
@@ -113,7 +132,6 @@ export function LineList({
     const id = ids[next];
     if (id !== undefined && next !== at) {
       onSelect(id, 'replace');
-      document.getElementById(optionId(next))?.scrollIntoView({ block: 'nearest' });
     }
   };
   return (
@@ -139,7 +157,7 @@ export function LineList({
       ) : (
         <>
           <p id={`${base}-hint`} className="mb-2 text-sm text-fg-muted">
-            Select a line to see what its author had read.
+            Select a line to see its evidence and what changed.
           </p>
           <div
             ref={listRef}
@@ -149,10 +167,13 @@ export function LineList({
             aria-describedby={`${base}-hint`}
             aria-activedescendant={at >= 0 ? optionId(at) : undefined}
             onKeyDown={onKeyDown}
-            className="flex flex-col gap-1 rounded-md focus-visible:outline-2 focus-visible:outline-focus"
+            className={`flex flex-col gap-1 rounded-md focus-visible:outline-2 focus-visible:outline-focus ${selected ? 'max-h-28 overflow-y-auto' : ''}`}
           >
             {lines.map((l, i) => {
               const id = l.line.loc.line_id;
+              const count = selected
+                ? replacedCount(l.line, day ?? undefined, { raw: l.raw, startOf })
+                : 0;
               const isSelected = id !== undefined && id === selected;
               return (
                 <div
@@ -171,7 +192,20 @@ export function LineList({
                       : 'border-transparent hover:bg-surface-2'
                   }`}
                 >
-                  <LineRow line={l.line} raw={l.raw} asOf={day ?? undefined} startOf={startOf} />
+                  {selected && l.raw !== undefined ? (
+                    <>
+                      <div className="flex flex-wrap gap-1">
+                        <CategoryTag category={l.line.category} />
+                        <ProvenanceChip provenance={l.line.provenance} />
+                        {count > 0 ? <SupersededMark count={count} /> : null}
+                      </div>
+                      <p className="line-clamp-2 text-sm wrap-anywhere text-fg">
+                        {decisionText(l)}
+                      </p>
+                    </>
+                  ) : (
+                    <LineRow line={l.line} raw={l.raw} asOf={day ?? undefined} startOf={startOf} />
+                  )}
                 </div>
               );
             })}

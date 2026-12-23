@@ -20,12 +20,13 @@ categories = ["command-line-utilities", "development-tools"]
 # Naming), and .github/workflows/publish.yml publishes each later release by trusted
 # publishing.
 # What the crate on crates.io holds: the source, the three contract files that
-# src/mcp/mod.rs and src/store/db.rs compile in, the licence and the README. The tests,
-# docs, evaluation and demo stay in the repository (about 24 MB the crate does not need).
+# src/mcp/mod.rs and src/store/db.rs compile in, the launch replay embedded by the CLI,
+# the licence and the README. Other demo files, docs, tests and evaluation stay in the repository.
 # Unit tests that read a file outside this list (docs/ASSUMPTIONS.md) run from a
 # checkout, not from the published crate.
 include = [
     "/src/**",
+    "/demo/memory/replay-v1.json",
     "/docs/contract/catalog-v1.sql",
     "/docs/contract/shard-v1.sql",
     "/docs/contract/tools-v2.json",
@@ -142,6 +143,11 @@ tree-sitter-c = "=0.24.2"
 tree-sitter-cpp = "=0.23.4"
 tree-sitter-c-sharp = "=0.24.0"
 tree-sitter-ruby = "=0.23.1"
+
+# store: O_NONBLOCK, to open the config without waiting on a named pipe. In the tree
+# already, through tokio.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.191"
 
 [dev-dependencies]
 tempfile = "3.27.0"

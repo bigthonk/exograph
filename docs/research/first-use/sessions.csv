@@ -1,0 +1,11 @@
+participant,arm,session_date,kit_commit,readme_commit,os,exograph_build,exograph_sha256,install_route,first_client,first_client_version,first_model,second_client,second_client_version,second_model,demo,demo_date,demo_change,demo_guess,demo_min,install,on_path,connect,save,setup,setup_min,recall,recall_answer,opened_source,recall_min,correct,recheck,recall_after,correction_min,said_current,said_earlier,said_who,said_kept,explain,hints,followup,followup_date,still_set_up,return,return_evidence,return_days,return_reason,followup_answer,scorer,notes
+P01,switch,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+P02,switch,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+P03,switch,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+P04,switch,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+P05,switch,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+P06,single,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+P07,single,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+P08,single,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+P09,single,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+P10,single,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,

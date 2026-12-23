@@ -94,8 +94,11 @@ impl Views {
             stamp(&root.shard_path(repo_id)),
             stamp(&root.mirror_path(repo_id).join("HEAD")),
         );
+        let listed = root.config.repo(repo_id).is_some();
         let current = self.repos.get(repo_id).is_some_and(|open| {
-            open.files == files && heads(&open.view.conn).is_ok_and(|now| now == open.view.heads)
+            listed
+                && open.files == files
+                && heads(&open.view.conn).is_ok_and(|now| now == open.view.heads)
         });
         if !current {
             self.repos.remove(repo_id);
@@ -149,6 +152,11 @@ impl Views {
     pub fn clear(&mut self) {
         self.repos.clear();
         self.catalog = None;
+    }
+
+    /// Closes the repositories that `root` does not list.
+    pub(crate) fn keep_listed(&mut self, root: &Root) {
+        self.repos.retain(|id, _| root.config.repo(id).is_some());
     }
 
     /// How many repositories are open now.
@@ -215,6 +223,13 @@ mod tests {
             views.repo(&t.root, ID).unwrap().default_head().commit,
             first
         );
+        // The config stops listing the only one: nothing stays open.
+        let mut none = t.root.clone();
+        none.config.repos.clear();
+        views.keep_listed(&none);
+        assert_eq!(views.open_repos(), 0);
+        views.repo(&t.root, ID).unwrap();
+
         let opened = views.times_opened();
         // Asked again with nothing changed: the same open view.
         for _ in 0..3 {

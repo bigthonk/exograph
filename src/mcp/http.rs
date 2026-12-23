@@ -251,10 +251,10 @@ pub(crate) fn run_call(
             None => ctx.give_up_lease(),
         }
         ctx.commits = access.as_ref().map(|a| a.pending.clone());
+        ctx.follow_repos();
         match access {
             Some(access) => {
-                ctx.root.config.people = access.config.people.clone();
-                ctx.root.config.agents = access.config.agents.clone();
+                ctx.root.use_identities(&access.config);
                 ctx.caller = Some(access.caller);
             }
             None => ctx.caller = None,
@@ -303,10 +303,10 @@ pub(crate) fn run_prepared(
             None => ctx.give_up_lease(),
         }
         ctx.commits = access.as_ref().map(|a| a.pending.clone());
+        ctx.follow_repos();
         match access {
             Some(access) => {
-                ctx.root.config.people = access.config.people.clone();
-                ctx.root.config.agents = access.config.agents.clone();
+                ctx.root.use_identities(&access.config);
                 ctx.caller = Some(access.caller);
             }
             None => ctx.caller = None,
@@ -1600,8 +1600,8 @@ pub fn serve_http(
         Stop::listen()?
     };
     let ctx = Ctx::open_as(root.clone(), None, true)?;
-    let role = ctx.role.as_str();
     let background = start_background(root.clone(), ctx)?;
+    let role = lock(&background.shared).role.as_str();
     commits::remove_stale_index_locks(&root, started);
     let committer = commits::start(root.clone());
     let pending = committer.pending.clone();

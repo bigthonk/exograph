@@ -982,11 +982,10 @@ fn a_password_in_a_repository_url_is_not_on_a_command_line() {
 }
 
 /// A URL the config cannot derive an id from is refused. The message should name the
-/// repository without its password. On this commit it quotes the whole URL: to the
+/// repository without its password. On the audited commit it quoted the whole URL: to the
 /// terminal and standard output of every command, and, when the file is edited under a
-/// running hosted server, into the server's log on each request.
+/// running hosted server, into the server's log on each request (finding P0-11a-1).
 #[test]
-#[ignore = "audit P0 finding P0-11a-1: a config error quotes a [[repo]] url with its password"]
 fn a_config_error_does_not_quote_the_password_of_a_url() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("root");

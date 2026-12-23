@@ -1,0 +1,687 @@
+#!/usr/bin/env python3
+"""Which recorded decision holds on a date, and the exact lines that say so.
+
+    python3 examples/current-answer/current_answer.py --replay "support rota" --on 2026-12-10
+    python3 examples/current-answer/current_answer.py --root <root> --as person:<you> "support rota"
+
+A client of Exograph's `search`, `read` and `links`; it writes nothing and changes no
+default. README.md says what each state means. Python standard library only.
+"""
+
+import argparse
+import datetime
+import functools
+import hashlib
+import json
+import os
+import re
+import shutil
+import sys
+import time
+
+from tool_client import Replay, Session
+
+PAGE = 50          # hits per page: detailed hits of long lines stay under the answer cap
+MAX_PAGES = 20     # pages read of one search
+MAX_LINES = 200    # observation lines read for one answer
+RETRY_WAITS = (0.5, 1, 2, 4)   # the index follows a write within about 5 seconds
+
+STATES = {
+    "current": "One recorded line holds.",
+    "disputed": "More than one line holds. Each is shown; none is chosen.",
+    "previous": "Nothing holds on this date. Earlier lines are below.",
+    "unknown": "No answer can be given from the record.",
+}
+REASONS = {
+    "contradiction": "a line explicitly contradicts another",
+    "open_objection": "an objection to an earlier line was never settled",
+    "no_replacement": "several lines match and none replaces the others",
+    "no_evidence": "nothing matches",
+    "no_vault": "this caller can read no such vault; check --as and --vault",
+    "leads_only": "no recorded line matches every word; what does match is listed as leads",
+    "unconfirmed": "only lines nobody stated or endorsed match",
+    "unconfirmed_replacement": "a stated line was replaced only by one nobody stated or endorsed",
+    "indirect": "the one line that holds is tied to the match only by an objection, an inference or a planned change",
+    "undated": "a matching line does not say when it holds",
+    "not_yet": "the matching lines start later",
+    "same_name": "several notes have this name; choose one with --vault or its path",
+    "no_such_project": "no readable note has this name",
+    "incomplete": "there was more than this client reads; ask a narrower question",
+}
+
+
+class Moved(Exception):
+    """The notes or the index changed between two calls."""
+
+
+class ToolError(Exception):
+    def __init__(self, tool, body):
+        self.code = body["error"]["code"]
+        self.body = body
+        super().__init__("%s: %s: %s" % (tool, self.code, body["error"]["message"]))
+
+
+def first_day(date):
+    """`2026` and `2026-12` start on their first day (contract 4.2)."""
+    return (date + "-01-01")[:10] if len(date) == 4 else (date + "-01")[:10]
+
+
+def key_of(loc):
+    return "%s:%s#^%s" % (loc["vault"], loc["note"], loc["line_id"])
+
+
+def line_id(text):
+    """The id of a note line: a hash of it without its marker (contract 4.4)."""
+    return hashlib.sha256(re.sub(r"^\s*- ", "", text).rstrip().encode()).hexdigest()[:12]
+
+
+def note_of(loc):
+    return "%s:%s" % (loc["vault"], loc["note"])
+
+
+def once(rule):
+    """Works a rule out once per line, the newest lines first. What a line is depends on what
+    replaced or endorsed it, along very many paths and deeper than Python's call stack."""
+    known = rule.__name__
+
+    @functools.wraps(rule)
+    def remembered(self, line):
+        todo = [line]
+        while todo:
+            at = todo[-1]
+            newer = [] if (known, at.key) in self.known else [
+                x for x in self.reader.read_all(at.replaced_by + at.endorsed_by)
+                if (known, x.key) not in self.known]
+            todo += newer
+            if not newer:
+                todo.pop()
+                if (known, at.key) not in self.known:
+                    self.known[known, at.key] = rule(self, at)
+        return self.known[known, line.key]
+    return remembered
+
+
+class Line:
+    """One observation line, read exactly, with the lines that point at it or it at."""
+
+    def __init__(self, obs, quote, edges):
+        self.obs = obs
+        self.quote = quote
+        self.key = key_of(obs["loc"])
+        self.source_notes = []
+        out = {"supersedes": [], "contradicts": [], "endorses": []}
+        into = {"supersedes": [], "contradicts": [], "endorses": []}
+        for edge in edges:
+            if edge["name"] == "src":
+                if key_of(edge["from"]) == self.key:
+                    self.source_notes.append(edge["to"])
+            elif edge["name"] in out and "lines" in edge["from"] and "lines" in edge["to"]:
+                if key_of(edge["from"]) == self.key:
+                    out[edge["name"]].append(edge["to"])
+                else:
+                    into[edge["name"]].append(edge["from"])
+        self.replaces, self.contradicts = out["supersedes"], out["contradicts"]
+        self.endorses = out["endorses"]
+        self.replaced_by = obs.get("superseded_by") or []
+        self.contradicted_by, self.endorsed_by = into["contradicts"], into["endorses"]
+        valid = obs.get("valid") or {}
+        self.start = valid.get("from")
+        # A line about another line starts, without a date of its own, when it was
+        # written: the server closes the replaced line on that day (contract 4.4).
+        if self.start is None and obs["pointers"] and obs.get("written"):
+            self.start = first_day(obs["written"])
+        self.end = valid.get("to")
+        self.end_written = bool(re.search(r"@effective\[[^],]*,\s*\d[^])]*\)", quote))
+        # The line and its links tell the same story twice; both must be whole. (Links name
+        # each target once, however often the line does.)
+        self.edges_agree = (
+            {key_of(x) for x in self.replaced_by} == {key_of(x) for x in into["supersedes"]}
+            and {(p["type"], p["line_id"]) for p in obs["pointers"] if p["resolved"]}
+            == {(name, x["line_id"]) for name, ends in out.items() for x in ends}
+            and any(x["resolved"] for x in obs["sources"]) == bool(self.source_notes))
+
+    def started(self, on):
+        return self.start is not None and self.start <= on
+
+
+class Reader:
+    """Reads lines once each, and notices when a note changes on the way."""
+
+    def __init__(self, client, checksums=()):
+        self.client = client
+        self.lines = {}
+        self.checksums = dict(checksums)
+        self.titles = {}
+        self.replaced_in_search = {}
+        self.full = False
+        self.vaults = None
+
+    def call(self, tool, args):
+        ok, body = self.client.call(tool, args)
+        if not ok:
+            raise ToolError(tool, body)
+        return body
+
+    def same(self, loc):
+        known = self.checksums.setdefault(note_of(loc), loc["checksum"])
+        if known != loc["checksum"]:
+            raise Moved(note_of(loc))
+
+    def pages(self, tool, args, field):
+        """Every item, and whether that is all of them."""
+        items = []
+        for _ in range(MAX_PAGES):
+            body = self.call(tool, args)
+            items += body.get(field) or []
+            if tool == "search":
+                self.vaults = body.get("vaults")
+            if body.get("cut") or body.get("partial") or body.get("unindexed"):
+                return items, False
+            if not body["more"]:
+                return items, True
+            args = {**args, "cursor": body["cursor"]}
+        return items, False
+
+    def search(self, query, where, on=None):
+        args = {"query": query, "scope": ["notes"], "limit": PAGE, "verbosity": "detailed", **where}
+        if on:
+            args["as_of"] = on
+        hits, whole = self.pages("search", args, "hits")
+        self.full |= not whole
+        for hit in hits:
+            self.same(hit["loc"])
+            if "line_id" in hit["loc"]:
+                by = {key_of(loc) for loc in hit.get("superseded_by") or []}
+                if self.replaced_in_search.setdefault(key_of(hit["loc"]), by) != by:
+                    raise Moved(key_of(hit["loc"]))
+        return hits
+
+    def line(self, loc):
+        """The line at `loc`, or None past the limit on lines."""
+        self.same(loc)
+        key = key_of(loc)
+        if key in self.lines:
+            return self.lines[key]
+        if len(self.lines) >= MAX_LINES:
+            self.full = True
+            return None
+        target = {"vault": loc["vault"], "note": loc["note"]}
+        try:
+            body = self.call("read", {**target, "lines": loc["lines"], "verbosity": "detailed"})
+            edges, whole = self.pages("links", {
+                **target, "line_id": loc["line_id"], "kind": ["relation"], "limit": PAGE}, "edges")
+        except ToolError as error:
+            if error.code in ("not_found", "not_indexed", "cursor_expired"):
+                raise Moved(key) from error
+            raise
+        self.full |= not whole
+        self.same(body["loc"])
+        for edge in edges:
+            self.same(edge["from"])
+            self.same(edge["to"])
+        quote = body["text"].rstrip("\r\n")
+        found = [o for o in body.get("lines") or [] if key_of(o["loc"]) == key]
+        if (body.get("cut") or body["truncated"] or len(found) != 1
+                or not body["loc"]["lines"] == found[0]["loc"]["lines"] == loc["lines"]
+                or not re.match(r"\s*- ", quote) or line_id(quote) != loc["line_id"]):
+            raise Moved(key)
+        line = Line(found[0], quote, edges)
+        if whole and not line.edges_agree:
+            raise Moved(key)
+        by = {key_of(x) for x in line.replaced_by}
+        if self.replaced_in_search.get(key, by) != by:
+            raise Moved(key)
+        for ends in (line.replaces, line.contradicts, line.endorses):
+            for pointer in line.obs["pointers"]:   # two notes can hold the same line
+                same_id = [x for x in ends if x["line_id"] == pointer["line_id"]]
+                names = {p["target"] for p in line.obs["pointers"] if p["line_id"] == pointer["line_id"]}
+                if same_id and len(names) > len(same_id) and not self.named(pointer["target"], same_id):
+                    self.full = True
+        self.lines[key] = line
+        return line
+
+    def read_all(self, locs):
+        return [line for line in map(self.line, locs) if line]
+
+    def title(self, loc):
+        """The note's title, case folded: frontmatter, else first heading, else file name."""
+        if note_of(loc) in self.titles:
+            return self.titles[note_of(loc)]
+        target = {"vault": loc["vault"], "note": loc["note"], "lines": [1, 100]}
+        body = self.call("read", target)
+        self.same(body["loc"])
+        found = (re.search(r"^title:[ \t]*(?:\"([^\"]+)\"|'((?:[^']|'')+)'|([^\"'\s][^\n]*))$", body["text"], re.M)
+                 or re.search(r"^#{1,6}[ \t]+(\S[^\n]*)$", body["text"], re.M))
+        stem = loc["note"].rsplit("/", 1)[-1].removesuffix(".md")
+        title = next(g for g in found.groups() if g) if found else stem
+        title = " ".join(title.replace("''", "'").split())
+        if body.get("cut") or body["truncated"] or not self.named(title, [loc]):
+            self.full = True   # words of the real title could match more lines
+        self.titles[note_of(loc)] = title.casefold()
+        return self.titles[note_of(loc)]
+
+    def named(self, name, locs):
+        """The one of the notes `locs` that the server knows by this title or path, or None."""
+        ok, body = self.client.call("read", {"vault": locs[0]["vault"], "note": name, "lines": [1, 1]})
+        found = {note_of(x): x for x in ([body["loc"]] if ok else body["error"].get("candidates", []))}
+        named = [loc for loc in locs if note_of(loc) in found]
+        for loc in named:   # the note may have changed since it was read
+            self.same(loc)
+            self.same(found[note_of(loc)])
+        return named[0] if len(named) == 1 else None
+
+    def matches(self, hit, words):
+        """True for an observation line that, with its note's title, holds every word. The
+        search is looser: it also gives lines that hold one word of a note that holds all."""
+        if "line_id" not in hit["loc"]:
+            return False
+        text = " ".join(hit["text"])
+        if line_id(text) != hit["loc"]["line_id"]:   # shortened to fit the answer
+            line = self.line(hit["loc"])
+            text = line.quote if line else ""
+        text = text.casefold()
+        missing = [w for w in words if w not in text]
+        return not missing or all(w in self.title(hit["loc"]) for w in missing)
+
+
+class Answer:
+    """The lines of one answer, sorted by what each is on the date."""
+
+    def __init__(self, reader, query, where, on, note=None):
+        self.reader, self.on, self.known = reader, on, {}
+        hits, dated = reader.search(query, where), reader.search(query, where, on)
+        if note:   # a path is matched as a glob, so keep only the note itself
+            hits = [h for h in hits if note_of(h["loc"]) == note]
+            dated = [h for h in dated if note_of(h["loc"]) == note]
+        words = query.casefold().split()
+        self.leads = [h for h in hits if not reader.matches(h, words)]
+        dated = [h for h in dated if reader.matches(h, words)]
+        found = {key_of(h["loc"]): h["loc"] for h in hits if h not in self.leads}
+        found.update((key_of(h["loc"]), h["loc"]) for h in dated)
+        self.seeds = reader.read_all(found.values())
+        self._check_dates({key_of(h["loc"]) for h in dated})
+        self._sort()
+
+    def _check_dates(self, dated):
+        """The server's dated search and the dates read must agree on every match."""
+        for line in self.seeds:
+            valid = line.obs.get("valid")
+            holds = (bool(valid) and valid["from"] <= self.on
+                     and (valid.get("to") is None or self.on < valid["to"]))
+            if holds != (line.key in dated) and not self.reader.full:
+                raise Moved(line.key)
+
+    @once
+    def void(self, line):
+        """True for a change that a confirmed line replaces before its first day."""
+        return line.start is not None and any(day < line.start for day in self.confirmed_days(line))
+
+    def confirmed_days(self, line):
+        """The first day of each confirmed replacement, those to come included."""
+        return [other.start for other in self.reader.read_all(line.replaced_by)
+                if other.start and self.confirmed(other) and not self.void(other)]
+
+    @once
+    def replacements(self, line):
+        """The lines that point at this one to replace it, and have started."""
+        return [other for other in self.reader.read_all(line.replaced_by)
+                if other.started(self.on) and not self.void(other)]
+
+    def replaced(self, line):
+        """The first day of a replacement, or None: of a confirmed one if there is any."""
+        started = self.replacements(line)
+        sure = [other for other in started if self.confirmed(other)]
+        return min((other.start for other in sure or started), default=None)
+
+    def end(self, line):
+        """The day the line itself says it stops, or None. The server also ends a line on
+        the first day of any replacement; which of those count is for `replaced` to say."""
+        starts = [other.start for other in self.reader.read_all(line.replaced_by)]
+        return None if line.end in starts and not line.end_written else line.end
+
+    def last(self, line):
+        """The day the line stops or is to stop, by its own end or a confirmed replacement.
+        None for a change withdrawn before its first day: it never holds."""
+        if self.void(line):
+            return None
+        return min(self.confirmed_days(line) + ([self.end(line)] if self.end(line) else []), default=None)
+
+    def ended(self, line):
+        end = self.end(line)
+        return end if end and end <= self.on else None
+
+    def holds(self, line):
+        return line.started(self.on) and self.ended(line) is None and self.replaced(line) is None
+
+    @once
+    def endorsers(self, line):
+        return [e for e in self.reader.read_all(line.endorsed_by)
+                if self.holds(e) and e.obs["provenance"] == "stated"
+                and e.obs["author"]["kind"] == "human"]
+
+    def confirmed(self, line):
+        return line.obs["provenance"] == "stated" or bool(self.endorsers(line))
+
+    @once
+    def settled(self, line):
+        """True when a confirmed line replaced this one, or replaced its replacement."""
+        return any(self.confirmed(other) or self.settled(other) for other in self.replacements(line))
+
+    def closure(self, lines, step):
+        """`lines` and all that `step` leads to from them, by key."""
+        out, todo = {}, list(lines)
+        while todo:
+            line = todo.pop(0)
+            if line.key not in out:
+                out[line.key] = line
+                todo += self.reader.read_all(step(line))
+        return out
+
+    def related(self, seeds):
+        """Every line that bears on `seeds`, wherever in its history the match was.
+
+        From a match, a line goes on to all it points at and all that points at it. So does
+        each line found, but two: a replacement that has not started, found from what it is to
+        replace, does not lead to the other lines it is to replace, nor does an endorsement,
+        found from what it endorses, to the other lines it endorses."""
+        out, seen = {}, set()
+        todo = [(line, True) for line in seeds]
+        while todo:
+            line, back = todo.pop()
+            if (line.key, back) in seen:
+                continue
+            seen.add((line.key, back))
+            out[line.key] = line
+            if back:
+                todo += [(x, True) for x in self.reader.read_all(
+                    line.replaces + line.contradicts + line.endorses)]
+            todo += [(x, x.started(self.on)) for x in self.reader.read_all(line.replaced_by + line.contradicted_by)]
+            todo += [(x, False) for x in self.reader.read_all(line.endorsed_by)]
+        return out
+
+    def sole(self, line, targets):
+        """`targets`, if a confirmed line was written about just one other line. The lines
+        that one change or one endorsement of several names are separate matters."""
+        return targets if len(line.obs["pointers"]) == 1 and self.confirmed(line) else []
+
+    def answerable(self, seeds):
+        """The keys of the lines that can answer alone: the matches, the one line that a
+        match endorses or that one of these replaced, and every replacement of any of them.
+        Any other line can keep an answer back, and cannot be one."""
+        endorsed = [x for line in seeds if self.holds(line)
+                    for x in self.reader.read_all(self.sole(line, line.endorses))]
+        back = self.closure(seeds + endorsed, lambda x: self.sole(x, x.replaces))
+        return set(self.closure(back.values(), lambda x: x.replaced_by))
+
+    def objects(self, line):
+        """True for a line that objects to one that counts, or did."""
+        return any(self.confirmed(x) for x in self.reader.read_all(line.contradicts))
+
+    def counts(self, line):
+        """True for a line that bears on the answer until a confirmed line replaces it."""
+        return (self.confirmed(line) or self.objects(line)
+                or line.start is None and bool(line.contradicts or line.replaces))
+
+    def _sort(self):
+        self.leads += [{"loc": x.obs["loc"]} for x in self.seeds if x.obs["category"] == "endorsed"]
+        related = self.related(self.seeds)
+        self.unsettled = [x for x in related.values() if (x.start is None or x.started(self.on))
+                          and self.replaced(x) and not self.settled(x) and self.counts(x)]
+        lines = {k: x for k, x in related.items()
+                 if x.obs["category"] != "endorsed"}   # a review of a line, not an answer
+        holding = {k: x for k, x in lines.items() if self.holds(x)}
+        claims = {k for k, x in holding.items() if self.confirmed(x)}
+        if claims:   # an objection nobody stated can open a dispute, and is no answer
+            claims |= {k for k, x in holding.items() if self.objects(x)}
+        self.direct = claims <= self.answerable(self.seeds)
+        self.current = [x for k, x in holding.items() if k in claims]
+        self.unconfirmed = [x for k, x in holding.items() if k not in claims]
+        self.undated = [x for x in lines.values() if x.start is None and self.replaced(x) is None]
+        self.upcoming = [x for x in lines.values()
+                         if x.start and x.start > self.on and self.replaced(x) is None]
+        shown = set(holding) | {x.key for x in self.undated + self.upcoming}
+        self.previous = [x for k, x in lines.items() if k not in shown]
+
+    def state(self):
+        if self.reader.full:
+            return "unknown", "incomplete"
+        if not self.reader.vaults:
+            return "unknown", "no_vault"
+        if len(self.current) > 1:
+            keys = {x.key for x in self.current}
+            if any(key_of(t) in keys for x in self.current for t in x.contradicts):
+                return "disputed", "contradiction"
+            objects = any(x.contradicts for x in self.current)
+            return "disputed", "open_objection" if objects else "no_replacement"
+        if any(self.counts(x) for x in self.undated):
+            return "unknown", "undated"
+        if self.unsettled:
+            return "unknown", "unconfirmed_replacement"
+        if self.current:
+            return ("current", None) if self.direct else ("unknown", "indirect")
+        if self.unconfirmed:
+            return "unknown", "unconfirmed"
+        if any(self.confirmed(line) for line in self.previous):
+            return "previous", None
+        if self.upcoming:
+            return "unknown", "not_yet"
+        if self.previous or self.undated:
+            return "unknown", "unconfirmed"
+        return "unknown", "leads_only" if self.leads else "no_evidence"
+
+    def sources(self, line):
+        """Each citation, with the file it names when the links confirm it."""
+        for source in line.obs["sources"]:
+            resolved = source["resolved"] and line.source_notes
+            note = self.reader.named(source["target"], line.source_notes) if resolved else None
+            yield {"target": source["target"], "at": source.get("at"), "resolved": source["resolved"],
+                   "file": note and {k: note[k] for k in ("vault", "note", "checksum")}}
+
+    def receipt(self, line):
+        obs, loc = line.obs, line.obs["loc"]
+        sources = list(self.sources(line))
+        anchors = [{"anchor": a["anchor"], "drift": a["drift"]} for a in obs["anchors"]]
+        return {
+            "id": line.key, "vault": loc["vault"], "note": loc["note"], "line": loc["lines"][0],
+            "checksum": loc["checksum"], "quote": line.quote, "category": obs["category"],
+            "provenance": obs["provenance"],
+            "by": {k: obs["author"][k] for k in ("actor", "kind", "chain")},
+            "written": obs.get("written"), "from": line.start, "to": self.last(line),
+            "sources": sources,
+            "anchors": anchors, "unsourced": obs.get("unsourced"),
+            "has_source": (any(s["file"] for s in sources)
+                           or any(a["drift"] in ("none", "changed") for a in anchors)),
+            "replaces": [key_of(x) for x in line.replaces],
+            "replaced_by": [key_of(x) for x in line.replaced_by],
+            "contradicts": [key_of(x) for x in line.contradicts],
+            "endorsed_by": [{"id": e.key, "actor": e.obs["author"]["actor"]} for e in self.endorsers(line)],
+        }
+
+    def how_ended(self, line):
+        """How and when a previous line stopped holding."""
+        replaced = self.replaced(line)
+        sure = any(self.confirmed(other) for other in self.replacements(line))
+        if sure and line.start and replaced <= line.start:   # it never held
+            return {"how": "withdrawn", "on": replaced}
+        ways = [(replaced, "replaced" if sure else "unconfirmed replacement"), (self.ended(line), "ended")]
+        day, how = min((way for way in ways if way[0]), key=lambda way: way[0])
+        return {"how": how, "on": day}
+
+    def result(self):
+        lists = {}
+        for name in ("current", "previous", "upcoming", "unconfirmed", "undated"):
+            lines = sorted(getattr(self, name), key=lambda x: (x.start or "", x.key))
+            lists[name] = [self.receipt(line) for line in lines]
+        for receipt in lists["previous"]:
+            receipt["ended"] = self.how_ended(self.reader.lines[receipt["id"]])
+        for receipt in lists["upcoming"]:
+            line = self.reader.lines[receipt["id"]]
+            if self.void(line):
+                receipt["ended"] = {"how": "to be withdrawn", "on": min(self.confirmed_days(line))}
+        leads = [h["loc"] for h in self.leads]
+        state, reason = self.state()   # last: a receipt can read more, and find the reading cut short
+        if reason in ("incomplete", "no_vault"):   # nothing is known to hold, so nothing is listed as if it did
+            read = [x.obs["loc"] for x in self.reader.lines.values()]
+            return unknown(reason, self.on, leads=read + [loc for loc in leads if loc not in read])
+        return {"state": state, "reason": reason, "on": self.on, **lists, "leads": leads}
+
+
+def unknown(reason, on, **more):
+    return {"state": "unknown", "reason": reason, "on": on, "current": [], "previous": [],
+            "upcoming": [], "unconfirmed": [], "undated": [], "leads": [], **more}
+
+
+def _answer(client, query, on, project, vault):
+    reader = Reader(client)
+
+    def one(loc):
+        where = {"vault": [loc["vault"]], "path": loc["note"]}
+        known = {note_of(loc): loc["checksum"]}
+        return Answer(Reader(client, known), query, where, on, note_of(loc)).result()
+
+    def each(locs):
+        return unknown("same_name", on, projects=[
+            {"vault": loc["vault"], "note": loc["note"], "answer": one(loc)}
+            for loc in sorted(locs, key=note_of)])
+
+    if project:
+        target = {"note": project, "lines": [1, 1], **({"vault": vault} if vault else {})}
+        try:
+            return one(reader.call("read", target)["loc"])
+        except ToolError as error:
+            if error.code == "ambiguous":
+                return each(error.body["error"]["candidates"])
+            if error.code == "not_found":
+                return unknown("no_such_project", on)
+            raise
+    answer = Answer(reader, query, {"vault": [vault]} if vault else {}, on)
+    notes = {note_of(line.obs["loc"]): line.obs["loc"] for line in answer.seeds}
+    if len(notes) > 1 and not reader.full:
+        titles = [reader.title(loc) for loc in notes.values()]
+        if len(set(titles)) < len(titles):
+            return each(notes.values())
+    return answer.result()
+
+
+def current_answer(client, query, on, project=None, vault=None, waits=RETRY_WAITS):
+    """The answer to `query` on the day `on` (YYYY-MM-DD), as a dict (README.md).
+
+    `project` is a note's title or path. When the notes change between two calls the
+    whole question is asked again, after each of `waits` seconds; then `Moved` is raised.
+    """
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", on):
+        raise ValueError("on must be a day, YYYY-MM-DD: %r" % on)
+    datetime.date.fromisoformat(on)
+    for wait in waits:
+        try:
+            return _answer(client, query, on, project, vault)
+        except Moved:
+            time.sleep(wait)
+    return _answer(client, query, on, project, vault)
+
+
+# ---- the answer as text ----
+
+def evidence(receipt):
+    """One line per piece of evidence, or a plain statement that there is none."""
+    out = []
+    for source in receipt["sources"]:
+        name = "[[%s]]%s" % (source["target"], " at " + source["at"] if source["at"] else "")
+        if source["file"]:
+            out.append("source: %s, file %s" % (name, note_of(source["file"])))
+        else:
+            out.append(("SOURCE FILE NOT IDENTIFIED: %s" if source["resolved"] else "SOURCE NOT FOUND: %s") % name)
+    for anchor in receipt["anchors"]:
+        out.append("code: %(anchor)s (drift: %(drift)s)" % anchor)
+    if receipt["unsourced"] is not None:
+        out.append("NO SOURCE; the writer noted: %s" % receipt["unsourced"])
+    elif not out:
+        out.append("NO SOURCE")
+    return out
+
+
+def show_line(receipt, indent):
+    span = "from %s" % receipt["from"] if receipt["from"] else "no date"
+    if receipt["to"]:
+        span += " to %s" % receipt["to"]
+    if "ended" in receipt:
+        span += "; %(how)s %(on)s" % receipt["ended"]
+    said = receipt["provenance"] or "no provenance tag"
+    for by in receipt["endorsed_by"]:
+        said += ", endorsed by %s" % by["actor"]
+    rows = [receipt["quote"],
+            "  at: %(vault)s:%(note)s line %(line)d" % receipt,
+            "  by: %s (%s), %s; %s" % (receipt["by"]["actor"], receipt["by"]["kind"], said, span)]
+    return [indent + row for row in rows + ["  " + e for e in evidence(receipt)]]
+
+
+def printable(row):
+    """Note text can hold terminal escapes and text-direction marks: show, never send, them."""
+    return re.sub("[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]",
+                  lambda found: "\\u%04x" % ord(found.group()), row)
+
+
+def show(answer, indent=""):
+    out = ["%s%s on %s: %s" % (indent, answer["state"].upper(), answer["on"], STATES[answer["state"]])]
+    if answer["reason"]:
+        out.append("%sWhy: %s." % (indent, REASONS[answer["reason"]]))
+    for project in answer.get("projects", []):
+        out += ["", "%s%s:%s" % (indent, project["vault"], project["note"])]
+        out += show(project["answer"], indent + "  ")
+    for name in ("current", "previous", "upcoming", "unconfirmed", "undated"):
+        if answer[name]:
+            title = name.capitalize()
+            if name == "current" and answer["state"] == "unknown":
+                title = "Holds on this date, but does not settle it"
+            out += ["", indent + title]
+            for receipt in answer[name]:
+                out += show_line(receipt, indent + "  ")
+    if answer["state"] == "unknown" and answer["leads"]:
+        out += ["", indent + "Leads (matches that are not an answer)"]
+        for loc in answer["leads"][:5]:
+            place = " line %d" % loc["lines"][0] if "lines" in loc else ""
+            out.append("%s  %s%s" % (indent, note_of(loc), place))
+        if len(answer["leads"]) > 5:
+            out.append("%s  and %d more" % (indent, len(answer["leads"]) - 5))
+    return out
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("query", help="words the recorded line holds, such as 'support rota'")
+    parser.add_argument("--project", help="the title or path of the note to answer from")
+    parser.add_argument("--vault", help="answer from this vault only, such as team/harbor")
+    parser.add_argument("--on", default=datetime.date.today().isoformat(),
+                        help="the day to answer for, YYYY-MM-DD; default today")
+    parser.add_argument("--json", action="store_true", help="print the answer as JSON")
+    parser.add_argument("--root", help="the Exograph root to ask")
+    parser.add_argument("--as", dest="as_", metavar="IDENTITY", help="as `exograph serve --as`")
+    parser.add_argument("--for", dest="for_", metavar="IDENTITY", action="append", default=[],
+                        help="as `exograph serve --for`")
+    parser.add_argument("--binary", default=shutil.which("exograph"), help="default: exograph on PATH")
+    parser.add_argument("--replay", action="store_true",
+                        help="ask the recorded example responses instead of a server")
+    args = parser.parse_args()
+
+    def ask(client):
+        return current_answer(client, args.query, args.on, args.project, args.vault)
+
+    try:
+        if args.replay:
+            here = os.path.dirname(os.path.abspath(__file__))
+            answer = ask(Replay(os.path.join(here, "responses.json")))
+        elif not args.root or not args.binary:
+            parser.error("give --root and an exograph binary, or --replay")
+        else:
+            who = (["--as", args.as_] if args.as_ else []) + [x for f in args.for_ for x in ("--for", f)]
+            with Session(args.binary, args.root, who) as session:
+                answer = ask(session)
+    except (LookupError, ToolError, ValueError) as error:
+        sys.exit("current_answer: %s" % error)
+    except Moved as error:
+        sys.exit("current_answer: %s keeps changing; try again" % error)
+    print(json.dumps(answer, indent=2) if args.json else "\n".join(map(printable, show(answer))))
+
+
+if __name__ == "__main__":
+    main()

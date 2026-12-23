@@ -9,15 +9,16 @@ use std::io::{Read, Write};
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use exo_access::{Caller, DirStore, Error, Org, OsRandom, Result};
 use exo_config::Config;
 use exo_http::policy::AllowedHost;
 use exo_http::{Server, Stopper};
+use exo_json::Map;
 use exo_mcp::http::{Host, Hosted, Settings};
 use exo_mcp::stdio::{self, End};
-use exo_mcp::{Catalog, ServerInfo};
+use exo_mcp::{CallContext, Catalog, ServerInfo, ToolError, ToolResult, Tools};
 
 use crate::status::VERSION;
 use crate::tools::{SessionTools, ToolSet, ToolSource, root_texts, without_root};
@@ -87,29 +88,216 @@ impl<W: Write> Write for Prefixed<'_, W> {
 /// ends. `caller` is fixed for the whole session. One line per event goes to `log`,
 /// each starting `exograph: `.
 ///
-/// `Ok` when the client closed the input. A client that opens with anything but a
+/// `shutdown` stops it: the input counts as ended from then on, whatever the client has
+/// sent that was not read yet, and the call that runs gets
+/// [`CALLS_GRACE`](exo_mcp::limits::CALLS_GRACE) to end. A read that waits for the client
+/// cannot be interrupted, so the thread that waits for `shutdown` then ends the process
+/// ([`Shutdown::exit`]).
+///
+/// `Ok` when the client closed the input, and after any stop. A client that opens with anything but a
 /// request ends the session with `internal: the MCP handshake failed: ...`.
-pub fn serve_stdio<S: ToolSource, R: Read, W: Write, L: Write>(
+pub fn serve_stdio<S: ToolSource, R: Read, W: Write, L: Write, D: Shutdown>(
     root_dir: &Path,
     config: Config,
     caller: Option<Caller>,
-    source: &S,
+    source: Arc<S>,
     input: R,
     output: &mut W,
     log: &mut L,
+    shutdown: D,
+) -> Result<()> {
+    serve_stdio_within(root_dir, config, caller, source, input, output, log, shutdown, exo_mcp::limits::CALLS_GRACE)
+}
+
+/// [`serve_stdio`] with another grace for the call that runs at a stop.
+pub(crate) fn serve_stdio_within<S: ToolSource, R: Read, W: Write, L: Write, D: Shutdown>(
+    root_dir: &Path,
+    config: Config,
+    caller: Option<Caller>,
+    source: Arc<S>,
+    input: R,
+    output: &mut W,
+    log: &mut L,
+    shutdown: D,
+    grace: Duration,
 ) -> Result<()> {
     let catalog = contract_catalog()?;
+    let mut shutdown = shutdown;
+    shutdown.listen()?;
+    let turn = Arc::new(StdioTurn { at: Mutex::new(StdioAt::default()), changed: Condvar::new() });
+    let stop = StdioStop { turn: turn.clone(), source: source.clone(), root_dir: root_dir.to_path_buf(), config: config.clone() };
+    std::thread::spawn(move || {
+        if let Some(name) = shutdown.wait() {
+            StderrLog.line(&format!("{name}: stopping"));
+            if stop.stop(grace) {
+                shutdown.exit();
+            }
+        }
+    });
     source.start_serving(root_dir, &config);
     let set = source.open(root_dir, &config);
     let mut log = Prefixed::new(log);
     let _ = writeln!(log, "serving {} as {}", root_dir.display(), set.role());
-    let mut tools = SessionTools::new(catalog, root_dir, config, set);
+    let tools = SessionTools::new(catalog, root_dir, config, set).via("stdio");
+    let input = StoppableInput { inner: input, turn: turn.clone() };
+    let mut tools = StdioTools { inner: tools, turn: turn.clone() };
     let ended = stdio::serve(input, output, &mut log, server_info(), caller.as_ref(), &mut tools);
+    let stopped = turn.settle();
     source.stop_serving();
+    crate::events::flush();
     match ended {
+        // As the reference: once it is told to stop, a client that is gone is no failure.
+        _ if stopped => Ok(()),
         End::Closed => Ok(()),
         End::Fatal(why) => Err(Error::internal(why)),
         End::Io(e) => Err(Error::internal(format!("the MCP service stopped: {e}"))),
+    }
+}
+
+/// What the thread that serves over stdio is doing, for the one that stops it.
+struct StdioTurn {
+    at: Mutex<StdioAt>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct StdioAt {
+    /// Waiting for input: nothing runs.
+    reading: bool,
+    /// A tool call runs.
+    calling: bool,
+    /// A stop was asked for: no more input is given out.
+    stopping: bool,
+    /// The session is over: the serving thread ends the server itself.
+    over: bool,
+    /// The stop does not wait for the serving thread any more, and ends the server.
+    taken: bool,
+    /// It has done so, but for the end of the process.
+    stopped: bool,
+}
+
+impl StdioTurn {
+    /// The session is over. Returns when the serving thread may end the process: when a
+    /// stop has taken that over, not before the stop is done. True when a stop was asked for.
+    fn settle(&self) -> bool {
+        let mut at = lock(&self.at);
+        at.over = true;
+        self.changed.notify_all();
+        while at.taken && !at.stopped {
+            at = match self.changed.wait(at) {
+                Ok(at) => at,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+        }
+        at.stopping
+    }
+}
+
+/// Standard input that ends when the server is told to stop.
+struct StoppableInput<R> {
+    inner: R,
+    turn: Arc<StdioTurn>,
+}
+
+impl<R: Read> Read for StoppableInput<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        {
+            let mut at = lock(&self.turn.at);
+            if at.stopping {
+                return Ok(0);
+            }
+            at.reading = true;
+        }
+        let read = self.inner.read(buf);
+        let mut at = lock(&self.turn.at);
+        if at.stopping {
+            // What came too late is not served.
+            return Ok(0);
+        }
+        at.reading = false;
+        read
+    }
+}
+
+/// The session's tools, which say when one of them runs.
+struct StdioTools<T> {
+    inner: T,
+    turn: Arc<StdioTurn>,
+}
+
+impl<T: Tools> Tools for StdioTools<T> {
+    fn catalog(&self) -> &Catalog {
+        self.inner.catalog()
+    }
+
+    fn dispatch(&mut self, name: &str, args: &Map, caller: Option<&Caller>, context: &CallContext<'_>) -> ToolResult {
+        {
+            let mut at = lock(&self.turn.at);
+            // Read together with the call that ran at the stop.
+            if at.stopping {
+                return Err(ToolError::refused("the call was cancelled before it ran; nothing was done"));
+            }
+            at.calling = true;
+        }
+        // The session's own tools admit, validate and record it.
+        let result = self.inner.dispatch(name, args, caller, context);
+        lock(&self.turn.at).calling = false;
+        result
+    }
+
+    fn call(&mut self, name: &str, args: &Map, caller: Option<&Caller>, context: &CallContext<'_>) -> ToolResult {
+        self.inner.call(name, args, caller, context)
+    }
+}
+
+/// What a stop of a stdio server needs.
+struct StdioStop<S> {
+    turn: Arc<StdioTurn>,
+    source: Arc<S>,
+    root_dir: PathBuf,
+    config: Config,
+}
+
+impl<S: ToolSource> StdioStop<S> {
+    /// Stops the server: waits up to `grace` for what it is doing. True when the process
+    /// has yet to be ended, false when the serving thread ends it by returning.
+    fn stop(&self, grace: Duration) -> bool {
+        let started = Instant::now();
+        let mut at = lock(&self.turn.at);
+        at.stopping = true;
+        if at.calling {
+            StderrLog.line(&format!(
+                "waiting up to {} seconds for 1 running tool call(s) to finish",
+                grace.as_secs()
+            ));
+        }
+        while !at.reading && !at.over {
+            let left = grace.saturating_sub(started.elapsed());
+            if left.is_zero() {
+                break;
+            }
+            at = match self.turn.changed.wait_timeout(at, left) {
+                Ok((at, _)) => at,
+                Err(poisoned) => poisoned.into_inner().0,
+            };
+        }
+        if at.over {
+            return false;
+        }
+        at.taken = true;
+        let (late, calling) = (!at.reading, at.calling);
+        drop(at);
+        if calling {
+            StderrLog.line("1 tool call(s) still running; a write among them that has not begun will not be made");
+        }
+        if late {
+            self.source.end_writes(&self.root_dir, &self.config);
+        }
+        self.source.stop_serving();
+        crate::events::flush();
+        lock(&self.turn.at).stopped = true;
+        self.turn.changed.notify_all();
+        true
     }
 }
 
@@ -138,16 +326,30 @@ impl Log for StderrLog {
     }
 }
 
-/// What tells a running HTTP server to stop: SIGTERM and SIGINT in the reference.
+/// What tells a running server to stop: SIGTERM and SIGINT in the reference.
 ///
 /// Rust's std cannot wait for a signal, and Rattle's can only through its own
 /// `std::signal::Signals`, which must be made before any thread starts. So the value
 /// is made by `main` and handed in. See NOTES.md, "Signals".
 pub trait Shutdown: Send + 'static {
+    /// Starts to listen, before the server starts any work a stop must clean up: what
+    /// asks from now on is told by [`Shutdown::wait`] instead of ending the process.
+    /// [`serve_http`] and [`serve_stdio`] call it, once; [`HttpServer::run`] does not, so
+    /// whoever calls that one calls this first. No other command does, so that a signal
+    /// ends them on the spot. Nothing to do by default.
+    fn listen(&mut self) -> Result<()> {
+        Ok(())
+    }
+
     /// Blocks until the server should stop, and gives the name of what asked, such as
     /// `SIGTERM`. `None` when nothing will ever ask: the server then runs until the
     /// process is killed.
     fn wait(&mut self) -> Option<String>;
+
+    /// Ends the process with status 0. A stdio server is stopped with it while its main
+    /// thread still waits for input, which nothing can interrupt. Whoever's
+    /// [`Shutdown::wait`] gives a name must do it; by default nothing happens.
+    fn exit(&self) {}
 }
 
 /// Nothing asks: the default disposition of SIGTERM and SIGINT ends the process.
@@ -208,16 +410,22 @@ pub fn allowed_hosts(values: &[String]) -> Result<Vec<AllowedHost>> {
 /// credentials of the root, `exograph.toml` read again for each request, and the tools
 /// of each new session.
 pub struct CliHost<S: ToolSource, L: Log> {
-    root_dir: PathBuf,
+    pub(crate) root_dir: PathBuf,
+    pub(crate) api: crate::api::Sessions<S::Set>,
     roots: Vec<String>,
     catalog: Arc<Catalog>,
-    source: S,
+    pub(crate) source: S,
     log: L,
 }
 
 impl<S: ToolSource, L: Log> CliHost<S, L> {
+    pub(crate) fn ui_tools(&self, config: &Config) -> SessionTools<S::Set> {
+        let set = self.source.open(&self.root_dir, config);
+        SessionTools::new(self.catalog.clone(), &self.root_dir, config.clone(), set).via("ui").with_slots(self.api.calls.clone())
+    }
+
     pub fn new(root_dir: &Path, catalog: Arc<Catalog>, source: S, log: L) -> CliHost<S, L> {
-        CliHost { root_dir: root_dir.to_path_buf(), roots: root_texts(root_dir), catalog, source, log }
+        CliHost { api: crate::api::Sessions::new(), root_dir: root_dir.to_path_buf(), roots: root_texts(root_dir), catalog, source, log }
     }
 }
 
@@ -225,6 +433,10 @@ impl<S: ToolSource, L: Log> Host for CliHost<S, L> {
     type Tools = SessionTools<S::Set>;
     type Store = DirStore;
     type Random = OsRandom;
+
+    fn write_sessions(&self, line: &str) -> (usize, usize) {
+        self.api.count(line)
+    }
 
     fn now(&self) -> i64 {
         now_unix()
@@ -246,13 +458,15 @@ impl<S: ToolSource, L: Log> Host for CliHost<S, L> {
     }
 
     fn open(&self) -> SessionTools<S::Set> {
-        match Config::load(&self.root_dir) {
+        let tools = match Config::load(&self.root_dir) {
             Ok(config) => {
                 let set = self.source.open(&self.root_dir, &config);
                 SessionTools::new(self.catalog.clone(), &self.root_dir, config, set)
             }
             Err(e) => SessionTools::broken(self.catalog.clone(), &self.root_dir, &e.to_string()),
-        }
+        };
+        // Even a failed reload after authentication must wait for admission before validation.
+        tools.via("http").with_slots(self.api.calls.clone())
     }
 
     fn log(&self, line: &str) {
@@ -264,7 +478,7 @@ impl<S: ToolSource, L: Log> Host for CliHost<S, L> {
     }
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     match mutex.lock() {
         Ok(guard) => guard,
         Err(poisoned) => poisoned.into_inner(),
@@ -342,7 +556,19 @@ impl<S: ToolSource, L: Log> HttpServer<S, L> {
             }
         };
         let host = CliHost::new(root_dir, catalog, source, log);
-        let settings = Settings::contract(server_info(), server.local_addr().ip(), &extra);
+        let mut settings = Settings::contract(server_info(), server.local_addr().ip(), &extra);
+        // Reserve half the spare descriptors for connections, indexing and
+        // requests. Measure once, before server threads can contend for them.
+        use exo_mcp::limits::{DESCRIPTORS_PER_SESSION, MAX_SESSIONS, SessionCaps};
+        let mut held = Vec::new();
+        while held.len() < 2 * DESCRIPTORS_PER_SESSION * MAX_SESSIONS {
+            match std::fs::File::open("/dev/null") {
+                Ok(file) => held.push(file),
+                Err(_) => break,
+            }
+        }
+        settings.caps = SessionCaps::for_free_descriptors(held.len());
+        drop(held);
         let hosted = Arc::new(Hosted::new(host, settings));
         let removed = hosted.prune();
         if removed > 0 {
@@ -367,9 +593,14 @@ impl<S: ToolSource, L: Log> HttpServer<S, L> {
     /// removes expired exchanged credentials, and whatever the tool source keeps
     /// running while it serves ([`ToolSource::start_serving`]).
     pub fn run<D: Shutdown>(self, shutdown: D) {
+        self.run_with_ui(shutdown, false);
+    }
+
+    pub(crate) fn run_with_ui<D: Shutdown>(self, shutdown: D, ui: bool) {
         let local = self.server.local_addr();
         let source = &self.hosted.host().source;
         source.start_serving(&self.root_dir, &self.config);
+        source.start_hosting(&self.root_dir, &self.config);
         let role = source.open(&self.root_dir, &self.config).role();
         self.hosted.host().log.line(&format!(
             "serving {} as {role} over HTTP at http://{local}/mcp",
@@ -397,11 +628,20 @@ impl<S: ToolSource, L: Log> HttpServer<S, L> {
             }
         });
 
-        self.server.serve(exo_http::Config::contract(self.allow_remote), self.hosted.clone());
+        let config = exo_http::Config::contract(self.allow_remote);
+        if ui {
+            let handler = crate::api::Inspector::new(self.hosted.clone(), None);
+            self.server.serve(config, Arc::new(handler));
+        } else {
+            self.server.serve(config, self.hosted.clone());
+        }
 
+        // First: no write may begin from here on.
+        self.hosted.host().source.stop_hosting();
         *lock(&over.done) = true;
         over.changed.notify_all();
         let _ = timer.join();
+        crate::events::flush();
         self.hosted.host().source.stop_serving();
     }
 }
@@ -430,6 +670,9 @@ pub fn serve_http<S: ToolSource, L: Log, D: Shutdown>(
     log: L,
     shutdown: D,
 ) -> Result<()> {
+    let mut shutdown = shutdown;
+    // First, as the reference does: from here on a stop is a clean one.
+    shutdown.listen()?;
     let server = HttpServer::bind(root_dir, config, addr, allow_remote, allowed, source, log)?;
     server.run(shutdown);
     Ok(())

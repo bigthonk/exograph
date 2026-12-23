@@ -1,0 +1,462 @@
+{
+ "about": "Help, the version, usage errors, directories that are no root, and arguments that are not JSON.",
+ "scenarios": [
+  {
+   "name": "each command line, in a sandbox with nothing in it",
+   "steps": [
+    {
+     "run": ["--help"],
+     "expect": {
+      "exit": 0,
+      "stdout": [
+       "exograph: an MCP-first, code-aware memory engine",
+       "",
+       "Usage:",
+       "  exograph init [--root <dir>] [--name <name>] [--org <name>] [--repo <url or path>]...",
+       "                [--client <name>]... [--no-clients]",
+       "      Make a root, then register it with the MCP clients on this machine. The root",
+       "      has you as its one person (--name, else your login name), an organisation",
+       "      (--org, else your name), an agent for each client, and the repositories given",
+       "      with --repo: a clone URL, or the path of a local repository, such as `.`.",
+       "      Clients: claude-code, claude-desktop, cursor, codex. Without --client, every one",
+       "      that is installed; --no-clients registers none. Run again on an existing root,",
+       "      it leaves exograph.toml as it is and registers the clients only.",
+       "  exograph serve --root <dir> [--as <identity> [--for <identity>]... | --agent <name>]",
+       "      Serve the eight tools to one MCP client over stdio.",
+       "  exograph serve --root <dir> --http <addr> [--allow-remote] [--allowed-host <name>]... [--ui]",
+       "      Preview. Serve the eight tools over streamable HTTP at http://<addr>/mcp. Every request",
+       "      carries Authorization: Bearer <token>, and the token alone says who is calling.",
+       "      Only a loopback address is served unless --allow-remote is given; TLS must then",
+       "      be terminated in front of the server. A request's Host must be localhost,",
+       "      127.0.0.1, [::1], the bound address, or a name given with --allowed-host",
+       "      (name for any port, name:port for one; repeat the flag for more), with or",
+       "      without --allow-remote; behind a proxy, pass its public name. A request with an",
+       "      Origin header is refused, except as --ui allows. Writes are committed to each",
+       "      vault's git every [hosted] commit_seconds (default 30). --ui also serves the web",
+       "      UI: its pages at http://<addr>/ hold no data and need no token, and its API at",
+       "      /api/* takes the bearer token of each person's own credential, as /mcp does, and",
+       "      accepts an Origin only when it is this server itself.",
+       "  exograph ui [--root <dir>] [--as person:<name>] [--port <port>] [--open]",
+       "      Preview. Serve the web UI to one person on this machine, at http://127.0.0.1:<port>/",
+       "      (4747 by default, or a free port when it is taken; --port 0 picks one). It acts",
+       "      as --as, else as the root's one person or the one named like your login. It",
+       "      prints a link with a token made at start; only that link opens the UI. --open",
+       "      opens it in your browser.",
+       "  exograph credential issue --root <dir> --as <identity> [--for <identity>]... [--expires <duration>]",
+       "      Issue a credential for the chain and print its token, once. The duration is",
+       "      like 90s, 45m, 12h or 30d; without one the credential does not expire.",
+       "  exograph credential revoke --root <dir> <id>",
+       "      Revoke a credential, and with it every credential exchanged from it.",
+       "  exograph credential list --root <dir>",
+       "      List the credentials, without tokens.",
+       "  exograph sync --root <dir> [--no-fetch] [--repo <id>]",
+       "      Fetch the configured repositories and bring the index up to date.",
+       "      Prints a JSON report. --no-fetch indexes what the mirrors already hold.",
+       "  exograph call --root <dir> [--as <identity> [--for <identity>]... | --agent <name>] <tool> ['<json arguments>']",
+       "      Run one tool and print its JSON result.",
+       "  exograph --version",
+       "  exograph --help",
+       "",
+       "<dir> is a root: a directory with an exograph.toml (docs/CONTRACT.md, sections 1 and 7).",
+       "Without --root a command uses $EXOGRAPH_ROOT, or ~/exograph when that is unset.",
+       "--as names who is calling: person:<name> or agent:<name>. --for names who the work is",
+       "for, and is given once for each earlier identity of the chain, in order:",
+       "  --as agent:review-bot --for person:alice --for agent:alice-assistant",
+       "A --for value may also hold several identities, 'person:alice > agent:alice-assistant'.",
+       "The server refuses to start when the chain may not act (docs/CONTRACT.md, section 7.3).",
+       "--agent <name> means --as agent:<name>.",
+       ""
+      ]
+     }
+    },
+    {"run":["-h"],"expect":{"exit":0,"stdout":["{usage}",""]}},
+    {"run":["help"],"expect":{"exit":0,"stdout":["{usage}",""]}},
+    {"run":["--version"],"expect":{"exit":0,"stdout":["exograph 0.1.0",""]}},
+    {"run":["-V"],"expect":{"exit":0,"stdout":["exograph 0.1.0",""]}},
+    {"run":[],"expect":{"exit":2,"stderr":["exograph: no command given","","{usage}",""]}},
+    {"run":["index"],"expect":{"exit":2,"stderr":["exograph: unknown command \"index\"","","{usage}",""]}},
+    {
+     "run": ["credential"],
+     "expect": {"exit":2,"stderr":["exograph: `credential` needs issue, revoke or list","","{usage}",""]}
+    },
+    {
+     "run": ["credential","mint"],
+     "expect": {"exit":2,"stderr":["exograph: unknown credential command \"mint\"","","{usage}",""]}
+    },
+    {"run":["credential","--help"],"expect":{"exit":0,"stdout":["{usage}",""]}},
+    {
+     "run": ["credential","issue","--root","/r"],
+     "expect": {"exit":2,"stderr":["exograph: `credential issue` needs --as <identity>","","{usage}",""]}
+    },
+    {
+     "run": ["credential","revoke","--root","/r"],
+     "expect": {"exit":2,"stderr":["exograph: `credential revoke` needs the credential's id","","{usage}",""]}
+    },
+    {
+     "run": ["credential","revoke","--root","/r","a","b"],
+     "expect": {"exit":2,"stderr":["exograph: unexpected argument \"b\"","","{usage}",""]}
+    },
+    {
+     "run": ["credential","list","--root","/r","--expires","1h"],
+     "expect": {"exit":2,"stderr":["exograph: --expires does not apply to `credential-list`","","{usage}",""]}
+    },
+    {"run":["serve","--root"],"expect":{"exit":2,"stderr":["exograph: --root needs a value","","{usage}",""]}},
+    {
+     "run": ["serve","--root","/r","--no-fetch"],
+     "expect": {"exit":2,"stderr":["exograph: --no-fetch does not apply to `serve`","","{usage}",""]}
+    },
+    {
+     "run": ["serve","--root","/r","extra"],
+     "expect": {"exit":2,"stderr":["exograph: unexpected argument \"extra\"","","{usage}",""]}
+    },
+    {
+     "run": ["serve","--root","/r","--verbose"],
+     "expect": {"exit":2,"stderr":["exograph: unknown option \"--verbose\"","","{usage}",""]}
+    },
+    {
+     "run": ["serve","--root","/r","--as","person:a","--agent","x"],
+     "expect": {"exit":2,"stderr":["exograph: give --as or --agent, not both","","{usage}",""]}
+    },
+    {
+     "run": ["serve","--root","/r","--for","person:a"],
+     "expect": {"exit":2,"stderr":["exograph: --for needs --as","","{usage}",""]}
+    },
+    {
+     "run": ["serve","--root","/r","--allowed-host","a.example"],
+     "expect": {"exit":2,"stderr":["exograph: --allowed-host needs --http","","{usage}",""]}
+    },
+    {
+     "run": ["serve","--root","/r","--allow-remote"],
+     "expect": {"exit":2,"stderr":["exograph: --allow-remote needs --http","","{usage}",""]}
+    },
+    {
+     "run": ["serve","--root","/r","--http","127.0.0.1:1","--as","person:a"],
+     "expect": {
+      "exit": 2,
+      "stderr": [
+       "exograph: --http takes no --as, --for or --agent: over HTTP each credential names the caller",
+       "",
+       "{usage}",
+       ""
+      ]
+     }
+    },
+    {
+     "run": ["serve","--root=/r","--http=0.0.0.0:80","--allow-remote=1"],
+     "expect": {"exit":2,"stderr":["exograph: --allow-remote takes no value","","{usage}",""]}
+    },
+    {
+     "run": ["sync","--root","/r","--as","person:a"],
+     "expect": {"exit":2,"stderr":["exograph: --as does not apply to `sync`","","{usage}",""]}
+    },
+    {
+     "run": ["sync","--root","/r","--no-fetch=1"],
+     "expect": {"exit":2,"stderr":["exograph: --no-fetch takes no value","","{usage}",""]}
+    },
+    {
+     "run": ["sync","--root","/r","--no-clients"],
+     "expect": {"exit":2,"stderr":["exograph: --no-clients does not apply to `sync`","","{usage}",""]}
+    },
+    {"run":["sync","--help"],"expect":{"exit":0,"stdout":["{usage}",""]}},
+    {"run":["call","--root","/r"],"expect":{"exit":2,"stderr":["exograph: `call` needs a tool name","","{usage}",""]}},
+    {
+     "run": ["call","--root","/r","a","{}","c"],
+     "expect": {"exit":2,"stderr":["exograph: unexpected argument \"c\"","","{usage}",""]}
+    },
+    {
+     "run": ["call","--root","/r","--repo","x","status"],
+     "expect": {"exit":2,"stderr":["exograph: --repo does not apply to `call`","","{usage}",""]}
+    },
+    {
+     "run": ["call","--root","/r","--http","x","status"],
+     "expect": {"exit":2,"stderr":["exograph: --http does not apply to `call`","","{usage}",""]}
+    },
+    {
+     "run": ["init","--root","/r","--client","vim"],
+     "expect": {
+      "exit": 2,
+      "stderr": [
+       "exograph: unknown client \"vim\"; the clients are claude-code, claude-desktop, cursor, codex",
+       "",
+       "{usage}",
+       ""
+      ]
+     }
+    },
+    {
+     "run": ["init","--root","/r","--client","cursor","--no-clients"],
+     "expect": {"exit":2,"stderr":["exograph: give --client or --no-clients, not both","","{usage}",""]}
+    },
+    {
+     "run": ["init","--root","/r","--no-clients=yes"],
+     "expect": {"exit":2,"stderr":["exograph: --no-clients takes no value","","{usage}",""]}
+    },
+    {
+     "run": ["init","--root","/r","--as","person:a"],
+     "expect": {"exit":2,"stderr":["exograph: --as does not apply to `init`","","{usage}",""]}
+    },
+    {
+     "run": ["init","--root","/r","extra"],
+     "expect": {"exit":2,"stderr":["exograph: unexpected argument \"extra\"","","{usage}",""]}
+    },
+    {"run":["init","--name"],"expect":{"exit":2,"stderr":["exograph: --name needs a value","","{usage}",""]}},
+    {
+     "run": ["serve","--root","{S}/work/none"],
+     "expect": {
+      "exit": 1,
+      "stderr": [
+       "exograph: config: {S}/work/none has no exograph.toml: run `exograph init` to make a root there, or give --root <dir>",
+       ""
+      ]
+     }
+    },
+    {
+     "run": ["credential","list","--root","{S}/work/none"],
+     "expect": {
+      "exit": 1,
+      "stderr": [
+       "exograph: config: {S}/work/none has no exograph.toml: run `exograph init` to make a root there, or give --root <dir>",
+       ""
+      ]
+     }
+    },
+    {
+     "run": ["credential","revoke","--root","{S}/work/none","0123456789ab"],
+     "expect": {
+      "exit": 1,
+      "stderr": [
+       "exograph: config: {S}/work/none has no exograph.toml: run `exograph init` to make a root there, or give --root <dir>",
+       ""
+      ]
+     }
+    },
+    {
+     "run": ["credential","issue","--root","{S}/work/none","--as","person:a","--expires","1h"],
+     "expect": {
+      "exit": 1,
+      "stderr": [
+       "exograph: config: {S}/work/none has no exograph.toml: run `exograph init` to make a root there, or give --root <dir>",
+       ""
+      ]
+     }
+    },
+    {
+     "run": ["call","--root","{S}/work/none","status"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "error": {
+        "code": "internal",
+        "message": "config: {S}/work/none has no exograph.toml: run `exograph init` to make a root there, or give --root <dir>"
+       }
+      },
+      "stderr": [
+       "exograph: config: {S}/work/none has no exograph.toml: run `exograph init` to make a root there, or give --root <dir>",
+       ""
+      ]
+     }
+    },
+    {
+     "run": ["call","--root","{S}/work/none","nosuch","[]"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "error": {
+        "code": "internal",
+        "message": "config: {S}/work/none has no exograph.toml: run `exograph init` to make a root there, or give --root <dir>"
+       }
+      },
+      "stderr": [
+       "exograph: config: {S}/work/none has no exograph.toml: run `exograph init` to make a root there, or give --root <dir>",
+       ""
+      ]
+     }
+    },
+    {
+     "run": ["call","--root","/r","status","{"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "error": {
+        "code": "invalid_argument",
+        "field": "arguments",
+        "message": "arguments: not valid JSON: EOF while parsing an object at line 1 column 1"
+       }
+      },
+      "stderr": ["exograph: arguments: not valid JSON: EOF while parsing an object at line 1 column 1",""]
+     }
+    },
+    {
+     "run": ["call","--root","/r","status","{\"a\":1,}"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "error": {
+        "code": "invalid_argument",
+        "field": "arguments",
+        "message": "arguments: not valid JSON: trailing comma at line 1 column 8"
+       }
+      },
+      "stderr": ["exograph: arguments: not valid JSON: trailing comma at line 1 column 8",""]
+     }
+    },
+    {
+     "run": ["call","--root","/r","status","nul"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "error": {
+        "code": "invalid_argument",
+        "field": "arguments",
+        "message": "arguments: not valid JSON: EOF while parsing a value at line 1 column 3"
+       }
+      },
+      "stderr": ["exograph: arguments: not valid JSON: EOF while parsing a value at line 1 column 3",""]
+     }
+    },
+    {
+     "run": ["call","--root","/r","status","[1 2]"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "error": {
+        "code": "invalid_argument",
+        "field": "arguments",
+        "message": "arguments: not valid JSON: expected `,` or `]` at line 1 column 4"
+       }
+      },
+      "stderr": ["exograph: arguments: not valid JSON: expected `,` or `]` at line 1 column 4",""]
+     }
+    },
+    {
+     "run": ["call","--root","/r","status","\"\\x\""],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "error": {
+        "code": "invalid_argument",
+        "field": "arguments",
+        "message": "arguments: not valid JSON: invalid escape at line 1 column 3"
+       }
+      },
+      "stderr": ["exograph: arguments: not valid JSON: invalid escape at line 1 column 3",""]
+     }
+    },
+    {
+     "run": ["call","--root","/r","status","{} x"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "error": {
+        "code": "invalid_argument",
+        "field": "arguments",
+        "message": "arguments: not valid JSON: trailing characters at line 1 column 4"
+       }
+      },
+      "stderr": ["exograph: arguments: not valid JSON: trailing characters at line 1 column 4",""]
+     }
+    },
+    {
+     "run": ["call","--root","/r","status",""],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "error": {
+        "code": "invalid_argument",
+        "field": "arguments",
+        "message": "arguments: not valid JSON: EOF while parsing a value at line 1 column 0"
+       }
+      },
+      "stderr": ["exograph: arguments: not valid JSON: EOF while parsing a value at line 1 column 0",""]
+     }
+    },
+    {
+     "run": ["call","--root","/r","status","01"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "error": {
+        "code": "invalid_argument",
+        "field": "arguments",
+        "message": "arguments: not valid JSON: invalid number at line 1 column 2"
+       }
+      },
+      "stderr": ["exograph: arguments: not valid JSON: invalid number at line 1 column 2",""]
+     }
+    },
+    {
+     "run": ["call","--root","/r","status","1e999"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "error": {
+        "code": "invalid_argument",
+        "field": "arguments",
+        "message": "arguments: not valid JSON: number out of range at line 1 column 5"
+       }
+      },
+      "stderr": ["exograph: arguments: not valid JSON: number out of range at line 1 column 5",""]
+     }
+    },
+    {"run":["-v"],"expect":{"exit":2,"stderr":["exograph: unknown command \"-v\"","","{usage}",""]}},
+    {"run":["credential","revoke","-h"],"expect":{"exit":0,"stdout":["{usage}",""]}},
+    {
+     "run": ["sync","--root","/r","extra"],
+     "expect": {"exit":2,"stderr":["exograph: unexpected argument \"extra\"","","{usage}",""]}
+    },
+    {
+     "run": ["call","--root","/r","--","status","{}","x"],
+     "expect": {"exit":2,"stderr":["exograph: unexpected argument \"x\"","","{usage}",""]}
+    },
+    {
+     "run": ["call","--root","/r","--agent","a","--as","person:b","status"],
+     "expect": {"exit":2,"stderr":["exograph: give --as or --agent, not both","","{usage}",""]}
+    },
+    {"files":".","expect":{"home/":"","work/":""}}
+   ]
+  },
+  {
+   "name": "the command line of the web UI",
+   "steps": [
+    {
+     "run": ["ui"],
+     "expect": {
+      "exit": 1,
+      "stderr": [
+       "exograph: config: {S}/home/exograph has no exograph.toml: run `exograph init` to make a root there, or give --root <dir>",
+       ""
+      ]
+     }
+    },
+    {"run":["ui","--root"],"expect":{"exit":2,"stderr":["exograph: --root needs a value","","{usage}",""]}},
+    {"run":["ui","--help"],"expect":{"exit":0,"stdout":["{usage}",""]}},
+    {
+     "run": ["ui","--root","/r","--port","x"],
+     "expect": {"exit":2,"stderr":["exograph: --port takes a port number, not \"x\"","","{usage}",""]}
+    },
+    {
+     "run": ["ui","--root","{S}/work/none"],
+     "expect": {
+      "exit": 1,
+      "stderr": [
+       "exograph: config: {S}/work/none has no exograph.toml: run `exograph init` to make a root there, or give --root <dir>",
+       ""
+      ]
+     }
+    },
+    {
+     "run": ["serve","--root","/r","--ui"],
+     "expect": {
+      "exit": 2,
+      "stderr": ["exograph: --ui needs --http; to serve the UI to yourself, run `exograph ui`","","{usage}",""]
+     }
+    },
+    {
+     "run": ["serve","--root","/r","--http","127.0.0.1:0","--ui=1"],
+     "expect": {"exit":2,"stderr":["exograph: --ui takes no value","","{usage}",""]}
+    },
+    {"files":".","expect":{"home/":"","work/":""}}
+   ]
+  }
+ ]
+}

@@ -1,0 +1,6 @@
+schema = 2
+organisation = "studio"
+[people.ren]
+[people.lee]
+[agents.scout]
+owner = "person:lee"

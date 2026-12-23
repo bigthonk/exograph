@@ -31,6 +31,9 @@ pub const SESSION_IDLE: Duration = Duration::from_secs(300);
 pub const MAX_BODY: usize = 4 * 1024 * 1024;
 /// The largest `POST /credential/exchange` body.
 pub const EXCHANGE_BODY_LIMIT: usize = 16 * 1024;
+/// The tool calls that may wait behind the running one in a session over HTTP; one more
+/// is answered `refused` at once.
+pub const MAX_WAITING_CALLS: usize = 32;
 /// How long a stopping server waits for the calls it has.
 pub const CALLS_GRACE: Duration = Duration::from_secs(35);
 
@@ -290,10 +293,10 @@ impl NoRoom {
     pub fn message(self) -> String {
         match self {
             NoRoom::Line(cap) => format!(
-                "this credential, and those exchanged from the same issued credential, have {cap} MCP sessions open, the most they may; end one (DELETE /mcp with its Mcp-Session-Id) or wait until one has had no request for five minutes"
+                "this credential, and those exchanged from the same issued credential, have {cap} sessions open (MCP sessions and the web UI's write sessions together), the most they may; end one (DELETE /mcp with its Mcp-Session-Id) or wait until one has had no request for five minutes"
             ),
             NoRoom::Server(cap) => {
-                format!("the server has {cap} MCP sessions open, the most it serves at once; try again later")
+                format!("the server has {cap} sessions open (MCP sessions and the web UI's write sessions together), the most it serves at once; try again later")
             }
         }
     }

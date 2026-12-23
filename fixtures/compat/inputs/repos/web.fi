@@ -1,0 +1,194 @@
+blob
+mark :1
+data 383
+#!/usr/bin/env node
+const express = require("express");
+const { render } = require("../src/render");
+
+const app = express();
+app.get("/", (req, res) => res.send(render("home")));
+app.get("/reports/:month", showReport);
+app.post("/hooks/ledger", (req, res) => res.sendStatus(204));
+
+function showReport(req, res) {
+  res.send(render("report", req.params.month));
+}
+
+app.listen(3000);
+
+blob
+mark :2
+data 303
+{
+  "name": "@acme/web",
+  "version": "1.4.0",
+  "main": "src/index.ts",
+  "bin": { "acme-web": "bin/serve.js" },
+  "scripts": { "test": "vitest" },
+  "dependencies": {
+    "@acme/ledger-client": "^2.0.0",
+    "express": "4.19.2",
+    "react": "18.3.1"
+  },
+  "devDependencies": { "vitest": "1.6.0" }
+}
+
+blob
+mark :3
+data 609
+export interface Balance {
+  account: string;
+  cents: number;
+}
+
+export type EntryId = string;
+
+export enum Side {
+  Debit = "debit",
+  Credit = "credit",
+}
+
+export class LedgerApi {
+  constructor(private readonly base: string) {}
+
+  async balance(account: string): Promise<Balance> {
+    const answer = await fetch(`${this.base}/api/accounts/${account}/balance`);
+    return answer.json();
+  }
+
+  async post(cents: number, side: Side = Side.Debit): Promise<EntryId> {
+    const answer = await fetch("/api/entries", { method: "POST", body: JSON.stringify({ cents, side }) });
+    return answer.text();
+  }
+}
+
+blob
+mark :4
+data 362
+import { LedgerApi, type Balance } from "./api";
+import * as money from "./lib/money";
+
+export const api = new LedgerApi("http://localhost:8080");
+
+/** Shows one balance as text. */
+export async function show(account: string): Promise<string> {
+  const balance: Balance = await api.balance(account);
+  return money.format(balance.cents);
+}
+
+export default show;
+
+blob
+mark :5
+data 165
+export function format(cents: number): string {
+  return (cents / 100).toFixed(2);
+}
+
+export const parse = (text: string): number => Math.round(Number(text) * 100);
+
+blob
+mark :6
+data 130
+function render(page, detail) {
+  return `<h1>${page}</h1>` + (detail ? `<p>${detail}</p>` : "");
+}
+
+module.exports = { render };
+
+reset refs/heads/main
+commit refs/heads/main
+mark :7
+author Cleo Marsh <cleo@example.test> 1769904000 +0000
+committer Cleo Marsh <cleo@example.test> 1769904000 +0000
+data 20
+Start the web front
+M 100644 :1 bin/serve.js
+M 100644 :2 package.json
+M 100644 :3 src/api.ts
+M 100644 :4 src/index.ts
+M 100644 :5 src/lib/money.ts
+M 100644 :6 src/render.js
+
+blob
+mark :8
+data 311
+import React, { useEffect, useState } from "react";
+import { show } from "./index";
+
+export function BalanceView({ account }: { account: string }) {
+  const [text, setText] = useState("");
+  useEffect(() => {
+    show(account).then(setText);
+  }, [account]);
+  return <span className="balance">{text}</span>;
+}
+
+commit refs/heads/main
+mark :9
+author Cleo Marsh <cleo@example.test> 1770166801 +0000
+committer Cleo Marsh <cleo@example.test> 1770166801 +0000
+data 139
+Show a balance in React
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+from :7
+M 100644 :8 src/BalanceView.tsx
+
+blob
+mark :10
+data 183
+export function format(cents: number): string {
+  return (cents / 100).toFixed(2).replace(".", ",");
+}
+
+export const parse = (text: string): number => Math.round(Number(text) * 100);
+
+commit refs/heads/main
+mark :11
+author Ben Okoro <ben@example.test> 1770429602 +0000
+committer Ben Okoro <ben@example.test> 1770429602 +0000
+data 27
+Write amounts with a comma
+from :9
+M 100644 :10 src/lib/money.ts
+
+blob
+mark :12
+data 85
+on: [push]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: npm test
+
+blob
+mark :13
+data 303
+{
+  "name": "@acme/web",
+  "version": "1.5.0",
+  "main": "src/index.ts",
+  "bin": { "acme-web": "bin/serve.js" },
+  "scripts": { "test": "vitest" },
+  "dependencies": {
+    "@acme/ledger-client": "^2.0.0",
+    "express": "4.19.2",
+    "react": "18.3.1"
+  },
+  "devDependencies": { "vitest": "1.6.0" }
+}
+
+commit refs/heads/main
+mark :14
+author Cleo Marsh <cleo@example.test> 1770692403 +0000
+committer Cleo Marsh <cleo@example.test> 1770692403 +0000
+data 14
+Release 1.5.0
+from :11
+M 100644 :12 .github/workflows/ci.yml
+M 100644 :13 package.json
+

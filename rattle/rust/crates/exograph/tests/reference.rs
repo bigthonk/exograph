@@ -1,98 +1,155 @@
-//! The complete program against the reference binary over one stdio session. Cargo
-//! only: this file is outside `src/`, so the Rattle build never sees it, and it starts
-//! programs. It passes without doing anything when the reference binary
-//! (`<repository>/target/release/exograph`) has not been built.
-//!
-//! Both binaries take the indexer lease of their root and serve as the `indexer`, so
-//! the answers are compared as they are, `server.role` included. (`exo_cli`'s own
-//! comparison runs the skeleton, which never indexes.)
+//! The program against what the original Rust implementation did, as recorded in
+//! `fixtures/compat/` (its README.md). The original is not needed, and a fixture that is
+//! missing fails its test.
 
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::collections::BTreeSet;
+use std::path::Path;
 
-fn reference() -> Option<PathBuf> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../target/release/exograph");
-    if path.is_file() {
-        Some(path)
+use exo_json::Value;
+
+fn check(group: &str) {
+    let program = Path::new(env!("CARGO_BIN_EXE_exograph"));
+    let build = if cfg!(feature = "ui") {
+        exo_compat::Program::Embedded
     } else {
-        eprintln!("skipped: no reference binary at {}", path.display());
-        None
-    }
+        exo_compat::Program::Rewrite
+    };
+    exo_compat::check(program, build, group);
 }
 
-/// Runs `binary`, copied to the same path in a fresh sandbox, with `args` and an empty
-/// environment, a home of its own and nothing on `PATH`; standard output, standard
-/// error and the exit code.
-fn run(binary: &Path, sandbox: &Path, args: &[&str], input: &str) -> (String, String, Option<i32>) {
-    let exe = sandbox.join("x/exograph");
-    let mut child = Command::new(&exe)
-        .args(args)
-        .current_dir(sandbox.join("work"))
-        .env_clear()
-        .env("HOME", sandbox.join("home"))
-        .env("PATH", sandbox.join("emptybin"))
-        .env("USER", "dan")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap_or_else(|e| panic!("start {}: {e}", binary.display()));
-    {
-        use std::io::Write;
-        let mut stdin = child.stdin.take().unwrap();
-        let _ = stdin.write_all(input.as_bytes());
-    }
-    let output = child.wait_with_output().unwrap();
-    (
-        String::from_utf8_lossy(&output.stdout).into_owned(),
-        String::from_utf8_lossy(&output.stderr).into_owned(),
-        output.status.code(),
-    )
+macro_rules! groups {
+    ($($test:ident $group:literal)*) => {
+        /// The groups of fixtures, one test each.
+        const GROUPS: &[&str] = &[$($group),*];
+        $(
+            #[test]
+            fn $test() {
+                check($group);
+            }
+        )*
+    };
 }
 
-/// `init`, then one stdio session; the session's answers as sorted lines, its exit
-/// code and the first line of its standard error.
-fn session(binary: &Path, sandbox: &Path, input: &str) -> (String, Option<i32>, String) {
-    let _ = std::fs::remove_dir_all(sandbox);
-    for dir in ["home", "x", "work", "emptybin"] {
-        std::fs::create_dir_all(sandbox.join(dir)).unwrap();
-    }
-    std::fs::copy(binary, sandbox.join("x/exograph")).unwrap();
-    let (_, err, code) = run(binary, sandbox, &["init", "--root", "r", "--no-clients"], "");
-    assert_eq!(code, Some(0), "{err}");
-    let (out, err, code) =
-        run(binary, sandbox, &["serve", "--root", "r", "--as", "agent:cursor", "--for", "person:dan"], input);
-    // The reference answers a ping while a tool call is still running, so its lines
-    // can come in another order; this build answers in the order asked.
-    let mut lines: Vec<&str> = out.lines().collect();
-    lines.sort();
-    let first = err.lines().next().unwrap_or_default().to_string();
-    (lines.join("\n"), code, first)
+groups! {
+    call "call"
+    credential "credential"
+    http "http"
+    init "init"
+    platform "platform"
+    sources "sources"
+    status "status"
+    stdio "stdio"
+    sync "sync"
+    tools_history "tools-history"
+    tools_links "tools-links"
+    tools_map "tools-map"
+    tools_note_append "tools-note_append"
+    tools_read "tools-read"
+    tools_search "tools-search"
+    tools_status "tools-status"
+    tools_symbol "tools-symbol"
+    ui "ui"
+    usage "usage"
 }
 
 #[test]
-fn a_stdio_session_gives_the_same_answers_as_the_indexer() {
-    let Some(reference) = reference() else {
-        return;
-    };
-    let input = concat!(
-        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}}\n",
-        "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n",
-        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}\n",
-        "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"status\",\"arguments\":{\"verbosity\":\"detailed\"}}}\n",
-        "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"status\",\"arguments\":{\"nope\":1}}}\n",
-        "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"nosuch\",\"arguments\":{}}}\n",
-        "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"ping\"}\n",
+fn every_fixture_is_listed_and_played() {
+    let tested: BTreeSet<String> = GROUPS.iter().map(|g| g.to_string()).collect();
+    let listed: BTreeSet<String> = exo_compat::manifest()
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(tested, listed, "the tests of this file, and manifest.json");
+    let mut there = BTreeSet::new();
+    for entry in std::fs::read_dir(exo_compat::fixtures()).expect("the fixtures") {
+        let name = entry
+            .expect("an entry")
+            .file_name()
+            .into_string()
+            .expect("a name in UTF-8");
+        if let Some(group) = name.strip_suffix(".json") {
+            there.insert(group.to_string());
+        }
+    }
+    assert!(there.remove("manifest") && there.remove("differences"));
+    assert_eq!(
+        there, listed,
+        "the files of fixtures/compat, and manifest.json"
     );
-    let sandbox = std::env::temp_dir().join(format!("exograph-ref-{}-stdio", std::process::id()));
-    std::fs::create_dir_all(&sandbox).unwrap();
-    let sandbox = std::fs::canonicalize(&sandbox).unwrap();
-    let ours = PathBuf::from(env!("CARGO_BIN_EXE_exograph"));
-    let expected = session(&reference, &sandbox, input);
-    let found = session(&ours, &sandbox, input);
-    assert!(expected.0.contains("\"id\":6"), "{}", expected.0);
-    assert!(expected.0.contains("\\\"role\\\":\\\"indexer\\\""), "{}", expected.0);
-    assert_eq!(found, expected);
-    assert_eq!(found.2, format!("exograph: serving {}/work/r as indexer", sandbox.display()));
-    let _ = std::fs::remove_dir_all(&sandbox);
+}
+
+#[test]
+#[should_panic(expected = "nosuch.json cannot be read")]
+fn a_missing_fixture_is_a_failure() {
+    check("nosuch");
+}
+
+/// Every difference `differences.json` lists is marked somewhere, or it says why none
+/// is; and it lists every one that a NOTES.md numbers.
+#[test]
+fn every_documented_difference_is_listed() {
+    let listed = exo_compat::load("differences.json");
+    let listed = listed["differences"].as_object().expect("differences");
+    let mut marked = BTreeSet::new();
+    for group in GROUPS {
+        marks(&exo_compat::load(&format!("{group}.json")), &mut marked);
+    }
+    for (id, difference) in listed.iter() {
+        let kind = difference["kind"].as_str().unwrap_or("");
+        assert!(
+            kind == "deliberate" || (kind == "gap" && difference["issue"].as_i64().is_some()),
+            "{id}: {kind:?}"
+        );
+        let excused = difference["not_recorded"].as_str().is_some();
+        assert!(
+            marked.contains(id) != excused,
+            "{id}: marked in a fixture, or not_recorded, and not both"
+        );
+    }
+    for name in ["exo_cli", "exo_mcp", "exo_tools"] {
+        let notes = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join(name)
+            .join("NOTES.md");
+        let notes =
+            std::fs::read_to_string(&notes).unwrap_or_else(|e| panic!("{}: {e}", notes.display()));
+        let (_, section) = notes
+            .split_once("\n## Deliberate differences")
+            .expect("the section");
+        let section = section.split("\n## ").next().unwrap_or("");
+        let numbered: Vec<&str> = section
+            .lines()
+            .filter_map(|line| line.split_once(". "))
+            .map(|(n, _)| n)
+            .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            .collect();
+        assert!(
+            !numbered.is_empty(),
+            "{name}/NOTES.md numbers its differences"
+        );
+        for n in numbered {
+            assert!(
+                listed.contains_key(&format!("{name}/{n}")),
+                "differences.json has no {name}/{n}"
+            );
+        }
+    }
+}
+
+/// The ids of the differences marked in a fixture.
+fn marks(node: &Value, found: &mut BTreeSet<String>) {
+    match node {
+        Value::Array(items) => items.iter().for_each(|item| marks(item, found)),
+        Value::Object(map) => {
+            for mark in exo_compat::marks(node) {
+                found.extend(mark["why"].as_str().map(str::to_string));
+            }
+            for (key, value) in map.iter() {
+                if !matches!(key, "expect" | "differs") {
+                    marks(value, found);
+                }
+            }
+        }
+        _ => {}
+    }
 }

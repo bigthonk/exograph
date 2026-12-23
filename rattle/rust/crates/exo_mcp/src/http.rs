@@ -4,9 +4,10 @@
 //! [`exo_http::Handler`], [`Hosted`]. See NOTES.md, "HTTP".
 //!
 //! Shared state is behind `std::sync::Mutex`, each lock held for a few lines and never
-//! across a tool call, except a session's own work lock, which is what makes the calls
-//! of one session run one after another.
+//! across a tool call, except the lock of a session's tools, which only the thread of the
+//! session's running call takes ([`Live`]).
 
+use std::collections::VecDeque;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -19,19 +20,23 @@ use exo_json::{ObjectBuilder, Value};
 
 use crate::error::ToolError;
 use crate::http_checks::{self as checks, Answer};
-use crate::jsonrpc::{self, DecodeError, INVALID_REQUEST, Incoming, Outgoing, PARSE_ERROR, Request};
+use crate::jsonrpc::{self, DecodeError, INVALID_REQUEST, Incoming, Outgoing, PARSE_ERROR, Request, RequestId};
 use crate::limits::{
     Attempts, CALLS_GRACE, EXCHANGE_BODY_LIMIT, FAILED_ATTEMPT_WINDOW, Lines, MAX_BODY,
-    MAX_EXCHANGES_PER_WINDOW, MAX_FAILED_ATTEMPTS, MAX_FAILED_PER_SOURCE, MAX_LIVE_EXCHANGED, REFUSAL_FLOOR,
-    SESSION_IDLE, SessionCaps, no_room, whole_seconds,
+    MAX_EXCHANGES_PER_WINDOW, MAX_FAILED_ATTEMPTS, MAX_FAILED_PER_SOURCE, MAX_LIVE_EXCHANGED,
+    MAX_WAITING_CALLS, REFUSAL_FLOOR, SESSION_IDLE, NoRoom, SessionCaps, no_room, whole_seconds,
 };
 use crate::serde_text;
-use crate::session::{self, ServerInfo, Session, Tools};
+use crate::schema::Catalog;
+use crate::session::{self, Begun, ServerInfo, Session, ToolCall, Tools};
 
 pub const MCP_PATH: &str = "/mcp";
 pub const EXCHANGE_PATH: &str = "/credential/exchange";
 /// The reconnection time every event stream announces, in milliseconds.
 pub const RETRY_MS: u64 = 3000;
+
+/// What a request gets, with status 503, once the server is stopping.
+const STOPPING: &str = "the server is stopping";
 
 /// What the transport needs from the server around it. One value serves every
 /// connection, from many threads.
@@ -51,6 +56,11 @@ pub trait Host: Send + Sync + 'static {
     fn org(&self) -> Result<Org, String>;
     /// The tools of one new session.
     fn open(&self) -> Self::Tools;
+    /// Open UI write sessions in the given credential line and in total.
+    /// Called under the MCP session lock, also held while a write session opens.
+    fn write_sessions(&self, _line: &str) -> (usize, usize) {
+        (0, 0)
+    }
     /// One line for the operator's log.
     fn log(&self, _line: &str) {}
     /// An error text as a client may see it: the reference takes the root's path out.
@@ -108,36 +118,117 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 // Sessions
 // ---------------------------------------------------------------------------
 
-/// What a session's requests take turns on.
-struct Work<T> {
-    state: Session,
-    tools: T,
-}
-
+/// What the requests of a session share, under one lock.
 #[derive(Default)]
 struct Signal {
     closed: bool,
-    /// Requests admitted and not yet answered.
-    calls: usize,
     /// Request streams opened so far: the next one's number.
     streams: u64,
-    /// The answers of the last request streams, for a client that lost its stream and
-    /// asks again with `Last-Event-ID`.
-    done: Vec<Done>,
+    /// The requests that are not answered yet, and the last answered ones, for a client
+    /// that lost its stream and asks again with `Last-Event-ID`.
+    asked: Vec<Arc<Asked>>,
+    /// The client ended the session: it takes no more requests.
+    deleted: bool,
+    /// When a call last ended.
+    last_call: Option<Instant>,
+    /// Whether a call has its turn.
+    running: bool,
+    /// The calls behind it, in the order they came.
+    waiting: VecDeque<Turn>,
 }
 
-/// One finished request stream.
-struct Done {
+impl Signal {
+    /// Ends a request, with an answer or, for a cancelled one, without. The first end
+    /// counts.
+    fn end(&mut self, number: u64, answer: Option<String>) {
+        let now = Instant::now();
+        for asked in &self.asked {
+            if asked.number == number {
+                let mut part = lock(&asked.part);
+                if part.ended.is_none() {
+                    part.ended = Some(Ended { answer, at: now });
+                    part.in_flight = None;
+                }
+                break;
+            }
+        }
+        // A stream still reading an answer dropped here has its own hold on it.
+        self.asked.retain(|asked| match &lock(&asked.part).ended {
+            Some(ended) => now.saturating_duration_since(ended.at) < REPLAY_FOR,
+            None => true,
+        });
+        loop {
+            let mut ended_requests = 0usize;
+            let mut oldest: Option<(usize, Instant)> = None;
+            for (index, asked) in self.asked.iter().enumerate() {
+                if let Some(ended) = &lock(&asked.part).ended {
+                    ended_requests = ended_requests.saturating_add(1);
+                    let older = match oldest {
+                        Some((_, at)) => ended.at < at,
+                        None => true,
+                    };
+                    if older {
+                        oldest = Some((index, ended.at));
+                    }
+                }
+            }
+            match oldest {
+                Some((index, _)) if ended_requests > REPLAY_KEEPS => {
+                    self.asked.remove(index);
+                }
+                _ => break,
+            }
+        }
+    }
+
+    /// Whether a request of the session is not answered, or a call still runs.
+    fn is_busy(&self) -> bool {
+        self.running || self.asked.iter().any(|asked| lock(&asked.part).ended.is_none())
+    }
+}
+
+/// A request of a session: what its stream waits for.
+struct Asked {
+    /// The stream's number in the session.
     number: u64,
-    answer: String,
+    id: RequestId,
+    // Only an explicit cancellation withdraws a call from shared admission.
+    // A lost stream or a deleted session still lets it run.
+    cancelled: AtomicBool,
+    part: Mutex<Part>,
+}
+
+struct Part {
+    /// Which stream gets the answer: a resumed one takes the place of the one before.
+    reader: u64,
+    ended: Option<Ended>,
+    /// For a stream that resumes it: a stop waits for that one's answer too. Until the
+    /// request has ended.
+    in_flight: Option<Arc<InFlight>>,
+}
+
+struct Ended {
+    /// `None` for a request that was cancelled.
+    answer: Option<String>,
     at: Instant,
+}
+
+/// A tool call that waits for its turn in its session.
+struct Turn {
+    asked: Arc<Asked>,
+    call: ToolCall,
+    caller: Caller,
+    /// Shared with the call's stream, so that a stop waits for a call whose client is
+    /// gone, and counts it once.
+    _in_flight: Arc<InFlight>,
 }
 
 /// How long a finished stream's answer can be asked for again, as in rmcp.
 pub const REPLAY_FOR: Duration = Duration::from_secs(60);
-/// How many finished streams a session remembers. rmcp has no such cap; an answer
-/// can be 256 KiB, so this one keeps a session's memory bounded.
-pub const REPLAY_KEEPS: usize = 32;
+/// How many finished streams a session remembers: a full queue and the call before it.
+/// rmcp has no such cap; an answer can be 256 KiB, so this one keeps a session's memory
+/// bounded.
+pub const REPLAY_KEEPS: usize = 33;
 
 /// An SSE event id of rmcp's: `index`, or `index/stream`.
 pub fn parse_event_id(text: &str) -> Option<(usize, Option<u64>)> {
@@ -151,9 +242,17 @@ pub fn parse_event_id(text: &str) -> Option<(usize, Option<u64>)> {
     }
 }
 
-/// One live session, shared by the table and by the streams that serve it.
+/// One live session, shared by the table, by the streams that serve it and by the thread
+/// of its running call.
+///
+/// Its calls run one at a time, each on a thread of its own: so a `ping` is answered
+/// while one runs, a call that is cancelled ends its stream at once, and a call whose
+/// client is gone runs all the same.
 struct Live<T> {
-    work: Mutex<Work<T>>,
+    state: Mutex<Session>,
+    /// Taken by the call whose turn it is, and by nothing else.
+    tools: Mutex<T>,
+    catalog: Arc<Catalog>,
     signal: Mutex<Signal>,
     changed: Condvar,
 }
@@ -163,6 +262,97 @@ impl<T> Live<T> {
         lock(&self.signal).closed = true;
         self.changed.notify_all();
     }
+
+    /// The client ended the session. The streams of its requests end without an answer,
+    /// as nobody can ask for one any more; its calls keep their turns, as the reference's do.
+    fn delete(&self) {
+        {
+            let mut signal = lock(&self.signal);
+            signal.closed = true;
+            signal.deleted = true;
+            let numbers: Vec<u64> = signal.asked.iter().map(|asked| asked.number).collect();
+            for number in numbers {
+                signal.end(number, None);
+            }
+        }
+        self.changed.notify_all();
+    }
+
+    /// The client cancelled its request `id` (`notifications/cancelled`): its stream ends
+    /// without an answer, and a call that waits leaves the queue. One that runs is not
+    /// interrupted.
+    fn cancel(&self, id: &RequestId, gate: &Gate) {
+        {
+            let mut signal = lock(&self.signal);
+            // Of requests with one id, which a client must not send, the last one counts.
+            let number = match signal.asked.iter().rev().find(|asked| asked.id == *id) {
+                Some(asked) if lock(&asked.part).ended.is_none() => {
+                    if !gate.try_cancel(&asked.cancelled) {
+                        return;
+                    }
+                    asked.number
+                }
+                _ => return,
+            };
+            signal.end(number, None);
+            signal.waiting.retain(|turn| turn.asked.number != number);
+        }
+        self.changed.notify_all();
+    }
+}
+
+/// The turn of one call. Dropping it answers the call and gives the turn to the next one.
+/// A call can have no answer if it was cancelled, its tool panicked or no thread
+/// could be started for it.
+struct Running<T: Tools + Send + 'static> {
+    live: Arc<Live<T>>,
+    turn: Turn,
+    answer: Option<Outgoing>,
+}
+
+impl<T: Tools + Send + 'static> Running<T> {
+    fn run(&mut self) {
+        let Turn { call, caller, asked, .. } = &self.turn;
+        self.answer = lock(&self.live.tools).with_http_admission(&call.name, &asked.cancelled, |tools| {
+            let client = call.announce(&mut lock(&self.live.state));
+            call.run(client.as_ref(), Some(caller), tools)
+        });
+    }
+}
+
+impl<T: Tools + Send + 'static> Drop for Running<T> {
+    fn drop(&mut self) {
+        let answer = match self.answer.take() {
+            Some(answer) => answer,
+            None => self.turn.call.answer(Err(ToolError::internal("the call did not finish"))),
+        };
+        next_turn(&self.live, self.turn.asked.number, &answer);
+    }
+}
+
+/// Ends the call `number`, which had its turn, and gives the turn to the first waiting
+/// one, on a thread of its own; without one, the session is idle. Under one lock, so a
+/// client that has read an answer finds its place in the queue free.
+fn next_turn<T: Tools + Send + 'static>(live: &Arc<Live<T>>, number: u64, answer: &Outgoing) {
+    let next = {
+        let mut signal = lock(&live.signal);
+        signal.end(number, Some(answer.to_json()));
+        signal.last_call = Some(Instant::now());
+        let next = signal.waiting.pop_front();
+        signal.running = next.is_some();
+        next
+    };
+    live.changed.notify_all();
+    if let Some(turn) = next {
+        start(live, turn);
+    }
+}
+
+/// Runs the call whose turn it is on a thread of its own.
+fn start<T: Tools + Send + 'static>(live: &Arc<Live<T>>, turn: Turn) {
+    let mut running = Running { live: live.clone(), turn, answer: None };
+    // A thread that cannot be started drops the closure, and `running` with it.
+    let _ = std::thread::Builder::new().name("exograph-call".to_string()).spawn(move || running.run());
 }
 
 struct Entry<T> {
@@ -172,61 +362,105 @@ struct Entry<T> {
     /// The issued credential at the top of that one's line.
     line: String,
     last_seen: Instant,
+    /// The client ended it. It keeps its place among the sessions until its calls are
+    /// over, so that ending sessions does not make room for ever more calls.
+    deleted: bool,
     live: Arc<Live<T>>,
 }
 
-/// Calls in flight on the whole server, for a stop that waits for them.
+/// Requests in flight on the whole server, for a stop that waits for them.
 #[derive(Default)]
 struct Gate {
-    calls: Mutex<usize>,
+    passing: Mutex<Passing>,
     idle: Condvar,
 }
 
-/// One call in flight; gives its place back when dropped.
+impl Gate {
+    // A cancellation POST may itself have entered before shutdown. Decide
+    // when it reaches the call, under the same lock that closes admission.
+    // Release that lock before ending the stream can drop an InFlight.
+    fn try_cancel(&self, cancelled: &AtomicBool) -> bool {
+        let passing = lock(&self.passing);
+        if passing.closed {
+            return false;
+        }
+        cancelled.store(true, Ordering::Release);
+        true
+    }
+
+    fn close(&self, stopping: &AtomicBool) {
+        let mut passing = lock(&self.passing);
+        passing.closed = true;
+        stopping.store(true, Ordering::SeqCst);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn an_in_flight_cancel_must_reach_the_call_before_shutdown() {
+    let gate = Arc::new(Gate::default());
+    let _notification = InFlight::enter(&gate, false).unwrap();
+    let early = AtomicBool::new(false);
+    let late = AtomicBool::new(false);
+    assert!(gate.try_cancel(&early));
+    gate.close(&AtomicBool::new(false));
+    assert!(!gate.try_cancel(&late));
+    assert!(early.load(Ordering::Acquire));
+    assert!(!late.load(Ordering::Acquire));
+}
+
+#[derive(Default)]
+struct Passing {
+    in_flight: usize,
+    /// How many of them are tool calls: what a stop says it waits for.
+    calls: usize,
+    /// Set when the server stops: no request is counted, or served, after it. It is
+    /// under the lock of the count, so none slips in behind a stop that saw 0.
+    closed: bool,
+}
+
+/// One request in flight, from when it is handled; gives its place back when dropped.
+/// The stream that answers a request holds it until its end is written, but for the one
+/// that answers `initialize`.
 struct InFlight {
     gate: Arc<Gate>,
+    is_call: bool,
 }
 
 impl InFlight {
-    fn new(gate: &Arc<Gate>) -> InFlight {
-        let mut calls = lock(&gate.calls);
-        *calls = calls.saturating_add(1);
-        InFlight { gate: gate.clone() }
+    /// `None` once the server is stopping.
+    fn enter(gate: &Arc<Gate>, is_call: bool) -> Option<InFlight> {
+        let mut passing = lock(&gate.passing);
+        if passing.closed {
+            return None;
+        }
+        passing.in_flight = passing.in_flight.saturating_add(1);
+        if is_call {
+            passing.calls = passing.calls.saturating_add(1);
+        }
+        Some(InFlight { gate: gate.clone(), is_call })
     }
 }
 
 impl Drop for InFlight {
     fn drop(&mut self) {
-        let mut calls = lock(&self.gate.calls);
-        *calls = calls.saturating_sub(1);
-        if *calls == 0 {
+        let mut passing = lock(&self.gate.passing);
+        passing.in_flight = passing.in_flight.saturating_sub(1);
+        if self.is_call {
+            passing.calls = passing.calls.saturating_sub(1);
+        }
+        if passing.in_flight == 0 {
             self.gate.idle.notify_all();
         }
-    }
-}
-
-/// A request of a session, waiting for its turn on the connection's thread.
-struct Call<T> {
-    live: Arc<Live<T>>,
-    message: Incoming,
-    caller: Caller,
-    /// The stream's number in its session.
-    number: u64,
-    _in_flight: InFlight,
-}
-
-impl<T> Drop for Call<T> {
-    fn drop(&mut self) {
-        let mut signal = lock(&self.live.signal);
-        signal.calls = signal.calls.saturating_sub(1);
     }
 }
 
 enum Kind<T> {
     /// Events already made, last first.
     Fixed(Vec<Event>),
-    /// The priming event, then the answer of a call that runs when it is asked for.
-    Call { priming: Option<Event>, call: Option<Call<T>> },
+    /// The priming event, then the answer of a request when there is one: with `answer`
+    /// false, only the wait for it.
+    Answer { priming: Option<Event>, answer: bool, asked: Arc<Asked>, reader: u64, live: Arc<Live<T>> },
     /// The standing `GET` stream: a priming event, then nothing until the session ends.
     Standing { priming: Option<Event>, live: Arc<Live<T>> },
 }
@@ -234,15 +468,120 @@ enum Kind<T> {
 /// The event stream of one response.
 pub struct Stream<T: Tools> {
     kind: Kind<T>,
+    /// The request the stream answers. The transport drops a stream when it has written
+    /// its end, so a stopping server waits for the answer to be written too.
+    _in_flight: Option<Arc<InFlight>>,
 }
 
-fn priming(id: &str) -> Event {
-    Event { event: None, data: Some(String::new()), id: Some(id.to_string()), retry: Some(RETRY_MS) }
+pub(crate) fn priming(id: &str) -> Event {
+    Event { comment: None, event: None, data: Some(String::new()), id: Some(id.to_string()), retry: Some(RETRY_MS) }
+}
+
+fn answer_event(text: &str, number: u64) -> Event {
+    Event { comment: None, event: None, data: Some(text.to_string()), id: Some(format!("1/{number}")), retry: None }
 }
 
 fn fixed<T: Tools>(mut events: Vec<Event>) -> Stream<T> {
     events.reverse();
-    Stream { kind: Kind::Fixed(events) }
+    Stream { kind: Kind::Fixed(events), _in_flight: None }
+}
+
+/// Puts a request to its session: a tool call into the queue, or straight to its turn;
+/// any other is answered now. The stream that gives the answer, or `None` when the session
+/// has just been deleted.
+fn ask<T: Tools + Send + 'static>(
+    live: &Arc<Live<T>>,
+    request: Request,
+    caller: Caller,
+    in_flight: InFlight,
+) -> Option<Stream<T>> {
+    let in_flight = Arc::new(in_flight);
+    let id = request.id.clone();
+    let begun = {
+        let mut state = lock(&live.state);
+        let (next, call, answer) = match session::begin(state.clone(), Incoming::Request(request), &live.catalog) {
+            Begun::Done(step) => (step.state, None, step.out.into_iter().next()),
+            Begun::Call(next, call) => (next, Some(call), None),
+        };
+        *state = next;
+        (call, answer)
+    };
+    let (call, mut answer) = begun;
+    let mut first = None;
+    let mut queued = false;
+    let asked = {
+        let mut signal = lock(&live.signal);
+        if signal.deleted {
+            return None;
+        }
+        let number = signal.streams;
+        signal.streams = signal.streams.saturating_add(1);
+        let asked = Arc::new(Asked {
+            number, id, cancelled: AtomicBool::new(false),
+            part: Mutex::new(Part { reader: 0, ended: None, in_flight: Some(in_flight.clone()) }),
+        });
+        signal.asked.push(asked.clone());
+        match call {
+            Some(call) if signal.running && signal.waiting.len() >= MAX_WAITING_CALLS => {
+                answer = Some(call.answer(Err(session_busy())));
+            }
+            Some(call) => {
+                let turn = Turn { asked: asked.clone(), call, caller, _in_flight: in_flight.clone() };
+                if signal.running {
+                    signal.waiting.push_back(turn);
+                } else {
+                    signal.running = true;
+                    first = Some(turn);
+                }
+                queued = true;
+            }
+            None => {}
+        }
+        if !queued {
+            signal.end(number, answer.map(|answer| answer.to_json()));
+        }
+        asked
+    };
+    if let Some(turn) = first {
+        start(live, turn);
+    }
+    let priming = Some(priming(&format!("0/{}", asked.number)));
+    let kind = Kind::Answer { priming, answer: true, asked, reader: 0, live: live.clone() };
+    Some(Stream { kind, _in_flight: Some(in_flight) })
+}
+
+/// The answer to a call of a session that has [`MAX_WAITING_CALLS`] waiting already.
+fn session_busy() -> ToolError {
+    ToolError::refused(&format!(
+        "this session already has {MAX_WAITING_CALLS} tool calls waiting behind the one running; send this call again once one of them has been answered"
+    ))
+}
+
+/// The stream of request `number` again, from its event `index` on: it takes the place of
+/// the stream that waits for the answer now. `None` when the request is not kept.
+fn resumed<T: Tools>(live: &Arc<Live<T>>, index: usize, number: u64) -> Option<Stream<T>> {
+    let (asked, reader, in_flight) = {
+        let signal = lock(&live.signal);
+        let asked = signal.asked.iter().find(|asked| asked.number == number)?.clone();
+        let mut part = lock(&asked.part);
+        match &part.ended {
+            Some(ended) if ended.at.elapsed() >= REPLAY_FOR => return None,
+            Some(_) => {}
+            None => part.reader = part.reader.saturating_add(1),
+        }
+        let (reader, in_flight) = (part.reader, part.in_flight.clone());
+        drop(part);
+        (asked, reader, in_flight)
+    };
+    live.changed.notify_all();
+    let first = if index == 0 { Some(priming(&format!("0/{number}"))) } else { None };
+    let kind = Kind::Answer { priming: first, answer: index <= 1, asked, reader, live: live.clone() };
+    Some(Stream { kind, _in_flight: in_flight })
+}
+
+/// The standing `GET` stream. It is no request in flight: a stop ends it.
+fn standing<T: Tools>(priming: Option<Event>, live: Arc<Live<T>>) -> Stream<T> {
+    Stream { kind: Kind::Standing { priming, live }, _in_flight: None }
 }
 
 impl<T: Tools> EventStream for Stream<T> {
@@ -252,40 +591,37 @@ impl<T: Tools> EventStream for Stream<T> {
                 Some(event) => Next::Event(event),
                 None => Next::End,
             },
-            Kind::Call { priming, call } => {
+            Kind::Answer { priming, answer, asked, reader, live } => {
                 if let Some(event) = priming.take() {
                     return Next::Event(event);
                 }
-                let Some(call) = call.take() else {
-                    return Next::End;
-                };
-                let answer = {
-                    let mut work = lock(&call.live.work);
-                    let state = work.state.clone();
-                    let step = session::handle(state, call.message.clone(), Some(&call.caller), &mut work.tools);
-                    work.state = step.state;
-                    step.out.into_iter().next()
-                };
-                match answer {
-                    Some(answer) => {
-                        let text = answer.to_json();
-                        let now = Instant::now();
-                        {
-                            let mut signal = lock(&call.live.signal);
-                            signal.done.retain(|done| now.saturating_duration_since(done.at) < REPLAY_FOR);
-                            if signal.done.len() >= REPLAY_KEEPS {
-                                signal.done.remove(0);
-                            }
-                            signal.done.push(Done { number: call.number, answer: text.clone(), at: now });
+                let started = Instant::now();
+                let mut signal = lock(&live.signal);
+                loop {
+                    {
+                        let part = lock(&asked.part);
+                        if part.reader != *reader {
+                            return Next::End;
                         }
-                        Next::Event(Event {
-                            event: None,
-                            data: Some(text),
-                            id: Some(format!("1/{}", call.number)),
-                            retry: None,
-                        })
+                        if let Some(ended) = &part.ended {
+                            return match &ended.answer {
+                                Some(text) if *answer => {
+                                    *answer = false;
+                                    Next::Event(answer_event(text, asked.number))
+                                }
+                                _ => Next::End,
+                            };
+                        }
                     }
-                    None => Next::End,
+                    // Other requests of the session wake it too.
+                    let left = wait.saturating_sub(started.elapsed());
+                    if left.is_zero() {
+                        return Next::Idle;
+                    }
+                    signal = match live.changed.wait_timeout(signal, left) {
+                        Ok((signal, _)) => signal,
+                        Err(poisoned) => poisoned.into_inner().0,
+                    };
                 }
             }
             Kind::Standing { priming, live } => {
@@ -530,6 +866,10 @@ impl<H: Host> Hosted<H> {
         hosted
     }
 
+    pub fn hosts(&self) -> &[AllowedHost] {
+        &self.settings.hosts
+    }
+
     pub fn host(&self) -> &H {
         &self.host
     }
@@ -572,36 +912,55 @@ impl<H: Host> Hosted<H> {
 
     /// From now on every request is answered `503`, and standing streams end.
     pub fn begin_stop(&self) {
-        self.stopping.store(true, Ordering::SeqCst);
+        self.gate.close(&self.stopping);
         for entry in lock(&self.sessions).iter() {
             entry.live.close();
         }
     }
 
-    /// Waits until no call is in flight, at most `grace`. True when none is left.
+    /// Waits until no request is in flight, at most `grace`. True when none is left.
     pub fn wait_idle(&self, grace: Duration) -> bool {
         let started = Instant::now();
-        let mut calls = lock(&self.gate.calls);
+        let mut passing = lock(&self.gate.passing);
         loop {
-            if *calls == 0 {
+            if passing.in_flight == 0 {
                 return true;
             }
             let left = grace.saturating_sub(started.elapsed());
             if left.is_zero() {
                 return false;
             }
-            calls = match self.gate.idle.wait_timeout(calls, left) {
-                Ok((calls, _)) => calls,
+            passing = match self.gate.idle.wait_timeout(passing, left) {
+                Ok((passing, _)) => passing,
                 Err(poisoned) => poisoned.into_inner().0,
             };
         }
     }
 
     /// Stops as the reference does: refuse new requests, wait for the calls in flight
-    /// for [`CALLS_GRACE`], then end the accept loop. True when every call finished.
+    /// for [`CALLS_GRACE`], then end the accept loop. True when every request counted
+    /// was over in time.
     pub fn shutdown(&self, stopper: &exo_http::Stopper) -> bool {
+        self.shutdown_within(stopper, CALLS_GRACE)
+    }
+
+    /// [`Hosted::shutdown`] with another grace.
+    pub fn shutdown_within(&self, stopper: &exo_http::Stopper, grace: Duration) -> bool {
         self.begin_stop();
-        let finished = self.wait_idle(CALLS_GRACE);
+        let running = lock(&self.gate.passing).calls;
+        if running > 0 {
+            self.host.log(&format!(
+                "waiting up to {} seconds for {running} running tool call(s) to finish",
+                grace.as_secs()
+            ));
+        }
+        let finished = self.wait_idle(grace);
+        let left = lock(&self.gate.passing).calls;
+        if left > 0 {
+            self.host.log(&format!(
+                "{left} tool call(s) still running; a write among them that has not begun will not be made"
+            ));
+        }
         stopper.stop();
         finished
     }
@@ -615,13 +974,13 @@ impl<H: Host> Hosted<H> {
 
     /// Refuses a request whose token was not accepted: counts it, waits out the floor,
     /// and answers `429` when the key was already locked, else `401`.
-    fn refuse(
+    fn refuse<S>(
         &self,
         source: Option<&str>,
         presented: Option<&str>,
         locked: Option<Duration>,
         started: Instant,
-    ) -> Answered<H> {
+    ) -> Response<S> {
         let seconds = self.settings.window.as_secs();
         if let Some(source) = source {
             if lock(&self.by_source).failed(source, started) {
@@ -656,8 +1015,16 @@ impl<H: Host> Hosted<H> {
     fn sweep(&self, sessions: &mut Vec<Entry<H::Tools>>, now: Instant) {
         let idle = self.settings.session_idle;
         sessions.retain(|entry| {
-            let quiet = now.saturating_duration_since(entry.last_seen) >= idle;
-            if quiet && lock(&entry.live.signal).calls == 0 {
+            let signal = lock(&entry.live.signal);
+            // The end of a call counts as use: its client may still ask for the answer.
+            let last = match signal.last_call {
+                Some(ended) if ended > entry.last_seen => ended,
+                _ => entry.last_seen,
+            };
+            let quiet = entry.deleted || now.saturating_duration_since(last) >= idle;
+            let over = quiet && !signal.is_busy();
+            drop(signal);
+            if over {
                 entry.live.close();
                 return false;
             }
@@ -671,7 +1038,7 @@ impl<H: Host> Hosted<H> {
         let mut sessions = lock(&self.sessions);
         self.sweep(&mut sessions, now);
         for entry in sessions.iter_mut() {
-            if entry.id == id {
+            if entry.id == id && !entry.deleted {
                 if entry.credential != credential {
                     return None;
                 }
@@ -682,9 +1049,87 @@ impl<H: Host> Hosted<H> {
         None
     }
 
-    fn room_refusal(&self, sessions: &[Entry<H::Tools>], line: &str) -> Option<Answered<H>> {
+    /// Common authentication and failed-attempt budget of the hosted transports.
+    /// The caller still has to check Host and the Origin policy of its route.
+    pub fn authenticate<S>(&self, head: &Head, peer: SocketAddr) -> Result<(Credential, String, Org, i64), Response<S>> {
+        if self.stopping.load(Ordering::SeqCst) {
+            return Err(Response::text(503, STOPPING));
+        }
+        let started = Instant::now();
+        let now = self.host.now();
+        let source = policy::source_of(peer.ip()).name();
+        let token = policy::bearer(head);
+        let presented = match token.and_then(exo_access::token::token_id) {
+            Some(id) => Some(format!("{source} {id}")),
+            None => None,
+        };
+        let mut locked = None;
+        if token.is_some() {
+            locked = lock(&self.by_source).blocked(&source, started);
+            if locked.is_none() {
+                if let Some(key) = &presented {
+                    locked = lock(&self.attempts).blocked(key, started);
+                }
+            }
+        }
+        let checked = match token {
+            Some(token) => credential::authenticate_line(&self.host.store(), token, now),
+            None => None,
+        };
+        let Some((credential, top)) = checked else {
+            let source = if token.is_some() { Some(source.as_str()) } else { None };
+            return Err(self.refuse(source, presented.as_deref(), locked, started));
+        };
+        let org = match self.host.org() {
+            Ok(org) => org,
+            Err(why) => {
+                self.host.log(&format!("cannot read exograph.toml, refusing requests: {why}"));
+                return Err(error_json(
+                    503,
+                    &ToolError::internal("the server's config cannot be read"),
+                ));
+            }
+        };
+        if reach(&org, &credential.chain).is_err() {
+            return Err(self.refuse(Some(&source), presented.as_deref(), locked, started));
+        }
+        if let Some(key) = &presented {
+            lock(&self.attempts).succeeded(key);
+        }
+        Ok((credential, top, org, now))
+    }
+
+    /// The Inspector also checks this before serving static assets.
+    pub fn is_stopping(&self) -> bool {
+        self.stopping.load(Ordering::SeqCst)
+    }
+
+    /// Count an API call in the same shutdown grace period as MCP.
+    pub fn during_call<S>(&self, run: impl FnOnce() -> Response<S>) -> Response<S> {
+        let Some(_call) = InFlight::enter(&self.gate, true) else {
+            return Response::text(503, STOPPING);
+        };
+        run()
+    }
+
+    /// The same admission lock for both ways to acquire a session slot.
+    pub fn open_write_session<T>(&self, line: &str, open: impl FnOnce() -> T) -> Result<T, NoRoom> {
+        let mut sessions = lock(&self.sessions);
+        self.sweep(&mut sessions, Instant::now());
+        match self.full(&sessions, line) {
+            Some(reason) => Err(reason),
+            None => Ok(open()),
+        }
+    }
+
+    fn full(&self, sessions: &[Entry<H::Tools>], line: &str) -> Option<NoRoom> {
         let mine = sessions.iter().filter(|entry| entry.line == line).count();
-        let refusal = no_room(mine, sessions.len(), self.settings.caps)?;
+        let (writes, total) = self.host.write_sessions(line);
+        no_room(mine + writes, sessions.len() + total, self.settings.caps)
+    }
+
+    fn room_refusal<S>(&self, sessions: &[Entry<H::Tools>], line: &str) -> Option<Response<S>> {
+        let refusal = self.full(sessions, line)?;
         Some(error_json(refusal.status(), &ToolError::refused(&refusal.message())))
     }
 
@@ -746,35 +1191,18 @@ impl<H: Host> Hosted<H> {
             return Err(checks::session_id_required());
         };
         let Some(last) = head.headers.get_str(checks::LAST_EVENT_ID_HEADER) else {
-            return Ok(Response::events(Stream { kind: Kind::Standing { priming: Some(priming("0")), live } }));
+            return Ok(Response::events(standing(Some(priming("0")), live)));
         };
         match parse_event_id(last) {
             // The standing stream again; it has sent nothing but its first event.
-            Some((_, None)) => Ok(Response::events(Stream { kind: Kind::Standing { priming: None, live } })),
-            // A request's stream: what it sent from event `index` on, as rmcp replays
-            // it (which includes the event the client names), if it is still kept.
-            Some((index, Some(number))) => {
-                let now = Instant::now();
-                let mut events = Vec::new();
-                let signal = lock(&live.signal);
-                for done in &signal.done {
-                    if done.number == number && now.saturating_duration_since(done.at) < REPLAY_FOR {
-                        let both = [
-                            priming(&format!("0/{number}")),
-                            Event {
-                                event: None,
-                                data: Some(done.answer.clone()),
-                                id: Some(format!("1/{number}")),
-                                retry: None,
-                            },
-                        ];
-                        for event in both.into_iter().skip(index) {
-                            events.push(event);
-                        }
-                    }
-                }
-                Ok(Response::events(fixed(events)))
-            }
+            Some((_, None)) => Ok(Response::events(standing(None, live))),
+            // A request's stream: what it sent from event `index` on, as rmcp replays it
+            // (which includes the event the client names), if it is still kept, and the
+            // answer when it comes for one that is not answered yet.
+            Some((index, Some(number))) => Ok(Response::events(match resumed(&live, index, number) {
+                Some(stream) => stream,
+                None => fixed(Vec::new()),
+            })),
             None => Ok(Response::events(fixed(Vec::new()))),
         }
     }
@@ -792,8 +1220,15 @@ impl<H: Host> Hosted<H> {
         let (Some(id), Some(live)) = (session, live) else {
             return Err(checks::session_id_required());
         };
-        live.close();
-        lock(&self.sessions).retain(|entry| entry.id != id);
+        live.delete();
+        let mut sessions = lock(&self.sessions);
+        for entry in sessions.iter_mut() {
+            if entry.id == id {
+                entry.deleted = true;
+            }
+        }
+        self.sweep(&mut sessions, Instant::now());
+        drop(sessions);
         Ok(Response::new(202))
     }
 
@@ -830,14 +1265,22 @@ impl<H: Host> Hosted<H> {
             }
         };
         let caller = ticket.credential.caller();
-        let _in_flight = InFlight::new(&self.gate);
+        // A stop that began since `admit` waits for the requests counted before it and
+        // for no other, so this one is not served.
+        let is_call = match &message {
+            Incoming::Request(request) => request.method == "tools/call",
+            _ => false,
+        };
+        let Some(in_flight) = InFlight::enter(&self.gate, is_call) else {
+            return Ok(Response::text(503, STOPPING));
+        };
         let per_request = checks::has_per_request_version(Some(&message));
         if !checks::is_legacy_request(Some(&message), head)? {
             checks::validate_version_header(head, per_request)?;
             checks::validate_standard_headers(head, &message)?;
             checks::validate_request_meta_version(head, &message)?;
             return match message {
-                Incoming::Request(request) => Ok(self.direct(request, head, &caller)),
+                Incoming::Request(request) => Ok(self.direct(request, head, &caller, in_flight)),
                 Incoming::Notification(_) => Ok(Response::new(202)),
                 Incoming::Response { .. } | Incoming::Error { .. } => Err(Answer::Rpc {
                     status: 400,
@@ -856,29 +1299,16 @@ impl<H: Host> Hosted<H> {
             checks::validate_version_header(head, per_request)?;
             checks::validate_request_meta_version(head, &message)?;
             checks::validate_standard_headers(head, &message)?;
-            if let Incoming::Request(_) = &message {
-                let number = {
-                    let mut signal = lock(&live.signal);
-                    let number = signal.streams;
-                    signal.streams = signal.streams.saturating_add(1);
-                    signal.calls = signal.calls.saturating_add(1);
-                    number
-                };
-                let call = Call {
-                    live,
-                    message,
-                    caller,
-                    number,
-                    _in_flight: InFlight::new(&self.gate),
-                };
-                let kind = Kind::Call { priming: Some(priming(&format!("0/{number}"))), call: Some(call) };
-                return Ok(Response::events(Stream { kind }));
-            }
-            let mut work = lock(&live.work);
-            let state = work.state.clone();
-            let step = session::handle(state, message, Some(&caller), &mut work.tools);
-            work.state = step.state;
-            return Ok(Response::new(202));
+            let Incoming::Request(request) = message else {
+                if let Some(id) = session::cancels(&message) {
+                    live.cancel(&id, &self.gate);
+                }
+                return Ok(Response::new(202));
+            };
+            return match ask(&live, request, caller, in_flight) {
+                Some(events) => Ok(Response::events(events)),
+                None => Err(checks::session_not_found()),
+            };
         }
         let Incoming::Request(request) = message else {
             checks::validate_standard_headers(head, &message)?;
@@ -892,7 +1322,7 @@ impl<H: Host> Hosted<H> {
             let Incoming::Request(request) = message else {
                 return Err(checks::session_id_required());
             };
-            return Ok(self.direct(request, head, &caller));
+            return Ok(self.direct(request, head, &caller, in_flight));
         }
         let message = Incoming::Request(request);
         checks::validate_standard_headers(head, &message)?;
@@ -918,7 +1348,9 @@ impl<H: Host> Hosted<H> {
             return plain(500, "Internal Server Error: create stream");
         };
         let live = Arc::new(Live {
-            work: Mutex::new(Work { state: step.state, tools }),
+            state: Mutex::new(step.state),
+            catalog: tools.shared_catalog(),
+            tools: Mutex::new(tools),
             signal: Mutex::new(Signal::default()),
             changed: Condvar::new(),
         });
@@ -936,6 +1368,7 @@ impl<H: Host> Hosted<H> {
                 credential: ticket.credential.id.clone(),
                 line: ticket.top.clone(),
                 last_seen: now,
+                deleted: false,
                 live,
             });
         }
@@ -945,7 +1378,7 @@ impl<H: Host> Hosted<H> {
 
     /// Serves one request that stands alone (protocol 2026-07-28, or
     /// `server/discover`): no session is made or kept.
-    fn direct(&self, request: Request, head: &Head, caller: &Caller) -> Answered<H> {
+    fn direct(&self, request: Request, head: &Head, caller: &Caller, in_flight: InFlight) -> Answered<H> {
         let malformed = !session::missing_meta(&request.meta).is_empty();
         let version = match checks::version_header(head) {
             Some(version) => version,
@@ -953,19 +1386,34 @@ impl<H: Host> Hosted<H> {
         };
         let state = Session::direct(self.settings.server.clone(), version);
         let mut tools = self.host.open();
-        let step = session::handle(state, Incoming::Request(request), Some(caller), &mut tools);
-        let Some(first) = step.out.into_iter().next() else {
+        // Stateless calls have no session queue or cancellation notification,
+        // but take the same server-wide permit before validating arguments.
+        let answer = match session::begin(state, Incoming::Request(request), tools.catalog()) {
+            Begun::Done(step) => step.out.into_iter().next(),
+            Begun::Call(mut state, call) => {
+                tools.with_http_admission(&call.name, &AtomicBool::new(false), |tools| {
+                    let client = call.announce(&mut state);
+                    call.run(client.as_ref(), Some(caller), tools)
+                })
+            }
+        };
+        let Some(first) = answer else {
             return plain(500, "Internal Server Error: empty response");
         };
         let status = checks::jsonrpc_http_status(&first, malformed);
         if status != 200 {
             return Response::json(status, first.to_json().into_bytes());
         }
-        Response::events(fixed(vec![Event::data(&first.to_json())]))
+        let mut stream = fixed(vec![Event::data(&first.to_json())]);
+        stream._in_flight = Some(Arc::new(in_flight));
+        Response::events(stream)
     }
 
     /// `POST /credential/exchange`, its limiter already passed.
     fn exchange(&self, ticket: &Ticket, body: &[u8]) -> Answered<H> {
+        let Some(_in_flight) = InFlight::enter(&self.gate, false) else {
+            return Response::text(503, STOPPING);
+        };
         let agent = match exchange_agent(body) {
             Ok(agent) => agent,
             Err(why) => {
@@ -1043,50 +1491,11 @@ impl<H: Host> exo_http::Handler for Hosted<H> {
     /// The reference's `route`: the token first, then `Host` and `Origin`, then the
     /// path, and for `/mcp` everything that can be said from the head.
     fn admit(&self, head: &Head, peer: SocketAddr) -> Admission<Ticket, Stream<H::Tools>> {
-        if self.stopping.load(Ordering::SeqCst) {
-            return Admission::Reject(Response::text(503, "the server is stopping"));
-        }
         let started = Instant::now();
-        let now = self.host.now();
-        let source = policy::source_of(peer.ip()).name();
-        let token = policy::bearer(head);
-        let presented = match token.and_then(exo_access::token::token_id) {
-            Some(id) => Some(format!("{source} {id}")),
-            None => None,
+        let (credential, top, org, now) = match self.authenticate(head, peer) {
+            Ok(access) => access,
+            Err(refused) => return Admission::Reject(refused),
         };
-        let mut locked = None;
-        if token.is_some() {
-            locked = lock(&self.by_source).blocked(&source, started);
-            if locked.is_none() {
-                if let Some(key) = &presented {
-                    locked = lock(&self.attempts).blocked(key, started);
-                }
-            }
-        }
-        let checked = match token {
-            Some(token) => credential::authenticate_line(&self.host.store(), token, now),
-            None => None,
-        };
-        let Some((credential, top)) = checked else {
-            let source = if token.is_some() { Some(source.as_str()) } else { None };
-            return Admission::Reject(self.refuse(source, presented.as_deref(), locked, started));
-        };
-        let org = match self.host.org() {
-            Ok(org) => org,
-            Err(why) => {
-                self.host.log(&format!("cannot read exograph.toml, refusing requests: {why}"));
-                return Admission::Reject(error_json(
-                    503,
-                    &ToolError::internal("the server's config cannot be read"),
-                ));
-            }
-        };
-        if reach(&org, &credential.chain).is_err() {
-            return Admission::Reject(self.refuse(Some(&source), presented.as_deref(), locked, started));
-        }
-        if let Some(key) = &presented {
-            lock(&self.attempts).succeeded(key);
-        }
         if let Some(refusal) = policy::refused_host_or_origin(head, &self.settings.hosts) {
             return Admission::Reject(error_json(403, &ToolError::refused(refusal.message())));
         }

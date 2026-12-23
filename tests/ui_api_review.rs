@@ -21,6 +21,7 @@
 //!   wants a good token, `GET`, and only its own parameters.
 
 mod ui_api_schema;
+mod ui_binary;
 mod ui_routes;
 
 use exograph::error::Error;

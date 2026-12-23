@@ -36,9 +36,11 @@ pub struct SessionInfo<'a> {
 /// The tools of one session, behind the seam. One value serves one session and may
 /// keep what a session keeps between calls (the read set, the write count).
 pub trait ToolSet: Send + 'static {
-    /// Runs one tool, or answers `None` for a tool this set does not have. `name` is
-    /// one of the eight; `args` passed the schema and the rules and has every default.
-    /// Must not panic. The answer need not be sorted or cut: the caller does both.
+    /// Runs a tool or Inspector route, returning `None` for unsupported names.
+    /// The eight MCP tools receive validated arguments with defaults applied.
+    /// Inspector aggregates (graph, activity, review) and review/* actions
+    /// validate their own arguments and handle their own answer size and ordering.
+    /// Must not panic.
     fn call(
         &mut self,
         name: &str,
@@ -47,6 +49,11 @@ pub trait ToolSet: Send + 'static {
         context: &CallContext<'_>,
         session: &SessionInfo<'_>,
     ) -> Option<ToolResult>;
+
+    /// Identifier from the write log, shared by calls of the same session.
+    fn session_id(&self) -> Option<&str> {
+        None
+    }
 
     /// `indexer` when this process keeps the index current, else `reader`: what
     /// `status` reports as `server.role`.
@@ -61,6 +68,12 @@ pub trait ToolSource: Send + Sync + 'static {
     type Set: ToolSet;
 
     fn open(&self, root_dir: &Path, config: &Config) -> Self::Set;
+
+    /// No write of the sessions it opened may begin after this, and one under way is
+    /// waited for a moment. A stdio server that gave up waiting for its call asks for it
+    /// before the process ends; over HTTP, [`ToolSource::stop_hosting`] does as much.
+    /// Nothing to do by default.
+    fn end_writes(&self, _root_dir: &Path, _config: &Config) {}
 
     /// `exograph sync` for a root already opened: `fetch` is false under
     /// `--no-fetch`, `repo` is `--repo`. `None` (the default) for a source that does not
@@ -83,6 +96,18 @@ pub trait ToolSource: Send + Sync + 'static {
     /// The server that [`ToolSource::start_serving`] started is over: background work
     /// stops (a pass under way gets a moment to finish) and the lease is given back.
     fn stop_serving(&self) {}
+
+    /// `exograph serve --http` starts on `root_dir`, after [`ToolSource::start_serving`]
+    /// and before any session opens: a source that writes commits what its sessions
+    /// write from here on (contract 7.7). Nothing by default, and never called over
+    /// stdio, where the vault is the owner's to commit.
+    fn start_hosting(&self, _root_dir: &Path, _config: &Config) {}
+
+    /// The HTTP server has waited for its calls and is about to end, before
+    /// [`ToolSource::stop_serving`]: a call that still runs may begin no write from here
+    /// on, and what was written is committed. The server's log says so to the operator
+    /// (`exo_mcp`'s `Hosted::shutdown`), so a source that writes must do it.
+    fn stop_hosting(&self) {}
 }
 
 /// What a [`ToolSource::sync`] that ran gives back.
@@ -199,12 +224,14 @@ pub struct SessionTools<S: ToolSet> {
     /// The config as the session found it and the tools opened over it, or why the
     /// config could not be read.
     open: Result<(Config, S), String>,
+    via: Option<&'static str>,
+    slots: Option<Arc<crate::api::CallSlots>>,
 }
 
 impl<S: ToolSet> SessionTools<S> {
     /// A session over `root_dir` with `config` already read.
     pub fn new(catalog: Arc<Catalog>, root_dir: &Path, config: Config, set: S) -> SessionTools<S> {
-        SessionTools { catalog, root_dir: root_dir.to_path_buf(), roots: root_texts(root_dir), open: Ok((config, set)) }
+        SessionTools { catalog, root_dir: root_dir.to_path_buf(), roots: root_texts(root_dir), via: None, slots: None, open: Ok((config, set)) }
     }
 
     /// A session of a root whose config could not be read: every call is answered
@@ -215,7 +242,63 @@ impl<S: ToolSet> SessionTools<S> {
             root_dir: root_dir.to_path_buf(),
             roots: root_texts(root_dir),
             open: Err(why.to_string()),
+            via: None, slots: None,
         }
+    }
+
+    pub(crate) fn via(mut self, transport: &'static str) -> Self {
+        self.via = Some(transport);
+        self
+    }
+
+    pub(crate) fn with_slots(mut self, slots: Arc<crate::api::CallSlots>) -> Self {
+        self.slots = Some(slots);
+        self
+    }
+
+    pub(crate) fn refresh(&mut self, config: &Config) {
+        if let Ok((current, _)) = &mut self.open {
+            *current = config.clone();
+        }
+    }
+
+    /// UI calls share permits with MCP. Aggregates and curation jobs have their own schemas and answer limits.
+    pub(crate) fn ui_route(
+        &mut self, name: &str, args: &Map, caller: &Caller, context: &CallContext<'_>, invalid: Option<ToolError>,
+    ) -> ToolResult {
+        let slots = self.slots.clone();
+        let _permit = slots.as_ref().and_then(|s| s.admit_ui(name));
+        if invalid.is_none() && exo_mcp::TOOL_NAMES.contains(&name) {
+            return exo_mcp::session::run_tool(self, name, args, Some(caller), context);
+        }
+        let started = std::time::Instant::now();
+        let outcome = match invalid {
+            Some(error) => Err(error),
+            None => self.run(name, args, Some(caller), context),
+        }.map_err(|e| public_error(e, &self.roots));
+        let tool = match name {
+            "review/draft" => "read",
+            "review/accept" | "review/correct" | "review/dismiss" => "note_append",
+            // Ordinary tools arrive here only for a non-object JSON body.
+            // They still use a permit and record the failed call.
+            _ if exo_mcp::TOOL_NAMES.contains(&name) => {
+                self.completed(name, Some(caller), context, &outcome, started.elapsed());
+                return outcome;
+            }
+            _ => return outcome,
+        };
+        // The review operation records only the underlying note location, even
+        // when malformed input contains additional fields.
+        let mut location = Map::new();
+        for key in ["vault", "note"] {
+            if let Some(value) = args.get(key) {
+                location.insert(key, value.clone());
+            }
+        }
+        let recorded = CallContext { given: &location, client: context.client,
+            protocol_version: context.protocol_version, request_id: context.request_id };
+        self.completed(tool, Some(caller), &recorded, &outcome, started.elapsed());
+        outcome
     }
 
     fn run(&mut self, name: &str, args: &Map, caller: Option<&Caller>, context: &CallContext<'_>) -> ToolResult {
@@ -240,8 +323,35 @@ impl<S: ToolSet> SessionTools<S> {
 }
 
 impl<S: ToolSet> Tools for SessionTools<S> {
+    fn with_http_admission(
+        &mut self, name: &str, cancelled: &std::sync::atomic::AtomicBool,
+        run: impl FnOnce(&mut Self) -> exo_mcp::Outgoing,
+    ) -> Option<exo_mcp::Outgoing> {
+        let slots = self.slots.clone();
+        let _permit = match &slots {
+            Some(slots) => Some(slots.admit_http(name, cancelled)?),
+            None => None,
+        };
+        Some(run(self))
+    }
+
+    fn completed(&self, name: &str, caller: Option<&Caller>, context: &CallContext<'_>,
+                 result: &ToolResult, elapsed: std::time::Duration) {
+        if let (Some(via), Ok((_, set))) = (self.via, &self.open) {
+            if let Some(id) = set.session_id() {
+                let client = context.client.and_then(|client| client.harness());
+                crate::events::record(&self.root_dir, caller, client.as_deref(), via, id,
+                    name, context.given, result, elapsed);
+            }
+        }
+    }
+
     fn catalog(&self) -> &Catalog {
         &self.catalog
+    }
+
+    fn shared_catalog(&self) -> Arc<Catalog> {
+        self.catalog.clone()
     }
 
     fn call(&mut self, name: &str, args: &Map, caller: Option<&Caller>, context: &CallContext<'_>) -> ToolResult {
