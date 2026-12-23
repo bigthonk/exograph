@@ -45,6 +45,10 @@ Path: 1. the vault; 2. the folder `projects`; 3. the note Launch; 4. the line Fr
 - **The line has to be chosen twice.** Open in Inspector does not carry the line chosen
   in the Atlas.
 
+Measured again the same day after #373 had given the Inspector its Why panel, on `main` at
+`4afd10867`: the table is the same. The second point no longer holds, because a cited source
+now has an Open source link.
+
 Both prototypes have to beat this: Q1 to Q3 on the opening page, Q5 from the line, and one
 action back to where the visitor was.
 

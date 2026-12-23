@@ -403,6 +403,24 @@ it('measures the Atlas at the current window height after leaving Welcome', asyn
   }
 });
 
+it.each([
+  ['local', true],
+  ['hosted', false],
+] as const)('leads someone who can write to Setup on a %s root: %s', async (mode, offered) => {
+  const client = graphClient({
+    answer: () => empty,
+    tools: { status: fresh },
+    session: { ...SESSION, mode },
+  });
+  const router = renderApp(client);
+  await userEvent.click(await screen.findByRole('button', { name: 'Connect a client' }));
+  const open = screen.queryByRole('button', { name: 'Open Setup' });
+  expect(open !== null).toBe(offered);
+  if (!open) return;
+  await userEvent.click(open);
+  expect(router.state.location.pathname).toBe('/setup');
+});
+
 it('offers hosted guidance without local commands or a write action for a reader', async () => {
   const client = graphClient({
     answer: () => empty,
@@ -414,6 +432,8 @@ it('offers hosted guidance without local commands or a write action for a reader
   expect(screen.queryByRole('button', { name: 'New note' })).toBeNull();
   await userEvent.click(connect);
   expect(screen.getByRole('dialog')).toHaveTextContent('separate credential');
+  // Setup connects a local root only.
+  expect(screen.queryByRole('button', { name: 'Open Setup' })).toBeNull();
   await userEvent.keyboard('{Escape}');
   await userEvent.click(screen.getByRole('button', { name: 'Bring notes' }));
   expect(screen.getByRole('dialog')).toHaveTextContent('Ask the root owner');

@@ -68,6 +68,10 @@
    "what": "An HTTP server that cannot bind its address leaves the vaults as they are.",
    "not_recorded": "The original commits what was uncommitted first. It takes a port that is in use and a vault with uncommitted writes."
   },
+  "exo_cli/15": {
+   "kind": "deliberate",
+   "what": "init leaves a server named exograph that Codex has already, which the original replaces. For every client it says whether that server is the one it would register, and if not what it runs and how to replace it. Its first prompt names Exograph."
+  },
   "exo_mcp/1": {
    "kind": "deliberate",
    "what": "Calls on one session run one at a time, and there is no session_busy.",
