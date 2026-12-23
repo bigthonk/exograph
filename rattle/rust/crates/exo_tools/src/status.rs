@@ -19,8 +19,9 @@
 //! that failure was first seen. At `detailed`, an entry whose remote was checked also
 //! says what the remote was at (`remote`) and when (`checked_at`).
 //! So is one whose URL changed in the config and that was not synced since
-//! ([`crate::remote::moved`]): what the remote file holds is of the remote before, and
-//! none of it is shown.
+//! ([`crate::remote::moved`]): what the remote file says the refs were at is of the remote
+//! before, and none of that is shown. A failure it records stays in force, as the
+//! reference keeps a repository's failure apart from what its refs were seen at.
 //!
 //! `server.config_error` says why the `exograph.toml` on disk is not in force, when the
 //! server goes on with the last good one (issue #329).
@@ -94,7 +95,14 @@ fn answer(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
         // The record says itself which URL it is of, so both come from one read.
         let recorded = crate::remote::read(ctx.root_dir, id);
         let moved = recorded.is_of_another(&configured.url);
-        let remote = if moved { crate::remote::RemoteState::default() } else { recorded };
+        // Its failure stays, as the reference keeps a repository's failure apart from
+        // what its refs were seen at: that the remote could not be asked since then is
+        // true of the repository, whichever URL it was.
+        let remote = if moved {
+            crate::remote::RemoteState { error: recorded.error, ..Default::default() }
+        } else {
+            recorded
+        };
         let failing_since = match &remote.error {
             Some((since, _)) => Some(*since),
             None => None,

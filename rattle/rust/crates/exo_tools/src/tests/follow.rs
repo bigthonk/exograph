@@ -54,17 +54,19 @@ fn indexer_of(
     (indexer, background, follow)
 }
 
-/// One call as person:alex in a session of the server that follows `follow`.
+/// One call as person:alex in a session of the server that follows `follow` and whose
+/// indexer reports to `background`.
 fn ask_following(
     root: &TestRoot,
     config: &Config,
-    follow: &Arc<exo_cli::Follow>,
+    (follow, background): (&Arc<exo_cli::Follow>, &Arc<Background>),
     tool: &str,
     args: &str,
 ) -> Result<Value, exo_mcp::ToolError> {
     let caller = exo_access::caller_from_flags(&config.org, "person:alex", None).unwrap();
     let catalog = Arc::new(exo_mcp::Catalog::contract().unwrap());
-    let mut tools = exo_cli::SessionTools::new(catalog, &root.dir, config.clone(), Tools::new())
+    let set = Tools::serving(Some(background.clone()));
+    let mut tools = exo_cli::SessionTools::new(catalog, &root.dir, config.clone(), set)
         .following(follow.clone(), true);
     let given = object(args);
     let id = exo_mcp::RequestId::Number(0);
@@ -104,7 +106,7 @@ fn a_tick_catches_up_with_the_repositories_of_the_config() {
     write_config(&root, &format!("{HEAD}{more}[[repo]]\n"));
     indexer.tick();
     assert_eq!((heads(&root, TINY), heads(&root, APP)), (2, 1));
-    let status = ask_following(&root, &config, &follow, "status", "{}").unwrap();
+    let status = ask_following(&root, &config, (&follow, &background), "status", "{}").unwrap();
     assert_eq!(
         status.pointer("/totals/repos").and_then(Value::as_u64),
         Some(2)
@@ -122,8 +124,9 @@ fn a_tick_catches_up_with_the_repositories_of_the_config() {
         "a mirror stays"
     );
     assert_eq!(indexer.owed(), (false, 0, false));
-    let status = ask_following(&root, &config, &follow, "status", "{}").unwrap();
+    let status = ask_following(&root, &config, (&follow, &background), "status", "{}").unwrap();
     assert!(status.pointer("/server/config_error").is_none());
+    assert_eq!(text(&status, "/server/role"), "indexer");
 
     // One that cannot be synced is listed: it fails and waits. With another URL it is
     // another remote, and with other refs the same one is asked for something else:
@@ -163,7 +166,7 @@ fn a_tick_catches_up_with_the_repositories_of_the_config() {
     assert_eq!(heads(&root, APP), 1);
     let app = store::repo_dir(&root.dir, APP);
     if !read_only(&app, true) {
-        // Whoever runs this may delete from any directory.
+        skipped("an index that cannot be deleted at a tick");
         return;
     }
     write_config(&root, &format!("{HEAD}{more}"));
@@ -190,6 +193,14 @@ fn a_tick_catches_up_with_the_repositories_of_the_config() {
     assert!(!app.exists());
     assert_eq!(heads(&root, TINY), 1);
     assert_eq!(indexer.owed(), (false, 0, false));
+}
+
+/// Says on standard error that a part of a test was not run: whoever runs the tests
+/// may write where the mode of a directory forbids it (root does), so a deletion or a
+/// write could not be made to fail. The part is run wherever the tests run without
+/// that right, as they do in this repository's gates.
+fn skipped(what: &str) {
+    eprintln!("SKIPPED, not run: {what}: a read-only directory does not stop this user");
 }
 
 /// Takes from `dir`, or gives back, the right to delete what it holds. False when
@@ -257,7 +268,7 @@ fn a_holder_that_cannot_read_the_config_deletes_nothing() {
             "the lease is free"
         );
         // Its sessions serve what it knows, and say that the file is not in force.
-        let status = ask_following(&root, &old, &follow, "status", "{}").unwrap();
+        let status = ask_following(&root, &old, (&follow, &background), "status", "{}").unwrap();
         assert_eq!(
             status.pointer("/totals/repos").and_then(Value::as_u64),
             Some(1)
@@ -284,6 +295,14 @@ fn a_holder_that_cannot_read_the_config_deletes_nothing() {
         assert!(indexer.has_lease() && background.is_indexer());
         assert_eq!(indexer.owed(), (false, 0, false));
         assert_eq!((heads(&root, TINY), heads(&root, APP)), (2, 1));
+        // And its sessions say that it indexes now, by the file.
+        let status = ask_following(&root, &old, (&follow, &background), "status", "{}").unwrap();
+        assert_eq!(text(&status, "/server/role"), "indexer");
+        assert!(status.pointer("/server/config_error").is_none());
+        assert_eq!(
+            status.pointer("/totals/repos").and_then(Value::as_u64),
+            Some(2)
+        );
     }
 }
 
@@ -305,7 +324,7 @@ fn a_reader_follows_the_config_and_leaves_the_work_to_the_lease_holder() {
     let status = ask_following(
         &root,
         &config,
-        &follow,
+        (&follow, &background),
         "status",
         r#"{"repo":["example.test/acme/app"]}"#,
     )
@@ -318,7 +337,7 @@ fn a_reader_follows_the_config_and_leaves_the_work_to_the_lease_holder() {
     let e = ask_following(
         &root,
         &config,
-        &follow,
+        (&follow, &background),
         "search",
         r#"{"query":"a","repo":["example.test/acme/app"],"scope":["code"]}"#,
     )
@@ -337,7 +356,7 @@ fn a_reader_follows_the_config_and_leaves_the_work_to_the_lease_holder() {
     let e = ask_following(
         &root,
         &config,
-        &follow,
+        (&follow, &background),
         "status",
         r#"{"repo":["example.test/acme/tiny"]}"#,
     )
@@ -575,6 +594,8 @@ fn a_repository_whose_url_changed_is_behind_until_it_is_synced() {
         let now = status_of(&root, named);
         assert_eq!(now.pointer("/repos/0/lag_seconds"), Some(&Value::Null));
         assert!(now.pointer("/repos/0/remote").is_none());
+    } else {
+        skipped("a record that cannot be written");
     }
     remote::record_sync(
         &root.dir,
@@ -670,6 +691,255 @@ fn a_repository_whose_url_changed_is_behind_until_it_is_synced() {
     );
     assert!(!remote::moved(&root.dir, config.repo(TINY).unwrap()));
     assert!(remote::moved(&root.dir, back.repo(TINY).unwrap()));
+}
+
+/// A remote that writes a record of its own while it is asked, as a second writer
+/// would, and then answers.
+struct Swapping {
+    root_dir: std::path::PathBuf,
+    record: remote::RemoteState,
+    answer: core::result::Result<Option<remote::Listing>, String>,
+}
+
+impl remote::Lister for Swapping {
+    fn list(
+        &mut self,
+        _url: &str,
+        _prefixes: &[&str],
+    ) -> core::result::Result<Option<remote::Listing>, String> {
+        remote::write(&self.root_dir, TINY, &self.record).unwrap();
+        self.answer.clone()
+    }
+}
+
+/// A writer keeps of a record only what is of the URL it asked. A record of another
+/// URL tells it nothing, and neither does one that says none: an earlier build wrote
+/// it, and the config may have changed under it. So what one remote answered is never
+/// written down under the URL of another, also when the first contact with the new one
+/// fails, and also when the record changed while the remote was being asked.
+#[test]
+fn a_writer_keeps_of_a_record_only_what_is_of_the_url_it_asked() {
+    let (root, config) = super::synced("follow-record");
+    const URL: &str = "https://example.test/acme/tiny.git";
+    let own = remote::url_mark(URL);
+    let lease = store::Lease::try_acquire(&root.dir).unwrap().unwrap();
+    // What some remote answered long ago: another commit than is indexed, and a failure.
+    let legacy = remote::RemoteState {
+        refs: vec![remote::RemoteRef {
+            ref_name: "refs/heads/main".to_string(),
+            remote: root.first,
+            checked_at: 1234,
+            behind_since: Some(1200),
+        }],
+        error: Some((1100, "git: an old failure".to_string())),
+        source: None,
+    };
+    let elsewhere = remote::RemoteState {
+        source: Some(remote::url_mark("https://example.test/acme/elsewhere.git")),
+        ..legacy.clone()
+    };
+    let ours = remote::RemoteState {
+        source: Some(own.clone()),
+        ..legacy.clone()
+    };
+    let failing = || FakeRemote {
+        answer: Err("git: HTTP 503: unavailable".to_string()),
+        asked: Vec::new(),
+    };
+    let named = r#"{"verbosity":"detailed","repo":["example.test/acme/tiny"]}"#;
+
+    // A poll that fails. Of a record without a mark nothing is kept: the failure is
+    // this remote's, from now.
+    remote::write(&root.dir, TINY, &legacy).unwrap();
+    let before = store::now_unix();
+    let polled = remote::poll(&root.dir, &config, &lease, &[], &mut failing());
+    assert_eq!(polled.failed.len(), 1, "{:?}", polled.failed);
+    let now = remote::read(&root.dir, TINY);
+    assert!(now.refs.is_empty(), "{now:?}");
+    assert_eq!(now.source, Some(own.clone()));
+    let (since, message) = now.error.clone().unwrap();
+    assert!(since >= before && message.contains("503"), "{now:?}");
+    // Status shows nothing of the old answers under this URL.
+    let status = status_of(&root, named);
+    assert!(
+        status.pointer("/repos/0/remote").is_none()
+            && status.pointer("/repos/0/checked_at").is_none(),
+        "{}",
+        exo_json::to_string(&status)
+    );
+    // The same failure again goes on from its own record.
+    remote::poll(&root.dir, &config, &lease, &[], &mut failing());
+    assert_eq!(remote::read(&root.dir, TINY).error.unwrap().0, since);
+
+    // A poll that is answered: the old `behind_since` is not this remote's either.
+    remote::write(&root.dir, TINY, &legacy).unwrap();
+    let mut answering = FakeRemote {
+        answer: Ok(Some(super::tiny_listing(
+            root.feature,
+            root.feature,
+            "refs/heads/main",
+        ))),
+        asked: Vec::new(),
+    };
+    let polled = remote::poll(&root.dir, &config, &lease, &[], &mut answering);
+    assert!(polled.behind.contains(&TINY.to_string()));
+    let now = remote::read(&root.dir, TINY);
+    let main = now.find("refs/heads/main").unwrap();
+    assert_eq!(main.remote, root.feature);
+    assert!(
+        main.behind_since.is_some_and(|since| since >= before),
+        "{now:?}"
+    );
+    assert!(now.error.is_none() && now.source == Some(own.clone()));
+
+    // A sync that fails, on a record without a mark and on one of another URL.
+    let failed = sync::RepoSync {
+        repo_id: TINY.to_string(),
+        error: Some("git: no route".to_string()),
+        ..Default::default()
+    };
+    for record in [&legacy, &elsewhere] {
+        remote::write(&root.dir, TINY, record).unwrap();
+        remote::record_sync(&root.dir, URL, &failed, None, 5000);
+        assert_eq!(
+            remote::read(&root.dir, TINY),
+            remote::RemoteState {
+                refs: Vec::new(),
+                error: Some((5000, "git: no route".to_string())),
+                source: Some(own.clone()),
+            }
+        );
+    }
+    // On its own record the failure began when that says.
+    remote::write(&root.dir, TINY, &ours).unwrap();
+    remote::record_sync(&root.dir, URL, &failed, None, 5000);
+    let now = remote::read(&root.dir, TINY);
+    assert_eq!(now.error, Some((1100, "git: no route".to_string())));
+    assert_eq!(now.find("refs/heads/main").unwrap().checked_at, 1234);
+
+    // The record is of this URL when the poll begins, and of another by the time the
+    // remote has answered: it is read again then, and what it holds is not kept.
+    for answer in [
+        Err("git: HTTP 503: unavailable".to_string()),
+        Ok(Some(super::tiny_listing(
+            root.main,
+            root.feature,
+            "refs/heads/main",
+        ))),
+    ] {
+        remote::write(&root.dir, TINY, &ours).unwrap();
+        let failed = answer.is_err();
+        let mut swapping = Swapping {
+            root_dir: root.dir.clone(),
+            record: elsewhere.clone(),
+            answer,
+        };
+        remote::poll(&root.dir, &config, &lease, &[], &mut swapping);
+        let now = remote::read(&root.dir, TINY);
+        assert_eq!(now.source, Some(own.clone()));
+        if failed {
+            assert!(now.refs.is_empty(), "{now:?}");
+            assert!(
+                now.error
+                    .as_ref()
+                    .is_some_and(|(since, _)| *since >= before)
+            );
+        } else {
+            let main = now.find("refs/heads/main").unwrap();
+            assert!(
+                main.remote == root.main && main.checked_at >= before,
+                "{now:?}"
+            );
+            assert!(now.error.is_none() && main.behind_since.is_none());
+        }
+    }
+}
+
+/// A repository whose URL changed shows nothing of what its refs were seen at, and
+/// still says since when its remote could not be asked: the reference keeps a
+/// repository's failure apart from its refs' states, and hides only those.
+#[test]
+fn a_moved_repository_still_says_since_when_it_fails() {
+    let (root, _config) = super::synced("follow-moved-failing");
+    const URL: &str = "https://example.test/acme/tiny.git";
+    let now = store::now_unix();
+    let record = remote::RemoteState {
+        refs: vec![remote::RemoteRef {
+            ref_name: "refs/heads/main".to_string(),
+            remote: root.main,
+            checked_at: now - 500,
+            behind_since: None,
+        }],
+        error: Some((now - 120, "git: no route".to_string())),
+        source: Some(remote::url_mark(URL)),
+    };
+    remote::write(&root.dir, TINY, &record).unwrap();
+    let named = r#"{"verbosity":"detailed","repo":["example.test/acme/tiny"]}"#;
+    let lag = |status: &Value| {
+        status
+            .pointer("/repos/0/lag_seconds")
+            .and_then(Value::as_u64)
+    };
+    let before = status_of(&root, named);
+    assert!(lag(&before).is_some_and(|lag| (120..180).contains(&lag)));
+    assert_eq!(text(&before, "/repos/0/remote"), root.main.to_hex());
+
+    let moved = testkit::CONFIG.replace(URL, "https://example.test/acme/tiny-moved.git");
+    write_config(&root, &moved);
+    let after = status_of(&root, named);
+    assert!(
+        lag(&after).is_some_and(|lag| (120..180).contains(&lag)),
+        "{}",
+        exo_json::to_string(&after)
+    );
+    assert!(
+        after.pointer("/repos/0/remote").is_none()
+            && after.pointer("/repos/0/checked_at").is_none()
+    );
+    assert_eq!(
+        after
+            .pointer("/totals/max_lag_seconds")
+            .and_then(Value::as_u64),
+        lag(&after)
+    );
+    assert_eq!(
+        after.pointer("/totals/behind").and_then(Value::as_u64),
+        Some(2)
+    );
+}
+
+/// An index of another `max_text_bytes` is replaced also when the config tracks no ref
+/// the mirror has: it is not left as the index of a config it was not built by, whose
+/// heads a sync from another URL would then record as that remote's.
+#[test]
+fn an_index_of_another_limit_goes_also_when_no_tracked_ref_is_left() {
+    let (root, config) = super::synced("follow-rebuilt");
+    const URL: &str = "https://example.test/acme/tiny.git";
+    assert_eq!(heads(&root, TINY), 2);
+    assert_eq!(
+        remote::read(&root.dir, TINY).refs.len(),
+        0,
+        "a mirror on disk"
+    );
+    let text = testkit::CONFIG
+        .replace(URL, "https://example.test/acme/tiny-moved.git")
+        .replace("refs = [\"HEAD\", \"feature\"]", "refs = [\"gone\"]");
+    assert!(text.contains("refs = [\"gone\"]"), "{text}");
+    let limited = format!(
+        "{}\n[index]\nmax_text_bytes = {}\n",
+        text,
+        config.max_text_bytes / 2
+    );
+    write_config(&root, &limited);
+    let other = Config::load(&root.dir).unwrap();
+    assert_ne!(other.max_text_bytes, config.max_text_bytes);
+    let report = sync::sync(&root.dir, &other, &sync::SyncOptions::default()).unwrap();
+    let tiny = report.repos.iter().find(|r| r.repo_id == TINY).unwrap();
+    assert_eq!(tiny.missing_refs, ["gone"]);
+    let state = store::read_state(&root.dir, TINY).unwrap();
+    assert!(state.heads.is_empty(), "{:?}", state.heads);
+    assert_eq!(state.max_text_bytes, other.max_text_bytes);
+    assert!(remote::read(&root.dir, TINY).refs.is_empty());
 }
 
 /// A view that was open while a sync put another branch in the place of its own does
@@ -957,6 +1227,19 @@ fn a_pass_that_loses_the_lease_deletes_nothing_more() {
         if held == 0 {
             assert_eq!(left, whole, "not asked, nothing deleted");
         }
+        if held == 1 {
+            // What says that there is an index goes first: a reader that still lists
+            // the repository finds none, and not a state whose files are gone.
+            assert_eq!(before.len() - left.len(), 1);
+            assert!(!app.join("state").exists(), "the state goes first");
+            assert!(
+                left.iter()
+                    .any(|path| path.starts_with(app.join("refs")) && path.is_file())
+            );
+        }
+        if app.join("state").exists() {
+            assert_eq!(left, whole, "{held}: something went before the state");
+        }
         deleted += before.len() - left.len();
         before = left;
     }
@@ -987,7 +1270,7 @@ fn a_sync_reports_an_index_it_could_not_delete() {
     let only_tiny = Config::parse(&format!("{HEAD}{}", table("tiny", "[\"HEAD\"]"))).unwrap();
     let app = store::repo_dir(&root.dir, APP);
     if !read_only(&app, true) {
-        // Whoever runs this may delete from any directory.
+        skipped("an index that a sync cannot delete");
         return;
     }
     let report = sync::sync(&root.dir, &only_tiny, &sync::SyncOptions::default()).unwrap();
@@ -1029,6 +1312,7 @@ fn a_poll_pass_that_fails_leaves_a_full_pass_owed() {
     std::fs::create_dir_all(&gone).unwrap();
     std::fs::write(gone.join("state"), "x").unwrap();
     if !read_only(&gone, true) {
+        skipped("a poll whose pass cannot delete an index");
         return;
     }
     let alex = "Alex Example <alex@example.test>";
@@ -1111,41 +1395,92 @@ fn break_between(root_dir: &std::path::Path) {
 
 fn nothing_between(_root_dir: &std::path::Path) {}
 
+/// Deletes the lock file between the two looks, as `rm -rf index/` does: the lease is
+/// lost, and the looks agree all the same.
+fn lose_lease_between(root_dir: &std::path::Path) {
+    std::fs::remove_file(store::index_dir(root_dir).join("sync.lock")).unwrap();
+}
+
+/// Every file under `top` with what it holds, in order.
+fn files_under(top: &std::path::Path) -> Vec<(std::path::PathBuf, Vec<u8>)> {
+    let mut out = Vec::new();
+    for path in paths_under(top) {
+        if path.is_file() {
+            let bytes = std::fs::read(&path).unwrap();
+            out.push((path, bytes));
+        }
+    }
+    out
+}
+
 /// A tick that takes the lease needs both looks at the config to agree before the
 /// process is the indexer: an edit in the pause between them puts it off to a later
-/// tick, and nothing is indexed or deleted before.
+/// tick, and nothing is indexed or deleted before. The root has the index of a
+/// repository that the first look does not list, from a holder before: it is what a
+/// deletion after one look would take.
 #[test]
 fn a_tick_takes_the_lease_only_when_both_looks_agree() {
     let (root, _tiny) = two_repositories("follow-two-looks");
     let one = format!("{HEAD}{}", table("tiny", "[\"HEAD\"]"));
+    let both = format!("{one}{}", table("app", "[\"HEAD\"]"));
+    write_config(&root, &both);
+    let before = Config::load(&root.dir).unwrap();
+    sync::sync(&root.dir, &before, &sync::SyncOptions::default()).unwrap();
+    let repos = store::index_dir(&root.dir).join("repos");
+    let seeded = files_under(&repos);
+    assert_eq!((heads(&root, TINY), heads(&root, APP)), (1, 1));
     write_config(&root, &one);
     let config = Config::load(&root.dir).unwrap();
-    let (mut indexer, background, _follow) = indexer_of(&root, &config, None);
+    let (mut indexer, background, follow) = indexer_of(&root, &config, None);
+    let role = |follow: &Arc<exo_cli::Follow>, background: &Arc<Background>| {
+        let status = ask_following(&root, &config, (follow, background), "status", "{}").unwrap();
+        text(&status, "/server/role")
+    };
 
     // The list changes between the looks: both were of a good file, and they differ.
     indexer.between_looks(add_app_between);
     indexer.tick();
     assert!(!indexer.has_lease() && !background.is_indexer());
     assert!(indexer.owed().0, "no pass was made");
-    assert_eq!((heads(&root, TINY), heads(&root, APP)), (0, 0));
+    assert_eq!(files_under(&repos), seeded, "nothing is deleted or indexed");
     assert!(
         store::Lease::try_acquire(&root.dir).unwrap().is_some(),
         "the lease is free"
     );
+    assert_eq!(role(&follow, &background), "reader");
 
     // The file goes bad between the looks.
     indexer.between_looks(break_between);
     indexer.tick();
     assert!(!indexer.has_lease() && !background.is_indexer());
-    assert_eq!((heads(&root, TINY), heads(&root, APP)), (0, 0));
+    assert_eq!(files_under(&repos), seeded);
+
+    // The looks agree on a list without the other repository, and the lease goes
+    // between them. The pass that follows deletes nothing: what is at those paths may
+    // be the next holder's. (What it indexes it may write once more: "Atomicity" in
+    // NOTES.md.)
+    write_config(&root, &one);
+    indexer.between_looks(lose_lease_between);
+    indexer.tick();
+    assert_eq!(
+        files_under(&repos),
+        seeded,
+        "nothing is deleted without the lease"
+    );
+    assert!(indexer.owed().0, "the pass failed");
 
     // Both looks find the same good file: the process indexes, by the list of the file.
-    write_config(&root, &format!("{one}{}", table("app", "[\"HEAD\"]")));
+    write_config(&root, &both);
     indexer.between_looks(nothing_between);
     indexer.tick();
+    if !indexer.has_lease() {
+        // The tick in which it found the lease gone.
+        indexer.tick();
+    }
     assert!(indexer.has_lease() && background.is_indexer());
     assert_eq!((heads(&root, TINY), heads(&root, APP)), (1, 1));
     assert_eq!(indexer.owed(), (false, 0, false));
+    assert_eq!(role(&follow, &background), "indexer");
 
     // A holder that was confirmed is not asked again at each tick.
     indexer.between_looks(break_between);

@@ -468,6 +468,30 @@ fn remove_tree<H: Holding>(top: &Path, holding: &mut H) -> Result<()> {
     Ok(())
 }
 
+/// `entries` in the order an index is deleted in: `state` first, which is what says
+/// that there is an index, then the other files, then the directories. A reader that
+/// still lists the repository then finds no index, and not one whose state names files
+/// that are gone.
+fn state_first(entries: Vec<(std::ffi::OsString, bool)>) -> Vec<(std::ffi::OsString, bool)> {
+    let mut out = Vec::with_capacity(entries.len());
+    for round in 0..3 {
+        for (name, is_dir) in &entries {
+            let is_state = !*is_dir && name.as_os_str() == "state";
+            let at = if is_state {
+                0
+            } else if !*is_dir {
+                1
+            } else {
+                2
+            };
+            if at == round {
+                out.push((name.clone(), *is_dir));
+            }
+        }
+    }
+    out
+}
+
 /// Deletes the index of every repository `config` does not list, and returns how many
 /// repositories it deleted one of: the reference's `remove_unlisted_shards`. The
 /// directories left empty under `repos/` go too. The mirror of an unlisted repository
@@ -496,7 +520,7 @@ pub fn remove_unlisted_while<H: Holding>(root_dir: &Path, config: &Config, holdi
         // The index of a listed repository is left whole.
         let listed = config.repo(&id).is_some();
         let mut held = false;
-        for (name, is_dir) in entries {
+        for (name, is_dir) in state_first(entries) {
             let path = dir.join(&name);
             let name = match name.into_string() {
                 Ok(name) => name,
@@ -806,7 +830,9 @@ fn sync_repo(
 
     // Is anything to do? A ref moved, came or went, the order changed, or a file a
     // head names is gone.
-    let mut changed = old.heads.len() != targets.len();
+    // An index of another size limit is replaced also when no tracked ref is left to
+    // index: it is not this config's.
+    let mut changed = rebuilt || old.heads.len() != targets.len();
     for (at, (name, commit)) in targets.iter().enumerate() {
         match old.heads.get(at) {
             Some(head) => {

@@ -301,8 +301,9 @@ impl Followed {
                 return;
             }
             if self.text.is_none() {
-                // The first look. A file that says what the server started with is the
-                // one it started with, as far as the repositories go.
+                // No text was known when the server started (`Follow::new`). A file
+                // that says what the server started with is the one it started with,
+                // as far as the repositories go.
                 if let Ok(config) = Config::parse(text.as_str()) {
                     if same_repos(&config.repos, &self.repos) {
                         self.text = Some(text.clone());
@@ -363,12 +364,30 @@ pub struct Follow {
 impl Follow {
     /// The list of a server that starts on `root_dir` with `config`, which was read
     /// from its `exograph.toml` a moment ago.
+    ///
+    /// A server is handed the parsed file and not its text, so the file is read once
+    /// more here for the text the server starts from: that of the file as it is now,
+    /// when it lists the repositories of `config`. When it does not, or cannot be read,
+    /// no text is known, and the first look goes by the repositories.
     #[unconfined]
     pub fn new(root_dir: &Path, config: &Config) -> Follow {
+        let text = match Config::read(root_dir) {
+            Ok(text) => match Config::parse(text.as_str()) {
+                Ok(now) => {
+                    if same_repos(&now.repos, &config.repos) {
+                        Some(text)
+                    } else {
+                        None
+                    }
+                }
+                Err(_) => None,
+            },
+            Err(_) => None,
+        };
         Follow {
             root_dir: root_dir.to_path_buf(),
             roots: root_texts(root_dir),
-            state: Mutex::new(Followed { text: None, repos: config.repos.clone(), refused: None, current: true }),
+            state: Mutex::new(Followed { text, repos: config.repos.clone(), refused: None, current: true }),
         }
     }
 

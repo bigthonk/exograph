@@ -121,8 +121,9 @@ impl Followed {
                 return;
             }
             if self.text.is_none() {
-                // The first look. A file that says what the server started with is the
-                // one it started with, as far as the repositories go.
+                // No text was known when the server started (`Follow::new`). A file
+                // that says what the server started with is the one it started with,
+                // as far as the repositories go.
                 if let Ok(config) = Config::parse(text) {
                     if config.repos == self.repos {
                         self.text = Some(text.clone());
@@ -187,12 +188,24 @@ pub struct Follow {
 impl Follow {
     /// The list of a server that starts on `root_dir` with `config`, which was read
     /// from its `exograph.toml` a moment ago.
+    ///
+    /// A server is handed the parsed file and not its text, so the file is read once
+    /// more here for the text the server starts from: that of the file as it is now,
+    /// when it lists the repositories of `config`. When it does not, or cannot be read,
+    /// no text is known, and the first look goes by the repositories.
     pub fn new(root_dir: &Path, config: &Config) -> Follow {
+        let text = match Config::read(root_dir) {
+            Ok(text) => match Config::parse(&text) {
+                Ok(now) if now.repos == config.repos => Some(text),
+                _ => None,
+            },
+            Err(_) => None,
+        };
         Follow {
             root_dir: root_dir.to_path_buf(),
             roots: root_texts(root_dir),
             state: Mutex::new(Followed {
-                text: None,
+                text,
                 repos: config.repos.clone(),
                 refused: None,
                 current: true,
@@ -383,9 +396,66 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A server is handed the parsed file, not its text. The first look takes a file
-    /// that lists the same repositories for that one, without the second read; one that
-    /// lists others is a change like any other.
+    /// A server knows the text it started from: `Follow::new` reads the file for it.
+    /// So an edit that is taken back to that text before the second read is the file
+    /// in force again, at the first look as at any later one, and ends a refusal.
+    /// (The reference's `refresh_repos`, which is handed the text.)
+    #[test]
+    fn a_server_knows_the_text_it_started_from() {
+        struct Reads(Vec<Result<String>>);
+        impl ConfigText for Reads {
+            fn read(&mut self) -> Result<String> {
+                self.0.pop().expect("no more reads")
+            }
+        }
+        let a = repo_table("a", "[\"HEAD\"]");
+        let b = repo_table("b", "[\"HEAD\"]");
+        let started = format!("{MINIMAL}{a}");
+        let edited = format!("{MINIMAL}{a}{b}");
+        let (dir, follow, mut repos) = root_with("follow-text", &started);
+        let in_force = Looked {
+            changes: RepoChanges::default(),
+            refused: None,
+            current: true,
+        };
+        // The reads of one look, the last one first.
+        let look = |reads: Vec<&str>, repos: &mut Vec<RepoConfig>| {
+            let mut file = Reads(reads.iter().map(|text| Ok(text.to_string())).collect());
+            let looked = follow.refresh_from(&mut file, repos, Duration::ZERO);
+            assert!(file.0.is_empty(), "every read was made");
+            looked
+        };
+        // The first look: an edit at the first read, the starting text at the second.
+        assert_eq!(look(vec![&started, &edited], &mut repos), in_force);
+        assert_eq!(ids(&repos), ["a"]);
+        // The starting text itself is read once.
+        assert_eq!(look(vec![&started], &mut repos), in_force);
+
+        // A file that is no config is refused; the edit that is taken back ends that.
+        let bad = format!("{started}[[repo\n");
+        let refused = look(vec![&bad, &bad], &mut repos);
+        assert!(refused.refused.is_some() && !refused.current, "{refused:?}");
+        assert_eq!(look(vec![&started, &edited], &mut repos), in_force);
+
+        // A server that starts to follow when the file lists other repositories than
+        // it was handed knows no text, and takes that file as a change, at two reads.
+        std::fs::write(dir.join(exo_config::FILE_NAME), &edited).unwrap();
+        let handed = Config::parse(&started).unwrap();
+        let follow = Follow::new(&dir, &handed);
+        let mut repos = handed.repos.clone();
+        let mut file = Reads(vec![Ok(edited.clone()), Ok(edited.clone())]);
+        let looked = follow.refresh_from(&mut file, &mut repos, Duration::ZERO);
+        assert!(file.0.is_empty());
+        assert_eq!(looked.changes.changed, ["b"]);
+        assert_eq!(ids(&repos), ["a", "b"]);
+        // And one that cannot read the file knows none either: the next test.
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A server that could not read the file again when it started to follow (it is
+    /// handed the parsed file, not its text) goes by the repositories at its first
+    /// look: a file that lists the same ones is the one it started with, without the
+    /// second read; one that lists others is a change like any other.
     #[test]
     fn the_first_look_knows_the_file_the_server_started_with() {
         struct Reads(Vec<Result<String>>);

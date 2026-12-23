@@ -58,6 +58,20 @@ impl RemoteState {
     /// True when this is of another URL than `url`, the one the config has for the
     /// repository now (the reference's `moved_repos`): what it says is then of the
     /// remote before. False when no URL was recorded.
+    /// What a record tells a writer that asked the remote at `url`: all of it when it
+    /// says that URL, and nothing when it says another, or none (an earlier build
+    /// wrote it, of whichever URL the config had then). Marked with `url` either way.
+    pub fn of_url(&self, url: &str) -> RemoteState {
+        let mark = url_mark(url);
+        let same = match &self.source {
+            Some(recorded) => recorded.as_str() == mark.as_str(),
+            None => false,
+        };
+        let mut out = if same { self.clone() } else { RemoteState::default() };
+        out.source = Some(mark);
+        out
+    }
+
     pub fn is_of_another(&self, url: &str) -> bool {
         match &self.source {
             Some(recorded) => recorded.as_str() != url_mark(url).as_str(),

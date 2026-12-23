@@ -416,8 +416,9 @@ fn status_answers_as_the_twin_on_an_indexed_root() {
     assert!(answered >= 30 && said.matches(&told).count() == answered, "{answered} {said}");
     assert!(said.lines().any(|line| line.starts_with("error ")));
 
-    // The URL a remote file is of: while the config has another for the id, nothing of
-    // the remote before is shown and the repository is behind. Here the record of
+    // The URL a remote file is of: while the config has another for the id, nothing the
+    // remote before was seen at is shown and the repository is behind; a failure that
+    // is recorded stays. Here the record of
     // `fails` is of another URL, that of `even` of its own, and that of `stale` says
     // none, as one that an earlier build wrote.
     let failing = r#""lag_seconds":null,"ref":"refs/heads/main","repo":"example.test/acme/fails""#;
@@ -482,8 +483,22 @@ fn status_answers_as_the_twin_on_an_indexed_root() {
     std::fs::write(&stale, kept).unwrap();
     let (moved, _, shown) = round_refused(&dir, &config, &native_config, None);
     assert_eq!(moved, [true; 6]);
-    assert!(shown.contains(failing) && shown.contains(checked), "{shown}");
+    // What the remote of `fails` was seen at is not shown any more. Its failure stays,
+    // as in the twin: the lag of its ref is still the time since then, and no `null`.
+    let seen_at = r#""checked_at":"1970-01-01T00:10:00Z""#;
+    assert!(plain.contains(seen_at) && !shown.contains(seen_at), "{shown}");
+    assert!(!shown.contains(failing) && shown.contains(checked), "{shown}");
     assert!(shown != plain);
+    // Without the failure the same record leaves the ref with no lag at all.
+    let mut calm = exo_tools::remote::read(&dir, "example.test/acme/fails");
+    let failure = calm.error.take();
+    assert!(failure.is_some());
+    exo_tools::remote::write(&dir, "example.test/acme/fails", &calm).unwrap();
+    let (unfailing, _, quiet) = round_refused(&dir, &config, &native_config, None);
+    assert_eq!(unfailing, [true; 6]);
+    assert!(quiet.contains(failing) && !quiet.contains(seen_at), "{quiet}");
+    calm.error = failure;
+    exo_tools::remote::write(&dir, "example.test/acme/fails", &calm).unwrap();
 
     // A failure of the index says in its message that the config is not in force.
     let note = format!("the config is not in force: {why}");

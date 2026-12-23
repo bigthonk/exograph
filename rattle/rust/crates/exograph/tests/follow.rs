@@ -384,25 +384,33 @@ fn running_servers_follow_the_repositories_of_the_config() {
         at(&status, "/server/config_error"),
         Value::String(_)
     ));
+    // The file stays bad until the holder's indexer has said so, and good until it has
+    // said that too: each of the two episodes of this test then has its own lines,
+    // whenever the ticks fall.
+    let refusal = "exograph.toml changed and cannot be used, so the last good one stays in force: config: exograph.toml: TOML parse error at line 17, column 8: unclosed array table, expected `]`";
+    servers[holder].says_times(refusal, 1);
 
     f.write_config(&added);
+    servers[holder].says_times("exograph.toml can be used again", 1);
     for server in &mut servers {
-        // Listed by the next call, indexed or not yet.
+        // The first call after the edit is a search, not `status`: every call follows
+        // the file. The repository is listed by it, and its index is there.
+        assert_eq!(server.finds("render_quokka"), ["src/page.rs"]);
         let status = server.status(&named);
         assert_eq!(number(&status, "/totals/repos"), 2);
         assert!(status.pointer("/server/config_error").is_none());
-        server.status_until(&named, "indexing the new repository", |s| {
-            string(s, "/repos/0/repo") == WEB
-                && matches!(s.pointer("/repos/0/indexed"), Some(Value::String(_)))
-        });
-        assert_eq!(server.finds("render_quokka"), ["src/page.rs"]);
+        assert_eq!(string(&status, "/repos/0/repo"), WEB);
+        assert!(matches!(
+            status.pointer("/repos/0/indexed"),
+            Some(Value::String(_))
+        ));
+        // Its own indexer thread follows the file at its ticks.
+        server.says("1 added or changed, 0 removed");
     }
+    assert_eq!(servers[holder].times_said("cannot be used"), 1);
 
     // A file that does not parse changes nothing, and every process says so: on one
     // line, without the lines of the file and without the place of the root.
-    let earlier = servers[holder].times_said("cannot be used");
-    assert!(earlier <= 1, "{:?}", servers[holder].all_said());
-    servers[holder].says_times("exograph.toml can be used again", earlier);
     f.write_config(&bad);
     for server in &mut servers {
         let status = server.status(&named);
@@ -414,13 +422,12 @@ fn running_servers_follow_the_repositories_of_the_config() {
         assert_eq!(server.finds("render_quokka"), ["src/page.rs"]);
     }
     // The indexer says it once on standard error while the file stays bad, however many
-    // ticks pass, and once that the file is good again. (It may have said both of the
-    // short while the file was bad before, when a tick fell into it.)
-    let refusal = "exograph.toml changed and cannot be used, so the last good one stays in force: config: exograph.toml: TOML parse error at line 17, column 8: unclosed array table, expected `]`";
-    servers[holder].says_times(refusal, earlier + 1);
+    // ticks pass, and once that the file is good again: twice by now, with the first
+    // time the file was bad.
+    servers[holder].says_times(refusal, 2);
     std::thread::sleep(Duration::from_millis(2500));
-    assert_eq!(servers[holder].times_said("cannot be used"), earlier + 1);
-    assert_eq!(servers[holder].times_said("can be used again"), earlier);
+    assert_eq!(servers[holder].times_said("cannot be used"), 2);
+    assert_eq!(servers[holder].times_said("can be used again"), 1);
 
     // The table is taken out again: gone from every session, open views included.
     f.write_config(&before);
@@ -429,6 +436,15 @@ fn running_servers_follow_the_repositories_of_the_config() {
         format!("no such repository: {WEB}"),
     );
     for server in &mut servers {
+        // Again a search first: it is refused by the list of the file, whether the
+        // index of the repository is still there or not.
+        assert_eq!(
+            server.refused(
+                "search",
+                &format!(r#"{{"query":"render_quokka","repo":["{WEB}"]}}"#)
+            ),
+            gone
+        );
         let status = server.status("{}");
         assert_eq!(number(&status, "/totals/repos"), 1);
         assert!(
@@ -437,13 +453,6 @@ fn running_servers_follow_the_repositories_of_the_config() {
             exo_json::to_string(&status)
         );
         assert_eq!(server.refused("status", &named), gone);
-        assert_eq!(
-            server.refused(
-                "search",
-                &format!(r#"{{"query":"render_quokka","repo":["{WEB}"]}}"#)
-            ),
-            gone
-        );
         assert!(server.finds("render_quokka").is_empty());
         assert_eq!(server.finds("fn price"), ["src/price.rs"]);
     }
@@ -455,7 +464,7 @@ fn running_servers_follow_the_repositories_of_the_config() {
         "a mirror stays"
     );
     assert!(store::repo_dir(&f.root(), TINY).join("state").is_file());
-    servers[holder].says_times("exograph.toml can be used again", earlier + 1);
+    servers[holder].says_times("exograph.toml can be used again", 2);
     let roles: Vec<String> = servers.iter_mut().map(Server::role).collect();
     assert_eq!(roles, started_as, "no process was replaced");
     // Each process has an indexer thread that follows the file at its own ticks.
@@ -584,6 +593,100 @@ fn a_changed_url_and_changed_refs_are_synced_and_the_next_holder_follows_too() {
     assert_eq!(second.finds("render_quokka"), ["src/page.rs"]);
     assert_eq!(f.heads(TINY), 1, "the ref that is no longer tracked went");
     let (ended_well, said) = second.close();
+    assert!(ended_well, "{said:?}");
+}
+
+/// Only the refs of a repository change in the file, and their order. Until the lease
+/// holder has synced the entry with the new `refs`, the refs of the old one are served,
+/// the first of them as the default; then the new ones, in the order of the file. The
+/// two branches hold different code, and another process has the lease for the first
+/// half, so that "until" lasts as long as the test needs it.
+#[test]
+fn changed_refs_alone_are_followed() {
+    let f = Fixture::new("refs");
+    let tiny = f.repo("tiny", "src/price.rs", "fn price() -> u32 { 7 }\n");
+    f.git("tiny", &["checkout", "-q", "-b", "side"]);
+    fs::write(f.0.join("tiny/src/side.rs"), "fn side_numbat() {}\n").unwrap();
+    f.git("tiny", &["add", "."]);
+    f.git("tiny", &["commit", "-qm", "Add src/side.rs"]);
+    f.git("tiny", &["checkout", "-q", "main"]);
+    f.write_config(&format!(
+        "{HEAD}{}",
+        table(TINY, &tiny, "[\"refs/heads/main\"]")
+    ));
+    let ran = f.exograph(&["sync", "--root", "root"]).output().unwrap();
+    assert!(ran.status.success(), "{ran:?}");
+    let named = format!(r#"{{"repo":["{TINY}"],"verbosity":"detailed"}}"#);
+    let refs = |status: &Value| -> Vec<String> {
+        at(status, "/repos")
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| string(row, "/ref"))
+            .collect()
+    };
+    let side_file = format!(r#"{{"repo":"{TINY}","path":"src/side.rs"}}"#);
+    let on_main = format!(r#"{{"repo":"{TINY}","path":"src/side.rs","ref":"refs/heads/main"}}"#);
+    let on_side = format!(r#"{{"repo":"{TINY}","path":"src/side.rs","ref":"refs/heads/side"}}"#);
+
+    // Another process indexes this root, and does nothing for now.
+    let held = store::Lease::try_acquire(&f.root()).unwrap().unwrap();
+    let mut server = Server::start(&f);
+    assert_eq!(server.role(), "reader");
+    let status = server.status(&named);
+    assert_eq!(refs(&status), ["refs/heads/main"]);
+    let main_commit = string(&status, "/repos/0/indexed");
+    let no_side_file = (
+        "not_found".to_string(),
+        format!("{TINY} has no file src/side.rs at commit {main_commit}"),
+    );
+    assert_eq!(server.refused("read", &side_file), no_side_file);
+
+    f.write_config(&format!(
+        "{HEAD}{}",
+        table(TINY, &tiny, "[\"refs/heads/side\", \"refs/heads/main\"]")
+    ));
+    // The first call after the edit is no `status`. The old refs are served: the
+    // default is still `main`, which has no such file, and `side` is no ref of the
+    // repository yet, though the file names it.
+    assert_eq!(server.refused("read", &side_file), no_side_file);
+    assert_eq!(
+        server.refused("read", &on_side),
+        (
+            "not_found".to_string(),
+            format!("repository {TINY} does not track ref refs/heads/side")
+        )
+    );
+    assert!(server.finds("side_numbat").is_empty());
+    assert_eq!(server.finds("fn price"), ["src/price.rs"]);
+    // `status` says what is owed: the ref that is served, and the new one as not
+    // indexed.
+    let status = server.status(&named);
+    assert_eq!(refs(&status), ["refs/heads/main", "refs/heads/side"]);
+    assert_eq!(string(&status, "/repos/0/indexed"), main_commit);
+    assert!(status.pointer("/repos/1/indexed").is_none());
+    assert_eq!(number(&status, "/totals/behind"), 1);
+    assert_eq!(string(&status, "/server/role"), "reader");
+
+    // The other process ends: this one takes the lease and syncs the entry. Then the
+    // refs of the file are served in its order, the first as the default.
+    drop(held);
+    let status = server.status_until(&named, "the new refs", |s| {
+        string(s, "/server/role") == "indexer" && number(s, "/totals/behind") == 0
+    });
+    assert_eq!(refs(&status), ["refs/heads/side", "refs/heads/main"]);
+    assert_eq!(string(&status, "/repos/1/indexed"), main_commit);
+    let side_commit = string(&status, "/repos/0/indexed");
+    assert_ne!(side_commit, main_commit);
+    let read = server.call("read", &side_file);
+    assert_eq!(
+        string(&read, "/structuredContent/text"),
+        "fn side_numbat() {}\n"
+    );
+    assert_eq!(string(&read, "/structuredContent/loc/commit"), side_commit);
+    assert_eq!(server.refused("read", &on_main), no_side_file);
+    assert_eq!(server.finds("side_numbat"), ["src/side.rs"]);
+    let (ended_well, said) = server.close();
     assert!(ended_well, "{said:?}");
 }
 

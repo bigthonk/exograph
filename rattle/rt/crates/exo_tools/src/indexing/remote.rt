@@ -29,7 +29,7 @@ use crate::indexing::report::RepoSync;
 use crate::indexing::sync::Fetcher;
 use crate::shared::err::Result;
 use crate::shared::store::{self, Head};
-use crate::tools::status::remote::{RemoteRef, RemoteState, encode, moved, read, url_mark};
+use crate::tools::status::remote::{RemoteRef, RemoteState, encode, moved, read};
 
 /// The first line of a message, as Rust's `str::lines` splits it: without its `\n` or
 /// `\r\n`.
@@ -175,8 +175,7 @@ pub fn after_sync(
 #[partial]
 pub fn record_sync(root_dir: &Path, url: &str, done: &RepoSync, asked_at: Option<i64>, now: i64) {
     let before = read(root_dir, done.repo_id.as_str());
-    let mut known = if before.is_of_another(url) { RemoteState::default() } else { before.clone() };
-    known.source = Some(url_mark(url));
+    let known = before.of_url(url);
     let heads = match store::read_state(root_dir, done.repo_id.as_str()) {
         Some(indexed) => indexed.heads,
         None => Vec::new(),
@@ -344,10 +343,11 @@ pub fn poll<L: Lister>(root_dir: &Path, config: &Config, _lease: &Lease, skip: &
             Ok(true) => polled.behind.push(repo.id.clone()),
             Ok(false) => {}
             Err(message) => {
-                // Not of another URL: such a repository is behind before it is asked.
-                let mut state = read(root_dir, repo.id.as_str());
+                // The record as it is now, and of it only what is of the URL that was
+                // asked: it was read before the remote was, and is not trusted to be
+                // the same record still.
+                let mut state = read(root_dir, repo.id.as_str()).of_url(repo.url.as_str());
                 fail(&mut state, now, message.as_str());
-                state.source = Some(url_mark(repo.url.as_str()));
                 let _ = write(root_dir, repo.id.as_str(), &state);
                 polled.failed.push((repo.id.clone(), message));
             }
@@ -522,7 +522,9 @@ fn poll_one<L: Lister>(
         None => return Ok(behind),
     };
 
-    let mut state = read(root_dir, repo.id.as_str());
+    // Read after the remote answered, and kept only where it is of the URL that was
+    // asked.
+    let mut state = read(root_dir, repo.id.as_str()).of_url(repo.url.as_str());
     if record_listing(&mut state, &tracked, indexed.heads.as_slice(), &listing, now) {
         behind = true;
     }
@@ -543,8 +545,6 @@ fn poll_one<L: Lister>(
     }
     state.error = None;
     keep_heads(&mut state, indexed.heads.as_slice());
-    // What was asked is this URL, and a record of another never comes this far.
-    state.source = Some(url_mark(repo.url.as_str()));
     match write(root_dir, repo.id.as_str(), &state) {
         Ok(()) => {}
         Err(e) => return Err(e.message),

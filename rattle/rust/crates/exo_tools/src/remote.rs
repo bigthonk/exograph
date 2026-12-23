@@ -60,6 +60,18 @@ impl RemoteState {
     /// True when this is of another URL than `url`, the one the config has for the
     /// repository now (the reference's `moved_repos`): what it says is then of the
     /// remote before. False when no URL was recorded.
+    /// What a record tells a writer that asked the remote at `url`: all of it when it
+    /// says that URL, and nothing when it says another, or none (an earlier build
+    /// wrote it, of whichever URL the config had then). Marked with `url` either way.
+    pub fn of_url(mut self, url: &str) -> RemoteState {
+        let mark = url_mark(url);
+        if self.source.as_deref() != Some(mark.as_str()) {
+            self = RemoteState::default();
+        }
+        self.source = Some(mark);
+        self
+    }
+
     pub fn is_of_another(&self, url: &str) -> bool {
         match &self.source {
             Some(recorded) => *recorded != url_mark(url),
@@ -287,22 +299,18 @@ pub fn moved(root_dir: &Path, repo: &RepoConfig) -> bool {
 /// the mirror as it is (`unfetched`), also clears a failure: it did all this build can
 /// do, where the reference's git would have fetched. It says nothing of the remote.
 ///
-/// `url` is the URL the sync was of. When the sync before it was of another, what the
-/// file held was of that remote and is dropped first: the new one has not been asked
-/// for those refs, and a failure of the old one is not its failure. The file that
-/// replaces it says the new URL in the same write; when that write fails the old
-/// record stays, still under the old URL.
+/// `url` is the URL the sync was of. When the record is of another, or says none, what
+/// it held is dropped first ([`RemoteState::of_url`]): this remote has not been asked
+/// for those refs, and a failure of another is not its failure. The file that replaces
+/// it says the URL in the same write; when that write fails the old record stays, still
+/// under the old URL.
 ///
 /// `asked_at` is when the remote answered the fetch, which is what a fetch that worked
 /// was checked at (the reference's `asked_at`); `now`, when the sync ended, stands in
 /// for it when the caller does not say, and is when a failure was seen.
 pub fn record_sync(root_dir: &Path, url: &str, done: &RepoSync, asked_at: Option<i64>, now: i64) {
-    let mut state = read(root_dir, &done.repo_id);
-    let before = state.clone();
-    if state.is_of_another(url) {
-        state = RemoteState::default();
-    }
-    state.source = Some(url_mark(url));
+    let before = read(root_dir, &done.repo_id);
+    let mut state = before.clone().of_url(url);
     let heads = match store::read_state(root_dir, &done.repo_id) {
         Some(indexed) => indexed.heads,
         None => Vec::new(),
@@ -494,10 +502,11 @@ pub fn poll<L: Lister>(root_dir: &Path, config: &Config, _lease: &Lease, skip: &
                 if lister.fetcher().is_some_and(|f| f.stopped()) {
                     break;
                 }
-                // Not of another URL: such a repository is behind before it is asked.
-                let mut state = read(root_dir, &repo.id);
+                // The record as it is now, and of it only what is of the URL that was
+                // asked: it was read before the remote was, and is not trusted to be
+                // the same record still.
+                let mut state = read(root_dir, &repo.id).of_url(&repo.url);
                 state.fail(now, &message);
-                state.source = Some(url_mark(&repo.url));
                 let _ = write(root_dir, &repo.id, &state);
                 polled.failed.push((repo.id.clone(), message));
             }
@@ -593,7 +602,9 @@ fn poll_one<L: Lister>(
         None => return Ok(behind),
     };
 
-    let mut state = read(root_dir, &repo.id);
+    // Read after the remote answered, and kept only where it is of the URL that was
+    // asked.
+    let mut state = read(root_dir, &repo.id).of_url(&repo.url);
     for (name, _) in &tracked {
         let mut seen: Option<Oid> = None;
         for (listed, commit) in &listing.refs {
@@ -644,8 +655,6 @@ fn poll_one<L: Lister>(
     }
     state.error = None;
     state.keep_heads(&indexed.heads);
-    // What was asked is this URL, and a record of another never comes this far.
-    state.source = Some(url_mark(&repo.url));
     if let Err(e) = write(root_dir, &repo.id, &state) {
         return Err(e.message);
     }
@@ -689,12 +698,15 @@ mod tests {
         assert_eq!(decode(&encode(&RemoteState::default())), Some(RemoteState::default()));
         // A file of a build that recorded no URL is read as before.
         let unmarked = RemoteState { source: None, ..state.clone() };
-        assert!(!encode(&unmarked).contains("source"));
-        assert_eq!(decode(&encode(&unmarked)), Some(unmarked));
-        // Every proper prefix is refused: a file cut short is no file.
-        for cut in 0..text.len() {
-            if text.is_char_boundary(cut) {
-                assert_eq!(decode(&text[..cut]), None, "{cut}");
+        let plain = encode(&unmarked);
+        assert!(!plain.contains("source"));
+        assert_eq!(decode(&plain), Some(unmarked));
+        // Every proper prefix is refused: a file cut short is no file. Of both.
+        for text in [&text, &plain] {
+            for cut in 0..text.len() {
+                if text.is_char_boundary(cut) {
+                    assert_eq!(decode(&text[..cut]), None, "{cut}");
+                }
             }
         }
         for bad in [
