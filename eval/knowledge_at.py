@@ -168,6 +168,7 @@ class CurrentTools(unittest.TestCase):
             axes.sync(BINARY, root)
             with self.session(root) as server:
                 self.search(server, [(LATE, [WITHDRAWAL])], as_of="2026-02-17")
+                self.search(server, [], query="Withdraw", as_of="2026-02-17")
                 self.search(server, [], as_of="2026-02-18")
                 self.search(server, [(WITHDRAWAL, [])], query="Withdraw", as_of="2026-02-18")
                 self.search(server, [], as_of=FEB)
