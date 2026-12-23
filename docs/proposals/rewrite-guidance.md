@@ -66,8 +66,9 @@ what a program must do, not that each one already does it.
 
 It describes the original, and says so only by naming `src/`. Do not read its index, locks
 or module map as a design for the rewrites. Theirs are in the `NOTES.md` of each crate.
-Where it restates the contract (reach, the line grammar, the write log, hosted mode), the
-contract binds all three programs.
+Where it restates the contract (reach, the line grammar, the write log), follow the
+contract. Hosted commits wait for decision 1, and the web UI is not planned for the native
+program.
 
 It was not checked line by line here. For the original itself, at least these places are
 out of date:
@@ -252,7 +253,7 @@ note records that as a debt, not as leave for the next feature.
 
 | # | Decision | Recommended | If accepted, edit |
 |---|---|---|---|
-| 1 | Do these bind the rewrites: the SQL of contract 0 and 2 (its two `.sql` files included, its resolvers and tiers not); the file names inside `index/`, live events included; and which steps must run system git (fetching, `git init`, hosted commits)? | No, on these terms. Each of the two layouts keeps its own index under `index/`, held to the rest of contract 0 and to "always safe to delete". Mirrors hold what row 85 says, however they are fetched. A new vault is a valid empty git repository, however it is made. A build that cannot commit hosted vaults says so in its docs and is not the released one. | A new decision note, a row in contract 7.8 that names sections 0 to 2 and rows 25, 46, 77, 85 and 100, and KICKOFF's store, text index and Git rows |
+| 1 | Do these bind the rewrites: the SQL of contract 0 and 2, with the two `.sql` files (the resolvers and tiers of 2.1 do bind); the file names inside `index/`, live events included; and which steps must run system git (fetching, `git init`, hosted commits)? | No, on these terms. Each of the two layouts keeps its own index under `index/`, held to the rest of contract 0 and to "always safe to delete". Mirrors hold what row 85 says, however they are fetched. A new vault is a valid empty git repository, however it is made. A build that cannot commit hosted vaults says so in its docs and is not the released one. | A new decision note, a row in contract 7.8 that names sections 0 to 2 and rows 25, 46, 50, 77, 85 and 100, and KICKOFF's store, text index and Git rows |
 | 2 | Is #329 built in the rewrite only? | Yes, as in section 5. | #329 and #339, by comment. The contract parts get notes of their own |
 | 3 | Do KICKOFF's module cap and library choices apply to the rewrites? | The library choices do not. In place of the cap, a new crate needs asking. The dependency rules of `rattle/CONVENTIONS.md` stand: std only, with `rattle/rust/platform/` the one place for an outside crate, and that needs asking too. | KICKOFF rule 1 and its decision table |
 | 4 | Is KICKOFF's session plan, with the gates of rule 3, still how work is run? | No: close it as a dated record, and move its unfinished stage to issues. Changes to the contract, releases and merges still wait for the owner. | KICKOFF rule 3, a dated line above the plan, and the "stage 5" of its embeddings line |
@@ -267,7 +268,7 @@ Some plain corrections are due whatever is decided, and also wait for approval:
 - `CONTRIBUTING.md` still calls the contract a draft. It is frozen.
 - The contract's opening says the hosted commits of 7.7 are not implemented. They are, in
   the original and the Cargo build of the rewrite. Like any contract edit, this one needs
-  a decision note; decision 1's can carry it.
+  a decision note, decision 1's or its own.
 
 **Records stay as they were written.** Decision notes, audits and `docs/archive/` keep
 their dates and text. A note that is overtaken gets one dated line pointing to the newer
