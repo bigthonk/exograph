@@ -150,6 +150,14 @@ class CheckTest(unittest.TestCase):
                          ([f"{OTHER}.1"], []))
         self.assertEqual(self.report["unexplained"][0]["orders"], [[1, 1]])
 
+    def test_a_read_line_copied_to_another_vault_is_unfamiliar(self):
+        self.note(stamped("a"))
+        self.log(self.entry(1, 1, stamped("a"), redacted=1))
+        self.log(self.read(1, 0), vault="person/alex")
+        self.assertEqual(self.found(), ([], []))
+        self.log(self.read(1, 0), vault="person/sam")
+        self.assertEqual(self.found(), ([], ["unfamiliar_log_lines"]))
+
     def test_no_read_line_is_kept_in_org(self):
         # Everyone reads `org`, so a write never leaves out one of its notes.
         self.log(self.read(1, 0, vault="person/alex"))
@@ -288,10 +296,12 @@ class CheckTest(unittest.TestCase):
         self.log(self.entry(1, 1, stamped("a"), redacted=3))
         # The read-set has three places, so a fourth is not one of them.
         self.log(self.read(1, 0, 2), vault="person/alex")
-        self.log(self.read(1, 2, 3), vault="team/ovens")
-        self.assertEqual(self.found(), ([], ["read_line"]))
-        item, = self.report["unexplained"]
-        self.assertEqual((item["named"], item["expected"]), (2, 3))
+        for places, found in (((3,), ["read_line"]),
+                              ((2, 3), ["read_line", "unfamiliar_log_lines"])):
+            self.log(self.read(1, *places), vault="team/ovens")
+            self.assertEqual(self.found(), ([], found))
+            item = self.report["unexplained"][0]
+            self.assertEqual((item["named"], item["expected"]), (2, 3))
 
     def test_a_gap_in_the_write_order_is_missing(self):
         self.note(stamped("a"), stamped("b"))

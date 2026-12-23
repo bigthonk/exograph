@@ -63,11 +63,12 @@ python3 eval/integrity/run.py --fixture-binary target/release/exograph \
 | An absent author record or a gap in the `order`, when the entries are older and do not name their vault | The log was copied from another vault |
 | A line without an entry, in which a code anchor touches a stamp or a link with a stamp. The checker does not decide which stamp counts | Someone edited the line |
 | A number missing from a session. Sessions number their writes across vaults | The server skipped a number after a failed write |
-| A record or log line that is not as a server writes it, a write logged twice, or a log in another vault's folder | An append was cut short and lost no write, or someone reformatted the file |
+| A record or log line that is not as a server writes it, a write logged twice, or a log copied to another vault's folder | An append was cut short and lost no write, or someone reformatted the file |
 | More log than Exograph reads: about 512 MiB of entries in a vault, or 128 MiB of read lines in all, by the size it counts them as | Nothing is lost on disk, but the index leaves out the rest |
 
-One lost write can show up in more than one of these. When a read line names a lost write
-but a gap is not certain, there is a finding of each kind.
+One lost write can show up in more than one of these. A read line can name a lost write
+while a gap stays uncertain because older entries do not name their vault. If the vault's
+log has no unfamiliar line, the write is then missing and the gap unexplained.
 
 **Only an earlier inventory or a backup shows these.**
 
@@ -125,8 +126,9 @@ text. Protect them like the most private vault.
 
    Exit code 0 means no loss was found, 1 means something is missing or unexplained, and
    2 means the root could not be checked. A log may have grown since the inventory. A
-   record or log that is absent counts as missing. Any other change is up for review, with
-   the number of lines before and now: it may be an edit that lost nothing.
+   record or log that is not at its path counts as missing, even if someone moved it. Any
+   other change is up for review, with the number of lines before and now: it may be an
+   edit that lost nothing.
 
 3. For each finding, follow the instruction printed under it. In every case:
    - Keep all writers stopped until the root is recovered or you accept the loss.

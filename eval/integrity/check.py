@@ -2,8 +2,9 @@
 """Say which provenance records a local root has lost, as far as its files can tell.
 
 Reads the files of a stopped schema-2 root and changes nothing in it. A finding is
-"missing" when a surviving log, or an inventory, names a record or a write that is not
-there, and "unexplained" when a loss would look like this but so would something harmless.
+"missing" when a surviving log names a record or a write that is not there, or an inventory
+a record or log file that is not at its path. It is "unexplained" when a loss would look
+like this but so would something harmless.
 What older versions never recorded is counted apart and is not a finding. Nothing here
 works out who wrote a line: a lost record is named by its id and left lost.
 
@@ -549,7 +550,10 @@ def check(root):
     places = defaultdict(set)
     for vault in held.values():
         for read in vault["reads"]:
-            places[read["vault"], read["write"]] |= read["places"]
+            of_write = places[read["vault"], read["write"]]
+            # Each place is one note, in one vault. A second log that has it is a copy.
+            vault["unfamiliar"] += not of_write.isdisjoint(read["places"])
+            of_write |= read["places"]
 
     for name, vault in held.items():
         stamps = Counter(author for note in vault["notes"].values()
@@ -704,7 +708,7 @@ def compare(root, before):
 
 def verdict(report):
     if report["missing"]:
-        return "INCOMPLETE  Records or writes are named that are not here."
+        return "INCOMPLETE  A record, a write or a file of them is named and is not there."
     if report["unexplained"]:
         return "REVIEW  Provenance may be missing. The files alone cannot tell."
     if report["compared"]:
