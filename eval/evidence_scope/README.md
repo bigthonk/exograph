@@ -11,7 +11,7 @@ reviewed twice.
 | Word | What is recorded | Where to read it |
 |---|---|---|
 | **cited** | The line itself names the place, as a `src:` source or a `code://` anchor. The writer put it there. | `read` at `detailed`: `sources` and `anchors` of the line. `links` of kind `relation` (name `src`) and `anchor` |
-| **served** | An answer the server sent this session before the write gave the place as a location of its own. The server records it, the writer cannot add to it. | `links` of kind `evidence`. `served` in the write log |
+| **served** | A successful call of this session, before the write, answered with the place as a location of its own. The server records it, the writer cannot add to it. | `links` of kind `evidence`. `served` in the write log, which only counts a note that some readers of that log may not see: the log of the note's own vault names it |
 | **unknown** | Neither, as far as this reviewer can see. | Nothing to read |
 | **calls counted** | How many calls of each tool succeeded before the write. | `served.tools`, in the log and in the `detailed` answer of the write |
 
@@ -42,6 +42,7 @@ What not to conclude:
   is recorded as the whole file, and the record does not say the text was cut. A read of
   code that `max_lines` stopped short is recorded with the lines sent. A note is always
   recorded whole, by path and checksum, whichever of its lines an answer held.
+- The candidates that a failed call lists do not count.
 - The far end of an `anchor` or `evidence` edge of `links` does not count: it repeats what a
   line or an earlier log says. So looking up what another session was served does not make
   it served to this one. The note that a returned edge starts from does count.

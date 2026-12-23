@@ -39,6 +39,9 @@ NOTES = {
     "org/sources/frost.md": "# Frost log\n\nm1 Ines: cover the seedlings below two degrees.\n",
     "person/alice/pool.md": "# Pool\n\n- [fact] Water test strips are in the shed. #stated "
                             "src:[[Frost log]] (2026-02-01)\n",
+    # One path in two vaults: a read that names no vault fails and lists both.
+    "org/shed.md": "# Shed\n\nThe rake hangs left of the door.\n",
+    "person/alice/shed.md": "# Shed\n\nThe key is under the pot.\n",
     # Written by hand: no write-log entry says what its author was served.
     "org/rules.md": "# Rules\n\n- [rule] Close the greenhouse at dusk. #stated "
                     "src:[[Frost log]] (2026-02-02)\n",
@@ -127,6 +130,7 @@ def seed(binary, work):
         "frost": note["org/sources/frost.md"],
         "pool": note["person/alice/pool.md"],
         "hose": note["org/hose.md"],
+        "sheds": {note["org/shed.md"], note["person/alice/shed.md"]},
         "commit": f"code://{REPO}@{commit}",
         "symbol": f"{code}#water_beds@{commit}",
         "limit": f"{code}#L1@{commit}",
@@ -250,7 +254,7 @@ def stdio(binary, root, caller):
 
 def ask(server, tool, args, error=None):
     ok, body, _ = server.call(tool, args)
-    if tool != "note_append":  # mcp.check does not know the `vault` of its answer (7.6).
+    if tool != "note_append":  # mcp.check refuses the `vault` a write answers with.
         expect(mcp.check(tool, args, ok, body), [], f"the shape of {tool} {args}")
     expect(None if ok else body["error"]["code"], error, f"{tool} {args} {str(body)[:300]}")
     return body
@@ -295,6 +299,25 @@ def check_log(root, answer, private, label):
 
 # ---- the reviewer: what the public tools say of one line ----
 
+def far_ends(server, start, kind, name=None):
+    """The far ends of the edges of one kind out of the line at `start`, every page and
+    every edge checked."""
+    args = {"vault": start["vault"], "note": start["note"], "direction": "out",
+            "kind": [kind], "limit": 200}
+    if "line_id" in start:
+        args["line_id"] = start["line_id"]
+    keys = []
+    while True:
+        page = ask(server, "links", args)
+        for edge in page["edges"]:
+            expect((edge["kind"], edge.get("name")), (kind, name), "the kind of an edge")
+            expect({k: edge["from"].get(k) for k in start}, start, "where an edge starts")
+            keys.append(loc_key(edge["to"]))
+        if not page["more"]:
+            return keys
+        args["cursor"] = page["cursor"]
+
+
 def review(server, note, line_id=None, write_id=None):
     """The places a line cites and those its session was served. The second is None
     when the line has no write id: nothing recorded what its author was served."""
@@ -308,20 +331,12 @@ def review(server, note, line_id=None, write_id=None):
         path = SOURCES[source["target"]]
         sources.add(note_key(path, checksum(NOTES[path])))
 
-    def ends(kind, name=None):
-        edges, _ = mcp.paged(server, "links", {
-            "vault": "org", "note": note, "line_id": line["loc"]["line_id"],
-            "direction": "out", "kind": [kind], "limit": 200}, "edges")
-        expect({(edge["kind"], edge.get("name")) for edge in edges} - {(kind, name)}, set(),
-               f"edges that are not {kind} {name or ''}")
-        expect([edge["from"] for edge in edges], [line["loc"]] * len(edges),
-               f"{kind} edges start at the line")
-        return [loc_key(edge["to"]) for edge in edges]
-
-    expect(set(ends("anchor")), anchors, "links and read agree on anchors")
-    expect(set(ends("relation", "src")), sources, "links and read agree on sources")
+    start = line["loc"]
+    expect(set(far_ends(server, start, "anchor")), anchors, "links and read agree on anchors")
+    expect(set(far_ends(server, start, "relation", "src")), sources,
+           "links and read agree on sources")
     cited = anchors | sources
-    served = ends("evidence")
+    served = far_ends(server, start, "evidence")
     expect(len(served), len(set(served)), "places listed once")
     if write_id is None:
         expect(served, [], "evidence edges without a write")
@@ -348,10 +363,13 @@ def one_session(binary, root, at):
         expect(sorted(loc_key(hit["loc"]) for hit in hits["hits"]), sorted(broad),
                "hits of the broad search")
         expect([hit for hit in hits["hits"] if "text" in hit], [], "concise hits with text")
-        # Neither of these serves a place. Only the one that succeeds is counted.
+        # None of these serves a place, though the last names two. Only the search, which
+        # succeeds, is counted.
         expect(ask(session, "search", {"query": "zeppelin", "scope": ["notes"]})["hits"], [],
                "a search without hits")
         ask(session, "read", {"vault": "org", "note": "missing.md"}, error="not_found")
+        shed = ask(session, "read", {"note": "shed.md"}, error="ambiguous")
+        expect({loc_key(x) for x in shed["error"]["candidates"]}, at["sheds"], "candidates")
 
         first = write(session, "watering.md", "Water the beds before eight.", "Garden walk")
         check_served(first, broad, {"search": 2}, "first write")
@@ -376,14 +394,14 @@ def fresh_session(binary, root, at, first, second):
     only the two notes that hold the lines are."""
     session = stdio(binary, root, SCOUT)
     try:
-        edges, _ = mcp.paged(session, "links", {
-            "vault": "org", "note": "watering.md", "line_id": first["written"][0]["line_id"],
-            "direction": "out", "kind": ["evidence"]}, "edges")
-        expect({loc_key(edge["to"]) for edge in edges}, served_keys(first["served"]),
+        number, line_id = (first["written"][0][k] for k in ("line", "line_id"))
+        line = {"vault": "org", "note": "watering.md", "checksum": second["checksum"],
+                "lines": [number, number], "line_id": line_id}
+        expect(set(far_ends(session, line, "evidence")), served_keys(first["served"]),
                "evidence edges of the first line")
-        edges, _ = mcp.paged(session, "links", {
-            "vault": "org", "note": "hose.md", "direction": "out", "kind": ["anchor"]}, "edges")
-        expect([loc_key(edge["to"]) for edge in edges], [at["limit"]], "anchor edges of hose.md")
+        hose = {"vault": "org", "note": "hose.md", "checksum": at["hose"].split(" ")[1],
+                "lines": [3, 3]}
+        expect(far_ends(session, hose, "anchor"), [at["limit"]], "anchor edges of hose.md")
         fresh = write(session, "morning.md", "Start with the far bed.", "Garden walk")
         check_served(fresh, {note_key("org/watering.md", second["checksum"]), at["hose"]},
                      {"links": 2}, "fresh session")
@@ -430,6 +448,10 @@ def sessions_of_one_server(binary, root, at):
                (at["frost"], NOTES["org/sources/frost.md"]), "the note read")
         later = write(new, "beside.md", "Dry the can.", "Garden walk", before=beside["checksum"])
         check_served(later, [at["frost"]], {"read": 1, "note_append": 1}, "its second write")
+        # Each is a write-log session of its own, which numbers its writes from 1.
+        ids = [w["write_id"].split(".") for w in (searched, beside, later)]
+        expect([n for _, n in ids], ["1", "1", "2"], "numbers of the writes")
+        expect((ids[0][0] != ids[1][0], ids[1][0] == ids[2][0]), (True, True), "log sessions")
         return searched, beside, later
     finally:
         timer.cancel()
@@ -492,8 +514,9 @@ def cut_answers(binary, root, at):
         check_served(part, [at["gauge part"]], {"read": 1}, "after the first 20 lines")
 
         text = ask(session, "read", dict(gauge, max_lines=2000))
-        expect((text["cut"], size(text) <= CAP, loc_key(text["loc"])),
-               (True, True, at["gauge"]), "the cut file")
+        expect((text["cut"], text["truncated"], "next" in text, loc_key(text["loc"])),
+               (True, False, False, at["gauge"]), "the cut file")
+        expect(CAP - 1024 < size(text) <= CAP, True, f"{size(text)} bytes fill the limit")
         expect(shortened(text["text"], "".join(GAUGE)), True,
                "the cut text is the start of the file")
         whole = write(session, "gauge.md", "Write the reading down.", "Garden walk",
