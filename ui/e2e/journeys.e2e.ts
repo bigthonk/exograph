@@ -185,6 +185,28 @@ test.describe('on a narrow display', () => {
     await lineIsOpen(page);
   });
 
+  test('a count that arrives late does not push the current tab out of sight', async ({
+    page,
+    world,
+  }) => {
+    let answer = () => {};
+    const asked = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    await page.route('**/api/review*', async (route) => {
+      await asked;
+      await route.continue();
+    });
+    await open(page, world.alice, '/status');
+    const tabs = page.getByRole('navigation', { name: 'Views' });
+    const status = tabs.getByRole('link', { name: 'Status' });
+    await expect(status).toBeInViewport({ ratio: 0.95 });
+    await expect(tabs.getByText(/to review/)).toHaveCount(0);
+    answer();
+    await expect(tabs.getByText(/to review/)).toHaveCount(1);
+    await expect(status).toBeInViewport({ ratio: 0.95 });
+  });
+
   test('a window made narrow brings the current tab into sight', async ({ page, world }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await open(page, world.alice, '/status');

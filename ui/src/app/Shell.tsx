@@ -74,7 +74,8 @@ function TabBar({ hrefOf }: { hrefOf: (path: string) => string }) {
   const bar = useRef<HTMLElement>(null);
   // The bar scrolls sideways: a view reached by a key or the palette may have its tab out
   // of sight, and then nothing on a narrow screen would say where the person is.
-  // The same when the window narrows, or the bar appears at all.
+  // The same when the window narrows, the bar appears at all, or a badge that comes in
+  // late pushes the tabs after it aside.
   useEffect(() => {
     const show = () => {
       bar.current
@@ -85,6 +86,7 @@ function TabBar({ hrefOf }: { hrefOf: (path: string) => string }) {
     if (!bar.current || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(show);
     observer.observe(bar.current);
+    for (const tab of bar.current.children) observer.observe(tab);
     return () => {
       observer.disconnect();
     };
