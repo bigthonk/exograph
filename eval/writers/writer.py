@@ -7,10 +7,10 @@ barrier. The rule each one follows is `land`:
 1. Read the note, then write with the checksum just read as `expected_checksum`.
 2. `stale_checksum`: someone else was first and nothing was written. Read the note again
    and write again, with the new checksum.
-3. No answer in time, a lost connection or an `internal` error: the write may have landed
-   or not, so it is uncertain. It is never sent again on that alone. The server is ended,
-   so that nothing is still under way, the note is read again, and the write is repeated
-   only when the note does not hold the line.
+3. No answer in time, a lost connection, an answer without its fields or an `internal`
+   error: the write may have landed or not, so it is uncertain. It is never sent again on
+   that alone. The server is ended, so that nothing is still under way, the note is read
+   again, and the write is repeated only when the note does not hold the line.
 4. Any other error: the request itself is wrong, and sending it again would not help.
 
 A writer sends its line at most `1 + retries` times. When every writer adds one line, a
@@ -96,6 +96,8 @@ class Memory:
             try:
                 ok, body = self.call("read", {"vault": self.task["vault"], "note": self.task["note"],
                                               "max_lines": MAX_LINES})
+                if self.server is None:     # the time ran out all the same, and took the server
+                    raise Uncertain("timeout")
                 break
             except Uncertain as e:
                 self.lost_reads.append(str(e))
@@ -161,8 +163,8 @@ def land(memory, holds_mine, retries, meet, tries, blind=False):
 
     `meet` is the barrier: passed once before the first try, so that all go at once on one
     checksum, and once after it, so that the first round is over before anyone retries.
-    `blind` leaves out the look for the line after an uncertain write. It is the mistake
-    the evaluation's control makes on purpose."""
+    `blind` reads the note again for its checksum, but does not look whether the line is
+    there. It is the mistake the evaluation's control makes on purpose."""
     checksum, _ = memory.look()
     meet()
     while True:

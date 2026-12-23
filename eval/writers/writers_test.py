@@ -125,13 +125,19 @@ for line in sys.stdin:
     if "id" not in m:
         continue
     step = "ready"
-    if m["method"] == "tools/call" or os.path.exists(here + "/slow-start"):
+    own = "/steps-" + sys.argv[-1].split(":")[-1]
+    if m["method"] == "tools/call" and os.path.exists(here + own):
+        with open(here + own) as f:
+            step = json.load(f)[m["params"]["name"]]
+    elif m["method"] == "tools/call" or os.path.exists(here + "/slow-start"):
         with open(here + "/steps") as f:
             steps = json.load(f)
         step = steps.pop(0) if steps else "die"
         with open(here + "/steps", "w") as f:
             json.dump(steps, f)
-    if step == "die":
+    if step == "kill the client":
+        os.kill(os.getppid(), 9)
+    if step in ("die", "kill the client"):
         sys.exit(1)
     if step == "hang":
         time.sleep(600)
@@ -217,6 +223,31 @@ class Client(unittest.TestCase):
         done = subprocess.run([sys.executable, os.path.join(HERE, "run.py"), "--binary", self.binary + "-not"],
                               capture_output=True, text=True, timeout=60)
         self.assertEqual((done.returncode, done.stdout.split("\n")[-2]), (1, "FAIL"), done.stderr)
+
+    def test_a_read_answered_as_its_time_ran_out_is_made_again(self):
+        memory = writer.Memory(self.task([READ, READ]))
+        call = memory.call
+
+        def late(*args):
+            answer = call(*args)
+            if not memory.lost_reads:
+                memory.end()
+            return answer
+        memory.call = late
+        self.assertEqual(memory.look()[0], "seen")
+        self.assertIsNotNone(memory.server)
+        self.assertEqual(memory.lost_reads, ["timeout"])
+        memory.end()
+
+    def test_the_others_report_their_tries_when_a_writer_is_killed(self):
+        self.task([])
+        for name, write in (("cutting", "kill the client"), ("drilling", STALE)):
+            with open(os.path.join(self.dir.name, "steps-" + name), "w") as f:
+                json.dump({"read": READ, "note_append": write}, f)
+        workers = [dict(w, chain=["agent:" + w["name"]]) for w in run.workers(TITLE)[:2]]
+        cutting, drilling = run.together(self.binary, self.dir.name, [(w, PATH, {}) for w in workers], 5)
+        self.assertEqual((cutting["end"], cutting["why"]), ("failed", "the process died"))
+        self.assertEqual((drilling["end"], [t["outcome"] for t in drilling["tries"]]), ("failed", ["stale"]))
 
     def test_a_server_that_never_starts_has_a_deadline_too(self):
         open(os.path.join(self.dir.name, "slow-start"), "w").close()
@@ -333,7 +364,8 @@ class Checks(unittest.TestCase):
         self.caught(damage, "not made on the version before it", ["welding"])
 
     def test_a_log_that_does_not_begin_with_the_common_version(self):
-        self.caught(lambda s: s.log[0].update(after="sha256:0"), "does not begin with the note")
+        self.caught(lambda s: s.log[0].update(after="sha256:0"), "does not begin with the note",
+                    run.STATIONS[1:])       # each was told that a version the log lacks is stale
 
     def test_a_write_that_did_more_than_add_its_line(self):
         self.caught(lambda s: s.log[-1].update(after="sha256:0"), "did not add its lines and nothing else", ["packing"])
@@ -415,7 +447,11 @@ class Checks(unittest.TestCase):
 
         def its_own_checksum(s):
             s.reports[5]["tries"][1]["checksum"] = s.reports[5]["tries"][1]["expected"]
-        self.caught(its_own_checksum, "a stale answer gave", ["inspection"])
+        self.caught(its_own_checksum, "no later version", ["inspection"])
+
+        def an_earlier_checksum(s):
+            s.reports[5]["tries"][3]["checksum"] = s.log[1]["after"]
+        self.caught(an_earlier_checksum, "no later version", ["inspection"])
 
         def gave_up(s):
             s.reports[5].update(end="gave up")

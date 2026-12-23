@@ -13,8 +13,9 @@ Python standard library only. No model, no network, no key. In one new root:
    one times out without landing. Each line must still be there once.
 3. Seven writers at once on seven notes: nobody shares a checksum, so all land first time.
 4. All notes are read through a new server, and again after `index/` is deleted and rebuilt.
-5. The control: as 2, but the writer whose answer was lost sends again without looking. The
-   checks must find its line twice, and nothing else wrong.
+5. The control: the writer whose answer was lost reads the note again for its checksum, but
+   sends without looking whether its line is there. The checks must find that line twice,
+   and nothing else wrong.
 
 Exits 1 when any of that does not hold. Retries, times and timeouts are measured.
 """
@@ -30,6 +31,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from multiprocessing import connection
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
@@ -130,14 +132,20 @@ def together(binary, root, jobs, deadline):
         process.start()
         theirs.close()
         running.append((w["name"], process, mine))
-    reports = []
-    for name, process, pipe in running:
-        try:
-            if not pipe.poll(max(0, until - time.monotonic())):
-                raise EOFError("no report in time")
-            reports.append(pipe.recv())
-        except EOFError as e:
-            reports.append({"name": name, "tries": [], "lost_reads": [], "end": "failed", "why": str(e) or "the process died"})
+    reports, waiting = {}, {pipe: name for name, _, pipe in running}
+    while waiting:
+        ready = connection.wait(list(waiting), max(0, until - time.monotonic()))
+        for pipe in ready or list(waiting):
+            name = waiting.pop(pipe)
+            try:
+                if not ready:
+                    raise EOFError("no report in time")
+                reports[name] = pipe.recv()
+            except EOFError as e:
+                barrier.abort()     # the others stop waiting for this one, and report
+                reports[name] = {"name": name, "tries": [], "lost_reads": [], "end": "failed",
+                                 "why": str(e) or "the process died"}
+    for _, process, _ in running:
         process.join(5)
         if process.is_alive():
             try:
@@ -145,7 +153,7 @@ def together(binary, root, jobs, deadline):
             except ProcessLookupError:
                 process.kill()      # it had not come as far as making the group
             process.join()
-    return reports
+    return [reports[name] for name, _, _ in running]
 
 
 def measure(reports):
@@ -318,9 +326,9 @@ def main():
         parser.error("--notes must be at least 1")
     binary = os.path.abspath(args.binary)
     try:
-        out = open(args.out, "w") if args.out else None     # now, not after the work is done
         version = subprocess.run([binary, "--version"], capture_output=True, text=True, check=True,
                                  timeout=args.deadline).stdout.strip()
+        out = open(args.out, "w") if args.out else None     # now, not after the work is done
     except (OSError, subprocess.SubprocessError) as e:
         print("%s\nFAIL" % e)
         sys.exit(1)

@@ -150,13 +150,18 @@ def was_read(entry, path):
     return (path, entry["before"]) in [(n["path"], n["checksum"]) for n in entry["served"]["notes"]]
 
 
+def later(versions, one, other):
+    """Whether the note was at version `one` and after that at `other`."""
+    return one in versions and other in versions[versions.index(one) + 1:]
+
+
 def check_reports(vault, path, start, writers, reports):
     """What each writer was told, against the files."""
     problems = []
     log = vault.writes(path)
     # Every write adds one line at the end of the note, so the nth is n lines below the start.
     by_id = {e["id"]: (start.count(b"\n") + n, e) for n, e in enumerate(log)}
-    versions = {e["after"] for e in log}
+    versions = [e["after"] for e in log]
     for w, r in zip(writers, reports):
         if r["end"] not in ("landed", "found"):
             problems.append((r["name"], "%s: it %s: %s" % (
@@ -168,8 +173,9 @@ def check_reports(vault, path, start, writers, reports):
         if r["tries"][0]["expected"] != checksum(start):
             problems.append((r["name"], "%s: it did not start from the common version" % path))
         for t in r["tries"]:
-            if t["outcome"] == "stale" and (t["checksum"] not in versions or t["checksum"] == t["expected"]):
-                problems.append((r["name"], "%s: a stale answer gave the checksum %s" % (path, t["checksum"])))
+            if t["outcome"] == "stale" and not later(versions, t["expected"], t["checksum"]):
+                problems.append((r["name"], "%s: a stale answer to %s gave the checksum %s, which is no later version" % (
+                    path, t["expected"], t["checksum"])))
             if t["outcome"] == "landed":
                 line, e = by_id.get(t["write_id"], (None, None))
                 if e is None or (e["before"], e["after"]) != (t["expected"], t["checksum"]):

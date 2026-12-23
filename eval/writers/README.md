@@ -28,8 +28,10 @@ the same commands, such as the Rust rewrite (`cargo build --release -p exograph`
 3. **Seven notes, one writer each**, at once. All land on the first try.
 4. **Restart and rebuild.** A new server reads every note above. Then `index/` is deleted
    and rebuilt, and another reads them again. Both must give the same answers.
-5. **The control.** The writer whose answer was lost sends again without looking. The
-   server accepts the line a second time, and the checks must report that and nothing else.
+5. **The control.** The writer whose answer was lost rereads for the new checksum, but
+   sends again without looking whether its line is already there. The server accepts the
+   line a second time, and the checks must report that and nothing else. (A repeat on the
+   old checksum would only be told that it is stale.)
 
 ## The writer's rule
 
@@ -37,7 +39,7 @@ the same commands, such as the Rust rewrite (`cargo build --release -p exograph`
 |---|---|---|
 | success | the line is in the note | stops |
 | `stale_checksum` | nothing was written | rereads, and writes on the new checksum |
-| timeout, lost connection, `internal` | uncertain: it may have landed | ends its server, rereads, and writes again only if its line is not there |
+| timeout, lost connection, `internal`, an answer without its fields | uncertain: it may have landed | ends its server, rereads, and writes again only if its line is not there |
 | any other error | the request is wrong | stops; repeating it would not help |
 
 A writer ends its own stdio server before it looks, so no write can still be under way. A
