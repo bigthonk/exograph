@@ -187,7 +187,7 @@ describe('what of the live stream makes the views read again', () => {
     expect(readingsWithin(60_000)).toBe(WRITE_READINGS_MS.length);
   });
 
-  it('does for a write the drawer hides: the viewer’s own, made in another tab', () => {
+  it('does for the viewer’s own write from another tab, when the stream carries it', () => {
     const stream = handSource();
     renderHost(stream.source);
     stream.open();

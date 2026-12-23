@@ -233,7 +233,8 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
             seen.current = new Set([...seen.current].slice(seen.current.size - MAX_EVENTS));
           }
           // A write that lands while the page is open: every view reads again, whatever
-          // the drawer lists (a paused list, a chosen session, the viewer's own calls).
+          // the drawer lists (a paused list, a chosen session). The stream carries the
+          // viewer's own calls only while they are shown.
           // The history loaded before the stream opened is older than what the views
           // read, but the index may not have shown them a write of its last seconds: a
           // page opened just after an assistant wrote reads again too.

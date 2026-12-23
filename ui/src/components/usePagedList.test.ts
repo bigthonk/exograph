@@ -1,7 +1,8 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../api/client';
+import { publishMemoryChange, subscribeMemoryReadings } from '../live/changes';
 import { usePagedList, type FetchPage, type ListPage } from './usePagedList';
 
 interface Call {
@@ -276,6 +277,109 @@ describe('usePagedList', () => {
         await Promise.resolve();
       });
       expect(result.current).toMatchObject({ items: [0, 1, 2], restarted: true });
+    });
+
+    it('takes the head as the listing when a row left it', async () => {
+      const { calls, fetch } = manual();
+      const { result } = renderHook(() => usePagedList(QUERY, fetch));
+      await act(async () => {
+        calls[0]?.resolve({ items: [1, 2, 3], more: true, cursor: 'c1', total: 6 });
+        await Promise.resolve();
+      });
+      // Row 3 was dealt with: the head pulls row 4 up from beyond.
+      act(() => {
+        result.current.refreshQuietly();
+      });
+      await act(async () => {
+        calls[1]?.resolve({ items: [1, 2, 4], more: true, cursor: 'c', total: 5 });
+        await Promise.resolve();
+      });
+      expect(result.current).toMatchObject({ items: [1, 2, 4], total: 5, more: true });
+      act(() => {
+        result.current.loadMore();
+      });
+      // More goes on after the new head, so no row comes twice.
+      expect(calls[2]?.page).toEqual({ cursor: 'c' });
+    });
+
+    it('takes the head as the listing when a row in its middle left it', async () => {
+      const { calls, fetch } = manual();
+      const { result } = renderHook(() => usePagedList(QUERY, fetch));
+      await act(async () => {
+        calls[0]?.resolve({ items: [1, 2, 3], more: true, cursor: 'c1' });
+        await Promise.resolve();
+      });
+      act(() => {
+        result.current.refreshQuietly();
+      });
+      await act(async () => {
+        calls[1]?.resolve({ items: [1, 3, 4], more: true, cursor: 'c' });
+        await Promise.resolve();
+      });
+      expect(result.current.items).toEqual([1, 3, 4]);
+    });
+
+    it('can be called off: its answer is not put in place, and the next one asks again', async () => {
+      const { calls, result } = await shown();
+      expect(result.current.refreshingQuietly).toBe(false);
+      act(() => {
+        result.current.refreshQuietly();
+      });
+      expect(result.current.refreshingQuietly).toBe(true);
+      act(() => {
+        result.current.cancelQuiet();
+      });
+      expect(result.current.refreshingQuietly).toBe(false);
+      expect(calls[1]?.signal.aborted).toBe(true);
+      await act(async () => {
+        calls[1]?.resolve({ items: [0, 1, 2], more: false, total: 3 });
+        await Promise.resolve();
+      });
+      expect(result.current).toMatchObject({ items: [1, 2], total: 2 });
+      act(() => {
+        result.current.refreshQuietly();
+      });
+      expect(calls).toHaveLength(3);
+      // Calling off leaves a refresh the page asked for alone.
+      await act(async () => {
+        calls[2]?.resolve({ items: [1, 2], more: false, total: 2 });
+        await Promise.resolve();
+      });
+      act(() => {
+        result.current.refresh();
+      });
+      act(() => {
+        result.current.cancelQuiet();
+      });
+      expect(calls[3]?.signal.aborted).toBe(false);
+      // It is still on its way, so another refresh does not start over it.
+      act(() => {
+        result.current.refresh();
+      });
+      expect(calls).toHaveLength(4);
+    });
+
+    it('rests the readings for the time a refused refresh asks for', async () => {
+      const { calls, result } = await shown();
+      const readings = vi.fn();
+      const stop = subscribeMemoryReadings(readings);
+      act(() => {
+        result.current.refreshQuietly();
+      });
+      await act(async () => {
+        calls[1]?.reject(new ApiError(429, 'refused', 'later', undefined, undefined, 1));
+        await Promise.resolve();
+      });
+      publishMemoryChange('look');
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      expect(readings).not.toHaveBeenCalled();
+      await waitFor(
+        () => {
+          expect(readings).toHaveBeenCalledTimes(1);
+        },
+        { timeout: 2000 },
+      );
+      stop();
     });
 
     it('shows no error when it fails, and asks again the next time', async () => {

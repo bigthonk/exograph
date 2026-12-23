@@ -3,6 +3,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { quietFailure } from '../live/changes';
+
 import { useApi } from '../app/session-context';
 import type { ApiError } from './client';
 import type { ToolArgs, ToolName, ToolResult } from './generated';
@@ -69,6 +71,7 @@ export function useToolQuery<K extends ToolName>(
       (error: unknown) => {
         if (controller.signal.aborted) return;
         over();
+        if (quietly) quietFailure(error);
         // A request that already has its answer was asked again quietly: the answer stays.
         setSettled((prev) =>
           quietly && prev?.request === request && prev.error === undefined

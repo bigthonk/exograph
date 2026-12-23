@@ -4,7 +4,7 @@ import { RouterProvider, createMemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../api/client';
-import type { Hit, SearchResult } from '../api/generated';
+import type { Hit, NoteLoc, SearchResult } from '../api/generated';
 import { ROUTES } from '../app/router';
 import { SessionProvider } from '../app/session';
 import { publishMemoryChange } from '../live/changes';
@@ -516,6 +516,7 @@ describe('the Search view', () => {
 });
 
 describe('results left open while the memory is written to elsewhere', () => {
+  const NEWER = 'f'.repeat(64);
   const LATER: Hit = {
     ...NOTE,
     loc: { ...NOTE.loc, line_id: 'bbbbbbbbbbbb' },
@@ -648,6 +649,98 @@ describe('results left open while the memory is written to elsewhere', () => {
     await user.keyboard('{Enter}');
     expect(router.state.location.pathname).toBe('/inspect');
     expect(router.state.location.search).toContain('payments.md');
+  });
+
+  it('knows the selected hit again when its note has changed, and when the list got shorter', async () => {
+    const user = userEvent.setup();
+    const place = NOTE.loc as NoteLoc;
+    const hit = (note: string, id: string, text: string, checksum = place.checksum): Hit => ({
+      ...NOTE,
+      loc: { ...place, note, line_id: id, checksum },
+      text: [text],
+    });
+    const changed = (h: Hit): Hit => ({ ...h, loc: { ...(h.loc as NoteLoc), checksum: NEWER } });
+    const a = hit('a.md', 'aaaaaaaaaaa1', 'Refund rule A');
+    const b = hit('b.md', 'aaaaaaaaaaa2', 'Refund rule B');
+    const c = hit('c.md', 'aaaaaaaaaaa3', 'Refund rule C');
+    const answers: Record<string, unknown> = { search: result([a, b, c]) };
+    renderApp(fakeClient(answers), '/search?q=refund');
+    const field = await screen.findByPlaceholderText('Search notes, code and history');
+    const results = await screen.findByRole('list', { name: 'Search results' });
+    field.focus();
+    await user.keyboard('{ArrowDown}{ArrowDown}');
+    const current = () =>
+      within(results)
+        .getAllByRole('link')
+        .filter((link) => link.getAttribute('aria-current') === 'true')
+        .map((link) => link.textContent);
+    expect(current()).toEqual([expect.stringContaining('rule C')]);
+
+    // The assistant wrote to the selected hit's own note: its checksum is another now.
+    const newer = hit('c.md', 'aaaaaaaaaaa4', 'Refund rule D', NEWER);
+    answers['search'] = result([newer, a, b, changed(c)]);
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await waitFor(() => {
+      expect(screen.getByText(/rule D/)).toBeInTheDocument();
+    }, SOON);
+    expect(current()).toEqual([expect.stringContaining('rule C')]);
+
+    // The list gets shorter than the selected place was: the hit is still the one selected.
+    answers['search'] = result([changed(c), a]);
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await waitFor(() => {
+      expect(screen.queryByText(/rule D/)).not.toBeInTheDocument();
+    }, SOON);
+    expect(current()).toEqual([expect.stringContaining('rule C')]);
+  });
+
+  it('leaves More to finish, and a failure of More in place', async () => {
+    const user = userEvent.setup();
+    let releaseMore: ((fail: boolean) => void) | undefined;
+    const client = fakeClient();
+    client.call = ((tool: string, args: { cursor?: string }) => {
+      client.calls.push({ tool: tool as 'search', args });
+      if (tool !== 'search') return Promise.reject(new Error(`no answer for ${tool}`));
+      if (!args.cursor) return Promise.resolve(result([NOTE], { more: true, cursor: 'c1' }));
+      return new Promise<unknown>((resolve, reject) => {
+        releaseMore = (fail) => {
+          if (fail) reject(new ApiError(503, 'internal', 'The server is busy.'));
+          else resolve(result([CODE]));
+        };
+      });
+    }) as typeof client.call;
+    renderApp(client, '/search?q=refund');
+    await user.click(await screen.findByRole('button', { name: 'More' }));
+    await waitFor(() => {
+      expect(releaseMore).toBeDefined();
+    });
+    const asked = client.calls.filter((c) => c.tool === 'search').length;
+    // A reading while More is on its way searches nothing.
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1300));
+    });
+    expect(client.calls.filter((c) => c.tool === 'search')).toHaveLength(asked);
+    // More fails: its failure is shown, and no reading searches over it.
+    await act(async () => {
+      releaseMore?.(true);
+      await Promise.resolve();
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent('The server is busy.');
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1300));
+    });
+    expect(client.calls.filter((c) => c.tool === 'search')).toHaveLength(asked);
+    expect(screen.getByRole('alert')).toHaveTextContent('The server is busy.');
   });
 
   it('lets a refresh on its way finish instead of starting it over', async () => {

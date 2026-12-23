@@ -38,6 +38,8 @@ const listeners = new Set<Listener>();
 /** When readings are due (`Date.now()`), soonest first. */
 let due: number[] = [];
 let lastReading = -Infinity;
+/** No reading before this: the server asked for time (`restMemoryReadings`). */
+let rested = -Infinity;
 let timer: number | undefined;
 function hidden(): boolean {
   return document.visibilityState === 'hidden';
@@ -50,7 +52,7 @@ function arm() {
   }
   const next = due[0];
   if (next === undefined || listeners.size === 0) return;
-  const at = Math.max(next, lastReading + READING_GAP_MS);
+  const at = Math.max(next, lastReading + READING_GAP_MS, rested);
   timer = window.setTimeout(read, Math.max(at - Date.now(), 0));
 }
 
@@ -84,6 +86,22 @@ export function publishMemoryChange(change: MemoryChange) {
   arm();
 }
 
+/** The longest rest taken from one answer. */
+const LONGEST_REST_MS = 3_600_000;
+
+/**
+ * A reading's failure, which the page does not show. If the server asked for time with
+ * it (`Retry-After`, in seconds), no view reads again before then: nothing on screen
+ * holds the wait, as a failure that is shown does.
+ */
+export function quietFailure(error: unknown) {
+  const wait =
+    typeof error === 'object' && error !== null && 'retryAfter' in error ? error.retryAfter : 0;
+  if (typeof wait !== 'number' || !(wait > 0)) return;
+  rested = Math.max(rested, Date.now() + Math.min(wait * 1000, LONGEST_REST_MS));
+  arm();
+}
+
 function onFocus() {
   publishMemoryChange('look');
 }
@@ -111,6 +129,7 @@ export function subscribeMemoryReadings(listener: Listener): () => void {
     document.removeEventListener('visibilitychange', onVisibility);
     // Nothing is left to read again: readings still due are dropped.
     due = [];
+    rested = -Infinity;
     arm();
   };
 }

@@ -13,6 +13,7 @@ import { Button } from '../components/Button';
 import { ActivityIcon } from '../components/icons';
 import { Page } from '../components/Page';
 import { EmptyState, ErrorState, LoadingState } from '../components/states';
+import { useKeptRow } from '../components/useKeptRow';
 import { usePagedList } from '../components/usePagedList';
 import { useCharacterKeys } from '../keyboard/useCharacterKeys';
 import { useMemoryRefresh } from '../live/useMemoryRefresh';
@@ -300,6 +301,8 @@ function WriteRow({
   );
 }
 
+const writeKey = (write: ActivityWrite) => write.write_id;
+
 export default function ActivityPage() {
   const session = useReadySession();
   const [params, setParams] = useSearchParams();
@@ -332,6 +335,8 @@ export default function ActivityPage() {
   };
 
   const writes = list.items;
+  // A write that joins above the remembered row does not move it to a neighbour.
+  useKeptRow(writes, writeKey, active, setActive);
   const move = (step: number) => {
     if (writes.length === 0) return;
     // From outside the list the first press lands on the remembered row; it does not skip it.

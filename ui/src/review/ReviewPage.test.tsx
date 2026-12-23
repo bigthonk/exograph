@@ -775,4 +775,97 @@ describe('the inbox left open while the memory is written to elsewhere', () => {
       expect(items()).toHaveLength(3);
     });
   });
+
+  it('leaves the counts on their way to finish when the next reading comes', async () => {
+    let release: (() => void) | undefined;
+    let slow = false;
+    const api = fakeApi((route, args) => {
+      const query = args as Record<string, unknown>;
+      if (route !== 'review') return new Error(`unexpected ${route}`);
+      if (query['limit'] === 1 && query['kind']) {
+        const answer = review([], { total: 1 });
+        if (!slow || query['kind'] !== 'defect') return answer;
+        return new Promise((resolve) => {
+          release = () => {
+            resolve(answer);
+          };
+        });
+      }
+      return review(ALL);
+    });
+    renderInbox({ api });
+    await screen.findByRole('list', { name: 'Review inbox' });
+    const countsAsked = () =>
+      api.calls.filter((c) => c.tool === 'review' && (c.args as { kind?: string }).kind).length;
+    await waitFor(() => {
+      expect(countsAsked()).toBe(3);
+    });
+    slow = true;
+    act(() => {
+      publishMemoryChange('write');
+    });
+    await waitFor(
+      () => {
+        expect(release).toBeDefined();
+      },
+      { timeout: 3000 },
+    );
+    expect(countsAsked()).toBe(6);
+    // The reading two seconds after the write finds the defect count still on its way.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 2300));
+    });
+    expect(countsAsked()).toBe(6);
+    slow = false;
+    act(() => {
+      release?.();
+    });
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await waitFor(
+      () => {
+        expect(countsAsked()).toBe(9);
+      },
+      { timeout: 3000 },
+    );
+  });
+
+  it('calls off a reading on its way when a composer opens, and reads when it closes', async () => {
+    let queue = [DEFECT, DRIFT];
+    let release: (() => void) | undefined;
+    const slow = (query: Record<string, unknown>): Review | Error => {
+      // The quiet reading of the list (as many items as are shown) waits.
+      if (query['limit'] !== 2 || release) return review(queue);
+      return new Promise<Review>((resolve) => {
+        release = () => {
+          resolve(review(queue));
+        };
+      }) as unknown as Review;
+    };
+    const { user } = renderInbox({ api: inboxApi(slow) });
+    await screen.findByRole('list', { name: 'Review inbox' });
+    queue = [DEFECT, DRIFT, INFERENCE];
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await waitFor(
+      () => {
+        expect(release).toBeDefined();
+      },
+      { timeout: 3000 },
+    );
+    await user.click(within(items()[0] ?? document.body).getByRole('button', { name: 'Dismiss' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Dismiss line 0f1e2d3c4b5a' });
+    await act(async () => {
+      release?.();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    // The answer is not put under the composer.
+    expect(items()).toHaveLength(2);
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => {
+      expect(items()).toHaveLength(3);
+    });
+  });
 });

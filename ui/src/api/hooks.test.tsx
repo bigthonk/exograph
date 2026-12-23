@@ -1,10 +1,11 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { SessionProvider } from '../app/session';
 import { ApiError, type ApiClient } from './client';
 import { SESSION } from '../test/fixtures';
+import { publishMemoryChange, subscribeMemoryReadings } from '../live/changes';
 import { useToolQuery } from './hooks';
 
 /** A client whose calls each wait until the test settles them. */
@@ -237,6 +238,58 @@ describe('useToolQuery', () => {
       await Promise.resolve();
     });
     expect(result.current.error).toBe(busy);
+  });
+
+  it('rests the readings for the time a refused refresh asks for, and for no other failure', async () => {
+    const { result, pending } = await answered();
+    const readings = vi.fn();
+    const stop = subscribeMemoryReadings(readings);
+    // A failure the page shows holds its own wait: it rests nothing.
+    act(() => {
+      result.current.reload();
+    });
+    await waitFor(() => {
+      expect(pending).toHaveLength(2);
+    });
+    await act(async () => {
+      pending[1]?.reject(new ApiError(429, 'refused', 'later', undefined, undefined, 30));
+      await Promise.resolve();
+    });
+    publishMemoryChange('look');
+    await waitFor(
+      () => {
+        expect(readings).toHaveBeenCalledTimes(1);
+      },
+      { timeout: 1000 },
+    );
+    act(() => {
+      result.current.reload();
+    });
+    await act(async () => {
+      pending[2]?.resolve({ hits: ['thursday'] });
+      await Promise.resolve();
+    });
+
+    act(() => {
+      result.current.refresh();
+    });
+    await waitFor(() => {
+      expect(pending).toHaveLength(4);
+    });
+    await act(async () => {
+      pending[3]?.reject(new ApiError(429, 'refused', 'later', undefined, undefined, 2));
+      await Promise.resolve();
+    });
+    publishMemoryChange('look');
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(readings).toHaveBeenCalledTimes(1);
+    await waitFor(
+      () => {
+        expect(readings).toHaveBeenCalledTimes(2);
+      },
+      { timeout: 2000 },
+    );
+    stop();
   });
 
   it('does not start the first call over either', async () => {

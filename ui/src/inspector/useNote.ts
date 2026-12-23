@@ -10,6 +10,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { ApiError } from '../api/client';
 import type { ReadArgs, ReadResult } from '../api/generated';
 import { useApi } from '../app/session-context';
+import { quietFailure } from '../live/changes';
 
 /**
  * The note to read. `read` takes no `as_of` for a note: the inspector reads it whole
@@ -44,6 +45,10 @@ export interface NoteQuery {
    * stays until the new one has arrived, and stays if the read fails.
    */
   refresh: () => void;
+  /** A refresh is reading behind the note shown. */
+  refreshing: boolean;
+  /** Calls that refresh off: the note shown stays, and a later refresh starts afresh. */
+  cancelRefresh: () => void;
 }
 
 const NO_READS: ReadResult[] = [];
@@ -90,6 +95,7 @@ export function useNote(target: NoteTarget): NoteQuery {
     (last === undefined || (last.truncated && last.next !== undefined));
   const nextLines = last?.truncated ? last.next : undefined;
   const spans = current?.reads.length ?? 0;
+  const quietRun = current?.quiet !== undefined;
 
   // Start a run for a new key or a reload.
   if (current === null && (run?.key !== key || run.generation !== generation)) {
@@ -119,6 +125,7 @@ export function useNote(target: NoteTarget): NoteQuery {
       },
       (error: unknown) => {
         if (controller.signal.aborted) return;
+        if (quietRun) quietFailure(error);
         setRun((r) =>
           r?.key === key && r.generation === generation ? { ...r, error: error as ApiError } : r,
         );
@@ -127,7 +134,7 @@ export function useNote(target: NoteTarget): NoteQuery {
     return () => {
       controller.abort();
     };
-    // `nextLines` and `current` follow from `spans`, `key` and `generation`.
+    // `nextLines`, `current` and `quietRun` follow from `spans`, `key` and `generation`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, key, generation, spans, wantsMore]);
 
@@ -184,6 +191,15 @@ export function useNote(target: NoteTarget): NoteQuery {
   const refresh = useCallback(() => {
     if (atRest) setAsked((a) => ({ generation: a.generation + 1, spans: limit }));
   }, [atRest, limit]);
+  const refreshing = background && current.error === undefined;
+  const cancelRefresh = useCallback(() => {
+    // The run ends where the note shown ends: nothing of the refresh is put in place.
+    setRun((r) =>
+      r && r.quiet !== undefined && !r.done && r.error === undefined && shownReads.length > 0
+        ? { ...r, reads: shownReads, done: true, quiet: undefined }
+        : r,
+    );
+  }, [shownReads]);
   const error = background ? undefined : current?.error;
   return {
     reads,
@@ -196,5 +212,7 @@ export function useNote(target: NoteTarget): NoteQuery {
     stop,
     reload,
     refresh,
+    refreshing,
+    cancelRefresh,
   };
 }

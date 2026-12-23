@@ -5,6 +5,7 @@ import {
   READING_GAP_MS,
   WRITE_READINGS_MS,
   publishMemoryChange,
+  quietFailure,
   subscribeMemoryReadings,
 } from './changes';
 
@@ -148,5 +149,51 @@ describe('readings after a change of the memory', () => {
     const later = listen();
     vi.advanceTimersByTime(60_000);
     expect(later).toEqual([]);
+  });
+
+  it('reads nothing before the time a reading’s failure asked for', () => {
+    const at = listen();
+    publishMemoryChange('write');
+    vi.advanceTimersByTime(300);
+    expect(at).toEqual([LOOK_READING_MS]);
+    // That reading was refused: Retry-After 60 seconds.
+    quietFailure({ retryAfter: 60 });
+    vi.advanceTimersByTime(59_000);
+    expect(at).toEqual([LOOK_READING_MS]);
+    // The readings that were due meanwhile are one reading, when the time is up.
+    vi.advanceTimersByTime(60_000);
+    expect(at).toEqual([LOOK_READING_MS, 60_300]);
+  });
+
+  it('keeps the longer of two such times', () => {
+    const at = listen();
+    quietFailure({ retryAfter: 30 });
+    quietFailure({ retryAfter: 10 });
+    publishMemoryChange('look');
+    vi.advanceTimersByTime(29_000);
+    expect(at).toEqual([]);
+    vi.advanceTimersByTime(2000);
+    expect(at).toEqual([30_000]);
+  });
+
+  it('does not rest for a failure that asks for no time', () => {
+    const at = listen();
+    quietFailure(new Error('busy'));
+    quietFailure({ retryAfter: 0 });
+    quietFailure(undefined);
+    publishMemoryChange('look');
+    vi.advanceTimersByTime(1000);
+    expect(at).toEqual([LOOK_READING_MS]);
+  });
+
+  // Last: its clock runs past the hour the next test would start at.
+  it('rests an hour at most', () => {
+    const at = listen();
+    quietFailure({ retryAfter: 86_400 });
+    publishMemoryChange('look');
+    vi.advanceTimersByTime(3_599_000);
+    expect(at).toEqual([]);
+    vi.advanceTimersByTime(2000);
+    expect(at).toEqual([3_600_000]);
   });
 });

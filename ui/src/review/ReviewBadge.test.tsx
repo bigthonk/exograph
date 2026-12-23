@@ -81,4 +81,53 @@ describe('the Review badge', () => {
       { timeout: 3000 },
     );
   });
+
+  it('leaves a count on its way to finish when the next reading comes', async () => {
+    const client = fakeClient({ status: STATUS });
+    const counts: Array<{ signal: AbortSignal | undefined; resolve: (review: Review) => void }> =
+      [];
+    client.get = ((route: string, query: unknown, options?: { signal?: AbortSignal }) => {
+      client.calls.push({ tool: route as 'review', args: query });
+      if (route !== 'review') return Promise.reject(new Error(`no answer for ${route}`));
+      return new Promise<Review>((resolve) => {
+        counts.push({ signal: options?.signal, resolve });
+      });
+    }) as typeof client.get;
+    const router = createMemoryRouter(ROUTES, { initialEntries: ['/status'] });
+    render(
+      <ThemeProvider>
+        <SessionProvider client={client}>
+          <RouterProvider router={router} />
+        </SessionProvider>
+      </ThemeProvider>,
+    );
+    // The frame shows the badge in both of its navigations: two counts.
+    await waitFor(() => {
+      expect(counts).toHaveLength(2);
+    });
+    // Two readings while the first count is still on its way.
+    act(() => {
+      publishMemoryChange('write');
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 2300));
+    });
+    expect(counts).toHaveLength(2);
+    expect(counts.map((count) => count.signal?.aborted)).toEqual([false, false]);
+    await act(async () => {
+      for (const count of counts) count.resolve(queue(5));
+      await Promise.resolve();
+    });
+    expect(await screen.findAllByRole('link', { name: 'Review, 5 to review' })).toHaveLength(2);
+    // Once it is back, a reading asks again.
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await waitFor(
+      () => {
+        expect(counts).toHaveLength(4);
+      },
+      { timeout: 3000 },
+    );
+  });
 });

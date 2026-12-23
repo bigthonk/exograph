@@ -419,4 +419,34 @@ describe('agent activity left open while an agent writes', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(rows()).toHaveLength(2);
   });
+
+  it('keeps the remembered row on its write when a new one joins above it', async () => {
+    let writes = WRITES;
+    const { user } = renderActivity(() => ({ items: writes, more: false }));
+    await screen.findByRole('list', { name: 'Agent writes' });
+    const openLine = (row: HTMLElement | undefined) =>
+      within(row ?? document.body).getAllByRole('link', { name: /^Open line/ })[0];
+    // The second write is the remembered row; then the focus leaves the list.
+    await user.keyboard('jj');
+    const remembered = openLine(rows()[1]);
+    expect(remembered).toHaveFocus();
+    act(() => {
+      remembered?.blur();
+    });
+
+    writes = [NEW, ...WRITES];
+    act(() => {
+      publishMemoryChange('write');
+    });
+    await waitFor(
+      () => {
+        expect(rows()).toHaveLength(3);
+      },
+      { timeout: 3000 },
+    );
+    // From outside the list the first press lands on the remembered row: the same write.
+    await user.keyboard('j');
+    expect(openLine(rows()[2])).toHaveFocus();
+    expect(openLine(rows()[2])).toBe(remembered);
+  });
 });

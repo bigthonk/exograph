@@ -58,10 +58,10 @@ export default function SearchPage() {
   const [seenHits, setSeenHits] = useState({ hits, refreshes: search.refreshes });
   if (seenHits.hits !== hits || seenHits.refreshes !== search.refreshes) {
     setSeenHits({ hits, refreshes: search.refreshes });
-    const was = seenHits.hits[selected];
+    const was = seenHits.hits[Math.min(cursor, seenHits.hits.length - 1)];
     if (seenHits.refreshes !== search.refreshes && was) {
-      const place = JSON.stringify(was.loc);
-      const at = hits.findIndex((hit) => JSON.stringify(hit.loc) === place);
+      const place = hitPlace(was);
+      const at = hits.findIndex((hit) => hitPlace(hit) === place);
       if (at >= 0 && at !== cursor) setCursor(at);
     }
   }
@@ -328,6 +328,21 @@ function draftBase(state: SearchState): SearchState {
     vault: state.vault.filter((vault) => /\s/.test(vault)),
     cat: state.cat.filter((cat) => /\s/.test(cat)),
   };
+}
+
+/**
+ * What a hit is a hit of, the same before and after its note or file changed: a line by
+ * its id, code by its file and symbol or lines, a commit by its id.
+ */
+function hitPlace(hit: Hit): string {
+  const loc = hit.loc;
+  if (isNoteLoc(loc)) {
+    return JSON.stringify(['note', loc.vault, loc.note, loc.line_id ?? loc.lines ?? null]);
+  }
+  if ('path' in loc) {
+    return JSON.stringify(['code', loc.repo, loc.path, loc.symbol ?? loc.lines ?? null]);
+  }
+  return JSON.stringify(['commit', loc.repo, loc.commit]);
 }
 
 function hitKey(hit: Hit, index: number): string {

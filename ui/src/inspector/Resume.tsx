@@ -15,8 +15,14 @@ interface Props {
 
 export function Resume({
   onUse,
+  changed,
   ...props
 }: Props & {
+  /**
+   * The note may have changed since it was read, and was not read again because the
+   * draft is in use. The call reads it now; a note that did change clears the draft.
+   */
+  changed?: (() => void) | undefined;
   /**
    * Whether the draft is in use: unfolded, or edited. A new revision of the note clears
    * it, so the inspector reads no new revision by itself meanwhile.
@@ -54,6 +60,15 @@ export function Resume({
             : 'Resume needs a complete, consistent read of this note.'}
         </span>
       </div>
+      {changed ? (
+        <div role="status" className="mt-3 flex flex-wrap items-center gap-3 text-sm text-fg">
+          <span>
+            This note may have changed since it was read. Reading it again clears the draft if it
+            has.
+          </span>
+          <Button onClick={changed}>Read again</Button>
+        </div>
+      ) : null}
       <div id={id} hidden={!open || !ready}>
         {open !== undefined ? <Editor {...props} onEdited={setEdited} /> : null}
       </div>

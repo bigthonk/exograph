@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { ApiError } from '../api/client';
+import { quietFailure } from '../live/changes';
 
 /** One page of a listing, as the read routes answer. */
 export interface ListPage<T> {
@@ -50,6 +51,10 @@ export interface PagedList<T> {
    * Retry answers, or before the first page.
    */
   refreshQuietly: () => void;
+  /** A quiet refresh is on its way. */
+  refreshingQuietly: boolean;
+  /** Calls that refresh off: its answer is not put in place. */
+  cancelQuiet: () => void;
 }
 
 interface Ask {
@@ -74,6 +79,9 @@ interface Settled<T> {
   restarted: boolean;
 }
 
+/** One list for "no items", so a view can tell when its items changed. */
+const NO_ITEMS: never[] = [];
+
 function asApiError(error: unknown): ApiError {
   return error instanceof ApiError
     ? error
@@ -97,6 +105,8 @@ export function usePagedList<Q, T>(
   useEffect(() => {
     keyOfRef.current = keyOf;
   });
+  // The quiet refresh on its way, to call it off.
+  const quietCall = useRef<AbortController | null>(null);
   const key = query === null ? null : JSON.stringify(query);
   const [ask, setAsk] = useState<Ask>({ key, n: 0, mode: 'first' });
   if (ask.key !== key) setAsk({ key, n: ask.n + 1, mode: 'first' });
@@ -105,6 +115,7 @@ export function usePagedList<Q, T>(
   useEffect(() => {
     if (ask.key === null || ask.key !== key) return;
     const controller = new AbortController();
+    if (ask.quiet) quietCall.current = controller;
     const q = JSON.parse(ask.key) as Q;
     const page: { cursor?: string; limit?: number } = {};
     if (ask.cursor !== undefined) page.cursor = ask.cursor;
@@ -126,14 +137,16 @@ export function usePagedList<Q, T>(
           ) {
             const keyOf = keyOfRef.current;
             const seen = new Set(result.items.map(keyOf));
-            // The rows shown after the last one the new head still has. A row that joined
-            // the head pushed as many out of it: they are still listed, right after it, so
-            // they stay, as do the rows beyond the limit.
-            let last = -1;
-            prev.items.forEach((item, index) => {
-              if (seen.has(keyOf(item))) last = index;
-            });
-            const tail = last < 0 ? [] : prev.items.slice(last + 1);
+            // Where the new head ends in the rows shown. If its last row was shown, the
+            // rows shown after that one are still listed right after the head: rows that
+            // joined the head pushed them out of it, or they lie beyond the limit. They
+            // stay. A head that ends in a row that was not shown pulled it up from
+            // beyond: rows left the listing, and the head is all that is known of it.
+            const end = result.items[result.items.length - 1];
+            const endKey = end === undefined ? undefined : keyOf(end);
+            const last = prev.items.findIndex((item) => keyOf(item) === endKey);
+            const tail =
+              last < 0 ? [] : prev.items.slice(last + 1).filter((item) => !seen.has(keyOf(item)));
             if (tail.length > 0) {
               // Only the head was read again: keep the rest, and the cursor after it.
               return {
@@ -176,6 +189,7 @@ export function usePagedList<Q, T>(
           return;
         }
         if (ask.quiet) {
+          quietFailure(failure);
           // The list stays as it is shown; only the asking is over.
           setSettled((prev) => (prev?.key === askKey ? { ...prev, n: ask.n } : prev));
           return;
@@ -231,9 +245,17 @@ export function usePagedList<Q, T>(
       quiet: true,
     }));
   }, [quietly, shown, maxLimit]);
+  const refreshingQuietly = pending && ask.quiet === true;
+  const asking = ask.n;
+  const cancelQuiet = useCallback(() => {
+    if (!refreshingQuietly) return;
+    quietCall.current?.abort();
+    // The list stays as it is shown; only the asking is over.
+    setSettled((prev) => (prev ? { ...prev, n: asking } : prev));
+  }, [refreshingQuietly, asking]);
 
   return {
-    items: current?.items ?? [],
+    items: current?.items ?? NO_ITEMS,
     total: current?.total,
     more: current?.more ?? false,
     cut: current?.cut ?? false,
@@ -245,5 +267,7 @@ export function usePagedList<Q, T>(
     reload,
     refresh,
     refreshQuietly,
+    refreshingQuietly,
+    cancelQuiet,
   };
 }

@@ -1167,15 +1167,15 @@ The frame's stream is open on every view, whether Live is on or not, and
 it tells the views to read again:
 
 - after each successful write it delivers once the stream is open,
-  whatever the drawer lists (a paused list, a chosen session, the
-  viewer's own calls), and after a write of the last 15 seconds in the
-  history loaded before that, which the index may not have shown a page
-  opened just after it;
+  whatever the drawer lists (a paused list, a chosen session), and after
+  a write of the last 15 seconds in the history loaded before that,
+  which the index may not have shown a page opened just after it;
 - when the stream may have missed one: after `gap`, after `reset`, and
   when a lost stream opens again;
 - when the window gets the focus or the tab is shown again. This covers
-  writes the stream does not deliver, such as another person's into a
-  shared vault.
+  writes the stream does not deliver: another person's into a shared
+  vault, and the viewer's own from another tab unless "Show my own
+  calls" is on.
 
 A write does not reach the index at once (section 8.4), so the views read
 250ms, 2s, 6s and 15s after a write, and once, 250ms later, for the other
@@ -1186,14 +1186,24 @@ reasons.
 
 A reading is quiet. What the view shows stays until the answer arrives,
 there is no loading state, and a reading that fails changes nothing and
-shows no error. An answer that says what is shown already changes
-nothing. Selection, scroll position, filters, an open dialog and anything
-typed stay as they are. A view reads nothing again while its first
-answer is still on its way, which brings the news itself, or while it
-shows a failure: Retry stays the person's, and a `Retry-After` delay is
-kept. A reading that comes while the view's earlier one is still on its
-way is left out, so a slow answer is not started over for as long as
-writes go on landing.
+shows no error. An answer that says what is shown already changes nothing
+the person sees. Selection, the remembered row of a list, scroll
+position, filters, an open dialog and anything typed stay as they are. A
+view reads nothing again while its first answer is still on its way,
+which brings the news itself, or while it shows a failure: Retry stays
+the person's, and a `Retry-After` delay is kept. When a reading itself is
+refused with `Retry-After`, no view reads again before that time. A
+reading that comes while the view's earlier one is still on its way is
+left out, so a slow answer is not started over for as long as writes go
+on landing.
+
+Where a view holds its readings (a composer, a Resume draft in use), a
+reading already on its way when the hold begins is called off, and one
+reading follows when the hold ends. A composer closes with its write. A
+Resume draft can stay in use for as long as the page is open, so once a
+reading has been left out the Inspector says beside the draft: "This
+note may have changed since it was read. Reading it again clears the
+draft if it has." with the action Read again.
 
 | View | Read again |
 |---|---|

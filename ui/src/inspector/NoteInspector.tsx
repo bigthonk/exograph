@@ -359,7 +359,14 @@ export function NoteInspector({
   // or a Resume draft in use: the composer reads the note itself, and a new revision
   // clears the draft. One reading follows when they close.
   const [resumeInUse, setResumeInUse] = useState(false);
-  useMemoryRefresh(query.refresh, request !== undefined || resumeInUse);
+  const memory = useMemoryRefresh(query.refresh, request !== undefined || resumeInUse, {
+    is: query.refreshing,
+    callOff: query.cancelRefresh,
+  });
+  // A draft can stay in use for as long as the page is open, so the page says when it
+  // may be out of date and offers the reading. Under a composer nothing is said: it
+  // closes with the write, and the reading follows.
+  const mayHaveChanged = memory.waiting && resumeInUse && request === undefined;
 
   const clearSelection = useCallback(() => {
     setSelectedNumber(undefined);
@@ -743,6 +750,7 @@ export function NoteInspector({
             day={day.slice(0, 10)}
             historical={!!asOf}
             onUse={setResumeInUse}
+            changed={mayHaveChanged ? memory.readNow : undefined}
             ready={
               !query.busy &&
               !query.error &&

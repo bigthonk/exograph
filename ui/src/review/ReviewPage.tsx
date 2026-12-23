@@ -14,6 +14,7 @@ import { Button } from '../components/Button';
 import { InboxIcon } from '../components/icons';
 import { Page } from '../components/Page';
 import { EmptyState, ErrorState, LoadingState } from '../components/states';
+import { useKeptRow } from '../components/useKeptRow';
 import { usePagedList } from '../components/usePagedList';
 import { canWriteTo } from '../compose/access';
 import { useCharacterKeys } from '../keyboard/useCharacterKeys';
@@ -229,18 +230,24 @@ export default function ReviewPage() {
   const kind = isReviewKind(raw) ? raw : undefined;
   const fetchPage = useMemo(() => reviewPages(api), [api]);
   const query = useMemo(() => (kind ? { kind } : {}), [kind]);
-  const queue = usePagedList(query, fetchPage, { keyOf: itemKey });
-  const { counts, refresh: refreshCounts } = useReviewCounts(api);
-
   const [triage, setTriage] = useState<{ key: string; item: ReviewItem; kind: TriageKind } | null>(
     null,
   );
+  const queue = usePagedList(query, fetchPage, { keyOf: itemKey });
+  const {
+    counts,
+    refresh: refreshCounts,
+    refreshQuietly: refreshCountsQuietly,
+  } = useReviewCounts(api);
+
   const [pending, setPending] = useState<Record<string, Pending>>({});
   const [announcement, setAnnouncement] = useState('');
   const [active, setActive] = useState(0);
   const links = useRef<Array<HTMLAnchorElement | null>>([]);
 
   const items = queue.items;
+  // An item that joins or leaves above the remembered one does not move it to a neighbour.
+  useKeptRow(items, itemKey, active, setActive);
   const waiting = items.some((i) => {
     const p = pending[itemKey(i)];
     return p !== undefined && !p.stalled;
@@ -296,10 +303,14 @@ export default function ReviewPage() {
   // the queue, and a line it replaced leaves. The badge follows the same signal itself.
   // Not under an open composer: the queue stays as the person saw it when they chose
   // the item, and is read once when the composer closes.
-  useMemoryRefresh(() => {
-    queue.refreshQuietly();
-    refreshCounts();
-  }, triage !== null);
+  useMemoryRefresh(
+    () => {
+      queue.refreshQuietly();
+      refreshCountsQuietly();
+    },
+    triage !== null,
+    { is: queue.refreshingQuietly, callOff: queue.cancelQuiet },
+  );
 
   const move = (step: number) => {
     if (items.length === 0) return;

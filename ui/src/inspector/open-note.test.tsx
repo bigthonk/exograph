@@ -389,6 +389,91 @@ describe('a note left open while it is written to elsewhere', () => {
     expect(client.reads()).toHaveLength(2);
   });
 
+  it('calls off a reading on its way when a Resume draft comes into use, and says the note may have changed', async () => {
+    const user = userEvent.setup();
+    const client = server();
+    renderApp(client, `${HREF}&line=${LINE}`);
+    await listbox();
+    // The reading after the change is slow.
+    let release: () => void = () => undefined;
+    client.now(
+      () =>
+        new Promise((resolve) => {
+          release = () => {
+            resolve(REPLACED_READ);
+          };
+        }),
+    );
+    changed();
+    await waitFor(() => {
+      expect(client.reads()).toHaveLength(2);
+    }, SOON);
+    // Meanwhile the person opens the draft and types in it.
+    await user.click(screen.getByRole('button', { name: 'Resume' }));
+    const draft = await screen.findByLabelText<HTMLTextAreaElement>('Handoff Markdown');
+    await user.type(draft, ' Ask Ada first.');
+    await act(async () => {
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    // The answer is not put under the draft.
+    expect(screen.getByLabelText<HTMLTextAreaElement>('Handoff Markdown').value).toContain(
+      'Ask Ada first.',
+    );
+    expect(why()).toHaveTextContent('Current since 2026-11-20.');
+    // The page says so, and reads when asked.
+    const notice = screen.getByText(/This note may have changed since it was read/);
+    expect(notice.closest('[role="status"]')).not.toBeNull();
+    client.now(() => REPLACED_READ);
+    await user.click(screen.getByRole('button', { name: 'Read again' }));
+    await waitFor(() => {
+      expect(why()).toHaveTextContent('Replaced on 2026-12-01');
+    }, SOON);
+    expect(screen.queryByText(/This note may have changed/)).not.toBeInTheDocument();
+  });
+
+  it('says the note may have changed when a reading was left out under a draft, and not before', async () => {
+    const user = userEvent.setup();
+    const client = server();
+    renderApp(client, `${HREF}&line=${LINE}`);
+    await listbox();
+    await user.click(screen.getByRole('button', { name: 'Resume' }));
+    await screen.findByLabelText('Handoff Markdown');
+    expect(screen.queryByText(/This note may have changed/)).not.toBeInTheDocument();
+    changed();
+    expect(await screen.findByText(/This note may have changed/, undefined, SOON)).toBeVisible();
+    expect(client.reads()).toHaveLength(1);
+    // Folding the untouched draft ends the hold: the note is read, and nothing is said.
+    client.now(() => REPLACED_READ);
+    await user.click(screen.getByRole('button', { name: 'Resume' }));
+    await waitFor(() => {
+      expect(why()).toHaveTextContent('Replaced on 2026-12-01');
+    }, SOON);
+    expect(screen.queryByText(/This note may have changed/)).not.toBeInTheDocument();
+  });
+
+  it('rests the readings for the time a refused reading asks for', async () => {
+    const client = server();
+    renderApp(client, `${HREF}&line=${LINE}`);
+    await listbox();
+    client.now(() => {
+      throw new ApiError(429, 'refused', 'Later.', undefined, undefined, 2);
+    });
+    changed();
+    await waitFor(() => {
+      expect(client.reads()).toHaveLength(2);
+    }, SOON);
+    client.now(() => REPLACED_READ);
+    changed();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1300));
+    });
+    expect(client.reads()).toHaveLength(2);
+    await waitFor(() => {
+      expect(why()).toHaveTextContent('Replaced on 2026-12-01');
+    }, SOON);
+  });
+
   it('keeps an edited Resume draft, folded or not, until the person resets it', async () => {
     const user = userEvent.setup();
     const client = server();

@@ -5,6 +5,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { quietFailure } from '../live/changes';
+
 import { ApiError } from '../api/client';
 import type { Hit, SearchResult, Unindexed } from '../api/generated';
 import { useApi } from '../app/session-context';
@@ -218,13 +220,18 @@ export function useFacetedSearch(state: SearchState | null): FacetedSearch {
     refreshAbort.current = null;
     const controller = new AbortController();
     moreAbort.current = controller;
+    const over = () => {
+      if (moreAbort.current === controller) moreAbort.current = null;
+    };
     const started = request;
     void fetchPages(api, state, current, controller.signal).then(
       (acc) => {
+        over();
         if (controller.signal.aborted || requestRef.current !== started) return;
         setSettled({ key: started, acc, error: undefined });
       },
       (cause: unknown) => {
+        over();
         if (controller.signal.aborted || requestRef.current !== started) return;
         if (cause instanceof DOMException && cause.name === 'AbortError') return;
         const apiError = asApiError(cause);
@@ -248,8 +255,9 @@ export function useFacetedSearch(state: SearchState | null): FacetedSearch {
     const shown = settled?.key === request && settled.error === undefined ? settled.acc : null;
     if (shown === null) return;
     // A refresh on its way is left to finish: starting over at each reading would keep
-    // a slow answer away for as long as writes go on landing.
-    if (refreshAbort.current) return;
+    // a slow answer away for as long as writes go on landing. More on its way goes on
+    // from the hits shown, and its answer would put them back over a refresh.
+    if (refreshAbort.current || moreAbort.current) return;
     const controller = new AbortController();
     refreshAbort.current = controller;
     const over = () => {
@@ -266,17 +274,19 @@ export function useFacetedSearch(state: SearchState | null): FacetedSearch {
       (acc) => {
         over();
         if (controller.signal.aborted || requestRef.current !== started) return;
-        // Only over the hits it was asked for: More may have added to them since.
+        // Only over the hits it was asked for, and not over a failure shown since: More
+        // may have added to them, or failed.
         setSettled((prev) =>
-          prev?.key === started && prev.acc === shown
+          prev?.key === started && prev.acc === shown && prev.error === undefined
             ? { key: started, acc, error: undefined }
             : prev,
         );
         setRefreshes((n) => n + 1);
       },
-      () => {
+      (cause: unknown) => {
         // The hits shown stay; the next change, or the person, asks again.
         over();
+        if (!controller.signal.aborted) quietFailure(cause);
       },
     );
   }, [api, request, settled, state]);
