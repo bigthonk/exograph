@@ -23,7 +23,7 @@ it has been through Bazel. `specs/` is empty and `proofs/` has no files.
 | Command | Today |
 |---|---|
 | `--help`, `--version`, every usage error | the reference's bytes and exit codes |
-| `init` | as the reference, except starting `claude` and `codex` (see "Starting a program") |
+| `init` | as the reference; `claude` and `codex` are started through the `Runner` it is given (see "Starting a program") |
 | `credential issue`, `revoke`, `list` | as the reference, through `exo_access` |
 | `serve` (stdio) | a full MCP session through `exo_mcp`; `status` answered, seven tools refused as not built |
 | `serve --http` | the same over `exo_http` and `exo_mcp`'s `Hosted`, with credentials |
@@ -110,15 +110,21 @@ has indexed it is not, and the tools crate answers `status` itself through the s
   cannot name it and still build under cargo. The seam is `serve::Shutdown`:
 
   ```rust
-  pub trait Shutdown: Send + 'static { fn wait(&mut self) -> Option<String>; }
+  pub trait Shutdown: Send + 'static {
+      fn listen(&mut self) -> Result<()> { Ok(()) }
+      fn wait(&mut self) -> Option<String>;
+  }
   ```
 
-  `HttpServer::run` gives it a thread; when `wait` returns a name, the line
-  `<name>: stopping` is logged and `Hosted::shutdown` runs (refuse new requests, wait up
-  to 35 s for calls in flight, end the accept loop), then `serve` returns and the exit
-  code is 0. `NoSignals` returns `None`: the default disposition of SIGTERM and SIGINT
-  then ends the process on the spot, without that grace. A Rattle binary gets the
-  reference's behaviour with a `main` that makes the `Signals` first:
+  `serve_http` calls `listen` once, before anything else; no other command does, so a
+  signal ends them on the spot. `HttpServer::run`
+  gives `wait` a thread; when it returns a name, the line `<name>: stopping` is logged
+  and `Hosted::shutdown` runs (refuse new requests, wait up to 35 s for calls in flight,
+  with a line that says so, end the accept loop), then `serve` returns and the exit code
+  is 0. The program cargo builds has `exo_platform::StopSignals` here, and stops as the
+  reference does but for difference 13. `NoSignals` returns `None`: the default disposition of SIGTERM and
+  SIGINT then ends the process on the spot, without that grace. A Rattle binary would
+  get the reference's behaviour with a `main` that makes the `Signals` first:
 
   ```rust
   struct Stop(std::signal::Signals);
@@ -141,16 +147,18 @@ has indexed it is not, and the tools crate answers `status` itself through the s
 
 ## Starting a program
 
-Rattle's std has no `process::Command`. `init` registers Claude Desktop and Cursor by
+Rattle's std has no `process::Command`; cargo's has. `init` registers Claude Desktop and Cursor by
 editing their JSON file, which needs none. Claude Code and Codex are registered by
 running `claude mcp add ...` and `codex mcp add ...`; that goes through
 
 ```rust
-pub trait Runner { fn run(&mut self, program: &Path, args: &[String]) -> Result<RunOutput, String>; }
+pub trait Runner { fn run(&mut self, program: &Path, args: &[OsString]) -> Result<RunOutput, String>; }
 ```
 
-and `NoRunner` (what `main` uses) answers "this build of exograph cannot start another
-program". `init` then prints, as the reference does for any registration that failed,
+The program cargo builds gives it `exo_platform::Programs` (`std::process::Command`, no
+input) and registers both as the reference does
+(`crates/exograph/tests/platform.rs`). A Rattle build has `NoRunner`, which answers "this
+build of exograph cannot start another program". `init` then prints, as the reference does for any registration that failed,
 `not registered: could not run <path>: ...` with the line to add by hand, and exits 1.
 So with `NoRunner`, `exograph init` on a machine that has `claude` or `codex` on `PATH`
 makes the root, registers the JSON clients, and exits 1 for the one it could not start;
@@ -242,7 +250,11 @@ the four that differ are differences 1, 3 and 8 below (three `serve` lines and o
 4. **With `NoTools` (the skeleton binary), seven tools and `sync` are refused as not
    built**, with the bodies above. The binary `exograph` of the crate `exograph` has
    them all.
-5. **`claude` and `codex` are not started** (`NoRunner`).
+5. **In a Rattle build `claude` and `codex` are not started** (`NoRunner`), and
+   SIGTERM and SIGINT end an HTTP server on the spot (`NoSignals`). The program cargo
+   builds registers both clients, and stops an HTTP server as difference 13 says. Over
+   stdio a signal ends the process on the spot in
+   both, where the reference waits for the calls it has read.
 6. **Claude Desktop's directory** is chosen by `std::env::consts::OS == "macos"` at run
    time where the reference uses `cfg!(target_os = "macos")`: the same directory on each
    system, without a `cfg`.
@@ -259,6 +271,14 @@ the four that differ are differences 1, 3 and 8 below (three `serve` lines and o
     `exo_json` refuses it; the message is `serde_json`'s words from
     `exo_mcp::serde_text::error_text`, and `exo_json`'s own only if that has none.
 12. `write_replacing` removes its temporary file also when writing it failed.
+13. **While an HTTP server stops** (cargo's build), a new connection is answered `503`,
+    where the reference has closed its listener and the connection is refused; a write
+    that has not begun when the 35 seconds are over is not stopped from beginning (so the
+    line `N tool call(s) still running` lacks the reference's words about it), and one
+    under way is not waited for longer; and no last vault commit is made (difference
+    10). A call whose body is read but which is not counted yet when the stop begins is
+    refused with `503`, where the reference counts it and runs it. The answer of the last call is written before the exit, where the
+    reference can exit as soon as the call is over.
 
 ## std APIs
 

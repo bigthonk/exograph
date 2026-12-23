@@ -1,10 +1,11 @@
-# The local check of the Rattle sources. Every crate here is written in Rattle's Rust
-# dialect (.rs files, std only), so cargo can build and test it on any machine. The real
-# build is Bazel with the Rattle compiler on x86-64 Linux (MODULE.bazel). This workspace
-# is separate from the Rust implementation at the repository root.
+# The Rust-dialect rewrite. Every crate in crates/ is written in Rattle's Rust dialect
+# (.rs files, std only), so cargo can build and test it on any machine, and Bazel with the
+# Rattle compiler builds it proved on x86-64 Linux (MODULE.bazel). platform/ is cargo only:
+# what the program cargo builds can do and Rattle's std cannot (CONVENTIONS.md). This
+# workspace is separate from the Rust implementation at the repository root.
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "platform"]
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
