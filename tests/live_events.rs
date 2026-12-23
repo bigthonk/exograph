@@ -6,6 +6,9 @@
 //! the file under `index/` and the hub's polling, the path a stdio agent's calls take
 //! to a UI started beside it.
 
+mod ui_binary;
+
+use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
@@ -257,7 +260,11 @@ struct StdioServer {
 impl StdioServer {
     /// `exograph serve --as <as_> [--for <for_>]`.
     fn start(root: &Path, as_: &str, for_: Option<&str>) -> StdioServer {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_exograph"));
+        Self::spawn(OsStr::new(env!("CARGO_BIN_EXE_exograph")), root, as_, for_)
+    }
+
+    fn spawn(binary: &OsStr, root: &Path, as_: &str, for_: Option<&str>) -> StdioServer {
+        let mut command = Command::new(binary);
         command
             .args(["serve", "--root"])
             .arg(root)
@@ -376,7 +383,11 @@ impl HttpServer {
 
     /// `exograph serve --http 127.0.0.1:0` with the `extra` flags.
     fn start_with(root: &Path, extra: &[&str]) -> HttpServer {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_exograph"))
+        Self::spawn(OsStr::new(env!("CARGO_BIN_EXE_exograph")), root, extra)
+    }
+
+    fn spawn(binary: &OsStr, root: &Path, extra: &[&str]) -> HttpServer {
+        let mut child = Command::new(binary)
             .args(["serve", "--root"])
             .arg(root)
             .args(["--http", "127.0.0.1:0"])
@@ -755,7 +766,10 @@ fn the_api_streams_an_agents_calls_to_its_owner_alone_within_the_budget() {
     let (_tmp, root) = root();
     let alice = issue(root.dir(), "person:alice");
     let bob = issue(root.dir(), "person:bob");
-    let server = HttpServer::start_with(root.dir(), &["--ui"]);
+    // This case uses only public endpoints, so it can run against either event store.
+    let binary = ui_binary::binary();
+    ui_binary::sync_candidate(root.dir());
+    let server = HttpServer::spawn(&binary, root.dir(), &["--ui"]);
     let (status, headers, alice_rx) =
         open_stream(&server.addr, Some(&alice), "/api/events", None, "GET");
     assert_eq!(status, 200);
@@ -774,7 +788,12 @@ fn the_api_streams_an_agents_calls_to_its_owner_alone_within_the_budget() {
         assert!(opening.starts_with("retry: "), "{opening}");
     }
 
-    let mut agent = StdioServer::start(root.dir(), "agent:alice-assistant", Some("person:alice"));
+    let mut agent = StdioServer::spawn(
+        &binary,
+        root.dir(),
+        "agent:alice-assistant",
+        Some("person:alice"),
+    );
     let mut ids = Vec::new();
     for (tool, arguments) in [
         ("search", json!({"query": "Thursday"})),
@@ -1121,6 +1140,62 @@ fn a_server_writes_the_events_of_its_last_calls_before_it_exits() {
         .unwrap()
         .expect("the event file was made");
     assert_eq!(store.head().unwrap(), 2);
+}
+
+/// A failed read can name a target larger than a tool answer. It still
+/// occupies one trace entry, including when stdio closes immediately after it.
+#[test]
+fn a_large_failed_read_at_stdio_eof_replays_on_trace_and_the_stream() {
+    let (_tmp, root) = root();
+    let binary = ui_binary::binary();
+    let alice = issue(root.dir(), "person:alice");
+    let mut agent = StdioServer::spawn(&binary, root.dir(), "agent:alice-assistant", None);
+    agent.request("tools/call", json!({"name": "status", "arguments": {}}));
+    let note = format!("{}.md", "n".repeat(270_000));
+    let failure = agent.request(
+        "tools/call",
+        json!({"name": "read", "arguments": {"vault": "org", "note": note}}),
+    );
+    assert_eq!(failure["result"]["isError"], true);
+    assert!(agent.close().success());
+
+    // A new process must be able to replay the last call and page past it.
+    let server = HttpServer::spawn(&binary, root.dir(), &["--ui"]);
+    let (status, page) = trace(&server.addr, &alice, "?limit=1");
+    assert_eq!(status, 200);
+    assert_eq!(page["events"].as_array().unwrap().len(), 1);
+    let read = &page["events"][0];
+    assert_eq!(read["tool"], "read");
+    assert_eq!(read["ok"], false);
+    assert!(
+        read["subject"]["note"] == note,
+        "the failed target must be intact"
+    );
+    assert_eq!(read["args_summary"].as_str().unwrap().chars().count(), 200);
+    let before = page["older"].as_str().unwrap();
+    let (status, older) = trace(&server.addr, &alice, &format!("?before={before}"));
+    assert_eq!(status, 200);
+    assert_eq!(older["events"].as_array().unwrap().len(), 1);
+    assert_eq!(older["events"][0]["tool"], "status");
+    assert!(older.get("older").is_none());
+
+    let (status, _, rx) = open_stream(
+        &server.addr,
+        Some(&alice),
+        "/api/events?from=oldest",
+        None,
+        "GET",
+    );
+    assert_eq!(status, 200);
+    let (_, _, first) = next_call(&rx, ANSWER).unwrap();
+    assert_eq!(older["events"][0], serde_json::to_value(first).unwrap());
+    let (_, id, last) = next_call(&rx, ANSWER).unwrap();
+    assert_eq!(page["newest"], id);
+    assert_eq!(before, id);
+    assert!(
+        *read == serde_json::to_value(last).unwrap(),
+        "the stream and trace must agree"
+    );
 }
 
 /// A trace page's `newest` is where the stream picks up: the first event of

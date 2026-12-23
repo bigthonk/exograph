@@ -87,9 +87,9 @@ pub fn trace(root: &Path, caller: &Caller, token: Option<&str>, args: &Map) -> T
         }
     };
     // A GET immediately after POST /api/<tool> can race that call's queued
-    // event. Give the local writer a chance to publish it before taking the
-    // snapshot, but keep serving history even if the writer is stuck.
-    store::drain(Duration::from_millis(100));
+    // event. Allow the local writer the live delivery budget to publish the
+    // event, but keep serving history even if the writer is stuck.
+    store::drain(Duration::from_millis(500));
     let viewer = Viewer::load(root, caller, token, include)?;
     let mut out = Map::new();
     let mut events = Vec::new();
