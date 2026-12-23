@@ -1,5 +1,3 @@
-#![dialect(Rust)]
-
 //! The eight tools behind `exo_cli_rt`'s seam: the IO shell of this crate.
 //!
 //! [`Source`] and [`Set`] put the tools and the index layer behind `exo_cli_rt`'s seam
@@ -45,20 +43,14 @@ impl Source {
     #[unconfined]
     #[partial]
     fn running(&self) -> Option<Arc<Background>> {
-        match self.running.lock() {
-            Ok(guard) => guard.clone(),
-            Err(poisoned) => poisoned.into_inner().clone(),
-        }
+        self.running.lock().clone()
     }
 
     /// Sets the running server's background work, and returns the earlier one.
     #[unconfined]
     #[partial]
     fn replace(&self, next: Option<Arc<Background>>) -> Option<Arc<Background>> {
-        match self.running.lock() {
-            Ok(mut guard) => std::mem::replace(&mut *guard, next),
-            Err(poisoned) => std::mem::replace(&mut *poisoned.into_inner(), next),
-        }
+        std::mem::replace(&mut *self.running.lock(), next)
     }
 }
 
