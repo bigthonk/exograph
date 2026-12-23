@@ -1,0 +1,6 @@
+{
+  "as": "agent:scout",
+  "for": ["person:lee"],
+  "readable": ["agent/scout", "org", "person/lee"],
+  "hidden": ["person/ren"]
+}
