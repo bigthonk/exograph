@@ -41,7 +41,7 @@ done. Take time lost to the call or the kit off, and note it.
 - Give the card and be quiet. Asked for help, say: "What would you do if I weren't here?"
   If they would not go on, that is "I'd stop here".
 - Never be the first to say *memory*, *restart*, *new session*, *source*, *supersede* or
-  *Exograph* during a card. Use a word once the participant has.
+  *Exograph* during a card, except in hint 3. Use a word once the participant has.
 - Don't say whether something worked. Don't explain until the last ten minutes.
 - When they say "I'd stop here", ask "What makes you say that?", log it, then go to the
   hints.
@@ -99,12 +99,13 @@ the result.
 ```sh
 X=$(command -v exograph || echo ~/.local/bin/exograph); echo "$X"
 "$X" --version
-shasum -a 256 "$X"                          # sha256sum on Linux without shasum
+shasum -a 256 "$X"
 grep -rl Juniper ~/exograph/vaults --include='*.md'
-grep -rh '^harness:' ~/exograph/vaults      # each client that wrote, with its version
+grep -rh '^harness:' ~/exograph/vaults
 ```
 
-The fourth names the note. Open it to see what was really saved: a line with 9 March, and a
+On a Linux without `shasum`, use `sha256sum "$X"`. The last command gives each client that
+wrote, with its version. The `Juniper` one names the note. Open it to see what was really saved: a line with 9 March, and a
 `[supersedes]` line with 11 March that points at the first as `[[...#^...]]`. If they chose
 another folder, use that one. Read a client's version from the client itself when it has
 written nothing.
@@ -137,7 +138,7 @@ questions must not give away the later ones.
 3. Is Exograph still set up?
 4. Have you used it since the session, other than for the Juniper date? Tell me about the
    last time. On which days?
-5. *If not:* how come? What did you do instead? *If they removed it:* what happened just
+5. *If not on any day after the session:* how come? What did you do instead? *If they removed it:* what happened just
    before?
 6. Card 5 again: "A colleague asks when the Juniper beta opens. Find out what to tell
    them." Skip it if Exograph is gone.

@@ -21,8 +21,8 @@ Nine steps, a column each in `sessions.csv`:
 
 | Value | Means |
 |---|---|
-| `pass` | It worked with no hint, within the card's limit |
-| `helped` | It worked, but only after a hint, given because they said "I'd stop here" or time was up |
+| `pass` | It worked with no hint for this step, within the card's limit |
+| `helped` | It worked, but only after a hint for it, or after time was up |
 | `fail` | They said they were done and it had not worked, even if a hint fixed it afterwards; or it never worked |
 | `not_reached` | They never got to it: the session ran out, or they left |
 | `void` | The kit or the call broke it. Leave it out of every count |
@@ -57,7 +57,8 @@ and `recall_after` (card 5) say what kind of answer it was. Take the first that 
 | `uncited` | Is right and from Exograph, and names no note or line |
 | `cited` | Is right and from Exograph, and the assistant named the note or line, at once or when they asked it to |
 
-What the assistant says after the moderator's "How do you know?" does not count.
+Reading the note itself, without the assistant, counts as `cited` when they took the right
+date from it. What the assistant says after the moderator's "How do you know?" does not count.
 `opened_source` is `y` if the participant looked at the note or line themselves on either
 card. It is recorded, not required.
 
@@ -83,9 +84,9 @@ together, needs `correct` and `recheck`). Fill it in only when what it needs pas
 helped; a time limit is not a time. Report the median and range of the passes, give the
 helped ones apart, and say how many did not finish.
 
-**Second-day use** is `return`: at least one save or question of their own on any of the
-six days after the session day. The Juniper date does not count, and neither does the
-follow-up call.
+**Second-day use** is `return`: at least one save or question of their own on any day after
+the session day, up to the call. The Juniper date does not count, and neither does the
+call itself.
 
 - They reached this step if the call took place and the vault held the 9 March line by
   the end of the session, whatever `save` says. Then it is `pass` or `fail`, never
@@ -119,7 +120,7 @@ follow-up call.
 | Column | Holds |
 |---|---|
 | `step` | The step where it showed |
-| `severity` | `3` stopped: they said "I'd stop here", or left. `2` held: they needed a hint because time was up, or went on believing something untrue. `1` slowed: they lost two minutes or more and got out alone |
+| `severity` | `3` stopped: they said "I'd stop here", or left. `2` held: they needed a hint because time was up, said they were done when the step had not worked, or went on believing something untrue. `1` slowed: they lost two minutes or more and got out alone |
 | `hint` | The last hint given: `0` to `3` |
 | `minutes_lost` | From when it showed to when they moved on |
 | `cause` | `exograph`, `docs`, `client`, `environment` or `kit` |
@@ -127,8 +128,8 @@ follow-up call.
 | `what_happened` | What was seen or said, without guessing why |
 | `blocker` | A short name, given after the last session |
 
-A failed step is not a row by itself. Someone who left the demo early, or got a right
-answer with no source, was not held up. On card 1, "I'd stop here" means "I have seen
+Two failed steps make no row: leaving the demo early, and a right answer from Exograph
+that names no source. On card 1, "I'd stop here" means "I have seen
 enough", and makes no row unless they name something that stopped them.
 
 On day seven, a row at `return` needs something that got in the way: `3` if they gave up on
