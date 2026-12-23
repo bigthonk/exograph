@@ -306,7 +306,7 @@ The recursions have sizes in `proofs/Invariants.antt`:
 
 ## Tests
 
-`bazel test //rt/crates/exo_tools:exo_tools_rt_test` runs 137 tests.
+`bazel test //rt/crates/exo_tools:exo_tools_rt_test` runs 140 tests.
 
 Unit tests (`src/tests.rt`):
 
@@ -558,6 +558,33 @@ An idf of `ln((N - n + 0.5) / (n + 1.5))` in place of `n + 0.5` failed it too
 failed no test, and changes no answer: `run.rt` sorts every entry again by share and
 place.
 
+The merge of code hits across repositories is compared on a root of its own
+(`src/tools/search/tests/repos.rt`): `tiny`, and `ant` and `bolt`, which hold one file
+in common and are configured in the other order than the answer's; `absent` is not
+indexed. Each call is made with `limit` 200, 7, 3 and 2 and each is followed to its last
+page; the answers must print alike, each side with its own JSON crate, and the pages of
+each limit must add up to the answer of 200:
+
+- **`code_hits_of_several_repositories_merge_as_the_twins`.** 10 queries in scope `code`,
+  the default scopes and all four, concise and detailed. It asserts that the answers held
+  pages with hits of two repositories, cursors between hits of two, answers that go back
+  to a repository after another's hit, equal scores in two repositories next to each
+  other, and answers with hits of all three; and that the common file's lines alternate
+  between `ant` and `bolt`.
+- **`filtered_code_hits_of_several_repositories_merge_as_the_twins`.** Three queries with
+  each of 26 filters: `repo`, `ref` and `as_of` (a ref only some repositories track, first
+  commits indexed in memory for the call, a commit of one repository), `path`, `lang`,
+  `kind`, and `group_by`, whose counts add up over the repositories.
+- **`a_cursor_over_several_repositories_is_refused_as_the_twins`.** A cursor given to a
+  call over other repositories, and after the head of the second repository moved.
+
+Planted in `run.rt`, each failed at least one of these three and none of the tests of
+`search` on one indexed repository: ties ordered by path before repository; scores taken
+as shares of each repository's best hit; scores from each repository's own line counts;
+a page's hits put in the answer repository by repository; a cursor bound to the first
+repository's head only; the first repository's `as_of` commit used for the rest; groups
+counted over the last repository only.
+
 `sync` and the indexer (`src/indexing/tests.rt`) are compared with the twin's on two
 roots that take the same changes. The reports must be the same, and every file of the
 two indexes byte for byte (times of the run, modification times and the roots' own
@@ -616,8 +643,7 @@ a session that keeps its first call's config (`a_session_runs_on_the_config_...`
   tested, through the twin. The root of those tests has unfetched repositories, so the
   answers come mostly from the twin's handling of a repository with no index. The
   native tools' answers are compared with the twin's on synced roots, in each tool's
-  tests; `search`'s root has one indexed repository, so the merge of code hits across
-  repositories is not tested.
+  tests.
 - **The executor is the only code of the stages that may do IO, panic or loop.** An
   impl that reads the index marks its method `#[unconfined]` and `#[partial]`.
   Whenever `run` returns, its text is bounded. `source.rt`, `tools.rt`, the tool modules
