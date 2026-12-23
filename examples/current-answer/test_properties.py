@@ -188,6 +188,8 @@ class Model:
         cut = min(last, first + args.get("max_lines", 400) - 1)
         return {"loc": {"vault": "org", "note": note, "checksum": self.checksums[note], "lines": [first, cut]},
                 "text": "".join(rows[first - 1:cut]), "truncated": cut < last,
+                "superseded": [{"line": at, "by": by} for at, line in enumerate(self.notes[note], 1 + head)
+                               for by in [[self.loc(x) for x in self.into(line, "supersedes")]] if by and first <= at <= cut],
                 **({"next": [cut + 1, last]} if cut < last else {}),
                 **({"lines": [self.observation(at, line) for at, line in enumerate(self.notes[note], 1 + head)
                               if first <= at <= cut]} if args.get("verbosity") == "detailed" else {})}
@@ -1021,8 +1023,14 @@ class Properties(unittest.TestCase):
 
         class One:
             def call(self, tool, args):
-                return True, {"loc": {**loc, "lines": [1, 1]}, "text": "# Dispatch\n", "truncated": False}
+                return True, {"loc": {**loc, "note": args["note"], "lines": [1, 1]}, "text": "# Dispatch\n", "truncated": False}
         self.assertEqual([ca.Reader(One()).may_mean(name, loc) for name in ("\x1cn", "n", " \x1cn ")], [True, False, True])
+
+        self.assertEqual([ca.Reader(One()).may_mean(name, {**loc, "note": "n.md"}) for name in ("./ n", "./ n # x", "n#", " n ", "./#n")],
+                         [False, True, True, True, False])
+        for space, any_ in ((" ", True), ("\x85", True), ("\u3000", True), ("\x1c", False), ("\x1f", False)):
+            self.assertEqual(bool(list(ca.plain_pointers(space + "- contradicts [[n#^0123456789ab]]"))), any_)
+            self.assertEqual(ca.line_id("- a" + space) == ca.line_id("- a"), any_)
 
     def test_a_letter_that_only_another_unicode_version_has_leaves_a_citation_open(self):
         for before, sure in ((" ", True), ("a", True), ("\u00e9", False), ("\u0345", False), ("\U00016ea0", False)):
@@ -1186,6 +1194,117 @@ class Properties(unittest.TestCase):
         reader.client = model
         reader.check_ends()
         self.assertTrue(reader.full)
+
+    def test_a_title_that_is_not_utf8_holds_no_word(self):
+        """The endorsement is a match by its title, and it alone confirms the fact."""
+        guess = Line("fact", "pear", "inferred", "ai", "2026-12-01", None, [])
+        seal = Line("endorsed", "apple", "stated", "human", "2026-12-02", None, [guess], note="m.md")
+        for broken, state in ((False, "current"), (True, "unknown")):
+            class Odd(Model):
+                titles = {"n.md": "n", "m.md": "ferry \ufffd"}
+
+                def __init__(self, lines):
+                    super().__init__(lines)
+                    if broken:   # the checksum is of bytes that the text does not show
+                        self.checksums["m.md"] = "sha256:" + "0" * 64
+            answer = ca.current_answer(Odd([guess, seal]), "apple ferry", ON, waits=(), settle=0)
+            self.assertEqual(answer["state"], state)
+
+    def test_an_observation_cut_short_is_not_all_that_its_text_says(self):
+        """Contract 3.2: the longest list anywhere loses items, and the object that held it says so."""
+        nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
+        noon = with_text(Line("supersedes", "", "stated", "ai", "2026-12-02", None, [], note="m.md"),
+                         "- [supersedes] pear [[n#^%s]] #stated (2026-12-02)" % nine.id)
+        for short in ({}, {"cut": True}):
+            class Short(Model):
+                def observation(self, at, line):
+                    return {**super().observation(at, line), **(short if line is noon else {})}
+            model = Short([nine, noon])
+            reader = ca.Reader(model)
+            reader.line(model.loc(nine))
+            for more in ({"verbosity": "detailed"}, {}):
+                reader.ask("read", {"vault": "org", "note": "m.md", **more})
+            reader.check_ends()
+            self.assertEqual(reader.full, bool(short))
+            reader = ca.Reader(model)
+            self.assertEqual((reader.line(model.loc(noon)) is None, reader.full), (bool(short), bool(short)))
+            reader = ca.Reader(model)
+            reader.search("pear", {})
+            self.assertEqual(reader.full, bool(short))
+
+    def test_what_any_answer_tells_of_a_line_must_be_what_was_read_of_it(self):
+        """Even if only another reader was told, before or after the line was read."""
+        nine = Line("fact", "apple nine", "stated", "ai", "2026-12-01", None, [])
+        over = Line("fact", "apple ten", "stated", "ai", "2026-12-01", None, [])
+        noon = Line("supersedes", "pear", "stated", "ai", "2026-12-02", None, [over], note="m.md")
+        model = Model([nine, over, noon])
+        seal, here, read = model.loc(noon), model.loc(nine), {"note": "n.md", "vault": "org"}
+        plain, hit = model.read(read), next(h for h in model.search({"query": "nine"})["hits"] if "line" in h)
+        full = model.read({**read, "verbosity": "detailed"})["lines"][0]
+        edge = {"from": seal, "to": here, "by": {"actor": "ai", "kind": "ai"}}
+        also = plain["superseded"] + [{"line": 1, "by": [seal]}]
+        for told in ({**plain, "superseded": also}, {**plain, "superseded": also, "cut": True}, {**plain, "superseded": []},
+                     {"hits": [{**hit, "superseded_by": [seal]}]}, {"hits": [{**hit, "line": {**hit["line"], "provenance": None}}]},
+                     {**plain, "lines": [{**full, "category": "reason"}]}, {**plain, "lines": [{**full, "superseded_by": [seal]}]},
+                     {"edges": [{**edge, "name": "supersedes"}]}, {"edges": [{**edge, "name": "contradicts"}]},
+                     {"edges": [{**edge, "name": "endorses"}]},
+                     {"edges": [{**edge, "name": "supersedes", "to": model.loc(over), "by": {"actor": "bob", "kind": "ai"}}]},
+                     *(alike := (plain, {**plain, "superseded": [], "cut": True}, {"hits": [hit]}, {**plain, "lines": [full]},
+                                 {**plain, "lines": [{**full, "category": "fac", "cut": True}]}))):
+            fine = told in alike
+            for first in (True, False):
+                one = ca.Reader(model)
+                other = ca.Reader(type("Told", (), {"call": lambda self, tool, args: (True, told)})(), one)
+                if first:
+                    other.ask("read", {})
+                one.read_all(map(model.loc, (nine, over, noon)))
+                if not first:
+                    other.ask("read", {})
+                try:
+                    one.check_ends()
+                    self.assertTrue(fine, told)
+                except ca.Moved:
+                    self.assertFalse(fine, told)
+
+    def test_what_is_told_of_a_replaced_line_must_fit_the_line_that_replaces_it(self):
+        nine = Line("fact", "apple nine", "stated", "ai", "2026-12-01", None, [])
+        noon = Line("supersedes", "pear", "stated", "ai", "2026-12-02", None, [nine], note="m.md")
+        other = Line("fact", "apple ten", "stated", "ai", "2026-12-01", None, [])
+        model = Model([nine, noon, other])
+        plain = model.read({"note": "n.md"})
+        for told, fine in ((plain, True), ({**plain, "superseded": [{"line": 2, "by": [model.loc(noon)]}]}, False),
+                           # the line is known by its text, and this is just the start of it
+                           ({**plain, "text": nine.text[:30], "cut": True}, True)):
+            reader = ca.Reader(type("Told", (), {"call": lambda self, tool, args: (True, told)})())
+            reader.ask("read", {})
+            reader.client = model
+            reader.line(model.loc(noon))   # and not the others
+            if fine:
+                reader.check_ends()
+            else:
+                self.assertRaises(ca.Moved, reader.check_ends)
+
+    def test_two_readers_find_the_same_of_a_line(self):
+        nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
+        doubt = Line("contradiction", "pear", "stated", "ai", "2026-12-02", None, [nine], note="m.md")
+        now = Model([nine, doubt])
+        before = type("Before", (Model,), {"links": lambda self, args: {"more": False, "vaults": ["org"], "edges": []}})([nine, doubt])
+        one = ca.Reader(before)
+        one.line(before.loc(nine))
+        ca.Reader(before, one).line(before.loc(nine))
+        with self.assertRaises(ca.Moved):
+            ca.Reader(now, one).line(now.loc(nine))
+
+    def test_a_question_of_many_letters_takes_few_searches(self):
+        nine = Line("fact", "s" * 681 + "\u017f", "stated", "ai", "2026-12-01", None, [])
+        asked = []
+
+        class Counted(Model):
+            def call(self, tool, args):
+                asked.append(tool)
+                return super().call(tool, args)
+        self.assertEqual(ca.current_answer(Counted([nine]), "s" * 682, ON, waits=(), settle=0)["state"], "current")
+        self.assertLess(len(asked), 40)
 
     def test_a_title_that_is_not_utf8_names_no_source(self):
         for sum_, want in ((None, "sources/a.md"), ("0" * 64, None)):

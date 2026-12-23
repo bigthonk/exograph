@@ -28,6 +28,7 @@ MAX_PAGES = 20     # pages read of one search
 NOTE_LINES = 400   # lines per page of a note read whole; fewer when they are long
 MAX_LINES = 200    # observation lines read for one answer
 MAX_SAME = 50      # notes of one name
+MAX_PROBES = 8    # searches for other spellings of the words, before all is searched for in every one
 MAX_QUERY = 4096   # bytes of a query that the server takes
 RETRY_WAITS = (0.5, 1, 2, 4)   # the index follows a write within about 5 seconds
 SETTLE = 7   # seconds; the server looks for edited files at least every 5
@@ -141,6 +142,9 @@ FOLDED = {"\u1fd3": "\u0390", "\u1fe3": "\u03b0", "\ufb05": "\ufb06"}
 LATE = "[\u019b\u0264\u1c89\u1c8a\ua7cb-\ua7cf\ua7d2-\ua7d5\ua7da-\ua7dc\U00010d50-\U00010d85\U00016ea0-\U00016ed3]"
 
 
+MARKER = "[%s]*- " % SPACE   # of a list item, as an observation or a relation is
+
+
 def fold(text):
     """`text` without case, one character for one as the server compares it: `ß` is not `ss`."""
     if text.isascii():
@@ -238,7 +242,7 @@ def links_of(row):
 def plain_pointers(row):
     """The name and line id of what a line that is no observation replaces or contradicts: of its
     first link, unless that is a citation, and of the next too if it is not sure which is first."""
-    if re.match(r"\s*- (?:supersed(?:es|ed)|contradicts) \[\[[^\[\]]+\]\]", row):
+    if re.match(MARKER + r"(?:supersed(?:es|ed)|contradicts) \[\[[^\[\]]+\]\]", row):
         for name, at, cites, sure in links_of(row):
             if not (cites and sure):
                 yield name, at
@@ -257,7 +261,7 @@ def key_of(loc):
 
 def line_id(text):
     """The id of a note line: a hash of it without its marker (contract 4.4)."""
-    return hashlib.sha256(re.sub(r"^\s*- ", "", text).rstrip().encode()).hexdigest()[:12]
+    return hashlib.sha256(re.sub("^" + MARKER, "", text).rstrip(SPACE).encode()).hexdigest()[:12]
 
 
 def note_of(loc):
@@ -272,6 +276,11 @@ def locations(body):
         body = list(body.values())
     for part in body if isinstance(body, list) else []:
         yield from locations(part)
+
+
+def cut(part):
+    """Whether anything in a part of an answer was cut short, however deep (contract 3.2)."""
+    return '"cut": true' in json.dumps(part)
 
 
 def each_once(locs):
@@ -321,7 +330,6 @@ class Line:
 
     def __init__(self, obs, quote, edges):
         self.obs = obs
-        self.told_by = [(key_of(e["from"]), e["by"]) for e in edges if "by" in e and "line_id" in e["from"]]
         self.quote = quote
         self.key = key_of(obs["loc"])
         self.source_notes = []
@@ -380,7 +388,8 @@ class Reader:
         self.full = False
         self.vaults = None
         # What one reader learns of a note can bear on the answer of another `beside` it.
-        for shared in ("checksums", "notes", "seen", "replaced_in_search", "told", "observed", "texts", "written_titles", "asked"):
+        for shared in ("checksums", "notes", "seen", "replaced_in_search", "told", "observed", "texts", "written_titles", "asked",
+                       "detailed", "replaced", "links", "read_as"):
             setattr(self, shared, getattr(beside, shared) if beside else {})
 
     def ask(self, tool, args):
@@ -390,12 +399,35 @@ class Reader:
         self.asked[len(self.asked)] = tool
         for loc in locations(body):
             self.same(loc)
-        for obs in body.get("lines") or []:
+        for hit in body.get("hits") or []:
+            if "line_id" in hit["loc"]:
+                self.tell_replaced(hit["loc"], hit["loc"]["lines"][0], hit.get("superseded_by"))
+        for obs in (body.get("lines") or []) + [hit["line"] for hit in body.get("hits") or [] if "line" in hit]:
             self.observed[id(obs)] = obs   # each, for the server can tell two things of a line
+            if not cut(obs):
+                self.detailed[key_of(obs["loc"])] = True
+                self.tell_replaced(obs["loc"], obs["loc"]["lines"][0], obs.get("superseded_by"))
+        for edge in body.get("edges") or []:
+            if "line_id" in edge["from"]:
+                ends = edge["name"], key_of(edge["from"]), "line_id" in edge["to"] and key_of(edge["to"])
+                self.links[(*ends, json.dumps(edge.get("by"), sort_keys=True))] = edge.get("by") or {}
         if "text" in body and not body["loc"]["note"].startswith("sources/"):   # where no line is a relation
-            self.texts.setdefault(note_of(body["loc"]), {}).update(
-                (row, body["loc"]) for row in body["text"].split("\n") if "#^" in row)
+            self.keep_text(body)
         return ok, body
+
+    def keep_text(self, body):
+        """The rows of a note with a pointer, and which of its lines the server says are replaced."""
+        loc, rows = body["loc"], body["text"].split("\n")
+        self.texts.setdefault(note_of(loc), {}).update((row, loc) for row in rows if "#^" in row)
+        replaced = {x["line"]: x["by"] for x in body.get("superseded") or [] if not cut(x)}
+        for at, row in enumerate(rows[:-1] if cut(body) else rows, (loc.get("lines") or [1])[0]):
+            if re.match(MARKER, row) and (at in replaced or not cut(body)):
+                self.tell_replaced({**loc, "line_id": line_id(row)}, at, replaced.get(at))
+
+    def tell_replaced(self, loc, at, by):
+        by = frozenset(map(key_of, by or []))
+        self.replaced[key_of(loc), at, by] = True
+        self.links.update((("supersedes", x, key_of(loc), ""), {}) for x in by)
 
     def call(self, tool, args):
         ok, body = self.ask(tool, args)
@@ -428,7 +460,9 @@ class Reader:
             items += body.get(field) or []
             if tool == "search":
                 self.vaults = body.get("vaults")
-            if body.get("cut") or body.get("partial") or body.get("unindexed"):
+            # the text of a hit can be shortened: `matches` sees to that
+            short = [{k: v for k, v in hit.items() if k not in ("text", "cut")} for hit in body.get("hits") or []]
+            if cut([short, {**body, "hits": None}]) or body.get("partial") or body.get("unindexed"):
                 return items, False
             if not body["more"]:
                 return items, True
@@ -471,7 +505,8 @@ class Reader:
         if len(every.encode()) > MAX_QUERY:   # too long to ask
             self.full = True
             return [], []
-        if any(hits(one, regex) for one in other_spellings(words)):
+        probes = other_spellings(words)
+        if len(probes) > MAX_PROBES or any(hits(one, regex) for one in probes):
             query, where = every, regex
         return hits(query, where), hits(query, where, on)
 
@@ -490,9 +525,12 @@ class Reader:
         self.full |= not whole
         quote = body["text"].removesuffix("\n").removesuffix("\r")
         found = [o for o in body.get("lines") or [] if key_of(o["loc"]) == key]
+        if len(found) == 1 and cut(found):   # more of it than fits in an answer
+            self.full = True
+            return None
         if (body.get("cut") or body["truncated"] or len(found) != 1
                 or not body["loc"]["lines"] == found[0]["loc"]["lines"] == loc["lines"]
-                or not re.match(r"\s*- ", quote) or line_id(quote) != loc["line_id"]):
+                or not re.match(MARKER, quote) or line_id(quote) != loc["line_id"]):
             raise Moved(key)
         if key in self.told and said(self.told[key]) != said(found[0]):
             raise Moved(key)
@@ -501,6 +539,9 @@ class Reader:
         if "\ufffd" in quote:   # which can stand for bytes that are not UTF-8
             self.whole(loc)
         if whole and not line.edges_agree:
+            raise Moved(key)
+        now = said(found[0]), quote, edges
+        if whole and self.read_as.setdefault(key, now) != now:   # as another reader found it
             raise Moved(key)
         by = {key_of(x) for x in line.replaced_by}
         if self.replaced_in_search.get(key, by) != by:
@@ -524,12 +565,12 @@ class Reader:
         self.notes[note_of(loc)] = None
         for _ in range(MAX_PAGES):
             body = self.known("read", {**args, "max_lines": size})
-            if body.get("cut") and size > 1:   # too much for one answer
+            if cut(body) and size > 1:   # too much for one answer
                 size //= 2
                 continue
             text += body["text"]
             found.update((o["loc"]["lines"][0], o) for o in body.get("lines") or [])
-            if body.get("cut"):
+            if cut(body):
                 break
             if not body["truncated"]:
                 if "sha256:" + hashlib.sha256(text.encode()).hexdigest() != loc["checksum"]:
@@ -556,7 +597,7 @@ class Reader:
             rows, found = note
             for at, o in found.items():
                 line, row = self.lines.get(key_of(o["loc"])), rows.get(at, "")
-                if (not re.match(r"\s*- ", row) or line_id(row) != o["loc"]["line_id"]
+                if (not re.match(MARKER, row) or line_id(row) != o["loc"]["line_id"]
                         or line and said(o) != said(line.obs)):
                     raise Moved(key_of(o["loc"]))
         for key, line in self.lines.items():
@@ -575,37 +616,45 @@ class Reader:
             asked, by_id = len(self.asked), {}
             for line in self.lines.values():
                 by_id.setdefault((line.obs["loc"]["vault"], line.obs["loc"]["line_id"]), []).append(line)
-            made = [*self.told.values(), *self.observed.values()]
             rows = [(row, loc) for text in self.texts.values() for row, loc in text.items()]
-            for o in made:
+            for o in list(self.observed.values()):
                 for pointer in o["pointers"]:
                     for line in by_id.get((o["loc"]["vault"], pointer["line_id"]), []):
                         if not pointer["resolved"]:   # its name can be too new for the server to know
                             self.full |= self.may_mean(pointer["target"], line.obs["loc"])
                         elif key_of(o["loc"]) not in map(key_of, line.into[pointer["type"]]):
                             self.line(o["loc"])   # its own links say whether another note's line is meant
-            known = {key_of(o["loc"]) for o in made}
             for row, loc in rows:   # a plain line can be too new to be among the links
                 for target, at in plain_pointers(row):
                     self.full |= any(self.may_mean(target, line.obs["loc"]) for line in by_id.get((loc["vault"], at), []))
-                if (re.match(r"\s*- \[", row) and key_of({**loc, "line_id": line_id(row)}) not in known
+                if (re.match(MARKER + r"\[", row) and key_of({**loc, "line_id": line_id(row)}) not in self.detailed
                         and any((loc["vault"], at) in by_id for _, at, _, _ in links_of(row))):
                     self.whole(loc)   # the server says if it is an observation, and what it points at
             if len(self.asked) == asked:   # else there can be more to check, and more to check it against
                 break
         if self.full:
             return
-        for line in self.lines.values():
-            for key, by in line.told_by:
-                if key in self.lines and by != {k: self.lines[key].obs["author"][k] for k in by}:
-                    raise Moved(key)
-        for key, line in self.lines.items():
-            for ends, back in (("replaces", "replaced_by"), ("contradicts", "contradicted_by"),
-                               ("endorses", "endorsed_by")):
-                for here, there in ((ends, back), (back, ends)):
-                    for other in map(self.lines.get, map(key_of, getattr(line, here))):
-                        if other and key not in map(key_of, getattr(other, there)):
-                            raise Moved(key)
+        self.check_told()
+
+    def check_told(self):
+        """All that any answer told of a line must be what was read of it."""
+        for o in self.observed.values():
+            line = self.lines.get(key_of(o["loc"]))
+            if line and not cut(o) and said(o) != said(line.obs):
+                raise Moved(line.key)
+        for key, at, by in self.replaced:
+            line = self.lines.get(key)
+            if line and at == line.obs["loc"]["lines"][0] and by != set(map(key_of, line.replaced_by)):
+                raise Moved(key)
+        ends = {(name, line.key): (set(map(key_of, to)), set(map(key_of, back))) for line in self.lines.values()
+                for name, to, back in (("supersedes", line.replaces, line.replaced_by),
+                                       ("contradicts", line.contradicts, line.contradicted_by),
+                                       ("endorses", line.endorses, line.endorsed_by))}
+        for (name, one, other, _), by in self.links.items():
+            if ((name, one) in ends and other and other not in ends[name, one][0]
+                    or (name, other) in ends and one not in ends[name, other][1]
+                    or one in self.lines and by != {k: self.lines[one].obs["author"][k] for k in by}):
+                raise Moved(one)
 
     def read_all(self, locs):
         return [line for line in map(self.line, locs) if line]
@@ -640,7 +689,8 @@ class Reader:
         its title is not settled."""
         target = name.strip(SPACE).removeprefix("./").removeprefix("/")
         path, title = loc["note"].removesuffix(".md"), self.written_title(loc)
-        if {target, target.split("#")[0].strip(SPACE)} & {loc["note"], path, path.rsplit("/", 1)[-1], title}:
+        before = target.split("#")[0].strip(SPACE) if "#" in target else ""   # a link can go on to a heading
+        if {target, before or target} & {loc["note"], path, path.rsplit("/", 1)[-1], title}:
             return True
         return None if title is None else False
 
@@ -698,8 +748,8 @@ class Reader:
             hits = self.search(word, {"vault": [loc["vault"]], "path": within(loc)})
             self.words_in_titles[key] = any(
                 note_of(h["loc"]) == key[0] and "line_id" not in h["loc"] and "matched" not in h for h in hits)
+            title = self.written_title(loc)   # which must be UTF-8
             if not self.words_in_titles[key]:   # the index can miss a part of a word
-                title = self.written_title(loc)
                 self.full |= title is None or all(fold(w) in fold(title) for w in words_of(word))
         return self.words_in_titles[key]
 
@@ -1017,7 +1067,7 @@ def _answer(client, query, on, project, vault):
             for loc in error.body["error"]["candidates"]:   # as they were indexed
                 reader.same(loc)
             # a long list comes shortened, which `cut` says of an answer
-            return error.body["error"]["candidates"], '"cut": true' not in json.dumps(error.body)
+            return error.body["error"]["candidates"], not cut(error.body)
         locs, whole = told(error)
         if vault:
             return locs, whole

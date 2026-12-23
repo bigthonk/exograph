@@ -106,8 +106,8 @@ that line carries its own later `@effective` end date.
   that the index keeps apart. So is every question with a character newer than this Python's Unicode
   tables, or one that got another case in Unicode 16 or 17, which the server may not know.
 - A question is `unknown` if it is longer than the 4,096 bytes that the server takes, by itself or
-  written out with every spelling of each letter. That makes most letters four times as long or
-  more, and `s` six times.
+  written out with every spelling of each letter. That makes an ASCII letter four times as long,
+  `k` seven times and `s` six.
 - The tools give no snapshot of a vault. If a note that the answer never names changes back
   and forth in step with the calls, both times can agree on an answer that never held.
 - When the server's end date for a line is also the first day of a replacement that does not

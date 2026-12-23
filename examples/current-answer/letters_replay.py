@@ -28,12 +28,21 @@ from tool_client import Session
 TOGETHER, DAY, SESSIONS = 12, "2026-12-10", 4
 CASELESS = ((0x2e80, 0xa4d0), (0xac00, 0xfb00), (0x12000, 0x16e00), (0x17000, 0x1d400))   # Chinese, Hangul and such
 
+NEW_CASE = ((0x19b, 0x19b), (0x264, 0x264), (0x1c89, 0x1c8a), (0xa7cb, 0xa7cf), (0xa7d2, 0xa7d5), (0xa7da, 0xa7dc),
+            (0x10d50, 0x10d85), (0x16ea0, 0x16ed3))
+
 
 def letters():
     """Every character that could have case, those too new for this Python included."""
     return [c for c in map(chr, range(0x21, 0x20000))
             if not c.isspace() and unicodedata.category(c) not in ("Cc", "Cf", "Cs", "Co")
             and not any(first <= ord(c) < end for first, end in CASELESS)]
+
+
+def refused(c):
+    """Whether the client may refuse a question for this letter: this Python does not know it, or it got
+    another case in Unicode 16 or 17. The list is not the client's, for that is to be checked."""
+    return unicodedata.category(c) == "Cn" or any(first <= ord(c) <= last for first, last in NEW_CASE)
 
 
 def parts(items, size):
@@ -54,7 +63,7 @@ def spelled():
     out = {}
     for c in letters():
         out.setdefault(fold(c), []).append(c)
-    return [same for same in out.values() if len(same) > 1 and not all(map(uncased, same))]
+    return [same for same in out.values() if len(same) > 1 and not all(map(refused, same))]
 
 
 def groups():
@@ -68,7 +77,7 @@ def words():
     word in both spellings, and with just one letter of the other."""
     out, together = [], []
     for same in spelled():
-        same = [c for c in same if not uncased(c)]
+        same = [c for c in same if not refused(c)]
         out += [[word] for c in same if not c.isalpha() for word in (c, "q%sq" % c)]   # a sign, with no other to find
         for pair in itertools.combinations(same, 2):
             if any(map(kept_apart, same)):
@@ -112,9 +121,12 @@ def check_groups(live):
     def none(found, problem):
         if found:
             sys.exit("letters_replay: %s: %s" % (problem, ascii(found)[:300]))
+    none([c for c in letters() if uncased(c) != refused(c)], "refused by the client, or not, against the list")
+    if len(spelled()) < 1300:   # 1,427 with Unicode 15, and fewer before
+        sys.exit("letters_replay: only %d groups of letters" % len(spelled()))
     for name, asked, others in halves():
         none([c for c in (others[0], others[-1]) if not lines(c, name)], "not searched in " + name)
-        for some in parts([c for c in asked if not uncased(c)], 1000):   # the client refuses the others
+        for some in parts([c for c in asked if not refused(c)], 1000):   # the client refuses the others
             none(lines(some, name), "one to the server and not to the client")
     for n, some in enumerate(groups()):
         name, firsts = "group%d" % n, [same[0] for same in some]
