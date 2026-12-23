@@ -349,7 +349,10 @@ fn every_link_leads_somewhere() {
     }
     let mut pages = BTreeMap::from(PAGES.map(|(_, link, _)| (link, 0)));
     for tag in &tags {
-        for link in ["href", "src"].iter().filter_map(|a| attr(tag, a)) {
+        for (name, link) in ["href", "src"]
+            .iter()
+            .filter_map(|a| Some((*a, attr(tag, a)?)))
+        {
             if let Some(id) = link.strip_prefix('#') {
                 assert!(ids.contains(&id), "no element for {link}");
             } else if link == BASE {
@@ -364,8 +367,8 @@ fn every_link_leads_somewhere() {
                     ),
                 }
             } else if let Some(links) = pages.get_mut(link) {
-                // Only an anchor takes a visitor there.
-                *links += usize::from(tag.starts_with("a "));
+                // Only the `href` of an anchor takes a visitor there.
+                *links += usize::from(tag.starts_with("a ") && name == "href");
             } else {
                 assert!(!link.contains(':'), "{link} leaves the site");
                 assert!(
@@ -474,10 +477,52 @@ const PAGES: [(&str, &str, &str); 2] = [
     ("scenarios", "scenarios/index.html", "the decision stories"),
 ];
 
-/// A line of Markdown without its code spans. GitHub shows a link written inside one as
-/// text, so it is not looked for there.
-fn outside_code(line: &str) -> String {
-    line.split('`').step_by(2).collect::<Vec<_>>().join(" ")
+/// The targets of the links in Markdown prose, and the texts of its code spans. A link is
+/// `[words](target)` whole: outside a code span, where GitHub shows it as text, with the
+/// bracket that opens its words in the same paragraph, and with no `!` before that
+/// bracket, which makes a picture. A code span is what stands between two backticks.
+fn links_and_code(prose: &str) -> (BTreeSet<String>, BTreeSet<String>) {
+    let (mut links, mut code) = (BTreeSet::new(), BTreeSet::new());
+    // The prose with a lone backtick where each code span stood.
+    let mut plain = String::new();
+    for (n, part) in prose.split('`').enumerate() {
+        if n % 2 == 1 {
+            code.insert(part.to_string());
+            plain.push('`');
+        } else {
+            plain.push_str(part);
+        }
+    }
+    let mut from = 0;
+    while let Some(at) = plain[from..].find("](") {
+        let close = from + at;
+        from = close + 2;
+        let Some(len) = plain[from..].find(')') else {
+            break;
+        };
+        let paragraph = plain[..close].rfind("\n\n").map_or(0, |blank| blank + 2);
+        // The bracket this one closes. The words may hold brackets of their own, as a
+        // badge does: a picture inside a link.
+        let mut inner = 0;
+        let open = plain[paragraph..close]
+            .char_indices()
+            .rev()
+            .find(|&(_, c)| {
+                match c {
+                    ']' => inner += 1,
+                    '[' if inner == 0 => return true,
+                    '[' => inner -= 1,
+                    _ => {}
+                }
+                false
+            });
+        if let Some((open, _)) = open
+            && !plain[paragraph..paragraph + open].ends_with('!')
+        {
+            links.insert(plain[from..from + len].to_string());
+        }
+    }
+    (links, code)
 }
 
 /// The sentence of `site/README.md` that says the site is not served anywhere. The tests
@@ -511,7 +556,7 @@ fn the_links_of_the_readme_and_the_guides_lead_somewhere() {
 /// is `site/demo/index.html` and `site/scenarios/index.html` in a copy of the repository,
 /// each as a code span or as the target of a link. Once the site is served, it is a link to
 /// `demo/` and one to `scenarios/` there, and the README no longer says that a page is not
-/// hosted. A link inside a code span does not count. What the sentences around a path or a
+/// hosted. `links_and_code` says what a link is. What the sentences around a path or a
 /// link say, and markup that would hide them, are not looked for.
 #[test]
 fn the_readme_leads_to_the_demo_and_the_stories_as_they_can_be_reached() {
@@ -520,32 +565,28 @@ fn the_readme_leads_to_the_demo_and_the_stories_as_they_can_be_reached() {
     let heads: Vec<usize> = (0..lines.len())
         .filter(|&i| lines[i].starts_with("## "))
         .collect();
-    let links = |lines: &[&str]| -> String {
-        let plain: Vec<String> = lines.iter().map(|line| outside_code(line)).collect();
-        plain.join("\n")
-    };
     // The opening lines, and each section that a link in them leads to.
     let mut reach: Vec<&str> = lines[..heads[0]].to_vec();
-    let opening = links(&reach);
+    let (opening, _) = links_and_code(&reach.join("\n"));
     for (n, &at) in heads.iter().enumerate() {
         let end = heads.get(n + 1).copied().unwrap_or(lines.len());
-        if opening.contains(&format!("](#{})", slug(&lines[at][3..]))) {
+        if opening.contains(&format!("#{}", slug(&lines[at][3..]))) {
             reach.extend(&lines[at..end]);
         }
     }
-    let (code, links) = (reach.join("\n"), links(&reach));
+    let (links, code) = links_and_code(&reach.join("\n"));
     for (dir, _, what) in PAGES {
         let file = format!("site/{dir}/index.html");
         if nothing_is_deployed() {
             assert!(root().join(&file).is_file(), "{file} is missing");
             assert!(
-                code.contains(&format!("`{file}`")) || links.contains(&format!("]({file})")),
+                code.contains(&file) || links.contains(&file),
                 "neither the README's opening lines nor a section they link to names \
                  {file}, {what}, as `{file}` or as the target of a link"
             );
         } else {
             assert!(
-                links.contains(&format!("]({BASE}{dir}/)")),
+                links.contains(&format!("{BASE}{dir}/")),
                 "site/README.md no longer says \"{NOT_DEPLOYED}\", and neither the README's \
                  opening lines nor a section they link to has a link to {BASE}{dir}/, {what}"
             );
