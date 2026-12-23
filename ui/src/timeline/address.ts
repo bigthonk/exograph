@@ -79,6 +79,7 @@ export function useComparisonAddress(): ComparisonAddress {
     },
     [navigate, pathname, search],
   );
-  const decision = useMemo(() => new URLSearchParams(search).get('decision'), [search]);
+  // An empty value names no decision, as for the other parameters of the selection.
+  const decision = useMemo(() => new URLSearchParams(search).get('decision') || null, [search]);
   return { at, decision, from, set, mark };
 }

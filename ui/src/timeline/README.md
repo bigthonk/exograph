@@ -53,7 +53,8 @@ A selected line that is part of no change is shown alone, with the same rows.
 
 ## What it does not claim
 
-It reads today's vault. A line edited or removed since is not there, and `valid.to` and
+It reads today's vault. A line edited since is shown as it reads today, a line removed
+since is not there, and `valid.to` and
 `superseded_by` are today's. A stamp is what a line says about when it was written down: a
 typed stamp proves nothing about when a file reached the vault, so the sheet calls it a
 stamp and never says that a line "was written" on or by a day. It never says what the

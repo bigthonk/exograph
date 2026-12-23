@@ -16,7 +16,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { Link } from 'react-router';
+import { Link, NavigationType, useNavigationType } from 'react-router';
 
 import type { ApiError } from '../api/client';
 import type { NoteLoc, ReadResult } from '../api/generated';
@@ -385,6 +385,9 @@ function cites(target: string, quote: Quote): boolean {
   return typeof known === 'string' && (known === source || known === path);
 }
 
+/** How many replacements in other notes are read at once. */
+const ELSEWHERE_AT_ONCE = 4;
+
 /** A replacement read from its own note: the line, or why it is not there. */
 interface Fetched {
   side?: Side;
@@ -407,14 +410,18 @@ function useElsewhere(vault: string, scope: string, locs: readonly NoteLoc[]) {
   const api = useApi();
   const [held, setHeld] = useState({ scope, got: NONE_FETCHED });
   const [round, setRound] = useState(0);
-  const asked = useRef({ scope, keys: new Set<string>() });
+  const asked = useRef({ scope, keys: new Set<string>(), stop: new AbortController() });
   const wanted = JSON.stringify(locs.map((l) => [l.note, l.line_id ?? '', l.lines ?? null]));
   useEffect(() => {
-    if (asked.current.scope !== scope) {
-      asked.current = { scope, keys: new Set() };
+    if (asked.current.scope !== scope || asked.current.stop.signal.aborted) {
+      // What was asked for another reading of the note is asked no further.
+      asked.current.stop.abort();
+      asked.current = { scope, keys: new Set(), stop: new AbortController() };
       setHeld((was) => (was.scope === scope ? was : { scope, got: NONE_FETCHED }));
     }
     const mine = asked.current;
+    const { signal } = mine.stop;
+    const jobs: (() => Promise<void>)[] = [];
     for (const [note, id, span] of JSON.parse(wanted) as [
       string,
       string,
@@ -424,27 +431,47 @@ function useElsewhere(vault: string, scope: string, locs: readonly NoteLoc[]) {
       if (mine.keys.has(key)) continue;
       mine.keys.add(key);
       const put = (fetched: Fetched) => {
+        if (signal.aborted) return;
         setHeld((was) =>
           asked.current !== mine || was.scope !== scope
             ? was
             : { scope, got: new Map(was.got).set(key, fetched) },
         );
       };
-      api
-        .call('read', { vault, note, verbosity: 'detailed', ...(span ? { lines: span } : {}) })
-        .then(
-          (answer) => {
-            const line = answer.lines?.find(
-              (l) => l.loc.vault === vault && l.loc.note === note && l.loc.line_id === id,
-            );
-            put(line ? { side: { line, raw: rawLine(answer, line) } } : {});
-          },
-          (error: unknown) => {
-            put({ error: error as ApiError });
-          },
-        );
+      jobs.push(() =>
+        api
+          .call(
+            'read',
+            { vault, note, verbosity: 'detailed', ...(span ? { lines: span } : {}) },
+            { signal },
+          )
+          .then(
+            (answer) => {
+              const line = answer.lines?.find(
+                (l) => l.loc.vault === vault && l.loc.note === note && l.loc.line_id === id,
+              );
+              put(line ? { side: { line, raw: rawLine(answer, line) } } : {});
+            },
+            (error: unknown) => {
+              put({ error: error as ApiError });
+            },
+          ),
+      );
     }
+    // A few at a time: a note may name many, and the Atlas has reads of its own to make.
+    const next = (): void => {
+      const job = signal.aborted ? undefined : jobs.shift();
+      if (job) void job().then(next);
+    };
+    for (let i = 0; i < ELSEWHERE_AT_ONCE; i += 1) next();
   }, [api, vault, scope, wanted, round]);
+  // Closing the comparison stops what is still on its way.
+  useEffect(
+    () => () => {
+      asked.current.stop.abort();
+    },
+    [],
+  );
   /** Reads one of them again. */
   const retry = useCallback((loc: NoteLoc) => {
     const key = locKey(loc);
@@ -769,7 +796,7 @@ function jumps(before: Side, after: Side | undefined, today: string) {
 }
 
 const CAVEAT =
-  'These dates are read from the lines as the vault holds them today. A stamp is the date a line says it was written down: it does not prove when the vault first held the line, and a line without one is given no date from anywhere else. This is not the note as it stood on an earlier day: a line edited or removed since does not appear.';
+  'These dates are read from the lines as the vault holds them today. A stamp is the date a line says it was written down: it does not prove when the vault first held the line, and a line without one is given no date from anywhere else. This is not the note as it stood on an earlier day: a line edited since is shown as it reads today, and a line removed since does not appear.';
 
 function OpenComparison({
   asOf,
@@ -942,21 +969,25 @@ function OpenComparison({
     };
   }, [overlayOpen, openSource, set, openCitation]);
 
-  // When the open source goes and takes the focus with it, as on the browser's Back, the
-  // focus returns to its citation (design/second-mind/SELECTION.md, section 3).
+  // When the browser's Back closes the open source, or the source goes and takes the
+  // focus with it, the focus returns to its citation
+  // (design/second-mind/SELECTION.md, section 3). An action of the sheet itself places
+  // the focus where it belongs, and is left alone.
+  const back = useNavigationType() === NavigationType.Pop;
   const lastOpen = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (openSource) {
       const now = openCitation();
-      // Another source took its place, as on Back between two, and the focus went with
-      // the one that closed.
-      if (now && lastOpen.current && now !== lastOpen.current && focusLost()) now.focus();
+      // Another source took its place, as on Back between two.
+      if (now && lastOpen.current && now !== lastOpen.current && (back || focusLost())) {
+        now.focus();
+      }
       lastOpen.current = now;
       return;
     }
     const to = lastOpen.current;
     lastOpen.current = null;
-    if (to && focusLost()) (to.isConnected ? to : top.current)?.focus();
+    if (to && (back || focusLost())) (to.isConnected ? to : top.current)?.focus();
   });
 
   // The note as the server names it: the address may name it another way.
@@ -1239,7 +1270,14 @@ function OpenComparison({
             A cited source could not be read, so it is not known which citation names the open
             source.
           </span>
-          <Button className="h-7 text-sm" onClick={retry}>
+          <Button
+            className="h-7 text-sm"
+            onClick={() => {
+              // The button goes with the answer: the heading takes the focus.
+              retry();
+              top.current?.focus();
+            }}
+          >
             Try again
           </Button>
         </p>

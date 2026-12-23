@@ -1023,6 +1023,64 @@ it('says so when it cannot ask which citation names the open source', async () =
   expect(address(router)['compare']).toBe(PAIR);
 });
 
+it('keeps the focus in the sheet when asking again finds the citation of the open source', async () => {
+  const user = userEvent.setup();
+  const down = new ApiError(503, 'not_indexed', 'the index is being rebuilt');
+  const answers: Record<string, ReadResult | Error> = { 'Harbor call 2026-02-13': down };
+  renderApp(
+    harborClient(HARBOR_READ, answers),
+    `/atlas?${NOTE}&compare=${PAIR}&source=${encodeURIComponent(CALL)}`,
+  );
+  const panel = await comparison();
+  const again = await panel.findByRole('button', { name: 'Try again' });
+  Reflect.deleteProperty(answers, 'Harbor call 2026-02-13');
+  again.focus();
+  await user.keyboard('{Enter}');
+  const citation = (await side(/^After/)).getByRole('button', { name: 'Harbor call 2026-02-13' });
+  await waitFor(() => {
+    expect(citation).toHaveAttribute('aria-expanded', 'true');
+  });
+  // The button went with the answer: the focus is on the heading, not lost.
+  expect(panel.queryByRole('button', { name: 'Try again' })).toBeNull();
+  expect(screen.getByRole('heading', { name: /^Before and after/ })).toHaveFocus();
+});
+
+it('gives the focus back to the citation when Back closes a source from a control that stays', async () => {
+  const user = userEvent.setup();
+  const router = renderApp(harborClient(), `/atlas?${NOTE}&compare=open`);
+  const citation = (await side(/^After/)).getByRole('button', { name: 'Harbor call 2026-02-13' });
+  await user.click(citation);
+  await waitFor(() => {
+    expect(address(router)['source']).toBe(CALL);
+  });
+  // A day is chosen in the sheet: its button stays, and keeps the focus.
+  const day = screen.getByRole('button', { name: /^2026-03-10 / });
+  await user.click(day);
+  await waitFor(() => {
+    expect(address(router)).toMatchObject({ as_of: '2026-03-10', source: CALL });
+  });
+  await router.navigate(-1);
+  await waitFor(() => {
+    expect(address(router)['as_of']).toBeUndefined();
+  });
+  expect(citation).toHaveAttribute('aria-expanded', 'true');
+  await router.navigate(-1);
+  await waitFor(() => {
+    expect(address(router)['source']).toBeUndefined();
+  });
+  await waitFor(() => {
+    expect(citation).toHaveFocus();
+  });
+});
+
+it('opens with an empty decision in the address as with none', async () => {
+  const user = userEvent.setup();
+  const router = renderApp(harborClient(), `/atlas?${NOTE}&decision=`);
+  await user.click(await screen.findByRole('button', { name: 'Compare' }));
+  await side(/^After/);
+  expect(address(router)['compare']).toBe('open');
+});
+
 it('says that a pair the address names is not there, and shows no other in its place', async () => {
   const user = userEvent.setup();
   // The replacement the address names was in another note, and is gone; the note's own
