@@ -1131,7 +1131,8 @@ struct Indexer {
     /// own, and where its result will arrive.
     retrying: Option<(String, std::sync::mpsc::Receiver<RepoSync>)>,
     /// Set when the config drops or replaces the entry that retry runs for: the retry
-    /// then ends early and leaves no shard. Each retry has one of its own.
+    /// then ends early and leaves the shard as it was, unless it had replaced it by an
+    /// empty one ([`sync_repo`]). Each retry has one of its own.
     given_up: Arc<crate::git::GiveUp>,
     /// Repositories `exograph.toml` added or changed since the last pass over them.
     changed: BTreeSet<String>,
@@ -1235,11 +1236,6 @@ impl Indexer {
             self.recovered.clear();
         }
         self.follow_config();
-        if self.signal.take_damage()
-            && let Some(lease) = self.lease.clone()
-        {
-            self.repair(&lease);
-        }
         if self.lease.is_none() {
             match Lease::try_acquire(&self.root) {
                 Ok(Some(lease)) => {
@@ -1269,8 +1265,12 @@ impl Indexer {
         };
         self.confirmed |= self.root.config_is_current();
         if !self.confirmed {
+            // Not even a repair: what it deletes could not be built again yet.
             self.check_vault(&lease);
             return;
+        }
+        if self.signal.take_damage() {
+            self.repair(&lease);
         }
         self.collect_retry(&lease);
         if !self.synced {
@@ -3339,19 +3339,28 @@ mod tests {
             std::fs::write(t.root.config_path(), &older).unwrap();
             let old = Root::open(t.root.dir()).unwrap();
             drop(t.lease());
-            let (mut indexer, _shared, _signal) = if from_the_start {
+            let (mut indexer, _shared, signal) = if from_the_start {
                 leased_indexer(&old)
             } else {
                 let _held = t.lease();
                 indexer_for(&old, true)
             };
             assert_eq!(indexer.lease.is_some(), from_the_start);
-            std::fs::write(t.root.config_path(), &newer).unwrap();
-            let root = Root::open(t.root.dir()).unwrap();
-            let lease = indexer.lease.clone().unwrap_or_else(|| Arc::new(t.lease()));
-            crate::store::sync_all(&root, &lease, &Default::default()).unwrap();
-            drop(lease);
-            std::fs::write(t.root.config_path(), format!("{newer}[[repo]]\n")).unwrap();
+            let (path, text) = (t.root.config_path(), newer.clone());
+            let held = indexer.lease.clone();
+            let index_by_a_newer_list = move || {
+                std::fs::write(&path, &text).unwrap();
+                let root = Root::open(path.parent().unwrap()).unwrap();
+                let lease = held.unwrap_or_else(|| Arc::new(testkit::wait_for_lease(&root)));
+                crate::store::sync_all(&root, &lease, &Default::default()).unwrap();
+                std::fs::write(&path, format!("{text}[[repo]]\n")).unwrap();
+            };
+            if from_the_start {
+                index_by_a_newer_list();
+            } else {
+                // After this process looked at the file, and before it has the lease.
+                testkit::before_next_lease(index_by_a_newer_list);
+            }
             for _ in 0..500 {
                 indexer.tick();
                 if indexer.lease.is_some() {
@@ -3359,7 +3368,14 @@ mod tests {
                 }
                 std::thread::sleep(Duration::from_millis(10));
             }
+            // Nor does it delete a damaged shard, which it could not build again.
+            signal.report_damage();
+            let shard = t.root.shard_path("x/one");
+            let whole = std::fs::read(&shard).unwrap();
+            std::fs::write(&shard, "no database").unwrap();
             indexer.tick();
+            assert!(shard.exists());
+            std::fs::write(&shard, whole).unwrap();
             assert!(indexer.lease.is_some() && !indexer.synced);
             assert_eq!((refs("x/one"), refs("x/two")), (2, 2));
             std::fs::write(t.root.config_path(), &newer).unwrap();

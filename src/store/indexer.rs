@@ -290,13 +290,14 @@ fn sync_repo_once(root: &Root, lease: &Lease, repo: &RepoConfig, fetch: bool) ->
 
     // Opening replaces a shard that was made under other settings, so it too is not for
     // a pass that lost its lease or was given up.
-    let before = root.shard_path(&repo.id).exists();
+    let indexed = |shard: &Shard| db::heads(&shard.conn).is_ok_and(|heads| !heads.is_empty());
+    let had_an_index = Shard::open_ro(root, &repo.id).is_ok_and(|shard| indexed(&shard));
     let mut shard = crate::git::keep(|| {
         lease.check()?;
         Shard::open_rw(root, &repo.id, mirror.object_format())
     })
     .ok_or_else(|| Error::internal("the sync was given up"))??;
-    if before && db::heads(&shard.conn)?.is_empty() {
+    if had_an_index && !indexed(&shard) {
         // It was replaced just now, and what it held is gone. The index of the old entry
         // is what is to be served until the new one was synced, so it is made whole.
         crate::git::see_it_through();
@@ -1271,6 +1272,35 @@ mod tests {
         for id in ["x/a", "x/c", "x/d"] {
             let view = RepoView::open(&t.root, id).unwrap();
             assert_eq!(view.default_head().commit, head, "{id}");
+        }
+    }
+
+    /// A shard that is whole and has no ref yet was not replaced by opening it: the sync
+    /// that would bring the first one can be given up.
+    #[test]
+    fn a_first_ref_is_given_up_like_any_other() {
+        let (_tmp, repo, t) = fixture();
+        let mut root = t.root.clone();
+        root.config.repos[0].refs = vec!["release".into()];
+        let entry = &root.config.repos[0];
+        let lease = t.lease();
+        sync_repo(&root, &lease, entry, true).unwrap();
+        repo.git(&["branch", "release"]);
+        for nth in 1.. {
+            let (done, reached) = std::thread::scope(|scope| {
+                let pass = scope.spawn(|| {
+                    crate::git::give_up_at(nth);
+                    let done = sync_repo(&root, &lease, entry, true);
+                    (done, crate::git::was_given_up())
+                });
+                pass.join().unwrap()
+            });
+            let shard = Shard::open_ro(&root, &entry.id);
+            let refs = shard.map_or(0, |shard| db::heads(&shard.conn).unwrap().len());
+            assert_eq!((done.is_ok(), refs), (!reached, usize::from(!reached)));
+            if !reached {
+                break;
+            }
         }
     }
 

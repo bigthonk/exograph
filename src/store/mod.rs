@@ -582,6 +582,8 @@ pub struct Lease {
 impl Lease {
     /// Tries to take the lease without waiting. `Ok(None)` when another process holds it.
     pub fn try_acquire(root: &Root) -> Result<Option<Lease>> {
+        #[cfg(test)]
+        testkit::about_to_ask();
         let path = root.lease_path();
         if let Some(dir) = path.parent() {
             crate::util::create_private_dir_all(dir)

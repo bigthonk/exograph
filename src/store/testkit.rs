@@ -48,6 +48,25 @@ pub const AGENT: &str = "test-agent";
 /// more tables appends them and calls [`TestRoot::with_config`].
 pub const CONFIG_HEAD: &str = "schema = 2\norganisation = \"alex\"\n\n[people.alex]\n\n[agents.test-agent]\nowner = \"person:alex\"\n";
 
+#[cfg(test)]
+thread_local! {
+    static BEFORE_LEASE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `then` right before this thread next asks for a lease.
+#[cfg(test)]
+pub(crate) fn before_next_lease(then: impl FnOnce() + 'static) {
+    BEFORE_LEASE.set(Some(Box::new(then)));
+}
+
+#[cfg(test)]
+pub(super) fn about_to_ask() {
+    if let Some(then) = BEFORE_LEASE.take() {
+        then();
+    }
+}
+
 #[cfg(all(test, unix))]
 thread_local! {
     /// How many calls of `Lease::check` on this thread are left until the lease is lost.
