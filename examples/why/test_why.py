@@ -1,0 +1,156 @@
+"""The Garden walk question from eval/evidence_scope, for one line and two readers."""
+
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import demo
+import why
+
+
+def checksum(text):
+    return "sha256:" + hashlib.sha256(text.encode()).hexdigest()
+
+
+@unittest.skipUnless(os.environ.get("EXOGRAPH"), "set EXOGRAPH to run the live example")
+class GardenWalk(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        directory = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(directory.cleanup)
+        cls.root = Path(directory.name)
+        cls.binary = os.environ["EXOGRAPH"]
+        cls.line, cls.new = demo.seed(cls.binary, cls.root)
+
+    def report(self, caller, *options):
+        cmd = demo.command(self.binary, self.root, caller, self.line)
+        return subprocess.check_output(cmd + list(options), text=True)
+
+    def test_page_sizes(self):
+        expected = self.report("person:alice").rstrip()
+        with why.connect(self.binary, self.root, ["--as", "person:alice"]) as server:
+            for limit in (1, 2):
+                with patch.object(why, "READ_LINES", 5), patch.object(why, "LINK_LIMIT", limit):
+                    self.assertEqual(why.inspect(server, "org", "watering.md", self.line), expected)
+
+    def test_unavailable(self):
+        cmd = demo.command(self.binary, self.root, "person:bob", "000000000000")
+        result = subprocess.run(cmd, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("Unavailable", result.stderr)
+
+    def test_cited_and_served(self):
+        for options in ([], ["--markdown"]):
+            report = self.report("person:alice", *options)
+            for value in ("Water the beds before eight.", self.line, "agent:scout",
+                          "person:alice > agent:scout", "2026-02-04", "inferred",
+                          "schedule.md", self.new):
+                self.assertIn(value, report)
+            if options:
+                self.assertIn("## Explicit citations", report)
+            citations, served = report.split("Served to the writer’s session")
+            self.assertIn("Garden walk", citations)
+            self.assertIn("@m1", citations)
+            self.assertIn(checksum(demo.SECOND), citations)
+            self.assertNotIn(checksum(demo.FIRST), citations)
+            self.assertNotIn(checksum(demo.PRIVATE), citations)
+            for version in (demo.FIRST, demo.SECOND, demo.PRIVATE):
+                self.assertEqual(served.count(checksum(version)), 1)
+            self.assertEqual(served.count("changed"), 1)
+            self.assertIn("person/alice", served)
+
+            bob = self.report("person:bob", *options)
+            self.assertNotIn("person/alice", bob)
+            self.assertNotIn(checksum(demo.PRIVATE), bob)
+            # Nothing marks or counts a location Bob cannot see.
+            self.assertEqual(bob, "".join(line for line in report.splitlines(True)
+                                         if "person/alice" not in line))
+
+
+class Pages(unittest.TestCase):
+    def setUp(self):
+        self.quote = "- [decision] Check <b>\x1b[31mred"
+        self.line = hashlib.sha256(self.quote[2:].encode()).hexdigest()[:12]
+        self.loc = dict(note="plan.md", vault="org", checksum="a")
+        self.at = dict(self.loc, line_id=self.line, lines=[1, 1])
+        self.obs = dict(loc=self.at, provenance=None, sources=[], anchors=[], author=dict(
+            actor="person:alex", kind="unknown", origin="implicit", identity_trust="local",
+            chain=["person:alex"], id="01234567"))
+        self.read = dict(loc=self.loc, text=self.quote, truncated=False, lines=[self.obs])
+        self.first = dict(self.read, loc=dict(self.loc, lines=[1, 1]), truncated=True,
+                          next=[2, 2])
+        self.links = dict(edges=[], more=False)
+
+    def call(self, tool, args):
+        self.assertIn(tool, ("read", "links"))
+        self.assertEqual((args["vault"], args["note"]), ("org", "plan.md"))
+        response = next(self.answers)
+        return "error" not in response, response, 0
+
+    def inspect(self, *answers):
+        self.answers = iter(answers)
+        return why.inspect(self, "org", "plan.md", self.line, markdown=True)
+
+    def test_duplicate_on_later_page(self):
+        other = dict(self.obs, loc=dict(self.at, lines=[2, 2]))
+        with self.assertRaisesRegex(why.CannotInspect, "Duplicate ID"):
+            self.inspect(self.first, dict(self.read, loc=dict(self.loc, lines=[2, 2]),
+                                          lines=[other]))
+
+    def test_incomplete(self):
+        wrong = {"kind": "evidence", "from": dict(self.at, checksum="b"), "to": self.loc}
+        for responses in [
+            [dict(self.read, cut=True)],
+            [dict(self.read, lines=[dict(self.obs, cut=True)])],
+            [dict(self.read, text="different")],
+            [self.first, dict(self.read, loc=dict(self.loc, checksum="b"))],
+            [self.read, dict(self.links, cut=True)],
+            [self.read, dict(self.links, edges=[wrong])],
+            [self.read, {"error": {"code": "cursor_expired"}}],
+            [self.read, dict(self.links, more=True)],
+        ]:
+            with self.subTest(responses=responses), self.assertRaisesRegex(
+                    why.CannotInspect, "Incomplete"):
+                self.inspect(*responses)
+
+    @patch.object(why, "MAX_PAGES", 1)
+    def test_limits_even_if_match_found(self):
+        with self.assertRaisesRegex(why.CannotInspect, "read page limit"):
+            self.inspect(self.first)
+        with self.assertRaisesRegex(why.CannotInspect, "links page limit"):
+            self.inspect(self.read, dict(self.links, more=True, cursor="next"))
+
+    def test_no_record(self):
+        report = self.inspect(self.read, self.links)
+        self.assertIn("implicit", report)
+        self.assertIn("Provenance  unknown", report)
+        self.assertIn("Unknown. No locations returned.", report)
+        self.assertIn(r"    - [decision] Check <b>\x1b[31mred", report)
+        self.assertNotIn("\x1b", report)
+
+    def test_unresolved_and_code(self):
+        commit = "a" * 40
+        anchor = f"code://example.test/team/lib/lib.rs#L1@{commit}"
+        self.obs.update(sources=[dict(target="Missing note", resolved=False)],
+                        anchors=[dict(anchor=anchor, drift="gone")])
+        repo = dict(repo="example.test/team/lib", commit=commit)
+        locations = [repo, dict(repo, path="lib.rs", symbol="run"),
+                     dict(repo, path="lib.rs", lines=[2, 4]), {"repo": "example.test/other"}]
+        edges = [{"from": self.at, "kind": "evidence", "to": loc} for loc in locations]
+        cited, served = self.inspect(self.read, dict(self.links, edges=edges)).split(
+            "Served to the writer’s session")
+        self.assertIn("Missing note (unresolved)", cited)
+        self.assertIn(anchor + " (drift gone)", cited)
+        self.assertIn("code://example.test/team/lib@" + commit, served)
+        self.assertIn("code://example.test/team/lib/lib.rs#run@" + commit, served)
+        self.assertIn("code://example.test/team/lib/lib.rs#L2-L4@" + commit, served)
+        self.assertIn("Repository  example.test/other", served)
+
+
+if __name__ == "__main__":
+    unittest.main()
