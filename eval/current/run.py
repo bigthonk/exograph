@@ -2,6 +2,7 @@
 """Compare ranked history, as_of search and supersession traversal over MCP."""
 
 import argparse
+from hashlib import sha256
 import json
 from pathlib import Path
 import shutil
@@ -55,7 +56,13 @@ def follow(server, hits):
         line, = body["lines"]
         if line["loc"] != loc:
             raise RuntimeError(f"stale citation at {key}")
-        pending.extend(line.get("superseded_by", []))
+        # The span location can omit the ID carried by the observation.
+        check(key + " read location", body["loc"],
+              loc if "line_id" in body["loc"] else dict(args, checksum=loc["checksum"]))
+        replacements = line.get("superseded_by", [])
+        summary = [{"line": loc["lines"][0], "by": replacements}] if replacements else []
+        check(key + " read pointers", body.get("superseded", []), summary)
+        pending.extend(replacements)
         text, = body["text"].splitlines()
         observations[key] = line, text
     return observations
@@ -76,6 +83,34 @@ def check(label, got, want):
         raise AssertionError(f"{label}: got {got!r}, expected {want!r}")
 
 
+def check_observations(case, observations):
+    """Check reads against the original fixture, independently of search and sync."""
+    expected = set(case["history"])
+    for targets in case["superseded_by"].values():
+        expected.update(targets)
+    check(case["query"] + " visited", set(observations), expected)
+    for key, (line, text) in observations.items():
+        path, number = key.rsplit(":", 1)
+        raw = (HERE / "root" / "vaults" / path).read_bytes()
+        source = raw.splitlines()[int(number) - 1]
+        check(key + " text", text, source.decode())
+        check(key + " checksum", line["loc"]["checksum"], "sha256:" + sha256(raw).hexdigest())
+        line_id = sha256(source.strip().removeprefix(b"- ")).hexdigest()[:12]
+        check(key + " line ID", line["loc"]["line_id"], line_id)
+        pointers = [cite(loc) for loc in line.get("superseded_by", [])]
+        check(key + " pointers", pointers, case["superseded_by"].get(key, []))
+
+
+def check_hits(hits, observations):
+    for hit in hits:
+        key = cite(hit["loc"])
+        line, text = observations[key]
+        check(key + " search location", hit["loc"], line["loc"])
+        check(key + " search text", hit["text"], [text])
+        check(key + " search observation", hit["line"], line)
+        check(key + " search pointers", hit.get("superseded_by", []), line.get("superseded_by", []))
+
+
 def evaluate(server, cases, verbose):
     results = []
     first_hits = dated_hits = total = 0
@@ -85,6 +120,8 @@ def evaluate(server, cases, verbose):
         ranked = [cite(hit["loc"]) for hit in history]
         check(query, ranked, case["history"])
         observations = follow(server, history)
+        check_observations(case, observations)
+        check_hits(history, observations)
         results.append((history, observations))
         if verbose:
             print(f"{case['question']}  history={ranked}")
@@ -99,8 +136,7 @@ def evaluate(server, cases, verbose):
             expected_status = "conflict" if "conflict" in row else "effective"
             expected = row[expected_status]
             check(label + " dated", matches, row.get("dated", expected))
-            for key, hit in zip(matches, dated):
-                check(label + " citation", hit["loc"], observations[key][0]["loc"])
+            check_hits(dated, observations)
             check(label + " traversal", (status, sorted(answers)), (expected_status, sorted(expected)))
             total += 1
             first_hits += ranked[:1] == expected
@@ -108,11 +144,7 @@ def evaluate(server, cases, verbose):
             results.append((dated, answers))
             if verbose:
                 print(f"  {day}  dated={matches}  {status}")
-            for key, text in sorted(answers.items()):
-                path, number = key.rsplit(":", 1)
-                source = (HERE / "root" / "vaults" / path).read_text().splitlines()
-                check(key, text, source[int(number) - 1])
-                if verbose:
+                for key, text in sorted(answers.items()):
                     print(f"    {key}  {text}")
     check("contract violations", server.violations, [])
     if verbose:

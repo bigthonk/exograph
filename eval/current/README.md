@@ -34,9 +34,11 @@ The Python standard library and a local Exograph binary suffice. The runner copi
 rebuilding the index. Pass another compatible binary with `--binary`.
 
 [Cases](cases.json) specify citations as `vault/note:line` (one-based). `history` is
-the unfiltered search order. Each date gives the expected `effective` citation or
+the unfiltered search order and `superseded_by` lists the expected replacements.
+Each date gives the expected `effective` citation or
 both sides of a `conflict`. Dated search should find those same locations unless
-`dated` says otherwise. The runner checks the verbatim answer against the cited file.
+`dated` says otherwise. The runner checks the text, line ID and checksum against the
+cited file and compares the locations and pointers returned by search and read.
 
 | Query | What the comparison tests |
 | --- | --- |

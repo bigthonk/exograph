@@ -3,6 +3,7 @@
     "question": "Which day does the rota change?",
     "query": "rota",
     "history": ["org/operations.md:9", "org/operations.md:10"],
+    "superseded_by": {"org/operations.md:9": ["org/operations.md:10"]},
     "dates": [
       {"as_of": "2026-02-28", "effective": ["org/operations.md:9"]},
       {"as_of": "2026-03-01", "effective": ["org/operations.md:10"]},
@@ -13,6 +14,10 @@
     "question": "Who should receive pager alerts?",
     "query": "pager",
     "history": ["org/operations.md:11"],
+    "superseded_by": {
+      "org/operations.md:11": ["org/revisions.md:9"],
+      "org/revisions.md:9": ["org/revisions.md:10"]
+    },
     "dates": [
       {"as_of": "2026-01-31", "effective": ["org/operations.md:11"]},
       {"as_of": "2026-02-01", "dated": [], "effective": ["org/revisions.md:9"]},
@@ -24,6 +29,7 @@
     "question": "Which day is the drill?",
     "query": "drill",
     "history": ["org/operations.md:12", "org/operations.md:13"],
+    "superseded_by": {"org/operations.md:12": ["org/operations.md:13"]},
     "dates": [
       {"as_of": "2026-12-31", "effective": ["org/operations.md:12"]},
       {"as_of": "2027-01-01", "effective": ["org/operations.md:13"]},
@@ -34,6 +40,7 @@
     "question": "When does the briefing start?",
     "query": "briefing",
     "history": ["org/operations.md:14", "org/operations.md:15"],
+    "superseded_by": {},
     "dates": [
       {"as_of": "2026-01-31", "effective": ["org/operations.md:14"]},
       {"as_of": "2026-03-01", "conflict": ["org/operations.md:14", "org/operations.md:15"]}
