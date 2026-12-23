@@ -49,6 +49,7 @@ preview.addEventListener('click', () => {
 });
 
 byId('select').addEventListener('click', () => {
+  statusLine.textContent = '';
   preview.focus();
   window.getSelection().selectAllChildren(passage.firstElementChild);
 });

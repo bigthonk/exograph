@@ -47,13 +47,16 @@ try {
   await preview.click();
   await expect(save).toBeHidden();
   await button('Select the first paragraph').press('Enter');
+  await expect(page.getByRole('status')).toBeEmpty();
   await expect(preview).toBeFocused();
   await expect(save).toBeHidden();
   await page.keyboard.press('Enter');
   await expect(page.getByLabel('Quote')).toHaveValue(await opening.innerText());
   await expect(page.getByLabel('Source URL')).toHaveValue(url);
-  await expect(page.locator('#draft')).toContainText('person/alice');
-  await expect(page.locator('#draft')).toContainText('sources/browser/1.md');
+  await expect(page.locator('.destination')).toBeVisible();
+  await expect(page.locator('.destination')).toContainText('person/alice');
+  await expect(source).toBeVisible();
+  await expect(source).toHaveText('sources/browser/1.md');
   await expect(save).toBeDisabled();
   await comment.fill('Discard me');
   await consent.check();
