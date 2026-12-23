@@ -524,6 +524,18 @@ for (const view of ['map', 'list']) {
     ),
   );
 
+  check(`${view}: an action in the panel keeps focus when the window narrows`, () =>
+    visit(view, '?note=projects%2Flaunch.md&line=fdc49d371ac7', {}, async (page) => {
+      await panel(page)
+        .getByRole('button', { name: /Release check/ })
+        .focus();
+      await page.setViewportSize(PHONE);
+      await until('drawer', () => page.locator('.panel[role=dialog]').isVisible());
+      await page.keyboard.press('Enter');
+      assert.equal(await level(page), 'source');
+    }),
+  );
+
   check(`${view}: a phone that is turned keeps focus on the decision`, () =>
     visit(view, '', { viewport: { width: 844, height: 390 } }, async (page) => {
       await tabTo(page, FRIDAY);
@@ -880,6 +892,34 @@ for (const view of ['map', 'list']) {
       await panel(page).getByText('This source is not available').waitFor();
     });
   });
+
+  check(`${view}: a day before the first decision says so, and leads back`, () =>
+    visit(view, '?as_of=2020-01-01', {}, async (page) => {
+      await page.getByRole('heading', { name: 'No decisions by 1 Jan 2020' }).waitFor();
+      assert.equal(await panel(page).isVisible(), false);
+      assert.equal(await page.getByRole('button', { name: 'See an example' }).count(), 0);
+      await axe(page, 'too early');
+      await surface(page).getByRole('button', { name: 'Return to now' }).click();
+      await surface(page).getByRole('button', { name: FRIDAY }).last().click();
+      assert.match(await panel(page).innerText(), FRIDAY);
+    }),
+  );
+
+  check(`${view}: a note without a decision leaves no empty graph`, () =>
+    visit(view, '', { viewport: PHONE }, async (page) => {
+      await surface(page).getByRole('button', { name: FRIDAY }).last().click();
+      await panel(page)
+        .getByRole('button', { name: /Launch announcement/ })
+        .click();
+      assert.equal(await level(page), 'note');
+      const empty = await page.evaluate(() => {
+        const graph = document.querySelector('.graph');
+        return graph.checkVisibility() && !graph.querySelector('li:not([hidden])');
+      });
+      assert.equal(empty, false);
+      await still(page, `${view}-note`);
+    }),
+  );
 
   check(`${view}: an inference is never told as the reason`, () =>
     visit(view, '', {}, async (page) => {

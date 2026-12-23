@@ -73,18 +73,19 @@ Then the second prototype. Press Start again, close that tab, and open the other
 address in a new tab, on "After the correction" and with nothing chosen. Let the person look
 for two minutes, and ask for T5, T6 and T8 again, set up as below. Score nothing here.
 
-Before T5, T8 and T9, set the page up as this table says for everyone, right or wrong. Before
-the others, do so only when the task before was not right, and note that you did. Say "Let us
-go on from here", and nothing about the answer. Then score the task as any other.
+Before each task, set the page up as this table says. Where it says "always", do so for
+everyone, right or wrong. Elsewhere do so only when the task before was not right, and note
+that you did. Say "Let us go on from here", and nothing about the answer. Then score the task
+as any other.
 
 | Before | Set the page to |
 |---|---|
-| T2, T3, T4 | Leave it as they have it, but at Now and in the same story: put those back before every task, right or wrong |
-| T5 | "After the correction" at Now: press Start again, then the overview with nothing chosen |
+| T2, T3, T4 | Always: at Now and in the same story. Leave the rest as they have it |
+| T5 | Always: "After the correction" at Now: press Start again, then the overview with nothing chosen |
 | T6 | The release check, opened from the line that cites it |
 | T7 | The overview, with nothing chosen |
-| T8 | "Before the correction", from its start |
-| T9 | Now, with the line open that replaced Thursday. If none did: Start again, and replace Thursday with Friday yourself, citing the release check |
+| T8 | Always: "Before the correction", from its start |
+| T9 | Always: at Now, with the line open that replaced Thursday. If none did: Start again, and replace Thursday with Friday yourself, citing the release check |
 
 T4 matters most. A person who answers "because of the accessibility review" has been
 misled by the page, however quick they were.

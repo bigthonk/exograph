@@ -374,10 +374,7 @@ marker.depends {
   grid-template-columns: minmax(0, 760px);
   overflow: auto;
 }
-[data-level='note'] .surface.list,
-[data-level='decision'] .surface.list,
-[data-level='line'] .surface.list,
-[data-level='source'] .surface.list {
+.surface.list:has(> .graph:not([hidden])) {
   grid-template-columns: 300px minmax(0, 1fr);
 }
 .decision-list {

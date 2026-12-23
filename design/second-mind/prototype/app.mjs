@@ -106,6 +106,8 @@ const surface =
   VIEW === 'map'
     ? h('div', { class: 'surface map' }, graph.el)
     : h('div', { class: 'surface list' }, rows, graph.el);
+/** What the surface holds, but for the empty states. */
+const usual = [...surface.childNodes];
 const main = h(
   'main',
   { id: 'main' },
@@ -302,7 +304,10 @@ narrow.addEventListener('change', () => {
   const inPanel = panel.contains(had);
   draw(false);
   // What had focus in the panel was drawn again; under a drawer nothing else may have it.
-  const again = inPanel && had?.id ? document.getElementById(had.id) : null;
+  const item = had instanceof HTMLElement ? had.dataset['item'] : undefined;
+  const same = had?.id ? `#${CSS.escape(had.id)}` : item && `[data-item="${CSS.escape(item)}"]`;
+  const again =
+    inPanel && same ? /** @type {HTMLElement | null} */ (panel.querySelector(same)) : null;
   again?.focus();
   if (had instanceof HTMLTextAreaElement && again instanceof HTMLTextAreaElement) {
     again.setSelectionRange(had.selectionStart, had.selectionEnd, had.selectionDirection);
@@ -473,7 +478,10 @@ function draw(travel) {
     const link = /** @type {HTMLAnchorElement} */ (el);
     link.href = `${link.dataset['view']}.html${location.search}`;
   }
-  const empty = memory.lines.length === 0;
+  const none = memory.lines.length === 0;
+  // A day before anything was written shows as empty too, with the way to today above it.
+  const early = !none && shown.level === 'overview' && memory.lines.every((l) => dayOf(l) > day());
+  const empty = none || early;
   document.body.dataset['level'] = empty ? 'empty' : shown.level;
   const past = shown.selection.asOf !== null;
 
@@ -517,25 +525,32 @@ function draw(travel) {
       h(
         'div',
         { class: 'empty' },
-        h('h2', {}, 'No decisions yet'),
+        h('h2', {}, early ? `No decisions by ${dateWords(day())}` : 'No decisions yet'),
         h(
           'p',
           {},
-          'When you or an assistant records one, it shows here with who decided it and what it rests on.',
+          early
+            ? 'The first one was written later.'
+            : 'When you or an assistant records one, it shows here with who decided it and what it rests on.',
         ),
-        h(
-          'button',
-          { type: 'button', class: 'primary', onclick: () => open('after') },
-          'See an example',
-        ),
+        early
+          ? now()
+          : h(
+              'button',
+              { type: 'button', class: 'primary', onclick: () => open('after') },
+              'See an example',
+            ),
       ),
     );
     panel.hidden = true;
     return;
   }
+  if (!usual.every((el) => surface.contains(el))) surface.replaceChildren(...usual);
+  panel.hidden = false;
 
   if (VIEW === 'list') drawRows();
-  const drawn = VIEW === 'map' || shown.level !== 'overview';
+  // Beside the list the graph is of one decision; a note without one has nothing to draw.
+  const drawn = VIEW === 'map' || shown.decision !== null;
   graph.el.hidden = !drawn;
   if (drawn) graph.draw(scene(), travel);
 
