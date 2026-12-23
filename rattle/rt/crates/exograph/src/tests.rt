@@ -189,7 +189,7 @@ fn a_plan_is_the_route_of_the_arguments_after_the_name() {
 
 #[test]
 fn the_routes_of_the_reference_commands() {
-    let cases: [(&[&str], &str); 17] = [
+    let cases: [(&[&str], &str); 18] = [
         (&[], "Answer(Usage(NoCommand))"),
         (&["--version"], "Answer(Version)"),
         (&["-V", "serve"], "Answer(Version)"),
@@ -207,6 +207,7 @@ fn the_routes_of_the_reference_commands() {
         (&["credential", "-h"], "Answer(Help)"),
         (&["credential", "show"], "Answer(Usage(UnknownCredential))"),
         (&["index"], "Answer(Usage(UnknownCommand))"),
+        (&["demo"], "Answer(Usage(UnknownCommand))"),
     ];
     for (args, expected) in cases {
         assert_eq!(format!("{:?}", route(&strings(args))), expected, "{args:?}");

@@ -135,8 +135,9 @@ Only the Rust dialect has the scripted demo (#469) and the Brain Inspector
 (#350). Its help introduces `demo`, adds `[--ui]` to the HTTP command and
 describes hosted and local use. It also clarifies which commands use a
 default root. The test pins all four complete diff hunks, their positions
-and the output stream for each affected case. An extra line, a missing option or a changed diagnostic
-fails the comparison. In-process tests translate only the complete usage
+and the output stream for each affected case. An extra line, a missing
+option or a changed diagnostic fails the comparison. In-process tests
+translate only the complete usage
 suffix, keeping all preceding bytes and the exit code.
 
 `bazel test //rt/crates/exograph:exograph_rt_vs_rust` builds both binaries and runs them

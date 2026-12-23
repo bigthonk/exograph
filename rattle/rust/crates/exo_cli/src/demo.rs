@@ -14,7 +14,7 @@ use crate::serve::contract_catalog;
 use crate::{OpenRoot, SessionTools, ToolSet, ToolSource, open_root};
 
 // Rattle can only include files under src/. The integration test checks this
-// against demo/memory/replay-v1.json. Never consult the expected answers here.
+// against demo/memory/replay-v1.json. Discard the test answers before replay.
 const FIXTURE: &str = include_str!("replay-v1.json");
 
 fn access(error: Error) -> ToolError {
@@ -292,11 +292,20 @@ pub(crate) fn replay<S: ToolSource>(
     same_client: bool,
     without_correction: bool,
 ) -> ToolResult {
-    let script = exo_json::parse(FIXTURE).map_err(|_| incomplete())?;
+    let mut script = exo_json::parse(FIXTURE).map_err(|_| incomplete())?;
+    script
+        .as_object_mut()
+        .ok_or_else(incomplete)?
+        .remove("expected");
     let reader = text(&script[if same_client { "writer" } else { "reader" }])?;
     let owner = text(&script["owner"])?;
-    let suffix = random_hex(&mut OsRandom, 16)
-        .map_err(|e| ToolError::new(e.code(), &format!("name demo root: {e}")))?;
+    let suffix = random_hex(&mut OsRandom, 16).map_err(|e| {
+        let message = match e {
+            exo_write::Error::Internal(message) => message,
+            other => other.to_string(),
+        };
+        ToolError::new("internal", &format!("name demo root: {message}"))
+    })?;
     let dir = std::env::temp_dir().join(format!("exograph-demo-{suffix}"));
     create_private_dir(&dir).map_err(|e| access(Error::io("create demo root".into(), e)))?;
     let result = record(source, &dir, &script, without_correction)

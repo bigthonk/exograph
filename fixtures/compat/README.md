@@ -62,7 +62,8 @@ One that no fixture shows says why in `not_recorded`.
 For `--help`, the demo mark records `rewrite` compactly. It inserts `after_usage`
 immediately after the recorded `Usage:` line and replaces the old default-root
 sentence with `root_default`. All other lines, their order and the exit code still
-have to match. The demo was added after the reference tag (#469).
+have to match. The original added the demo after the reference tag (#365).
+The rewrite carries it too (#469).
 
 The rewrite has to do exactly what a mark says. When it comes to do what the original
 does, the test fails until the mark is taken away; anything else that differs is a

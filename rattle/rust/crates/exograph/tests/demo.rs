@@ -153,3 +153,44 @@ fn no_root_or_client_options_and_no_external_git_needed() {
         exo_cli::USAGE.contains("exograph demo [--same-client] [--without-correction] [--json]")
     );
 }
+
+/// Exact text captured from the original before its retirement. Only the
+/// reader name changes when Scout starts a new session.
+#[test]
+fn the_four_stories_match_the_original_byte_for_byte() {
+    const HANDOFF: &str = "Simulated clients · offline · temporary root removed
+  person:alice (stated)  The launch is Thursday.
+  agent:scout (inferred)  The launch may depend on the accessibility review.
+  person:alice (stated)  The launch is Friday.
+
+Fresh session for agent:relay · no transcript
+Which launch date is current, who decided it and why?
+Current      The launch is Friday. Stated by Alice [launch-3]
+History      The launch is Thursday. [launch-1] Replaced by [launch-3]
+Unconfirmed  The launch may depend on the accessibility review. (agent:scout, inferred, launch-2)
+Source       person/alice/projects/launch.md
+Evidence     Review checklist — “The accessibility review is still pending.” Alice gave no reason.
+";
+    const CONTROL: &str = "Simulated clients · offline · temporary root removed
+  person:alice (stated)  The launch is Thursday.
+  agent:scout (inferred)  The launch may depend on the accessibility review.
+
+Fresh session for agent:relay · no transcript
+Which launch date is current, who decided it and why?
+Current      The launch is Thursday. Stated by Alice [launch-1]
+Unconfirmed  The launch may depend on the accessibility review. (agent:scout, inferred, launch-2)
+Source       person/alice/projects/launch.md
+Evidence     Review checklist — “The accessibility review is still pending.” Alice gave no reason.
+";
+
+    assert_eq!(demo(&[], true, 0), HANDOFF);
+    assert_eq!(demo(&["--without-correction"], true, 0), CONTROL);
+    assert_eq!(
+        demo(&["--same-client"], true, 0),
+        HANDOFF.replace("agent:relay", "agent:scout")
+    );
+    assert_eq!(
+        demo(&["--same-client", "--without-correction"], true, 0),
+        CONTROL.replace("agent:relay", "agent:scout")
+    );
+}

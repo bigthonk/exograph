@@ -21,7 +21,7 @@ library has `const_eval = True` for its `Duration` constant and its test static.
 | Command | Today |
 |---|---|
 | `--help`, `--version`, every usage error | the reference's bytes and exit codes, with the demo help changes in difference 17 |
-| `demo` | Offline handoff in a private temporary root. A fresh session searches, reads the note and follows its citation. See difference 17. |
+| `demo` | The complete program replays a handoff in a private temporary root. The skeleton lacks the tools and reports an error. See difference 17. |
 | `init` | as the reference; `claude` and `codex` are started through the `Runner` it is given (see "Starting a program") |
 | `credential issue`, `revoke`, `list` | as the reference, through `exo_access` |
 | `serve` (stdio) | a full MCP session through `exo_mcp`; `status` answered, seven tools refused as not built |
@@ -329,7 +329,8 @@ which the skeleton never is.
 ## std APIs
 
 `env::{args_os, var_os, home_dir, temp_dir, current_dir, current_exe, split_paths, consts::OS}`,
-`fs::{read_to_string, canonicalize, metadata, rename, remove_file, File::create,
+`fs::{read_to_string, canonicalize, metadata, rename, remove_file,
+create_dir_all, remove_dir_all, write, File::create,
 File::set_permissions}`, `path::{Path, PathBuf, absolute}` (through `exo_write`),
 `io::{Read, Write, stdin, stdout, stderr}`, `net::{SocketAddr, ToSocketAddrs for &str}`,
 `thread::spawn` and `JoinHandle::join`, `sync::{Arc, Mutex, Condvar::wait_timeout}`,
