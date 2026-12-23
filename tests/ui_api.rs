@@ -1024,9 +1024,12 @@ fn over_http_a_composers_write_records_what_its_session_served() {
     let records = root.join("vaults/person/carol/.exograph");
     let logs = walk_files(&records.join("writes"));
     assert_eq!(logs.len(), 1);
-    let log = std::fs::read_to_string(&logs[0]).unwrap();
-    assert_eq!(log.lines().count(), 1, "{log}");
-    let entry: Value = serde_json::from_str(&log).unwrap();
+    let read_entry = |path: &Path| -> Value {
+        let log = std::fs::read_to_string(path).unwrap();
+        assert_eq!(log.lines().count(), 1, "{log}");
+        serde_json::from_str(&log).unwrap()
+    };
+    let entry = read_entry(&logs[0]);
     assert_eq!(entry["id"], body["write_id"]);
     assert_eq!(entry["author"], body["author"]["id"]);
     assert_eq!(entry["before"], again);
@@ -1043,6 +1046,8 @@ fn over_http_a_composers_write_records_what_its_session_served() {
         "actor: person:carol",
         "chain: person:carol",
         "identity_trust: credential",
+        concat!("harness: exograph-ui ", env!("CARGO_PKG_VERSION")),
+        "harness_trust: client-reported",
     ] {
         assert!(
             record.lines().any(|line| line == field),
@@ -1095,12 +1100,23 @@ fn over_http_a_composers_write_records_what_its_session_served() {
                        "checksum": browsed.json()["loc"]["checksum"]}]
         })
     );
-    // Each session has a write-log file of its own.
-    let logs: Vec<_> = walk_files(&root.join("vaults"))
+    // Each session has its own log and persists exactly the evidence it reports.
+    let mut logs: Vec<_> = walk_files(&root.join("vaults"))
         .into_iter()
         .filter(|path| path.to_string_lossy().contains("/.exograph/writes/"))
+        .map(|path| read_entry(&path))
         .collect();
     assert_eq!(logs.len(), 3, "{logs:?}");
+    for reply in [body, second.json(), browsing.json()] {
+        let index = logs
+            .iter()
+            .position(|entry| entry["id"] == reply["write_id"])
+            .unwrap_or_else(|| panic!("missing write {} in {logs:?}", reply["write_id"]));
+        let entry = logs.swap_remove(index);
+        assert_eq!(entry["served"], reply["served"]);
+        assert_eq!(entry["author"], reply["author"]["id"]);
+        assert_eq!(entry["after"], reply["checksum"]);
+    }
 }
 
 /// The files under `dir`, at any depth.
