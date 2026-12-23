@@ -124,6 +124,8 @@ test('a line of another category that is replaced with a decision does not name 
   const beside = like(reason, { superseded_by: [friday.loc] });
   const [d] = decisionsOf([thursday, beside, friday]);
   assert.deepEqual(d?.firsts, [idOf(thursday)]);
+  // Nor is it ever what the decision said.
+  assert.deepEqual(d?.lines, [thursday, friday]);
 });
 
 test('a correction in another note: down, up, into the address and back', () => {
@@ -140,7 +142,11 @@ test('a correction in another note: down, up, into the address and back', () => 
   const address = `?vault=person%2Falice&note=projects%2Fmoved.md&line=${idOf(friday)}`;
   const at = show(readSelection(new URLSearchParams(address)), two);
   assert.equal(at.selection.decision, decision.id);
-  const above = step(at.selection, { type: 'up' });
+  const above = step(at.selection, { type: 'up' }, at.decision);
+  assert.equal(above.note, NOTE);
+  // The browser's Back to the decision gives focus to the line that was opened from it.
+  const back = { to: 'item', level: 'line', id: idOf(friday) };
+  assert.deepEqual(focusFor(at.selection, atDecision), back);
   const again = show(readSelection(new URLSearchParams(selectionSearch(above))), two);
   assert.deepEqual([again.level, again.missing], ['decision', false]);
   assert.deepEqual(again.decision?.lines, all);
@@ -318,6 +324,18 @@ test('a name that is not here is said to be missing, and the level above is show
   assert.deepEqual([note.missing, note.level], [true, 'overview']);
   // Friday's line does not exist without the correction.
   assert.equal(show(atFriday, before.data).missing, true);
+});
+
+test('an unknown decision is not taken for the only one in its note', () => {
+  const seen = show({ ...atDecision, decision: '0'.repeat(12) }, data);
+  assert.deepEqual([seen.missing, seen.level, seen.decision], [true, 'overview', null]);
+});
+
+test('changing the day keeps the folder of an address without a vault', () => {
+  const params = new URLSearchParams(`folder=projects&note=${NOTE}&live=1`);
+  const seen = show(readSelection(params), data);
+  const dated = step(seen.selection, { type: 'asOf', asOf: '2026-12-15' });
+  assert.equal(new URLSearchParams(selectionSearch(dated, params)).get('folder'), 'projects');
 });
 
 test('the address holds a selection and gives it back', () => {

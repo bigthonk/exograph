@@ -90,7 +90,9 @@ export function readSelection(params) {
  * @returns {string} '' or '?...'
  */
 export function selectionSearch(s, current = new URLSearchParams()) {
-  const sameVault = (current.get('vault') || null) === s.vault;
+  // An address without a vault, opened on its note, has not changed vault by naming it.
+  const was = current.get('vault') || null;
+  const sameVault = was === s.vault || (was === null && current.get('note') === s.note);
   /** @type {Record<string, string | null>} */
   const values = {
     vault: s.vault,
@@ -154,6 +156,9 @@ export function show(s, data) {
     data.decisions.find((d) => line !== null && d.lines.some((l) => sameLine(l, line))) ??
     named ??
     (inNote.length === 1 ? (inNote[0] ?? null) : null);
+  if (s.decision !== null && !named && !line) {
+    return { selection: top, level: 'overview', missing: true, decision: null, line: null };
+  }
   const cited = line?.sources.some(
     (c) => c.resolved && data.sourcePath(at.vault, c.target) === s.source,
   );
@@ -175,9 +180,11 @@ export function show(s, data) {
  *
  * @param {Selection} s
  * @param {Action} action
+ * @param {Decision | null} [decision] The decision shown. Going up to it uses the note it
+ *   began in, which is not the line's own when a correction was written in another.
  * @returns {Selection}
  */
-export function step(s, action) {
+export function step(s, action, decision = null) {
   const top = { ...NOTHING, vault: s.vault, asOf: s.asOf };
   switch (action.type) {
     case 'note':
@@ -201,7 +208,7 @@ export function step(s, action) {
       return { ...s, decision: action.decision, line: action.line, source: null };
     case 'up':
       if (s.source !== null) return { ...s, source: null };
-      if (s.line !== null) return { ...s, line: null };
+      if (s.line !== null) return { ...s, note: decision?.note ?? s.note, line: null };
       return top;
     case 'overview':
       // The vault, the folder and the day are filters, not selection: they stay.
@@ -217,15 +224,25 @@ export function sameSelection(a, b) {
 }
 
 /**
- * Whether `to` is where going up from `from` leads. @param {Selection} from @param {Selection} to
+ * Whether `to` is on the way up from `from`. A decision is the same one from either note.
+ *
+ * @param {Selection} from
+ * @param {Selection} to
  */
 function isAbove(from, to) {
-  let s = { ...from, asOf: to.asOf };
-  while (levelOf(s) !== 'overview') {
-    s = step(s, { type: 'up' });
-    if (sameSelection(s, to)) return true;
+  if (levelOf(from) === 'overview') return false;
+  switch (levelOf(to)) {
+    case 'overview':
+      return true;
+    case 'note':
+      return from.line !== null && from.vault === to.vault && from.note === to.note;
+    case 'decision':
+      return from.line !== null && from.vault === to.vault && from.decision === to.decision;
+    case 'line':
+      return sameSelection({ ...from, source: null, asOf: to.asOf }, to) && from.source !== null;
+    case 'source':
+      return false;
   }
-  return false;
 }
 
 /**

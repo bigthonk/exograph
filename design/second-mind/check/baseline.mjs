@@ -38,7 +38,8 @@ const blocks = () => {
   while (walk.nextNode()) {
     const parent = walk.currentNode.parentElement;
     const block = parent?.closest(kinds);
-    if (!block || !parent.checkVisibility()) continue;
+    if (!block || !parent.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
+      continue;
     texts.set(block, `${texts.get(block) ?? ''} ${walk.currentNode.data}`);
   }
   return [...texts.values()].map((text) => text.replace(/\s+/g, ' '));

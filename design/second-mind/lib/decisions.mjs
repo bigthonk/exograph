@@ -9,7 +9,8 @@
  * @import { NoteLoc, ObsLine } from '../../../ui/src/api/generated.ts'
  *
  * @typedef {object} Decision
- * @property {string} id       The line id of its first line. A correction never changes it.
+ * @property {string} id       The line id of its first line. A correction never changes it;
+ *   being made one with another decision can, and `firsts` still holds the old one.
  * @property {string[]} firsts The ids of every decision it began from: more than one when
  *   a line replaced two decisions and so made them one. `id` is the first of them.
  * @property {string} vault
@@ -76,20 +77,26 @@ export function decisionsOf(lines) {
     const inFile = lines
       .filter((l) => group.includes(l))
       .sort((a, b) => (a.loc.note < b.loc.note ? -1 : a.loc.note > b.loc.note ? 1 : 0));
+    const firsts = inFile.filter((l) => previous.get(l)?.length === 0 && l.category === 'decision');
+    const [first] = firsts;
+    if (!first) continue;
+    // Only what came of a decision is part of it: a reason replaced along with one is not.
+    const members = new Set(firsts);
+    for (const member of members) for (const other of next.get(member) ?? []) members.add(other);
     // Kahn's order. There is no cycle to meet: a line's id is a hash of its text, which
     // holds the ids of the lines it replaces.
     /** @type {ObsLine[]} */
     const ordered = [];
-    while (ordered.length < inFile.length) {
+    while (ordered.length < members.size) {
       const ready = inFile.find(
-        (l) => !ordered.includes(l) && (previous.get(l) ?? []).every((p) => ordered.includes(p)),
+        (l) =>
+          members.has(l) &&
+          !ordered.includes(l) &&
+          (previous.get(l) ?? []).every((p) => !members.has(p) || ordered.includes(p)),
       );
       if (!ready) break;
       ordered.push(ready);
     }
-    const firsts = inFile.filter((l) => previous.get(l)?.length === 0 && l.category === 'decision');
-    const [first] = firsts;
-    if (!first) continue;
     out.push({
       id: idOf(first),
       firsts: firsts.map(idOf),
