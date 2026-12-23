@@ -34,13 +34,14 @@ const QUESTIONS = [
 /** The visible text of each block of the page: that of its own, not of blocks inside it. */
 const blocks = () => {
   const kinds = 'li, [role=option], article, section, aside, pre';
-  // Whether some of the word is left after what cuts it off. What a list or a panel can
+  // Whether the whole word is left after what cuts it off. What a list or a panel can
   // scroll to counts; the page is not scrolled here.
   const onScreen = (text, word, parent) => {
     const range = document.createRange();
     range.setStart(text, word.index);
     range.setEnd(text, word.index + word[0].length);
-    return [...range.getClientRects()].some((rect) => {
+    const rects = [...range.getClientRects()];
+    const whole = (rect) => {
       let { left, top, right, bottom } = rect;
       const middle = [(left + right) / 2, (top + bottom) / 2];
       for (let el = parent; el && el !== document.body; el = el.parentElement) {
@@ -51,15 +52,16 @@ const blocks = () => {
         const box = el.getBoundingClientRect();
         if (/auto|scroll/.test(style.overflow)) ({ left, top, right, bottom } = box);
         else if (style.overflow !== 'visible') {
-          left = Math.max(left, box.left);
-          top = Math.max(top, box.top);
-          right = Math.min(right, box.right);
-          bottom = Math.min(bottom, box.bottom);
+          // A pixel for rounding; and a line's box is taller than its letters.
+          const slack = (bottom - top) / 4;
+          if (left < box.left - 1 || right > box.right + 1) return false;
+          if (top < box.top - slack || bottom > box.bottom + slack) return false;
         }
         if (right - left <= 1 || bottom - top <= 1) return false;
       }
       return true;
-    });
+    };
+    return rects.length > 0 && rects.every(whole);
   };
   const texts = new Map();
   const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -98,12 +100,13 @@ async function checkBlocks(browser) {
         '<div style="height:20px;overflow:hidden"><div style="transform:translateY(40px)">Alice</div></div>',
       ) +
       '<li style="white-space:pre;line-height:20px;height:20px;overflow:hidden">Friday\nAlice</li>' +
+      '<li style="font:16px monospace;width:10ch;white-space:nowrap;overflow:hidden">Friday Alice</li>' +
       seen.map(item).join(''),
   );
   const read = (await page.evaluate(blocks)).map((text) => text.trim()).filter(Boolean);
   assert.deepEqual(
     read.map((text) => /Alice/.test(text)),
-    [true, false, ...hidden.map(() => false), false, false, ...seen.map(() => true)],
+    [true, false, ...hidden.map(() => false), false, false, false, ...seen.map(() => true)],
   );
   await page.close();
 }

@@ -59,7 +59,9 @@ either opens it; its own id is the first by note path, then by place in the note
 two notes hold a line with the same id, the decision that began in the address's note is
 meant: two decisions are the same only when vault, first note and id are. So a decision
 opened from another of its notes is shown, and linked to from then on, under the note it
-began in, and an action that chooses one names that note.
+began in, and an action that chooses one names that note. A line keeps its own note in the
+address. If the decision's id would lead to another decision from there, the address holds
+the id of another line it began from.
 
 If an address names a line and a decision that is not the line's, the line's own decision
 is shown.

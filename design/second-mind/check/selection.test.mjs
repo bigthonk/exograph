@@ -222,6 +222,16 @@ test('a decision opened from another of its notes is named by the note it began 
   assert.deepEqual(later.decision, opened.decision);
   const up = step(later.selection, { type: 'up' }, later.decision);
   assert.deepEqual([up.note, up.decision], ['a.md', idOf(x)]);
+  // The same from the correction, which is the decision's own line in that note.
+  const from = show({ ...address, decision: null, line: idOf(joint) }, three);
+  const next = step(from.selection, {
+    type: 'line',
+    vault: VAULT,
+    note: 'b.md',
+    line: idOf(r),
+    decision: null,
+  });
+  assert.deepEqual(show(next, three).decision, opened.decision);
   // From the correction to the overview: this decision, not its twin beside the correction.
   const line = show({ ...NOTHING, vault: VAULT, note: 'b.md', line: idOf(joint) }, two);
   const top = step(line.selection, { type: 'overview' });
@@ -232,6 +242,23 @@ test('a decision opened from another of its notes is named by the note it began 
     vault: VAULT,
     note: 'a.md',
   });
+});
+
+test('beside a line the decision keeps an id that leads to it, wherever it began', () => {
+  /** @param {string} note @param {string} id @param {ObsLine[]} by */
+  const at = (note, id, by) =>
+    like(thursday, { loc: { ...thursday.loc, note }, superseded_by: by.map((l) => l.loc) }, id);
+  const joint = at('c.md', 'c'.repeat(12), []);
+  const twin = at('c.md', 'a'.repeat(12), []);
+  const r = like(reason, { loc: { ...reason.loc, note: 'c.md' } });
+  const y = 'b'.repeat(12);
+  const all = [at('a.md', 'a'.repeat(12), [joint]), at('b.md', y, [joint]), twin, joint, r];
+  const loaded = { ...data, lines: all, decisions: decisionsOf(all) };
+  loaded.findNote = (_, note) => ({ vault: VAULT, note });
+  const address = { ...NOTHING, vault: VAULT, note: 'c.md', decision: y, line: idOf(r) };
+  const seen = show(address, loaded);
+  assert.equal(seen.decision?.lines.length, 3);
+  assert.deepEqual(show(seen.selection, loaded).decision, seen.decision);
 });
 
 test('a decision is found by its line in the note, before one that only shares the id', () => {

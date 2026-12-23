@@ -151,10 +151,11 @@ export function show(s, data) {
     d.lines.some((l) => l.loc.vault === at.vault && l.loc.note === at.note),
   );
   // The same id in two notes: the decision with that line in the note of the address.
-  /** @param {Decision} d @param {string} [note] */
-  const names = (d, note) =>
-    d.firsts.some((f) => f.id === s.decision && (note === undefined || f.note === note));
-  const named = inNote.find((d) => names(d, at.note)) ?? inNote.find((d) => names(d));
+  /** @param {string | null} id */
+  const find = (id) =>
+    inNote.find((d) => d.firsts.some((f) => f.id === id && f.note === at.note)) ??
+    inNote.find((d) => d.firsts.some((f) => f.id === id));
+  const named = find(s.decision);
   const line =
     data.lines.find(
       (l) => l.loc.vault === at.vault && l.loc.note === at.note && idOf(l) === s.line,
@@ -169,15 +170,16 @@ export function show(s, data) {
   const cited = line?.sources.some(
     (c) => c.resolved && data.sourcePath(at.vault, c.target) === s.source,
   );
-  // Beside a line, which keeps its own note, the id of the decision's line in that note tells
-  // it from another decision there.
-  const alias = line && !own ? decision?.firsts.find((f) => f.note === at.note) : undefined;
+  // A line keeps its own note, where the decision's id can lead to another decision. Then
+  // the first of its ids that leads to it is used.
+  const ids = decision ? [decision.id, ...decision.firsts.map((f) => f.id)] : [];
+  const id = (line && ids.find((i) => find(i) === decision)) || (decision?.id ?? null);
   /** @type {Selection} */
   const selection = {
     vault: at.vault,
     // Its id is that of a line in the note it began in, so the two go together.
     note: line || !decision ? at.note : decision.note,
-    decision: alias?.id ?? decision?.id ?? null,
+    decision: id,
     line: line ? s.line : null,
     source: cited ? s.source : null,
     asOf: s.asOf,
