@@ -38,7 +38,8 @@ LINE = ("- [decision] Peregrine exports go through the blue queue #stated "
         "2026-12-09) (2026-11-30)")
 PRIVATE_NOTE = FIXTURE / "vaults/person/alice" / NOTE
 TEAM_NOTE = FIXTURE / "vaults" / TEAM / NOTE
-TEAM_LINE = "814d2623c7f0"  # the one line of the team's Peregrine note
+TEAM_LINE = "814d2623c7f0"  # the one line of the team's Peregrine note, a status
+TEAM_RULE = "231d42eaa846"  # the one line of the team's runbook, a rule
 GREEN_WORDS = "The green queue is retired once [[Vendor renewal]] closes"
 RUNBOOK_WORDS = "Queue changes follow the steps in [[Runbook]]"
 EXCERPT, OWN = "an excerpt of the selected line", "your own: they are not in the selected line as typed"
@@ -409,6 +410,9 @@ class Destination(Root):
         # copy would be superseded by whatever superseded the first.
         team = self.root / "vaults" / TEAM
         new_id = P.line_id(LINE)
+        # As after a first share: the vault holds the sharer's author record.
+        record = team / ".exograph/authors/fe6f4814.md"
+        record.write_text(P.record_of(preview(FIXTURE, DRAFT).author) + "created: 2026-12-01\n---\n")
         for path, text in (("runbook.md", LINE + "\n"), ("fenced.md", f"```\n{LINE[2:]}\n```\n"),
                            ("later.md", f"- [supersedes] Use amber [[projects/peregrine#^{new_id}]]\n"),
                            ("sources/s.md", f"See [[x#^{new_id}]]\n")):
@@ -427,18 +431,57 @@ class Destination(Root):
         log.parent.mkdir(parents=True)
         log.write_text(json.dumps({"v": 1, "id": "0123456789ab.1", "lines": ["- [a] x"]}) + "\n")
         self.assertEqual(preview(self.root, DRAFT).line, LINE)
-        log.write_text(json.dumps({"v": 1, "id": "0123456789ab.1", "lines": [LINE]}) + "\n")
+        # The server reads each log line as JSON, so the same line spelled another way
+        # is the same line; a line that is no JSON, or in a file of another name, is none.
+        entry = json.dumps({"v": 1, "id": "0123456789ab.1", "lines": ["- [a] x", LINE]})
+        spelled = entry.replace("Peregrine", "\\u0050eregrine")
+        self.assertNotIn(LINE, spelled)
+        for text in (entry, spelled, "not json\n" + spelled + "\n[1]\n{\"lines\": 3}"):
+            log.write_text(text + "\n")
+            shown = preview(self.root, DRAFT)
+            self.assertEqual((shown.ok, shown.request), (False, None))
+            self.assertIn("in its write log", shown.blocks[0])
+        log.write_text(entry[:-5] + "\n")
+        self.assertEqual(preview(self.root, DRAFT).line, LINE, "a torn line is no write")
+        log.rename(log.with_suffix(".txt"))
+        self.assertEqual(preview(self.root, DRAFT).line, LINE)
+        log.with_suffix(".txt").unlink()
+        # What is not the log the server keeps: the server may refuse the write. A
+        # pipe would also make a reader wait, and is not opened.
+        for make in (lambda: log.symlink_to(team / "runbook.md"), lambda: os.mkfifo(log),
+                     lambda: log.mkdir(),
+                     lambda: (log.parent.rmdir(), log.parent.symlink_to(team / "projects")),
+                     lambda: (log.parent.unlink(), log.parent.write_text("a file\n")),
+                     lambda: (log.parent.unlink(), log.parent.parent.rmdir(),
+                              log.parent.parent.write_text("a file\n"))):
+            make()
+            shown = preview(self.root, DRAFT)
+            self.assertEqual((shown.ok, shown.request), (False, None))
+            self.assertIn("is not the write log the server keeps", shown.blocks[0])
+            if log.is_symlink() or log.is_fifo():
+                log.unlink()
+            elif log.is_dir():
+                log.rmdir()
+
+    def test_a_stamp_that_waits_for_the_record_blocks_the_share(self):
+        # A team line already stamped with the id the share would be written under,
+        # with no record of that id: the share would create the record, and the old
+        # line would be read as written with this client.
+        author = preview(self.root, DRAFT).author["id"]
+        runbook = self.root / "vaults" / TEAM / "runbook.md"
+        kept = runbook.read_bytes()
+        runbook.write_bytes(kept + f"- [decision] Retire the old queue #stated "
+                                   f"(by:alice@{author} 2026-11-20)\n".encode())
         shown = preview(self.root, DRAFT)
-        self.assertEqual((shown.ok, shown.request), (False, None))
-        self.assertIn("in its write log", shown.blocks[0])
-        log.unlink()
-        log.parent.rmdir()
-        log.parent.symlink_to(team / "projects", target_is_directory=True)
-        self.assertEqual(preview(self.root, DRAFT).line, LINE, "a linked month is not read")
-        log.parent.unlink()
-        log.parent.parent.rmdir()
-        log.parent.parent.write_text("not a directory\n")
-        self.assertFalse(preview(self.root, DRAFT).ok)
+        self.assertEqual((shown.ok, shown.request, shown.author), (False, None, None))
+        self.assertIn("which has no record yet", shown.blocks[0])
+        # With the record there, nothing changes hands.
+        record = self.root / "vaults" / TEAM / ".exograph/authors" / (author + ".md")
+        record.write_text(P.record_of(preview(FIXTURE, DRAFT).author) + "created: 2026-12-01\n---\n")
+        self.assertEqual(preview(self.root, DRAFT).line, LINE)
+        record.unlink()
+        runbook.write_bytes(kept)
+        self.assertEqual(preview(self.root, DRAFT).line, LINE)
 
     def test_a_note_the_server_does_not_index_is_no_destination(self):
         big = self.root / "vaults" / TEAM / "big.md"
@@ -587,9 +630,19 @@ class Selection(Root):
                 shown = with_text(words, category=category)
                 self.assertEqual((shown.ok, shown.request), (False, None), words)
                 self.assertIn("point at no line", "\n".join(shown.blocks))
-            shown = with_text(f"Exports go through the amber queue [[projects/peregrine#^{TEAM_LINE}]]",
+            shown = with_text(f"Exports go through the amber queue [[runbook#^{TEAM_RULE}]]",
                               category=category)
             self.assertEqual(shown.blocks, [])
+            # A correction corrects a decision, a rule or a correction: not a status,
+            # which the sharer's word is no evidence for, alone or beside a rule.
+            for words in (f"Exports [[projects/peregrine#^{TEAM_LINE}]]",
+                          f"Exports [[runbook#^{TEAM_RULE}]] [[projects/peregrine#^{TEAM_LINE}]]"):
+                shown = with_text(words, category=category)
+                self.assertEqual((shown.ok, shown.request), (False, None), words)
+                self.assertIn(f"the line {TEAM_LINE} these words would replace is of category "
+                              "status", shown.blocks[0])
+        # As a plain link in a decision, a pointer at any line the team holds is one.
+        self.assertTrue(with_text(f"Exports, see [[projects/peregrine#^{TEAM_LINE}]]").ok)
 
     def test_a_vault_is_found_by_its_exact_name(self):
         # Contract 7.2, row 90: `aLice` is not Alice's vault, on a file system that folds
@@ -778,9 +831,9 @@ class Words(unittest.TestCase):
                 shown = with_text(words, category=category)
                 self.assertEqual((shown.ok, shown.request), (False, None), category)
                 self.assertIn("shares a decision, a rule", shown.blocks[0])
-        shown = with_text(f"Exports [[projects/peregrine#^{TEAM_LINE}]]", category="superseded")
+        shown = with_text(f"Exports [[runbook#^{TEAM_RULE}]]", category="superseded")
         self.assertEqual(shown.request["observations"][0]["category"], "supersedes")
-        self.assertTrue(shown.line.startswith("- [supersedes] Exports [[projects/"))
+        self.assertTrue(shown.line.startswith("- [supersedes] Exports [[runbook#^"))
 
     def test_today_is_a_day(self):
         for today in ("2026-12", "2026-02-30", "tomorrow"):

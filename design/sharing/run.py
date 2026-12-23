@@ -235,6 +235,12 @@ def check_no_private_answer(label, answers):
             raise AssertionError(f"{label}: an answer holds {word!r}")
 
 
+def outside(found):
+    """The hits of every search that are not in Alice's own vault."""
+    return [hit for page in found.values() for hit in page["hits"]
+            if hit["loc"]["vault"] != "person/alice"]
+
+
 def rest(answer, reads):
     """An answer without its list of the vaults searched, which must be the caller's
     reach or, for one note, a vault of it."""
@@ -252,11 +258,16 @@ def check_status(root, chain, status):
     else status says holds a private word."""
     served = dict(status["server"])
     model = reach.reach(organisation(root), list(chain))
+    writes = served.pop("write_vaults")
     check(f"{chain} served as",
           (served.pop("agent"), served.pop("chain"), served.pop("identity_trust"),
-           served.pop("principal"), served.pop("vaults"), sorted(served.pop("write_vaults"))),
+           served.pop("principal"), served.pop("vaults"), sorted(writes)),
           (chain[-1], identities(chain), "local", "example", sorted(model),
            sorted(vault for vault, mode in model.items() if mode == "rw")))
+    # The vault a write with no vault named goes to comes first (7.6), if the caller
+    # writes it.
+    own = reach.default_vault(organisation(root), list(chain))
+    check(f"{chain} default write vault", writes[:1] == [own], own in writes)
     check_no_private_answer(f"{chain} status", {**status, "server": served})
 
 
@@ -299,8 +310,10 @@ def view(binary, root, chain):
             check(f"{chain} search {word!r}", seen["found"][word]["hits"], [])
         check_no_private_answer(chain, [rest(seen["team"], reads), seen["private"], *(
             rest(page, reads) for page in seen["found"].values())])
-    # What anyone is answered about the team's note holds nothing of hers.
+    # What anyone is answered about the team's note holds nothing of hers, and nor
+    # does any hit outside her vault, for her and her agents too.
     check_no_private_answer(f"{chain} team note", rest(seen["team"], reads))
+    check_no_private_answer(f"{chain} hits", outside(seen["found"]))
     return seen
 
 
@@ -380,7 +393,8 @@ def confirm(binary, root, shown, after_reading=None):
     # The write log: one new file for the session, with one line, which is this write.
     # Under vaults/, git's own files included, nothing else is new or changed: the
     # note, that log file with the directories it needed, and the record when new.
-    log = f"{TEAM}/.exograph/writes/{today()[:7]}/{session_id}.jsonl"
+    # Its month is that of the session's start, in UTC (`session_file` in writelog.rs).
+    log = f"{TEAM}/.exograph/writes/{started:%Y-%m}/{session_id}.jsonl"
     made = {parent.as_posix() for parent in Path(log).parents} - set(before) - {"."}
     check("files changed", {path for path in after if after[path] != before.get(path)},
           {f"{TEAM}/{note}", log} | ({record} - set(before)) | made)
@@ -539,8 +553,8 @@ def share(binary, root):
     again = preview(root, draft)
     check("the same line twice", (again.ok, again.request), (False, None))
     # So is the same share after the line was edited out of the note by hand: the
-    # vault's write log still holds it, and the server gives a line to the first write
-    # that claims it. This is the log the server wrote, read by the preview.
+    # vault's write log still holds it (`written_twice` plays why that matters). This
+    # is the log the server wrote, read by the preview.
     with tempfile.TemporaryDirectory(prefix="exograph-sharing-") as directory:
         edited = Path(directory) / "root"
         shutil.copytree(root, edited)
@@ -596,6 +610,14 @@ def share(binary, root):
     page["hits"][-1]["by"]["actor"] = "agent:alice-assistant"
     must_fail("a private author on a hit", lambda: check_no_private_answer(
         "control", rest(page, reads)), "an answer holds 'alice-assistant'")
+    # The same on a team hit in an answer to Alice, who reads her own vault as well.
+    found = json.loads(json.dumps(seen[("alice",)]["found"]))
+    check_no_private_answer("alice hits", outside(found))
+    team_hit = next(hit for hit in found["Peregrine"]["hits"]
+                    if hit["loc"]["vault"] == TEAM and "by" in hit)
+    team_hit["by"]["actor"] = "agent:alice-assistant"
+    must_fail("a private author on a team hit for Alice", lambda: check_no_private_answer(
+        "control", outside(found)), "an answer holds 'alice-assistant'")
     with session(binary, root, proxy) as server:
         status = call(server, "status", {})
     check_status(root, proxy, status)
@@ -793,11 +815,56 @@ def depart(binary, root, seen, callers):
           "a later member reads them, identical after rebuild")
 
 
+def written_twice(binary, root):
+    """Why the preview blocks a line the write log already holds. Today a line that
+    was written in a working session, edited out by hand and written again in a
+    session of its own is served as the FIRST write's: with that write's id, and so
+    with the private note that session had read as its evidence."""
+    sync(binary, root)
+    draft = Draft(sharer="alice", note=NOTE, line=BLUE, text=BLUE_WORDS, category="decision",
+                  date="2026-11-30", to_vault=TEAM, to_note=NOTE, where=WHERE, today=today(),
+                  client=" ".join(CLIENT))
+    shown = preview(root, draft)
+    check("blocks", shown.blocks, [])
+    with session(binary, root, ("alice",)) as server:
+        call(server, "read", {"vault": "person/alice", "note": NOTE})
+        first = call(server, "note_append", shown.request)
+    served = {entry["id"]: entry["served"] for entry in log_lines(root, TEAM)}
+    check("the working session had been served", served[first["write_id"]]["redacted"], 1)
+    note = root / "vaults" / TEAM / NOTE
+    note.write_text(note.read_text().replace(shown.line + "\n", "")
+                    .replace("# Peregrine\n", "# Peregrine\n\nEdited by hand.\n"))
+    sync(binary, root)
+    again = preview(root, draft)
+    check("the preview blocks it", (again.ok, again.request, "write log" in again.blocks[0]),
+          (False, None, True))
+    # By hand it is written, and read back as the earlier write.
+    with session(binary, root, ("alice",)) as server:
+        second = call(server, "note_append", {
+            **shown.request, "expected_checksum": checksum(note.read_bytes())})
+    served = {entry["id"]: entry["served"] for entry in log_lines(root, TEAM)}
+    check("a session of its own had been served nothing", served[second["write_id"]],
+          NOTHING_SERVED)
+    sync(binary, root)
+    with session(binary, root, ("bob",)) as server:
+        line = next(line for line in read_team(server)["lines"]
+                    if line["loc"]["line_id"] == shown.line_id)
+    check("written twice", (first["written"][0]["line_id"], second["written"][0]["line_id"],
+                            first["write_id"] != second["write_id"]),
+          (shown.line_id, shown.line_id, True))
+    check("the line is served as the first write's", line["write_id"], first["write_id"])
+    print("  written twice: a line edited out and written again is served as the first "
+          "write's, which the preview blocks")
+
+
 def evaluate(binary, directory):
     print("without the preview")
     hand = directory / "today"
     shutil.copytree(FIXTURE, hand)
     hand_copy(binary, hand)
+    twice = directory / "twice"
+    shutil.copytree(FIXTURE, twice)
+    written_twice(binary, twice)
     print("with the preview")
     root = directory / "proposed"
     shutil.copytree(FIXTURE, root)

@@ -82,9 +82,15 @@ The rules the preview keeps:
   at by id, is blocked: identical lines share an id
   ([4.4](../../docs/CONTRACT.md#44-line-ids-and-pointers)), so the second copy would at once
   be superseded by whatever superseded the first. So is a line the vault's write log
-  holds though no note does, one written once and then edited out by hand: the server
-  gives a line to the first write that claims it, and would serve the new copy with
-  that write's id and whatever that session had been served.
+  holds though no note does, one written once and then edited out by hand. The server
+  matches a line of a note to a write of the log by the line and the note's checksums
+  ([5.2](../../docs/CONTRACT.md#52-write-log)), and can give the new copy to the
+  earlier write, with that write's id and whatever that session had been served.
+  `run.py` plays one such case on a real server: a line written in a working session
+  that had read a private note, edited out, and written again in a session of its own,
+  is served as the first write's. Which write the server picks depends on what else
+  changed in between (an identical retry on identical bytes goes to the later one);
+  the prototype does not work that out, and blocks.
 - **A decision, a rule, or a correction of one.** The line's only evidence is the
   sharer's word for where it was decided. The tool keeps that marker "for a rule or
   decision the owner states directly"
@@ -93,12 +99,15 @@ The rules the preview keeps:
   `decision`, `rule` or `supersedes`. A status, or a fact about somebody else, is not
   shared on the sharer's word alone (decision 2).
 - **A correction points at what it corrects.** A line of category `supersedes` must
-  point at a line the team vault holds. The server writes one that points at nothing,
-  and it then replaces nothing.
+  point at a line the team vault holds, and that line must itself be a decision, a
+  rule or a correction: the sharer's word does not replace a status or a fact. The
+  server writes a `supersedes` that points at nothing, and it then replaces nothing.
 - **A clear author.** The team line is written by a person, acting directly, and is
   `#stated` by them. Who wrote the private line, with what model, is not carried. The
   author is the record of [7.5](../../docs/CONTRACT.md#75-author-records): actor,
-  chain, and for an agent its owner at the time of writing.
+  chain, and for an agent its owner at the time of writing. The first share by a
+  client creates that record in the team vault. If a note there already names its id
+  without a record, the share is blocked: the old line would change author with it.
 - **Evidence in your words.** The team line carries where it was decided, as you type
   it. It never carries the private line's source or its "where". A code anchor in the
   words is evidence too, and blocks the share (decision 9), as does a date in brackets,

@@ -327,7 +327,7 @@ def first_day(value):
 
 def links_in(text, notes):
     """Every [[link]] in the words, with the team note it opens, if this prototype is
-    sure of it, and the ids of the lines the words point at. A link opens when its
+    sure of it, and the lines the words point at, as (line id, category). A link opens when its
     target, the part before any `|`, is the exact path of a note, with or without `.md`,
     which is what the server tries first. A pointer to a line opens only if that note is
     a derived note that holds a line of that id. Titles, file names alone, headings and
@@ -343,10 +343,9 @@ def links_in(text, notes):
             opens = next((path for path in (target, target + ".md") if path in notes), None)
         if opens is not None and pointed is not None:
             held = None if opens.split("/")[0] == "sources" else observations(notes[opens])
-            if pointed in [line_id(line) for _, line in held or []]:
-                pointed_at.append(pointed)
-            else:
-                opens = None
+            kinds = [category_of(line) for _, line in held or [] if line_id(line) == pointed]
+            pointed_at += [(pointed, kind) for kind in kinds[:1]]
+            opens = opens if kinds else None
         found.append({"link": match[0], "opens": opens})
     return found, pointed_at
 
@@ -424,11 +423,17 @@ def spelled(directory, name):
     return exact, len(same) > (exact is not None)
 
 
-def check_record(root, vault, author):
+def check_record(root, vault, author, notes):
     """An author record of this id that the vault already holds must be this author's,
     byte for byte. Any other is one the server would refuse, or answer with another id:
     a record of other bytes, a link, a file in place of a directory, or a name that
-    differs from the expected one only in case or in characters hard to see."""
+    differs from the expected one only in case or in characters hard to see. And when
+    the vault holds none, no note of it may name the id: the share would create the
+    record, and a line stamped with the id would from then on be read as this author's."""
+    named = [f"a note of {vault} already names the author id {author['id']}, which has no "
+             "record yet: the share would create the record, and change who that line is "
+             "read as written by"] if any(
+                 b"@" + author["id"].encode() in data for data in notes.values()) else []
     refusal = [f"{vault} already holds an author record {author['id']} that is not exactly "
                "the one this share would be written under: the server would refuse the "
                "write, or give the line another author id"]
@@ -440,7 +445,7 @@ def check_record(root, vault, author):
         if clash:
             return refusal
         if entry is None:
-            return []  # No record yet.
+            return named  # No record yet.
         if name.endswith(".md"):
             break
         held = directory_of(held, name)
@@ -456,28 +461,43 @@ def check_record(root, vault, author):
     return [] if mine else refusal
 
 
-def logged(root, vault, written):
-    """Whether the vault's write log holds this exact line. The server gives a line to
-    the earliest write that claims it, so a line that was written once, removed by hand
-    and written again would be served with the first write's id and read-set."""
+def logged(root, vault):
+    """Every line the vault's write log says was written, as the server reads the log
+    (`log_files` and `entry_of` in src/vault/writelog.rs): the regular `.jsonl` files of
+    the directories under `.exograph/writes`, a JSON value a line. None when something
+    there is not what the server keeps (a link, a file where it keeps a directory, a
+    file that cannot be read): the server may then refuse the write, after it has
+    created the author record."""
     held = directory_of(root, "vaults", *vault.split("/"))
     for name in (".exograph", "writes"):
         if held is not None and listed(held, name) is None:
-            return False  # No log yet.
+            return set()  # No log yet.
         held = held and directory_of(held, name)
     if held is None:
-        return True  # No vault, or a link or a file where the server keeps a directory.
-    forms = {json.dumps(written, ensure_ascii=flag)[1:-1].encode() for flag in (True, False)}
+        return None
+    lines = set()
     try:
         with os.scandir(held) as months:
-            for month in [entry for entry in months if entry.is_dir(follow_symlinks=False)]:
+            for month in list(months):
+                if month.is_symlink() or not month.is_dir(follow_symlinks=False):
+                    return None
                 with os.scandir(month.path) as files:
-                    for file in files:
-                        if any(form in read_file(file) for form in forms):
-                            return True
+                    for file in list(files):
+                        if file.is_symlink() or not file.is_file(follow_symlinks=False):
+                            return None
+                        if not file.name.endswith(".jsonl"):
+                            continue
+                        for entry in read_file(file).split(b"\n"):
+                            try:
+                                entry = json.loads(entry)
+                            except ValueError:
+                                continue  # The server takes no such line as a write.
+                            wrote = entry.get("lines") if isinstance(entry, dict) else None
+                            lines.update(line for line in wrote if isinstance(line, str)
+                                         ) if isinstance(wrote, list) else None
     except OSError:
-        return True
-    return False
+        return None
+    return lines
 
 
 def tokens_in(what, value):
@@ -617,6 +637,11 @@ def preview(root, draft):
             "a line of category supersedes replaces the line it points at, and these "
             f"words point at no line of {vault}: point at the team's line "
             "([[path of the note#^line id]]), or choose another category")
+    for pointed, kind in pointed_at if category == "supersedes" else []:
+        if kind not in (*SHARED, "superseded"):
+            result.blocks.append(
+                f"the line {pointed} these words would replace is of category {kind}: "
+                "this prototype corrects a decision, a rule, or a correction of one")
     where = draft.where.strip(SPACE) if draft.where is not None else None
     result.blocks += check_where(where)
     dated = {} if draft.date is None else {"date": draft.date}
@@ -629,7 +654,7 @@ def preview(root, draft):
         result.blocks.append(
             "the client's name is not one this prototype is sure the server keeps as "
             "typed: letters, digits, spaces and . _ / - only, at most 200 characters")
-    result.blocks += check_record(root, vault, author)
+    result.blocks += check_record(root, vault, author, team_notes)
     if result.blocks:
         return result
 
@@ -646,12 +671,18 @@ def preview(root, draft):
     # A line the vault already holds, or already points at, would be the same line to
     # every pointer (contract 4.4): shared again, it has whatever was said about it.
     body, pointer = written[2:].encode(), b"#^" + line_id(written).encode()
-    if (any(body in data or pointer in data for data in team_notes.values())
-            or logged(root, vault, written)):
+    before = logged(root, vault)
+    if before is None:
+        result.blocks.append(
+            f"what {vault} holds under .exograph/writes is not the write log the server "
+            "keeps (a link, or something that is no directory or file): the server may "
+            "refuse the write")
+    elif any(body in data or pointer in data for data in team_notes.values()) or written in before:
         result.blocks.append(
             f"{vault} already holds this exact line, in a note or in its write log, or a "
             "pointer at its id: written again it would be one line with the first, with "
-            "whatever has been said about it and with the first write's id")
+            "whatever has been said about it, and the server may take it for the earlier "
+            "write")
     if size > MAX_LINE_BYTES:
         result.blocks.append(f"the line would be {size} bytes long: a line is at most "
                              f"{MAX_LINE_BYTES}")
