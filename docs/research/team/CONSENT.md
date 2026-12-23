@@ -1,0 +1,91 @@
+# Consent form (template)
+
+> **For the owner, remove before use.** This is a template, not legal advice. Fill in every
+> [bracket], and check it against the law where you and the team are, and against what
+> the team's employer allows. It may not be sent before the approvals in
+> [`README.md`](README.md) are given. One form for each person: nobody signs for a team.
+
+## A pilot of Exograph with your team
+
+**Who is asking.** [Name], [organisation or "an independent project"], [email]. The
+supervisor of the pilot is [name]. The server is run by [name of the host], on [machine,
+and whose it is].
+
+**Why.** To see whether a team goes on using Exograph, an open-source program that keeps
+notes for AI assistants and shares some of them between colleagues, and whether the
+notes carry the right names. We are testing the program, not you, and not your team.
+
+**What you will do.** For four weeks: one session of 60 minutes with your team, up to
+three shorter ones of 30 to 45 minutes if you take part in an exercise, ten minutes a
+week alone with the supervisor, and about ten minutes a week with your team looking at
+15 lines the team wrote. Then four weeks in which nobody asks you anything, and ten
+minutes at the end. In between you use Exograph in your work as much or as little as you
+like. You connect it to your assistant with a token that is yours alone. It has not
+reached a stable release, and the shared server is a preview that no team has used
+before.
+
+**What to know first.** These are how the program works today.
+
+- **A write is private unless you say otherwise.** It goes to a vault only you can be
+  answered from. It goes to your team's vault when you or your assistant name it.
+- **The person who runs the server can read everything on it**, your private vault
+  included, and so can anyone with administrator access to that machine. The program's
+  access rules decide what it answers to your colleagues; they do not lock the files.
+- **What you share stays.** A line in the team's vault stays there under your name if you
+  leave the pilot or the team. It can be replaced by a newer line, and both stay
+  readable. Nothing can be erased from a vault's history.
+- **Your assistant sends what it reads to the company that runs it**, under your own
+  account and terms: your notes, and your colleagues' shared notes that it looks up.
+  Theirs do the same with yours.
+- **Your assistant may also keep things in a memory of its own.** We will show you where
+  to find and delete that.
+- Use nothing in the memory that [your employer] has not allowed there, and write no
+  personal information about anyone.
+- Do not give your token to anyone. A line written with it carries your name.
+
+**What we keep, and who sees what.**
+
+- *The supervisor* sees counts under a code such as M04, not your name: on which days
+  something was written for you, how many writes, how many to the team; your answers to
+  the weekly questions; and for the sampled lines only whether you judged their record
+  right. The supervisor never sees the server, a note or a token, except what you choose
+  to show on your screen.
+- *Your team* sees what you write to the team's vault, with your name, the assistant
+  that wrote it and when, and what that session had looked up before. Once a week the
+  team looks together at 15 lines from the team's vault, and you say whether those
+  written for you carry the right names.
+- *The host* can see the above and the files.
+
+The sheets are kept at [place], can be opened by [people], and are deleted by [date].
+The list that links your name to your code is kept apart and deleted by [date]. Backups
+of the server are kept at [place] by [the host] and deleted by [date]. A recording is
+made only if you agree below.
+
+**What we publish.** Counts and findings, with no name and no employer. In a team of
+your size, someone who knows the team might still guess who did what. Your words are
+quoted only if you agree below.
+
+**Your choice.** Taking part is voluntary, and it is your decision alone: your lead and
+your colleagues are not told who declined. You may skip any session or question, or
+leave at any time, without a reason and without losing [payment, or "anything"]. If you
+leave:
+
+- your access ends the same day, and your tokens are cancelled;
+- you are given a copy of your private vault if you want one, and it is removed from the
+  server; copies in backups last until [date];
+- what you wrote to the team's vault stays, under your name;
+- until [date, before results are combined] you can ask us to delete the answers and
+  counts we hold about you; after that, your part cannot be taken out of the totals.
+
+**Payment.** [Amount and when, or "None".]
+
+**Questions or complaints.** [Contact], or [someone outside the pilot and outside your
+reporting line].
+
+Please tick what you agree to. Only the first is needed to take part.
+
+- [ ] I am 18 or over, I have read this, my questions were answered, and I agree to take part.
+- [ ] You may record the screen and sound of sessions I am in.
+- [ ] You may quote my words without my name.
+
+Name: ______________________  Signature: ______________________  Date: ____________

@@ -225,6 +225,22 @@ Nothing above says whether a person gets through setup or comes back the next da
 `docs/research/first-use/` is the kit for a pilot with ten engineers: task cards, scoring,
 blank sheets and a rule for choosing the top blockers. It has not been run with anyone.
 
+## A team, with people
+
+Nor does anything above say whether colleagues go on sharing a memory once nobody asks
+them to. `docs/research/team/` is the kit for a pilot with one engineering team on a
+hosted server: a checklist for the host, the supervisor's guide, how repeat use and
+attribution errors are counted, and blank sheets. It has not been run with anyone. Its
+rehearsal is a script that plays membership, handoff, departure and recovery against a
+local hosted server with invented people. No model, no network, a few seconds:
+
+```sh
+python3 docs/research/team/rehearsal/run.py --binary rattle/rust/target/debug/exograph
+```
+
+`docs/research/team/rehearsal/README.md` has what the run showed and what it could not.
+CI does not run it.
+
 ## Comparison set 2: a generated organisation
 
 `eval/compare/` scores systems with one agent loop (stage 3 in

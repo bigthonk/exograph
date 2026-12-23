@@ -1,0 +1,472 @@
+"""Check the pilot's counting script on vaults written here by hand: no server, no binary.
+
+    python3 docs/research/team/measure_test.py
+"""
+
+import contextlib
+import csv
+import datetime
+import io
+import json
+import os
+import tempfile
+import unittest
+
+import measure
+
+START = datetime.date(2027, 3, 1)       # a Monday
+CONTRACT_LINE = ("- [decision] Price lookups go through code://github.com/acme/payments/src/"
+                 "price.rs#PricingClient.price@4f2a9c0d1e5b7a8c9d0e1f2a3b4c5d6e7f8a9b0c "
+                 "#inferred (by:claude-code@015ee0e9 2026-11-30) "
+                 "src:[[Pricing review 2026-11-28]] @m4 (2026-11-28)")
+
+
+class Root:
+    """A root built file by file, the way contract 4, 5 and 7 lay it out."""
+
+    def __init__(self, folder):
+        self.dir = folder
+        self.orders, self.sums = {}, {}
+        os.makedirs(os.path.join(folder, "vaults"))
+
+    def path(self, vault, *parts):
+        return os.path.join(self.dir, "vaults", *vault.split("/"), *parts)
+
+    def author(self, vault, ident, chain, trust="credential", kind=None, owners=""):
+        os.makedirs(self.path(vault, ".exograph", "authors"), exist_ok=True)
+        kind = kind or ("human" if len(chain) == 1 and chain[0].startswith("person:") else "ai")
+        fields = ["---", "type: author", f"id: {ident}", f"kind: {kind}", f"actor: {chain[-1]}",
+                  "chain: " + " > ".join(chain)]
+        fields += [f"owners: {owners}"] if owners else []
+        fields += [f"identity_trust: {trust}", "created: 2027-03-01", "---", ""]
+        with open(self.path(vault, ".exograph", "authors", ident + ".md"), "w") as file:
+            file.write("\n".join(fields))
+
+    def line(self, text, name, ident, tag="#stated"):
+        return (f"- [decision] {text} {tag} (by:{name}@{ident} 2027-03-01) "
+                "(unsourced - owner fiat, x)")
+
+    def log(self, vault, session, entry):
+        folder = self.path(vault, ".exograph", "writes", "2027-03")
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, session + ".jsonl"), "a") as file:
+            file.write((entry if isinstance(entry, str) else json.dumps(entry)) + "\n")
+
+    def write(self, vault, note, text, author, when, session="aaaaaaaaaaaa", name="x",
+              served=(), lands=True, tag="#stated"):
+        """One write: the log entry, and the line in the note unless `lands` is false.
+        Returns the entry; its `after` stands for the note's checksum from then on."""
+        line = self.line(text, name, author, tag)
+        order = self.orders[vault] = self.orders.get(vault, 0) + 1
+        before = self.sums.get((vault, note))
+        entry = {"v": 1, "id": f"{session}.{order}", "order": order, "time": when + "Z",
+                 "session": session, "author": author, "vault": vault, "note": note,
+                 "before": before, "after": f"sha256:{vault}/{note}/{order}", "lines": [line],
+                 "served": {"code": [], "commits": [], "notes": list(served), "tools": {}}}
+        self.log(vault, session, entry)
+        if lands:
+            self.sums[(vault, note)] = entry["after"]
+            self.append(vault, note, line)
+        return entry
+
+    def append(self, vault, note, line):
+        path = self.path(vault, *note.split("/"))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a") as file:
+            file.write(line + "\n")
+
+
+def served(vault, entry):
+    return {"vault": vault, "path": entry["note"], "checksum": entry["after"]}
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        self.root = Root(holder.name)
+        self.root.author("team/harbour", "aaaaaaa1", ["person:mina"])
+        self.root.author("team/harbour", "bbbbbbb1", ["person:tomas", "agent:harbour-bot"],
+                         owners="agent:harbour-bot=team:harbour")
+        self.root.author("person/tomas", "bbbbbbb2", ["person:tomas"])
+        self.root.author("org", "ccccccc1", ["agent:harbour-bot"])
+
+    def use(self, weeks=4, codes=None, session_days=()):
+        return measure.use(self.root.dir, START, weeks, codes, session_days)
+
+    def rows(self, **kwargs):
+        return {(row["who"], row["week"]): (row["write_days"], row["writes"],
+                                            row["shared_writes"], row["colleague_reads"])
+                for row in self.use(**kwargs)["rows"]}
+
+
+class Use(Case):
+    def test_days_weeks_and_vault_kinds(self):
+        write = self.root.write
+        write("team/harbour", "a.md", "one", "aaaaaaa1", "2027-03-01T09:00:00")
+        write("team/harbour", "a.md", "two", "aaaaaaa1", "2027-03-01T23:59:59")
+        write("team/harbour", "a.md", "three", "aaaaaaa1", "2027-03-02T00:00:00")
+        write("team/harbour", "a.md", "four", "aaaaaaa1", "2027-03-08T00:00:00")
+        write("team/harbour", "b.md", "five", "bbbbbbb1", "2027-03-07T23:59:59")
+        write("person/tomas", "c.md", "six", "bbbbbbb2", "2027-03-28T23:59:59")
+        self.assertEqual(self.rows(), {("person:mina", 1): (2, 3, 3, 0),
+                                       ("person:mina", 2): (1, 1, 1, 0),
+                                       ("person:tomas", 1): (1, 1, 1, 0),
+                                       ("person:tomas", 4): (1, 1, 0, 0)})
+
+    def test_what_is_not_counted(self):
+        write = self.root.write
+        write("team/harbour", "a.md", "kept", "aaaaaaa1", "2027-03-01T09:00:00")
+        write("team/harbour", "a.md", "never landed", "aaaaaaa1", "2027-03-01T09:01:00",
+              lands=False)
+        write("team/harbour", "a.md", "at the kick-off", "aaaaaaa1", "2027-03-03T00:00:00")
+        write("team/harbour", "a.md", "that evening", "aaaaaaa1", "2027-03-03T23:59:59")
+        write("team/harbour", "a.md", "the day before", "aaaaaaa1", "2027-02-28T23:59:59")
+        write("team/harbour", "a.md", "the day after", "aaaaaaa1", "2027-03-29T00:00:00")
+        write("team/harbour", "a.md", "nobody", "dddddddd", "2027-03-01T09:03:00")
+        self.root.log("team/harbour", "aaaaaaaaaaaa", "{not json")
+        self.root.log("team/harbour", "aaaaaaaaaaaa", {"v": 1, "id": "x.1", "note": "a.md"})
+        self.root.log("team/harbour", "aaaaaaaaaaaa", [1, 2])
+        kick_off = {datetime.date(2027, 3, 3)}
+        result = self.use(session_days=kick_off)
+        self.assertEqual(self.rows(session_days=kick_off), {("person:mina", 1): (1, 1, 1, 0)})
+        self.assertEqual(result["skipped"], {"abandoned": 1, "damaged": 3, "unknown_author": 1,
+                                             "outside": 2, "session_day": 2})
+        self.assertEqual(result["session_days"], ["2027-03-03"])
+        self.assertEqual(self.rows(), {("person:mina", 1): (2, 3, 3, 0)})
+
+    def test_an_entry_with_a_field_of_the_wrong_type_is_damaged_not_a_crash(self):
+        good = self.root.write("team/harbour", "a.md", "kept", "aaaaaaa1", "2027-03-01T09:00:00",
+                               served={"not": "a list"})
+        for change in ({"order": "7"}, {"order": True}, {"author": ["aaaaaaa1"]},
+                       {"before": {"a": 1}}, {"after": 5}, {"lines": ["x", 1]},
+                       {"time": "2027-03-01 09:00"}, {"time": None}, {"id": 3}, {"note": None}):
+            self.root.log("team/harbour", "aaaaaaaaaaaa", dict(good, **change))
+        self.root.log("team/harbour", "aaaaaaaaaaaa", dict(good, id="x.2", order=2, served=[1]))
+        self.root.log("team/harbour", "aaaaaaaaaaaa", dict(good, id="x.3", order=3, served={
+            "notes": [{"vault": "team/harbour", "path": 4, "checksum": None}, 7]}))
+        self.root.log("team/harbour", "aaaaaaaaaaaa", {"v": 1, "write": good["id"],
+                                                         "notes": [3, {"path": ["a"]}]})
+        result = self.use()
+        self.assertEqual(result["skipped"]["damaged"], 10)
+        # The three well-formed entries have the same note, checksums and lines: one write.
+        self.assertEqual((self.rows(), result["skipped"]["abandoned"]),
+                         ({("person:mina", 1): (1, 1, 1, 0)}, 2))
+
+    def test_a_retry_with_the_same_lines_counts_once(self):
+        first = self.root.write("team/harbour", "a.md", "once", "aaaaaaa1",
+                                "2027-03-01T09:00:00", lands=False)
+        again = dict(first, id="bbbbbbbbbbbb.1", order=2, session="bbbbbbbbbbbb",
+                     time="2027-03-02T09:00:00Z")
+        self.root.log("team/harbour", "bbbbbbbbbbbb", again)
+        self.root.append("team/harbour", "a.md", first["lines"][0])
+        self.assertEqual(self.rows(), {("person:mina", 1): (1, 1, 1, 0)})
+        self.assertEqual(self.use()["skipped"]["abandoned"], 1)
+
+    def test_a_colleagues_line_in_what_the_session_was_served(self):
+        write = self.root.write
+        mine = write("team/harbour", "a.md", "Mina's", "aaaaaaa1", "2027-03-01T09:00:00")
+        # Tomas was served the note as Mina left it, and wrote in his own vault.
+        write("person/tomas", "c.md", "after reading Mina", "bbbbbbb2", "2027-03-02T09:00:00",
+              served=[served("team/harbour", mine)])
+        # Mina was served her own lines only: no colleague.
+        write("team/harbour", "a.md", "Mina again", "aaaaaaa1", "2027-03-02T10:00:00",
+              served=[served("team/harbour", mine)])
+        result = self.use()
+        self.assertEqual(self.rows(), {("person:mina", 1): (2, 2, 2, 0),
+                                       ("person:tomas", 1): (1, 1, 0, 1)})
+        self.assertEqual(result["pairs"], [{"reader": "person:tomas", "author": "person:mina",
+                                            "writes": 1}])
+
+    def test_the_note_is_taken_as_it_was_served(self):
+        write = self.root.write
+        own = write("team/harbour", "b.md", "Tomas first", "bbbbbbb1", "2027-03-01T09:00:00")
+        write("team/harbour", "b.md", "Mina later", "aaaaaaa1", "2027-03-01T10:00:00")
+        # Served before Mina's line was there, written after it: not a read of hers.
+        write("person/tomas", "c.md", "from my own note", "bbbbbbb2", "2027-03-01T11:00:00",
+              served=[served("team/harbour", own)])
+        self.assertEqual(self.rows()[("person:tomas", 1)], (1, 2, 1, 0))
+
+    def test_private_notes_and_unknown_states_are_no_colleague_read(self):
+        write = self.root.write
+        private = write("person/tomas", "c.md", "Tomas's own", "bbbbbbb2", "2027-03-01T09:00:00")
+        write("team/harbour", "a.md", "Mina's", "aaaaaaa1", "2027-03-01T10:00:00", served=[
+            served("person/tomas", private),
+            {"vault": "team/harbour", "path": "a.md", "checksum": "sha256:never-logged"},
+            {"vault": "team/gone", "path": "a.md", "checksum": "sha256:x"}, "damaged"])
+        self.assertEqual(self.rows()[("person:mina", 1)], (1, 1, 1, 0))
+
+    def test_a_line_from_a_session_day_still_counts_as_a_colleagues_when_read_later(self):
+        write = self.root.write
+        seeded = write("team/harbour", "a.md", "at the kick-off", "aaaaaaa1", "2027-03-01T10:00:00")
+        write("person/tomas", "c.md", "the day after", "bbbbbbb2", "2027-03-02T09:00:00",
+              served=[served("team/harbour", seeded)])
+        kick_off = {datetime.date(2027, 3, 1)}
+        self.assertEqual(self.rows(session_days=kick_off), {("person:tomas", 1): (1, 1, 0, 1)})
+
+    def test_a_read_line_in_another_vault_completes_the_read_set(self):
+        write = self.root.write
+        mine = write("team/harbour", "a.md", "Mina's", "aaaaaaa1", "2027-03-01T09:00:00")
+        # The team agent wrote to `org`, whose log may not name a team note (contract 7.5):
+        # the note is named by a read line in the team vault's log instead.
+        entry = write("org", "news.md", "for everyone", "ccccccc1", "2027-03-03T09:00:00",
+                      session="cccccccccccc")
+        self.root.log("team/harbour", "cccccccccccc", {
+            "v": 1, "write": entry["id"], "time": "2027-03-03T09:00:00Z", "vault": "org",
+            "notes": [{"path": "a.md", "checksum": mine["after"], "at": 0}]})
+        result = self.use()
+        self.assertEqual(self.rows()[("agent:harbour-bot", 1)], (1, 1, 1, 1))
+        self.assertEqual(result["pairs"], [{"reader": "agent:harbour-bot",
+                                            "author": "person:mina", "writes": 1}])
+        self.assertEqual(result["skipped"]["damaged"], 0)
+
+    def test_codes_replace_names_and_give_a_row_to_everyone(self):
+        self.root.write("team/harbour", "a.md", "one", "aaaaaaa1", "2027-03-09T09:00:00")
+        codes = {"person:mina": "M01", "person:tomas": "M02"}
+        self.assertEqual(self.rows(weeks=2, codes=codes),
+                         {("M01", 1): (0, 0, 0, 0), ("M01", 2): (1, 1, 1, 0),
+                          ("M02", 1): (0, 0, 0, 0), ("M02", 2): (0, 0, 0, 0)})
+        self.assertNotIn("mina", json.dumps(self.use(codes=codes)))
+        with self.assertRaisesRegex(measure.Problem, "no row for person:mina"):
+            self.use(codes={"person:tomas": "M02"})
+
+    def test_a_codes_file(self):
+        path = os.path.join(self.root.dir, "codes.csv")
+        with open(path, "w") as file:
+            file.write("person:mina,M01\nagent:harbour-bot,A01\n")
+        self.assertEqual(measure.read_codes(path), {"person:mina": "M01",
+                                                    "agent:harbour-bot": "A01"})
+        for bad in ("mina,M01\n", "person:mina\n", "person:mina,M01\nperson:mina,M02\n",
+                    "person:mina,M01\nperson:tomas,M01\n", "person:mina, \n"):
+            with open(path, "w") as file:
+                file.write(bad)
+            with self.assertRaises(measure.Problem, msg=bad):
+                measure.read_codes(path)
+
+    def test_a_folder_that_is_no_root(self):
+        with tempfile.TemporaryDirectory() as empty:
+            with self.assertRaisesRegex(measure.Problem, "no vaults/"):
+                measure.use(empty, START, 4)
+
+
+class Census(Case):
+    def test_a_line_id_is_the_contracts(self):
+        self.assertEqual(measure.line_id(CONTRACT_LINE), "7eb7bae91f7a")
+        self.assertEqual(measure.line_id("  " + CONTRACT_LINE + "  "), "7eb7bae91f7a")
+
+    def test_each_defect_the_files_can_show(self):
+        root = self.root
+        root.author("team/harbour", "eeeeeee1", ["person:mina"], trust="local")
+        root.write("team/harbour", "a.md", "clean", "aaaaaaa1", "2027-03-01T09:00:00", name="mina")
+        root.write("team/harbour", "a.md", "through the bot", "bbbbbbb1", "2027-03-01T09:01:00",
+                   name="harbour-bot", tag="#inferred")
+        root.write("team/harbour", "a.md", "over stdio", "eeeeeee1", "2027-03-01T09:02:00",
+                   name="mina")
+        root.write("team/harbour", "a.md", "another name", "aaaaaaa1", "2027-03-01T09:03:00",
+                   name="tomas")
+        root.write("team/harbour", "a.md", "no tag", "aaaaaaa1", "2027-03-01T09:04:00",
+                   name="mina", tag="")
+        for typed in ("- [decision] typed by hand #stated",
+                      "- [decision] a stamp with no id #stated (by:mina 2027-03-01)",
+                      "- [decision] an id nobody has #hunch (by:mina@ffffffff 2027-03)",
+                      root.line("a forged stamp", "mina", "aaaaaaa1")):
+            root.append("team/harbour", "a.md", typed)
+        # None of these is an observation line of a derived note.
+        root.append("team/harbour", "a.md", "- [ ] a checkbox\n- [x] done\n- plain bullet\n"
+                    "```\n- [decision] inside a fence #stated\n```\n~~~~\n- [fact] and here\n~~~~")
+        root.append("team/harbour", "sources/raw.md", "- [decision] an immutable source #stated")
+        root.append("team/harbour", ".exograph/notes.md", "- [decision] not a note #stated")
+        root.append("team/harbour", "front.md", "---\ntitle: - [decision] in frontmatter\n---\n"
+                    + root.line("after frontmatter", "mina", "aaaaaaa1"))
+        root.append("person/tomas", "c.md", "- [decision] private, and not looked at")
+        result = measure.census(root.dir, listed=True)
+        self.assertEqual(result["counts"], {
+            "lines": 10, "clean": 2, "unstamped": 1, "no_author_id": 1, "unknown_author": 1,
+            "stamp_mismatch": 1, "unlogged": 5, "local_identity": 1, "no_provenance": 1})
+        self.assertEqual(len(result["places"]), 8)
+        self.assertEqual({key for place in result["places"] for key in place},
+                         {"vault", "line_id", "defects"})
+        only = measure.census(root.dir, wanted=["person/tomas"])
+        self.assertEqual((only["counts"]["lines"], only["counts"]["unstamped"]), (1, 1))
+        self.assertNotIn("places", only)
+        with self.assertRaisesRegex(measure.Problem, "no vault team/harbor"):
+            measure.census(root.dir, wanted=["team/harbor"])
+
+
+class Sample(Case):
+    def setUp(self):
+        super().setUp()
+        for number in range(30):
+            self.root.write("team/harbour", "a.md", f"week one, line {number}", "aaaaaaa1",
+                            "2027-03-02T09:00:00", name="mina")
+        self.root.write("team/harbour", "a.md", "week two", "bbbbbbb1", "2027-03-09T09:00:00",
+                        name="harbour-bot", tag="#inferred")
+        self.root.write("team/harbour", "a.md", "at a session", "aaaaaaa1",
+                        "2027-03-10T09:00:00")
+        self.root.write("person/tomas", "c.md", "private", "bbbbbbb2", "2027-03-09T09:00:00")
+
+    def test_the_draw_is_fixed_by_the_seed_and_the_week(self):
+        first, total = measure.sample(self.root.dir, START, 1, "pilot-a", 15)
+        again, _ = measure.sample(self.root.dir, START, 1, "pilot-a", 15)
+        other, _ = measure.sample(self.root.dir, START, 1, "pilot-b", 15)
+        self.assertEqual((len(first), total), (15, 30))
+        self.assertEqual(first, again)
+        self.assertNotEqual([row["text"] for row in first], [row["text"] for row in other])
+        self.assertEqual(len({row["text"] for row in first}), 15)
+        self.assertEqual([row["row"] for row in first], list(range(1, 16)))
+
+    def test_only_the_weeks_shared_lines_from_days_with_no_session(self):
+        session = {datetime.date(2027, 3, 10)}
+        self.assertEqual(measure.sample(self.root.dir, START, 2, "pilot-a", 15)[1], 2)
+        rows, total = measure.sample(self.root.dir, START, 2, "pilot-a", 15, None, session)
+        self.assertEqual((len(rows), total), (1, 1))
+        row = rows[0]
+        self.assertEqual(
+            (row["vault"], row["note"], row["actor"], row["chain"], row["owners"],
+             row["identity_trust"], row["kind"], row["provenance"], row["written"]),
+            ("team/harbour", "a.md", "agent:harbour-bot", "person:tomas > agent:harbour-bot",
+             "agent:harbour-bot=team:harbour", "credential", "ai", "inferred", "2027-03-09"))
+        self.assertEqual(row["line_id"], measure.line_id(row["text"]))
+        self.assertEqual(measure.sample(self.root.dir, START, 3, "pilot-a", 15), ([], 0))
+        private, _ = measure.sample(self.root.dir, START, 2, "pilot-a", 15, ["person/tomas"])
+        self.assertEqual([row["vault"] for row in private], ["person/tomas"])
+        with self.assertRaisesRegex(measure.Problem, "no vault team/other"):
+            measure.sample(self.root.dir, START, 2, "pilot-a", 15, ["team/other"])
+
+    def sheet(self, rows, columns=measure.TEAM_SHEET):
+        path = os.path.join(self.root.dir, "sheet.csv")
+        with open(path, "w", newline="") as file:
+            measure.write_sheet(rows, columns, file)
+        return path
+
+    def test_the_sheet_that_leaves_the_team(self):
+        rows, _ = measure.sample(self.root.dir, START, 2, "pilot-a", 15, None,
+                                 {datetime.date(2027, 3, 10)})
+        rows[0].update(judged_by="self", code="wrong_for", cause="client_setup",
+                       notes="Tomas says he never asked the bot")
+        stripped = measure.strip(self.sheet(rows))
+        self.assertEqual(stripped, [{
+            "series": "pilot-a", "week": "2", "row": "1", "vault_kind": "team",
+            "actor_kind": "agent", "chain_length": 2, "identity_trust": "credential",
+            "provenance": "inferred", "judged_by": "self", "code": "wrong_for",
+            "cause": "client_setup", "notes": ""}])
+        self.assertEqual(list(stripped[0]), measure.SHEET)
+        with self.assertRaisesRegex(measure.Problem, "not a team sheet"):
+            measure.strip(self.sheet(stripped, measure.SHEET))
+        self.assertEqual(measure.rate([self.sheet(stripped, measure.SHEET)])["errors"], 1)
+        with self.assertRaisesRegex(measure.Problem, "not a sample sheet: it has no column code"):
+            measure.rate([self.sheet([{"row": "1", "judged_by": "self"}], ["row", "judged_by"])])
+
+    def test_a_person_writing_directly(self):
+        rows, _ = measure.sample(self.root.dir, START, 1, "pilot-a", 1)
+        stripped = measure.strip(self.sheet(rows))[0]
+        self.assertEqual((stripped["actor_kind"], stripped["chain_length"]), ("person", 1))
+
+    def test_codes_and_causes_are_checked(self):
+        rows, _ = measure.sample(self.root.dir, START, 1, "pilot-a", 3)
+        for change, message in (({"code": "wrong"}, "not one of ok"),
+                                ({"code": "wrong_actor", "cause": "aliens"}, "not one of shared"),
+                                ({"code": "ok", "cause": "hand_edit"}, "only to an error"),
+                                ({"cause": "hand_edit"}, "only to an error"),
+                                ({"code": "ok", "judged_by": "Mina"}, "never a name")):
+            bad = [dict(rows[0], **change)] + rows[1:]
+            with self.assertRaisesRegex(measure.Problem, message):
+                measure.rate([self.sheet(bad)])
+
+    def test_the_rate_and_its_interval(self):
+        rows, _ = measure.sample(self.root.dir, START, 1, "pilot-a", 10)
+        for row, code in zip(rows, ["ok"] * 5 + ["wrong_actor", "wrong_kind", "wrong_source",
+                                                 "cannot_tell", ""]):
+            row["code"] = code
+        rows[5]["cause"] = "shared_token"
+        result = measure.rate([self.sheet(rows)])
+        self.assertEqual((result["judged"], result["errors"], result["cannot_tell"],
+                          result["not_judged"]), (8, 3, 1, 1))
+        self.assertEqual(result["interval_95"], measure.interval(3, 8))
+        self.assertEqual((result["causes"]["shared_token"], result["causes"]["unknown"]), (1, 2))
+        self.assertEqual(sum(result["codes"].values()), 9)
+
+    def test_intervals(self):
+        self.assertEqual(measure.interval(3, 10), [0.0667, 0.6525])
+        self.assertEqual(measure.interval(0, 60), [0.0, 0.0596])
+        self.assertEqual(measure.interval(60, 60), [0.9404, 1.0])
+        self.assertEqual(measure.interval(1, 1), [0.025, 1.0])
+        self.assertIsNone(measure.interval(0, 0))
+
+
+class Sheets(unittest.TestCase):
+    """The blank sheets of field/ have the columns the script and MEASURES.md give them."""
+
+    def header(self, name):
+        folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), "field")
+        with open(os.path.join(folder, name), newline="") as file:
+            rows = list(csv.reader(file))
+        self.assertEqual(len(rows), 1, f"{name} is not blank")
+        return rows[0]
+
+    def test_the_script_and_the_sheets_agree(self):
+        self.assertEqual(self.header("attribution.csv"), measure.SHEET)
+        self.assertEqual(self.header("census.csv"),
+                         ["series", "week", "lines", "clean", *measure.DEFECTS])
+        weeks = self.header("weeks.csv")
+        self.assertEqual(weeks[:7], ["series", "member", "week", "write_days", "writes",
+                                     "shared_writes", "colleague_reads"])
+        for name in ("series.csv", "members.csv", "exercises.csv", "incidents.csv"):
+            self.assertEqual(self.header(name)[0], "series")
+
+    def test_a_stripped_sheet_has_no_column_that_could_name_someone(self):
+        self.assertEqual(set(measure.SHEET) & {"vault", "note", "line_id", "write_id", "actor",
+                                               "chain", "owners", "text", "written"}, set())
+
+
+class CommandLine(Case):
+    def run_main(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = measure.main(list(argv))
+        return status, out.getvalue(), err.getvalue()
+
+    def test_each_command(self):
+        root = self.root
+        root.write("team/harbour", "a.md", "one", "aaaaaaa1", "2027-03-01T09:00:00", name="mina")
+        status, out, _ = self.run_main("use", "--root", root.dir, "--start", "2027-03-01")
+        self.assertEqual((status, json.loads(out)["rows"][0]["who"]), (0, "person:mina"))
+        self.assertEqual(json.loads(out)["weeks"], 8)
+        status, out, _ = self.run_main("use", "--root", root.dir, "--start", "2027-03-01",
+                                       "--session-day", "2027-03-01")
+        self.assertEqual((status, json.loads(out)["rows"]), (0, []))
+        status, out, _ = self.run_main("census", "--root", root.dir, "--list")
+        self.assertEqual((status, json.loads(out)["counts"]["clean"]), (0, 1))
+        status, out, err = self.run_main("sample", "--root", root.dir, "--start", "2027-03-01",
+                                         "--week", "1", "--seed", "s")
+        self.assertEqual((status, err), (0, "1 of the 1 lines written in week 1, session "
+                                            "days left out\n"))
+        self.assertEqual(next(csv.reader(io.StringIO(out))), measure.TEAM_SHEET)
+        sheet = os.path.join(root.dir, "team.csv")
+        with open(sheet, "w") as file:
+            file.write(out.replace(",,,,\n", ",self,ok,,\n"))
+        status, out, _ = self.run_main("strip", sheet)
+        self.assertEqual((status, out.splitlines()[0]), (0, ",".join(measure.SHEET)))
+        self.assertNotIn("mina", out)
+        self.assertNotIn("a.md", out)
+        status, out, _ = self.run_main("rate", sheet)
+        self.assertEqual((status, json.loads(out)["judged"]), (0, 1))
+
+    def test_what_the_caller_got_wrong(self):
+        for argv, message in (
+                (("use", "--root", self.root.dir, "--start", "1 March"), "not a day"),
+                (("use", "--root", self.root.dir, "--start", "2027-03-01", "--session-day",
+                  "Monday"), "not a day"),
+                (("use", "--root", self.root.dir, "--start", "2027-03-01", "--weeks", "0"),
+                 "--weeks is at least 1"),
+                (("sample", "--root", self.root.dir, "--start", "2027-03-01", "--week", "0",
+                  "--seed", "s"), "at least 1"),
+                (("use", "--root", os.path.join(self.root.dir, "none"), "--start",
+                  "2027-03-01"), "no vaults/")):
+            status, out, err = self.run_main(*argv)
+            self.assertEqual((status, out), (2, ""))
+            self.assertIn(message, err)
+
+
+if __name__ == "__main__":
+    unittest.main()

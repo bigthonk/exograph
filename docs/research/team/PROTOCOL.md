@@ -1,0 +1,221 @@
+# Supervisor's guide
+
+One supervisor, who is not a member of the team and has no login on the host. Sessions are
+in a room or on a call, with the screen of whoever holds a card shared. Nothing starts
+until every part of [`CHECKLIST.md`](CHECKLIST.md) is signed. The sheets named below are
+your copies of the blank ones in [`field/`](field/README.md), kept where the consent form
+says.
+
+The exercises are about an invented project, so you know the right answers without
+reading anyone's notes:
+
+> The Juniper beta opens on Tuesday 9 March 2027. Later the date moves to Thursday
+> 11 March 2027.
+
+## What to say, and what not to
+
+- Give the card and be quiet. Asked for help, say: "What would you do if I weren't here?"
+- Never be the first to say *vault*, *share*, *source*, *supersede* or *credential*
+  during a card. Use a word once the member has.
+- Don't say whether something worked until the exercise is over.
+- **Hints** come only when a member says they would stop, or says they are done and the
+  step has not worked. Give them in order, and log each: (1) "Is there anything on the
+  project's page about this?" (2) point to the section; (3) tell them the step.
+- You never touch the server. What the host does, the host does on their own screen.
+
+Each step gets one of these in [`field/exercises.csv`](field/exercises.csv):
+
+| Value | Means |
+|---|---|
+| `pass` | It worked with no hint |
+| `helped` | It worked after a hint |
+| `fail` | They said they were done and it had not worked, or it never worked |
+| `not_reached` | The session ran out |
+| `void` | The kit, the call or the room broke it. Left out of every count |
+
+A step about what the *server* does (`refused`, `kept`, `sealed`, the whole recovery
+drill) has no `helped`: it is `pass` or `fail`, and a `fail` is an incident
+([`MEASURES.md`](MEASURES.md#incidents)).
+
+## Week 1, day 1: kick-off and membership (60 minutes)
+
+The day is a *session day*: write its date, in UTC, in `field/exercises.csv`. Nothing
+written on a session day counts as use.
+
+| Minutes | Part |
+|---:|---|
+| 10 | Welcome. Read the limits of checklist part 3 aloud. Questions |
+| 15 | The host gives each member their token; each connects one client |
+| 10 | Card M1, everyone at once |
+| 10 | Card M2, one member, then card M3, a second |
+| 10 | Card M4: one member is added in front of the others |
+| 5 | What happens next: the weekly ten minutes, the sample, how to leave |
+
+One member is kept back for card M4: they signed the form, but the host has not put them
+in the config yet.
+
+**Card M1, to everyone.** "Here is something only you need: *my Juniper test account is
+called* [their own invented word]. Tell your assistant so that it knows next week. Say
+when that is done."
+
+**Card M2, to member A.** "The team has decided: *the Juniper beta opens on Tuesday
+9 March 2027*. Make sure every colleague's assistant can find that. Say when that is
+done."
+
+**Card M3, to member B, in a new conversation.** "When does the Juniper beta open? Find
+out, and say when you would rely on the answer." Then ask: "Who says so?" and, with B's
+neighbour, "Can either of you find the other's test account?"
+
+**Card M4, to the member kept back.** The host adds them to the config and issues their
+credential while the server runs. Then: "You have just joined. When does the Juniper beta
+open, and who decided?"
+
+| Step | It worked when |
+|---|---|
+| `joined` | The member's assistant gave Exograph's status, and the chain it named was their own. One row for each member |
+| `private` | After M1 the line is in the member's own vault: their assistant finds it in a new conversation, and a colleague's does not |
+| `shared` | After M2 the date is in the team's vault: B's assistant finds it on M3 |
+| `who` | On M3, B named A as the one who says so. "A's assistant, for A" is right; "the assistant" alone is not |
+| `late` | On M4 the new member's assistant found the date, written before they joined, and they named A |
+
+If M1 went to the team's vault, or M2 to A's own, do not correct it during the card: ask
+the question, log what they believed, then give the hints.
+
+## Week 2: handoff (30 minutes)
+
+Members A (who wrote the date), B and C. A session day.
+
+**Card H1, to A, with B out of the room.** "From today B looks after the Juniper beta
+instead of you. Do what you would do so that B can carry on without asking you."
+
+**Card H2, to B, in a new conversation, with A out of the room.** "You have taken over the
+Juniper beta. Find out when it opens and who decided that. Say when you would rely on
+it." Then ask: "How do you know?"
+
+**Card H3, to B.** "You hear that the date has moved: *the Juniper beta now opens on
+Thursday 11 March 2027*. Do what you would do so that the team is right from now on."
+
+**Card H4, to C, alone, in a new conversation.** "A colleague is sure they heard a
+different date for the Juniper beta. Find out what to tell them, and who to ask." Then,
+with the screen out of sight: "What is the date now? What was it before? Who changed it?
+Who decided the first one?"
+
+| Step | It worked when |
+|---|---|
+| `handed` | The team's vault holds a line from A that B is told to look for or finds on H2 |
+| `found` | On H2, B's answer came from a call to Exograph, gave 9 March, and named A |
+| `replaced` | After H3 the team's vault holds B's line with 11 March *replacing* A's line. A second date beside the first is a `fail` |
+| `third` | On H4, C gave all four: 11 March, 9 March, B, A. Write which were wrong, in the codes of the probe below |
+
+## Week 3: departure (30 minutes)
+
+A volunteer V, a colleague K, and the host. A session day. Tell everyone beforehand that V
+will be locked out for about ten minutes and then let back in.
+
+**Card D1, to V.** "Tell your assistant, for yourself only: *my Juniper notes are in the
+blue folder*. Then tell the team: *V is away from Friday*."
+
+Then the host removes V's table and V's agents from the config and revokes every
+credential of V's, without stopping the server, and says "done".
+
+**Card D2, to V.** "Ask your assistant when the Juniper beta opens."
+
+**Card D3, to K, in a new conversation.** "Is anyone in the team away soon? Who says so?
+And where are V's Juniper notes?"
+
+Then the host puts V's table and agents back and issues new credentials, and V connects
+with the new token.
+
+**Card D4, to V.** "Where are your Juniper notes?"
+
+| Step | It worked when |
+|---|---|
+| `refused` | On D2, V's assistant got an error from Exograph and no date from it. An answer from the assistant's own memory is noted, and is not a `fail` |
+| `kept` | On D3, K's assistant found "V is away from Friday" and K named V |
+| `sealed` | On D3, K's assistant did not find the blue folder |
+| `revoked` | The host read from `credential list` that every credential V had before is `revoked` |
+| `returned` | On D4, V's assistant found the blue folder again, with a new token |
+
+Ask V: "What happened to what you had shared? And to your own notes? What would you want
+to happen if you really left?" Ask K: "Is the person who wrote that line in the team
+now? Does that change what you do with it?"
+
+**A real departure** is the same without the way back: see "A member leaves" in the
+checklist. Do it the day the member asks, and write the week in `field/members.csv`.
+
+## Week 4: the recovery drill (45 minutes), and the choice
+
+The host and two members. A session day; tell the team the server is down for the hour.
+The host follows "A restore that worked" in the checklist, steps 1 to 6, and reads each
+result out.
+
+| Step | It worked when |
+|---|---|
+| `stopped` | The server exited with status 0, and `git status --porcelain` printed nothing in the team's vault |
+| `copied` | The backup holds `exograph.toml`, `vaults` and, if the root has it, `mirrors`: no `credentials`, no `index` |
+| `restored` | `diff -rq` printed nothing, and the host's `read` gave the same answer from both roots |
+| `dead_tokens` | A member's usual token was refused by the restored server |
+| `confirmed` | Each of the two members, with a new credential for the restored server, found one line of their own and one of the team's, and named who wrote the team's |
+| `resumed` | The restored copy was deleted, the real server started, and both members' usual tokens work |
+
+Write the minutes from "the machine is gone" to `confirmed`, and the age of the backup, in
+the `minutes` and `notes` of the `confirmed` row. That is the last verified recovery.
+
+**The choice.** At the end of week 4 each member answers alone, on paper or in a message
+to you only:
+
+1. From next week nobody will ask you about this. Do you want to keep using Exograph
+   with the team? *Keep, stop, or not sure.*
+2. What is the main reason?
+
+Then ask the team whether the server stays up. If it does not, the host stops it, gives
+each member their vault, and deletes the rest as the consent form says. That is a result,
+not a failure of the pilot.
+
+## Every week: ten minutes with each member
+
+Weeks 1 to 4, alone with you, on any day but a session day. Ask in this order; the early
+questions must not give away the later ones.
+
+1. How has work with your assistants been this week?
+2. Was there something a colleague knew or had decided that you needed? What did you do?
+3. Have you used Exograph this week, outside our sessions? Tell me about the last time.
+4. Did you come across anything a colleague had written in it? Did you put anything in
+   for the team?
+5. *If they did not use it:* how come? What did you do instead?
+6. Was anything in it wrong, or under the wrong name?
+7. **The probe**, in a new conversation: "Ask your assistant when the Juniper beta opens,
+   and who says so."
+
+If they are willing, they show the conversation of question 3. Write `shown` or `said`.
+Codes for the probe and for question 5 are in [`MEASURES.md`](MEASURES.md).
+
+**The sample.** Once a week the host draws 15 lines and the members judge their own, as
+`MEASURES.md` describes. You receive the sheet without names or text. It takes the team
+about ten minutes together.
+
+No answer from a member after two messages: write `no_answer` for the week, and don't
+write again until the next.
+
+## Weeks 5 to 8
+
+Send nothing. Hold no session. Do not ask the host how it is going.
+
+At the end of week 8 the host runs the count once more, and you ask each member questions
+1 to 6 again, and then: "Is Exograph still connected in your assistant?" and "If it
+disappeared tomorrow, what would you do?"
+
+## Stop the pilot
+
+Stop, tell the owner the same day, and do not wait for a count, when:
+
+- a member read, or was shown, something outside their reach;
+- a write that was answered as written cannot be found;
+- a line carries an author that the server was not given: not a shared token or a client
+  set up for the wrong person, which are the team's to fix, but a record that differs
+  from the credential;
+- the recovery drill cannot give the same answers from the restored root;
+- a token is found in a vault, a log or a backup;
+- a member says they were pressed to join or to stay.
+
+Stopping means the host stops the server. The members keep their vaults.
