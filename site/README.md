@@ -23,7 +23,7 @@ Then open <http://127.0.0.1:8000/>.
 ## Checks
 
 From `rattle/rust`, run `cargo test --locked -p exograph --test site` to check
-the page without a network or a browser.
+the page without a network or a browser. The tests verify that
 
 - the lines it prints are the ones the program writes for the demo's story
   (`demo/memory/replay-v1.json`), with Claude Code in place of Scout, Cursor in place of

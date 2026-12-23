@@ -6,8 +6,8 @@ binary `exograph`, is the crate `exograph`. Ported from the reference's `src/mai
 duties `exo_mcp` leaves to the binary (`fit_answer` from `src/mcp/support.rs`,
 `without_root_paths` from `src/mcp/mod.rs`, the serve functions of `src/mcp/server.rs`
 and `src/mcp/http.rs`) and `status` (`src/mcp/tools/status.rs`) for a root that has no
-index. Depends on `exo_access`, `exo_config`, `exo_hash`, `exo_http`, `exo_json`, `exo_mcp`, `exo_vault` and
-`exo_write`; not on `exo_notes` or `exo_history`. Std only.
+index. Depends on `exo_access`, `exo_config`, `exo_hash`, `exo_http`, `exo_json`,
+`exo_mcp`, `exo_vault` and `exo_write`. Std only.
 
 ## State
 
@@ -325,6 +325,9 @@ which the skeleton never is.
     initializes the vault with `exo_write::GitSkeleton`. With no Git executable
     the demo still works, where the later original would fail. The tool-less
     skeleton reports the missing tool and removes its temporary root.
+    The command itself is checked by `exograph/tests/demo.rs`. A tool panic
+    runs cleanup in Cargo builds that unwind. Rattle aborts on a panic,
+    which can leave the temporary vault behind.
 
 ## std APIs
 

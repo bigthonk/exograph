@@ -79,7 +79,7 @@
   },
   "exo_cli/17": {
    "kind": "deliberate",
-   "what": "Help includes the offline demo added after legacy-rust-final and clarifies which commands use the default root. The rewrite can run the demo without a Git executable because note_append initializes the vault in process."
+   "what": "Help includes the offline demo added after legacy-rust-final and clarifies which commands use the default root. The tag rejects demo as unknown. The rewrite can run it without a Git executable because note_append initializes the vault in process. The help fixture covers usage and exograph/tests/demo.rs checks the command."
   },
   "exo_mcp/1": {
    "kind": "deliberate",

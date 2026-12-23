@@ -42,8 +42,9 @@ nothing was lost.
   which is an introduction for users of the distributed binary. Its binary comparison
   checks the precise difference in help.
 - Before retiring the original (#352), run `cargo test --locked --release -p exograph
-  --test demo --test site` in `rattle/rust`. These tests exercise the installed command
-  and the website story without the original binary. Keep them with the product when
+  --test demo --test site` and `cargo test --locked --release -p exo_cli -p exo_tools
+  --lib` in `rattle/rust`. Keep both in CI at the switch. They check the command,
+  website story, cold reader and cleanup without the original binary. Keep them with the product when
   moving the workspace and adjust the paths to the shared fixtures and site.
   The site checks the Cargo install instructions against the published package
   in the root `Cargo.toml`. When the rewrite becomes that package, point the

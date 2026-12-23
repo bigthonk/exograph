@@ -67,7 +67,13 @@ fn a_new_session_recovers_the_launch_and_the_control_changes_the_answer() {
         .as_object_mut()
         .unwrap()
         .insert("answer", answers["handoff"].clone());
-    let run = |args: &[&str]| exo_json::parse(&demo(args, true, 0)).unwrap();
+    let run = |args: &[&str]| {
+        let output = demo(args, true, 0);
+        let mut value = exo_json::parse(&output).unwrap();
+        value.sort_all_keys();
+        assert_eq!(output, format!("{}\n", exo_json::to_string_pretty(&value)));
+        value
+    };
 
     let switched = run(&["--json"]);
     assert_eq!(switched, expected);
@@ -100,6 +106,14 @@ fn a_new_session_recovers_the_launch_and_the_control_changes_the_answer() {
     assert_eq!(control, expected);
     assert_ne!(control["answer"]["current"], switched["answer"]["current"]);
     assert!(!control.to_string().contains("Friday"));
+    expected
+        .as_object_mut()
+        .unwrap()
+        .insert("reader", fixture["writer"].clone());
+    assert_eq!(
+        run(&["--same-client", "--without-correction", "--json"]),
+        expected
+    );
 }
 
 #[test]

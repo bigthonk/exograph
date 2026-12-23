@@ -179,7 +179,10 @@ fn mark(binary: &Path, program: Program, group: &str, why: &str, only: &str) {
                 continue;
             }
             println!("{place}: no longer differs");
-        } else if own.as_ref().is_some_and(matches) {
+        } else if own
+            .as_ref()
+            .is_some_and(|m| m.get("after_usage").is_some() && matches(m))
+        {
             // Preserve a compact help mark when it still describes the change.
             continue;
         } else {

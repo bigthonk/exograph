@@ -305,6 +305,14 @@ fn help_and_version() {
 }
 
 #[test]
+fn the_skeleton_cannot_write_the_demo() {
+    let ran = run(&["demo"]);
+    assert_eq!(ran.code, EXIT_FAILED);
+    assert_eq!(ran.out, "");
+    assert_eq!(ran.err, "exograph: the note_append tool is not built into this exograph binary yet: this build answers status and nothing else\n");
+}
+
+#[test]
 fn a_usage_error_prints_the_message_and_the_usage_and_exits_2() {
     let ran = run(&["index"]);
     assert_eq!(ran.code, EXIT_USAGE);

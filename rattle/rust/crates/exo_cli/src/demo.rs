@@ -60,7 +60,18 @@ impl<T: ToolSet> Session<T> {
             protocol_version: None,
             request_id: &RequestId::Number(0),
         };
-        exo_mcp::session::run_tool(&mut self.tools, name, &args, Some(&self.caller), &context)
+        let mut run = || {
+            exo_mcp::session::run_tool(&mut self.tools, name, &args, Some(&self.caller), &context)
+        };
+        // As in the Inspector, a tool panic ends the session. Return through
+        // cleanup on builds that can unwind. Rattle aborts on panic.
+        #[cfg(panic = "unwind")]
+        {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(&mut run))
+                .unwrap_or_else(|_| Err(ToolError::internal(&format!("tool {name} panicked"))))
+        }
+        #[cfg(not(panic = "unwind"))]
+        run()
     }
 }
 
@@ -174,9 +185,10 @@ fn event_from_line(note: &str, lines: &[Value], index: usize) -> ToolResult {
         .field_opt("unsourced", line["unsourced"].as_str());
     match line["pointers"].as_array().ok_or_else(incomplete)? {
         [] => {}
-        [p] if p["resolved"].as_bool() == Some(true)
-            && p["type"].as_str() == Some("supersedes") =>
-        {
+        [p] => {
+            if p["resolved"].as_bool() != Some(true) || p["type"].as_str() != Some("supersedes") {
+                return Err(incomplete());
+            }
             let id = text(&p["line_id"])?;
             let target = lines
                 .iter()
@@ -228,8 +240,12 @@ fn recall<S: ToolSource>(source: &S, dir: &Path, reader: &str, owner: &str) -> T
     let mut history = Vec::new();
     let mut current = None;
     let mut reason = None;
+    let mut citation = None;
     for (index, line) in lines.iter().enumerate() {
         let event = event_from_line(body, lines, index)?;
+        if citation.is_none() {
+            citation = line["sources"][0]["target"].as_str();
+        }
         if reason.is_none() && event["provenance"].as_str() == Some("inferred") {
             reason = Some(alias(index));
         }
@@ -247,10 +263,7 @@ fn recall<S: ToolSource>(source: &S, dir: &Path, reader: &str, owner: &str) -> T
         events.push(event);
     }
     let reason = reason.ok_or_else(incomplete)?;
-    let citation = events
-        .iter()
-        .find_map(|event| event["sources"][0]["title"].as_str())
-        .ok_or_else(incomplete)?;
+    let citation = citation.ok_or_else(incomplete)?;
     let read = ObjectBuilder::new()
         .field("vault", vault)
         .field("note", citation);

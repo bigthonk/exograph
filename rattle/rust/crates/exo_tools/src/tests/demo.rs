@@ -14,7 +14,10 @@ use std::sync::{Arc, Mutex};
 enum Reschedule {
     Read,
     Rebuild,
-    RefuseSearch(Arc<Mutex<PathBuf>>),
+    FailSearch {
+        root: Arc<Mutex<PathBuf>>,
+        panic: bool,
+    },
 }
 
 struct Client {
@@ -79,12 +82,15 @@ impl ToolSet for Client {
                     std::fs::remove_dir_all(store::index_dir(dir)).unwrap();
                     assert_eq!(sync::sync_vault(dir, session.config).unwrap().lines, 3);
                 }
-                Reschedule::RefuseSearch(root) => {
+                Reschedule::FailSearch { root, panic } => {
                     assert!(
                         dir.join("vaults/person/alice/projects/new-plan.md")
                             .is_file()
                     );
                     *root.lock().unwrap() = dir.to_path_buf();
+                    if *panic {
+                        panic!("interrupted search");
+                    }
                     return Some(Err(ToolError::refused("demo search refused")));
                 }
             }
@@ -111,16 +117,30 @@ fn demo(tools: Reschedule) -> (u8, String, String) {
     )
 }
 
-#[test]
-fn a_refused_search_removes_the_populated_demo_root() {
+fn failed_search(panic: bool, message: &str) {
     let root = Arc::new(Mutex::new(PathBuf::new()));
-    let (code, out, err) = demo(Reschedule::RefuseSearch(root.clone()));
+    let (code, out, err) = demo(Reschedule::FailSearch {
+        root: root.clone(),
+        panic,
+    });
     assert_eq!(code, 1);
     assert!(out.is_empty());
-    assert!(err.contains("demo search refused"), "{err}");
+    assert!(err.contains(message), "{err}");
     let dir = root.lock().unwrap();
     assert!(dir.is_absolute());
     assert!(!dir.exists());
+}
+
+#[test]
+fn a_refused_search_removes_the_populated_demo_root() {
+    failed_search(false, "demo search refused");
+}
+
+// Only the Cargo build can unwind a tool panic.
+#[cfg(panic = "unwind")]
+#[test]
+fn a_panicking_search_removes_the_populated_demo_root() {
+    failed_search(true, "tool search panicked");
 }
 
 #[test]
