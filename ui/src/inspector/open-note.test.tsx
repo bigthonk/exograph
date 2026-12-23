@@ -266,6 +266,68 @@ describe('a note left open while it is written to elsewhere', () => {
     expect(screen.queryByRole('button', { name: 'Load the rest' })).not.toBeInTheDocument();
   });
 
+  it('reads the rest on from the note shown when the refresh behind it failed, with no error', async () => {
+    const user = userEvent.setup();
+    let release: () => void = () => undefined;
+    let held = false;
+    let fail = false;
+    const span = (from: number): ReadResult => ({
+      loc: { vault: VAULT, note: NOTE, checksum: CHECKSUM, lines: [from, from] },
+      text: from === 1 ? '# Refund window\n' : 'x\n',
+      truncated: from < 3,
+      ...(from < 3 ? { next: [from + 1, from + 1] as [number, number] } : {}),
+      lines: [],
+    });
+    const client = server((args) => {
+      const from = (args['lines'] as number[] | undefined)?.[0] ?? 1;
+      if (from === 1 && fail) throw new ApiError(503, 'internal', 'The server is busy.');
+      if (from !== 2 || held) return span(from);
+      held = true;
+      return new Promise((resolve) => (release = () => resolve(span(from))));
+    });
+    const asked = () => client.calls.filter((c) => c.tool === 'read').map((c) => c.args['lines']);
+    renderApp(client, HREF);
+    await user.click(await screen.findByRole('button', { name: 'Stop' }));
+    act(() => {
+      release();
+    });
+    expect(await screen.findByText('The note goes on from line 2.')).toBeInTheDocument();
+
+    fail = true;
+    changed();
+    await waitFor(() => {
+      expect(asked()).toEqual([undefined, [2, 2], undefined]);
+    }, SOON);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByText('The note goes on from line 2.')).toBeInTheDocument();
+
+    // The person asks for the rest: it is read on from what is shown, and the failure
+    // of a reading they never asked for is not put in front of them.
+    await user.click(screen.getByRole('button', { name: 'Load the rest' }));
+    await waitFor(() => {
+      expect(asked()).toEqual([undefined, [2, 2], undefined, [2, 2], [3, 3]]);
+    });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByText('The server is busy.')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Load the rest' })).not.toBeInTheDocument();
+  });
+
+  it('is not held by an address that asks for a composer the page does not show', async () => {
+    const client = server();
+    // Replace needs a line, and the address names none: no composer opens.
+    renderApp(client, `${HREF}&compose=replace`, fakeTransport());
+    await listbox();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    client.now(() => REPLACED_READ);
+    changed();
+    await waitFor(() => {
+      expect(within(screen.getByRole('listbox')).getAllByRole('option')).toHaveLength(6);
+    }, SOON);
+  });
+
   it('reads nothing under an open composer, and once when it closes', async () => {
     const user = userEvent.setup();
     const client = server();

@@ -115,18 +115,31 @@ export function usePagedList<Q, T>(
         if (controller.signal.aborted) return;
         setSettled((prev) => {
           const same = prev?.key === askKey;
-          if (ask.mode === 'refresh' && same && ask.limit !== undefined) {
-            const tail = prev.items.slice(ask.limit);
-            // Only a full head with more after it leaves the old tail standing; a shorter
-            // answer is the whole listing now.
-            if (tail.length > 0 && result.more && result.items.length >= ask.limit) {
+          // Only a full head with more after it leaves the old rows after it standing; a
+          // shorter answer is the whole listing now.
+          if (
+            ask.mode === 'refresh' &&
+            same &&
+            ask.limit !== undefined &&
+            result.more &&
+            result.items.length >= ask.limit
+          ) {
+            const keyOf = keyOfRef.current;
+            const seen = new Set(result.items.map(keyOf));
+            // The rows shown after the last one the new head still has. A row that joined
+            // the head pushed as many out of it: they are still listed, right after it, so
+            // they stay, as do the rows beyond the limit.
+            let last = -1;
+            prev.items.forEach((item, index) => {
+              if (seen.has(keyOf(item))) last = index;
+            });
+            const tail = last < 0 ? [] : prev.items.slice(last + 1);
+            if (tail.length > 0) {
               // Only the head was read again: keep the rest, and the cursor after it.
-              const keyOf = keyOfRef.current;
-              const seen = new Set(result.items.map(keyOf));
               return {
                 ...prev,
                 n: ask.n,
-                items: [...result.items, ...tail.filter((item) => !seen.has(keyOf(item)))],
+                items: [...result.items, ...tail],
                 total: result.total,
                 cut: Boolean(result.cut) || prev.cut,
                 error: undefined,
@@ -142,7 +155,12 @@ export function usePagedList<Q, T>(
             total: result.total,
             cut: Boolean(result.cut) || (ask.mode === 'more' && same && prev.cut),
             error: undefined,
-            restarted: ask.mode === 'more' ? false : same && ask.mode === 'first' && prev.restarted,
+            // A quiet refresh is not the person's doing: the notice they may not have
+            // read yet stays.
+            restarted:
+              ask.mode === 'more'
+                ? false
+                : same && (ask.mode === 'first' || ask.quiet === true) && prev.restarted,
           };
         });
       },

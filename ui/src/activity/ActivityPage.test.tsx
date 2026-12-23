@@ -359,10 +359,13 @@ describe('agent activity left open while an agent writes', () => {
     let writes = WRITES;
     let release: (() => void) | undefined;
     const { asks } = renderActivity((_, page) => {
-      // The reading after the change waits, to see what the page shows meanwhile.
-      if (page.limit === undefined) return { items: writes, more: false };
+      // The reading after the change waits, to see what the page shows meanwhile. Like
+      // the route, it gives no more rows than it was asked for.
+      const limit = page.limit;
+      if (limit === undefined) return { items: writes, more: false };
       return new Promise((resolve) => {
-        release = () => resolve({ items: writes, more: false });
+        release = () =>
+          resolve({ items: writes.slice(0, limit), more: writes.length > limit, cursor: 'c' });
       });
     });
     await screen.findByRole('list', { name: 'Agent writes' });
@@ -389,6 +392,8 @@ describe('agent activity left open while an agent writes', () => {
       expect(rows()).toHaveLength(3);
     });
     expect(rows()[0]).toHaveTextContent('Kestrel launches on Thursday');
+    // The oldest row is not pushed behind a Load more it never had.
+    expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument();
   });
 
   it('shows no error when that reading fails, and keeps the list', async () => {

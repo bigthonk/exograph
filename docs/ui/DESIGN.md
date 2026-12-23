@@ -1179,8 +1179,10 @@ it tells the views to read again:
 
 A write does not reach the index at once (section 8.4), so the views read
 250ms, 2s, 6s and 15s after a write, and once, 250ms later, for the other
-reasons. Readings are at least a second apart (section 12). A hidden page
-reads nothing, and reads once when it is shown again.
+reasons. These readings are at least a second apart (section 12). A
+hidden page reads nothing, and reads once when it is shown again. A write
+the index takes longer than 15s to show is read at the next of these
+reasons.
 
 A reading is quiet. What the view shows stays until the answer arrives,
 there is no loading state, and a reading that fails changes nothing and
@@ -1189,14 +1191,16 @@ nothing. Selection, scroll position, filters, an open dialog and anything
 typed stay as they are. A view reads nothing again while its first
 answer is still on its way, which brings the news itself, or while it
 shows a failure: Retry stays the person's, and a `Retry-After` delay is
-kept.
+kept. A reading that comes while the view's earlier one is still on its
+way is left out, so a slow answer is not started over for as long as
+writes go on landing.
 
 | View | Read again |
 |---|---|
 | Atlas, and the welcome page of an empty memory | The overview, then each vault drawn; the selected note's lines and links. The first note ends the welcome page. |
-| Inspector | The note, as far as it was read: a note the person stopped stays stopped. A line that was replaced says so, and the new line is listed. Nothing is read under an open composer or a Resume draft that is unfolded or edited; one reading follows when they close. |
-| Search | The search shown, as many pages as were read. The field is not touched. |
-| Activity, Review | As many rows as are shown; Review's counts and its sidebar badge. The inbox reads nothing under an open composer, and once when it closes. |
+| Inspector | The note, as far as it was read: a note the person stopped stays stopped. A line that was replaced says so, and the new line is listed. Nothing is read under an open composer or a Resume draft that is unfolded or edited; one reading follows when they close. The paged lists of a line's links are not read again. |
+| Search | The search shown, as many pages as were read. The field is not touched, and the selected hit stays selected when a new hit ranks above it. |
+| Activity, Review | As many rows as are shown, up to 200; a new row joins at the top and the rows it pushes down stay. Review's counts and its sidebar badge. The inbox reads nothing under an open composer, and once when it closes. |
 | Status | The counts. |
 
 The Briefing is not read again by itself: a reading of a project is many

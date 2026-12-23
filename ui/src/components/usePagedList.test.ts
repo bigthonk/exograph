@@ -184,6 +184,100 @@ describe('usePagedList', () => {
       expect(result.current).toMatchObject({ items: [0, 1, 2], total: 3, error: undefined });
     });
 
+    it('keeps the rows a new one pushed out of the head, whole and in order', async () => {
+      const { calls, fetch } = manual();
+      const { result } = renderHook(() => usePagedList(QUERY, fetch));
+      await act(async () => {
+        calls[0]?.resolve({ items: [1, 2, 3], more: false, total: 3 });
+        await Promise.resolve();
+      });
+      act(() => {
+        result.current.refreshQuietly();
+      });
+      expect(calls[1]?.page).toEqual({ limit: 3 });
+      // A server that keeps to the limit: the new row, and the listing goes on after 2.
+      await act(async () => {
+        calls[1]?.resolve({ items: [0, 1, 2], more: true, cursor: 'c', total: 4 });
+        await Promise.resolve();
+      });
+      expect(result.current).toMatchObject({ items: [0, 1, 2, 3], total: 4, more: false });
+    });
+
+    it('leaves no hole past the limit when a row joins the head', async () => {
+      const { calls, fetch } = manual();
+      const { result } = renderHook(() => usePagedList(QUERY, fetch, { maxLimit: 3 }));
+      await act(async () => {
+        calls[0]?.resolve({ items: range(1, 4), more: true, cursor: 'c1' });
+        await Promise.resolve();
+      });
+      act(() => {
+        result.current.loadMore();
+      });
+      await act(async () => {
+        calls[1]?.resolve({ items: range(4, 7), more: true, cursor: 'c2' });
+        await Promise.resolve();
+      });
+      act(() => {
+        result.current.refreshQuietly();
+      });
+      expect(calls[2]?.page).toEqual({ limit: 3 });
+      await act(async () => {
+        calls[2]?.resolve({ items: [0, 1, 2], more: true, cursor: 'c' });
+        await Promise.resolve();
+      });
+      // Row 3 fell out of the head and is past no limit: it stays.
+      expect(result.current.items).toEqual([0, 1, 2, 3, 4, 5, 6]);
+      act(() => {
+        result.current.loadMore();
+      });
+      // More goes on after the rows that were shown.
+      expect(calls[3]?.page).toEqual({ cursor: 'c2' });
+    });
+
+    it('takes a head that shares no row with the list as the listing', async () => {
+      const { calls, result } = await shown();
+      act(() => {
+        result.current.refreshQuietly();
+      });
+      await act(async () => {
+        calls[1]?.resolve({ items: [8, 9], more: true, cursor: 'c' });
+        await Promise.resolve();
+      });
+      expect(result.current).toMatchObject({ items: [8, 9], more: true });
+    });
+
+    it('keeps the notice that the listing started over', async () => {
+      const { calls, fetch } = manual();
+      const { result } = renderHook(() => usePagedList(QUERY, fetch));
+      await act(async () => {
+        calls[0]?.resolve({ items: [1, 2], more: true, cursor: 'c1' });
+        await Promise.resolve();
+      });
+      act(() => {
+        result.current.loadMore();
+      });
+      await act(async () => {
+        calls[1]?.reject(new ApiError(400, 'cursor_expired', 'expired'));
+        await Promise.resolve();
+      });
+      await waitFor(() => {
+        expect(calls).toHaveLength(3);
+      });
+      await act(async () => {
+        calls[2]?.resolve({ items: [1, 2], more: false });
+        await Promise.resolve();
+      });
+      expect(result.current.restarted).toBe(true);
+      act(() => {
+        result.current.refreshQuietly();
+      });
+      await act(async () => {
+        calls[3]?.resolve({ items: [0, 1, 2], more: false });
+        await Promise.resolve();
+      });
+      expect(result.current).toMatchObject({ items: [0, 1, 2], restarted: true });
+    });
+
     it('shows no error when it fails, and asks again the next time', async () => {
       const { calls, result } = await shown();
       act(() => {

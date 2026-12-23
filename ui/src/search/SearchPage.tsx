@@ -53,6 +53,18 @@ export default function SearchPage() {
   // hits stay until its answer. The field and what is typed in it are not touched.
   useMemoryRefresh(search.refresh);
   const selected = Math.min(cursor, Math.max(hits.length - 1, 0));
+  // That answer may put a hit above the selected one: the selection stays on its hit,
+  // so Enter opens what the person chose. A hit that is gone leaves the place selected.
+  const [seenHits, setSeenHits] = useState({ hits, refreshes: search.refreshes });
+  if (seenHits.hits !== hits || seenHits.refreshes !== search.refreshes) {
+    setSeenHits({ hits, refreshes: search.refreshes });
+    const was = seenHits.hits[selected];
+    if (seenHits.refreshes !== search.refreshes && was) {
+      const place = JSON.stringify(was.loc);
+      const at = hits.findIndex((hit) => JSON.stringify(hit.loc) === place);
+      if (at >= 0 && at !== cursor) setCursor(at);
+    }
+  }
 
   if (params.toString() !== seenParams) {
     setSeenParams(params.toString());

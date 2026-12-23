@@ -168,6 +168,77 @@ describe('useToolQuery', () => {
     expect(result.current).toMatchObject({ loading: false, error: busy });
   });
 
+  it('lets a refresh on its way finish instead of starting it over', async () => {
+    const { result, pending } = await answered();
+    act(() => {
+      result.current.refresh();
+    });
+    await waitFor(() => {
+      expect(pending).toHaveLength(2);
+    });
+    act(() => {
+      result.current.refresh();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(pending).toHaveLength(2);
+    expect(pending[1]?.signal?.aborted).toBe(false);
+    await act(async () => {
+      pending[1]?.resolve({ hits: ['thursday', 'friday'] });
+      await Promise.resolve();
+    });
+    expect(result.current.data).toEqual({ hits: ['thursday', 'friday'] });
+    // Once it is back, the next refresh asks; so does one after a refresh that failed.
+    act(() => {
+      result.current.refresh();
+    });
+    await waitFor(() => {
+      expect(pending).toHaveLength(3);
+    });
+    await act(async () => {
+      pending[2]?.reject(new ApiError(503, 'internal', 'busy'));
+      await Promise.resolve();
+    });
+    act(() => {
+      result.current.refresh();
+    });
+    await waitFor(() => {
+      expect(pending).toHaveLength(4);
+    });
+  });
+
+  it('shows the failure of a call it did not make quietly, though the request is the same', async () => {
+    const first = deferredClient();
+    const second = deferredClient();
+    let client = first.client;
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <SessionProvider client={client}>{children}</SessionProvider>
+    );
+    const { result, rerender } = renderHook(() => useToolQuery('search', { query: 'kestrel' }), {
+      wrapper,
+    });
+    await waitFor(() => {
+      expect(first.pending).toHaveLength(1);
+    });
+    await act(async () => {
+      first.pending[0]?.resolve({ hits: ['thursday'] });
+      await Promise.resolve();
+    });
+    // Another client (a new session, say) makes the same request again.
+    client = second.client;
+    rerender();
+    await waitFor(() => {
+      expect(second.pending).toHaveLength(1);
+    });
+    const busy = new ApiError(503, 'internal', 'busy');
+    await act(async () => {
+      second.pending[0]?.reject(busy);
+      await Promise.resolve();
+    });
+    expect(result.current.error).toBe(busy);
+  });
+
   it('does not start the first call over either', async () => {
     const { client, pending } = deferredClient();
     const wrapper = ({ children }: { children: ReactNode }) => (

@@ -46,6 +46,8 @@ export interface NoteQuery {
   refresh: () => void;
 }
 
+const NO_READS: ReadResult[] = [];
+
 function argsFor(target: NoteTarget, lines?: [number, number]): ReadArgs {
   return {
     note: target.note,
@@ -135,10 +137,20 @@ export function useNote(target: NoteTarget): NoteQuery {
     setShown({ key, reads: current.reads });
   }
 
-  // The rest is read as the person asked: to the end, and in view.
+  const shownReads = shown?.key === key ? shown.reads : NO_READS;
+  // The rest is read as the person asked: to the end, and in view. A refresh still
+  // reading behind the note shown, or one that failed, gives way: the rest is read on
+  // from what is shown, and that refresh's failure was never the person's to see.
   const resume = useCallback(() => {
-    setRun((r) => (r ? { ...r, done: false, quiet: undefined } : r));
-  }, []);
+    setRun((r) => {
+      if (!r) return r;
+      const behind =
+        r.quiet !== undefined && (!r.done || r.error !== undefined) && shownReads.length > 0;
+      return behind
+        ? { ...r, reads: shownReads, error: undefined, done: false, quiet: undefined }
+        : { ...r, done: false, quiet: undefined };
+    });
+  }, [shownReads]);
   const stop = useCallback(() => {
     setRun((r) => (r ? { ...r, done: true } : r));
   }, []);
@@ -146,7 +158,6 @@ export function useNote(target: NoteTarget): NoteQuery {
     setAsked((a) => ({ generation: a.generation + 1, spans: undefined }));
   }, []);
 
-  const shownReads = shown?.key === key ? shown.reads : [];
   // Before the first full read, show the spans as they come.
   const reads = shownReads.length > 0 ? shownReads : (current?.reads ?? []);
   // A refresh still reading, or one that failed: the page is as the note shown has it.

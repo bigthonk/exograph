@@ -354,6 +354,13 @@ export function NoteInspector({
         }
       : undefined;
 
+  // A write made elsewhere while the note is open (an assistant's, say) is read in the
+  // background, so a line it replaced is not called current. Not under an open composer
+  // or a Resume draft in use: the composer reads the note itself, and a new revision
+  // clears the draft. One reading follows when they close.
+  const [resumeInUse, setResumeInUse] = useState(false);
+  useMemoryRefresh(query.refresh, request !== undefined || resumeInUse);
+
   const clearSelection = useCallback(() => {
     setSelectedNumber(undefined);
     setActiveProvisional(undefined);
@@ -441,13 +448,6 @@ export function NoteInspector({
       window.clearTimeout(stop);
     };
   }, [waiting]);
-
-  // A write made elsewhere while the note is open (an assistant's, say) is read in the
-  // background, so a line it replaced is not called current. Not under a composer or
-  // a Resume draft in use: the composer reads the note itself, and a new revision
-  // clears the draft. One reading follows when they close.
-  const [resumeInUse, setResumeInUse] = useState(false);
-  useMemoryRefresh(query.refresh, compose !== undefined || resumeInUse);
 
   // After an append, the provisional row takes the focus (spec 7).
   useEffect(() => {

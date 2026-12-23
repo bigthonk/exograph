@@ -190,8 +190,9 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
     setSession(latestEvent ? latestEvent.session : null);
   }, []);
   const opened = useRef(false);
-  // The stream has been open before: opening again may follow events nobody received.
-  const openedBefore = useRef(false);
+  // The stream was lost since it last opened: opening again may follow events nobody
+  // received. (A source opens twice at the start, after the history and with the stream.)
+  const lostSince = useRef(false);
   const seen = useRef(new Set<string>());
   const lastSpoken = useRef(0);
   const replayTimer = useRef<number | null>(null);
@@ -215,10 +216,10 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
         onOpen: () => {
           if (!cancelled) {
             opened.current = true;
-            // A stream that opens again resumes where it stopped when it can; a write it
-            // could not resume over is read by looking again (changes.ts).
-            if (openedBefore.current) publishMemoryChange('look');
-            openedBefore.current = true;
+            // A lost stream that opens again resumes where it stopped when it can; a
+            // write it could not resume over is read by looking again (changes.ts).
+            if (lostSince.current) publishMemoryChange('look');
+            lostSince.current = false;
             setStatus('live');
             setAssertive('');
           }
@@ -303,6 +304,7 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
         },
         onLost: (message) => {
           if (cancelled) return;
+          lostSince.current = true;
           setStatus('lost');
           setLostMessage(message ?? 'Live connection lost');
           setAssertive(message ?? 'Live connection lost');

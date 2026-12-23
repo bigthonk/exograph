@@ -677,7 +677,8 @@ export class AtlasStore {
             partial,
             cut,
             error: null,
-            notice,
+            // A quiet listing that had to start over says nothing: nobody asked for it.
+            notice: quiet ? (previous?.notice ?? null) : notice,
           };
           const drawn = this.snapshot.vaults.get(id);
           // The same listing keeps its object, so the map is not laid out again.

@@ -217,6 +217,15 @@ describe('what of the live stream makes the views read again', () => {
     expect(readingsWithin(60_000)).toBe(1);
   });
 
+  it('does not look again for a stream that opens twice at the start', () => {
+    const stream = handSource();
+    renderHost(stream.source);
+    // The live source opens once after the history and once with the stream.
+    stream.open();
+    stream.open();
+    expect(readingsWithin(60_000)).toBe(0);
+  });
+
   it('looks again when a lost stream opens again', () => {
     const stream = handSource();
     renderHost(stream.source);

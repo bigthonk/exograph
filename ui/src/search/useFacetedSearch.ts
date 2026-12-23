@@ -27,8 +27,11 @@ export interface FacetedSearch {
    * Runs the search shown again, as many pages as were read, and puts the answer in
    * place of the hits when it arrives. The hits stay meanwhile, and stay if it fails.
    * Nothing while a search is under way or failed: that one answers, or the person asks.
+   * Nor while an earlier refresh is on its way, which is left to finish.
    */
   refresh: () => void;
+  /** How many refreshes have put their answer in place of the hits. */
+  refreshes: number;
   more: () => void;
 }
 
@@ -150,6 +153,7 @@ export function useFacetedSearch(state: SearchState | null): FacetedSearch {
   const restartedRef = useRef(false);
   const moreAbort = useRef<AbortController | null>(null);
   const refreshAbort = useRef<AbortController | null>(null);
+  const [refreshes, setRefreshes] = useState(0);
 
   if (stateKey !== seenState) {
     setSeenState(stateKey);
@@ -243,9 +247,14 @@ export function useFacetedSearch(state: SearchState | null): FacetedSearch {
     if (request === null || state === null) return;
     const shown = settled?.key === request && settled.error === undefined ? settled.acc : null;
     if (shown === null) return;
-    refreshAbort.current?.abort();
+    // A refresh on its way is left to finish: starting over at each reading would keep
+    // a slow answer away for as long as writes go on landing.
+    if (refreshAbort.current) return;
     const controller = new AbortController();
     refreshAbort.current = controller;
+    const over = () => {
+      if (refreshAbort.current === controller) refreshAbort.current = null;
+    };
     const started = request;
     void (async () => {
       let acc = await fetchPages(api, state, EMPTY_ACC, controller.signal);
@@ -255,6 +264,7 @@ export function useFacetedSearch(state: SearchState | null): FacetedSearch {
       return acc;
     })().then(
       (acc) => {
+        over();
         if (controller.signal.aborted || requestRef.current !== started) return;
         // Only over the hits it was asked for: More may have added to them since.
         setSettled((prev) =>
@@ -262,16 +272,19 @@ export function useFacetedSearch(state: SearchState | null): FacetedSearch {
             ? { key: started, acc, error: undefined }
             : prev,
         );
+        setRefreshes((n) => n + 1);
       },
       () => {
         // The hits shown stay; the next change, or the person, asks again.
+        over();
       },
     );
   }, [api, request, settled, state]);
 
   if (request === null) {
     return {
-      hits: [],
+      // One list for "no hits", so the page can tell when the hits changed.
+      hits: EMPTY_ACC.hits,
       scanned: 0,
       result: undefined,
       error: undefined,
@@ -279,12 +292,13 @@ export function useFacetedSearch(state: SearchState | null): FacetedSearch {
       restarted: false,
       reload,
       refresh,
+      refreshes,
       more,
     };
   }
   const current = settled?.key === request ? settled : null;
   return {
-    hits: current ? current.acc.hits : (settled?.acc.hits ?? []),
+    hits: current ? current.acc.hits : (settled?.acc.hits ?? EMPTY_ACC.hits),
     scanned: current ? current.acc.scanned : (settled?.acc.scanned ?? 0),
     result: current ? current.acc.result : settled?.acc.result,
     error: current?.error,
@@ -292,6 +306,7 @@ export function useFacetedSearch(state: SearchState | null): FacetedSearch {
     restarted,
     reload,
     refresh,
+    refreshes,
     more,
   };
 }

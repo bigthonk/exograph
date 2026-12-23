@@ -114,7 +114,12 @@ test.describe('a page left open while an assistant writes', () => {
 
       await expect(page.getByText('No notes you can read yet.')).toBeHidden(SHOWN);
       await expect(page.getByRole('heading', { level: 1, name: 'Atlas' })).toBeVisible();
-      await expect(page.getByRole('tree').first()).toContainText('1', SHOWN);
+      await expect(
+        page
+          .getByRole('tree')
+          .first()
+          .getByRole('treeitem', { name: /^person\/alice, 1 note\b/ }),
+      ).toBeVisible(SHOWN);
       stayed();
     });
   });

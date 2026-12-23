@@ -1,7 +1,7 @@
 // Data from the server in components: one call, its loading and error states, and
 // cancellation when the arguments change or the component goes away.
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useApi } from '../app/session-context';
 import type { ApiError } from './client';
@@ -20,7 +20,8 @@ export interface ToolQuery<T> {
    * Calls again without the loading state: the answer shown stays until the new one
    * arrives, and stays if that call fails. For a memory that changed under the page.
    * It asks nothing while the call is not answered yet, which brings the news itself and
-   * would only start over, or while its failure is shown: trying again is `reload`.
+   * would only start over, while an earlier refresh is on its way, or while a failure is
+   * shown: trying again is `reload`.
    */
   refresh: () => void;
 }
@@ -48,20 +49,29 @@ export function useToolQuery<K extends ToolName>(
   const [settled, setSettled] = useState<Settled<ToolResult[K]> | null>(null);
   // Each quiet call: the same request, asked once more.
   const [again, setAgain] = useState(0);
+  // The quiet call asked for and not yet made, and the one on its way.
+  const quiet = useRef({ asked: false, busy: false });
 
   useEffect(() => {
     if (request === null || key === null) return;
     const controller = new AbortController();
+    const quietly = quiet.current.asked;
+    quiet.current = { asked: false, busy: quietly };
+    const over = () => {
+      if (quietly) quiet.current.busy = false;
+    };
     api.call(tool, JSON.parse(key) as ToolArgs[K], { signal: controller.signal }).then(
       (data) => {
         if (controller.signal.aborted) return;
+        over();
         setSettled({ request, data, error: undefined });
       },
       (error: unknown) => {
         if (controller.signal.aborted) return;
+        over();
         // A request that already has its answer was asked again quietly: the answer stays.
         setSettled((prev) =>
-          prev?.request === request && prev.error === undefined
+          quietly && prev?.request === request && prev.error === undefined
             ? prev
             : { request, data: undefined, error: error as ApiError },
         );
@@ -69,6 +79,7 @@ export function useToolQuery<K extends ToolName>(
     );
     return () => {
       controller.abort();
+      over();
     };
   }, [api, tool, key, request, again]);
 
@@ -77,7 +88,11 @@ export function useToolQuery<K extends ToolName>(
   }, []);
   const answered = settled?.request === request && settled.error === undefined;
   const refresh = useCallback(() => {
-    if (answered) setAgain((n) => n + 1);
+    // A quiet call on its way is left to finish: starting it over at each reading would
+    // keep a slow answer away for as long as writes go on landing.
+    if (!answered || quiet.current.asked || quiet.current.busy) return;
+    quiet.current.asked = true;
+    setAgain((n) => n + 1);
   }, [answered]);
 
   if (request === null) {

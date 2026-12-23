@@ -578,6 +578,33 @@ describe('a memory that changed under the open map', () => {
     expect(source.queries.slice(after)).toEqual([{}, { vault: 'eng' }]);
   });
 
+  it('says nothing when its listing of a vault had to start over', async () => {
+    const world = makeFixtureWorld(['eng'], 120);
+    let expire = false;
+    const source = recordingSource((q) => {
+      if (q.cursor !== undefined && expire) {
+        expire = false;
+        throw new ApiError(410, 'cursor_expired', 'The cursor expired.');
+      }
+      return answerFromWorld(world, q, { pageSize: 50 });
+    });
+    const store = new AtlasStore(source, ['eng']);
+    await store.load();
+    store.ensureVault('eng');
+    await settle(store);
+    const before = store.getSnapshot();
+    expect(before.vaults.get('eng')?.notice).toBeNull();
+    const seen = watch(store);
+    expire = true;
+    const asked = source.queries.length;
+    await store.refresh();
+    await until(() => !expire && source.inFlight() === 0 && source.queries.length > asked + 3);
+    await new Promise((r) => setTimeout(r, 5));
+    // Listed twice over, and the same notes: nothing on the page changed, no notice.
+    expect(seen).toHaveLength(0);
+    expect(store.getSnapshot()).toBe(before);
+  });
+
   it('leaves a listing under way alone', async () => {
     const world = makeFixtureWorld(['eng'], 40);
     let release: (() => void) | undefined;
