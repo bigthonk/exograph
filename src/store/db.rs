@@ -391,23 +391,29 @@ impl Removed {
 /// file that SQLite finds damaged, with its `-wal` and `-shm` files: the index is
 /// derived, and a deleted file is built again by the next sync. Only the process that
 /// holds the [`crate::store::Lease`] may call this.
-pub fn remove_damaged(root: &Root, lease: &Lease) -> Result<Removed> {
+///
+/// A file that cannot be deleted does not keep the others: what went is returned with
+/// the last failure.
+pub fn remove_damaged(root: &Root, lease: &Lease) -> (Removed, Result<()>) {
     let mut removed = Removed::default();
     let catalog = root.catalog_path();
-    if catalog.exists() && !is_sound(&catalog) {
-        lease.check()?;
-        remove_index_file(&catalog)?;
-        removed.catalog = true;
-    }
+    let mut done = Ok(());
+    let mut remove = |path: &Path| {
+        if !path.exists() || is_sound(path) {
+            return false;
+        }
+        if let Err(e) = lease.check().and_then(|()| remove_index_file(path)) {
+            done = Err(e);
+        }
+        !path.exists()
+    };
+    removed.catalog = remove(&catalog);
     for repo in &root.config.repos {
-        let shard = root.shard_path(&repo.id);
-        if shard.exists() && !is_sound(&shard) {
-            lease.check()?;
-            remove_index_file(&shard)?;
+        if remove(&root.shard_path(&repo.id)) {
             removed.shards.push(repo.id.clone());
         }
     }
-    Ok(removed)
+    (removed, done)
 }
 
 /// Deletes the shard of one repository with its `-wal` and `-shm` files.

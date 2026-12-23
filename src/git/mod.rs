@@ -502,10 +502,34 @@ pub(crate) fn give_up_when(work: Arc<GiveUp>) {
     GIVE_UP.with(|slot| *slot.borrow_mut() = Some(work));
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many calls of [`keep`] on this thread are left until its work is given up.
+    static GIVE_UP_IN: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// This thread's work is given up right before its `nth` step from now (1 is the next).
+#[cfg(test)]
+pub(crate) fn give_up_at(nth: u32) {
+    give_up_when(Arc::default());
+    GIVE_UP_IN.set(nth);
+}
+
+#[cfg(test)]
+fn count_step() {
+    let left = GIVE_UP_IN.get();
+    GIVE_UP_IN.set(left.saturating_sub(1));
+    if left == 1 {
+        GIVE_UP.with(|slot| slot.borrow().as_ref().expect("set above").give_up());
+    }
+}
+
 /// Runs `step` unless this thread's work was given up: the commit that makes the work
 /// last, or the start of a git. `None` when it was given up. [`GiveUp::give_up`] waits
 /// for a step that has begun.
 pub(crate) fn keep<T>(step: impl FnOnce() -> T) -> Option<T> {
+    #[cfg(test)]
+    count_step();
     let work = GIVE_UP.with(|slot| slot.borrow().clone());
     let given_up = work.as_ref().map(|work| work.lock());
     if given_up.as_deref() == Some(&true) {

@@ -1221,9 +1221,10 @@ impl Indexer {
             self.synced = false;
             self.at_once = true;
             // What a retry finds now is the new holder's to index. Should that be this
-            // process, it builds everything again, whatever failed before.
+            // process, it builds everything again, whatever failed before; and should it
+            // be another, this one does not see which of them recover.
             self.given_up.give_up();
-            self.try_failing_now();
+            self.failing.clear();
         }
         self.follow_config();
         if self.signal.take_damage()
@@ -1333,7 +1334,6 @@ impl Indexer {
     /// Syncs what `exograph.toml` added or changed, and drops from the index what it no
     /// longer lists, without waiting for the next poll.
     fn sync_changed(&mut self, lease: &Lease) {
-        self.at_once = false;
         let root = self.root.clone();
         let repos: Vec<&RepoConfig> = self
             .changed
@@ -1344,6 +1344,7 @@ impl Indexer {
         if repos.is_empty() && !self.unlisted {
             return;
         }
+        self.at_once = false;
         // Unless this pass does its work, a full one is owed, at the pace of the poll, as
         // after a first pass that failed. Noted first: a panic does not come back here.
         self.caught_up();
@@ -1503,15 +1504,6 @@ impl Indexer {
         self.failing.insert(repo_id.clone(), failing);
     }
 
-    /// Ends the wait of every repository that failed: the index lost files, and the pass
-    /// that builds them again leaves none out. That they failed, and since when, stays.
-    fn try_failing_now(&mut self) {
-        let now = Instant::now();
-        for failing in self.failing.values_mut() {
-            failing.retry_at = now;
-        }
-    }
-
     /// Repositories that failed lately and are not due for another try yet.
     #[cfg(test)]
     fn backing_off(&self) -> Vec<String> {
@@ -1599,31 +1591,28 @@ impl Indexer {
     /// Deletes every index file SQLite finds damaged and has the next pass build them
     /// again. Run when a tool call or an index pass met a damaged file.
     fn repair(&mut self, lease: &Lease) {
-        match crate::store::db::remove_damaged(&self.root, lease) {
-            Ok(removed) if removed.is_empty() => {}
-            Ok(removed) => {
-                if removed.catalog {
-                    log("the catalog was damaged; it was deleted and is being rebuilt");
-                }
-                for repo_id in &removed.shards {
-                    log(format!(
-                        "the index of {repo_id} was damaged; it was deleted and is being rebuilt"
-                    ));
-                }
-                // A full pass: unchanged repositories cost a fetch and nothing more.
-                self.try_failing_now();
-                self.synced = false;
-                self.at_once = true;
-            }
-            Err(e) => {
-                log(format!("could not remove a damaged index file: {e}"));
-                // It does not say which ones it did remove; none of those is to wait. A
-                // full pass sees to them, at the pace of the poll: what could not be
-                // deleted now may not be deletable for long.
-                self.try_failing_now();
-                self.synced = false;
+        let (removed, done) = crate::store::db::remove_damaged(&self.root, lease);
+        if let Err(e) = done {
+            log(format!("could not remove a damaged index file: {e}"));
+        }
+        if removed.is_empty() {
+            return;
+        }
+        if removed.catalog {
+            log("the catalog was damaged; it was deleted and is being rebuilt");
+        }
+        for repo_id in &removed.shards {
+            log(format!(
+                "the index of {repo_id} was damaged; it was deleted and is being rebuilt"
+            ));
+            // Not left out of that pass, even if it failed lately.
+            if let Some(failing) = self.failing.get_mut(repo_id) {
+                failing.retry_at = Instant::now();
             }
         }
+        // A full pass: unchanged repositories cost a fetch and nothing more.
+        self.synced = false;
+        self.at_once = true;
     }
 
     fn first_sync(&mut self, lease: &Lease) {
@@ -3114,59 +3103,67 @@ mod tests {
         assert_eq!(heads(&shard.conn).unwrap()[0].commit, repo.head());
     }
 
-    /// A repair that could not delete everything still owes the repositories that waited:
-    /// their back-off may stand for a config change that no pass has caught up with. Nor
-    /// does it hold up a change of the config, or forget since when something fails.
+    /// A damaged file that cannot be deleted holds up nothing else: not the repair of the
+    /// others, not a change of the config, and no repository's back-off is lost to it.
     #[test]
-    fn a_repair_that_fails_leaves_a_full_pass_to_do() {
+    fn a_repair_that_fails_for_one_file_does_the_rest() {
         let tmp = tempfile::tempdir().unwrap();
         let mut repo = TestRepo::init(tmp.path().join("upstream"));
         repo.write("a.txt", "a\n");
         repo.commit("Add a");
-        let id = "example.test/acme/payments";
-        let t = TestRoot::new(tmp.path().join("root"), &[(id, &repo)]);
+        let ids = ["x/one", "x/three", "x/stuck"];
+        let t = TestRoot::new(tmp.path().join("root"), &ids.map(|id| (id, &repo)));
         drop(t.lease());
         let (mut indexer, _shared, signal) = leased_indexer(&t.root);
         indexer.tick();
-        indexer.note_outcome(&RepoSync {
-            repo_id: id.into(),
-            error: Some("it stalls".into()),
-            failing_since: Some(1000),
-            ..Default::default()
-        });
-        // A shard that is no database and cannot be deleted as a file.
-        let shard = t.root.shard_path(id);
-        crate::store::db::remove_index_files(&shard).unwrap();
-        std::fs::create_dir(&shard).unwrap();
+        let later = Instant::now() + Duration::from_secs(3600);
+        for id in ["x/one", "x/three"] {
+            indexer.note_outcome(&RepoSync {
+                repo_id: id.into(),
+                error: Some("it stalls".into()),
+                failing_since: Some(1000),
+                ..Default::default()
+            });
+            indexer.failing.get_mut(id).unwrap().retry_at = later;
+        }
+        let damage = |id: &str| {
+            let shard = t.root.shard_path(id);
+            crate::store::db::remove_index_files(&shard).unwrap();
+            std::fs::write(&shard, "no database").unwrap();
+        };
+        // One damaged shard goes. The other is no file, so it cannot be deleted as one.
+        damage("x/one");
+        let stuck = t.root.shard_path("x/stuck");
+        crate::store::db::remove_index_files(&stuck).unwrap();
+        std::fs::create_dir(&stuck).unwrap();
         let config = std::fs::read_to_string(t.root.config_path()).unwrap();
         let second = format!("\n[[repo]]\nurl = {:?}\nid = \"x/two\"\n", repo.url());
         std::fs::write(t.root.config_path(), format!("{config}{second}")).unwrap();
         signal.report_damage();
         assert!(!indexer.poll_due());
         indexer.tick();
-        assert!(!indexer.synced && shard.is_dir());
-        assert_eq!(indexed_head(&t.root, "x/two"), Some(repo.head()));
-        let failing = &indexer.failing[id];
-        assert_eq!((failing.times, failing.since), (2, 1000), "{failing:?}");
+        assert!(!indexer.synced && stuck.is_dir());
+        for id in ["x/one", "x/two"] {
+            assert_eq!(indexed_head(&t.root, id), Some(repo.head()), "{id}");
+        }
+        assert!(
+            !indexer.failing.contains_key("x/one"),
+            "tried and recovered"
+        );
+        let waits = &indexer.failing["x/three"];
+        assert_eq!((waits.times, waits.since, waits.retry_at), (1, 1000, later));
         // The same damage again does not try everything again before the poll.
         signal.report_damage();
         indexer.tick();
-        assert_eq!(indexer.failing[id].times, 2);
+        assert_eq!(indexer.failing["x/stuck"].times, 1);
 
-        std::fs::remove_dir(&shard).unwrap();
-        indexer.try_failing_now();
-        indexer.last_poll = None;
-        indexer.tick();
-        assert!(indexer.synced && indexer.failing.is_empty());
-        assert_eq!(indexed_head(&t.root, id), Some(repo.head()));
-
-        // A repair that succeeds has its pass at once, even when a retry that ended before
-        // it could not write the catalog.
-        crate::store::db::remove_index_files(&shard).unwrap();
-        std::fs::write(&shard, "no database").unwrap();
+        // A repair has its pass at once, even when a retry that ended before it could not
+        // write the catalog.
+        std::fs::remove_dir(&stuck).unwrap();
+        damage("x/stuck");
         let lease = indexer.lease.clone().unwrap();
         indexer.repair(&lease);
-        assert!(!shard.exists());
+        assert!(!stuck.exists());
         let (catalog, aside) = (t.root.catalog_path(), tmp.path().join("aside"));
         std::fs::rename(&catalog, &aside).unwrap();
         std::fs::create_dir(&catalog).unwrap();
@@ -3184,7 +3181,7 @@ mod tests {
         std::fs::rename(&aside, &catalog).unwrap();
         indexer.tick();
         assert!(indexer.synced);
-        assert_eq!(indexed_head(&t.root, id), Some(repo.head()));
+        assert_eq!(indexed_head(&t.root, "x/stuck"), Some(repo.head()));
     }
 
     /// A pass that lost its lease says nothing about the repositories it was to sync, and

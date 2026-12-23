@@ -183,7 +183,8 @@ pub fn sync_all(root: &Root, lease: &Lease, options: &SyncOptions) -> Result<Syn
     if outcome.as_ref().is_err_and(Error::is_damaged_index) {
         // A damaged file showed only now. Each damaged file is deleted; the shards
         // among them are built again here, from mirrors that were fetched above.
-        let removed = db::remove_damaged(root, lease)?;
+        let (removed, done) = db::remove_damaged(root, lease);
+        done?;
         for repo in &root.config.repos {
             if !removed.shards.contains(&repo.id) {
                 continue;
@@ -1214,8 +1215,44 @@ mod tests {
         assert!(std::path::Path::new(&making).exists());
         db::remove_index_files(&shard).unwrap();
         std::fs::write(&shard, "no database").unwrap();
-        db::remove_damaged(&t.root, &lease).unwrap_err();
+        db::remove_damaged(&t.root, &lease).1.unwrap_err();
         assert!(shard.exists());
+    }
+
+    /// Work that is given up, at whichever of its steps, leaves the index as it was: before
+    /// any git starts, before the shard is opened, and before the commit.
+    #[test]
+    fn a_sync_that_is_given_up_at_any_step_changes_nothing() {
+        let (_tmp, mut repo, t) = fixture();
+        let entry = &t.root.config.repos[0];
+        let lease = t.lease();
+        sync_repo(&t.root, &lease, entry, true).unwrap();
+        let before = RepoView::open(&t.root, &entry.id).unwrap().heads;
+        repo.write("src/later.rs", "fn later() {}\n");
+        repo.commit("Later");
+        let mut steps = 0;
+        loop {
+            let nth = steps + 1;
+            // A thread of its own: what was given up stays given up.
+            let done = std::thread::scope(|scope| {
+                let pass = scope.spawn(|| {
+                    crate::git::give_up_at(nth);
+                    sync_repo(&t.root, &lease, entry, true)
+                });
+                pass.join().unwrap()
+            });
+            let heads = RepoView::open(&t.root, &entry.id).unwrap().heads;
+            if done.is_ok() {
+                assert_eq!(heads[0].commit, repo.head());
+                break;
+            }
+            assert_eq!(heads, before, "step {nth}");
+            steps = nth;
+        }
+        assert!(
+            steps >= 4,
+            "a fetch, a look, the shard, the commit: {steps}"
+        );
     }
 
     /// Whenever a pass finds the lease lost, it stops, and what it was about to write or
