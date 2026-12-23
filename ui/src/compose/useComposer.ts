@@ -154,6 +154,13 @@ interface Seen extends NoteText {
   /** Its vault and path. */
   of: string;
   checksum: string | null;
+  /** The line the draft is about is surely not in it any more. */
+  gone: boolean;
+}
+
+/** Whether a text holds more than another read of the same note at the same checksum. */
+function saysMore(now: NoteText, before: NoteText): boolean {
+  return (now.complete && !before.complete) || now.text.length > before.text.length;
 }
 
 function placeOf(draft: Draft): string {
@@ -181,7 +188,8 @@ function saysWhatItWrote(answer: AppendResult): boolean {
     Array.isArray(result.written) &&
     result.written.length === 1 &&
     result.written.every(
-      (w: { line_id?: unknown } | null) => typeof w?.line_id === 'string' && w.line_id !== '',
+      (w: { line_id?: unknown } | null) =>
+        typeof w?.line_id === 'string' && /^[0-9a-f]{12}$/.test(w.line_id),
     ) &&
     (result.text === undefined ||
       (Array.isArray(result.text) && result.text.every((t) => typeof t === 'string')))
@@ -214,6 +222,13 @@ function surelyRefused(error: unknown): boolean {
 const CLOSED = new DOMException('closed', 'AbortError');
 
 const STALE = new ApiError(409, 'stale_checksum', 'The note changed since it was read.');
+
+const GONE: ServerProblem = {
+  summary:
+    'The line is not in its note any more, so nothing was sent. Your draft is kept: find the line again.',
+  message: 'The note changed since the line was opened.',
+  code: 'stale_checksum',
+};
 
 export interface Composer {
   draft: Draft;
@@ -273,6 +288,9 @@ export function useComposer(
   // unlike `seen`, which any lookup moves.
   // `partly` is what was read of a text that could only be compared in part.
   const owed = useRef(new Map<string, { base: Seen; when: 'stale' | 'lost'; partly?: Seen }>());
+  // The most that was read of each note at each checksum: a later read that is cut off
+  // earlier takes nothing back.
+  const fullest = useRef(new Map<string, NoteText>());
   const lookup = useRef<AbortController | null>(null);
 
   // The line to replace, when the caller knew of no replacement for it.
@@ -368,28 +386,33 @@ export function useComposer(
             'The server answered with something other than a note.',
           );
         }
-        const whole = await wholeText(read, (lines) =>
+        const got = await wholeText(read, (lines) =>
           transport.read({ vault: d.vault, note: path, verbosity: 'concise', lines }, id, signal),
         );
         if (stale()) return undefined;
-        seen.current = { ...whole, of, checksum: found.checksum };
+        const version = JSON.stringify([of, found.checksum]);
+        const before = fullest.current.get(version);
+        const whole = before && !saysMore(got, before) ? before : got;
+        fullest.current.set(version, whole);
+        const gone =
+          whole.complete &&
+          asked.raw !== undefined &&
+          found.checksum !== asked.checksum &&
+          !holdsLine(whole.text, asked.raw);
+        seen.current = { ...whole, of, checksum: found.checksum, gone };
         const title = titleIn(whole.text);
         setNote({
           state: 'existing',
           title: title ?? noteTitle(new Map(), path),
           known: title !== undefined || whole.complete,
-          gone:
-            whole.complete &&
-            asked.raw !== undefined &&
-            found.checksum !== asked.checksum &&
-            !holdsLine(whole.text, asked.raw),
+          gone,
         });
         applyDraft((x) => ({ ...x, noteMode: 'existing', checksum: found.checksum }));
         return found.checksum;
       } catch (error) {
         if (stale()) return undefined;
         if (error instanceof ApiError && error.code === 'not_found' && d.kind === 'new') {
-          seen.current = { text: '', complete: true, of, checksum: null };
+          seen.current = { text: '', complete: true, of, checksum: null, gone: false };
           setNote({ state: 'create' });
           applyDraft((x) => ({ ...x, noteMode: 'create', checksum: '' }));
           return null;
@@ -420,10 +443,8 @@ export function useComposer(
             const added = replacementsIn(now.text, unreplaced);
             // A note that changed may hold one in a part not read, or the line no more.
             const moved = now.checksum !== asked.checksum;
-            const gone =
-              moved && now.complete && asked.raw !== undefined && !holdsLine(now.text, asked.raw);
-            if (added.length > 0 || gone || (moved && !now.complete)) {
-              const removed = gone && asked.raw !== undefined ? [asked.raw] : [];
+            if (added.length > 0 || now.gone || (moved && !now.complete)) {
+              const removed = now.gone && asked.raw !== undefined ? [asked.raw] : [];
               setTold({
                 of: now.of,
                 checksum: now.checksum,
@@ -542,11 +563,23 @@ export function useComposer(
         // Told that a part cannot be read, and still no more of it can: saving is their
         // answer. Any more that could be read is compared first.
         const answered =
-          partly !== undefined &&
-          !now.complete &&
-          now.checksum === partly.checksum &&
-          partly.text.startsWith(now.text);
-        if (now.checksum !== known || (due && !answered && now.checksum !== due.base.checksum)) {
+          partly !== undefined && now.checksum === partly.checksum && !saysMore(now, partly);
+        // The form opened on a part of the note, and the rest replaces the line already.
+        const shown = partly ?? base;
+        const replaced =
+          unreplaced !== undefined &&
+          shown?.of === of &&
+          replacementsIn(now.text, unreplaced).length >
+            replacementsIn(shown.text, unreplaced).length;
+        if (now.gone) {
+          tell(GONE, compared());
+          return undefined;
+        }
+        if (
+          now.checksum !== known ||
+          replaced ||
+          (due && !answered && now.checksum !== due.base.checksum)
+        ) {
           tell(describeWriteError(STALE, confirmed.vault), compared());
           return undefined;
         }
@@ -626,7 +659,7 @@ export function useComposer(
         setSent(false);
       }
     },
-    [dropSession, ensureSession, readNote, transport],
+    [dropSession, ensureSession, readNote, transport, unreplaced],
   );
 
   const cancel = useCallback(() => {

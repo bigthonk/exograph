@@ -367,9 +367,9 @@ export function CaptureForm({
           : shown.length > 0
             ? 'Nothing was saved yet:'
             : undefined;
-  // The source the server's reason names, when it names one.
+  // The source the server's reason names, in quotes as it writes them, when it names one.
   const refused = serverControl === 'basis' ? (writeProblem?.message ?? '') : '';
-  const cited = chosen.filter((s) => s.title.trim() !== '' && refused.includes(s.title.trim()));
+  const cited = chosen.filter((s) => refused.includes(JSON.stringify(s.title.trim())));
   const blamed = cited.length === 1 ? cited[0]?.key : undefined;
   const listed: Problem[] = openProblem
     ? []

@@ -81,10 +81,12 @@ export async function loadCurrentRequest(
   let request = await loadComposeRequest(api, kind, place, signal);
   for (let hops = 0; ; hops += 1) {
     been.add(request.line?.loc.line_id ?? '');
-    const by = (request.line?.superseded_by ?? []).flatMap((l) =>
+    const replacements = request.line?.superseded_by ?? [];
+    if (replacements.length === 0) return request;
+    const by = replacements.flatMap((l) =>
       l.line_id === undefined ? [] : [{ ...l, line_id: l.line_id }],
     );
-    if (by.length === 0) return request;
+    if (by.length === 0) throw unfollowed('This memory was replaced by a line that has no id.');
     const latest = by
       .filter((l) => !been.has(l.line_id))
       .sort((a, b) => (a.lines?.[0] ?? 0) - (b.lines?.[0] ?? 0))

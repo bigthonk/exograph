@@ -863,6 +863,84 @@ describe('what a person has not seen', () => {
     await screen.findByRole('dialog', { name: 'Memory saved' });
   });
 
+  it('is compared when a look in between found it, and the save itself could not', async () => {
+    const memory = fakeMemory({
+      [`${VAULT}\n${NOTE}`]: {
+        title: 'Launch date',
+        head: ['# Launch date', ...Array.from({ length: 450 }, () => 'words')],
+        lines: [THURSDAY],
+      },
+    });
+    loseAnswer(memory, () => new ApiError(0, 'network', 'no answer'));
+    const { user } = setup(memory);
+    await fillAdd(user);
+    await user.click(save());
+    expect(await screen.findByRole('alert')).toHaveTextContent('not known whether');
+    const read = memory.transport.read.bind(memory.transport);
+    const cut: typeof read = (args, session, signal) =>
+      args.lines
+        ? Promise.reject(new ApiError(503, 'refused', 'busy'))
+        : read(args, session, signal);
+    memory.transport.read = cut;
+    await user.click(save());
+    await screen.findByRole('region', { name: 'What changed' });
+    memory.transport.read = read;
+    await retopic(user, 'Other', 'New topic: Other');
+    await retopic(user, 'Launch date', 'Added to: Launch date');
+    await ready();
+    memory.transport.read = cut;
+    await user.click(save());
+    expect(await screen.findByText(/your earlier try may have gone through/)).toBeInTheDocument();
+    expect(memory.lines(VAULT, NOTE)).toHaveLength(2);
+    await user.click(save());
+    await screen.findByRole('dialog', { name: 'Memory saved' });
+  });
+
+  it.each(['gone', 'replaced'])(
+    'is not saved over when only the read before the save finds the line %s',
+    async (how) => {
+      const memory = fakeMemory({
+        [`${VAULT}\n${NOTE}`]: {
+          title: 'Launch date',
+          head: ['# Launch date', ...Array.from({ length: 450 }, () => 'words')],
+          lines: [THURSDAY],
+        },
+      });
+      const old = memory.idOf('Thursday');
+      const open = memory.transport.open.bind(memory.transport);
+      const read = memory.transport.read.bind(memory.transport);
+      memory.transport.open = () => {
+        memory.transport.open = open;
+        if (how === 'gone') {
+          memory.edit(VAULT, NOTE, (raw) => raw.replace('on Thursday', 'on a Thursday'));
+        } else {
+          const monday = `- [supersedes] The launch is on Monday, replacing [[Launch date#^${old}]] #stated (2026-12-18)`;
+          memory.rival(VAULT, NOTE, monday);
+        }
+        return open();
+      };
+      memory.transport.read = (args, session, signal) =>
+        args.lines
+          ? Promise.reject(new ApiError(503, 'refused', 'busy'))
+          : read(args, session, signal);
+      const { user } = setup(memory);
+      await draftFriday(user);
+      expect(screen.getByRole('alert')).toHaveTextContent('part of it could not be read');
+      memory.transport.read = read;
+      idle();
+      await user.click(save());
+      await waitFor(() => {
+        const alert = screen.getByRole('alert');
+        if (how === 'gone') expect(alert).toHaveTextContent('no longer holds this memory');
+        else {
+          expect(alert).toHaveTextContent('so this was not saved');
+          expect(screen.getByRole('region', { name: 'What changed' })).toHaveTextContent('Monday');
+        }
+      });
+      expect(memory.transport.appends()).toEqual([]);
+    },
+  );
+
   it('and cannot be read still does not hold a save up for ever', async () => {
     const memory = fakeMemory(SEED);
     const { user } = setup(memory);
@@ -951,6 +1029,15 @@ describe('an answer that does not say what was written', () => {
     [
       'no line',
       () => ({ vault: VAULT, note: NOTE, author: { actor: 'person:alice' }, written: [] }),
+    ],
+    [
+      'a line of no name',
+      () => ({
+        vault: VAULT,
+        note: NOTE,
+        author: { actor: 'person:alice' },
+        written: [{ line: 13, line_id: '   ' }],
+      }),
     ],
   ])('is no success with %s: the draft stays, the next save looks first', async (_, answer) => {
     const memory = fakeMemory(SEED);
@@ -1096,6 +1183,20 @@ describe('a correction', () => {
       else await expect(found).rejects.toThrow('replaced too many times');
     },
   );
+
+  it('does not take a line for the current one when its replacement cannot be followed', async () => {
+    const memory = fakeMemory(SEED);
+    const place = { vault: VAULT, note: NOTE, line_id: memory.idOf('Thursday') };
+    const whole = await memory.api.call('read', { ...place, verbosity: 'detailed' });
+    const nameless = { vault: VAULT, note: NOTE, checksum: '' };
+    const lines = whole.lines?.map((l) => ({ ...l, superseded_by: [nameless] }));
+    const found = loadCurrentRequest(
+      fakeApi(() => ({ ...whole, lines })),
+      'replace',
+      place,
+    );
+    await expect(found).rejects.toThrow('has no id');
+  });
 
   it('of an old line leads to the one that holds now, past those in between', async () => {
     const memory = fakeMemory(SEED);
@@ -1345,7 +1446,7 @@ describe('an error of the server', () => {
       [`${VAULT}\n${NOTE}`]: {
         title: 'Launch date',
         lines: [
-          '- [decision] The launch is on Thursday #stated (by:alice@1a2b3c4d 2026-12-17) src:[[Call A]] src:[[Call B]] (2026-12-17)',
+          '- [decision] The launch is on Thursday #stated (by:alice@1a2b3c4d 2026-12-17) src:[[Call]] src:[[Call B]] (2026-12-17)',
         ],
       },
     });
@@ -1353,7 +1454,11 @@ describe('an error of the server', () => {
       const message = 'the line is not valid';
       return Promise.reject(
         new ApiError(422, 'invalid_line', message, {
-          error: { code: 'invalid_line', message, reason: 'source not found: Call B' },
+          error: {
+            code: 'invalid_line',
+            message,
+            reason: 'source "Call B" does not name a note under sources/',
+          },
         }),
       );
     };
@@ -1560,8 +1665,17 @@ describe('cancellation', () => {
     const { user } = setup(memory);
     await draftFriday(user);
     memory.rival(VAULT, NOTE, THURSDAY.replace('Thursday', 'Monday'));
-    // The note is read again after the refusal, and that takes for ever.
-    memory.transport.read = () => new Promise(() => undefined);
+    // The note is read again after the refusal, and its first part takes a while.
+    const read = memory.transport.read.bind(memory.transport);
+    const signals: Array<AbortSignal | undefined> = [];
+    let answer: () => void = () => undefined;
+    memory.transport.read = async (args, session, signal) => {
+      signals.push(signal);
+      await new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      return { ...(await read(args, session)), truncated: true, next: [401, 800] };
+    };
     await user.click(save());
     await waitFor(() => {
       expect(memory.transport.appends()).toHaveLength(1);
@@ -1570,6 +1684,12 @@ describe('cancellation', () => {
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(memory.lines(VAULT, NOTE)).toHaveLength(2);
+    // Nothing is read on for a capture that is over.
+    await act(async () => {
+      answer();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(signals.map((signal) => signal?.aborted)).toEqual([true]);
   });
 
   it('is not offered once the write is on its way', async () => {
