@@ -123,6 +123,23 @@ def title_in(text, whole, name):
     return name if whole else None
 
 
+def plain_rows(rows):
+    """The lines of a note, by number, outside its frontmatter and code fences (contract 4.1)."""
+    fence, front = None, rows.get(1, "").lstrip("\ufeff").rstrip() == "---" and any(
+        row.rstrip() in ("---", "...") for at, row in rows.items() if at > 1)
+    for at, row in rows.items():
+        if front:
+            front = at == 1 or row.rstrip() not in ("---", "...")
+            continue
+        found = re.match(r"\s*(`{3,}(?=[^`]*$)|~{3,})(.*)", row)
+        if fence is None and not found:
+            yield row
+        elif fence is None:
+            fence = found[1]
+        elif found and found[1].startswith(fence) and not found[2].strip():
+            fence = None
+
+
 def said(obs):
     """What the server says of a line, but for its place and write, and for all of an anchor
     but its text and drift. It is the same wherever in its note the line is written."""
@@ -268,19 +285,17 @@ class Line:
 class Reader:
     """Reads lines once each, and notices when a note changes on the way."""
 
-    def __init__(self, client, checksums=(), told=(), replaced=()):
+    def __init__(self, client, beside=None):
         self.client = client
         self.lines = {}
-        self.checksums = dict(checksums)
         self.titles = {}
-        self.notes = {}
-        self.seen = {}
-        self.replaced_in_search = dict(replaced)
-        self.told = dict(told)
+        self.known_as = {}
         self.words_in_titles = {}
-        self.written_titles = {}
         self.full = False
         self.vaults = None
+        # What one reader learns of a note can bear on the answer of another `beside` it.
+        for shared in ("checksums", "notes", "seen", "replaced_in_search", "told", "written_titles"):
+            setattr(self, shared, getattr(beside, shared) if beside else {})
 
     def call(self, tool, args):
         ok, body = self.client.call(tool, args)
@@ -380,6 +395,7 @@ class Reader:
     def whole(self, loc):
         """The text and the observation lines of a note by line number, or None if cut short."""
         if note_of(loc) in self.notes:
+            self.full |= self.notes[note_of(loc)] is None
             return self.notes[note_of(loc)]
         text, found, size = "", {}, NOTE_LINES
         args = {"vault": loc["vault"], "note": loc["note"], "verbosity": "detailed"}
@@ -442,13 +458,20 @@ class Reader:
         for o in list(self.told.values()) + whole:
             for pointer in o["pointers"]:
                 same_id = by_id.get((o["loc"]["vault"], pointer["line_id"]), [])
-                for line in same_id if pointer["resolved"] else []:
-                    if key_of(o["loc"]) not in map(key_of, line.into[pointer["type"]]):
+                for line in same_id:
+                    if key_of(o["loc"]) in map(key_of, line.into[pointer["type"]]):
+                        continue
+                    if pointer["resolved"]:
                         self.line(o["loc"])   # its own links say whether another note's line is meant
-        for rows, _ in filter(None, self.notes.values()):
-            for row in rows.values():   # a plain line can be too new to be among the links
-                if re.match(r"\s*- (?:supersed(?:es|ed)|contradicts) \[\[", row):
-                    self.full |= any("#^" + of in row for _, of in by_id)
+                    elif self.has_name(line.obs["loc"], pointer["target"]):
+                        raise Moved(line.key)   # the server knows titles as they were indexed
+                    elif self.has_name(line.obs["loc"], pointer["target"]) is None:
+                        self.full = True
+        for name, note in self.notes.items():   # a plain line can be too new to be among the links
+            for row in plain_rows(note[0]) if note else []:
+                found = re.match(r"\s*- (?:supersed(?:es|ed)|contradicts) \[\[([^\[\]]*?)#\^([0-9a-f]+)", row)
+                for line in by_id.get((name.split(":")[0], found[2]), []) if found else []:
+                    self.full |= self.has_name(line.obs["loc"], found[1]) is not False
         for line in self.lines.values():
             for key, by in line.told_by:
                 if key in self.lines and by != {k: self.lines[key].obs["author"][k] for k in by}:
@@ -481,35 +504,40 @@ class Reader:
 
     def knows(self, vault, name, locs=()):
         """The notes that the server finds by this title or path."""
-        ok, body = self.client.call("read", {"vault": vault, "note": name, "lines": [1, 1]})
-        for loc in [*locs, *locations(body)]:   # a note may have changed since it was read
-            self.same(loc)
-        return {note_of(x) for x in ([body["loc"]] if ok else body["error"].get("candidates", []))}
+        if (vault, name) not in self.known_as:
+            ok, body = self.client.call("read", {"vault": vault, "note": name, "max_lines": 1})
+            for loc in [*locs, *locations(body)]:   # a note may have changed since it was read
+                self.same(loc)
+            self.known_as[vault, name] = {
+                note_of(x) for x in ([body["loc"]] if ok else body["error"].get("candidates", []))}
+        return self.known_as[vault, name]
+
+    def has_name(self, loc, name):
+        """Whether a link can mean this note by `name`: its path, title or file name. None if
+        its title is not settled."""
+        target = name.strip().removeprefix("./").removeprefix("/")
+        path, title = loc["note"].removesuffix(".md"), self.written_title(loc)
+        if {target, target.split("#")[0].strip()} & {loc["note"], path, path.rsplit("/", 1)[-1], title}:
+            return True
+        return None if title is None else False
 
     def named(self, name, locs):
         """The one of the notes `locs` that a link means by `name`, or None if that is not sure.
-        The link means one of them. A link names a note by its path, its title or its file name,
-        and which of these goes first differs. So only a name that just one of them has is sure."""
-        target = name.strip().removeprefix("./").removeprefix("/")
-        targets = {target, target.split("#")[0].strip()}
-        having = []
-        for loc in locs:
-            path, title = loc["note"].removesuffix(".md"), self.written_title(loc)
-            if title is None or targets & {loc["note"], path, path.rsplit("/", 1)[-1], title}:
-                having.append(loc)
-        # the server may still know a title that was changed since
-        if len(having) != 1 or self.knows(locs[0]["vault"], name, locs) & set(map(note_of, locs)) - {note_of(having[0])}:
-            return None
-        return having[0]
+        Which of path, title and file name goes first is not the same for a citation, a pointer
+        and a `read`. So only a name that just one of the notes has, and that `read` finds it
+        by, is sure."""
+        having = [loc for loc in locs if self.has_name(loc, name) is not False]
+        if len(having) == 1 and note_of(having[0]) in self.knows(locs[0]["vault"], name, locs):
+            return having[0]
+        return None
 
     def written_title(self, loc):
         """The title as the first lines of the note give it, or None if they do not settle it."""
         if note_of(loc) not in self.written_titles:
-            body = self.known("read", {"vault": loc["vault"], "note": loc["note"], "lines": [1, 100]})
+            body = self.known("read", {"vault": loc["vault"], "note": loc["note"], "max_lines": 100})
             stem = loc["note"].rsplit("/", 1)[-1].removesuffix(".md")
             self.written_titles[note_of(loc)] = (
-                None if body.get("cut") or body["truncated"]
-                else title_in(body["text"], body["loc"]["lines"][1] < 100, stem))
+                None if body.get("cut") else title_in(body["text"], not body["truncated"], stem))
         return self.written_titles[note_of(loc)]
 
     def matches(self, hit, words):
@@ -741,9 +769,11 @@ class Answer:
         return "unknown", "leads_only" if self.leads else "no_evidence"
 
     def sources(self, line):
-        """Each citation, with the file it names when the links confirm it."""
+        """Each citation, with the file it names when the links confirm it. They leave out a
+        citation of a line (`#^`) that its file does not hold."""
+        of_lines = {x.strip() for x in re.findall(r"src:\[\[([^\[\]]*?)#\^", line.quote)}
         for source in line.obs["sources"]:
-            resolved = source["resolved"] and line.source_notes
+            resolved = source["resolved"] and line.source_notes and source["target"].strip() not in of_lines
             note = self.reader.named(source["target"], line.source_notes) if resolved else None
             yield {"target": source["target"], "at": source.get("at"), "resolved": source["resolved"],
                    "file": note and {k: note[k] for k in ("vault", "note", "checksum")}}
@@ -810,15 +840,16 @@ def _answer(client, query, on, project, vault):
     reader = Reader(client)
 
     def one(loc):
+        reader.same(loc)
         where = {"vault": [loc["vault"]], "path": within(loc)}
-        # what a wider search told of other notes can bear on this one
-        own = Reader(client, {**reader.checksums, note_of(loc): loc["checksum"]}, reader.told, reader.replaced_in_search)
-        return Answer(own, query, where, on, note_of(loc)).result()
+        return Answer(Reader(client, reader), query, where, on, note_of(loc))
 
     def each(locs):
+        answers = [(loc, one(loc)) for loc in sorted(locs, key=note_of)]
+        for _, answer in answers:
+            answer.result()   # reads more, which can bear on the others
         return unknown("same_name", on, projects=[
-            {"vault": loc["vault"], "note": loc["note"], "answer": one(loc)}
-            for loc in sorted(locs, key=note_of)])
+            {"vault": loc["vault"], "note": loc["note"], "answer": answer.result()} for loc, answer in answers])
 
     def still(locs):
         """Whether `project` is surely the path or title of each: the server knows titles as
@@ -828,12 +859,14 @@ def _answer(client, query, on, project, vault):
                 title = reader.written_title(loc)
                 if title is None or uncased(title + project):
                     return False
-                if title.lower() != project.strip().lower():
+                if title.lower() != project.strip().lower() or (
+                        # in another case it counts only if no note has it exactly
+                        title != project.strip() and not reader.knows(loc["vault"], title) <= set(map(note_of, locs))):
                     raise Moved(note_of(loc))
         return True
 
     if project:
-        target = {"note": project, "lines": [1, 1], **({"vault": vault} if vault else {})}
+        target = {"note": project, "max_lines": 1, **({"vault": vault} if vault else {})}
         try:
             loc = reader.call("read", target)["loc"]
         except ToolError as error:
@@ -843,12 +876,12 @@ def _answer(client, query, on, project, vault):
             if error.code == "not_found":
                 return unknown("no_such_project", on)
             raise
-        return one(loc) if still([loc]) else unknown("incomplete", on, leads=[loc])
+        return one(loc).result() if still([loc]) else unknown("incomplete", on, leads=[loc])
     answer = Answer(reader, query, {"vault": [vault]} if vault else {}, on)
     notes = {note_of(line.obs["loc"]): line.obs["loc"] for line in answer.seeds}
     if len(notes) > 1 and not reader.full:
         titles = [reader.title(loc) for loc in notes.values()]
-        if len(set(titles)) < len(titles):
+        if len(set(titles)) < len(titles) and not reader.full:
             return each(notes.values())
     return answer.result()
 

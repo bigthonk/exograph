@@ -273,7 +273,7 @@ class Trust(unittest.TestCase):
     def assert_whole_note_refused(self, change):
         """Refused when `change` is made to the lines that a whole note is read to hold."""
         def whole(tool, args, body):
-            if tool == "read" and "max_lines" in args and args["note"].endswith("quay.md"):
+            if tool == "read" and "max_lines" in args and "verbosity" in args and args["note"].endswith("quay.md"):
                 change(body)
         self.assert_refused("line-written-twice", whole)
 
@@ -386,7 +386,7 @@ class Trust(unittest.TestCase):
         self.assert_refused("explicit-contradiction", change)
 
         def title(tool, args, body):   # told by a read that gives no more than the text
-            if tool == "read" and args.get("lines") == [1, 100]:
+            if tool == "read" and args.get("max_lines") == 100:
                 body["superseded"] = [{"line": 12, "by": [{"vault": "org", "note": "policies/north-desk.md", "lines": [13, 13],
                                                            "checksum": "sha256:" + "0" * 64, "line_id": "0" * 12}]}]
         self.assert_refused("same-line-in-two-notes", title)
@@ -409,7 +409,7 @@ class Trust(unittest.TestCase):
                 self.size = size
 
             def call(self, tool, args):
-                if "max_lines" not in args:
+                if "max_lines" not in args or "verbosity" not in args:
                     return self.replay.call(tool, args)
                 self.asked.append(args["max_lines"])
                 rest = {k: v for k, v in args.items() if k != "lines"}
@@ -503,7 +503,7 @@ class Trust(unittest.TestCase):
             def call(self, tool, args):
                 if args["note"][0] in "./":   # no path or title
                     return False, {"error": {"code": "not_found", "message": ""}}
-                note = args["note"] if args["note"] in titles else first
+                note = next((x for x in (args["note"], args["note"] + ".md") if x in titles), first)
                 return True, {"loc": {**at(note), "lines": [1, 1]}, "truncated": False, "text": "# %s\n" % titles[note]}
 
         def at(note):
@@ -511,7 +511,7 @@ class Trust(unittest.TestCase):
         for titles, first, cited in (
                 ({"Radio.md": "Dispatch", "sources/calls.md": "Radio"}, "Radio.md", {"Radio": None, "Radio.md": "Radio.md"}),
                 ({"sources/a.md": "Original", "sources/b.md": "./sources/a.md"}, "sources/a.md",
-                 {"./sources/a.md": "sources/a.md", "/sources/b": "sources/b.md", "a": "sources/a.md", "Original": "sources/a.md",
+                 {"./sources/a.md": None, "sources/b": "sources/b.md", "a": "sources/a.md", "Original": "sources/a.md",
                   "Original#x": "sources/a.md", "original": None}),
                 # the server still knows the other by the name
                 ({"sources/a.md": "New", "sources/b.md": "Old"}, "sources/a.md", {"Old": None}),
@@ -520,6 +520,82 @@ class Trust(unittest.TestCase):
             for name, want in cited.items():
                 found = ca.Reader(Two()).named(name, [at(note) for note in titles])
                 self.assertEqual(found and found["note"], want, name)
+
+    def test_a_citation_of_a_line_that_its_file_does_not_hold_names_no_file(self):
+        """The links leave it out, and what they lead to is the file of another citation."""
+        line = {**self.any_line(), "sources": [{"target": x, "resolved": True} for x in ("Radio", "sources/Radio.md")]}
+        quote = "- [fact] x src:[[Radio#^0123456789ab]] src:[[sources/Radio.md]]"
+        edge = {"name": "src", "from": line["loc"], "to": {"vault": "org", "note": "sources/Radio.md", "checksum": "x"}}
+
+        class One:
+            def call(self, tool, args):
+                return True, {"loc": {**edge["to"], "lines": [1, 1]}, "truncated": False, "text": "# Dispatch\n"}
+        answer = ca.Answer.__new__(ca.Answer)
+        answer.reader = ca.Reader(One())
+        self.assertEqual([x["file"] and x["file"]["note"] for x in answer.sources(ca.Line(line, quote, [edge]))],
+                         [None, "sources/Radio.md"])
+
+    def any_line(self):
+        found = Replay(RESPONSES).call("search", {
+            "query": self.case["query"], "scope": ["notes"], "limit": ca.PAGE, "verbosity": "detailed"})[1]["hits"]
+        return next(x for x in found if "line" in x)["line"]
+
+    def test_plain_rows_are_outside_frontmatter_and_fences(self):
+        for rows, want in ((["---", "a", "---", "b"], ["b"]), (["---", "a"], ["---", "a"]), (["a", "---", "b"], ["a", "---", "b"]),
+                           (["a", "```md", "b", "~~~", "``", "````", "c"], ["a", "c"]), (["~~~", "a", "~~~ x", "b", " ~~~ ", "c"], ["c"]),
+                           (["```a`", "b"], ["```a`", "b"]), (["````", "```", "a", "````", "b"], ["b"]), (["```", "a"], [])):
+            self.assertEqual(list(ca.plain_rows(dict(enumerate(rows, 1)))), want, rows)
+
+    def test_a_note_cut_short_is_cut_short_for_each_reader(self):
+        class Cut:
+            def call(self, tool, args):
+                return True, {"loc": {**loc, "lines": [1, 1]}, "cut": True, "truncated": True, "text": "", "next": [1, 1]}
+        loc = {"vault": "org", "note": "a.md", "checksum": "x"}
+        first = ca.Reader(Cut())
+        second = ca.Reader(Cut(), first)
+        for reader in (first, second):
+            self.assertIsNone(reader.whole(loc))
+            self.assertTrue(reader.full)
+
+    def test_an_empty_source_is_still_named_by_its_path(self):
+        class Empty:
+            def call(self, tool, args):
+                if "lines" in args:   # it has none
+                    return False, {"error": {"code": "invalid_argument", "message": "lines"}}
+                return True, {"loc": {**loc, "lines": [1, 0]}, "truncated": False, "text": ""}
+        loc = {"vault": "org", "note": "sources/minutes.md", "checksum": "x"}
+        self.assertEqual(ca.Reader(Empty()).named("sources/minutes.md", [loc]), loc)
+
+    def test_titles_that_cannot_be_read_do_not_split_an_answer(self):
+        def change(tool, args, body):
+            if tool == "read" and args.get("max_lines") == 100:
+                body["text"] = "---\ntitle: >\n  North\n---\n"
+        answer = ask(CASES["same-name-projects"] if not CASES["same-name-projects"].get("project")
+                     else CASES["same-line-in-two-notes"], Changed(change))
+        self.assert_incomplete(answer)
+        self.assertNotIn("projects", answer)
+
+    def test_a_project_known_by_another_case_of_its_title_must_be_the_only_one(self):
+        def change(tool, args, body):   # the notes were `Launch` and `launch`, and the first is `LAUNCH` by now
+            if tool == "read" and args.get("max_lines") == 100:
+                body["text"] = body["text"].replace("title: Launch", "title: LAUNCH")
+
+        class Renamed:
+            def call(self, tool, args):
+                if args.get("note") == "LAUNCH":
+                    here = {**Replay(RESPONSES).call(tool, {**args, "note": "Launch"})[1]["loc"]}
+                    here.pop("lines")
+                    if not alone:
+                        return False, {"error": {"code": "ambiguous", "message": "", "candidates": [
+                            here, {**here, "note": "other.md"}]}}
+                    return True, {"loc": here}
+                return Changed(change).call(tool, args)
+        case = CASES["same-name-chosen"]
+        alone = True
+        self.assertEqual(ask(case, Renamed(), waits=())["state"], ask(case)["state"])
+        alone = False
+        with self.assertRaises(ca.Moved):
+            ask(case, Renamed(), waits=())
 
     def test_a_note_that_got_shorter_is_asked_for_again(self):
         def shorter(tool, args, body):
@@ -532,7 +608,7 @@ class Trust(unittest.TestCase):
 
     def test_a_title_in_letters_too_new_is_not_compared(self):
         def change(tool, args, body):
-            if tool == "read" and args.get("lines") == [1, 100]:
+            if tool == "read" and args.get("max_lines") == 100:
                 body["text"] = body["text"].replace("title: ", "title: \u0378")
         self.assert_incomplete(ask(CASES["same-line-in-two-notes"], Changed(change)))
         project = {**CASES["same-name-chosen"], "project": "Launch\u0378"}
@@ -575,11 +651,11 @@ class Trust(unittest.TestCase):
 
     def test_a_title_that_was_not_read_whole_is_not_trusted(self):
         def cut(tool, args, body):
-            if tool == "read" and args.get("lines") == [1, 100]:
+            if tool == "read" and args.get("max_lines") == 100:
                 body.update(text="---\n", truncated=True)
 
         def mistaken(tool, args, body):
-            if tool == "read" and args.get("lines") == [1, 100]:
+            if tool == "read" and args.get("max_lines") == 100:
                 body["text"] = body["text"].replace("title: North desk", "title: North")
         self.assert_incomplete(ask(CASES["same-line-in-two-notes"], Changed(cut)))
         self.assert_incomplete(ask(CASES["same-line-in-two-notes"], Changed(mistaken, lenient=True)))
@@ -598,7 +674,7 @@ class Trust(unittest.TestCase):
 
         def renamed(tool, args, body):
             without(tool, args, body)
-            if tool == "read" and args.get("lines") == [1, 100]:
+            if tool == "read" and args.get("max_lines") == 100:
                 body["text"] = body["text"].replace("title: Office", "title: House")
         self.assertEqual(ask(case, Changed(renamed))["reason"], "leads_only")
         self.assert_incomplete(ask(case, Changed(cut)))
@@ -690,7 +766,7 @@ class Trust(unittest.TestCase):
 
     def test_a_source_is_not_named_by_a_title_in_another_case(self):
         def other_case(tool, args, body):   # `read` finds it by a title in another case
-            if tool == "read" and args.get("lines") == [1, 100] and args["note"].startswith("sources/"):
+            if tool == "read" and args.get("max_lines") == 100 and args["note"].startswith("sources/"):
                 body["text"] = body["text"].replace("title: House vote", "title: HOUSE vote")
         answer = ask(CASES["two-sources"], Changed(other_case))
         self.assertEqual([bool(x["file"]) for x in answer["current"][0]["sources"]], [True, False])
@@ -708,7 +784,7 @@ class Trust(unittest.TestCase):
 
     def test_a_note_known_by_its_path_does_not_prove_its_title(self):
         def wrapped(tool, args, body):   # the real title holds more words
-            if tool == "read" and args.get("lines") == [1, 100]:
+            if tool == "read" and args.get("max_lines") == 100:
                 body["text"] = body["text"].replace("title: North desk", "title: >\n  North desk")
         self.assert_incomplete(ask(CASES["same-line-in-two-notes"], Changed(wrapped)))
 
@@ -734,7 +810,7 @@ class Trust(unittest.TestCase):
             def call(self, tool, args):
                 if tool == "search":
                     return True, {"hits": [{"loc": loc}], "more": False, "vaults": ["org"]}
-                return True, {"loc": {**loc, "lines": [1, last]}, "truncated": False, "text": "text\n" * last}
+                return True, {"loc": {**loc, "lines": [1, last]}, "truncated": full, "text": "text\n" * last}
         loc = {"vault": "org", "note": "a/ports.md", "checksum": "x"}
         for last, full in ((99, False), (100, True)):
             reader = ca.Reader(Long())
@@ -790,7 +866,7 @@ class Trust(unittest.TestCase):
 
     def test_a_project_whose_title_is_another_by_now_is_refused(self):
         def change(tool, args, body):   # the server knows titles as they were indexed
-            if tool == "read" and args.get("lines") == [1, 100]:
+            if tool == "read" and args.get("max_lines") == 100:
                 body["text"] = body["text"].replace("title: Launch", "title: Maintenance")
         self.assert_refused("same-name-chosen", change)
 

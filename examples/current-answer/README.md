@@ -85,8 +85,10 @@ that line carries its own later `@effective` end date.
 - It answers from the notes the server has indexed. `exograph status` counts those it skipped,
   such as notes that are too large, and a line in one of them is not seen. Nor is a line added
   since a note was indexed, unless the note is among those the client reads.
+- A line must hold at least one of the words itself: one that matches only by its note's title
+  is not found, and disputes nothing.
 - The search finds a word inside a longer one only in a note that also has a word beginning
-  with it: `apple` finds `pineapple` only beside another `apple`.
+  with it, accents aside: `apple` finds `pineapple` only beside an `apple` or `ápple`.
 - The tools give no snapshot of a vault. If a note that the answer never names changes back
   and forth in step with the calls, both times can agree on an answer that never held.
 - When the server's end date for a line is also the first day of a replacement that does not
@@ -100,7 +102,7 @@ that line carries its own later `@effective` end date.
   Other YAML, a code fence above that heading, or a title that the first 100 lines do not
   settle gives `unknown`.
 - It names the file of a citation only when just one of the files that the line's links lead
-  to has that path, title or file name, and does not look for the place in it. Sources have no fixed format, so a
+  to has that name, and `read` finds it by the name too. It does not look for the place in it. Sources have no fixed format, so a
   message such as `m5`, a page or a date is given as the line has it and marked as not checked.
 - An endorsement or objection without a date of its own (`(2026-12-02)` at its end, or
   `@effective`) has no day from which it holds. Such an endorsement confirms nothing, and such
