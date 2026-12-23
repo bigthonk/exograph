@@ -357,7 +357,11 @@ export function fakeMemory(seed: Record<string, { title: string; lines: string[]
               : [],
           ),
     );
-    return { more: false, hits };
+    // A page at a time, as the server serves them.
+    const from = Number(args.cursor ?? 0);
+    const to = from + (args.limit ?? 20);
+    const more = hits.length > to;
+    return { more, hits: hits.slice(from, to), ...(more ? { cursor: String(to) } : {}) };
   };
   const transport = fakeTransport({ read, append });
   const api = fakeApi((route, args) => {

@@ -1,7 +1,7 @@
 // The one form quick capture writes with: a new memory (words, kind, topic, who can see
 // it, how it is known) or a correction (the words it should have). It is `useComposer`
 // with plainer controls, so the draft, its checks, the write session, the checksum and
-// the single `note_append` are the composer's own. Nothing is sent before Save.
+// the single `note_append` are the composer's own. Nothing is written before Save.
 
 import {
   useEffect,
@@ -57,7 +57,7 @@ import {
 import type { LinePlace } from './request';
 import { StaleComparison } from './StaleComparison';
 import { useComposer } from './useComposer';
-import { useTopic } from './useTopic';
+import { sameTitle, useTopic } from './useTopic';
 import { useVaultListing } from './useVaultSources';
 
 const INPUT =
@@ -186,6 +186,16 @@ export function CaptureForm({
         : { ...d, note: path, title: topicTitle(named) },
     );
   }, [isNew, path, named, setDraft]);
+  // The path made for this topic was free, or its own, when it was looked up. Somebody
+  // may have put another topic there since: the read inside the write session decides.
+  const other =
+    found.state === 'found' &&
+    found.made === true &&
+    note.state === 'existing' &&
+    draft.noteMode === 'existing' &&
+    !sameTitle(note.title, named)
+      ? `Another topic, “${note.title}”, was just given this one's place.`
+      : undefined;
   const looked = useRef(JSON.stringify([draft.vault, draft.note]));
   useEffect(() => {
     const now = JSON.stringify([draft.vault, draft.note]);
@@ -204,6 +214,7 @@ export function CaptureForm({
       const at = checkDraft(draft, target).find((p) => p.field === 'note' || p.field === 'title');
       const message =
         topicProblem(named) ??
+        other ??
         (found.state === 'several' && path === ''
           ? 'Several notes have this title: pick one.'
           : found.state === 'failed' || draft.noteMode === 'failed'
@@ -216,11 +227,15 @@ export function CaptureForm({
       if (message !== undefined) list.splice(1, 0, { control: 'topic', message });
     }
     return list;
-  }, [draft, target, isNew, named, found.state, path]);
+  }, [draft, target, isNew, named, found.state, path, other]);
 
   // Said beside Save while it is held back: what is still needed, once there are words.
   const gate = writeGate(session, draft.vault, asOf);
   const closed = gate.open ? undefined : gate.hidden ? REASON_NOT_A_PERSON : gate.reason;
+  const mayWrite = useRef(gate.open);
+  useEffect(() => {
+    mayWrite.current = gate.open;
+  });
   const waiting =
     closed ??
     (phase === 'opening'
@@ -247,14 +262,20 @@ export function CaptureForm({
     ) : null;
 
   /** The control a problem is fixed at: for how it is known, the field now shown. */
-  const fieldId = (control: Control) =>
-    control !== 'basis'
-      ? id(control)
-      : draft.evidence === 'unsourced'
-        ? id('where')
-        : draft.evidence === 'sources' && listing.sources.length > 0
-          ? id('source')
-          : id('basis');
+  const fieldId = (control: Control): string | undefined => {
+    // A correction stays in its line's note and vault: it has no control for either.
+    if (control === 'topic' || control === 'scope') {
+      return isNew && (control === 'topic' || session.vaults.write.length > 1)
+        ? id(control)
+        : undefined;
+    }
+    if (control === 'text') return id('text');
+    if (draft.evidence === 'unsourced') return id('where');
+    const cited = draft.sources.findIndex((s) => s.original && s.checked);
+    if (draft.evidence === 'sources' && cited >= 0) return id(`source-${String(cited)}`);
+    if (draft.evidence === 'sources' && listing.sources.length > 0) return id('source');
+    return id('basis');
+  };
 
   const type = (next: string) => {
     if (sending.current) return;
@@ -272,7 +293,7 @@ export function CaptureForm({
     sending.current = true;
     try {
       const title = note.state === 'existing' ? note.title : isNew ? draft.title : request.title;
-      const result = await composer.submit();
+      const result = await composer.submit(() => mayWrite.current);
       if (result) onSaved(result, request, title);
       else setFocusSummary((n) => n + 1);
     } finally {
@@ -292,7 +313,10 @@ export function CaptureForm({
     ? openProblem.summary
     : change
       ? {
-          opened: 'This memory was replaced before you opened it. Compare before you save.',
+          opened:
+            change.added.length > 0
+              ? 'This memory was replaced before you opened it. Compare before you save.'
+              : 'The note changed before you opened it, and part of it could not be read. This memory may have been replaced already.',
           stale:
             'The note changed since you opened it, so this was not saved. Your draft is kept: compare, then save again.',
           lost: 'Your earlier try got no answer, and the note has changed since. Nothing more was sent. Your draft is kept: compare before you save again.',
@@ -352,20 +376,27 @@ export function CaptureForm({
             <p className="font-medium text-fg">{summary}</p>
             {listed.length > 0 ? (
               <ul className="mt-2 flex list-disc flex-col gap-1 ps-5">
-                {listed.map((p, i) => (
-                  <li key={i}>
-                    <a
-                      href={`#${fieldId(p.control)}`}
-                      className="text-danger underline underline-offset-2"
-                      onClick={(event) => {
-                        event.preventDefault();
-                        document.getElementById(fieldId(p.control))?.focus();
-                      }}
-                    >
-                      {p.message}
-                    </a>
-                  </li>
-                ))}
+                {listed.map((p, i) => {
+                  const field = fieldId(p.control);
+                  return (
+                    <li key={i}>
+                      {field === undefined ? (
+                        p.message
+                      ) : (
+                        <a
+                          href={`#${field}`}
+                          className="text-danger underline underline-offset-2"
+                          onClick={(event) => {
+                            event.preventDefault();
+                            document.getElementById(field)?.focus();
+                          }}
+                        >
+                          {p.message}
+                        </a>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             ) : null}
             {technical ? (
@@ -514,20 +545,23 @@ export function CaptureForm({
                   ))}
                 </select>
               ) : null}
-              {(found.state === 'failed' || draft.noteMode === 'failed') && !openProblem ? (
+              {(found.state === 'failed' || draft.noteMode === 'failed' || other) &&
+              !openProblem ? (
                 <p className="mt-1 text-sm text-danger">
-                  {found.state === 'failed'
-                    ? found.message
-                    : note.state === 'failed'
-                      ? note.problem.message
-                      : ''}{' '}
+                  {other
+                    ? other
+                    : found.state === 'failed'
+                      ? found.message
+                      : note.state === 'failed'
+                        ? note.problem.message
+                        : ''}{' '}
                   <button
                     type="button"
                     className="min-h-8 font-medium underline underline-offset-2"
                     onClick={() => {
                       // The button goes while the lookup runs: focus waits in the field.
                       document.getElementById(id('topic'))?.focus();
-                      if (found.state === 'failed') found.retry();
+                      if (other || found.state === 'failed') found.retry();
                       else checkNote();
                     }}
                   >
@@ -672,7 +706,10 @@ export function CaptureForm({
           {/* Never `disabled`: it keeps the focus, and Escape, while the write runs. */}
           <Button
             variant="primary"
-            onClick={() => void submit()}
+            onClick={(event) => {
+              // The second click of a double click may land on a comparison just shown.
+              if (event.detail < 2) void submit();
+            }}
             aria-disabled={busy || waiting !== undefined || undefined}
             aria-describedby={busy || waiting !== undefined ? id('waiting') : undefined}
             aria-keyshortcuts="Meta+Enter Control+Enter"
@@ -722,12 +759,15 @@ function Sources({
     <div className="flex flex-col gap-2">
       {originals.length > 0 ? (
         <ul aria-label="Sources of the earlier version" className="flex flex-col gap-1">
-          {originals.map((s) => (
+          {originals.map((s, i) => (
             <li key={s.key}>
               <label className="flex min-h-9 cursor-pointer items-center gap-2 text-md text-fg">
                 <input
                   type="checkbox"
+                  id={`${id}-${String(i)}`}
                   className="size-4 accent-(--accent)"
+                  aria-invalid={(invalid && s.checked) || undefined}
+                  aria-describedby={s.checked ? describedBy : undefined}
                   checked={s.checked}
                   onChange={(e) => {
                     const { checked } = e.target;

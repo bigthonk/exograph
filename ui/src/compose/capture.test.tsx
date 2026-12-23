@@ -645,7 +645,313 @@ describe('a draft', () => {
   });
 });
 
+/** Loses the answer of the next append, which writes all the same. */
+function loseAnswer(memory: Memory, answer: () => Error) {
+  const write = memory.transport.append.bind(memory.transport);
+  let lost = false;
+  memory.transport.append = async (args, session) => {
+    const result = await write(args, session);
+    if (lost) return result;
+    lost = true;
+    throw answer();
+  };
+}
+
+/** A place to move the page from, as the frame around the dialog would. */
+function moving(memory: Memory, path: string) {
+  const nav: { go: NavigateFunction } = { go: () => undefined };
+  const Move = () => {
+    const navigate = useNavigate();
+    useEffect(() => {
+      nav.go = navigate;
+    });
+    return null;
+  };
+  const user = userEvent.setup();
+  render(
+    signedIn(
+      <>
+        <Move />
+        <CaptureHost />
+      </>,
+      { api: memory.api, transport: memory.transport, session: ALICE, path },
+    ),
+  );
+  const go = (to: string) => {
+    act(() => {
+      void nav.go(to);
+    });
+  };
+  return { user, go };
+}
+
+/** Types another topic over the one there, and waits for where the memory would go. */
+async function retopic(user: ReturnType<typeof userEvent.setup>, topic: string, goes: string) {
+  const field = screen.getByLabelText('Topic');
+  await user.clear(field);
+  await user.type(field, topic);
+  await waitFor(() => {
+    expect(screen.getByRole('region', { name: 'Preview' })).toHaveTextContent(goes);
+  });
+}
+
+describe('what a person has not seen', () => {
+  it('is said when the note changed and could not be read whole', async () => {
+    const memory = fakeMemory(SEED);
+    const read = memory.transport.read.bind(memory.transport);
+    memory.transport.read = async (args, session, signal) => {
+      if (args.lines) throw new ApiError(503, 'refused', 'busy');
+      const whole = await read(args, session, signal);
+      // Another writer was here since the line was opened, further down than this part.
+      return 'note' in whole.loc
+        ? {
+            ...whole,
+            loc: { ...whole.loc, checksum: `sha256:${'9'.repeat(64)}` },
+            truncated: true,
+            next: [401, 800] as [number, number],
+          }
+        : whole;
+    };
+    const { user } = setup(memory);
+    await draftFriday(user);
+    expect(screen.getByRole('alert')).toHaveTextContent('may have been replaced already');
+    expect(screen.getByRole('region', { name: 'What changed' })).toHaveTextContent(
+      'part of it could not be read',
+    );
+  });
+
+  it('is not confirmed by the second click of a double click', async () => {
+    const memory = fakeMemory(SEED);
+    const { user } = setup(memory);
+    await draftFriday(user);
+    memory.rival(VAULT, NOTE, THURSDAY.replace('Thursday', 'Monday'));
+    fireEvent.click(save(), { detail: 1 });
+    await screen.findByRole('region', { name: 'What changed' });
+    fireEvent.click(save(), { detail: 2 });
+    expect(memory.transport.appends()).toHaveLength(1);
+    expect(memory.lines(VAULT, NOTE)).toHaveLength(2);
+    fireEvent.click(save(), { detail: 1 });
+    await screen.findByRole('dialog', { name: 'Memory saved' });
+  });
+
+  it('is still shown after a reload failed and the topic was looked up again', async () => {
+    const memory = fakeMemory(SEED);
+    const { user } = setup(memory);
+    await fillAdd(user);
+    memory.rival(VAULT, NOTE, THURSDAY.replace('Thursday', 'Monday'));
+    const read = memory.transport.read.bind(memory.transport);
+    memory.transport.read = () => Promise.reject(new ApiError(503, 'refused', 'busy'));
+    await user.click(save());
+    expect(await screen.findByRole('alert')).toHaveTextContent('reading it again failed');
+    memory.transport.read = read;
+    await user.click(screen.getByRole('button', { name: 'Look it up again' }));
+    await ready();
+    await user.click(save());
+    expect(await screen.findByRole('region', { name: 'What changed' })).toHaveTextContent('Monday');
+    expect(memory.lines(VAULT, NOTE)).toHaveLength(2);
+  });
+
+  it('is said of the note it is about, and of no other', async () => {
+    const memory = fakeMemory(SEED);
+    const { user } = setup(memory);
+    await fillAdd(user);
+    memory.rival(VAULT, NOTE, THURSDAY.replace('Thursday', 'Monday'));
+    await user.click(save());
+    await screen.findByRole('region', { name: 'What changed' });
+    await retopic(user, 'Other', 'New topic: Other');
+    expect(screen.queryByRole('region', { name: 'What changed' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['cannot be read', () => new ApiError(200, 'internal', 'The server answered without JSON.')],
+    ['is a failure inside the server', () => new ApiError(500, 'internal', 'boom')],
+  ])('includes a line written by a save whose answer %s', async (_, answer) => {
+    const memory = fakeMemory();
+    loseAnswer(memory, answer);
+    const { user } = setup(memory);
+    await fillAdd(user);
+    await user.click(save());
+    expect(await screen.findByRole('alert')).toHaveTextContent('not known whether');
+    await retopic(user, 'Other', 'New topic: Other');
+    await retopic(user, 'Launch date', 'Added to: Launch date');
+    await ready();
+    await user.click(save());
+    expect(await screen.findByRole('region', { name: 'What changed' })).toHaveTextContent(
+      'your earlier try may have gone through',
+    );
+    expect(memory.lines(VAULT, NOTE)).toHaveLength(1);
+  });
+});
+
+describe('the date of the page', () => {
+  it('is asked once more right before the line goes out', async () => {
+    const memory = fakeMemory(SEED);
+    const { user, go } = moving(memory, '/atlas');
+    const text = await draftFriday(user);
+    idle();
+    const read = hold(memory, 'read');
+    await user.click(save());
+    await waitFor(() => {
+      expect(read.held()).toBe(1);
+    });
+    go('/atlas?as_of=2026-12-01');
+    read.release();
+    await waitFor(() => {
+      expect(save()).toHaveAccessibleDescription(/Return to Now to write/);
+    });
+    expect(memory.transport.appends()).toEqual([]);
+    expect(text).toHaveValue('The launch is on Friday');
+  });
+
+  it('shuts capture at first, and once open no longer takes the draft away', async () => {
+    const memory = fakeMemory();
+    const { user, go } = moving(memory, '/atlas?as_of=2026-12-01');
+    run('capture.add');
+    expect(await screen.findByRole('dialog')).toHaveTextContent('Return to Now to write');
+    go('/atlas');
+    const text = await screen.findByLabelText('What should be remembered?');
+    await user.type(text, 'The launch is on Friday');
+    go('/atlas?as_of=2026-12-01');
+    expect(screen.getByLabelText('What should be remembered?')).toHaveValue(
+      'The launch is on Friday',
+    );
+  });
+});
+
+describe('looking a topic up', () => {
+  it('sees another topic that took its place since', async () => {
+    const memory = fakeMemory();
+    const open = memory.transport.read.bind(memory.transport);
+    let raced = false;
+    memory.transport.read = (args, session, signal) => {
+      if (!raced && args.note === 'notes/c.md') {
+        raced = true;
+        memory.rival(VAULT, 'notes/c.md', THURSDAY, 'C');
+      }
+      return open(args, session, signal);
+    };
+    const { user } = setup(memory);
+    await fillAdd(user, 'C++');
+    await user.click(save());
+    expect(await screen.findByRole('alert')).toHaveTextContent('Another topic, “C”');
+    expect(memory.transport.appends()).toEqual([]);
+    await user.click(screen.getByRole('button', { name: 'Look it up again' }));
+    await waitFor(() => {
+      expect(screen.getByRole('region', { name: 'Preview' })).toHaveTextContent('New topic: C++');
+    });
+    await ready();
+    await user.click(save());
+    await screen.findByRole('dialog', { name: 'Memory saved' });
+    expect(memory.lines(VAULT, 'notes/c.md')).toEqual([THURSDAY]);
+    expect(memory.lines(VAULT, 'notes/c-2.md')).toHaveLength(1);
+  });
+
+  it('starts over when the person comes back to it', async () => {
+    const memory = fakeMemory(SEED);
+    const { user } = setup(memory);
+    await fillAdd(user);
+    const topic = screen.getByLabelText('Topic');
+    await user.type(topic, 'x');
+    await user.type(topic, '{Backspace}');
+    // Nothing is known of it until it is read again.
+    expect(screen.getByRole('region', { name: 'Preview' })).not.toHaveTextContent('Added to');
+    await waitFor(() => {
+      expect(screen.getByRole('region', { name: 'Preview' })).toHaveTextContent('Added to');
+    });
+  });
+
+  it('says so when no write session opens for it, and tries again', async () => {
+    const memory = fakeMemory();
+    memory.transport.append = () => Promise.reject(new ApiError(403, 'refused', 'no'));
+    const { user } = setup(memory);
+    await fillAdd(user);
+    await user.click(save());
+    await screen.findByRole('alert');
+    const open = memory.transport.open.bind(memory.transport);
+    memory.transport.open = () =>
+      Promise.reject(new ApiError(503, 'refused', 'Too many sessions.'));
+    const topic = screen.getByLabelText('Topic');
+    await user.type(topic, ' two');
+    expect(await screen.findByText(/Too many sessions/)).toBeInTheDocument();
+    memory.transport.open = open;
+    await user.click(screen.getByRole('button', { name: 'Look it up again' }));
+    await waitFor(() => {
+      expect(screen.getByRole('region', { name: 'Preview' })).toHaveTextContent(
+        'New topic: Launch date two',
+      );
+    });
+  });
+});
+
+describe('finding a memory', () => {
+  it('reaches the current one behind a page of replaced ones', async () => {
+    const memory = fakeMemory();
+    let last = memory.rival(VAULT, NOTE, THURSDAY);
+    for (let i = 1; i <= 24; i += 1) {
+      last = memory.rival(
+        VAULT,
+        NOTE,
+        `- [supersedes] The launch is on Thursday, draft ${String(i)}, replacing [[Launch date#^${last}]] #stated (by:alice@1a2b3c4d 2026-12-18) (2026-12-18)`,
+      );
+    }
+    const { user } = setup(memory);
+    run('capture.correct');
+    await user.type(await screen.findByLabelText('Which memory is wrong?'), 'thursday');
+    expect(await screen.findByText(/None of the first 20/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Show more' }));
+    expect(await screen.findByRole('button', { name: /draft 24/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Show more' })).not.toBeInTheDocument();
+  });
+});
+
 describe('an error of the server', () => {
+  it('about a source of the earlier version leads to that source', async () => {
+    const memory = fakeMemory({
+      [`${VAULT}\n${NOTE}`]: {
+        title: 'Launch date',
+        lines: [
+          '- [decision] The launch is on Thursday #stated (by:alice@1a2b3c4d 2026-12-17) src:[[Gone call]] (2026-12-17)',
+        ],
+      },
+    });
+    memory.transport.append = () => {
+      const message = 'the line is not valid';
+      return Promise.reject(
+        new ApiError(422, 'invalid_line', message, {
+          error: { code: 'invalid_line', message, reason: 'source not found' },
+        }),
+      );
+    };
+    const { user } = setup(memory);
+    run('capture.correct');
+    await user.type(await screen.findByLabelText('Which memory is wrong?'), 'thursday');
+    await user.click(await screen.findByRole('button', { name: /The launch is on Thursday/ }));
+    const source = await screen.findByRole('checkbox', { name: /Gone call/ });
+    await user.click(source);
+    await ready();
+    await user.click(save());
+    const alert = await screen.findByRole('alert');
+    await user.click(within(alert).getByRole('link', { name: 'source not found' }));
+    expect(source).toHaveFocus();
+    expect(source).toBeInvalid();
+    expect(source).toHaveAccessibleDescription('source not found');
+  });
+
+  it('about a field a correction does not show is said without a link to nowhere', async () => {
+    const memory = fakeMemory(SEED);
+    memory.transport.append = () =>
+      Promise.reject(
+        new ApiError(400, 'invalid_argument', 'note is not a path', undefined, 'note'),
+      );
+    const { user } = setup(memory);
+    await draftFriday(user);
+    await user.click(save());
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('note is not a path');
+    expect(within(alert).queryByRole('link')).not.toBeInTheDocument();
+  });
+
   it('that names a field is linked to the control it is fixed at', async () => {
     const memory = fakeMemory(SEED);
     memory.transport.append = () => {

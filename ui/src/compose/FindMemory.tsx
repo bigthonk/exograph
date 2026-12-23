@@ -19,6 +19,8 @@ interface Found {
   key: string;
   hits: Hit[];
   more: boolean;
+  /** Where the next page starts, when there is one. */
+  cursor?: string;
   /** No line held every word: these hold the most. */
   partial: boolean;
   error?: Error;
@@ -51,6 +53,7 @@ export function FindMemory({
   const id = useId();
   const [tries, setTries] = useState(0);
   const [found, setFound] = useState<Found | null>(null);
+  const [further, setFurther] = useState(false);
   const words = query.trim();
   const key = JSON.stringify([words, tries]);
   const vaults = session.vaults.write;
@@ -82,6 +85,7 @@ export function FindMemory({
               key,
               hits: answer.hits ?? [],
               more: answer.more,
+              ...(answer.cursor === undefined ? {} : { cursor: answer.cursor }),
               partial: answer.match === 'partial',
             });
           },
@@ -98,6 +102,39 @@ export function FindMemory({
       controller.abort();
     };
   }, [api, key, vaults, words]);
+
+  // Many replaced versions can fill a page before the current one, and more words may not
+  // tell them apart: the next page is one press away.
+  const showMore = (from: Found) => {
+    setFurther(true);
+    void api
+      .call('search', {
+        query: words,
+        scope: ['notes'],
+        vault: vaults,
+        limit: FIND_LIMIT,
+        verbosity: 'detailed',
+        ...(from.cursor === undefined ? {} : { cursor: from.cursor }),
+      })
+      .then(
+        (next): Found => ({
+          key: from.key,
+          hits: [...from.hits, ...(next.hits ?? [])],
+          more: next.more,
+          partial: from.partial,
+          ...(next.cursor === undefined ? {} : { cursor: next.cursor }),
+        }),
+        (cause: unknown): Found => ({
+          ...from,
+          error: cause instanceof Error ? cause : new ApiError(0, 'internal', String(cause)),
+        }),
+      )
+      .then((next) => {
+        setFurther(false);
+        // Asked of words typed over since, or of a page already followed: dropped.
+        setFound((now) => (now === from ? next : now));
+      });
+  };
 
   const answer = words !== '' && found?.key === key ? found : undefined;
   const lines = (answer?.hits ?? []).flatMap((hit) => {
@@ -123,7 +160,7 @@ export function FindMemory({
                   : answer.partial
                     ? 'No memory holds every word. These hold the most:'
                     : `${String(current.length)} found.`,
-              answer.more ? 'There are more: add a word to narrow them.' : '',
+              answer.more ? 'There are more: show them, or add a word.' : '',
               replaced > 0
                 ? `${String(replaced)} already replaced ${replaced === 1 ? 'is' : 'are'} not listed.`
                 : '',
@@ -185,6 +222,18 @@ export function FindMemory({
               </li>
             ))}
           </ul>
+        ) : null}
+        {answer?.more && answer.cursor !== undefined && !answer.error ? (
+          <div>
+            <Button
+              aria-disabled={further || undefined}
+              onClick={() => {
+                if (!further) showMore(answer);
+              }}
+            >
+              Show more
+            </Button>
+          </div>
         ) : null}
       </div>
       <div className="flex justify-end border-t border-line px-6 py-4">

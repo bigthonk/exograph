@@ -66,7 +66,8 @@ export default function QuickCapture({
     asOf,
     request.mode === 'correct' ? request.line?.vault : undefined,
   );
-  const [openedBlocked] = useState(blocked !== undefined);
+  const [shut, setShut] = useState(blocked !== undefined);
+  if (shut && blocked === undefined) setShut(false);
   const [step, setStep] = useState<Step>(() => firstStep(request));
   // The words typed so far go along when the person finds they meant to correct: into
   // the search, and into the correction. Search words alone are never a draft.
@@ -99,7 +100,7 @@ export default function QuickCapture({
       width="max-w-[640px]"
       initialFocus={request.mode === 'add' ? addField : findField}
     >
-      {openedBlocked && blocked !== undefined ? (
+      {shut ? (
         <div className="flex flex-col gap-4 px-6 pt-2 pb-6">
           <p className="text-md text-fg-muted">{blocked}</p>
           <div>

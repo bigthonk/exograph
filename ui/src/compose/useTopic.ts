@@ -15,7 +15,8 @@ export type Topic =
   /** Nothing to look up yet: empty, or not a title a note can have. */
   | { state: 'none' }
   | { state: 'looking' }
-  | { state: 'found'; note: string }
+  /** `made`: no note has this title, and the path was made from it. */
+  | { state: 'found'; note: string; made?: boolean }
   /** The title names several notes: the person picks one. */
   | { state: 'several'; notes: string[] }
   | { state: 'failed'; message: string };
@@ -23,7 +24,9 @@ export type Topic =
 /** How many topics may share the start of a path before the person is asked for another. */
 const MAX_NAMESAKES = 9;
 
-const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+/** Titles as the server matches them: whole, in any case. */
+export const sameTitle = (a: string, b: string) =>
+  a.trim().toLowerCase() === b.trim().toLowerCase();
 
 async function lookUp(
   api: ApiClient,
@@ -55,7 +58,9 @@ async function lookUp(
     for (let nth = 1; nth <= MAX_NAMESAKES; nth += 1) {
       const path = topicPath(name, nth) ?? '';
       const there = await find(path, 40);
-      if (!there || same(there.title, name)) return { state: 'found', note: path };
+      if (!there || sameTitle(there.title, name)) {
+        return { state: 'found', note: path, made: true };
+      }
     }
     return { state: 'failed', message: 'Too many topics have a name like this: choose another.' };
   } catch (error) {
@@ -92,6 +97,8 @@ export function useTopic(
     return () => {
       window.clearTimeout(timer);
       controller.abort();
+      // Left, and perhaps come back to: what it named may have changed by then.
+      setSettled(null);
     };
   }, [api, vault, name, key, wanted]);
 

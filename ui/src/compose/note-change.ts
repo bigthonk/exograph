@@ -2,7 +2,7 @@
 // draft went stale compares it with before saving again (design spec 8.4). Lines are
 // counted, not ordered, so a line that only moved is not a change. Pure, no React.
 
-import { parseLine } from '../provenance';
+import { lineKinds, parseLine } from '../provenance';
 
 /** A note's text as a write session read it. */
 export interface NoteText {
@@ -72,7 +72,9 @@ export function replacedMeanwhile(change: NoteChange, lineId: string): boolean {
   return change.added.some((raw) => replaces(raw, lineId));
 }
 
-/** The lines of a note that replace the line `lineId`. */
+/** The lines of a note that replace the line `lineId`; an example in a code fence does not. */
 export function replacementsIn(text: string, lineId: string): string[] {
-  return linesOf(text).filter((raw) => replaces(raw, lineId));
+  const lines = text.split('\n').map((line) => line.replace(/\r$/, ''));
+  const kinds = lineKinds(lines);
+  return lines.filter((raw, i) => kinds[i] === 'text' && replaces(raw, lineId));
 }

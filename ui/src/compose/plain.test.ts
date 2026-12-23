@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { holdsSameWords, noteChange, replacedMeanwhile } from './note-change';
+import { holdsSameWords, noteChange, replacedMeanwhile, replacementsIn } from './note-change';
 import {
   draftText,
   oneLine,
@@ -105,5 +105,9 @@ describe('what changed in a note', () => {
     expect(holdsSameWords(mine, 'decision', text)).toBe(false);
     expect(replacedMeanwhile(mine, ID)).toBe(true);
     expect(replacedMeanwhile(mine, '000000000000')).toBe(false);
+    // An example in a code fence replaces nothing.
+    const raw = line(text, 'supersedes');
+    expect(replacementsIn(['# T', raw].join('\n'), ID)).toEqual([raw]);
+    expect(replacementsIn(['# T', '```', raw, '```'].join('\n'), ID)).toEqual([]);
   });
 });

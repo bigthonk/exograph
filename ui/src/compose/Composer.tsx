@@ -705,6 +705,10 @@ export function Composer({ request, onDone, onCancel }: ComposerProps) {
               aria-disabled={(blocked !== undefined && phase !== 'appending') || undefined}
               aria-describedby={blocked && phase !== 'appending' ? id('append-reason') : undefined}
               aria-keyshortcuts="Meta+Enter Control+Enter"
+              onClick={(event) => {
+                // The second click of a double click may land on a comparison just shown.
+                if (event.detail > 1) event.preventDefault();
+              }}
               className="aria-disabled:cursor-not-allowed aria-disabled:border-line-control aria-disabled:bg-surface-2 aria-disabled:text-fg-subtle aria-disabled:hover:bg-surface-2"
             >
               {phase === 'appending' ? 'Appending' : 'Append'}
