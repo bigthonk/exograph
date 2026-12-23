@@ -24,9 +24,10 @@ exo_cli = { path = "../exo_cli" }
 exo_platform = { path = "../../platform" }
 exo_tools = { path = "../exo_tools" }
 
-# For tests/reference.rs alone, which only cargo builds.
+# For the files of tests/ alone, which only cargo builds.
 [dev-dependencies]
 exo_compat = { path = "../../compat" }
+exo_inflate = { path = "../exo_inflate" }
 exo_json = { path = "../exo_json" }
 
 [lints]

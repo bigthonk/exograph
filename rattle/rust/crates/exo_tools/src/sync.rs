@@ -1,9 +1,7 @@
 //! `sync`: brings the index under a root in line with what its mirrors and vaults
 //! hold. The reference's `store::indexer::sync`. With fetching asked for, a missing
-//! mirror is cloned and an existing one fetched first, in process (`exo_fetch` over
-//! `exo_smart` and `exo_tls`), for repositories at `https://` and `http://` URLs; a
-//! repository at another URL (a local path, ssh) is indexed as its mirror is on disk,
-//! with a note, since this build starts no process to run git.
+//! mirror is cloned and an existing one fetched first. The Cargo binary supplies
+//! system git. Without a process adapter only smart HTTP(S) is available.
 //!
 //! Per repository: the tracked refs are resolved in the mirror; for a ref whose head
 //! moved, the files of the new head are read through the facts cache (a content seen
@@ -57,6 +55,8 @@ fn transfer_limit() -> std::time::Duration {
 /// Opens connections for clones, fetches and remote checks, with the system trust
 /// store, read once.
 pub struct Fetcher {
+    pub(crate) git: Option<&'static dyn exo_fetch::Git>,
+    pub(crate) background: Option<std::sync::Arc<crate::indexer::Background>>,
     store: Option<core::result::Result<exo_trust::TrustStore, String>>,
 }
 
@@ -69,7 +69,19 @@ impl Default for Fetcher {
 impl Fetcher {
     /// A fetcher that reads the trust store when it first connects.
     pub fn new() -> Fetcher {
-        Fetcher { store: None }
+        Fetcher::with_git(None)
+    }
+
+    pub(crate) fn with_git(git: Option<&'static dyn exo_fetch::Git>) -> Fetcher {
+        Fetcher {
+            git,
+            background: None,
+            store: None,
+        }
+    }
+
+    pub(crate) fn stopped(&self) -> bool {
+        self.background.as_ref().is_some_and(|b| b.stopped())
     }
 
     /// A connector for a repository at an https (`secure`) or http URL. Without a system
@@ -267,6 +279,15 @@ impl SyncReport {
 /// is for what stops the whole run: an unknown repository, or the lease (held by a server
 /// or another `sync`).
 pub fn sync(root_dir: &Path, config: &Config, options: &SyncOptions) -> Result<SyncReport> {
+    sync_with(root_dir, config, options, Fetcher::new())
+}
+
+pub(crate) fn sync_with(
+    root_dir: &Path,
+    config: &Config,
+    options: &SyncOptions,
+    mut fetcher: Fetcher,
+) -> Result<SyncReport> {
     if let Some(only) = &options.repo {
         if config.repo(only).is_none() {
             return Err(not_found(&format!("no such repository: {only}")));
@@ -281,7 +302,6 @@ pub fn sync(root_dir: &Path, config: &Config, options: &SyncOptions) -> Result<S
         }
     };
     let mut report = SyncReport::default();
-    let mut fetcher = Fetcher::new();
     for repo in &config.repos {
         if let Some(only) = &options.repo {
             if *only != repo.id {
@@ -455,6 +475,18 @@ fn fetch_mirror(
     report: &mut RepoSync,
 ) -> Result<()> {
     let url = repo.clone_url(root_dir);
+    if let Some(git) = fetcher.git {
+        let stopped = || fetcher.stopped();
+        let signal: Option<&dyn Fn() -> bool> = if fetcher.background.is_some() {
+            Some(&stopped)
+        } else {
+            None
+        };
+        report.cloned = exo_fetch::sync_with_git(mirror, &url, &repo.refs, git, signal)
+            .map_err(|e| fetch_error(&e))?;
+        report.fetched = true;
+        return Ok(());
+    }
     let secure = match exo_smart::parse_url(&url) {
         Ok(parsed) => parsed.secure,
         Err(exo_smart::FetchError::Unsupported(why)) => {
