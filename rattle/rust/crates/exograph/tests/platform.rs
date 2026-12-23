@@ -1,8 +1,7 @@
 //! What the Cargo-built program does through `exo_platform`, by running it: `init`
-//! registers Claude Code and Codex with their own commands, and SIGTERM and SIGINT stop
-//! an HTTP server gracefully. Cargo only, as `tests/reference.rs` is: these tests start
-//! programs. The expected texts are the reference's (`src/main.rs`, `src/mcp/clients.rs`
-//! and `src/mcp/server.rs` at the repository root).
+//! registers Claude Code and Codex with their own commands, `ui --open` hands off a
+//! private page, and SIGTERM and SIGINT stop HTTP servers gracefully. Like
+//! `tests/reference.rs`, these tests start programs and run only under Cargo.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
@@ -12,6 +11,7 @@ use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 const EXOGRAPH: &str = env!("CARGO_BIN_EXE_exograph");
+const OPENER: &str = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
 
 /// The longest any one step may take on a slow machine.
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -199,7 +199,7 @@ fn member(json: &str, key: &str) -> String {
 
 const INITIALIZE: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}"#;
 
-/// A running `serve --http` of the root `r`, and what it has said on standard error.
+/// A running `serve --http` or `ui` on the root `r`, and its standard error.
 struct Server {
     child: Child,
     addr: String,
@@ -210,9 +210,8 @@ struct Server {
 
 impl Server {
     fn start(sandbox: &Sandbox) -> Server {
-        let made = sandbox.run(&["init", "--root", "r", "--no-clients"]);
-        assert!(made.status.success(), "{}", text(&made.stderr));
-        Server::start_on(sandbox)
+        init(sandbox);
+        Server::start_on(sandbox, false)
     }
 
     /// On the root `r` that is there, committing every `seconds`.
@@ -220,15 +219,54 @@ impl Server {
         let mut config = std::fs::read_to_string(sandbox.path("r/exograph.toml")).unwrap();
         config.push_str(&format!("\n[hosted]\ncommit_seconds = {seconds}\n"));
         std::fs::write(sandbox.path("r/exograph.toml"), config).unwrap();
-        Server::start_on(sandbox)
+        Server::start_on(sandbox, false)
     }
 
-    fn start_on(sandbox: &Sandbox) -> Server {
+    fn start_on(sandbox: &Sandbox, ui: bool) -> Server {
         let issued = sandbox.run(&["credential", "issue", "--root", "r", "--as", "person:dan"]);
         assert!(issued.status.success(), "{}", text(&issued.stderr));
         let token = member(&text(&issued.stdout), "token");
-        let mut child = sandbox
-            .command(&["serve", "--root", "r", "--http", "127.0.0.1:0"])
+        let addr = format!("{}:0", std::net::Ipv4Addr::LOCALHOST);
+        let mut command = sandbox.command(&["serve", "--root", "r", "--http", &addr]);
+        if ui {
+            command.arg("--ui");
+        }
+        let mut server = Self::spawn(command);
+        server.token = token;
+        let serving = server.wait_for(" over HTTP at http://");
+        let (_, at) = serving.split_once(" over HTTP at http://").unwrap();
+        server.addr = at.trim_end_matches("/mcp").to_string();
+        server
+    }
+
+    fn local(sandbox: &Sandbox, open: bool) -> Server {
+        init(sandbox);
+        // The login is dan. Only an explicit --as should select alice.
+        let config = sandbox.path("r/exograph.toml");
+        let mut file = std::fs::OpenOptions::new().append(true).open(config).unwrap();
+        writeln!(file, "\n[people.alice]").unwrap();
+        drop(file);
+        let mut command = sandbox.command(&["ui", "--root", "r", "--as", "person:alice", "--port=0"]);
+        if open {
+            command.arg("--open");
+        }
+        // Only a test opener may run. A missing one exercises the printed fallback.
+        command.env("PATH", sandbox.path("bin")).env("TMPDIR", &sandbox.dir);
+        let mut server = Self::spawn(command);
+        let marker = "open this link to use the UI: http://";
+        let line = server.wait_for(marker);
+        // Keep the tab token out of later diagnostic messages.
+        server.said.retain(|line| !line.contains(marker));
+        let (addr, token) = line.split_once(marker).unwrap().1.split_once("/#token=").unwrap();
+        assert!(addr.parse::<std::net::SocketAddr>().unwrap().ip().is_loopback());
+        assert!(token.starts_with("exgui_") && token.len() == 70);
+        server.addr = addr.to_string();
+        server.token = token.to_string();
+        server
+    }
+
+    fn spawn(mut command: Command) -> Server {
+        let mut child = command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -241,11 +279,18 @@ impl Server {
                 let _ = tell.send(line);
             }
         });
-        let mut server = Server { child, addr: String::new(), token, lines, said: Vec::new() };
-        let serving = server.wait_for(" over HTTP at http://");
-        let (_, at) = serving.split_once(" over HTTP at http://").unwrap();
-        server.addr = at.trim_end_matches("/mcp").to_string();
-        server
+        Server { child, addr: String::new(), token: String::new(), lines, said: Vec::new() }
+    }
+
+    fn session(&self) -> String {
+        let mut stream = TcpStream::connect(&self.addr).unwrap();
+        stream.set_read_timeout(Some(PATIENCE)).unwrap();
+        write!(
+            stream,
+            "GET /api/session HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nAuthorization: Bearer {}\r\n\r\n",
+            self.addr, self.token
+        ).unwrap();
+        read_all(stream)
     }
 
     /// The first line on standard error, from now on or before, that holds `part`.
@@ -345,6 +390,103 @@ fn write_lock(root: &Path) -> std::fs::File {
     let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(root.join(".lock")).unwrap();
     lock.lock().unwrap();
     lock
+}
+
+#[test]
+fn hosted_ui_is_opt_in_alongside_mcp_and_stops_on_signals() {
+    for (ui, signal) in [(false, "INT"), (true, "INT"), (true, "TERM")] {
+        let sandbox = Sandbox::new(&format!("hosted-ui-{ui}-{signal}"));
+        init(&sandbox);
+        let server = Server::start_on(&sandbox, ui);
+        let session = server.session();
+        if ui {
+            assert!(session.starts_with("HTTP/1.1 200 "));
+            assert!(session.contains(r#""actor":"person:dan""#));
+        } else {
+            assert!(session.starts_with("HTTP/1.1 404 "));
+        }
+        assert!(!server.open_session().is_empty());
+        server.signal(signal);
+        let (code, said) = server.ended();
+        assert_eq!(code, Some(0));
+        assert!(said.contains(&format!("exograph: SIG{signal}: stopping")));
+    }
+}
+
+fn has_redirect(sandbox: &Sandbox) -> bool {
+    std::fs::read_dir(&sandbox.dir).unwrap().any(|entry| {
+        entry.unwrap().file_name().to_string_lossy().starts_with("exograph-ui-")
+    })
+}
+
+#[test]
+fn local_ui_only_opens_the_browser_when_asked() {
+    let sandbox = Sandbox::new("no-open");
+    sandbox.install(OPENER, "exit 0");
+    let server = Server::local(&sandbox, false);
+    assert!(server.session().starts_with("HTTP/1.1 200 "));
+    assert!(!has_redirect(&sandbox));
+    assert!(!sandbox.path(&format!("{OPENER}.args")).exists());
+    server.signal("TERM");
+    assert_eq!(server.ended().0, Some(0));
+}
+
+#[test]
+fn local_ui_keeps_the_printed_link_usable_if_the_browser_cannot_start() {
+    for installed in [false, true] {
+        let sandbox = Sandbox::new(&format!("failed-opener-{installed}"));
+        if installed {
+            // This exit must fall within the opener's five-second startup window.
+            sandbox.install(OPENER, "exit 1");
+        }
+        let mut server = Server::local(&sandbox, true);
+        server.wait_for("open the link above");
+        assert_eq!(sandbox.path(&format!("{OPENER}.args")).exists(), installed);
+        let session = server.session();
+        assert!(session.starts_with("HTTP/1.1 200 "));
+        assert!(session.contains(r#""actor":"person:alice""#));
+        assert!(!has_redirect(&sandbox));
+        server.signal("TERM");
+        let (code, said) = server.ended();
+        assert_eq!(code, Some(0));
+        assert!(said.iter().any(|line| line == "exograph: SIGTERM: stopping"));
+    }
+}
+
+#[test]
+fn local_ui_serves_while_the_opener_runs_and_removes_its_page_at_shutdown() {
+    use std::os::unix::fs::PermissionsExt;
+    for (signal, finish) in [("INT", "exit 0"), ("TERM", "kill -TERM $$")] {
+        let sandbox = Sandbox::new(&format!("opener-{signal}"));
+        // Wait for the first HTTP request before exiting. On a failed test the
+        // sandbox disappears, so the opener also stops without a release file.
+        sandbox.install(OPENER, &format!(
+            "echo $$ > opener.pid\nwhile [ -d \"$TMPDIR\" ] && [ ! -f release ]; do /bin/sleep 0.05; done\n{finish}"
+        ));
+        let server = Server::local(&sandbox, true);
+        let pid = sandbox.path("opener.pid");
+        assert!(eventually(|| std::fs::read_to_string(&pid).is_ok_and(|s| s.ends_with('\n'))));
+        let pid = std::fs::read_to_string(pid).unwrap();
+        let alive = || Command::new("kill").args(["-0", pid.trim()]).output().unwrap().status.success();
+        let line = std::fs::read_to_string(sandbox.path(&format!("{OPENER}.args"))).unwrap();
+        assert_eq!(line.lines().count(), 1);
+        assert!(!line.contains(&server.token));
+        let file = PathBuf::from(line.trim_end());
+        assert_eq!(file.parent(), Some(sandbox.dir.as_path()));
+        assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        let page = std::fs::read_to_string(&file).unwrap();
+        assert!(page.contains(&format!("http://{}/#token={}", server.addr, server.token)));
+        assert!(server.session().starts_with("HTTP/1.1 200 "));
+        assert!(alive());
+        std::fs::write(sandbox.path("release"), "").unwrap();
+        assert!(eventually(|| !alive()), "the opener was not reaped");
+        assert!(file.exists());
+        server.signal(signal);
+        let (code, said) = server.ended();
+        assert_eq!(code, Some(0));
+        assert!(!said.iter().any(|line| line.contains("open the link above")));
+        assert!(!file.exists());
+    }
 }
 
 #[test]

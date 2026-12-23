@@ -25,7 +25,7 @@ use crate::tools::{NoTools, SessionInfo, ToolSet, ToolSource};
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
 /// A new empty directory.
-fn temp_dir(what: &str) -> PathBuf {
+pub(crate) fn temp_dir(what: &str) -> PathBuf {
     let n = NEXT.fetch_add(1, Ordering::SeqCst);
     let dir = std::env::temp_dir().join(format!("exo_cli-{}-{n}-{what}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

@@ -26,6 +26,8 @@ Then open <http://127.0.0.1:8000/>.
   (`demo/memory/replay-v1.json`), with Claude Code in place of Scout, Cursor in place of
   Relay and no full stops; the second client finds what the page says it finds;
 - the clients and commands it offers exist;
+- the prompt it gives after `exograph init` is the README's first prompt, which names
+  Exograph;
 - every link to a section, a file here or a file in the repository leads somewhere;
 - its policy lets it load only its own files and connect to nothing, so it cannot reach an
   Exograph on the visitor's machine;

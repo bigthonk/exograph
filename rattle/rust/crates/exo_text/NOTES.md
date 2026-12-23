@@ -113,7 +113,11 @@ is an answer, not a candidate), add a per-list check byte in version 2.
 
 Directory (`store::RunDir`): run files `%020d.run` and a 32-byte `CURRENT` file (magic
 `EXOCUR1\n`, `first` u64, `next` u64, FNV-1a 64 of those 24 bytes); the live runs are
-`first..next`. Files are written to `name.tmp` and renamed. A merge writes run `next`,
+`first..next`. Files are written to `name.tmp` and renamed. They are part of a root's
+index, so each is made open to its owner only (0600, with `O_EXCL`, after what a
+stopped run left under the temporary name is removed), however open the umask
+(`docs/CONTRACT.md`, section 1). The call that sets the mode is under `cfg(unix)`. The
+directory is the caller's to make. A merge writes run `next`,
 points `CURRENT` at it alone, then deletes the old files. One writer at a time is the
 caller's job. No `fsync` (see "Not done").
 
