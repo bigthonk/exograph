@@ -138,7 +138,7 @@ def random_vault(rng):
     lines = []
     for _ in range(rng.randrange(1, 8)):
         lines.append(random_line(rng, lines))
-        if rng.random() < 0.05:   # the other note holds the same line
+        if rng.random() < 0.03:   # the other note holds the same line
             lines.append(copy.copy(lines[-1]))
             lines[-1].note = "m.md" if lines[-1].note == "n.md" else "n.md"
     return lines
@@ -315,8 +315,8 @@ class Properties(unittest.TestCase):
 
     def test_a_write_between_two_calls_mixes_nothing(self):
         """The answer is that of the notes before the write or after it, or there is none.
-        Two lines are added, before one call chosen at random. Half the time each goes to
-        either note, which is harder than one write to one note."""
+        Two lines are added, before one call chosen at random. At times they go to different
+        notes, which is harder than one write to one note."""
         given = refused = 0
         for lines, answer, _ in self.answers():
             more = lines + [random_line(self.rng, lines)]
@@ -376,6 +376,34 @@ class Properties(unittest.TestCase):
         answer = ask([here, there, later])
         self.assertEqual((answer["state"], {x["id"] for x in answer["current"]}), ("disputed", {here.key, later.key}))
 
+    def test_lines_that_do_not_tell_of_each_other_are_refused(self):
+        """The links of one line name another, whose own links do not name the first."""
+        def line(category, words, provenance, *targets):
+            return Line(category, words, provenance, "human", "2026-12-01", None, list(targets))
+
+        class Uneven(Model):
+            """Wherever the links are of `about`, `more` is added and `less` left out."""
+            def __init__(self, lines, about, more=(), less=()):
+                super().__init__(lines)
+                self.about, self.more, self.less = about, more, less
+
+            def links(self, args):
+                body = super().links(args)
+                if args["line_id"] == self.about.id:
+                    gone = [(self.loc(a), self.loc(b)) for a, b in self.less]
+                    body["edges"] = [e for e in body["edges"] if (e["from"], e["to"]) not in gone] + [
+                        {"name": POINTS[a.category], "from": self.loc(a), "to": self.loc(b)} for a, b in self.more]
+                return body
+        guess, other = line("fact", "apple", "inferred"), line("fact", "pear", "inferred")
+        for category in ("endorsed", "contradiction"):
+            about_other = line(category, "fig", "stated", other)
+            about_guess = line(category, "apple", "stated", guess)
+            for client in (Uneven([guess, other, about_other], guess, more=[(about_other, guess)]),
+                           Uneven([guess, about_guess], guess, less=[(about_guess, guess)])):
+                ca.current_answer(Model(client.lines), "apple", ON, waits=())
+                with self.assertRaises(ca.Moved):
+                    ca.current_answer(client, "apple", ON, waits=())
+
     def test_an_inference_that_the_answer_contradicts_disputes_it(self):
         def line(category, words, provenance, day, *targets):
             return Line(category, words, provenance, "ai", "2026-12-0%d" % day, None, list(targets))
@@ -431,6 +459,7 @@ class Properties(unittest.TestCase):
                 ("@effective[2026-12-01,2026-12-08) apple", [], False),
                 ("@effective[2026-12-01,2026-12-07) apple", [], True),
                 ("@effective[2026-12, \t2026-12-07) apple", [], True),
+                ("apple [[Plan @effective[2026-12-01,2026-12-07)]]", [], True),   # no link: it holds a [
                 ("@effective[2026-12-01,) apple (2026-12-07)", [], None),
                 ("@effective[2026-13,2026-12-07) apple", [], None),
                 ("@effective[2026-12-01,2026-12-07) apple @effective:2026\u0301", [], None),

@@ -89,8 +89,11 @@ that line carries its own later `@effective` end date.
   has to know whether the line gives that date itself. If its text can be read both ways, as
   with several `@effective` tokens, the answer is `unknown`.
 - When your words are partly in a note's title, or several notes match, the client reads the
-  titles. It reads a `title:` of plain or quoted text, or else the first heading. Other YAML,
-  a code fence above that heading, or no title in the first 100 lines gives `unknown`.
+  titles: a `title:` of plain or quoted text, else the first heading, else the file name.
+  Other YAML, a code fence above that heading, or a title that the first 100 lines do not
+  settle gives `unknown`.
+- It finds the file a line cites, not the place in it. Sources have no fixed format, so a
+  message such as `m5`, a page or a date is given as the line has it and marked as not checked.
 - A line edited by hand gets a new id, so older lines that point at it no longer do.
 - `--on` defaults to today on this machine, as the dates `exograph serve` stamps do.
 

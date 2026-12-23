@@ -18,6 +18,7 @@ import re
 import shutil
 import sys
 import time
+import unicodedata
 
 from tool_client import Replay, Session
 
@@ -79,7 +80,8 @@ def is_date(date):
 def writes_end(quote, end, anchors):
     """Whether the end the server gives a line is written in it: True, False, or None if the
     text can be read both ways. Which @effective token counts is the server's to say (contract
-    4.2), so a line that holds several, or one in an anchor, is not read a second time here."""
+    4.2), so a line that holds several, or one in an anchor, is not read a second time here.
+    One with an end is never in a link: it holds a `[`, and to the server no link does."""
     ends = re.findall(r"@effective\[%s,.*?(%s)\)" % (DATE, DATE), quote)
     if not end or end not in map(first_day, ends):
         return False
@@ -96,6 +98,8 @@ def title_in(text, whole, name):
     end = -1
     if rows[0].lstrip("\ufeff").rstrip() == "---":
         end = next((n for n, row in enumerate(rows) if n and row.rstrip() in ("---", "...")), -1)
+        if end < 0 and not whole:
+            return None
     keys = [n for n in range(1, end) if re.match(r"(?![ \t])[\"']?\s*title\s*[\"']?\s*:", rows[n])]
     if keys:
         after = keys[0] + 1   # a value goes on over blank and indented lines
@@ -120,6 +124,11 @@ def said(obs):
     but its text and drift. It is the same wherever in its note the line is written."""
     return (obs["category"], obs["provenance"], obs["author"], obs.get("written"), obs.get("unsourced"),
             obs.get("valid"), obs.get("superseded_by"), obs["pointers"], obs["sources"], [(a["anchor"], a["drift"]) for a in obs["anchors"]])
+
+
+def words_of(query):
+    """The words of a query, which whitespace and control characters separate (contract 3.1)."""
+    return "".join(" " if unicodedata.category(c) == "Cc" else c for c in query).casefold().split()
 
 
 def key_of(loc):
@@ -356,8 +365,8 @@ class Reader:
         for note in filter(None, self.notes.values()):
             rows, found = note
             for at, o in found.items():
-                line = self.lines.get(key_of(o["loc"]))
-                if (line_id(rows.get(at, "")) != o["loc"]["line_id"]
+                line, row = self.lines.get(key_of(o["loc"])), rows.get(at, "")
+                if (not re.match(r"\s*- ", row) or line_id(row) != o["loc"]["line_id"]
                         or line and said(o) != said(line.obs)):
                     raise Moved(key_of(o["loc"]))
         for key, line in self.lines.items():
@@ -368,6 +377,18 @@ class Reader:
             note = self.notes.get(note_of(loc))
             if note and (at not in note[1] or key_of(note[1][at]["loc"]) != key):
                 raise Moved(key)
+
+    def check_ends(self):
+        """What one line is said to point at must say the same of that line."""
+        if self.full:   # some links may be missing
+            return
+        for key, line in self.lines.items():
+            for ends, back in (("replaces", "replaced_by"), ("contradicts", "contradicted_by"),
+                               ("endorses", "endorsed_by")):
+                for here, there in ((ends, back), (back, ends)):
+                    for other in map(self.lines.get, map(key_of, getattr(line, here))):
+                        if other and key not in map(key_of, getattr(other, there)):
+                            raise Moved(key)
 
     def read_all(self, locs):
         return [line for line in map(self.line, locs) if line]
@@ -420,7 +441,7 @@ class Answer:
         if note:   # a path is matched as a glob, so keep only the note itself
             hits = [h for h in hits if note_of(h["loc"]) == note]
             dated = [h for h in dated if note_of(h["loc"]) == note]
-        words = query.casefold().split()
+        words = words_of(query)
         self.leads = [h for h in hits if not reader.matches(h, words)]
         dated = [h for h in dated if reader.matches(h, words)]
         self.seeds = reader.read_all(each_once([h["loc"] for h in hits if h not in self.leads]
@@ -662,6 +683,7 @@ class Answer:
             if self.void(line):
                 receipt["ended"] = {"how": "to be withdrawn", "on": min(self.confirmed_days(line))}
         self.reader.check_whole()
+        self.reader.check_ends()
         leads = [h["loc"] for h in self.leads]
         state, reason = self.state()   # last: a receipt can read more, and find the reading cut short
         if reason in ("incomplete", "no_vault"):   # nothing is known to hold, so nothing is listed as if it did
@@ -738,7 +760,8 @@ def evidence(receipt):
     for source in receipt["sources"]:
         name = "[[%s]]%s" % (source["target"], " at " + source["at"] if source["at"] else "")
         if source["file"]:
-            out.append("source: %s, file %s" % (name, note_of(source["file"])))
+            unchecked = " (%s in it not checked)" % source["at"] if source["at"] else ""
+            out.append("source: %s, file %s%s" % (name, note_of(source["file"]), unchecked))
         else:
             out.append(("SOURCE FILE NOT IDENTIFIED: %s" if source["resolved"] else "SOURCE NOT FOUND: %s") % name)
     for anchor in receipt["anchors"]:

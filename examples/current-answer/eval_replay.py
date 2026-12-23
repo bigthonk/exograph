@@ -5,8 +5,8 @@
 
 eval/current asks which policy applies on a day, eval/disagreement whether anyone replaced
 a decision. Each has its own fixture and its own answer key, and neither knows this client.
-Every line of a key must turn up in the right list, with its exact place, text, dates and
-replacements, and for eval/disagreement all else the key says of it that a receipt holds.
+Every answer must give the right reason, and every line of a key must turn up in the right
+list, with its exact place, text, dates and replacements, and for eval/disagreement all else the key says of it that a receipt holds.
 """
 
 import argparse
@@ -42,9 +42,18 @@ def check(label, got, want):
         sys.exit("eval_replay: %s:\n  got      %s\n  expected %s" % (label, got, want))
 
 
+def why(state, claims):
+    """The reason for a dispute: whether one of the lines that hold objects to another."""
+    if state != "disputed":
+        return None
+    return "contradiction" if any("[contradiction]" in quote for quote in claims) else "no_replacement"
+
+
 def check_lists(label, answer, on, state, want):
     check(label + " day", answer["on"], on)
     check(label + " state", answer["state"], state)
+    want = {name: list(rows) for name, rows in want.items()}
+    check(label + " reason", answer["reason"], why(state, [row[4] for row in want["current"]]))
     for name in LISTS:
         check("%s %s" % (label, name), cited(answer, name), sorted(want.get(name, [])))
     check(label + " not ended", [x["id"] for name in LISTS for x in answer[name]
@@ -113,8 +122,9 @@ def ask_disagreement(session, key):
                              "file": {k: line["source"][k] for k in ("vault", "note", "checksum")}}
                             for x in line["sources"]]}
             check(ferry + " receipt", {k: receipt[k] for k in told}, told)
-        for review in want["reviews"]:
-            check(ferry + " review", review["loc"] in answer["leads"], True)
+        # a lead is a review, or a line of a source that holds the ferry's name
+        check(ferry + " reviews", [x for x in answer["leads"] if not x["note"].startswith("sources/")],
+              [review["loc"] for review in want["reviews"]])
     return len(key)
 
 

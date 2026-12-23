@@ -6,6 +6,8 @@
 record.py --check compares the recording with a binary.
 """
 
+import hashlib
+import json
 import os
 import re
 import unittest
@@ -170,7 +172,7 @@ class Text(unittest.TestCase):
         self.assertIn("kept for 30 days", text)
 
     def test_sources_and_their_absence(self):
-        self.assertIn("source: [[Weekly 2026-12-01]] at m5", self.text("changed-wording"))
+        self.assertIn("source: [[Weekly 2026-12-01]] at m5, file org:sources/weekly-2026-12-01.md (m5 in it not checked)", self.text("changed-wording"))
         self.assertIn("file org:sources/weekly-2026-12-01.md", self.text("changed-wording"))
         self.assertRegex(self.text("no-source"), r"(?m)^ +NO SOURCE$")
         self.assertIn("NO SOURCE; the writer noted: retention call 2026-11-21", self.text("owner-fiat"))
@@ -493,6 +495,25 @@ class Trust(unittest.TestCase):
         with self.assertRaises(ca.Moved):
             ca.Reader(Ambiguous()).named("A", [loc])
 
+    def test_a_place_without_a_marker_is_refused(self):
+        def change(tool, args, body):   # the note, its checksum and all that names it agree
+            text = json.dumps(body)
+            if tool == "read" and "max_lines" in args and args["note"] == place["note"]:
+                rows = body["text"].split("\n")
+                rows[at - 1] = rows[at - 1].replace("- [", "[", 1)
+                body["text"] = "\n".join(rows)
+                text = json.dumps(body)
+            body.clear()
+            body.update(json.loads(text.replace(place["checksum"], changed)))
+        case = CASES["line-written-twice"]
+        place = next(x for x in receipts(ask(case)) if x["copies"])
+        at = place["copies"][0]["line"]
+        with open(os.path.join(FIXTURE, "vaults", place["vault"], place["note"]), encoding="utf-8") as f:
+            rows = f.read().split("\n")
+        rows[at - 1] = rows[at - 1].replace("- [", "[", 1)
+        changed = "sha256:" + hashlib.sha256("\n".join(rows).encode()).hexdigest()
+        self.assert_refused("line-written-twice", change)
+
     def test_a_missing_edge_is_refused(self):
         def without(name):
             def change(tool, args, body):
@@ -535,6 +556,20 @@ class Trust(unittest.TestCase):
                 ("text", "file"), ("", "file")):
             self.assertEqual(ca.title_in(text, True, "file"), want, text)
         self.assertIsNone(ca.title_in("text", False, "file"))   # a heading may come later
+        for text, first in (("---\n# a\ntitle: b", None), ("---\n# a\n---\n# b", "b"), ("# a", "a")):
+            self.assertEqual(ca.title_in(text, False, "file"), first)   # as may the end of the frontmatter
+        self.assertEqual(ca.title_in("---\n# a\ntitle: b", True, "file"), "a")   # which never ends
+
+    def test_control_characters_separate_words(self):
+        self.assertEqual(ca.words_of(" Ferry\x01leaves\x00\x85at\u2003NINE\x7f"), ["ferry", "leaves", "at", "nine"])
+
+        class Renamed:   # the server is asked as before, and answers for the words
+            def call(self, tool, args):
+                return Replay(RESPONSES).call(tool, {**args, "query": case["query"]} if "query" in args else args)
+        case = CASES["conflicting-lines"]
+        query = case["query"].replace(" ", "\x01")
+        self.assertNotEqual(query, case["query"])
+        self.assertEqual(ask({**case, "query": query}, Renamed()), ask(case))
 
     def test_a_note_known_by_its_path_does_not_prove_its_title(self):
         def wrapped(tool, args, body):   # the real title holds more words
