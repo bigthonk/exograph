@@ -1,21 +1,22 @@
 #!/usr/bin/env python3
-"""What a team would see if one line of a private note were shared with it.
+"""What a team would see if a decision in a private note were shared with it.
 
     python3 design/sharing/preview.py --as alice --note projects/peregrine.md
     python3 design/sharing/preview.py --as alice --note projects/peregrine.md \\
-        --line ab17905c6c29 --to team/platform --into projects/peregrine.md \\
-        --where "platform planning 2026-12-09" --client "share-preview 1"
+        --line ab17905c6c29 --text "Peregrine exports go through the blue queue" \\
+        --category decision --date 2026-11-30 --where "platform planning 2026-12-09" \\
+        --to team/platform --into projects/peregrine.md --client "share-preview 1"
 
 A design prototype for issue 421 (PROPOSAL.md). It reads the files of an Exograph root
 and writes nothing under it: no server, no index, no network. It answers with the one
 `note_append` request that would make the share, and the line that request writes, or
 with the reasons the share is blocked. Sending the request is not this program's work.
 
-The team line is built, not copied. It holds the category, the validity dates, the words
-and the observation date of the selected line, as the preview shows them, and what the
-sharer adds: where it was decided. Its author is the sharer. Nothing else of the private
-note is read into the request: not the stamp, the provenance tag, the sources, the
-unsourced marker, the other lines, the title or the path.
+The team line is typed, not copied. It holds what the sharer gives and the preview
+shows: the words (an excerpt of the selected line, or the sharer's own), the category,
+the date if one is given, and where it was decided. Its author is the sharer. Of the
+private note nothing is read into the request. The selected line is read to show it,
+to say whether the words are an excerpt of it, and to warn when other notes point at it.
 
 It is deliberately narrower than the server. It blocks what it cannot be sure of: a link
 that is not the exact path of a team note, a code anchor, a date in brackets, a note
@@ -50,28 +51,14 @@ MAX_WHERE_CHARS = 500
 MAX_NOTE_BYTES = 8 * 1024 * 1024
 MAX_LINE_BYTES = 64 * 1024
 MAX_PATH_BYTES = 1024
-MAX_SOURCES = 20
 DATE = r"[0-9]{4}(?:-[0-9]{2}(?:-[0-9]{2})?)?"
 # Unicode White_Space, which is what the server trims.
 SPACE = (" \t\n\x0b\x0c\r\x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007"
          "\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000")
 
-# The line `note_append` writes (contract 4.2): category, @effective, text, provenance,
-# stamp, sources or the unsourced marker, observation date. `taken_apart` reads a line
-# with it, and checks what a pattern cannot.
 CATEGORY = r"[a-z][a-z0-9_-]*"
-CANONICAL = re.compile(
-    rf"- \[(?P<category>{CATEGORY})\] "
-    rf"(?:@effective(?::(?P<at>{DATE})|\[(?P<from>{DATE}),(?P<to>{DATE})\)) )?"
-    r"(?P<text>.+?)"
-    r" #(?P<provenance>stated|inferred|hunch)"
-    rf" \(by:(?P<by>[a-z0-9][A-Za-z0-9-]*@[0-9a-f]{{8}} {DATE})\)"
-    rf"(?P<sources>(?: src:\[\[[^\[\]]+\]\](?: @m[0-9]+| @{DATE}| p\.[0-9]+)?)*)"
-    r"(?: \(unsourced - owner fiat, (?P<where>[^)]*)\))?"
-    rf" \((?P<date>{DATE})\)"
-)
-SOURCE = re.compile(r" src:\[\[(?P<title>[^\[\]|]+)\]\]"
-                    rf"(?: @(?P<minute>m[0-9]+)| @(?P<day>{DATE})| (?P<page>p\.[0-9]+))?")
+# A client name the server keeps as typed, and writes into a record without quoting.
+CLIENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._/-]{0,199}")
 WIKI = re.compile(r"\[\[([^\[\]]+)\]\]")
 # Categories whose pointer is a review of the line pointed at (contract 4.4).
 REVIEWS = ("endorsed", "supersedes", "contradiction")
@@ -129,8 +116,8 @@ def afterwards(vault):
 
 @dataclasses.dataclass(frozen=True)
 class Draft:
-    """What the sharer asks for. `text` and `category` default to those of a selected
-    line in the form the server writes; of any other line they must be given."""
+    """What the sharer asks for. The words and the category are theirs to give: the
+    selected line supplies neither."""
     sharer: str
     note: str
     line: str
@@ -140,6 +127,7 @@ class Draft:
     where: str | None = None
     text: str | None = None
     category: str | None = None
+    date: str | None = None
     client: str | None = None
 
 
@@ -148,10 +136,12 @@ class Preview:
     blocks: list
     # For the sharer's eyes only.
     selected: dict | None = None
+    words: str | None = None
     stays_private: list = dataclasses.field(default_factory=list)
     # What crosses into the team vault, and who reads it there.
     request: dict | None = None
     line: str | None = None
+    line_escaped: str | None = None
     line_id: str | None = None
     author: dict | None = None
     destination: dict | None = None
@@ -302,53 +292,12 @@ def unseen(what, value):
             f"to see ({', '.join(codes)})"] if codes else []
 
 
-def taken_apart(line):
-    """The parts of a line in the form `note_append` writes, or None for any other
-    line, of which nothing is carried. The form is the writer's, whole: a line and
-    words within its limits, a category it writes, a stamp with an author id and a real
-    day, real dates, a validity that ends after it starts, and either the unsourced
-    marker or one to twenty sources, each written as the writer writes it and none
-    twice, not both and not neither.
-
-    The form cannot say who wrote a line: a person can type one that passes. What the
-    preview then carries is what it shows."""
-    match = CANONICAL.fullmatch(line)
-    if not match or len(line.encode()) > MAX_LINE_BYTES:
-        return None
-    parts = match.groupdict()
-    stamp_day = parts["by"].rsplit(" ", 1)[1]
-    dates = [parts[key] for key in ("at", "from", "to", "date") if parts[key]]
-    cited = list(SOURCE.finditer(parts["sources"]))
-    places = [(source["title"], source["minute"] or source["day"] or source["page"])
-              for source in cited]
-    where, text = parts["where"], parts["text"]
-    sound = (parts["category"] not in ("x", "superseded")
-             and len(stamp_day) == 10 and first_day(stamp_day) is not None
-             and all(first_day(date) is not None for date in dates)
-             and (not parts["to"] or first_day(parts["to"]) > first_day(parts["from"]))
-             # Sources: every one read whole, a full real day where a day is cited.
-             and "".join(source[0] for source in cited) == parts["sources"]
-             and len(cited) <= MAX_SOURCES and len(set(places)) == len(places)
-             and all(title == title.strip(SPACE) and len(title) <= MAX_WHERE_CHARS
-                     and not unseen("", title) for title, _ in places)
-             and all(len(source["day"]) == 10 and first_day(source["day"]) is not None
-                     for source in cited if source["day"])
-             and bool(cited) != (where is not None)
-             and (where is None or (where == where.strip(SPACE) and not check_where(where)))
-             # The words: within the writer's limits, and holding no token of its own.
-             and text == text.strip(SPACE) and len(text) <= MAX_TEXT_CHARS
-             and not unseen("", text)
-             and not any(token.search(text) for token, _ in SERVER_TOKENS[:5]))
-    return parts if sound else None
-
-
-def corrected_by(notes, selected):
-    """(note, line id) of the lines of a vault that supersede the line `selected`: the
-    validity such a line gives the older one (contract 4.4) is written on neither."""
-    points = re.compile(rf"#\^{selected}\s*(?:\||\]\])")
-    return [(path, line_id(line)) for path, data in sorted(notes.items())
-            for _, line in observations(data) or []
-            if category_of(line) in ("supersedes", "superseded") and points.search(line)]
+def pointing_at(notes, selected):
+    """The notes of a vault that hold a pointer at a line id, read as bytes: in a derived
+    note, a source or a fenced block, resolved or not. More than the server counts, so
+    that no correction it knows of is missed."""
+    mark = b"#^" + selected.encode()
+    return sorted(path for path, data in notes.items() if mark in data)
 
 
 def first_day(value):
@@ -363,11 +312,12 @@ def first_day(value):
 
 def links_in(text, notes):
     """Every [[link]] in the words, with the team note it opens, if this prototype is
-    sure of it: the target is the exact path of a note, with or without `.md`, which is
-    what the server tries first. A pointer to a line opens only if that note is a derived
-    note that holds a line of that id. Titles, file names alone, headings and `./` are
-    not tried: the server may resolve them, and the prototype blocks them."""
-    found = []
+    sure of it, and the ids of the lines the words point at. A link opens when its
+    target, the part before any `|`, is the exact path of a note, with or without `.md`,
+    which is what the server tries first. A pointer to a line opens only if that note is
+    a derived note that holds a line of that id. Titles, file names alone, headings and
+    `./` are not tried: the server may resolve them, and the prototype blocks them."""
+    found, pointed_at = [], []
     for match in WIKI.finditer(text):
         target, pointed = match[1].split("|")[0].strip(SPACE), None
         head, mark, tail = target.rpartition("#^")
@@ -378,10 +328,12 @@ def links_in(text, notes):
             opens = next((path for path in (target, target + ".md") if path in notes), None)
         if opens is not None and pointed is not None:
             held = None if opens.split("/")[0] == "sources" else observations(notes[opens])
-            if pointed not in [line_id(line) for _, line in held or []]:
+            if pointed in [line_id(line) for _, line in held or []]:
+                pointed_at.append(pointed)
+            else:
                 opens = None
         found.append({"link": match[0], "opens": opens})
-    return found
+    return found, pointed_at
 
 
 def readers_of(org, vault):
@@ -416,9 +368,9 @@ def author_of(sharer, client):
 
 
 def record_of(author):
-    """The record file the server writes for this author, up to its `created` day, when
-    no value needs quoting as YAML. A record with a quoted value is not matched, and
-    blocks the share."""
+    """The record file the server writes for this author, up to its `created` day. The
+    client's name is held to `CLIENT`, so no value needs quoting as YAML or reads as
+    anything but itself."""
     lines = ["---", "type: author", f"id: {author['id']}", f"kind: {author['kind']}",
              f"actor: {author['actor']}", f"chain: {' > '.join(author['chain'])}",
              f"identity_trust: {author['identity_trust']}"]
@@ -509,24 +461,14 @@ def plain_path(note):
             and not (len(parts) > 1 and parts[0].casefold() == "sources"))
 
 
-def left_behind(parts, note, others):
+def left_behind(note, others):
     """What stays in the private note, in the sharer's own terms."""
-    if parts is None:
-        stays = ["everything on the selected line: it is not in the form Exograph writes, "
-                 "so only the words and the category you typed are sent"]
-    else:
-        stays = [f"who wrote the line and when: (by:{parts['by']})",
-                 f"its provenance tag #{parts['provenance']}: the team line is stated by you"]
-        for source in re.findall(r"src:\[\[[^\[\]]+\]\](?: @\S+| p\.[0-9]+)?", parts["sources"]):
-            stays.append(f"its source {source}: the team cannot open it, so the team line "
-                         "does not cite it")
-        if parts["where"] is not None:
-            stays.append(f"where it was said: {parts['where']}")
-    stays.append(f"the rest of the note ({others} other observation "
-                 f"line{'' if others == 1 else 's'}), its title and its path {note}")
-    stays.append("what your sessions were served before: the request goes in a session "
-                 "of its own, which has been served nothing")
-    return stays
+    return ["the selected line: nothing of it is sent but what you typed, not who wrote "
+            "it and when, its provenance tag, its sources or the place it names",
+            f"the rest of the note ({others} other observation "
+            f"line{'' if others == 1 else 's'}), its title and its path {note}",
+            "what your sessions were served before: the request goes in a session of its "
+            "own, which has been served nothing"]
 
 
 def preview(root, draft):
@@ -557,12 +499,11 @@ def preview(root, draft):
     number, line = chosen[0]
     result.selected = {"vault": mine, "note": draft.note, "line": number,
                        "line_id": draft.line, "text": line.strip(SPACE)}
-    parts = taken_apart(line.strip(SPACE))
-    result.stays_private = left_behind(parts, draft.note, len(lines) - len(chosen))
+    result.stays_private = left_behind(draft.note, len(lines) - len(chosen))
     result.warnings = [
-        f"Your own notes correct this line: {path} · {later} supersedes it. The shared "
-        "line would be the decision as it was, with no end to its validity."
-        for path, later in corrected_by(private, draft.line)]
+        f"{path} in your notes points at this line: it may have been corrected, endorsed "
+        "or contradicted since. The preview does not work out which, and none of it "
+        "travels with the share." for path in pointing_at(private, draft.line)]
 
     # The destination: a note that exists in a vault the sharer writes, other than the
     # private one. Its bytes are read once, for the checksum and for what links open.
@@ -589,15 +530,16 @@ def preview(root, draft):
         result.destination = {"vault": vault, "note": draft.to_note}
 
     # The words, and what they would open for the team.
-    text = draft.text if draft.text is not None else parts["text"] if parts else None
-    category = draft.category or (parts["category"] if parts else None)
-    if text is None or category is None:
-        result.blocks.append("the selected line is not in the form Exograph writes: type "
-                             "the words and the category to share (--text, --category)")
+    text, category = draft.text, draft.category
+    if text is None or not category:
+        result.blocks.append("type the words and the category to share (--text, --category): "
+                             "the preview takes neither from the selected line")
         return result
     text = text.strip(SPACE)
+    result.words = ("an excerpt of the selected line" if text and text in line
+                    else "your own: they are not in the selected line as typed")
     result.blocks += check_text(text)
-    result.links = links_in(text, team_notes)
+    result.links, pointed_at = links_in(text, team_notes)
     for link in result.links:
         if link["opens"] is None:
             result.blocks.append(
@@ -606,42 +548,45 @@ def preview(root, draft):
     if not re.fullmatch(CATEGORY, category) or category == "x":
         result.blocks.append(f"category {category!r} is not one the server writes")
     category = "supersedes" if category == "superseded" else category
-    if category in REVIEWS and not any("#^" in link["link"] and link["opens"]
-                                       for link in result.links):
+    if category in REVIEWS and not pointed_at:
         result.blocks.append(
             f"a line of category {category} is about the line it points at, and these "
             f"words point at no line of {vault}: point at the team's line "
             "([[path of the note#^line id]]), or choose another category")
     where = draft.where.strip(SPACE) if draft.where is not None else None
     result.blocks += check_where(where)
-    carried = {"date": parts["date"]} if parts else {}
-    if parts and (parts["at"] or parts["from"]):
-        carried["effective_from"] = parts["at"] or parts["from"]
-        if parts["to"]:
-            carried["effective_to"] = parts["to"]
+    dated = {} if draft.date is None else {"date": draft.date}
+    if draft.date is not None and first_day(draft.date) is None:
+        result.blocks.append(f"--date {draft.date!r} is not YYYY, YYYY-MM or YYYY-MM-DD")
     if first_day(draft.today) is None or len(draft.today) != 10:
         result.blocks.append(f"today {draft.today!r} is not a day")
     author = author_of(sharer, draft.client)
-    result.blocks += unseen("the client's name", author.get("harness", ""))
+    if "harness" in author and not CLIENT.fullmatch(author["harness"]):
+        result.blocks.append(
+            "the client's name is not one this prototype is sure the server keeps as "
+            "typed: letters, digits, spaces and . _ / - only, at most 200 characters")
     result.blocks += check_record(root, vault, author)
     if result.blocks:
         return result
 
     # The request, and the line it writes (contract 4.2, in the server's order).
     observation = {"category": category, "text": text, "provenance": "stated",
-                   "unsourced": where, **carried}
+                   "unsourced": where, **dated}
     request = {"vault": vault, "note": draft.to_note,
                "expected_checksum": checksum(team_notes[draft.to_note]),
                "observations": [observation]}
-    effective = ""
-    if "effective_to" in carried:
-        effective = f"@effective[{carried['effective_from']},{carried['effective_to']}) "
-    elif "effective_from" in carried:
-        effective = f"@effective:{carried['effective_from']} "
-    written = (f"- [{category}] {effective}{text} #stated (by:{sharer}@{author['id']} "
+    written = (f"- [{category}] {text} #stated (by:{sharer}@{author['id']} "
                f"{draft.today}) (unsourced - owner fiat, {where}) "
-               f"({carried.get('date', draft.today)})")
+               f"({dated.get('date', draft.today)})")
     size = len(written.encode())
+    # A line the vault already holds, or already points at, would be the same line to
+    # every pointer (contract 4.4): shared again, it has whatever was said about it.
+    body, pointer = written[2:].encode(), b"#^" + line_id(written).encode()
+    if any(body in data or pointer in data for data in team_notes.values()):
+        result.blocks.append(
+            f"{vault} already holds this exact line, or a pointer at its id: written "
+            "again it would be one line with the first, and with whatever has been said "
+            "about it")
     if size > MAX_LINE_BYTES:
         result.blocks.append(f"the line would be {size} bytes long: a line is at most "
                              f"{MAX_LINE_BYTES}")
@@ -652,6 +597,8 @@ def preview(root, draft):
         return result
     result.request, result.line, result.line_id, result.author = (
         request, written, line_id(written), author)
+    if not written.isascii():
+        result.line_escaped = written.encode("ascii", "backslashreplace").decode()
     client = author.get("harness", "a client that reports no name")
     result.assumptions = [
         "The server sets both ids and the day. They are as shown only if "
@@ -685,7 +632,9 @@ def render(result):
         out += [f"From your private note  {chosen['vault']} · {chosen['note']} · "
                 f"line {chosen['line']} ({chosen['line_id']})",
                 "  " + chosen["text"]]
-        out += ["  NOTE. " + warning for warning in result.warnings] + [""]
+        out += ["  NOTE. " + warning for warning in result.warnings]
+        out += ["  The words to share are " + result.words] if result.words else []
+        out.append("")
     if result.blocks:
         out += ["BLOCKED. Nothing can be sent until each of these is settled:"]
         out += ["  - " + block for block in result.blocks]
@@ -700,9 +649,8 @@ def render(result):
     for link in result.links:
         out.append(f"  {link['link']} opens {result.request['vault']} · {link['opens']}"
                    " for them, whatever it opens in your own notes")
-    if not result.line.isascii():
-        out.append("  with every character outside ASCII spelled out:")
-        out.append("  " + result.line.encode("ascii", "backslashreplace").decode())
+    if result.line_escaped:
+        out += ["  with every character outside ASCII spelled out:", "  " + result.line_escaped]
     out += ["  " + line for line in result.assumptions]
     out += ["", "Who can read it once written",
             "  people                 " + ", ".join(readers["people"]),
@@ -727,8 +675,9 @@ def main():
     parser.add_argument("--line", help="id of the line to share; without it, the lines are listed")
     parser.add_argument("--to", dest="to_vault", help="the vault to share into: team/platform")
     parser.add_argument("--into", dest="to_note", help="path of a note that exists there")
-    parser.add_argument("--text", help="the words to share, instead of the line's own")
-    parser.add_argument("--category", help="category of the team line (default: the line's own)")
+    parser.add_argument("--text", help="the words to share: an excerpt of the line, or your own")
+    parser.add_argument("--category", help="category of the team line: decision, rule, ...")
+    parser.add_argument("--date", help="when it was decided (default: the day of the write)")
     parser.add_argument("--where", help="where it was decided, in your words")
     parser.add_argument("--today", default=datetime.date.today().isoformat())
     parser.add_argument("--client", help="name and version of the client that will send the write")
@@ -750,7 +699,7 @@ def main():
     result = preview(args.root, Draft(
         sharer=args.sharer, note=args.note, line=args.line, to_vault=args.to_vault,
         to_note=args.to_note, today=args.today, where=args.where, text=args.text,
-        category=args.category, client=args.client))
+        category=args.category, date=args.date, client=args.client))
     print(json.dumps({"ok": result.ok, **dataclasses.asdict(result)}, indent=2,
                      ensure_ascii=False) if args.json else render(result))
     return 0 if result.ok else 2

@@ -30,14 +30,18 @@ from session import author_id
 
 TEAM, NOTE = run.TEAM, run.NOTE
 BLUE, GREEN, RUNBOOK, CONCERN = run.BLUE, run.GREEN, "900e9ddee912", "1dc919f553cf"
-DRAFT = Draft(sharer="alice", note=NOTE, line=BLUE, to_vault=TEAM, to_note=NOTE,
-              where=run.WHERE, today="2026-12-10", client="share-preview 1")
+DRAFT = Draft(sharer="alice", note=NOTE, line=BLUE, text=run.BLUE_WORDS, category="decision",
+              date="2026-11-30", to_vault=TEAM, to_note=NOTE, where=run.WHERE,
+              today="2026-12-10", client="share-preview 1")
 LINE = ("- [decision] Peregrine exports go through the blue queue #stated "
         "(by:alice@fe6f4814 2026-12-10) (unsourced - owner fiat, platform planning "
         "2026-12-09) (2026-11-30)")
 PRIVATE_NOTE = FIXTURE / "vaults/person/alice" / NOTE
 TEAM_NOTE = FIXTURE / "vaults" / TEAM / NOTE
 TEAM_LINE = "814d2623c7f0"  # the one line of the team's Peregrine note
+GREEN_WORDS = "The green queue is retired once [[Vendor renewal]] closes"
+RUNBOOK_WORDS = "Queue changes follow the steps in [[Runbook]]"
+EXCERPT, OWN = "an excerpt of the selected line", "your own: they are not in the selected line as typed"
 
 
 def crossing(shown):
@@ -96,9 +100,14 @@ class PrivateSource(Root):
 
     def test_the_sharer_is_told_what_stays(self):
         stays = "\n".join(preview(FIXTURE, DRAFT).stays_private)
-        for kept in ("(by:alice-assistant@5d7befe7 2026-12-01)", "#inferred",
-                     "src:[[Planning call 2026-11-30]] @m4", "3 other observation lines"):
+        for kept in ("nothing of it is sent but what you typed", "who wrote it and when",
+                     "its sources", "3 other observation lines", "served nothing"):
             self.assertIn(kept, stays)
+        # The line itself is shown to the sharer, whole, and to nobody else.
+        shown = preview(FIXTURE, DRAFT)
+        self.assertIn("src:[[Planning call 2026-11-30]] @m4", shown.selected["text"])
+        self.assertIn(shown.selected["text"], P.render(shown))
+        self.assertNotIn("Planning call", crossing(shown))
 
     def test_the_sharer_says_where_it_was_decided(self):
         shown = preview(FIXTURE, dataclasses.replace(DRAFT, where=None))
@@ -123,7 +132,7 @@ class PrivateSource(Root):
 
 class HiddenLink(Root):
     def test_a_link_to_a_private_note_blocks_the_share(self):
-        shown = preview(FIXTURE, dataclasses.replace(DRAFT, line=GREEN))
+        shown = preview(FIXTURE, dataclasses.replace(DRAFT, line=GREEN, text=GREEN_WORDS))
         self.assertEqual((shown.ok, shown.request, shown.line, shown.author),
                          (False, None, None, None))
         self.assertEqual(shown.links, [{"link": "[[Vendor renewal]]", "opens": None}])
@@ -133,8 +142,7 @@ class HiddenLink(Root):
     def test_the_same_decision_in_plain_words_passes(self):
         shown = preview(FIXTURE, dataclasses.replace(
             DRAFT, line=GREEN, text="The green queue is retired in January"))
-        self.assertEqual(shown.blocks, [])
-        self.assertEqual(shown.request["observations"][0]["date"], "2026-12-02")
+        self.assertEqual((shown.blocks, shown.words), ([], OWN))
         for word in ("Vendor", "Dana", "one-to-one", "c9cfa30e"):
             self.assertNotIn(word, crossing(shown))
 
@@ -159,8 +167,9 @@ class HiddenLink(Root):
             shown = with_text("See " + link)
             self.assertEqual((shown.ok, shown.request), (False, None), link)
             self.assertEqual(shown.links, [{"link": link, "opens": None}])
-        shown = preview(FIXTURE, dataclasses.replace(DRAFT, line=RUNBOOK))
-        self.assertEqual((shown.ok, shown.links), (False, [{"link": "[[Runbook]]", "opens": None}]))
+        shown = preview(FIXTURE, dataclasses.replace(DRAFT, line=RUNBOOK, text=RUNBOOK_WORDS))
+        self.assertEqual((shown.ok, shown.links, shown.words),
+                         (False, [{"link": "[[Runbook]]", "opens": None}], EXCERPT))
 
     def test_a_link_the_team_can_open_is_shown_with_what_it_opens(self):
         shown = preview(FIXTURE, dataclasses.replace(
@@ -208,7 +217,7 @@ class CancelledCopy(Root):
         (self.root / "vaults" / TEAM / ".git/HEAD").write_text("ref: refs/heads/main\n")
         for root in (FIXTURE, self.root):
             before = run.tree(root)
-            for draft in (DRAFT, dataclasses.replace(DRAFT, line=GREEN),
+            for draft in (DRAFT, dataclasses.replace(DRAFT, line=GREEN, text=GREEN_WORDS),
                           dataclasses.replace(DRAFT, to_note="new.md")):
                 preview(root, draft)
             self.assertEqual(run.tree(root), before)
@@ -233,7 +242,7 @@ class CancelledCopy(Root):
         self.assertEqual(preview(self.root, DRAFT).line, LINE)
 
     def test_a_blocked_preview_holds_nothing_to_send(self):
-        for draft in (dataclasses.replace(DRAFT, line=GREEN),
+        for draft in (dataclasses.replace(DRAFT, line=GREEN, text=GREEN_WORDS),
                       dataclasses.replace(DRAFT, where=None),
                       dataclasses.replace(DRAFT, to_vault="team/nowhere"),
                       dataclasses.replace(DRAFT, line="000000000000")):
@@ -380,6 +389,24 @@ class Destination(Root):
         authors.unlink()
         self.assertEqual(preview(self.root, DRAFT).line, LINE)
 
+    def test_a_line_the_vault_already_holds_or_points_at_is_not_shared_again(self):
+        # The same line twice is one line to every pointer (contract 4.4): the second
+        # copy would be superseded by whatever superseded the first.
+        team = self.root / "vaults" / TEAM
+        new_id = P.line_id(LINE)
+        for path, text in (("runbook.md", LINE + "\n"), ("fenced.md", f"```\n{LINE[2:]}\n```\n"),
+                           ("later.md", f"- [supersedes] Use amber [[projects/peregrine#^{new_id}]]\n"),
+                           ("sources/s.md", f"See [[x#^{new_id}]]\n")):
+            file = team / path
+            file.parent.mkdir(exist_ok=True)
+            kept = file.read_bytes() if file.exists() else None
+            file.write_bytes((kept or b"# Note\n\n") + text.encode())
+            shown = preview(self.root, DRAFT)
+            self.assertEqual((shown.ok, shown.request, shown.line), (False, None, None), path)
+            self.assertIn("already holds this exact line, or a pointer at its id", shown.blocks[0])
+            file.write_bytes(kept) if kept is not None else file.unlink()
+        self.assertEqual(preview(self.root, DRAFT).line, LINE)
+
     def test_a_note_the_server_does_not_index_is_no_destination(self):
         big = self.root / "vaults" / TEAM / "big.md"
         big.write_text("# Big\n")
@@ -438,111 +465,69 @@ class Selection(Root):
             file.write(line + "\n")
         return dataclasses.replace(DRAFT, line=P.line_id(line))
 
-    def test_a_line_written_by_hand_is_shared_only_as_typed_words(self):
-        draft = self.add_line("- [rule] Exports stop on Fridays, says [[Vendor renewal]]")
-        for typed in ({}, {"text": "Exports stop on Fridays"}, {"category": "rule"}):
-            shown = preview(self.root, dataclasses.replace(draft, **typed))
-            self.assertEqual((shown.ok, shown.request, shown.links), (False, None, []))
-            self.assertIn("--text, --category", shown.blocks[0])
-        shown = preview(self.root, dataclasses.replace(draft, text="Exports stop on Fridays",
-                                                       category="decision"))
-        self.assertIn("everything on the selected line", shown.stays_private[0])
-        self.assertEqual(shown.line, "- [decision] Exports stop on Fridays #stated "
-                         "(by:alice@fe6f4814 2026-12-10) (unsourced - owner fiat, "
-                         "platform planning 2026-12-09) (2026-12-10)")
-        self.assertNotIn("date", shown.request["observations"][0])
-
-    def test_the_validity_dates_of_the_line_are_carried(self):
-        tail = "#stated (by:alice@c9cfa30e 2026-12-02) (unsourced - owner fiat, x) (2026-07-27)"
-        for token, fields in (
-                ("@effective[2026-06-10,2026-07-27)",
-                 {"effective_from": "2026-06-10", "effective_to": "2026-07-27"}),
-                ("@effective:2026-06", {"effective_from": "2026-06"}),
-                ("@effective:2026", {"effective_from": "2026"})):
-            with self.subTest(token):
-                shown = preview(self.root, self.add_line(
-                    f"- [status] {token} Exports ran on the old queue {tail}"))
-                said = shown.request["observations"][0]
-                self.assertEqual({k: v for k, v in said.items() if k.startswith("eff")}, fields)
-                self.assertEqual(shown.line, f"- [status] {token} Exports ran on the old "
-                                 "queue #stated (by:alice@fe6f4814 2026-12-10) (unsourced - "
-                                 "owner fiat, platform planning 2026-12-09) (2026-07-27)")
-
-    def test_a_line_the_server_could_not_have_written_is_not_taken_apart(self):
-        # It looks like a line of note_append and is not one: a date that is no date, a
-        # validity that ends before it starts, a stamp without an author id, both kinds
-        # of evidence or neither, a category the writer renames. Nothing of it is
-        # carried: the sharer types the words and the category.
+    def test_nothing_is_taken_from_the_selected_line(self):
+        # Whatever the line is (one the server wrote, one typed by hand, one that only
+        # looks written), the request holds what the sharer typed and nothing else. So
+        # the same typed fields give the same request, whichever line is selected.
         stamp = "(by:alice@c9cfa30e 2026-12-02)"
-        fiat = "(unsourced - owner fiat, x)"
-        tail = f"#stated {stamp} {fiat}"
-        for line in (f"- [decision] Exports stop {tail} (2026-02-30)",
-                     f"- [status] @effective[2026-07-27,2026-06-10) Exports ran {tail} (2026-07-27)",
-                     f"- [status] @effective[2026-06,2026-06-01) Exports ran {tail} (2026-07-27)",
-                     f"- [status] @effective[2026-06-10,2026-06-10) Exports ran {tail} (2026-07-27)",
-                     f"- [status] @effective[2026,) Exports ran {tail} (2026-07-27)",
-                     f"- [status] @effective:2026-13 Exports ran {tail} (2026-07-27)",
-                     "- [decision] Dana approved the confidential renewal #stated "
-                     "(by:alice 2026-13-40) (2026-12-02)",
-                     f"- [decision] Exports stop #stated (by:alice 2026-12-02) {fiat} (2026-12-02)",
-                     f"- [decision] Exports stop #stated (by:alice@c9cfa30e 2026-12) {fiat} (2026-12-02)",
-                     f"- [decision] Exports stop #stated {stamp} (2026-12-02)",
-                     f"- [decision] Exports stop #stated {stamp} src:[[A call]] {fiat} (2026-12-02)",
-                     f"- [decision] Exports stop #stated {stamp} (unsourced - owner fiat, ) (2026-12-02)",
-                     f"- [superseded] Exports stop {tail} (2026-12-02)",
-                     # Sources the writer would have refused, or written otherwise.
-                     "- [decision] Dana approved the confidential renewal #stated "
-                     f"{stamp} src:[[Planning call 2026-11-30]] @2026-02-30 (2026-12-02)",
-                     f"- [decision] Exports stop #stated {stamp} src:[[A call]] @2026-11 (2026-12-02)",
-                     f"- [decision] Exports stop #stated {stamp} src:[[A call]] @m4 "
-                     "src:[[A call]] @m4 (2026-12-02)",
-                     f"- [decision] Exports stop #stated {stamp} src:[[A call|shown]] (2026-12-02)",
-                     f"- [decision] Exports stop #stated {stamp} src:[[ A call]] (2026-12-02)",
-                     f"- [decision] Exports stop #stated {stamp}"
-                     + "".join(f" src:[[Call {n}]]" for n in range(21)) + " (2026-12-02)",
-                     f"- [decision] Exports stop #stated {stamp}"
-                     + "".join(f" src:[[Call {n}]]" for n in range(21)) + f" {fiat} (2026-12-02)",
-                     # Words past the writer's limits.
-                     f"- [decision] {'x' * 2001} {tail} (2026-12-02)",
-                     f"- [decision] Exports\u200d stop {tail} (2026-12-02)",
-                     f"- [Decision] Exports stop {tail} (2026-12-02)",
-                     f"- [decision]  Exports stop {tail} (2026-12-02)"):
-            draft = self.add_line(line)
+        lines = [BLUE, GREEN, CONCERN] + [self.add_line(line).line for line in (
+            "- [rule] Exports stop on Fridays, says [[Vendor renewal]]",
+            f"- [status] @effective[2026-06-10,2026-07-27) Exports ran on the old queue "
+            f"#stated {stamp} (unsourced - owner fiat, x) (2026-07-27)",
+            "- [decision] Dana approved the confidential renewal #stated "
+            "(by:alice 2026-13-40) (2026-12-02)",
+            f"- [decision] Dana approved the renewal #stated {stamp} "
+            "src:[[Planning call 2026-11-30]] @2026-02-30 (2026-12-02)",
+            f"- [decision] Exports use code://broken #stated {stamp} "
+            "(unsourced - owner fiat, x) (2026)",
+            f"- [supersedes] {'x' * 2001} #hunch {stamp} (unsourced - owner fiat, x) (2026-12-02)")]
+        sent = set()
+        for line in lines:
+            draft = dataclasses.replace(DRAFT, line=line)
+            for missing in ({"text": None}, {"category": None}, {"category": ""},
+                            {"text": None, "category": None}):
+                shown = preview(self.root, dataclasses.replace(draft, **missing))
+                self.assertEqual((shown.ok, shown.request, shown.words), (False, None, None))
+                self.assertIn("--text, --category", shown.blocks[0])
             shown = preview(self.root, draft)
-            self.assertEqual((shown.ok, shown.request), (False, None), line)
-            self.assertIn("--text, --category", shown.blocks[0], line)
-            shown = preview(self.root, dataclasses.replace(draft, text="Exports stop",
-                                                           category="decision"))
             self.assertEqual(shown.request["observations"], [{
-                "category": "decision", "text": "Exports stop", "provenance": "stated",
-                "unsourced": "platform planning 2026-12-09"}], line)
+                "category": "decision", "text": run.BLUE_WORDS, "provenance": "stated",
+                "unsourced": "platform planning 2026-12-09", "date": "2026-11-30"}])
+            self.assertEqual(shown.words, EXCERPT if line == BLUE else OWN)
+            sent.add(crossing(shown))
+        self.assertEqual(len(sent), 1)
 
-    def test_a_line_with_sources_as_the_writer_writes_them_is_taken_apart(self):
-        stamp = "(by:alice@c9cfa30e 2026-12-02)"
-        for sources in ("src:[[A call]]", "src:[[A call]] @m4 src:[[A call]] @m5",
-                        "src:[[sources/b.md]] @2026-11-28 src:[[Book]] p.41",
-                        " ".join(f"src:[[Call {n}]]" for n in range(20))):
-            shown = preview(self.root, self.add_line(
-                f"- [decision] Exports stop #inferred {stamp} {sources} (2026-12-02)"))
-            self.assertEqual(shown.blocks, [], sources)
-            self.assertEqual(shown.request["observations"], [{
-                "category": "decision", "text": "Exports stop", "provenance": "stated",
-                "unsourced": "platform planning 2026-12-09", "date": "2026-12-02"}])
-            self.assertNotIn("Call", crossing(shown))
+    def test_the_date_is_the_one_typed_or_the_day_of_the_write(self):
+        shown = preview(FIXTURE, dataclasses.replace(DRAFT, date=None))
+        self.assertNotIn("date", shown.request["observations"][0])
+        self.assertTrue(shown.line.endswith(" (2026-12-10)"))
+        for date in ("2026", "2026-11", "2024-02-29"):
+            shown = preview(FIXTURE, dataclasses.replace(DRAFT, date=date))
+            self.assertEqual(shown.request["observations"][0]["date"], date)
+            self.assertTrue(shown.line.endswith(f" ({date})"))
+        for date in ("2026-02-30", "2026-13", "tomorrow", "", "2026-1-2", " 2026"):
+            shown = preview(FIXTURE, dataclasses.replace(DRAFT, date=date))
+            self.assertEqual((shown.ok, shown.request), (False, None), date)
+            self.assertIn("--date", shown.blocks[0])
 
-    def test_a_line_the_sharer_has_since_corrected_is_shared_with_a_warning(self):
-        # The validity a later line gives an older one is written on neither, so it
-        # does not travel. The preview says that the selection has been superseded.
+    def test_a_line_other_notes_point_at_is_shared_with_a_warning(self):
+        # What a later line says about the selected one (that it is replaced, endorsed,
+        # contradicted) is written on neither and does not travel. The preview warns of
+        # every pointer at it: in a note, a source or a fence, resolved or not. That is
+        # more than the server counts, so that nothing it knows of is missed.
         self.assertEqual(preview(self.root, DRAFT).warnings, [])
-        later = f"- [supersedes] Exports go through the amber queue [[Peregrine#^{BLUE}]] #stated"
-        (self.root / "vaults/person/alice/later.md").write_text(f"# Later\n\n{later}\n")
+        mine = self.root / "vaults/person/alice"
+        (mine / "sources/report.md").write_text(f"# Report\n\nSee [[Peregrine#^{BLUE}]].\n")
+        (mine / "later.md").write_text(
+            f"# Later\n\n- [supersedes] Use amber [[Missing#^{BLUE}]] #stated\n\n```\nx\n```\n")
+        (mine / "other.md").write_text(f"# Other\n\n- [fact] About [[Peregrine#^{GREEN}]]\n")
         shown = preview(self.root, DRAFT)
         self.assertEqual((shown.blocks, shown.line), ([], LINE))
-        self.assertEqual(len(shown.warnings), 1)
-        self.assertIn(f"later.md · {P.line_id(later)} supersedes it", shown.warnings[0])
-        self.assertIn("NOTE. Your own notes correct this line", P.render(shown))
+        self.assertEqual([warning.split(" in your notes")[0] for warning in shown.warnings],
+                         ["later.md", "sources/report.md"])
+        self.assertIn("NOTE. later.md in your notes points at this line", P.render(shown))
         self.assertNotIn("later.md", crossing(shown))
-        self.assertEqual(preview(self.root, dataclasses.replace(DRAFT, line=GREEN)).warnings, [])
+        self.assertEqual(preview(self.root, dataclasses.replace(DRAFT, line=CONCERN)).warnings, [])
 
     def test_a_line_that_replaces_another_points_at_a_line_of_the_team(self):
         # `supersedes` without a pointer is written by the server and replaces nothing.
@@ -550,25 +535,16 @@ class Selection(Root):
             shown = with_text("Exports go through the amber queue", category=category)
             self.assertEqual((shown.ok, shown.request), (False, None))
             self.assertIn("point at no line of team/platform", shown.blocks[0])
-            shown = with_text("Exports go through the amber queue [[runbook]]", category=category)
-            self.assertFalse(shown.ok, "a link to a note is no pointer to a line")
+            for words in ("Exports go through the amber queue [[runbook]]",
+                          f"Exports go through the amber queue [[runbook|#^{TEAM_LINE}]]",
+                          f"Exports go through the amber queue [[runbook|x]] #^{TEAM_LINE}"):
+                # A link to a note, and a line id that is only the shown text of one.
+                shown = with_text(words, category=category)
+                self.assertEqual((shown.ok, shown.request), (False, None), words)
+                self.assertIn("point at no line", "\n".join(shown.blocks))
             shown = with_text(f"Exports go through the amber queue [[projects/peregrine#^{TEAM_LINE}]]",
                               category=category)
             self.assertEqual(shown.blocks, [])
-
-    def test_evidence_in_the_words_of_the_line_is_not_carried(self):
-        # A code anchor is evidence, and a date in brackets may be read as the line's
-        # own date. Neither crosses unless the sharer says it in plain words.
-        tail = "#stated (by:alice@c9cfa30e 2026-12-02) (unsourced - owner fiat, x) (2026-12-02)"
-        for words, why in (
-                ("Exports use code://example.test/acme/queue/src/blue.rs@" + "0" * 40, "anchor"),
-                ("Exports stopped (2026) [[runbook]]", "date in brackets")):
-            draft = self.add_line(f"- [decision] {words} {tail}")
-            shown = preview(self.root, draft)
-            self.assertEqual((shown.ok, shown.request), (False, None), words)
-            self.assertIn(why, shown.blocks[0])
-            self.assertTrue(preview(self.root, dataclasses.replace(
-                draft, text="Exports use the blue queue")).ok)
 
     def test_a_vault_is_found_by_its_exact_name(self):
         # Contract 7.2, row 90: `aLice` is not Alice's vault, on a file system that folds
@@ -676,9 +652,6 @@ class Words(unittest.TestCase):
                              ("\ue000", "U+E000"), ("\u0378", "U+0378"), ("\u202e", "U+202E")):
             changes = [{"text": f"Exports use{hidden} the blue queue"},
                        {"where": f"platform{hidden} planning"}]
-            if not hidden.isspace():
-                # A space of any kind in a client's name is one the server makes plain.
-                changes.append({"client": f"share-preview{hidden} 1"})
             for change in changes:
                 shown = preview(FIXTURE, dataclasses.replace(DRAFT, **change))
                 self.assertEqual((shown.ok, shown.request, shown.line), (False, None, None))
@@ -707,6 +680,14 @@ class Words(unittest.TestCase):
         for client in ("", "  ", "\t"):
             self.assertNotIn("harness", preview(FIXTURE, dataclasses.replace(
                 DRAFT, client=client)).author)
+        # A name the server would write quoted, read back as something else (` #1` is a
+        # comment in a record), or that is hard to see, is not previewed.
+        for client in ("share-preview #1", "odd: harness", "share-preview\u200d 1",
+                       "caf\u00e9 1", "-x", "x" * 201, "\U000e0044"):
+            shown = preview(FIXTURE, dataclasses.replace(DRAFT, client=client))
+            self.assertEqual((shown.ok, shown.request, shown.author), (False, None, None), client)
+            self.assertIn("client's name", shown.blocks[0])
+        self.assertTrue(preview(FIXTURE, dataclasses.replace(DRAFT, client="Tool_2/v1.0-rc " + "x" * 185)).ok)
         unnamed = preview(FIXTURE, dataclasses.replace(DRAFT, client=None))
         self.assertIn("a client that reports no name", P.render(unnamed))
         self.assertNotIn("harness", unnamed.author)
@@ -752,8 +733,9 @@ class Fixture(unittest.TestCase):
         mine = FIXTURE / "vaults/person/alice"
         private = b"".join(file.relative_to(mine).as_posix().encode() + file.read_bytes()
                            for file in sorted(mine.rglob("*")) if file.is_file())
-        for word in run.PRIVATE:
+        for word in [*run.WORDS, "2026-12-01", "2026-12-02", "@m4"]:
             self.assertIn(word.encode(), private)
+        self.assertEqual(run.PRIVATE[14:18], [BLUE, GREEN, RUNBOOK, CONCERN])
         run.check_no_private_words(FIXTURE)
 
     def test_a_private_word_in_a_shared_vault_is_caught(self):
@@ -768,7 +750,8 @@ class Fixture(unittest.TestCase):
 class CommandLine(unittest.TestCase):
     ARGS = ["--as", "alice", "--note", NOTE]
     SHARE = ["--to", TEAM, "--into", NOTE, "--where", run.WHERE, "--today", "2026-12-10",
-             "--client", "share-preview 1"]
+             "--client", "share-preview 1", "--category", "decision", "--date", "2026-11-30"]
+    BLUE_SHARE = ["--line", BLUE, "--text", run.BLUE_WORDS, *SHARE]
 
     def run_main(self, *args):
         out = io.StringIO()
@@ -786,15 +769,19 @@ class CommandLine(unittest.TestCase):
                          (2, P.NOT_FOUND + "\n"))
 
     def test_a_share_is_shown_and_a_blocked_one_exits_2(self):
-        status, out = self.run_main(*self.ARGS, "--line", BLUE, *self.SHARE)
+        status, out = self.run_main(*self.ARGS, *self.BLUE_SHARE)
         self.assertEqual(status, 0)
         self.assertIn(LINE, out)
-        status, out = self.run_main(*self.ARGS, "--line", GREEN, *self.SHARE)
-        self.assertEqual(status, 2)
-        self.assertIn("BLOCKED", out)
+        self.assertIn("The words to share are " + EXCERPT, out)
+        for blocked in (["--text", GREEN_WORDS], []):
+            # A link to a private note, and no words at all.
+            status, out = self.run_main(*self.ARGS, "--line", GREEN, *blocked, *self.SHARE)
+            self.assertEqual(status, 2)
+            self.assertIn("BLOCKED", out)
+            self.assertNotIn("note_append", out)
 
     def test_json_holds_the_request(self):
-        status, out = self.run_main(*self.ARGS, "--line", BLUE, *self.SHARE, "--json")
+        status, out = self.run_main(*self.ARGS, *self.BLUE_SHARE, "--json")
         shown = json.loads(out)
         self.assertEqual((status, shown["ok"], shown["line"]), (0, True, LINE))
         self.assertEqual(shown["request"], preview(FIXTURE, DRAFT).request)
@@ -804,6 +791,15 @@ class CommandLine(unittest.TestCase):
             self.assertGreater(len(shown[key]), 1)
             for said in shown[key]:
                 self.assertIn(said, text)
+        self.assertEqual((shown["words"], shown["line_escaped"], shown["warnings"]),
+                         (EXCERPT, None, []))
+        # Characters outside ASCII are spelled out there as well.
+        status, out = self.run_main(*self.ARGS, "--line", BLUE, "--text",
+                                    "Exports go to the caf\u00e9 queue", *self.SHARE, "--json")
+        shown = json.loads(out)
+        self.assertEqual(status, 0)
+        self.assertIn("caf\\xe9 queue #stated", shown["line_escaped"])
+        self.assertEqual(shown["words"], OWN)
 
     def test_the_program_runs_from_any_directory(self):
         done = subprocess.run([sys.executable, str(Path(P.__file__)), *self.ARGS], cwd="/",

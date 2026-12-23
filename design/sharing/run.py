@@ -26,7 +26,7 @@ import subprocess
 import sys
 import tempfile
 
-from preview import FIXTURE, Draft, checksum, organisation, preview
+from preview import FIXTURE, Draft, checksum, line_id, organisation, preview
 import mcp
 from compare import reach
 
@@ -34,15 +34,19 @@ CLIENT = ("share-preview", "1")
 PEOPLE = ("alice", "bob", "cara", "ivy")
 TEAM = "team/platform"
 NOTE = "projects/peregrine.md"
-BLUE, GREEN, RUNBOOK = "ab17905c6c29", "1bf1d4d38ea5", "900e9ddee912"
+BLUE, GREEN, RUNBOOK, CONCERN = "ab17905c6c29", "1bf1d4d38ea5", "900e9ddee912", "1dc919f553cf"
 WHERE = "platform planning 2026-12-09"
+BLUE_WORDS = "Peregrine exports go through the blue queue"
 AMBER = "Peregrine exports go through the amber queue"
-# Words that only Alice's private vault holds. A second check, after the exact ones in
-# `confirm`: no share may carry one into a vault that others read.
-PRIVATE = ["Planning call", "planning-2026-11-30", "Dana", "one-to-one", "alice-assistant",
-           "5d7befe7", "c9cfa30e", "Vendor renewal", "vendor-renewal", "negotiation",
-           "Cara has not agreed", "green queue", "inferred", "hunch"]
-SEARCHES = ["blue queue", "amber queue", "Peregrine", *PRIVATE]
+# What only Alice's private vault holds: words, names, the ids of her lines and of their
+# authors, the days they were written, the place cited in her source. A second check,
+# after the exact ones in `confirm`: no share may carry one into a vault that others
+# read, and no answer may carry one to a caller who does not read her vault.
+WORDS = ["Planning call", "planning-2026-11-30", "Dana", "one-to-one", "alice-assistant",
+         "5d7befe7", "c9cfa30e", "Vendor renewal", "vendor-renewal", "negotiation",
+         "Cara has not agreed", "green queue", "inferred", "hunch"]
+PRIVATE = WORDS + [BLUE, GREEN, RUNBOOK, CONCERN, "2026-12-01", "2026-12-02", "@m4", '"m4"']
+SEARCHES = ["blue queue", "amber queue", "Peregrine", *WORDS]
 NOTHING_SERVED = {"code": [], "commits": [], "notes": [], "tools": {}}
 # The one difference from the contract's shapes that is written down (eval/session.py,
 # KNOWN): the answer of note_append has a `vault` field.
@@ -219,13 +223,14 @@ def check_hidden(server, vault, note):
     return {"hidden": got}
 
 
-def check_no_private_answer(label, answers, own=()):
-    """No answer holds a word that only Alice's private vault holds: in the text of a
-    note, and in everything else an answer carries (authors, sources, places, paths).
-    `own` is the caller's chain: an agent is told its own name."""
+def check_no_private_answer(label, answers, reads=()):
+    """No answer holds anything that only Alice's private vault holds: in the text of a
+    note, and in everything else an answer carries (authors, sources, places, paths,
+    line ids). `reads` is the caller's reach: the name of an agent whose vault the
+    caller reads is in every list of the vaults searched."""
     said = json.dumps(answers, ensure_ascii=False, sort_keys=True)
     for word in PRIVATE:
-        if word in said and word not in own:
+        if word in said and "agent/" + word not in reads:
             raise AssertionError(f"{label}: an answer holds {word!r}")
 
 
@@ -266,13 +271,15 @@ def view(binary, root, chain):
                 check(f"{chain} line of {vault}", (line["loc"]["vault"], line["loc"]["note"]),
                       (vault, NOTE))
         seen["found"] = {query: search(server, query) for query in SEARCHES}
-    if chain[0] != "alice":
-        # Nobody but Alice, or an agent acting for her, reads or finds what she kept.
+        reads = server.reads
+    if "person/alice" not in reads:
+        # Whoever does not read her vault reads and finds nothing she kept: Alice
+        # herself does, and an agent acting for her unless its ceiling keeps it out.
         check(f"{chain} private", list(seen["private"]), ["hidden"])
-        for word in PRIVATE:
+        for word in WORDS:
             check(f"{chain} search {word!r}", seen["found"][word]["hits"], [])
-        check_no_private_answer(chain, [seen["status"], seen["team"], seen["private"],
-                                        *seen["found"].values()], own=chain)
+        check_no_private_answer(chain, [seen["team"], seen["private"],
+                                        *seen["found"].values()], reads)
     # What anyone is answered about the team's note holds nothing of hers.
     check_no_private_answer(f"{chain} team note", seen["team"])
     return seen
@@ -313,7 +320,7 @@ def confirm(binary, root, shown, after_reading=None):
     """The explicit team write: the previewed request, alone in a new session. The
     answer and every byte that changed under vaults/ must be what was shown.
     `after_reading` names a private note to read first, which a control does."""
-    before = files(root / "vaults")
+    before = tree(root / "vaults")
     earlier = [entry["order"] for entry in log_lines(root, TEAM)]
     note = shown.request["note"]
     file = root / "vaults" / TEAM / note
@@ -325,7 +332,7 @@ def confirm(binary, root, shown, after_reading=None):
         body = call(server, "note_append", {**shown.request, "verbosity": "detailed"})
     ended = datetime.datetime.now(datetime.timezone.utc)
     new = file.read_bytes()
-    after = files(root / "vaults")
+    after = tree(root / "vaults")
     check("served before the write", body["served"], NOTHING_SERVED)
 
     # The note gained the previewed line, as one whole line, and no other byte changed.
@@ -352,9 +359,12 @@ def confirm(binary, root, shown, after_reading=None):
             f"created: {today()}", "---", ""]).encode())
 
     # The write log: one new file for the session, with one line, which is this write.
+    # Under vaults/, git's own files included, nothing else is new or changed: the
+    # note, that log file with the directories it needed, and the record when new.
     log = f"{TEAM}/.exograph/writes/{today()[:7]}/{session_id}.jsonl"
+    made = {parent.as_posix() for parent in Path(log).parents} - set(before) - {"."}
     check("files changed", {path for path in after if after[path] != before.get(path)},
-          {f"{TEAM}/{note}", log} | ({record} - set(before)))
+          {f"{TEAM}/{note}", log} | ({record} - set(before)) | made)
     check("files removed", set(before) - set(after), set())
     check("the log file is new", log in before, False)
     # Its bytes: the fields in the order of contract 5.2, the next order of the vault,
@@ -412,8 +422,9 @@ def hand_copy(binary, root):
     must_fail("a private title in the team vault", lambda: check_no_private_words(root),
               "holds 'Vendor renewal'")
     shown = preview(root, Draft(
-        sharer="alice", note=NOTE, line=BLUE, to_vault=TEAM, to_note=NOTE, where=WHERE,
-        today=today(), client=" ".join(CLIENT)))
+        sharer="alice", note=NOTE, line=BLUE, text=BLUE_WORDS, category="decision",
+        date="2026-11-30", to_vault=TEAM, to_note=NOTE, where=WHERE, today=today(),
+        client=" ".join(CLIENT)))
     must_fail("a share sent from a working session",
               lambda: confirm(binary, root, shown, after_reading=NOTE),
               "served before the write")
@@ -435,19 +446,23 @@ def expected_line(shown, body, **more):
 def share(binary, root):
     sync(binary, root)
     before = files(root / "vaults")
-    draft = Draft(sharer="alice", note=NOTE, line=BLUE, to_vault=TEAM, to_note=NOTE,
-                  where=WHERE, today=today(), client=" ".join(CLIENT))
+    draft = Draft(sharer="alice", note=NOTE, line=BLUE, text=BLUE_WORDS, category="decision",
+                  date="2026-11-30", to_vault=TEAM, to_note=NOTE, where=WHERE, today=today(),
+                  client=" ".join(CLIENT))
 
     # Cancelled: a preview that is never confirmed leaves every file as it was, and the
     # team finds nothing.
     whole = tree(root)
     shown = preview(root, draft)
     check("preview blocks", shown.blocks, [])
-    for line in (GREEN, RUNBOOK):
-        # A link to a private note, and a link by title, which the preview does not
-        # resolve as the server would.
-        hidden = preview(root, dataclasses.replace(draft, line=line))
-        check("hidden link", (hidden.ok, hidden.request, hidden.line), (False, None, None))
+    check("the words are the line's own", shown.words, "an excerpt of the selected line")
+    for line, words in ((GREEN, "The green queue is retired once [[Vendor renewal]] closes"),
+                        (RUNBOOK, "Queue changes follow the steps in [[Runbook]]")):
+        # The words of the line, with a link to a private note, and with a link by
+        # title, which the preview does not resolve as the server would.
+        hidden = preview(root, dataclasses.replace(draft, line=line, text=words))
+        check("hidden link", (hidden.ok, hidden.request, hidden.line, hidden.words),
+              (False, None, None, "an excerpt of the selected line"))
     check("cancelled: the root, config, index and git included", tree(root), whole)
     with session(binary, root, ("bob",)) as server:
         check("cancelled: nothing to find", find(server, "blue queue"), [])
@@ -459,6 +474,7 @@ def share(binary, root):
         draft, line=RUNBOOK, text="Queue changes follow the steps in [[runbook]]"))
     check("linked blocks", (linked.blocks, linked.links),
           ([], [{"link": "[[runbook]]", "opens": "runbook.md"}]))
+    check("reworded", linked.words, "your own: they are not in the selected line as typed")
     confirm(binary, root, linked)
     with session(binary, root, ("bob",)) as server:
         edges = call(server, "links", {"vault": TEAM, "note": NOTE, "direction": "out"})["edges"]
@@ -488,8 +504,10 @@ def share(binary, root):
     print("  linked and stale: a link by path opens the team's note, a note that "
           "changed is not written")
 
-    # Confirmed.
+    # Confirmed. The same share a second time is blocked: the vault holds the line.
     body = confirm(binary, root, shown)
+    again = preview(root, draft)
+    check("the same line twice", (again.ok, again.request), (False, None))
     check("the private vault is as it was", under(files(root / "vaults"), "person/alice"),
           under(before, "person/alice"))
     line = body["written"][0]["line"]
@@ -517,11 +535,13 @@ def share(binary, root):
     check_after_rebuild(binary, root, seen)
     # Control: a private place in the metadata of a line Bob is served, the note's text
     # unchanged, is caught.
-    leaked = json.loads(json.dumps(seen[("bob",)]["team"]))
-    leaked["lines"][0]["unsourced"] = "one-to-one with Dana 2026-12-02"
-    check("the control changes no text", leaked["text"], seen[("bob",)]["team"]["text"])
-    must_fail("a private place in an answer's metadata",
-              lambda: check_no_private_answer("control", leaked), "an answer holds 'Dana'")
+    for place, caught in (("a talk with Dana", "Dana"), (f"Original {BLUE}", BLUE)):
+        leaked = json.loads(json.dumps(seen[("bob",)]["team"]))
+        leaked["lines"][0]["unsourced"] = place
+        check("the control changes no text", leaked["text"], seen[("bob",)]["team"]["text"])
+        must_fail("something private in an answer's metadata",
+                  lambda: check_no_private_answer("control", leaked),
+                  f"an answer holds {caught!r}")
     served = [chain for chain in callers if "refused" not in seen[chain]]
     print(f"  shared: {len(listed)} callers read the line as previewed, "
           f"{len(served) - len(listed)} cannot tell it exists, "
@@ -549,16 +569,18 @@ def correct(binary, root, draft, shown, expected):
     # Sharing the correction as it stands is blocked: it points at a private line, by
     # title or by path.
     private = files(root / "vaults")
-    again = dataclasses.replace(draft, line=fixed["written"][0]["line_id"],
-                                where="platform planning 2026-12-12")
-    for text in (None, f"{AMBER} [[projects/peregrine#^{BLUE}]]", AMBER):
-        # The last has no pointer: the server would write it, and it would replace nothing.
+    again = dataclasses.replace(draft, line=fixed["written"][0]["line_id"], date=today(),
+                                category="supersedes", where="platform planning 2026-12-12")
+    for text in (f"{AMBER} [[Peregrine#^{BLUE}]]", f"{AMBER} [[projects/peregrine#^{BLUE}]]",
+                 f"{AMBER} [[runbook|#^{shown.line_id}]]", AMBER):
+        # The last two point at no line: the server would write them, and they would
+        # replace nothing.
         blocked = preview(root, dataclasses.replace(again, text=text))
         check("pointer to a private line", (blocked.ok, blocked.request), (False, None))
-    # The line shared first is now one she has corrected: a preview of it says so.
-    check("a corrected selection is flagged", [
-        "supersedes it" in warning for warning in preview(root, draft).warnings], [True])
-    check("an uncorrected one is not", preview(root, dataclasses.replace(
+    # The line shared first is now one her notes point at: a preview of it says so.
+    check("a selection that has been pointed at is flagged", [
+        NOTE in warning for warning in preview(root, draft).warnings], [True])
+    check("another is not", preview(root, dataclasses.replace(
         draft, line=GREEN, text="The green queue is retired in January")).warnings, [])
     # Pointing at the team line instead, it is an ordinary share.
     second = preview(root, dataclasses.replace(
@@ -597,12 +619,22 @@ def edit_config(root, old, new):
     path.write_text(text.replace(old, new))
 
 
-def write_on(server, words):
-    """A write of a server that was running before its caller left: accepted."""
-    runbook = call(server, "read", {"vault": TEAM, "note": "runbook.md"})
-    return call(server, "note_append", {
-        "vault": TEAM, "note": "runbook.md", "expected_checksum": runbook["loc"]["checksum"],
+def team_write(server, words, checksum_):
+    return server.call("note_append", {
+        "vault": TEAM, "note": "runbook.md", "expected_checksum": checksum_,
         "observations": [observation(words, unsourced="platform channel")]})
+
+
+def write_on(root, server, words):
+    """A write of a server that was running before its caller left: accepted, and in
+    the team's note."""
+    file = root / "vaults" / TEAM / "runbook.md"
+    before = file.read_bytes()
+    ok, body, _ = team_write(server, words, checksum(before))
+    check(f"a running server writes {words!r}", ok, True)
+    added = [line for line in file.read_text().split("\n") if words in line]
+    check("the line landed, once", ([line_id(line) for line in added], words in before.decode()),
+          ([body["written"][0]["line_id"]], False))
 
 
 def depart(binary, root, seen, callers):
@@ -615,8 +647,22 @@ def depart(binary, root, seen, callers):
             observation(AMBER, unsourced="read in the platform notes")]})
         edit_config(root, '[people.bob]\nteams = ["platform"]\n', "[people.bob]\n")
         check("a running server reads on", read_team(running), seen)
-        write_on(running, "Bob hands over the queue pager")
+        write_on(root, running, "Bob hands over the queue pager")
     sync(binary, root)
+    # A new session of his writes nothing there: refused, in the words a vault that
+    # never existed gets (7.8 row 36), and no file changes.
+    kept_files = files(root / "vaults")
+    with session(binary, root, ("bob",)) as server:
+        current = checksum((root / "vaults" / TEAM / "runbook.md").read_bytes())
+        ok, got, _ = team_write(server, "Bob writes after leaving", current)
+        absent = server.call("note_append", {
+            "vault": "team/nowhere", "note": "runbook.md", "expected_checksum": current,
+            "observations": [observation("Bob writes after leaving", unsourced="platform channel")]})
+        check("a new session of the reader who left cannot write", (ok, got["error"]["code"]),
+              (False, "refused"))
+        check("refused as for a vault that never existed", (False, json.dumps(got, sort_keys=True)),
+              (absent[0], json.dumps(absent[1], sort_keys=True).replace("team/nowhere", TEAM)))
+    check("the refused write changed no file", files(root / "vaults"), kept_files)
     mine = [("person/bob", "kept.md", kept["written"][0]["line_id"], "person:bob", "human")]
     left = view(binary, root, ("bob",))
     check("bob after leaving", (left["status"]["vaults"], reads_team(left),
@@ -624,15 +670,16 @@ def depart(binary, root, seen, callers):
                                 hits(left["found"]["Peregrine"])),
           (["org", "person/bob"], False, mine, mine))
     check("bob is no longer listed", preview(root, Draft(
-        sharer="alice", note=NOTE, line=BLUE, to_vault=TEAM, to_note=NOTE, where=WHERE,
-        today="2026-12-10")).readers["people"], ["alice", "cara"])
+        sharer="alice", note=NOTE, line=BLUE, text=BLUE_WORDS, category="decision",
+        to_vault=TEAM, to_note=NOTE, where=WHERE, today="2026-12-10")).readers["people"],
+        ["alice", "cara"])
 
     # Alice leaves the organisation. Her line stays, as she wrote it. A server of hers
     # that was already running also reads and writes on until it is closed.
     with session(binary, root, ("alice",)) as running:
         edit_config(root, '[people.alice]\nteams = ["platform"]\n\n', "")
         check("a running server reads on", read_team(running), seen)
-        write_on(running, "Alice hands over the export schedule")
+        write_on(root, running, "Alice hands over the export schedule")
     sync(binary, root)
     for chain in (("alice",), ("alice-assistant",), ("alice", "alice-assistant")):
         refused(binary, root, chain)
