@@ -15,6 +15,7 @@ import {
   replacedCount,
   codeReaderHref,
   describeAnchor,
+  defectReason,
   inspectHref,
   inspectLineHref,
   parseLine,
@@ -33,6 +34,7 @@ interface FocusProps {
   lineDay?: string | null;
   startOf?: (loc: NoteLoc) => string | undefined;
   relations: readonly SceneEdge[];
+  partial?: boolean;
   onOverview: () => void;
   /** The prototype must never open a synthetic reference in a real vault. */
   sample?: {
@@ -53,7 +55,9 @@ function SourcePreview({ vault, note }: { vault: string; note: string }) {
   return (
     <>
       <p>{read.data?.text}</p>
-      {read.data?.truncated ? <p>Only the beginning of this source is shown.</p> : null}
+      {read.data?.truncated ? (
+        <p>Only the beginning of this source is shown. The cited passage may come later.</p>
+      ) : null}
       <Link className={LINK} to={inspectHref({ vault, note })}>
         Open full source in Inspector
       </Link>
@@ -110,6 +114,7 @@ function Fact({
 }) {
   const { line, raw } = item;
   const day = asOf ?? undefined;
+  const defect = defectReason(line);
   const count = replacedCount(line, lineDay ?? day, { raw, startOf });
   return (
     <div className="flex flex-col gap-2 rounded-md border border-line bg-surface p-3">
@@ -127,6 +132,21 @@ function Fact({
           </span>
         ) : null}
       </div>
+      {defect && <p className="text-warning">Evidence defect · {defect}</p>}
+      {line.written || line.date ? (
+        <p className="flex flex-wrap gap-x-2 text-fg-muted">
+          {line.written && <span>Written {line.written}</span>}
+          {line.date && <span>Observed {line.date}</span>}
+        </p>
+      ) : null}
+      {line.pointers
+        .filter((p) => p.type === 'supersedes')
+        .map((p, i) => (
+          <p key={i}>
+            Replaces {p.target} #{p.line_id}
+            {p.resolved ? '' : ' (unresolved)'}
+          </p>
+        ))}
       {line.sources.map((s, i) => (
         <div key={`${s.target}-${i}`}>
           <span className="text-fg-muted">Cites </span>
@@ -195,6 +215,7 @@ export function DecisionFocus({
   lineDay,
   startOf,
   relations,
+  partial,
   onOverview,
   sample,
 }: FocusProps) {
@@ -260,9 +281,10 @@ export function DecisionFocus({
           </>
         ) : null}
       </div>
-      {relations.length > 0 ? (
+      {relations.length > 0 || partial ? (
         <section aria-label="Related work">
           <h3 className="mb-1 text-xs text-fg-subtle uppercase">Related work</h3>
+          {partial ? <p>Only work linked between loaded notes is shown.</p> : null}
           <ul className="flex flex-col gap-2">
             {relations.map(({ from, name, toNote }, i) => {
               if (!toNote) return null;

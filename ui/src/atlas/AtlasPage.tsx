@@ -592,19 +592,24 @@ function LiveAtlas() {
     if (!decision || !selected) return null;
     const relations = (scene.edgesByNote.get(selected.key) ?? []).filter(
       (e) =>
-        e.kind === 'relation' &&
-        e.toNote &&
-        edgeValidOn(e, asOf) &&
-        passes(filters, e.from, focusedVault) &&
-        passes(filters, e.toNote, focusedVault),
+        e.kind === 'relation' && e.toNote && e.from.key !== e.toNote.key && edgeValidOn(e, asOf),
     );
     const keys = new Set([selected.key]);
     for (const edge of [...relations, ...extraEdges]) {
+      if (
+        !passes(filters, edge.from, focusedVault) ||
+        (edge.toNote && !passes(filters, edge.toNote, focusedVault))
+      )
+        continue;
       keys.add(edge.from.key);
       if (edge.toNote) keys.add(edge.toNote.key);
     }
-    return { relations, keys };
-  }, [decision, selected, scene, asOf, filters, focusedVault, extraEdges]);
+    const replaced = replacedCount(decision.line, lineDay ?? undefined, {
+      raw: decision.raw,
+      startOf,
+    });
+    return { relations, keys, replaced };
+  }, [decision, selected, scene, asOf, filters, focusedVault, extraEdges, lineDay, startOf]);
   const lineMarks = useMemo(() => {
     if (!selected || view.lod !== 3) return null;
     if (!readLines || !readData) return null;
@@ -901,7 +906,7 @@ function LiveAtlas() {
               selected={selected ? selected.key : null}
               focusedVault={focusedVault}
               completeVaults={completeVaults}
-              neighbourhood={context?.keys ?? hood}
+              neighbourhood={hood ?? context?.keys ?? null}
               filters={filters}
               asOf={asOf}
               treeFocus={treeFocus}
@@ -1024,38 +1029,44 @@ function LiveAtlas() {
                 onSelect={selectLine}
                 onRetry={read.reload}
               />
-              <div aria-live="polite" className="empty:sr-only">
-                {decision && context ? (
-                  <DecisionFocus
-                    key={`${selected.key}:${selectedLine ?? ''}`}
-                    selection={decision}
-                    startOf={startOf}
-                    lineDay={lineDay}
-                    lines={shownLines}
-                    asOf={asOf}
-                    relations={context.relations}
-                    onOverview={() => {
-                      setHood(null);
-                      update({ note: null, line: null });
-                      if (!panelOpen && vaultButton.current?.offsetWidth)
-                        vaultButton.current.focus();
-                      else {
-                        const branch = [
-                          ...pathTo(selected.note.vault, selected.folder),
-                          noteRowId(selected.key),
-                        ];
-                        const target = branch
-                          .reverse()
-                          .find((id) => rows.some((row) => row.id === id));
-                        if (target) {
-                          setFocusId(target);
-                          setFocusRequest((n) => n + 1);
-                        } else vaultButton.current?.focus();
-                      }
-                    }}
-                  />
-                ) : null}
-              </div>
+              <p role="status" aria-label="Line selection" aria-live="polite" className="sr-only">
+                {context &&
+                  (context.replaced > 0
+                    ? `Decision details below. ${context.replaced} ${context.replaced === 1 ? 'replacement' : 'replacements'}.`
+                    : 'Decision details below.')}
+              </p>
+              {decision && context ? (
+                <DecisionFocus
+                  key={`${selected.key}:${selectedLine ?? ''}`}
+                  selection={decision}
+                  startOf={startOf}
+                  lineDay={lineDay}
+                  lines={shownLines}
+                  asOf={asOf}
+                  relations={context.relations}
+                  partial={
+                    overview?.vaults.some((v) => v.notes > 0 && !completeVaults.has(v.id)) ?? false
+                  }
+                  onOverview={() => {
+                    setHood(null);
+                    update({ note: null, line: null });
+                    if (!panelOpen && vaultButton.current?.offsetWidth) vaultButton.current.focus();
+                    else {
+                      const branch = [
+                        ...pathTo(selected.note.vault, selected.folder),
+                        noteRowId(selected.key),
+                      ];
+                      const target = branch
+                        .reverse()
+                        .find((id) => rows.some((row) => row.id === id));
+                      if (target) {
+                        setFocusId(target);
+                        setFocusRequest((n) => n + 1);
+                      } else vaultButton.current?.focus();
+                    }
+                  }}
+                />
+              ) : null}
               {evidence ? (
                 <HadRead
                   items={evidence.items}

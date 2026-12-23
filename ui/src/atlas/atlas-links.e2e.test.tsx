@@ -155,14 +155,64 @@ describe('a selected note beside the atlas', () => {
     expect(list).toHaveFocus();
     expect(within(list).getAllByRole('option')[0]).toHaveTextContent(/superseded/);
     expect(await screen.findByRole('heading', { name: 'Replacements' })).toBeVisible();
-    const live = screen.getByRole('region', { name: 'Decision focus' }).parentElement;
+    const live = screen.getByRole('status', { name: 'Line selection' });
+    expect(live).toHaveTextContent('1 replacement.');
+    expect(live).not.toHaveTextContent(/Pricing review/);
     await user.keyboard('{ArrowDown}');
-    expect(screen.getByRole('region', { name: 'Decision focus' }).parentElement).toBe(live);
+    expect(screen.getByRole('status', { name: 'Line selection' })).toBe(live);
+    expect(live).toHaveTextContent(/^Decision details below\.$/);
     expect(live).toHaveAttribute('aria-live', 'polite');
     await user.click(screen.getByRole('button', { name: 'Back to overview' }));
     expect(router.state.location.search).toBe('?vault=eng');
     expect(screen.queryByRole('listbox')).toBeNull();
     expect(treeOf()).toContainElement(document.activeElement as HTMLElement);
+  });
+
+  it('keeps evidence defects, dates and broken replacement pointers in focus', async () => {
+    const after = must(READ.lines?.[2]);
+    const client = withTools(graphClient({ world }), {
+      read: {
+        ...READ,
+        lines: [
+          {
+            ...after,
+            sources: [],
+            pointers: after.pointers.map((p) => ({ ...p, resolved: false })),
+          },
+        ],
+      },
+    });
+    renderApp(
+      client,
+      `/atlas?vault=eng&note=${encodeURIComponent(first.path)}&line=${after.loc.line_id}`,
+    );
+    const focus = await screen.findByRole('region', { name: 'Decision focus' });
+    expect(focus).toHaveTextContent('Evidence defect · no evidence');
+    expect(focus).toHaveTextContent('Written 2026-11-30');
+    expect(focus).toHaveTextContent('Observed 2026-11-28');
+    expect(focus).toHaveTextContent(`Replaces Refund window #${FIRST_LINE} (unresolved)`);
+  });
+
+  it('lists affected work even when filtered off the map, excluding self-links', async () => {
+    const user = userEvent.setup();
+    const client = withTools(
+      graphClient({
+        world: {
+          ...world,
+          edges: [second, first].map((target) => ({
+            kind: 'relation' as const,
+            name: 'depends_on',
+            from: { vault: 'eng', note: first.path },
+            to: { vault: 'eng', note: target.path },
+          })),
+        },
+      }),
+    );
+    renderApp(client, `/atlas?vault=eng&note=${encodeURIComponent(first.path)}&line=${FIRST_LINE}`);
+    const work = await screen.findByRole('region', { name: 'Related work' });
+    await user.click(screen.getByRole('checkbox', { name: 'eng' }));
+    expect(within(work).getAllByRole('listitem')).toHaveLength(1);
+    expect(within(work).getByRole('link', { name: second.title })).toBeVisible();
   });
 
   it('marks a successor that also ended and verifies the identity of another choice', async () => {

@@ -296,8 +296,8 @@ export function planFrame(
   };
   if (selected && shown.has(selected.key)) addTitle(selected, true);
   if (hovered && hovered !== selected && shown.has(hovered.key)) addTitle(hovered, true);
-  // Reserve space on the same quadratic arc the renderer draws. A crowded edge
-  // can give way to another name: the panel lists the relations in full.
+  // Reserve space on the same quadratic arc the renderer draws. Skip a label if
+  // every candidate position overlaps a higher-priority mark.
   for (const e of plan.edges) {
     const to = edgeEnd(e);
     if (

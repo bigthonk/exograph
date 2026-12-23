@@ -23,7 +23,7 @@ it.each(['map', 'list'])(
     expect(focus.getByText(/Friday/)).toBeVisible();
     expect(focus.getByText('Replaced by')).toBeVisible();
     expect(focus.getAllByText(/alice/i).length).toBeGreaterThan(0);
-    expect(focus.getByText(/launch\.ts/)).toBeVisible();
+    expect(focus.getByText(/launch\.ts/, { selector: 'code' })).toBeVisible();
     expect(focus.getByText(/Launch announcement/)).toBeVisible();
     expect(focus.getByText(/Support rota/)).toBeVisible();
     const source = focus.getByText('Release check');

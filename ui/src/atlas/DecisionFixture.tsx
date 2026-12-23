@@ -44,6 +44,7 @@ function observation(
     },
   };
 }
+const anchor = 'code://example.test/product/launch.ts#schedule@' + 'a'.repeat(40);
 const lines = [
   observation('- [decision] The launch is Thursday. #stated src:[[Launch plan]]', {
     loc: old,
@@ -70,20 +71,23 @@ const lines = [
       anchors: [],
     },
   ),
-  observation('- [supersedes] The launch is Friday. #stated src:[[Release check]]', {
-    loc: changed,
-    author: alice,
-    valid: { from: '2026-12-16' },
-    pointers: [{ type: 'supersedes', target: 'Launch', line_id: 'fb86963a4323', resolved: true }],
-    anchors: [
-      {
-        anchor: 'code://example.test/product/launch.ts#schedule@' + 'a'.repeat(40),
-        line: 14,
-        drift: 'none',
-        basis: 'symbol',
-      },
-    ],
-  }),
+  observation(
+    `- [supersedes] The launch is Friday. [[Launch#^fb86963a4323]] ${anchor} #stated src:[[Release check]]`,
+    {
+      loc: changed,
+      author: alice,
+      valid: { from: '2026-12-16' },
+      pointers: [{ type: 'supersedes', target: 'Launch', line_id: 'fb86963a4323', resolved: true }],
+      anchors: [
+        {
+          anchor,
+          line: 14,
+          drift: 'none',
+          basis: 'symbol',
+        },
+      ],
+    },
+  ),
 ];
 const sources = new Map([
   [
@@ -253,7 +257,9 @@ export default function DecisionFixture({ entry }: { entry: 'map' | 'list' }) {
                     {item.line.valid?.from}
                     {!map && item.line.provenance === 'inferred' ? ' · Unconfirmed' : null}
                   </span>
-                  <span className="text-lg font-medium">{parseLine(item.raw ?? '').body}</span>
+                  <span className="text-lg font-medium wrap-anywhere">
+                    {parseLine(item.raw ?? '').body}
+                  </span>
                   <span className="flex flex-wrap gap-1">
                     <AuthorChip author={item.line.author} />
                     <ProvenanceChip provenance={item.line.provenance} />
