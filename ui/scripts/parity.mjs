@@ -10,9 +10,10 @@
 //   --record               also write the report to docs/ui/parity/<target>.md
 //
 // Exit 0 only when the binary is the one asked for and every journey passed. A missing
-// binary, one of another commit or of none it can name, a binary without the UI, and a
-// journey that did not run are failures; the report says which, by name and code. What the
-// programs and the browser said goes to `raw.log` beside it, which is not for committing.
+// binary, or one of another commit or of none it can name, ends the run at once, with the
+// reason printed and no report. A binary without the UI and a journey that did not run are
+// failures; the report says which, by name and code. What the programs and the browser said
+// goes to `raw.log` beside it, which is not for committing.
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';

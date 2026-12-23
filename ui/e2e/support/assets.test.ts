@@ -7,7 +7,7 @@ import { gzipSync } from 'node:zlib';
 
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 
-import { builtFiles, expectBuiltUi } from './assets.ts';
+import { builtFiles, expectBuiltUi, expectWholeBuild, namedByPage } from './assets.ts';
 
 const dist = mkdtempSync(join(tmpdir(), 'exograph-dist-'));
 mkdirSync(join(dist, 'assets'));
@@ -17,12 +17,20 @@ const BUILD: Record<string, [string, string]> = {
   '/assets/app.js.map': ['{}', 'application/json'],
   '/assets/print.css': ['p {}', 'text/css; charset=utf-8'],
   '/large.PNG': ['png', 'image/png'],
+  '/data.bin': ['data', 'application/octet-stream'],
 };
 for (const [path, [body]] of Object.entries(BUILD)) writeFileSync(join(dist, path), body);
 // What the build leaves beside the files it embeds.
-for (const name of ['embed.rs', 'index.html.gz', '.hidden']) writeFileSync(join(dist, name), 'x');
+const PACKED = '/assets/app.js';
+for (const name of ['embed.rs', `${PACKED}.gz`, '.hidden']) writeFileSync(join(dist, name), 'x');
 
-type Answer = { status?: number; type?: string | null; body?: string; location?: string };
+type Answer = {
+  status?: number;
+  type?: string | null;
+  body?: string;
+  location?: string;
+  gzip?: boolean;
+};
 const PAGE = "script-src 'self'";
 let server: Server | undefined;
 
@@ -37,14 +45,15 @@ async function serve(changed: Record<string, Answer> = {}, policy = PAGE): Promi
     const [body = 'not found', type = 'text/plain'] = BUILD[path] ?? [];
     const other = changed[path] ?? changed[`${encoding} ${path}`] ?? {};
     const sent = other.type === undefined ? type : other.type;
+    const gzip = other.gzip ?? (path === PACKED && encoding === 'gzip');
     response.writeHead(other.status ?? 200, {
       ...(sent === null ? {} : { 'content-type': sent }),
       ...(other.location === undefined ? {} : { location: other.location }),
-      ...(encoding === 'gzip' && { 'content-encoding': 'gzip' }),
+      ...(gzip && { 'content-encoding': 'gzip' }),
       'content-security-policy': policy,
     });
     const bytes = other.body ?? body;
-    response.end(encoding === 'gzip' ? gzipSync(bytes) : bytes);
+    response.end(gzip ? gzipSync(bytes) : bytes);
   });
   server = started;
   await new Promise<void>((done) => started.listen(0, '127.0.0.1', done));
@@ -78,7 +87,10 @@ describe('the built UI', () => {
       { [path]: { body: '', type } },
       { [`gzip ${path}`]: { body: 'Not found', type } },
       { [`identity ${path}`]: { body: 'Not found', type } },
-      { [path]: { type: 'application/octet-stream' } },
+      { [path]: { type: 'application/x-other' } },
+      // Compressed to who does not take it, or not so although the build has it.
+      { [`identity ${path}`]: { gzip: true } },
+      { [`gzip ${path}`]: { gzip: path !== PACKED } },
       { [path]: { type: null } },
     ];
     for (const answer of answers) {
@@ -94,10 +106,26 @@ describe('the built UI', () => {
     await expect(expectBuiltUi(origin, dist)).rejects.toThrow('does not have the UI built in');
   });
 
-  it('has no file of a kind that has no known type', async () => {
-    writeFileSync(join(dist, 'odd.bin'), 'x');
-    const origin = await serve();
-    await expect(expectBuiltUi(origin, dist)).rejects.toThrow('no type is known');
-    rmSync(join(dist, 'odd.bin'));
+  it('is whole only with every file its page and style sheets name', () => {
+    const page = `
+      <link rel="preload" as="image" imagesrcset="/large.PNG 1x, /larger.png 2x">
+      <img src="/large.PNG" srcset=/assets/print.css><a href="/elsewhere">x</a>
+      <!-- <img src="/gone.png"> --><img src="data:image/png;base64,eA=="><use href="#x"/>`;
+    const named = namedByPage(page);
+    expect(named).toContain('/larger.png');
+    expect(named).not.toContain('/elsewhere');
+    expect(() => {
+      expectWholeBuild(dist, named);
+    }).toThrow('/ names /larger.png');
+    const rest = named.filter((name) => name !== '/larger.png');
+    expect(() => {
+      expectWholeBuild(dist, rest);
+    }).not.toThrow();
+    const css = join(dist, 'assets', 'odd.css');
+    writeFileSync(css, "a { background: url('../large.PNG') } b { background: url(small.png) }");
+    expect(() => {
+      expectWholeBuild(dist, rest);
+    }).toThrow('/assets/odd.css names /assets/small.png');
+    rmSync(css);
   });
 });

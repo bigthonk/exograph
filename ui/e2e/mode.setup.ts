@@ -1,16 +1,18 @@
-// Before the journeys of a mode: the binary serves the UI in it, with every file of the
-// build in ui/dist.
+// Before the journeys of a mode: the build in ui/dist has every file it names, and the
+// binary serves the UI in this mode, with every file of that build.
 
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { test } from '@playwright/test';
 
-import { expectBuiltUi } from './support/assets.ts';
+import { expectBuiltUi, expectWholeBuild, namedByPage } from './support/assets.ts';
 import { REPO, removeRoot, setMode, startUi, tempRoot } from './support/exograph.ts';
 
-// eslint-disable-next-line no-empty-pattern -- Playwright requires the object pattern.
-test('the binary serves the UI and every file of its build', async ({}, info) => {
+test('the binary serves the UI and every file of its build', async ({ page }, info) => {
+  const dist = join(REPO, 'ui', 'dist');
+  const html = readFileSync(join(dist, 'index.html'), 'utf8');
+  expectWholeBuild(dist, await page.evaluate(namedByPage, html));
   setMode(info.project.name.replace('setup ', ''));
   const root = tempRoot('check');
   try {
@@ -21,7 +23,7 @@ test('the binary serves the UI and every file of its build', async ({}, info) =>
     );
     const server = await startUi(root, 'person:check');
     try {
-      await expectBuiltUi(server.origin, join(REPO, 'ui', 'dist'));
+      await expectBuiltUi(server.origin, dist);
     } finally {
       await server.stop();
     }

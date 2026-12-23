@@ -1,9 +1,13 @@
-// Whether a server serves the built UI whole: each file of the build, byte for byte.
+// Whether the built UI is whole, and a server serves it so: each file of the build, byte
+// for byte.
 
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 
-/** The type of each kind of file, as the server gives it (src/mcp/api/assets.rs). */
+/**
+ * The type of each kind of file, as the server gives it (src/mcp/api/assets.rs), which
+ * calls any other `application/octet-stream`.
+ */
 const TYPES: Record<string, string> = {
   css: 'text/css',
   html: 'text/html',
@@ -24,19 +28,70 @@ const TYPES: Record<string, string> = {
   woff2: 'font/woff2',
 };
 
+interface BuiltFile {
+  body: Buffer;
+  /** Whether the build has it compressed too, and so the binary. */
+  gzip: boolean;
+}
+
 /** The files of a build that a binary embeds (scripts/postbuild.mjs), by their URL paths. */
-export function builtFiles(dist: string): Map<string, Buffer> {
-  const files = readdirSync(dist, { recursive: true, withFileTypes: true })
-    .filter((f) => f.isFile() && !f.name.endsWith('.gz'))
+export function builtFiles(dist: string): Map<string, BuiltFile> {
+  const all = readdirSync(dist, { recursive: true, withFileTypes: true }).filter((f) => f.isFile());
+  const files = all
+    .filter((f) => !f.name.endsWith('.gz'))
     .map((f) => join(f.parentPath, f.name))
     .map((path) => [`/${relative(dist, path).split(sep).join('/')}`, path] as const)
     .filter(([url]) => url !== '/embed.rs' && !url.includes('/.'));
-  return new Map(files.map(([url, path]) => [url, readFileSync(path)]));
+  return new Map(
+    files.map(([url, path]) => [url, { body: readFileSync(path), gzip: existsSync(`${path}.gz`) }]),
+  );
+}
+
+/**
+ * The files a page names for a browser to load, as it names them. A link to follow (`<a>`)
+ * is none. It runs in a page too, so it uses nothing from outside itself.
+ */
+export function namedByPage(html: string): string[] {
+  const names: string[] = [];
+  const page = new DOMParser().parseFromString(html, 'text/html');
+  for (const element of page.querySelectorAll('*')) {
+    for (const { name, value } of element.attributes) {
+      if (name === 'src' || name === 'poster' || name === 'data') names.push(value);
+      if (name === 'href' && !['a', 'area', 'base'].includes(element.localName)) names.push(value);
+      if (name === 'srcset' || name === 'imagesrcset') {
+        for (const candidate of value.split(/,\s+/))
+          names.push(candidate.trim().split(/\s+/)[0] ?? '');
+      }
+    }
+  }
+  return names;
+}
+
+/**
+ * Fails if the build in `dist` lacks a file that its page or a style sheet of it names.
+ * What the scripts load is not looked at: the bundler writes those names itself.
+ */
+export function expectWholeBuild(dist: string, named: string[]): void {
+  const files = builtFiles(dist);
+  const all = named.map((name): [string, string] => [name, '/']);
+  for (const [path, { body }] of files) {
+    if (!path.toLowerCase().endsWith('.css')) continue;
+    for (const [, name = ''] of body.toString().matchAll(/url\(\s*["']?([^"')]+)/g)) {
+      all.push([name, path]);
+    }
+  }
+  const here = 'http://ui.invalid';
+  for (const [name, by] of all) {
+    const url = new URL(name, `${here}${by}`);
+    if (url.origin === here && url.pathname !== '/' && !files.has(url.pathname)) {
+      throw new Error(`${by} names ${url.pathname}, which the build of the UI lacks`);
+    }
+  }
 }
 
 /**
  * Fails unless `origin` serves every file of the build in `dist` as the build has it, of
- * its own type, compressed and not.
+ * its own type, and compressed to who takes that, if the build has it so.
  */
 export async function expectBuiltUi(origin: string, dist: string): Promise<void> {
   const page = await fetch(`${origin}/`, { redirect: 'error' });
@@ -49,18 +104,19 @@ export async function expectBuiltUi(origin: string, dist: string): Promise<void>
   const files = builtFiles(dist);
   const index = files.get('/index.html');
   if (!index) throw new Error(`no build of the UI in ${dist}: run \`npm run build\``);
-  for (const [path, body] of [['/', index] as const, ...files]) {
+  for (const [path, { body, gzip }] of [['/', index] as const, ...files]) {
     const kind = path === '/' ? 'html' : (path.split('.').at(-1)?.toLowerCase() ?? '');
-    const wanted = TYPES[kind];
-    if (!wanted) throw new Error(`no type is known for a file of the UI: ${path}`);
+    const wanted = TYPES[kind] ?? 'application/octet-stream';
     for (const encoding of ['gzip', 'identity']) {
       const answer = await fetch(`${origin}${path}`, {
         redirect: 'error',
         headers: { 'accept-encoding': encoding },
       });
       const type = (answer.headers.get('content-type') ?? '').split(';')[0]?.trim().toLowerCase();
+      const encoded = answer.headers.get('content-encoding');
+      const encodedAsAsked = encoded === (gzip && encoding === 'gzip' ? 'gzip' : null);
       const served = Buffer.from(await answer.arrayBuffer());
-      if (answer.status !== 200 || type !== wanted || !served.equals(body)) {
+      if (answer.status !== 200 || type !== wanted || !encodedAsAsked || !served.equals(body)) {
         throw new Error(`the binary does not serve ${path} as this checkout builds it`);
       }
     }

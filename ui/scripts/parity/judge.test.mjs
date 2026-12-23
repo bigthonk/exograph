@@ -227,7 +227,7 @@ describe('the verdict', () => {
   it('reports an omission that is malformed or names no check, and excuses nothing by it', () => {
     const outcomes = allPass();
     outcomes.delete(`hosted ${key}`);
-    for (const journeys of [key, 'Browser', '', [], ['ui/e2e/a.e2e.ts: nobody wrote it']]) {
+    for (const journeys of [key, 'Browser', '', [], [key, 'ui/e2e/a.e2e.ts: nobody wrote it']]) {
       const bad = /** @type {never} */ (journeys);
       const known = { ...matrix, omissions: [omit(bad)] };
       const verdict = judge(known, target, lists, outcomes);
@@ -238,6 +238,18 @@ describe('the verdict', () => {
       const apart = { ...known, omissions: [{ ...omit(bad), targets: ['another'] }] };
       expect(codes(judge(apart, target, lists, allPass()))).toEqual(['bad-omission']);
     }
+  });
+
+  it('counts a check that is listed twice once, and says so', () => {
+    const twice = {
+      ...matrix,
+      journeys: [...matrix.journeys, ...matrix.journeys],
+      scenarios: [...matrix.scenarios, ...matrix.scenarios],
+    };
+    const verdict = judge(twice, target, lists, allPass());
+    expect(verdict.items).toHaveLength(3);
+    expect(new Set(codes(verdict))).toEqual(new Set(['listed-twice']));
+    expect(passes(verdict, true)).toBe(false);
   });
 
   it('never passes a run in which nothing passed, whatever is omitted', () => {

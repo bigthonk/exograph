@@ -73,12 +73,13 @@ The runner exits 0 only when every journey passed. It fails, and says why, when:
 - there is no program at the path, it does not start here, or it names no commit or
   another one than asked for;
 - the UI is not built in, or a file of it is missing, differs from what this checkout
-  builds, or is served as another kind;
+  builds, or is served as another kind or without its compression, or the build lacks a
+  file that its page or a style sheet names;
 - a journey failed, was skipped or did not run;
 - a journey was omitted, unless `--accept-omissions` is given;
 - a suite does not say which tests it holds: all its checks fail, and the others still run;
 - the matrix is out of date: it lacks a test that a suite holds, names one that none holds
-  or a `mode` other than `local` or `hosted`, or has an omission that is over or covers
+  or a check twice, or a `mode` other than `local` or `hosted`, or has an omission that is over or covers
   nothing it lists;
 - the checkout has uncommitted changes or changed during the run, or Playwright ended in a way no journey explains.
 

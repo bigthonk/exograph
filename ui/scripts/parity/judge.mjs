@@ -28,6 +28,7 @@ export const PROBLEMS = {
   'dirty-checkout': 'the checkout has uncommitted changes, or changed during the run',
   'unknown-target': 'the target is not in ui/e2e/parity.json',
   'unknown-mode': 'a journey in ui/e2e/parity.json has a mode that does not exist',
+  'listed-twice': 'ui/e2e/parity.json lists a check twice',
   'bad-omission': 'an omission covers neither a suite nor checks that ui/e2e/parity.json lists',
   'omission-over': 'an omission is over, remove it',
   'list-unreadable': 'the suite does not say which tests it holds',
@@ -269,7 +270,17 @@ export function scenarioOutcome(name, done, starts) {
 export function judge(matrix, target, lists, outcomes, others = []) {
   const problems = [...others];
   if (!matrix.targets.includes(target)) problems.push({ code: 'unknown-target' });
-  const omissions = matrix.omissions.filter((o) => o.targets.includes(target));
+  const all = new Set([
+    ...matrix.journeys.map((j) => journeyKey(j.file, j.title)),
+    ...matrix.scenarios.map((s) => scenarioKey(s.test, s.name)),
+  ]);
+  // One that is not right as a whole covers nothing.
+  const right = matrix.omissions.filter(({ journeys }) =>
+    Array.isArray(journeys)
+      ? journeys.length > 0 && journeys.every((name) => all.has(name))
+      : ['browser', 'process'].includes(journeys),
+  );
+  const omissions = right.filter((o) => o.targets.includes(target));
   /** @param {Omission} o @param {{ how: string, name: string }} item */
   const names = (o, { how, name }) =>
     Array.isArray(o.journeys)
@@ -280,6 +291,10 @@ export function judge(matrix, target, lists, outcomes, others = []) {
   const items = [];
   /** @type {(how: string, name: string, areas: string[]) => void} */
   const add = (how, name, areas) => {
+    if (items.some((i) => i.how === how && i.name === name)) {
+      problems.push({ code: 'listed-twice', of: `${how} ${name}` });
+      return;
+    }
     const list = how === 'process' ? lists.process : lists.browser;
     /** @type {Outcome} */
     let outcome = outcomes.get(`${how} ${name}`) ?? { status: 'not run', reason: 'no-result' };
@@ -320,15 +335,11 @@ export function judge(matrix, target, lists, outcomes, others = []) {
     const more = [...new Set([...(list ?? []), ...ran])].filter((k) => !known.has(k)).length;
     if (more > 0) problems.push({ code: 'not-in-matrix', of: `${suite}, ${more}` });
   }
-  const listed = new Set(items.map((i) => i.name));
   for (const omission of matrix.omissions) {
-    const { journeys, why } = omission;
-    const covers = Array.isArray(journeys)
-      ? journeys.length > 0 && journeys.every((name) => listed.has(name))
-      : ['browser', 'process'].includes(journeys);
-    if (!covers) problems.push({ code: 'bad-omission', of: why });
-    else if (!omissions.includes(omission)) continue;
-    else if (items.filter((i) => names(omission, i)).every((i) => i.status === 'passed')) {
+    if (!right.includes(omission)) problems.push({ code: 'bad-omission', of: omission.why });
+  }
+  for (const omission of omissions) {
+    if (items.filter((i) => names(omission, i)).every((i) => i.status === 'passed')) {
       problems.push({ code: 'omission-over', of: omission.why });
     }
   }
