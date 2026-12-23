@@ -34,6 +34,9 @@
   .icons { display: flex; gap: 16px; align-items: center }
   .landing { background: white }
   nav { border-bottom: 1px solid #d5dae3 }
+  /* Keep each SVG on the surface it was designed for. Controls use system colours. */
+  .sizes, nav .logo, .atlas .logo, .social { forced-color-adjust: none }
+  nav .logo { background: white }
   .hero { text-align: center; padding: 5% 4% }
   .hero strong { display: block; font-size: clamp(32px, 6.4vw, 88px); letter-spacing: -.065em; line-height: 1.06 }
   .hero span { color: #4338ca }
@@ -111,7 +114,7 @@
   </nav>
   <div class="hero">
     <strong>Switch assistants.<br><span>Keep the thread.</span></strong>
-    <p>Exograph keeps your team’s Markdown notes alongside your code history. Ask your AI assistant who made a decision and what they read first.</p>
+    <p>Exograph keeps your team’s Markdown notes alongside your code history. Ask your AI assistant who recorded a decision and which sources they cited.</p>
     <a href="#atlas">See the Atlas ↓</a>
   </div>
   <figure id="atlas">
