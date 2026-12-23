@@ -574,6 +574,7 @@ fn over_every_api_route_a_vault_bob_cannot_read_answers_as_one_that_does_not_exi
             ),
             server.get(&bob, "graph", &format!("vault={enc}")),
             server.get(&bob, "graph", &format!("vault={enc}&folder=runbooks")),
+            server.get(&bob, "activity", &format!("vault={enc}")),
         ]
     };
     let files = vault_files(&root);
@@ -582,16 +583,28 @@ fn over_every_api_route_a_vault_bob_cannot_read_answers_as_one_that_does_not_exi
     for (h, m) in about_hidden.iter().zip(&about_missing) {
         assert_eq!(masked(h, hidden), masked(m, missing));
     }
-    // The last two ask for the graph of the vault itself.
-    for (status, answer) in &about_hidden[about_hidden.len() - 2..] {
+    // The last three ask for views of the vault itself.
+    for (status, answer) in &about_hidden[about_hidden.len() - 3..] {
         assert_eq!(*status, 404, "{answer}");
-        assert!(answer.is_object(), "no JSON error");
+        assert_eq!(answer["error"]["code"], "not_found", "{answer}");
     }
     // Nor is a folder that is there: alice is served it.
     let runbooks = "vault=team%2Fplatform&folder=runbooks";
-    let (status, answer) = server.get(&bob, "graph", runbooks);
-    assert_eq!(status, 404, "{answer}");
-    assert_eq!(server.get(&alice, "graph", runbooks).0, 200);
+    let refused = server.get(&bob, "graph", runbooks);
+    assert_eq!(refused.0, 404, "{}", refused.1);
+    assert_eq!(
+        masked(&refused, "team/platform"),
+        masked(
+            &server.get(&bob, "graph", "vault=team%2Fnowhere&folder=runbooks"),
+            "team/nowhere"
+        )
+    );
+    let (status, answer) = server.get(&alice, "graph", runbooks);
+    assert_eq!(status, 200, "{answer}");
+    assert!(
+        answer.to_string().contains("runbooks/restart.md"),
+        "{answer}"
+    );
     assert_eq!(vault_files(&root), files, "no refused write left anything");
 
     // Questions that name no vault: nothing of alice's comes back.

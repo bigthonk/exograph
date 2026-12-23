@@ -126,6 +126,16 @@
     },
     {
       "file": "journeys.e2e.ts",
+      "title": "on a narrow display › a scroll of the bar by hand moves the fade to the sides that go on",
+      "areas": ["accessibility"]
+    },
+    {
+      "file": "journeys.e2e.ts",
+      "title": "on a narrow display › a drift reason with a long code:// address wraps inside its card",
+      "areas": ["review", "accessibility"]
+    },
+    {
+      "file": "journeys.e2e.ts",
       "title": "an empty root › by keyboard alone, from the first screen to Setup and back, at 1280px",
       "mode": "local",
       "areas": ["keyboard", "accessibility"]
@@ -419,7 +429,7 @@
     },
     {
       "area": "review",
-      "what": "A drift item: a line whose `code://` anchor no longer matches the code.",
+      "what": "A drift item whose `code://` anchor resolves and no longer matches the code. (One that does not resolve has a journey.)",
       "checked_by": "`tests/ui_api_review.rs`"
     },
     {
