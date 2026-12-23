@@ -126,7 +126,7 @@ export function meaning(line: { provenance: Provenance; author: Writer }, viewer
     said.push(
       principal
         ? `${sentence(nameOf(principal, viewer))} did not write it.`
-        : 'The record names no one it was acting for.',
+        : 'Nothing names whom it was acting for.',
     );
   }
   if (author.kind === 'unknown') {
@@ -170,7 +170,10 @@ export function standing(
   const holds = unread && to !== undefined && day < to && started === undefined;
   if (replacedCount(line, day, known) > 0 && !holds) {
     if (to && !ownEnd && !unread) return { state: 'replaced', text: `Replaced on ${to}.${span}` };
-    if (started) return { state: 'replaced', text: `Replaced on ${started}.` };
+    if (started) {
+      const ended = ownEnd && to && to < started ? ` Its own dates had ended on ${to}.` : '';
+      return { state: 'replaced', text: `Replaced on ${started}.${ended}` };
+    }
     // The replacement is in a note not read here, so it may not have started yet.
     const own = from ? ` This line’s own dates run from ${from}${to ? ` until ${to}` : ''}.` : '';
     return {

@@ -747,7 +747,8 @@ observation and relation in file order. Each observation row shows:
 - provenance chip
 - author chip: actor, kind, and "for <person>" when the chain has one
 - written date and observation date
-- superseded mark once a line of `superseded_by` has started, on the day shown
+- superseded mark once a line of `superseded_by` has started, on the day shown,
+  or when its start is not known here
 
 Selecting a line fills the right column with the **Why panel** (issue 373). It
 answers "was this my decision or an assistant's guess?" before anything else,

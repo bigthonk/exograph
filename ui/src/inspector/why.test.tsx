@@ -232,6 +232,8 @@ describe('the Why panel', () => {
   it('marks a served file whose other part the line cites, and knows a shortened commit', async () => {
     const file = { repo: 'example.test/acme/payments', path: 'src/refund.rs', commit: COMMIT };
     // Served with its lines too; the symbol is what the line cites.
+    // A symbol is a part of the file, not the whole of it.
+    const part = { ...file, symbol: 'RefundService' };
     const span = {
       ...file,
       symbol: 'RefundService.check_window',
@@ -245,11 +247,11 @@ describe('the Why panel', () => {
       })),
     };
     show(line, {
-      served: [file, span].map((to) => ({ kind: 'evidence', from: line.loc, to, depth: 1 })),
+      served: [file, part, span].map((to) => ({ kind: 'evidence', from: line.loc, to, depth: 1 })),
     });
     const served = await screen.findByRole('list', { name: 'Served to the session' });
-    expect(within(served).getAllByRole('listitem')).toHaveLength(1);
-    expect(served).toHaveTextContent('the line cites this file, at another part or version');
+    expect(within(served).getAllByRole('listitem')).toHaveLength(2);
+    expect(served).toHaveTextContent(/(.*the line cites this file, at another part or version){2}/);
     expect(screen.getByRole('region', { name: 'Served to the session' })).toHaveTextContent(
       'The line does not give them as evidence, except the files marked as cited.',
     );
@@ -265,6 +267,21 @@ describe('the Why panel', () => {
     expect(evidence).toHaveTextContent('The line is marked as the owner’s own call: chat');
     expect(evidence).not.toHaveTextContent('No source is cited');
     await screen.findByText('No line you can read points at this one.');
+  });
+
+  it('tells a served symbol from a citation of its whole file', async () => {
+    const file = { repo: 'example.test/acme/payments', path: 'src/refund.rs', commit: COMMIT };
+    const line = {
+      ...fixture(1),
+      anchors: fixture(1).anchors.map((a) => ({ ...a, anchor: a.anchor.replace(/#[^@]*/, '') })),
+    };
+    show(line, {
+      served: [
+        { kind: 'evidence', from: line.loc, to: { ...file, symbol: 'RefundService' }, depth: 1 },
+      ],
+    });
+    const served = await screen.findByRole('list', { name: 'Served to the session' });
+    expect(served).toHaveTextContent('the line cites this file, at another part or version');
   });
 
   it('does not say what is uncited when the citations could not be read', async () => {

@@ -165,7 +165,9 @@ export function AuthorSection({ author, viewer }: { author: Author; viewer?: str
       </Facts>
       <p className="mt-2 text-sm text-fg-muted">
         {author.origin === 'implicit'
-          ? 'No author record: taken from the stamp or the note.'
+          ? isNamed(author)
+            ? 'No author record: taken from the stamp or the note.'
+            : 'No author record, and neither the line nor its note names a writer.'
           : author.identity_trust === 'local'
             ? 'The server applied this identity; it did not prove it.'
             : 'The writer signed in with a credential.'}
@@ -369,8 +371,8 @@ export function EvidenceSection({
         {line.unsourced !== undefined ? (
           <p className="text-md text-fg">
             <span className="text-fg-muted">
-              {line.sources.length === 0 ? 'No source is cited. ' : ''}The line is marked as the
-              owner’s own call:{' '}
+              {line.sources.length === 0 && line.anchors.length === 0 ? 'No source is cited. ' : ''}
+              The line is marked as the owner’s own call:{' '}
             </span>
             {line.unsourced}
           </p>
@@ -437,7 +439,8 @@ function citesCode(line: ObsLine, to: CodeLoc): 'span' | 'file' | undefined {
   // The server may name a symbol and its lines; the line can cite either.
   const byLines = { ...to };
   delete byLines.symbol;
-  const fragments = [served.fragment, describeAnchor(anchorFor(byLines))?.fragment];
+  const fragments = [served.fragment];
+  if (to.lines) fragments.push(describeAnchor(anchorFor(byLines))?.fragment);
   const span = same.some(
     (a) => fragments.includes(a.fragment) && served.commit.startsWith(a.commit),
   );
@@ -475,7 +478,9 @@ export function ServedSection({
   const commits = served.filter((e) => isCommitEnd(e.to));
   const listed = notes.length + code.length + commits.length;
   // Until the cited notes are known, a cited one could be listed here as merely served.
-  const waiting = (evidence.loading && evidence.edges.length === 0) || cited.loading;
+  const waiting =
+    (evidence.loading && evidence.edges.length === 0) ||
+    (cited.loading && cited.edges.length === 0);
   const unsorted = cited.error !== undefined || cited.more;
   return (
     <Section
@@ -858,7 +863,7 @@ export function LineagePanel({
   viewer?: string | undefined;
 }) {
   const cache = useReadCache();
-  const lineKey = line.loc.line_id ?? '';
+  const lineKey = line.loc.line_id ?? `line-${String(line.loc.lines?.[0])}`;
   const subject = line.loc.line_id
     ? { note: line.loc.note, vault: line.loc.vault, line_id: line.loc.line_id }
     : null;

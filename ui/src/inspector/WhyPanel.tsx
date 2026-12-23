@@ -64,7 +64,9 @@ function StandingNote({
         <>
           {' '}
           <RouterLink to={inspectLineHref(replacement, asOf)} className={LINK}>
-            Open the line that replaced it
+            {text.startsWith('Replaced on')
+              ? 'Open the line that replaced it'
+              : 'Open the newer line'}
           </RouterLink>
         </>
       ) : null}
@@ -118,7 +120,10 @@ export function WhyPanel({
       </header>
       <LineagePanel line={line} raw={raw} asOf={asOf} viewer={viewer} />
       <div className="border-t border-line pt-1">
-        <Technical key={line.loc.line_id} label="Technical details">
+        <Technical
+          key={line.loc.line_id ?? `line-${String(line.loc.lines?.[0])}`}
+          label="Technical details"
+        >
           <Facts>
             <Fact term="Line id">
               <Mono>{line.loc.line_id ?? 'none'}</Mono>

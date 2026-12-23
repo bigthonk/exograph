@@ -87,7 +87,7 @@ describe('whose words a line is', () => {
     );
     const alone: Author = { ...CURSOR, chain: ['agent:cursor-ada'], owners: {} };
     expect(principalOf(alone)).toBeUndefined();
-    expect(meaning(by(alone, 'hunch'))).toMatch(/names no one it was acting for\.$/);
+    expect(meaning(by(alone, 'hunch'))).toMatch(/Nothing names whom it was acting for\.$/);
   });
 
   it('names the first identity of a chain as the one acted for, whatever it is', () => {
@@ -142,6 +142,9 @@ describe('whether a line is current', () => {
     expect(standing(replaced, '2026-11-10', { raw }).text).toBe(text);
     expect(standing(replaced, '2026-11-25', { raw, startOf: () => '2026-11-20' }).text).toBe(
       'Replaced on 2026-11-20.',
+    );
+    expect(standing(replaced, '2026-12-23', { raw, startOf: () => '2026-12-10' }).text).toBe(
+      'Replaced on 2026-12-10. Its own dates had ended on 2026-11-28.',
     );
     const own = { valid: replaced.valid };
     expect(standing(own, '2026-12-23', { raw }).text).toBe(
