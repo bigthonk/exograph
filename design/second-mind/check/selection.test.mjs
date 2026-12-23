@@ -43,6 +43,7 @@ function load(state) {
   const data = {
     lines,
     decisions,
+    vaults: [VAULT],
     findNotes: (vault, note) =>
       note in reads && (vault === null || vault === VAULT) ? [{ vault: VAULT, note }] : [],
     sourcePath: (_, cited) =>
@@ -301,6 +302,13 @@ test('an id that two decisions share is not used while another tells them apart'
   const seen = show(address, a);
   assert.equal(seen.selection.decision, y);
   assert.deepEqual(show(seen.selection, b).decision, seen.decision);
+  // An address written before the second correction can hold the shared id. The note opens,
+  // and lists both.
+  for (const now of [a, b]) {
+    const shared = show({ ...address, decision: x, line: null }, now);
+    assert.deepEqual([shared.level, shared.missing, shared.decision], ['note', false, null]);
+    assert.equal(show({ ...address, decision: x }, now).decision, null);
+  }
 });
 
 test('a decision is found by its line in the note, before one that only shares the id', () => {
@@ -509,6 +517,17 @@ test('a name that is not here is said to be missing, and the level above is show
   assert.deepEqual([note.missing, note.level], [true, 'overview']);
   // Friday's line does not exist without the correction.
   assert.equal(show(atFriday, before.data).missing, true);
+});
+
+test('a vault the person cannot read is not kept, nor its folder', () => {
+  const params = new URLSearchParams('vault=team%2Fprivate&folder=plans');
+  const seen = show(readSelection(params), data);
+  assert.deepEqual([seen.missing, seen.selection], [true, NOTHING]);
+  const dated = step(seen.selection, { type: 'asOf', asOf: '2026-12-15' });
+  assert.equal(selectionSearch(dated, params, seen.selection.vault), '?as_of=2026-12-15');
+  // One that is empty is.
+  const empty = { ...data, vaults: [VAULT, 'org'] };
+  assert.equal(show({ ...NOTHING, vault: 'org' }, empty).selection.vault, 'org');
 });
 
 test('a path in two vaults, in an address without one, is asked about', () => {

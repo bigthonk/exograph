@@ -20,6 +20,7 @@ import { idOf, sameDecision, sameLine } from './decisions.mjs';
  * @typedef {'overview' | 'note' | 'decision' | 'line' | 'source'} Level
  *
  * @typedef {object} Loaded What the page has read, to show a selection from.
+ * @property {readonly string[]} vaults The vaults the person can read, empty ones too.
  * @property {(vault: string | null, note: string) => { vault: string, note: string }[]} findNotes
  *   The notes at that path, in every vault when none is given.
  * @property {readonly ObsLine[]} lines
@@ -103,10 +104,12 @@ export function selectionSearch(
   current = new URLSearchParams(),
   vault = current.get('vault') || null,
 ) {
+  // The vault in the address can be one the page does not show; its folder goes with it.
+  const named = current.get('vault');
   /** @type {Record<string, string | null>} */
   const values = {
     vault: s.vault,
-    folder: vault === s.vault ? current.get('folder') : null,
+    folder: vault === s.vault && (!named || named === vault) ? current.get('folder') : null,
     note: s.note,
     decision: s.decision,
     line: s.line,
@@ -193,6 +196,10 @@ export function nameIn(decision, at, decisions) {
  */
 export function show(s, data) {
   const top = { ...NOTHING, vault: s.vault, asOf: s.asOf };
+  if (s.vault !== null && !data.vaults.includes(s.vault)) {
+    const every = { ...top, vault: null };
+    return { selection: every, level: 'overview', missing: true, decision: null, line: null };
+  }
   if (s.note === null) {
     const missing = s.line !== null || s.decision !== null;
     return { selection: top, level: 'overview', missing, decision: null, line: null };
@@ -212,7 +219,9 @@ export function show(s, data) {
   }
 
   const inNote = decisionsIn(at, data.decisions);
-  const [named] = s.decision === null ? [] : namedBy(s.decision, at.note, inNote);
+  const naming = s.decision === null ? [] : namedBy(s.decision, at.note, inNote);
+  // An id that means two decisions here means neither: the note lists both.
+  const named = naming.length === 1 ? naming[0] : undefined;
   const line =
     data.lines.find(
       (l) => l.loc.vault === at.vault && l.loc.note === at.note && idOf(l) === s.line,
@@ -221,7 +230,7 @@ export function show(s, data) {
   // note holds, so an address with just `note` opens on it.
   const own = data.decisions.find((d) => line && d.lines.some((l) => sameLine(l, line)));
   const decision = own ?? named ?? (inNote.length === 1 ? (inNote[0] ?? null) : null);
-  if (s.decision !== null && !named && !line) {
+  if (s.decision !== null && naming.length === 0 && !line) {
     return { selection: top, level: 'overview', missing: true, decision: null, line: null };
   }
   const cited = line?.sources.some(
@@ -238,7 +247,7 @@ export function show(s, data) {
     source: cited ? s.source : null,
     asOf: s.asOf,
   };
-  const missing = (s.line !== null && !line) || (s.decision !== null && !named);
+  const missing = (s.line !== null && !line) || (s.decision !== null && naming.length === 0);
   return { selection, level: levelOf(selection), missing, decision, line };
 }
 
