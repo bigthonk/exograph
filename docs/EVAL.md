@@ -205,6 +205,12 @@ python3 eval/time_axes/run.py
 
 `eval/time_axes/README.md` has the answers and dated examples. CI does not run it.
 
+## First use, with people
+
+Nothing above says whether a person gets through setup or comes back the next day.
+`docs/research/first-use/` is the kit for a pilot with ten engineers: task cards, scoring,
+blank sheets and a rule for choosing the top blockers. It has not been run with anyone.
+
 ## Comparison set 2: a generated organisation
 
 `eval/compare/` scores systems with one agent loop (stage 3 in
