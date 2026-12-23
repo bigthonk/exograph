@@ -31,7 +31,8 @@ FITS = {"question": ("question",), "option": ("alternative",), "rejected": ("rej
         "decision": ("decision",), "reason": ("reason",), "guess": ("reason",), "next": ("next",)}
 FIELDS = {"line": str, "key": str, "text": str, "provenance": str, "sources": list, "unsourced": str, "date": str,
           "quote": str, "rejected": bool, "about": str}
-AT = re.compile(r"(m[0-9]{1,9}|[0-9]{4}-[0-9]{2}-[0-9]{2}|p\.[0-9]{1,9})$")   # the tool's schema, with numbers one can count to
+AT = re.compile(r"m[0-9]+|[0-9]{4}-[0-9]{2}-[0-9]{2}|p\.[0-9]+")              # the tool's schema: matched whole
+LINE = re.compile(r"\^?[0-9a-f]{12}")                                         # the id of a line, as a draft gives it
 CODE = re.compile(r"code://\S+")                                              # anything in a text that sets out to be a pin
 COMMIT = re.compile(r"@([0-9a-f]{7,})")                                       # where an anchor's commit can start (4.3)
 LINE_BYTES = 65536                                                            # the longest line `note_append` writes (3.1)
@@ -102,6 +103,11 @@ def parts_of(draft, said, problem):
                 "A line that is there keeps the label, the date and the sources it has. Name it with \"line\" "
                 "alone, or give \"text\" too, to replace it.")
             part = {k: v for k, v in part.items() if k in ("line", "key", "rejected", "about")}
+        void = "line" in part and not LINE.fullmatch(part["line"])
+        if void:        # only a part with no "line" at all asks for a new line
+            problem(key, "\"line\": %r is not the id of a line" % part["line"],
+                    "An id is ^ and 12 digits of 0-9 and a-f, as `show --draft` writes it. Leave \"line\" out to "
+                    "write a new line.")
         if "quote" in part and not plain(part["quote"]):
             part = {k: v for k, v in part.items() if k != "quote"}      # a quote of no words quotes nothing
         if key in keys:
@@ -111,9 +117,9 @@ def parts_of(draft, said, problem):
         items.append({"key": key, "role": role, "direct": direct, "text": " ".join(text.split()) if isinstance(text, str) else None,
                       "label": part.get("provenance", "stated"), "sources": list(part.get("sources") or []),
                       "unsourced": place.strip() or place if isinstance(place, str) else place, "date": part.get("date"),
-                      "quote": part.get("quote"), "line": (part.get("line") or "").lstrip("^") or None,
+                      "quote": part.get("quote"), "line": None if void else (part.get("line") or "").lstrip("^") or None,
                       "about": part.get("about"), "points": [], "there": None, "named": None, "moved": False,
-                      "state": "new"})
+                      "raw": text if isinstance(text, str) else "", "void": void, "state": "there" if void else "new"})
 
     for name in ("options", "reasons", "guesses", "next"):
         if not isinstance(draft.get(name, []), list):
@@ -145,6 +151,8 @@ def same(item, line):
 
 
 def span(places):
+    if any(len(p) > 19 for p in places):    # numbers too long to count with: named as they are
+        return ", ".join(sorted(places, key=record.by_number)[:12]) + (" and others" if len(places) > 12 else "")
     numbers = sorted({int(p[1:]) for p in places})
     if not numbers:
         return "no numbered messages"
@@ -247,6 +255,8 @@ class Check:
 
     def place(self, item, note):
         lines = note["lines"] if note else []
+        if item["void"]:
+            return      # it named a line by something that is no id: reported, and nothing is planned for it
         if item["line"]:
             there = note["by_id"].get(item["line"]) if note else None
             if there is None:
@@ -310,6 +320,27 @@ class Check:
         decision = self.by_key.get("decision")
         if decision is None or decision["role"] != "decision":
             return
+        # One line is one part: two parts that replace the same line would leave two latest versions of it.
+        seen = {}
+        for item in self.items:
+            if item["there"] is None:
+                continue
+            first = seen.setdefault(item["there"]["line_id"], item)
+            if first is not item:
+                self.problem(item["key"], "%s and %s are the same line, ^%s" % (first["key"], item["key"], item["there"]["line_id"]),
+                             "A line is one part of a draft. Keep one of the two; for a second line, leave \"line\" "
+                             "out and say it in words of its own.")
+        # A decision has one question. A new one beside it would make a record no draft can hold.
+        question = self.by_key.get("question")
+        if question and question["role"] == "question" and question["state"] == "new" and decision["line"] \
+                and decision["there"] is not None:
+            asked = [self.memory.start(l) for v in self.memory.chain(self.memory.start(decision["there"]))
+                     for l in self.memory.tied(v)]
+            asked = [l for l in asked if l["category"] == "question"]
+            if asked:
+                now = [l for l in self.memory.chain(asked[0]) if not l["replaced_by"]] or asked
+                self.problem("question", "the decision has a question already, at line %d: %s" % (now[0]["line"], now[0]["words"]),
+                             "To ask it otherwise, name that line and change its text: \"line\": \"^%s\"." % now[0]["line_id"])
         found = [i for i in self.items if i["there"] is not None and not i["line"] and i["state"] == "there"]
         fix = ("Say it in words of its own, for this record. Or, to add to the record that line is in, name it: "
                "\"line\": \"^%s\".")
@@ -456,7 +487,7 @@ class Check:
 
     def words(self, item, title):
         key, text = item["key"], item["text"]
-        if not text or NOT_TEXT.search(text) or UNSAFE.search(text):
+        if not text or NOT_TEXT.search(text) or UNSAFE.search(item["raw"].strip()):
             self.problem(key, "the text must be one line, without pointers, labels, stamps, citations or a closing date",
                          "Name other lines with \"line\" and \"about\", sources with \"sources\" and the day with "
                          "\"date\": the tool writes the pointers and the server the rest.")
@@ -577,9 +608,9 @@ class Check:
                                 "A derived note is someone's reading, not evidence. " + (
                                     "Cite what its lines cite: %s." % "; ".join(cited) if cited else
                                     "Its lines cite no source either."))
-        holders = [place for place, said in sorted(found["places"].items(), key=lambda p: int(p[0][1:]))
+        holders = [place for place, said in sorted(found["places"].items(), key=lambda p: record.by_number(p[0]))
                    if quote and says(said, quote)]
-        if at is not None and not (isinstance(at, str) and AT.match(at)):
+        if at is not None and not (isinstance(at, str) and AT.fullmatch(at)):
             return self.problem(key, "the place %r is not a message (m4), a day (2026-12-01) or a page (p.12)" % (at,),
                                 "Cite a message of %s: it has %s." % (title, span(found["places"])))
         if at is not None and not at.startswith("m"):

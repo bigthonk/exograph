@@ -40,8 +40,8 @@ def show(client, args):
     if asked:
         places, near = record.find(client, asked)
         notes = [record.read_note(client, vault, path) for vault, path in places]
-        # When the server says that nothing held every word, nothing did, however this side splits words.
-        held = [] if near else [(found, n) for found in notes for n in record.holding(found, asked)]
+        # Whatever the server called the match, whole or partial, each note it returned is looked at here.
+        held = [(found, n) for found in notes for n in record.holding(found, asked)]
         if args.draft and len(held) == 1:
             print(record.dump(record.as_draft(*held[0])))
             return 0
@@ -97,7 +97,7 @@ def load(file):
         raise record.Stop("%s is not a draft to read: %s" % (file, why)) from None
 
 
-def preview(client, args, root, a_draft, why_not):
+def preview(client, args, root, a_draft, why_not, approved):
     checked = draft.check(client, a_draft, said_of(args))
     print(draft.render(checked, record.Memory(client)))
     if checked["problems"]:
@@ -107,6 +107,11 @@ def preview(client, args, root, a_draft, why_not):
     if not client.may_write:
         print("\n--write was refused: it would not go to the invented scenario of this example (%s). Make its root "
               "with run.py --seed <new folder>. On a root of your own this example previews." % why_not)
+        return 2
+    if checked["checksum"] != approved.get("checksum"):
+        # The guard read the file, and the check read the note from the server: a write goes on only
+        # if they are one revision, so that what is appended to is what was looked at.
+        print("\n--write was refused: %s is not as it was when the root was checked. Run it again." % checked["note"])
         return 2
     done = draft.write(client, checked, args.model)
     print("\nWrote %d lines to %s %s:" % (len(done["written"]), done["vault"], done["note"]))
@@ -149,11 +154,12 @@ def main():
     try:
         a_draft = load(args.file) if args.command == "draft" else None
         # A session is opened to write only when the write can reach nothing but the scenario's note.
-        why_not = not_the_scenario(root, a_draft if isinstance(a_draft, dict) else {}) \
+        approved = {}
+        why_not = not_the_scenario(root, a_draft if isinstance(a_draft, dict) else {}, seen=approved) \
             if args.command == "draft" and args.write else "no --write"
         with record.Client(record.find_binary(args.binary), root, args.chain + [args.actor],
                            may_write=why_not is None) as client:
-            return show(client, args) if args.command == "show" else preview(client, args, root, a_draft, why_not)
+            return show(client, args) if args.command == "show" else preview(client, args, root, a_draft, why_not, approved)
     except (record.Stop, RuntimeError) as why:      # RuntimeError: the server stopped answering
         print("STOPPED: %s" % why)
         return 1

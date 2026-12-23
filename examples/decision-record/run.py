@@ -143,30 +143,48 @@ def seed(binary, root, scenario):
     sync(binary, root)
 
 
-def not_the_scenario(root, a_draft=None, scenario=None):
+DAY = r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
+
+
+def not_the_scenario(root, a_draft=None, scenario=None, seen=None):
     """None when a write of this draft to this root can only reach the invented scenario.
     Else what stands in the way.
 
     That is: the root holds the scenario's mark, its config and its sources, byte for
-    byte; under vaults/ it holds nothing else but the one note the scenario writes; that
-    note, if it is there, has the head `note_append` gave it for the scenario's title and
-    below it only observation lines stamped by people and agents of the scenario's
-    config; and the draft is for that note. This says what is in the root, not who put it
-    there: the same files copied by hand pass, and they are the same invented people and
-    sources."""
+    byte; under vaults/ it holds nothing else but the one note the scenario writes and
+    the server's own .exograph directory of each vault; that note, if it is there, is in
+    the form `note_append` writes, with the head for the scenario's title and below it
+    only observation lines, each with the one stamp of a person or agent of the
+    scenario's config; and the draft is for that note, by path and by title. This says
+    what is in the root, not who put it there: the same files copied by hand pass, and
+    they are the same invented people and sources.
+
+    `seen`, if given, gets the checksum of the note as it was read here, or None when
+    there was no note: a write goes on only if the server serves that same note."""
     scenario = scenario or load("scenario.json")
     want, target = seeded(scenario), scenario["first"]["draft"]
     note = os.path.join("vaults", target["vault"], target["note"])
     names = "|".join(map(re.escape, re.findall(r"^\[(?:people|agents)\.([^\]]+)\]", scenario["config"], re.M)))
-    head = re.compile(r"---\ntitle: %s\ntype: decision\nderived: true\nauthor: (?:%s)\ncreated: [0-9-]{10}\n---\n"
-                      r"# %s\n\n## Observations\n\n((?:- \[[a-z]+\] [^\n]* \(by:(?:%s)@[0-9a-f]{8} [0-9-]{10}\)[^\n]*\n)*)"
-                      % (re.escape(target["title"]), names, re.escape(target["title"]), names))
+    head = "---\ntitle: %s\ntype: decision\nderived: true\nauthor: (?:%s)\ncreated: %s\n---\n# %s\n\n## Observations\n\n" % (
+        re.escape(target["title"]), names, DAY, re.escape(target["title"]))
+    # A line as contract 4.2 writes it: text, label, stamp, then sources or the unsourced marker, then the day.
+    proof = r"(?:(?: src:\[\[[^\]\[|\n]+\]\](?: @m[0-9]+| @%s| p\.[0-9]+)?)+| \(unsourced - owner fiat, [^()\[\]\n]+\))?" % DAY
+    line = re.compile(r"- \[[a-z]+\] [^\n]+ #(?:stated|inferred|hunch) \(by:(?:%s)@[0-9a-f]{8} %s\)%s \([0-9]{4}(?:-[0-9]{2}){0,2}\)"
+                      % (names, DAY, proof))
     try:
-        with open(os.path.join(root, note), newline="") as f:
-            if not head.fullmatch(f.read()):
-                return "%s is not the scenario's note as its assistants write it" % note
+        with open(os.path.join(root, note), "rb") as f:
+            data = f.read()
+        text = data.decode("utf-8")
+        found = re.match(head, text)
+        body = text[found.end():] if found else None
+        if body is None or body and not body.endswith("\n") or any(
+                not line.fullmatch(l) or l.count("(by:") != 1 for l in body.split("\n")[:-1]):
+            return "%s is not the scenario's note as its assistants write it" % note
+        if seen is not None:
+            seen["checksum"] = "sha256:" + hashlib.sha256(data).hexdigest()
     except FileNotFoundError:
-        pass
+        if seen is not None:
+            seen["checksum"] = None
     except (OSError, ValueError):
         return "%s cannot be read" % note
     for path, text in want.items():
@@ -177,14 +195,18 @@ def not_the_scenario(root, a_draft=None, scenario=None):
             same = False
         if not same:
             return "its %s is not the scenario's" % path
+    vaults = {path.split("/sources/")[0] for path in want if path.startswith("vaults/")} | {os.path.join("vaults", target["vault"])}
     for folder, dirs, files in os.walk(os.path.join(root, "vaults")):
-        dirs[:] = [d for d in dirs if not d.startswith(".")]    # the server's own records of authors
+        if os.path.relpath(folder, root) in vaults:
+            dirs[:] = [d for d in dirs if d != ".exograph"]     # the server's own records of authors, and nothing else
         for name in files:
             path = os.path.relpath(os.path.join(folder, name), root)
             if path not in want and path != note:
                 return "%s is not part of the scenario" % path
     if a_draft is not None and (a_draft.get("vault"), a_draft.get("note")) != (target["vault"], target["note"]):
         return "the draft is not for the scenario's note, %s %s" % (target["vault"], target["note"])
+    if a_draft is not None and a_draft.get("title", target["title"]) != target["title"]:
+        return "the draft's title is not that of the scenario's note, %r" % target["title"]
     return None
 
 
@@ -228,11 +250,21 @@ def shown(label, text, has=(), lacks=()):
     return out + ["%s, as shown: it says %r" % (label, l) for l in lacks if any(l in line for line in lines)]
 
 
-def whole(label, text, want):
+def whole(label, text, want, root):
     """What a person is shown, compared whole with what was written down beforehand: every
-    line, in its place, with ^ID for each line id (an id changes with the day in its
-    line's stamp). A reason shown twice, or under another line, is a difference."""
-    return differ(label + ", as shown", [re.sub(r"\^[0-9a-f]{12}\b", "^ID", line.rstrip()) for line in text.splitlines()], want)
+    line, in its place. A reason shown twice, or under another line, is a difference.
+
+    A line's id changes with the day in its stamp, so the answer key names an id by where
+    its line is: ^line-12 is the id of line 12 of a note in the root, worked out here
+    from the file. An id shown that is no line's stays as it is, and is a difference."""
+    ids = {}
+    for path, content in on_disk(root).items():
+        for number, line in enumerate(content.splitlines(), 1):
+            if line.startswith("- ["):
+                ids.setdefault(line_id(line), "line-%d" % number)
+    got = [re.sub(r"\^([0-9a-f]{12})\b", lambda m: "^" + ids.get(m.group(1), m.group(1)), line.rstrip())
+           for line in text.splitlines()]
+    return differ(label + ", as shown", got, want)
 
 
 def planned(templates, ids):
@@ -259,6 +291,9 @@ def refusals(binary, root, who, bases, cases, ids, show):
                 if w[name].endswith("...") and g[name].startswith(w[name][:-3]):
                     g[name] = w[name]
         out += differ("refused %s" % case["id"], got, want)
+        printed = draft.render(checked)
+        out += ["refused %s: the preview does not print %r" % (case["id"], text)
+                for p in said for text in ("  %s: %s" % (p["part"], p["problem"]), "      %s" % p["fix"]) if text not in printed]
         if checked["steps"] and checked["problems"] and "\nWrite " in draft.render(checked):
             out.append("refused %s: the preview still showed lines to write" % case["id"])
         show("  %s\n      %s\n      -> %s" % (case["id"], said[0]["problem"] if said else "NOT REFUSED",
@@ -309,7 +344,7 @@ def juniper(binary, root, scenario, expected, show, found_out, problems):
         show(text)
     problems += shown("first preview", text, planned(want["file"]["first"][:-1], {}),
                       [want["file"]["first"][-1][1].split(" [[")[0]])
-    problems += shown("first preview", text, want["shown"]["first preview"])
+    problems += whole("first preview", text, want["shown"]["first preview"], root)
     problems += differ("first preview, problems", checked["problems"], [])
     problems += differ("first preview, unknown", checked["missing"], first["unknown_before_asking"])
     problems += differ("the files after a preview", on_disk(root), sources)
@@ -344,7 +379,7 @@ def juniper(binary, root, scenario, expected, show, found_out, problems):
         problems += differ("the records with the second assistant's words", record.holding(found, second["find"]), [1])
         problems += differ("words with a hyphen are one word", record.holding(found, second["find_other"]), [])
         show(record.render(found))
-        problems += whole("the record as the second assistant reads it", record.render(found), want["shown"]["written"])
+        problems += whole("the record as the second assistant reads it", record.render(found), want["shown"]["written"], root)
         found_out["written"] = record.outline(found)
         problems += differ("the record as the second assistant reads it", found_out["written"], want["written"])
         problems += against_files("second assistant", root, found)
@@ -358,8 +393,8 @@ def juniper(binary, root, scenario, expected, show, found_out, problems):
         checked = draft.check(client, edited)
         show("\n== It changes the decision in that draft, and previews ==\n")
         show(draft.render(checked, record.Memory(client)))
-        problems += shown("second preview", draft.render(checked, record.Memory(client)),
-                          planned(want["file"]["correction"], ids) + want["shown"]["second preview"])
+        problems += shown("second preview", draft.render(checked, record.Memory(client)), planned(want["file"]["correction"], ids))
+        problems += whole("second preview", draft.render(checked, record.Memory(client)), want["shown"]["second preview"], root)
     problems += differ("second preview, problems", checked["problems"], [])
     problems += differ("second preview, unknown", checked["missing"], second["unknown"])
     problems += differ("second preview, writes", [[i["state"] for i in checked["items"] if i["key"] in step]
@@ -385,7 +420,7 @@ def juniper(binary, root, scenario, expected, show, found_out, problems):
             record.find(client, third["find_nothing"]), record.holding(before, third["find_nothing"])),
             ([[[first["draft"]["vault"], first["draft"]["note"]]], True], []))
         show(record.render(before))
-        problems += whole("the record after the correction", record.render(before), want["shown"]["corrected"])
+        problems += whole("the record after the correction", record.render(before), want["shown"]["corrected"], root)
     found_out["corrected"] = record.outline(before)
     problems += differ("the record after the correction", found_out["corrected"], want["corrected"])
     problems += against_files("later session", root, before)
@@ -443,7 +478,7 @@ def handoff(binary, root, scenario, expected, show, found_out, problems):
     with session(binary, root, who) as client:
         found = record.read_note(client, case["vault"], expected["handoff"]["note"], today=scenario["today"])
         show(record.render(found))
-        problems += whole("the handoff memory of #379", record.render(found), expected["handoff"]["shown"])
+        problems += whole("the handoff memory of #379", record.render(found), expected["handoff"]["shown"], root)
     found_out["handoff"] = record.outline(found)
     # A search finds the note, not the record: which record has the words is worked out here.
     problems += differ("the handoff record with the words", [record.holding(found, w) for w in expected["handoff"]["find"]],
@@ -475,7 +510,7 @@ def retries(binary, root, scenario, expected, show, found_out, problems):
     with session(binary, root, reader) as client:
         found = record.read_note(client, want["vault"], want["note"], today=scenario["today"])
         show(record.render(found))
-        problems += whole("the pinned decision of #398", record.render(found), want["shown"])
+        problems += whole("the pinned decision of #398", record.render(found), want["shown"], root)
     found_out["retries"] = record.outline(found)
     problems += differ("the pinned decision of #398", found_out["retries"], want["record"])
     problems += against_files("retries", root, found)

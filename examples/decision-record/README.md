@@ -47,7 +47,7 @@ treats `supersedes` as it always has, and the others as words.
    message each one cites, and says that no reason is recorded for the decision, or for
    turning down Wednesday. Nothing is written: the session that previews cannot send
    `note_append`, and the files are compared before and after.
-2. **Twenty-one spoiled drafts are refused**, each for one thing, with what to do instead.
+2. **Twenty-three spoiled drafts are refused**, each for one thing, with what to do instead.
 3. **Alice gives the reason for the decision**, as input of her own, and the assistant
    writes nine lines. She says nothing about Wednesday, so that stays unknown. The
    assistant's own idea about Wednesday goes in as a hunch.
@@ -56,7 +56,7 @@ treats `supersedes` as it always has, and the others as words.
    only the words to search for. It reads the record back, and gets it as a draft that
    says what the first draft said.
 5. **Alice changes her mind, and Bob's assistant edits the record.** It changes the
-   decision's words in that draft. The preview plans one `[supersedes]` line. Nine more
+   decision's words in that draft. The preview plans one `[supersedes]` line. Eleven more
    spoiled drafts are refused.
 6. **A later session reads the latest record**: Friday, replacing Thursday. Thursday's
    reason stays with Thursday. Friday's is not recorded. Three drafts are refused now:
@@ -88,15 +88,17 @@ from the scenario and not from a run.
 | A decision goes through a second agent and a later correction | Steps 4 to 6. The note's file is compared line by line, each pointer with the id that `run.py` works out from the file by the hash of contract 4.4. The draft the second assistant gets back must say what the first one put in |
 | Unstated motives stay unknown | The reason for Wednesday is never written, and reads as not recorded. The hunch about it reads as a guess. After the correction the new decision has no reason, and Thursday's is not offered as its reason. A reason made up and hung on a true quote, a summary in the assistant's words, and the old reason put under the new decision are refused |
 | Source evidence stays apart from session context | The first assistant's session also read a note about another project, and the calendar its hunch cites. Each line reports what it cites, with the words at that place, and separately what else the session had been served. The draft handed on cites only the former |
-| Unsupported references are refused, with a correction | Thirty-seven spoiled drafts: a misspelt source, a message the source does not have, words that are at another message or nowhere, a source of another vault, a derived note offered as a source, a line that is not in the note or was replaced since, a pin to a commit the mirror does not have or to part of a commit id, and so on. Each is refused for that alone, and the correction names what is there |
+| Unsupported references are refused, with a correction | Forty-one spoiled drafts: a misspelt source, a message the source does not have, words that are at another message or nowhere, a source of another vault, a derived note offered as a source, a line that is not in the note or was replaced since, a pin to a commit the mirror does not have or to part of a commit id, and so on. Each is refused for that alone, and the correction names what is there |
 | No new required category or indexing model | Nothing in `src/`, `rattle/` or `docs/contract/` changes. The two earlier memories read without being rewritten |
 
-The text a person is shown is checked as well as what the code holds. Each preview must
-show the lines of the answer key, in their order. The record as it is read back, before
-and after the correction, and the two earlier memories are compared whole with the text
-in the answer key, line for line: which message a line cites, what was only served to the
-session, which reason is not recorded, which line is a guess, and under which line each
-of these stands. A reason shown twice, or under another line, is a difference.
+The text a person is shown is checked as well as what the code holds. The two previews,
+the record as it is read back before and after the correction, and the two earlier
+memories are compared whole with the text in the answer key, line for line: which
+message a line cites, what was only served to the session, which reason is not recorded,
+which line is a guess, and under which line each of these stands. A reason shown twice,
+or under another line, is a difference. So is an id that is not the id of the line it is
+shown for: the key names an id by its line's place in the file (`^line-12`), and the run
+works the ids out from the files. Every refusal must be printed with its correction.
 
 `run_test.py` then turns the rules off one at a time, in the reader, in the check or in
 what is printed, and the run must fail on what the rule protects: a guess taken or shown
@@ -124,10 +126,11 @@ prints the lines it would add, or what it refuses and why. Neither writes.
 
 `--find` asks the server's `search` for `[decision]` lines. That search finds a note whose
 lines hold the words between them, and when nothing holds them all it answers with what
-holds some. So `show` then looks itself for the records whose lines in that note hold
-every word, says which they are, and says so when there is none. A line of a record that
-is in another note, a follow-up filed elsewhere for one, is shown with the record and is
-not searched. `--find` with `--draft` needs the words to name one record.
+holds some. So `show` then looks itself, in every note the search returned, for the
+records whose lines in that note hold every word, says which they are, and says so when
+there is none. A line of a record that is in another note, a follow-up filed elsewhere
+for one, is shown with the record and is not searched. `--find` with `--draft` needs the
+words to name one record.
 
 A draft is one record. Each part has `text`, `sources` (a title and a place) and a `date`,
 and may have a `quote`, the words to look for at the place cited:
@@ -171,10 +174,13 @@ and may have a `quote`, the words to look for at the place cited:
 - **`--write` is for the scenario only.** It sends the lines when they can reach nothing
   but the invented scenario: the root holds the scenario's mark, its `exograph.toml` and
   its sources, byte for byte, as `run.py --seed <new folder>` makes them; under `vaults/`
-  it holds nothing else but the one note the scenario writes; that note, if it is there,
-  has the head `note_append` gave it for the scenario's title, and below it only
-  observation lines stamped by people and agents of the scenario's config; and the draft
-  is for that note. Anywhere else it is refused and the preview still prints. The check is on what
+  it holds nothing else but the one note the scenario writes and the server's own
+  `.exograph` directory of each vault; that note, if it is there, is in the form
+  `note_append` writes, with the head for the scenario's title and below it only
+  observation lines, each with the one stamp of a person or agent of the scenario's
+  config; the draft is for that note, by path and by title; and the note the server
+  then serves is the revision that was looked at. Anywhere else it is refused and the
+  preview still prints. The check is on what
   the root holds, not on who put it there: the same files copied by hand pass, and they
   are the same invented people and sources. Writing to a root of your own waits for a
   review of the convention (issue #413).
@@ -193,7 +199,8 @@ and may have a `quote`, the words to look for at the place cited:
 | Where a line was said, in more than 500 characters or with round or square brackets; control, invisible and text-direction characters in a text | the server, and the preview before it |
 | An anchor that does not resolve, or names part of a commit id | the preview only, by asking `read` |
 | Text of more than 2,000 characters with its pointers, a label, stamp, citation or closing date in the text | the server, and the preview before it |
-| A line of more than 65,536 bytes | the server. The preview counts the bytes as the server writes them, stamp included; no text, place and sources that pass the other limits add up to that many |
+| A line of more than 65,536 bytes | the server, and the preview before it, counting the bytes as the server writes them, stamp included |
+| `"line"` that is not an id; one line named by two parts of a draft; a second question for a decision that has one | the preview only. Each would be written, and leave a record that cannot be handed back as a draft |
 | A path that is no file and is the title of another note | the preview only. `read` and `note_append` take a title where no path fits |
 
 **One thing for the review to decide.** A reason the user states directly is written with
@@ -237,11 +244,12 @@ reason needs another home: the user's words filed under `sources/`, and cited.
   compared here, the preview says so under the lines it plans, and the reader marks the
   citation. Neither refuses the rest of the draft.
 - **A stated reason is read as the reason only when it is borne out.** That is what the
-  check asks of a new one: the mark of what its owner said directly, or a cited message
-  that holds its words. A `[reason]` line written by hand that says `stated` and cites
-  nothing, or a source that does not say it, is shown as stated and not borne out, with
-  what it lacks, and the reason reads as not recorded. A draft cannot list it as a
-  reason. The match is of words, as everywhere here.
+  check asks of a new one: the mark of what its owner said directly, or a message that
+  holds its words, in a note under `sources/` that its citation resolves to. A
+  `[reason]` line written by hand that says `stated` and cites nothing, a derived note,
+  or a source that does not say it, is shown as stated and not borne out, with what it
+  lacks, and the reason reads as not recorded. So is such a line that was replaced
+  since. A draft cannot list it as a reason. The match is of words, as everywhere here.
 - **A line with no label** (the index keeps such lines) is handed back in a draft by its
   id alone. It can be kept and pointed at, and not said again.
 - **The preview knows the plain rules of the write, not all of them.** It checks the

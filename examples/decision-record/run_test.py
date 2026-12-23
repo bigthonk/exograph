@@ -8,6 +8,7 @@ the command line, a write that stops half-way. `Edits` covers drafts and records
 does not have. `Broken` turns one rule off at a time, in the reader or in the check, and
 expects the run to say so. EXOGRAPH_BINARY names another binary.
 """
+import argparse
 import contextlib
 import copy
 import io
@@ -20,6 +21,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+import decision_record
 import draft
 import record
 import run
@@ -107,13 +109,23 @@ class Texts(unittest.TestCase):
         self.assertEqual(draft.observation(item, {}, "Launch")["text"], "Support is back [[Launch#^ba9876543210]]")
 
     def test_what_is_shown_is_compared_whole(self):
-        want = ["Decision  Friday", "  reason  not recorded", "  before    Thursday ^ID", "    reason    Support is back"]
-        text = "Decision  Friday\n  reason  not recorded\n  before    Thursday ^0123456789ab  \n    reason    Support is back\n"
-        self.assertEqual(run.whole("x", text, want), [])
-        # Thursday's reason shown under Friday too: every line asked for is still there, in order.
-        twice = text.replace("  reason  not", "  reason    Support is back\n  reason  not")
-        self.assertEqual(run.shown("x", twice, ["Decision Friday", "reason not recorded", "reason Support is back"]), [])
-        self.assertEqual(len(run.whole("x", twice, want)), 1)
+        root = tempfile.mkdtemp(prefix="exograph-decision-record-test-")
+        try:
+            line = "- [decision] Thursday #stated (by:alice 2026-12-01) (2026-12-01)"
+            os.makedirs(os.path.join(root, "vaults", "v"))
+            with open(os.path.join(root, "vaults", "v", "n.md"), "w") as f:
+                f.write("# N\n\n" + line + "\n")
+            want = ["Decision  Friday", "  reason  not recorded", "  before    Thursday ^line-3", "    reason    Support is back"]
+            text = "Decision  Friday\n  reason  not recorded\n  before    Thursday ^%s  \n    reason    Support is back\n" % run.line_id(line)
+            self.assertEqual(run.whole("x", text, want, root), [])
+            # Thursday's reason shown under Friday too: every line asked for is still there, in order.
+            twice = text.replace("  reason  not", "  reason    Support is back\n  reason  not")
+            self.assertEqual(run.shown("x", twice, ["Decision Friday", "reason not recorded", "reason Support is back"]), [])
+            self.assertEqual(len(run.whole("x", twice, want, root)), 1)
+            # An id that is no line's is not taken for one.
+            self.assertEqual(len(run.whole("x", text.replace(run.line_id(line), "0" * 12), want, root)), 1)
+        finally:
+            shutil.rmtree(root)
 
     def test_a_pin_in_a_text(self):
         commit = "f70b2196e42f9d4929242d6da20b4a80449b0650"
@@ -140,7 +152,13 @@ class Texts(unittest.TestCase):
     def test_a_stated_reason_is_borne_out_or_not(self):
         def entry(words, **more):
             return dict({"words": words, "unsourced": None, "cites": []}, **more)
-        cite = {"target": "Juniper sync 2026-12-01", "at": "m3", "resolved": True, "says": "Alice: not Wednesday, please."}
+        cite = {"target": "Juniper sync 2026-12-01", "at": "m3", "resolved": True, "source": True,
+                "says": "Alice: not Wednesday, please."}
+        # The words are not enough: the note they are in must be a source, and the citation resolved.
+        self.assertEqual(record.not_borne_out(entry("Not Wednesday", cites=[dict(cite, source=False)])),
+                         "Juniper sync 2026-12-01 is a derived note, not a source")
+        self.assertEqual(record.not_borne_out(entry("Not Wednesday", cites=[dict(cite, resolved=False)])),
+                         "Juniper sync 2026-12-01 is no source here")
         self.assertIsNone(record.not_borne_out(entry("Finance required it", unsourced="call with Alice")))
         self.assertIsNone(record.not_borne_out(entry("Not Wednesday", cites=[cite])))
         self.assertEqual(record.not_borne_out(entry("Finance required it")), "it cites no message")
@@ -149,6 +167,41 @@ class Texts(unittest.TestCase):
         self.assertEqual(record.not_borne_out(entry("Finance required it", cites=[
             dict(cite, at="m999", says=None), {"target": "Budget", "resolved": False, "says": None}])),
             "Juniper sync 2026-12-01 m999 is no message to look up; Budget is no source here")
+
+    def test_places_with_long_numbers(self):
+        """A place is m and digits, however many (the tool's schema)."""
+        self.assertEqual(record.PLACE.match("m1000000000 Alice: Approved.").groups(), ("m1000000000", "Alice: Approved."))
+        long = "m" + "9" * 5000
+        self.assertEqual(sorted(["m10", long, "m2", "m002"], key=record.by_number), ["m2", "m002", "m10", long])
+        self.assertEqual(draft.span({long: "", "m2": ""}), "m2, " + long)
+        self.assertTrue(draft.AT.fullmatch(long))
+        self.assertIsNone(draft.AT.fullmatch("p.12\n"))
+        self.assertIsNone(draft.AT.fullmatch("m\uff11"))
+
+    def test_edges_of_another_state_of_the_note(self):
+        """The lines are read, then the links. If the note changed in between, an edge would
+        be put with whatever line is now at its number: the reader stops instead."""
+        def server(edge_from):
+            class Server:
+                chain = ["person:test"]
+
+                def call(self, tool, **args):
+                    if tool == "read":
+                        return True, {"loc": {"vault": "v", "note": "n.md", "checksum": "sha256:one", "lines": [1, 1]},
+                                      "text": "- [decision] A #stated (2026-12-01)", "truncated": False, "lines": [{
+                                          "loc": {"lines": [1, 1], "line_id": "a" * 12}, "category": "decision",
+                                          "provenance": "stated", "author": {"actor": "person:test", "kind": "human"},
+                                          "sources": [], "anchors": []}]}
+                    edges = [{"from": dict({"vault": "v", "note": "n.md"}, **edge_from),
+                              "to": {"vault": "v", "note": "sources/s.md", "checksum": "sha256:s"}}] if args["kind"] == ["evidence"] else []
+                    return True, {"edges": edges, "more": False}
+            return Server()
+        same = {"line_id": "a" * 12, "lines": [1, 1], "checksum": "sha256:one"}
+        note = record.Memory(server(same)).note("v", "n.md")
+        self.assertEqual([name for _, _, name in note["context"][1]], ["v sources/s.md"])
+        for other in (dict(same, checksum="sha256:two"), dict(same, line_id="b" * 12)):
+            with self.assertRaisesRegex(record.Stop, "n.md changed while it was read"):
+                record.Memory(server(other)).note("v", "n.md")
 
     def test_what_is_shown_is_checked_in_order(self):
         text = "Decision  Friday\n  reason  not recorded\n  before    Thursday\n    reason    Support is back\n"
@@ -366,6 +419,24 @@ class Works(unittest.TestCase):
                           "assistants write it)", out)
             shutil.rmtree(os.path.dirname(target))
             self.assertEqual(run.on_disk(where), before)
+            # Nor is the scenario's path under another title: the note would be made with it.
+            with open(other, "w") as f:
+                json.dump(dict(FIRST["draft"], title="Production budget"), f)
+            code, out = cli("draft", other, "--write")
+            self.assertEqual(code, 2, out)
+            self.assertIn("(the draft's title is not that of the scenario's note, 'Juniper launch')", out)
+            self.assertEqual(run.on_disk(where), before)
+            # Nor is a root with a file in a hidden directory that is not the server's own.
+            hidden = os.path.join(where, "vaults", "team", "juniper", ".archive")
+            os.makedirs(hidden)
+            open(os.path.join(hidden, "production.md"), "w").close()
+            self.assertEqual(run.not_the_scenario(where, FIRST["draft"]),
+                             "vaults/team/juniper/.archive/production.md is not part of the scenario")
+            shutil.rmtree(hidden)
+            # There is no note yet, and the guard says so to whoever goes on to write.
+            seen = {}
+            self.assertIsNone(run.not_the_scenario(where, FIRST["draft"], seen=seen))
+            self.assertEqual(seen, {"checksum": None})
             # A root of one's own with a file of the mark's name in it is not the scenario.
             own = os.path.join(root, "own")
             os.makedirs(own)
@@ -404,12 +475,39 @@ class Works(unittest.TestCase):
             self.assertIsNone(run.not_the_scenario(where, FIRST["draft"]))
             with open(target) as f:
                 as_written = f.read()
-            with open(target, "a") as f:
-                f.write("Production notes follow.\n")
-            self.assertEqual(run.not_the_scenario(where, FIRST["draft"]),
-                             "vaults/team/juniper/decisions/juniper-launch.md is not the scenario's note as its assistants write it")
-            with open(target, "w") as f:
-                f.write(as_written)
+            refused = "vaults/team/juniper/decisions/juniper-launch.md is not the scenario's note as its assistants write it"
+            for more in ("Production notes follow.\n",
+                         # The last stamp is the one that counts (4.2), and carol is nobody of the scenario.
+                         "- [decision] Production budget approved #stated (by:alice@00000000 2026-12-01) (by:carol 2026-12-01) "
+                         "src:[[Juniper sync 2026-12-01]] @m6 (2026-12-01)\n",
+                         "- [decision] Production budget approved #stated (by:alice@00000000 ----------) "
+                         "src:[[Juniper sync 2026-12-01]] @m6 (2026-12-01)\n",
+                         "- [decision] Production budget approved #stated (by:carol@00000000 2026-12-01) "
+                         "src:[[Juniper sync 2026-12-01]] @m6 (2026-12-01)\n"):
+                with open(target, "a") as f:
+                    f.write(more)
+                self.assertEqual(run.not_the_scenario(where, FIRST["draft"]), refused, more)
+                with open(target, "w") as f:
+                    f.write(as_written)
+            # The guard reads the file and the write appends through the server: the two must be one revision.
+            seen = {}
+            self.assertIsNone(run.not_the_scenario(where, FIRST["draft"], seen=seen))
+            with run.session(BINARY, where, SECOND, may_write=True) as client:
+                self.assertEqual(seen["checksum"], client.must("read", vault=NOTE[0], note=NOTE[1])["loc"]["checksum"])
+                edited = record.as_draft(record.read_note(client, *NOTE))
+                edited["decision"].update(SECOND["edit"]["decision"])
+                args = argparse.Namespace(reason=[], said=None, on=None, write=True, model=None)
+                with contextlib.redirect_stdout(io.StringIO()) as printed:
+                    code = decision_record.preview(client, args, where, edited, None, {"checksum": "sha256:" + "0" * 64})
+                self.assertEqual(code, 2)
+                self.assertIn("--write was refused: decisions/juniper-launch.md is not as it was when the root was checked",
+                              printed.getvalue())
+            with open(target) as f:
+                self.assertEqual(f.read(), as_written)
+            # Words that are in two lines of one record find it.
+            code, out = cli("show", "--find", "Thursday rollback")
+            self.assertEqual(code, 0, out)
+            self.assertIn("Decision  Juniper goes out on Thursday", out)
             code, out = cli("show", "--find", SECOND["find"])
             self.assertEqual(code, 0, out)
             self.assertIn("Decision  Juniper goes out on Thursday", out)
@@ -584,8 +682,8 @@ class Edits(unittest.TestCase):
                 self.assertEqual((entry["reasons"], [p["now"][0]["words"] for p in entry["unbacked"]]), ([], ["Finance required it"]))
                 text = record.render(found).split("Rejected  Juniper goes out on Wednesday")[1].split("Rejected")[0]
                 self.assertIn("reason  not recorded", text)
-                self.assertIn("stated, and not borne out: Finance required it", text)
-                self.assertIn("not taken as the reason: it cites no message", text)
+                self.assertIn("not taken as the reason: Finance required it", text)
+                self.assertIn("stated, and not borne out: it cites no message", text)
                 self.assertEqual([r for r in record.as_draft(found).get("reasons", []) if r["about"] == "option-1"], [])
                 self.assertEqual(draft.check(client, record.as_draft(found))["missing"], ["option-1"])
 
@@ -609,7 +707,7 @@ class Edits(unittest.TestCase):
                     ("Finance required it", "Juniper sync 2026-12-01 m3 does not say it"),
                     ("Finance asked for it", "Juniper sync 2026-12-01 m999 is no message to look up")])
                 outline = record.outline(found)["records"][0]["rejected"][0]["now"][0]
-                self.assertEqual(outline["unbacked"][0]["now"][0]["not_the_reason"], "Juniper sync 2026-12-01 m3 does not say it")
+                self.assertEqual(outline["unbacked"][0]["now"][0]["not_borne_out"], "Juniper sync 2026-12-01 m3 does not say it")
                 exported = record.as_draft(found)
                 self.assertEqual([r["text"] for r in exported["reasons"] if r["about"] == "option-1"], ["Not Wednesday"])
                 listed = copy.deepcopy(exported)
@@ -617,6 +715,54 @@ class Edits(unittest.TestCase):
                 listed["reasons"].append({"about": "option-1", "line": "^" + bare["line_id"]})
                 self.assertEqual([p["problem"] for p in draft.check(client, listed)["problems"]], [
                     "^%s says it is stated, and is not borne out: Juniper sync 2026-12-01 m3 does not say it" % bare["line_id"]])
+            # Replaced by a line its source does say, the made-up one is history, and still marked.
+            with run.session(BINARY, where, FIRST, may_write=True) as client:
+                found = record.read_note(client, *NOTE)
+                client.must("note_append", vault=NOTE[0], note=NOTE[1], expected_checksum=found["checksum"], observations=[
+                    {"category": "supersedes", "text": "Not Wednesday, please [[Juniper launch#^%s]]" % bare["line_id"],
+                     "provenance": "stated", "sources": [{"title": "Juniper sync 2026-12-01", "at": "m3"}]}])
+                found = record.read_note(client, *NOTE)
+                part = next(p for p in found["records"][0]["rejected"][0]["now"][0]["reasons"]
+                            if p["now"][0]["words"] == "Not Wednesday, please")
+                self.assertEqual([(e["words"], e["lacks"]) for e in part["was"]],
+                                 [("Finance required it", "Juniper sync 2026-12-01 m3 does not say it")])
+                self.assertEqual(record.outline_part(part)["was"][0]["not_borne_out"], "Juniper sync 2026-12-01 m3 does not say it")
+                before = record.render(found).split("before    Finance required it")[1].split("\n")
+                self.assertEqual(before[3].strip(), "stated, and not borne out: Juniper sync 2026-12-01 m3 does not say it")
+
+    def test_a_stated_reason_that_cites_a_derived_note(self):
+        """A derived note is someone's reading. Its words bear out nothing, numbered or not."""
+        with written() as where:
+            with run.session(BINARY, where, FIRST) as client:
+                wednesday = record.read_note(client, *NOTE)["records"][0]["rejected"][0]["now"][0]
+            with open(os.path.join(where, "vaults", "team", "juniper", "decisions", "budget.md"), "w") as f:
+                f.write("---\ntitle: Budget discussion\ntype: note\n---\n# Budget discussion\n\nm1 Alice: Finance required it.\n")
+            with open(os.path.join(where, "vaults", NOTE[0], NOTE[1]), "a") as f:
+                f.write("- [reason] Finance required it [[Juniper launch#^%s]] #stated src:[[Budget discussion]] @m1 (2026-12-01)\n"
+                        % wednesday["line_id"])
+            run.sync(BINARY, where)
+            with run.session(BINARY, where, FIRST) as client:
+                found = record.read_note(client, *NOTE)
+                entry = found["records"][0]["rejected"][0]["now"][0]
+                self.assertEqual(entry["reasons"], [])
+                self.assertIn(entry["unbacked"][0]["now"][0]["lacks"], (
+                    "Budget discussion is a derived note, not a source", "Budget discussion is no source here"))
+                self.assertEqual([r for r in record.as_draft(found).get("reasons", []) if r["about"] == "option-1"], [])
+
+    def test_a_reason_replaced_by_two_lines_that_nothing_bears_out(self):
+        """Two latest versions are a fork, whatever a reader makes of each."""
+        with written() as where, run.session(BINARY, where, FIRST, may_write=True) as client:
+            found = record.read_note(client, *NOTE)
+            reason = found["records"][0]["decision"]["now"][0]["reasons"][0]["now"][0]
+            client.must("note_append", vault=NOTE[0], note=NOTE[1], expected_checksum=found["checksum"], observations=[
+                {"category": "supersedes", "text": "%s [[Juniper launch#^%s]]" % (words, reason["line_id"]),
+                 "provenance": "stated", "sources": [{"title": "Juniper sync 2026-12-01", "at": "m4"}]}
+                for words in ("Finance required it", "Legal required it")])
+            found = record.read_note(client, *NOTE)
+            entry = found["records"][0]["decision"]["now"][0]
+            self.assertEqual((entry["reasons"], [len(p["now"]) for p in entry["unbacked"]]), ([], [2]))
+            with self.assertRaisesRegex(record.Stop, "a reason: 2 lines hold at once"):
+                record.as_draft(found)
 
     def test_a_reason_with_only_its_date_changed_stays_with_its_line(self):
         """An option is said again in other words, and its reason keeps its words and gets
@@ -713,10 +859,10 @@ class Edits(unittest.TestCase):
                 self.assertEqual((checked["problems"], checked["steps"]), ([], []))
 
     def test_the_length_of_a_line_is_counted_as_it_is_written(self):
-        """A line is at most 65,536 bytes with its stamp (3.1). No text, place and sources the
-        tool takes add up to that, so the count is checked against a line as the server
-        wrote it: with that length as the limit the draft passes, and with one byte less it
-        does not. The place is 500 characters of two bytes each, the most the server takes."""
+        """A line is at most 65,536 bytes with its stamp (3.1). The count is checked against
+        lines as the server wrote them: with a line's own length as the limit the draft
+        for it passes, and with one byte less it does not. The place is 500 characters of
+        two bytes each, the most the server takes there."""
         def a_draft(note, date=None):
             decision = {"text": "Thursday \u00e9", "unsourced": "\u00e9" * 500}
             return {"vault": "team/juniper", "note": "decisions/%s.md" % note, "title": note,
@@ -946,6 +1092,14 @@ class Edits(unittest.TestCase):
                      "decision", "what someone said directly is stated; this line is labelled hunch"),
                     ({"decision": {"text": "Thursday", "sources": source, "date": "\uff12\uff10\uff12\uff16-12-01"}},
                      "decision", "the date '\uff12\uff10\uff12\uff16-12-01' is not YYYY, YYYY-MM or YYYY-MM-DD"),
+                    ({"decision": {"text": "Thursday", "sources": [{"title": "Juniper sync 2026-12-01", "at": "p.12\n"}]}},
+                     "decision", "the place 'p.12\\n' is not a message (m4), a day (2026-12-01) or a page (p.12)"),
+                    ({"decision": {"text": "Thursday\tnoon", "sources": source}},
+                     "decision", "the text must be one line, without pointers, labels, stamps, citations or a closing date"),
+                    ({"decision": {"line": "", "text": "Thursday", "sources": source}},
+                     "decision", "\"line\": '' is not the id of a line"),
+                    ({"decision": {"line": "^^0123456789ab", "text": "Thursday", "sources": source}},
+                     "decision", "\"line\": '^^0123456789ab' is not the id of a line"),
                     ({"decision": {"text": "Thursday", "sources": source, "date": "2026-12-01\n"}},
                      "decision", "the date '2026-12-01\\n' is not YYYY, YYYY-MM or YYYY-MM-DD")):
                 found = draft.check(client, dict(base, **change))["problems"]
@@ -1109,6 +1263,27 @@ class Broken(unittest.TestCase):
             found = problems()
         self.assertIn("the record as the second assistant reads it, as shown", found)
         self.assertRegex(found, r'\+\s+"  reason\s+The gateway')
+
+    def test_a_reader_that_shows_another_id(self):
+        """What the code holds is right, and what a person reads is not."""
+        real = record._lines
+
+        def lines(name, entry, held=""):
+            return [l.replace("^" + entry["line_id"], "^000000000000") for l in real(name, entry, held)]
+        with mock.patch.object(record, "_lines", lines):
+            found = problems()
+        self.assertIn("the record as the second assistant reads it, as shown", found)
+        self.assertNotIn("the record as the second assistant reads it:", found)
+
+    def test_a_preview_that_shows_a_line_more(self):
+        real = draft.render
+
+        def render(checked, memory=None):
+            return real(checked, memory).replace("\nWrite 1 of", "\n  - [reason] It suits finance #stated (by:codex)\n\nWrite 1 of")
+        with mock.patch.object(draft, "render", render):
+            found = problems()
+        self.assertIn("first preview, as shown", found)
+        self.assertIn("second preview, as shown", found)
 
     def test_a_reader_that_shows_the_old_reason_under_both_decisions(self):
         """Every line asked for is still there, in order. Only the whole text tells."""

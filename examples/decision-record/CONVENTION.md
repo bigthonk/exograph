@@ -46,8 +46,9 @@ it always did.
    reason is not recorded". A `[reason]` line labelled `inferred` or `hunch` is a guess:
    report it as one, with its label and its author, and never as the reason. Nor is a
    line that says `stated` and is not borne out. A stated reason is borne out by the
-   mark of what its owner said directly, or by a message it cites that holds its words:
-   open the message and look. Report any other as stated and not borne out.
+   mark of what its owner said directly, or by a message it cites, in a note under
+   `sources/`, that holds its words: open the message and look. Report any other as
+   stated and not borne out, an earlier version of a reason included.
 5. **Keep evidence apart from session context.** What a line cites is its evidence. What
    `links` serves with `kind: ["evidence"]` is what the server had shown the writer's
    session before the line was written, each note at the revision it was shown. Having

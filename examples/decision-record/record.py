@@ -38,7 +38,14 @@ ANCHOR = re.compile(r"code://\S*@[0-9a-f]{7,64}")
 # The tokens of contract 4.2 that are not a line's text, wherever they are on the line.
 TOKENS = (r"#(?:stated|inferred|hunch)\b", r"\(by:[^)]*\)", r"\(unsourced - owner fiat, [^)]*\)",
           r"src:\[\[[^\]]*\]\](?: @m\d+| @\d{4}(?:-\d\d){0,2}| p\.\d+)?")
-PLACE = re.compile(r"^(m[0-9]{1,9}) (.*)$")
+PLACE = re.compile(r"^(m[0-9]+) (.*)$")
+MOST_LINES = 8 * 1024 * 1024    # a note over 8 MiB is not served (contract 3.2), so none has more lines than that
+
+
+def by_number(place):
+    """Sorts places m1, m2, m10 by their number, however many digits it has."""
+    digits = place[1:].lstrip("0")
+    return len(digits), digits
 
 
 class Stop(Exception):
@@ -137,17 +144,25 @@ def says(said, quote):
 
 def not_borne_out(entry):
     """None for a stated reason that has what the check of a draft asks of a new one: the
-    mark of what its owner said directly, or a cited message that holds its words. Else
-    what it lacks. `entry` is a line with what each of its citations says."""
+    mark of what its owner said directly, or a message that holds its words, in a note
+    under sources/ that the server resolved the citation to. Else what it lacks. `entry`
+    is a line with, for each of its citations, what the place says and whether the note
+    is a source."""
     if entry["unsourced"]:
         return None
     lacks = []
     for cite in entry["cites"]:
         name = "%s%s" % (cite["target"], " %s" % cite["at"] if cite.get("at") else "")
-        if cite.get("says") and says(cite["says"], entry["words"]):
+        if not cite["resolved"]:
+            lacks.append("%s is no source here" % cite["target"])
+        elif not cite.get("source"):
+            lacks.append("%s is a derived note, not a source" % cite["target"])
+        elif not cite.get("says"):
+            lacks.append("%s is no message to look up" % name)
+        elif says(cite["says"], entry["words"]):
             return None
-        lacks.append("%s is no source here" % cite["target"] if not cite["resolved"] else
-                     "%s does not say it" % name if cite.get("says") else "%s is no message to look up" % name)
+        else:
+            lacks.append("%s does not say it" % name)
     return "; ".join(lacks) or "it cites no message"
 
 
@@ -236,7 +251,7 @@ class Memory:
             span = todo.pop(0)
             if span is not None and span[1] is None:        # the rest of the note, however long
                 ok, body = self.client.call("read", verbosity="detailed", vault=loc["vault"], note=loc["note"],
-                                            lines=[span[0], span[0] + 10 ** 6])
+                                            lines=[span[0], span[0] + MOST_LINES])
                 if not ok and body["error"].get("field") == "lines":
                     continue                                # nothing follows
                 if not ok:
@@ -316,9 +331,19 @@ class Memory:
             first = note["by_id"].setdefault(line["line_id"], line)
             if first is not line:
                 first["copies"].append(line)
-        here = loc["vault"], loc["note"]
+        here, by_place = (loc["vault"], loc["note"]), {l["line"]: l["line_id"] for l in note["lines"]}
+
+        def of_this_read(a):
+            """An edge from a line of this note belongs to the lines as they were read: the
+            same revision, and at its line number the line with its id. Else the note
+            changed between the read and the links, and nothing is put together."""
+            if (a["vault"], a["note"]) == here and "line_id" in a and (
+                    a.get("checksum", loc["checksum"]) != loc["checksum"]
+                    or "lines" in a and by_place.get(a["lines"][0]) != a["line_id"]):
+                raise Stop("%s changed while it was read" % loc["note"])
+            return a
         for edge in self._edges(loc["vault"], loc["note"], "relation", "both"):
-            a, b = edge["from"], edge["to"]
+            a, b = of_this_read(edge["from"]), of_this_read(edge["to"])
             if "line_id" not in a:
                 continue
             if edge.get("name") == "src" and (a["vault"], a["note"]) == here:
@@ -333,10 +358,10 @@ class Memory:
                 note["ties"].setdefault(key_of(a), set()).add(key_of(b))
                 note["ties"].setdefault(key_of(b), set()).add(key_of(a))
         for edge in self._edges(loc["vault"], loc["note"], "anchor", "out"):
-            if "line_id" in edge["from"]:      # a pin is evidence the line gives, like a source
+            if "line_id" in of_this_read(edge["from"]):     # a pin is evidence the line gives, like a source
                 note["cited"].setdefault(at_line(edge["from"]), set()).add(served(edge["to"]))
         for edge in self._edges(loc["vault"], loc["note"], "evidence", "out"):
-            if "line_id" in edge["from"]:
+            if "line_id" in of_this_read(edge["from"]):
                 note["context"].setdefault(at_line(edge["from"]), set()).add(served(edge["to"]))
         return note
 
@@ -425,8 +450,8 @@ class Memory:
         out = dict(line, cites=[], effect=self.effect(line))
         for cite in line["cites"]:
             source = self.source(line["vault"], cite["target"])
-            says = source["places"].get(cite.get("at")) if source else None
-            out["cites"].append(dict(cite, says=says))
+            said = source["places"].get(cite.get("at")) if source else None
+            out["cites"].append(dict(cite, says=said, source=bool(source and source["note"].startswith("sources/"))))
         # What the server logged as served to the writer's session before this line (5.2),
         # without what the line cites: having been shown a note is not citing it.
         def context(l):     # by the line's place; by its id from a server that gives an edge no place
@@ -446,11 +471,12 @@ class Memory:
             # in the words of a message it cites, which is what the check asks of a new one.
             # Anything else about a motive is a guess, and stays one however it is worded. A
             # stated line that is not borne out (the index keeps such lines, 4.2) is shown
-            # as that. Each latest version is taken for what it is itself, and `latest`
-            # keeps how many there are, so that a fork still reads as one.
+            # as that, whether it is the latest version or an earlier one. Each latest
+            # version is taken for what it is itself, and `latest` keeps how many there
+            # are, so that a fork still reads as one.
             out["reasons"], out["guesses"], out["unbacked"] = [], [], []
             for part in given:
-                for e in part["now"]:
+                for e in part["now"] + part["was"]:
                     e["lacks"] = not_borne_out(e) if e["label"] == "stated" else None
                 stated = [e for e in part["now"] if e["label"] == "stated" and not e["lacks"]]
                 bare = [e for e in part["now"] if e["label"] == "stated" and e["lacks"]]
@@ -590,7 +616,7 @@ def brief(entry):
     if entry["context"]:
         out["context"] = entry["context"]
     if entry.get("lacks"):
-        out["not_the_reason"] = entry["lacks"]
+        out["not_borne_out"] = entry["lacks"]
     for name in ("reasons", "guesses", "unbacked"):
         if entry.get(name):
             out[name] = [outline_part(p) for p in entry[name]]
@@ -659,6 +685,8 @@ def as_draft(found, number=1):
         for name in ("reasons", "guesses"):
             for part in entry[name]:
                 draft.setdefault(name, []).append(item(one(part, "a %s" % name[:-1]), about=about))
+        for part in entry["unbacked"]:      # not exported, and a fork of them is a fork all the same
+            one(part, "a reason")
 
     if len(record["question"]) > 1:
         raise Stop("the decision is tied to %d questions; a draft holds one" % len(record["question"]))
@@ -702,7 +730,7 @@ def _lines(name, entry, held=""):
     if entry["effect"]:
         out.append("%10s%s" % ("", entry["effect"]))
     if entry.get("lacks"):
-        out.append("%10snot taken as the reason: %s" % ("", entry["lacks"]))
+        out.append("%10sstated, and not borne out: %s" % ("", entry["lacks"]))
     if entry["context"]:
         out.append("%10salso served to the writer's session before this line, and not cited: %s"
                    % ("", "; ".join(entry["context"])))
@@ -713,7 +741,7 @@ def _lines(name, entry, held=""):
     return out
 
 
-UNBACKED = "stated, and not borne out"
+UNBACKED = "not taken as the reason"
 
 
 def _part(name, part, motive=None):
