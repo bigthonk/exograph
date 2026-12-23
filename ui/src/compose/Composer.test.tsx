@@ -761,6 +761,41 @@ describe('write errors', () => {
     expect(added).toHaveTextContent('bob');
   });
 
+  it('sends nothing for a line that is gone, also when the note is then read only in part', async () => {
+    const req = request('replace', 1);
+    const without = NOTE_READ.text.replace(req.raw ?? '', '- [note] Another line');
+    let edited = false;
+    let cut = false;
+    const transport = fakeTransport({
+      read: (args) => {
+        if (!edited) return NOTE_READ;
+        if (args.lines) return new ApiError(503, 'refused', 'busy');
+        const loc = { vault: VAULT, note: NOTE, checksum: NEW_CHECKSUM };
+        return cut
+          ? { loc, text: '- [note] Top\n', truncated: true, next: [401, 402] }
+          : { loc, text: without, truncated: false };
+      },
+      append: () => {
+        edited = true;
+        return new ApiError(409, 'stale_checksum', 'the note changed');
+      },
+    });
+    const { user, onDone } = setup(req, { transport });
+    await opened(transport);
+    await user.click(screen.getByRole('button', { name: 'Append' }));
+    await screen.findByRole('region', { name: 'What changed' });
+    cut = true;
+    const later = Date.now() + SESSION_REFRESH_MS + 1000;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(later);
+    await user.click(screen.getByRole('button', { name: 'Append' }));
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('not in its note any more');
+    });
+    clock.mockRestore();
+    expect(transport.appends()).toHaveLength(1);
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
   it('does not close on Cancel or Escape once the line was sent', async () => {
     let finish: (value: AppendResult) => void = () => undefined;
     const transport = fakeTransport({ read: () => NOTE_READ });

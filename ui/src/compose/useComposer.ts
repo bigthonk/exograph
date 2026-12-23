@@ -127,15 +127,18 @@ const MAX_PARTS = 50;
 /**
  * The whole text of a note from the first part read, following `next`. A part that
  * fails, or is of a note that changed in between, leaves the text incomplete: the
- * comparison says so, and the checksum still guards the write.
+ * comparison says so, and the checksum still guards the write. `onPart` gets what there
+ * is after every part, for a caller that may not wait for the end.
  */
 export async function wholeText(
   first: ReadResult,
   readPart: (lines: Lines) => Promise<ReadResult>,
+  onPart?: (soFar: NoteText) => void,
 ): Promise<NoteText> {
   const checksum = loc(first)?.checksum;
   let text = first.text;
   let last = first;
+  onPart?.({ text, complete: !last.truncated });
   for (let parts = 0; last.truncated; parts += 1) {
     if (!last.next || parts === MAX_PARTS) return { text, complete: false };
     try {
@@ -145,6 +148,7 @@ export async function wholeText(
     }
     if (loc(last)?.checksum !== checksum) return { text, complete: false };
     text += (text.endsWith('\n') ? '' : '\n') + last.text;
+    onPart?.({ text, complete: !last.truncated });
   }
   return { text, complete: true };
 }
@@ -286,11 +290,14 @@ export function useComposer(
   // Once a save of a note did not go through: the note as the person last knew it, which
   // is what the next save compares with. It moves on only when a comparison was shown,
   // unlike `seen`, which any lookup moves.
-  // `partly` is what was read of a text that could only be compared in part.
-  const owed = useRef(new Map<string, { base: Seen; when: 'stale' | 'lost'; partly?: Seen }>());
-  // The most that was read of each note at each checksum: a later read that is cut off
-  // earlier takes nothing back.
-  const fullest = useRef(new Map<string, NoteText>());
+  // `partly` is what was shown of a text that could only be read in part; `opened`: no
+  // save yet, but the form opened on such a part.
+  const owed = useRef(
+    new Map<string, { base: Seen; when: 'stale' | 'lost'; partly?: Seen; opened?: boolean }>(),
+  );
+  // The most that was read of each note at each checksum, part by part: neither a lookup
+  // given up nor a later read that is cut off earlier takes anything back.
+  const fullest = useRef(new Map<string, Map<string | null, NoteText>>());
   const lookup = useRef<AbortController | null>(null);
 
   // The line to replace, when the caller knew of no replacement for it.
@@ -349,6 +356,18 @@ export function useComposer(
     return settled;
   }, [transport]);
 
+  /** Keeps what was read of a note, and gives the most that is known of it at `checksum`. */
+  const remember = useCallback((of: string, checksum: string | null, got: NoteText): NoteText => {
+    const versions = fullest.current.get(of) ?? new Map<string | null, NoteText>();
+    const before = versions.get(checksum);
+    const most = before && !saysMore(got, before) ? before : got;
+    // Other versions matter only while a comparison of the note is still to come.
+    if (!owed.current.has(of)) versions.clear();
+    versions.set(checksum, most);
+    fullest.current.set(of, versions);
+    return most;
+  }, []);
+
   /**
    * Reads the target note in `id`: its checksum for `expected_checksum`, and, for a new
    * observation, whether it exists. Resolves to the checksum, `null` when the note does
@@ -377,23 +396,33 @@ export function useComposer(
           signal,
         );
         if (session.current?.id === id) session.current.used = Date.now();
-        if (stale()) return undefined;
         const found = loc(read);
         if (!found) {
+          if (stale()) return undefined;
           throw new ApiError(
             0,
             'internal',
             'The server answered with something other than a note.',
           );
         }
-        const got = await wholeText(read, (lines) =>
-          transport.read({ vault: d.vault, note: path, verbosity: 'concise', lines }, id, signal),
+        // What was read is kept also when the lookup is over by then.
+        const keep = (soFar: NoteText) => {
+          remember(of, found.checksum, soFar);
+        };
+        const got = await wholeText(
+          read,
+          (lines) =>
+            stale()
+              ? Promise.reject(CLOSED)
+              : transport.read(
+                  { vault: d.vault, note: path, verbosity: 'concise', lines },
+                  id,
+                  signal,
+                ),
+          keep,
         );
         if (stale()) return undefined;
-        const version = JSON.stringify([of, found.checksum]);
-        const before = fullest.current.get(version);
-        const whole = before && !saysMore(got, before) ? before : got;
-        fullest.current.set(version, whole);
+        const whole = remember(of, found.checksum, got);
         const gone =
           whole.complete &&
           asked.raw !== undefined &&
@@ -423,7 +452,7 @@ export function useComposer(
         throw error;
       }
     },
-    [transport, applyDraft, asked],
+    [transport, applyDraft, asked, remember],
   );
 
   // Opening the composer opens its write session, which first reads the target note.
@@ -439,10 +468,16 @@ export function useComposer(
           // The request may be older than this read: a replacement written in between is
           // shown before the person can save.
           const now = seen.current;
+          // A note that changed may hold one in a part not read, or the line no more.
+          const moved = now?.checksum !== asked.checksum;
+          const due = now && owed.current.get(now.of);
+          if (now && draftRef.current.kind !== 'new' && (!due || due.opened)) {
+            // The next save tries to read the rest first.
+            if (!moved || now.complete) owed.current.delete(now.of);
+            else owed.current.set(now.of, { base: now, when: 'stale', partly: now, opened: true });
+          }
           if (now && unreplaced) {
             const added = replacementsIn(now.text, unreplaced);
-            // A note that changed may hold one in a part not read, or the line no more.
-            const moved = now.checksum !== asked.checksum;
             if (added.length > 0 || now.gone || (moved && !now.complete)) {
               const removed = now.gone && asked.raw !== undefined ? [asked.raw] : [];
               setTold({
@@ -533,6 +568,8 @@ export function useComposer(
           of,
           now.complete ? { base: now, when: 'stale' } : { base, when: change.when, partly: now },
         );
+        // All of it was shown: what other versions held is settled.
+        if (now.complete) fullest.current.set(of, new Map([[now.checksum, now]]));
         return change;
       };
       const tell = (problem: ServerProblem, change?: DraftChange) => {

@@ -4,7 +4,7 @@
 // ObsLine and raw text, exactly as the inspector would hand them over.
 
 import { ApiError, type ApiClient } from '../api/client';
-import type { ReadResult } from '../api/generated';
+import type { NoteLoc, ReadResult } from '../api/generated';
 import type { ComposeKind, ComposeRequest } from '../provenance';
 import { noteTitle, rawLine, textByLine } from '../provenance';
 
@@ -67,7 +67,8 @@ export const MAX_REPLACED = 100;
 
 /**
  * As `loadComposeRequest`, for the line that holds now: a replacement may itself have been
- * replaced, so the chain is followed to its end, by its latest line where it branches.
+ * replaced, so the chain is followed to its end, by its latest line where it branches. A
+ * line without an id cannot be followed; without a place either, it may be the latest.
  */
 export async function loadCurrentRequest(
   api: ApiClient,
@@ -83,17 +84,18 @@ export async function loadCurrentRequest(
     been.add(request.line?.loc.line_id ?? '');
     const replacements = request.line?.superseded_by ?? [];
     if (replacements.length === 0) return request;
-    const by = replacements.flatMap((l) =>
-      l.line_id === undefined ? [] : [{ ...l, line_id: l.line_id }],
-    );
-    if (by.length === 0) throw unfollowed('This memory was replaced by a line that has no id.');
-    const latest = by
-      .filter((l) => !been.has(l.line_id))
-      .sort((a, b) => (a.lines?.[0] ?? 0) - (b.lines?.[0] ?? 0))
+    const at = (l: NoteLoc) =>
+      l.lines?.[0] ?? (l.line_id === undefined ? Number.MAX_SAFE_INTEGER : 0);
+    const latest = replacements
+      .filter((l) => l.line_id === undefined || !been.has(l.line_id))
+      .sort((a, b) => at(a) - at(b))
       .at(-1);
     if (!latest) throw unfollowed('These lines replace each other.');
     if (hops === MAX_REPLACED) throw unfollowed('This memory was replaced too many times.');
     const { vault, note, line_id } = latest;
+    if (line_id === undefined) {
+      throw unfollowed('This memory was replaced by a line that has no id.');
+    }
     request = await loadComposeRequest(api, kind, { vault, note, line_id }, signal);
   }
 }

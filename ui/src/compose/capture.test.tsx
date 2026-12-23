@@ -896,9 +896,66 @@ describe('what a person has not seen', () => {
     await screen.findByRole('dialog', { name: 'Memory saved' });
   });
 
-  it.each(['gone', 'replaced'])(
-    'is not saved over when only the read before the save finds the line %s',
-    async (how) => {
+  it('is compared when a look given up half-way had found it', async () => {
+    const memory = fakeMemory({
+      [`${VAULT}\n${NOTE}`]: {
+        title: 'Launch date',
+        head: ['# Launch date', ...Array.from({ length: 450 }, () => 'words')],
+        lines: [THURSDAY],
+      },
+    });
+    loseAnswer(memory, () => new ApiError(0, 'network', 'no answer'));
+    const { user } = setup(memory);
+    await fillAdd(user);
+    await user.click(save());
+    expect(await screen.findByRole('alert')).toHaveTextContent('not known whether');
+    for (let i = 0; i < 400; i += 1) {
+      memory.rival(VAULT, NOTE, THURSDAY.replace('Thursday', `day ${String(i)}`));
+    }
+    const read = memory.transport.read.bind(memory.transport);
+    const from = (args: Parameters<typeof read>[0]) => args.lines?.[0] ?? 1;
+    const cut: typeof read = (args, session, signal) =>
+      from(args) > 400
+        ? Promise.reject(new ApiError(503, 'refused', 'busy'))
+        : read(args, session, signal);
+    memory.transport.read = cut;
+    await user.click(save());
+    await screen.findByRole('region', { name: 'What changed' });
+    // The second part comes, with the line in it; the third is still awaited on leaving.
+    let held = 0;
+    memory.transport.read = (args, session, signal) => {
+      if (from(args) <= 800) return read(args, session, signal);
+      held += 1;
+      return new Promise((_, reject) => {
+        signal?.addEventListener('abort', () => {
+          reject(new DOMException('aborted', 'AbortError'));
+        });
+      });
+    };
+    await retopic(user, 'Other', 'New topic: Other');
+    const topic = screen.getByLabelText('Topic');
+    await user.clear(topic);
+    await user.type(topic, 'Launch date');
+    await waitFor(() => {
+      expect(held).toBe(1);
+    });
+    await retopic(user, 'Other', 'New topic: Other');
+    memory.transport.read = cut;
+    await retopic(user, 'Launch date', 'Added to: Launch date');
+    await ready();
+    await user.click(save());
+    expect(await screen.findByText(/your earlier try may have gone through/)).toBeInTheDocument();
+    expect(memory.lines(VAULT, NOTE)).toHaveLength(402);
+  });
+
+  it.each([
+    ['gone', 'at once'],
+    ['replaced', 'at once'],
+    ['gone', 'after a while'],
+    ['replaced', 'after a while'],
+  ])(
+    'is not saved over when only the read before the save finds the line %s, %s',
+    async (how, when) => {
       const memory = fakeMemory({
         [`${VAULT}\n${NOTE}`]: {
           title: 'Launch date',
@@ -927,7 +984,7 @@ describe('what a person has not seen', () => {
       await draftFriday(user);
       expect(screen.getByRole('alert')).toHaveTextContent('part of it could not be read');
       memory.transport.read = read;
-      idle();
+      if (when === 'after a while') idle();
       await user.click(save());
       await waitFor(() => {
         const alert = screen.getByRole('alert');
@@ -1184,12 +1241,20 @@ describe('a correction', () => {
     },
   );
 
-  it('does not take a line for the current one when its replacement cannot be followed', async () => {
+  it.each([
+    ['its only replacement', false, {}],
+    ['the latest of two replacements', true, { lines: [30, 30] }],
+    ['a replacement at no known place', true, {}],
+  ])('is of no line that holds now when %s cannot be followed', async (_, branches, where) => {
     const memory = fakeMemory(SEED);
     const place = { vault: VAULT, note: NOTE, line_id: memory.idOf('Thursday') };
     const whole = await memory.api.call('read', { ...place, verbosity: 'detailed' });
-    const nameless = { vault: VAULT, note: NOTE, checksum: '' };
-    const lines = whole.lines?.map((l) => ({ ...l, superseded_by: [nameless] }));
+    const nameless = { vault: VAULT, note: NOTE, checksum: '', ...where };
+    const other = { ...nameless, lines: [20, 20], line_id: 'aaaaaaaaaaaa' };
+    const lines = whole.lines?.map((l) => ({
+      ...l,
+      superseded_by: branches ? [nameless, other] : [nameless],
+    }));
     const found = loadCurrentRequest(
       fakeApi(() => ({ ...whole, lines })),
       'replace',
