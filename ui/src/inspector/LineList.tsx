@@ -35,7 +35,7 @@ export function LineList({
   onClear,
   clearable,
   onOpen,
-  asOf,
+  day,
   startOf,
 }: {
   /** Escape: the selection is cleared (spec 6). */
@@ -55,9 +55,9 @@ export function LineList({
   activeProvisional: string | undefined;
   /** Line ids shown as "Superseded (indexing…)" until the index says so. */
   supersedingFor: ReadonlySet<string>;
-  /** The day shown, when not now: a line replaced only later is not marked replaced. */
-  asOf: string | undefined;
-  /** When a line this note knows starts to hold (for `asOf`). */
+  /** The day shown: a line replaced only later is not marked replaced. */
+  day: string;
+  /** When a line this note knows starts to hold (for `day`). */
   startOf: (loc: NoteLoc) => string | undefined;
 }) {
   const selectable = rows.filter((r) => r.kind === 'observation').map((r) => r.number);
@@ -77,6 +77,8 @@ export function LineList({
     else if (event.key === 'Home') target = selectable[0];
     else if (event.key === 'End') target = selectable[selectable.length - 1];
     else if (event.key === 'Enter' && onOpen && selected !== undefined) {
+      // A just-written line holds the focus and has no lineage yet: nothing to open.
+      if (activeProvisional !== undefined) return;
       event.preventDefault();
       onOpen();
       return;
@@ -129,7 +131,7 @@ export function LineList({
             <LineRow
               line={row.line}
               raw={row.raw}
-              asOf={asOf}
+              asOf={day}
               startOf={startOf}
               marks={
                 row.line.loc.line_id && supersedingFor.has(row.line.loc.line_id) ? (

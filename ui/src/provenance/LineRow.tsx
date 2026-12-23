@@ -46,7 +46,7 @@ export function LineRow({
   /** More marks after the line's own, such as "Appended (indexing…)". */
   marks?: ReactNode;
   showCategory?: boolean;
-  /** The day the view shows, when not now: a line replaced after it is not marked replaced. */
+  /** The day the view shows: a line replaced after it is not marked replaced. */
   asOf?: string | undefined;
   /** When a replacing line starts to hold, where the caller knows it (`replacedCount`). */
   startOf?: ((loc: NoteLoc) => string | undefined) | undefined;

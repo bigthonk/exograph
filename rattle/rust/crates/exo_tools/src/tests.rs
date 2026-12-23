@@ -1280,3 +1280,15 @@ fn a_session_opened_after_the_end_of_hosting_cannot_write() {
     let refused = call(&mut tools, &root, "note_append", r#"{"note":"a.md","title":"A","observations":[{"category":"fact","text":"x","provenance":"stated","unsourced":"the test"}]}"#).unwrap_err();
     assert!(refused.message.contains("the server is closing"), "{}", refused.message);
 }
+
+/// Over stdio nothing is hosted; the sessions of a source share its gate all the same.
+#[test]
+fn a_source_ends_the_writes_of_the_sessions_it_opened() {
+    use exo_cli::ToolSource;
+    let (root, config) = synced("end-writes");
+    let source = crate::Source::new();
+    let mut tools = source.open(&root.dir, &config);
+    source.end_writes(&root.dir, &config);
+    let refused = call(&mut tools, &root, "note_append", r#"{"note":"a.md","title":"A","observations":[{"category":"fact","text":"x","provenance":"stated","unsourced":"the test"}]}"#).unwrap_err();
+    assert!(refused.message.contains("the server is closing"), "{}", refused.message);
+}

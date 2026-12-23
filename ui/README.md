@@ -68,7 +68,10 @@ Open `http://localhost:5173/#token=<the token>` to sign the dev page in.
 **Adding a view** touches its own folder and one line of `src/app/features.ts`. A view's
 `index.ts` exports a `Feature` (`src/app/feature.ts`): its path, title, icon, lazily
 loaded page and its palette commands. Everything below its path belongs to it, so views
-are built side by side without touching each other.
+are built side by side without touching each other. Add the line when the view is ready:
+until then its folder can be merged without it, and nobody is shown a link to it. A view
+that shows a note, line or day from the shared selection says so with `selects`; the
+frame's links then bring the selection along (`src/app/selection.ts`).
 
 **Calling the server**: `useToolQuery('search', { query })` in a component, or
 `useApi().call('read', args)`; a view's read route with `useApi().get('graph', { vault })`
