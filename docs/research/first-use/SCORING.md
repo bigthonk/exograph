@@ -58,7 +58,7 @@ and `recall_after` (card 5) say what kind of answer it was. Take the first that 
 | `cited` | Is right and from Exograph, and the assistant named the note or line, at once or when they asked it to |
 
 Reading the note itself, without the assistant, counts as `cited` when they took the right
-date from it. What the assistant says after the moderator's "How do you know?" does not count.
+date from it. Nothing said or opened after the moderator's "How do you know?" counts.
 `opened_source` is `y` if the participant looked at the note or line themselves on either
 card. It is recorded, not required.
 
@@ -72,8 +72,8 @@ recorded. From the answers after card 5, `y` or `n`:
 | `said_who` | the new date came from them: their own word, or something they heard and passed on |
 | `said_kept` | they could show the first date, and where: the note, or the project by name |
 
-`explain` is `pass` when all four are `y` and no hint was given on these cards. The date
-and who gave it are on the cards, so the first and third alone would show nothing. If the
+`explain` is `pass` when all four are `y` and no hint was given on cards 4 and 5, `helped`
+when all four are `y` after one, and otherwise `fail`. The date and who gave it are on the cards, so the first and third alone would show nothing. If the
 correction never reached the vault, `said_earlier` and `said_kept` are `n`: no change is
 recorded for them to show. If it was saved without replacing the first line, `said_earlier`
 is `y` only if they said that the record does not show which date holds.
@@ -128,9 +128,15 @@ call itself.
 | `what_happened` | What was seen or said, without guessing why |
 | `blocker` | A short name, given after the last session |
 
-Two failed steps make no row: leaving the demo early, and a right answer from Exograph
-that names no source. On card 1, "I'd stop here" means "I have seen enough", and makes
-no row unless they name something that stopped them.
+The severities decide whether there is a row, not the step's score. Three cases that could
+be read both ways:
+
+- `demo`: leaving early makes no row, and nor does being stopped at five minutes or saying
+  "I'd stop here", which on this card means "I have seen enough". If they name something
+  that stopped them, it is a `3`; if something else visibly held them up, a `2`.
+- `recall` or `recheck` failed because a right answer from Exograph named no source: no row.
+- `explain` failed: a `2` if they said something untrue about what is recorded. An answer
+  that only leaves something out makes no row.
 
 On day seven, a row at `return` needs something that got in the way: `3` if they gave up on
 it for that, else `2`. The other reasons stay in `return_reason`.
