@@ -28,10 +28,11 @@ line would hold, not a sentence.
 | `current` | One line holds on that day. |
 | `disputed` | More than one line holds: one contradicts another, or they match and neither replaces the other. All are shown, and the client picks none. |
 | `previous` | Nothing holds on that day, but something did. A change withdrawn before its first day is listed as `withdrawn`. |
-| `unknown` | The record does not settle it. `reason` says why: nothing matches, only an inference matches or replaced the stated line, the line that holds is tied to the match only by an objection or an inference, a line has no date, several projects share the name, or there was too much to read. |
+| `unknown` | The record does not settle it. `reason` says why: nothing matches, only an inference matches or replaced the stated line, the line that holds is tied to the match only by an objection, an inference or a planned change, a line has no date, several projects share the name, or there was too much to read. |
 
 An `unknown` answer can still list lines it found, so read `state` first. Each line comes
-with its exact text, vault, file, line number, note checksum, author and dates. Its
+with its exact text, vault, file, line number, note checksum, author and dates. The end date
+is the line's own or that of a confirmed replacement; one nobody confirmed is named as such. Its
 evidence is a cited source with its file, code, or a plain `NO SOURCE` or `SOURCE NOT FOUND`. Lines that
 start later are listed as upcoming, and inferences that nobody endorsed as unconfirmed.
 
@@ -73,7 +74,7 @@ that line carries its own later `@effective` end date.
 
 ## Fixture and checks
 
-`fixture/` is an invented organisation with hand-dated notes. `cases.json` holds 72
+`fixture/` is an invented organisation with hand-dated notes. `cases.json` holds 78
 questions with the expected lines and citations, and `responses.json` what a real server
 answered.
 
@@ -85,12 +86,13 @@ python3 examples/current-answer/launch_replay.py --binary target/release/exograp
 python3 examples/current-answer/baseline.py                                                 # the first observation hit alone
 ```
 
-Taking the first observation hit as the answer is right on 11 of the 72, and on 25 with a
+Taking the first observation hit as the answer is right on 13 of the 78, and on 29 with a
 dated search. The cases were chosen to be hard for it, so these are not rates to expect in
 general.
 
 `launch_replay.py` writes the [launch handoff](../../eval/memory.md) and checks both of its
 answer keys: with the correction the answer is Friday, without it Thursday.
-`test_properties.py` checks three rules on random vaults: adding an inference never produces an
-answer that was not there, a line that answers alone holds and has no open objection, and it
-is still the answer when asked for in its own words.
+`test_properties.py` checks four rules on random vaults: adding an inference never produces an
+answer that was not there, a line that answers alone holds and has no open objection, it is
+still the answer when asked for in its own words, and no other line in effect leads to a
+dispute about it.

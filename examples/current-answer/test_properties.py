@@ -95,7 +95,7 @@ def random_line(rng, earlier, provenance=None):
     targets = [] if category == "fact" else rng.sample(earlier, min(len(earlier), rng.choice([1, 1, 2])))
     start = day(rng)
     dated = rng.random() < 0.9
-    end = max(day(rng), start) if dated and rng.random() < 0.25 else None
+    end = max(day(rng), start) if dated and rng.random() < 0.4 else None
     return Line(category, "%s %d" % (rng.choice(["apple", "pear"]), rng.randrange(10 ** 6)),
                 provenance or rng.choice(["stated", "stated", "inferred", "hunch"]),
                 rng.choice(["human", "ai"]), start, end if end != start else None, targets, dated)
@@ -130,6 +130,24 @@ class Truth:
         """Those that took effect: started, and not replaced earlier by a confirmed line."""
         return [x for x in self.pointing(line, "supersedes") if x.start <= ON and not any(
             y.start < x.start and self.confirmed(y) for y in self.replacements(x))]
+
+    def may_answer(self, words):
+        """What the words match, what that endorsed or, if one line, replaced, and what
+        replaced any of it."""
+        out, todo = [], [x for x in self.lines if words in x.text]
+        for line in list(todo):
+            if line.category == "endorsed" and self.confirmed(line) and self.holds(line):
+                todo += line.targets
+        while todo:
+            line = todo.pop()
+            if line in out:
+                continue
+            out.append(line)
+            if line.category == "supersedes" and self.confirmed(line) and len(line.targets) == 1:
+                todo += line.targets
+        for line in out:   # grows as it goes
+            out += [x for x in self.pointing(line, "supersedes") if x not in out]
+        return out
 
     def holds(self, line):
         dated = line.dated or line.targets   # a line about another starts when it was written
@@ -176,6 +194,7 @@ class Properties(unittest.TestCase):
 
             truth = Truth(lines)
             self.assertTrue(truth.confirmed(alone) and truth.holds(alone), self.vault)
+            self.assertIn(alone, truth.may_answer("apple"), self.vault)
             for other in lines:
                 if other is alone or other.category == "endorsed":
                     continue
@@ -194,6 +213,17 @@ class Properties(unittest.TestCase):
                 again = ask(lines, alone.words)
                 self.assertEqual((again["state"], again["current"]), ("current", answer["current"]),
                                  self.vault + "\nasked for\n" + alone.text)
+        self.assertGreater(seen, VAULTS // 10)
+
+    def test_no_line_in_effect_shows_a_dispute_that_the_answer_hides(self):
+        seen = 0
+        for lines, _, alone in self.answers():
+            for line in lines if alone else []:
+                if line.start <= ON and line.category != "endorsed":
+                    ids = [x["id"].split("^")[1] for x in ask(lines, line.words)["current"]]
+                    if alone.id in ids:
+                        seen += 1
+                        self.assertEqual(ids, [alone.id], self.vault + "\nasked for\n" + line.text)
         self.assertGreater(seen, VAULTS // 10)
 
     def test_a_long_history_is_answered(self):

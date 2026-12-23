@@ -41,7 +41,7 @@ REASONS = {
     "leads_only": "no recorded line matches every word; what does match is listed as leads",
     "unconfirmed": "only lines nobody stated or endorsed match",
     "unconfirmed_replacement": "a stated line was replaced only by one nobody stated or endorsed",
-    "indirect": "the one line that holds is tied to the match only by an objection or an inference",
+    "indirect": "the one line that holds is tied to the match only by an objection, an inference or a planned change",
     "undated": "a matching line does not say when it holds",
     "not_yet": "the matching lines start later",
     "same_name": "several notes have this name; choose one with --vault or its path",
@@ -336,11 +336,9 @@ class Answer:
         return None if line.end in starts and not line.end_written else line.end
 
     def last(self, line):
-        """The day the line stops or is to stop, by its own end or a replacement, or None."""
-        coming = [other for other in self.reader.read_all(line.replaced_by)
-                  if other.start and not self.void(other)]
-        sure = [other for other in coming if self.confirmed(other)]
-        days = [other.start for other in sure or coming]
+        """The day the line stops or is to stop, by its own end or a confirmed replacement."""
+        days = [other.start for other in self.reader.read_all(line.replaced_by)
+                if other.start and self.confirmed(other) and not self.void(other)]
         return min(days + ([self.end(line)] if self.end(line) else []), default=None)
 
     def ended(self, line):
@@ -378,10 +376,11 @@ class Answer:
         """Every line that bears on `seeds`, wherever in its history the match was.
 
         From a match, a line goes on to all it points at and all that points at it. So does
-        each line found, but one: a replacement that has not started, and was found from what
-        it is to replace, does not lead to the other lines it is to replace."""
+        each line found, but two: a replacement that has not started, found from what it is to
+        replace, does not lead to the other lines it is to replace, nor does an endorsement,
+        found from what it endorses, to the other lines it endorses."""
         out, seen = {}, set()
-        todo = [(x, True) for line in seeds for x in [line] + self.reader.read_all(line.endorses)]
+        todo = [(line, True) for line in seeds]
         while todo:
             line, back = todo.pop()
             if (line.key, back) in seen:
@@ -389,19 +388,19 @@ class Answer:
             seen.add((line.key, back))
             out[line.key] = line
             if back:
-                todo += [(x, True) for x in self.reader.read_all(line.replaces + line.contradicts)]
-            newer = line.replaced_by + line.contradicted_by
-            newer = newer + ([] if line.obs["provenance"] == "stated" else line.endorsed_by)
-            todo += [(x, x.started(self.on)) for x in self.reader.read_all(newer)]
+                todo += [(x, True) for x in self.reader.read_all(
+                    line.replaces + line.contradicts + line.endorses)]
+            todo += [(x, x.started(self.on)) for x in self.reader.read_all(line.replaced_by + line.contradicted_by)]
+            todo += [(x, False) for x in self.reader.read_all(line.endorsed_by)]
         return out
 
     def answerable(self, seeds):
-        """The keys of the lines that can answer alone: the matches, what the stated or
-        endorsed ones among those replaced, and every replacement of any of them. Any
+        """The keys of the lines that can answer alone: the matches, the one line that a
+        stated or endorsed one among those replaced, and every replacement of any of them. Any
         other line can keep an answer back, and cannot be one."""
-        def replaced(line):   # the targets of a joint change still to come are separate matters
-            joint = sum(x["type"] == "supersedes" for x in line.obs["pointers"]) > 1
-            return line.replaces if self.confirmed(line) and (line.started(self.on) or not joint) else []
+        def replaced(line):   # the lines that a change of several was to replace are separate matters
+            single = sum(x["type"] == "supersedes" for x in line.obs["pointers"]) == 1
+            return line.replaces if single and self.confirmed(line) else []
         start = []
         for line in seeds:
             endorses = line.obs["category"] == "endorsed" and self.holds(line)

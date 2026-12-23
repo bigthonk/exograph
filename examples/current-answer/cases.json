@@ -125,7 +125,14 @@
   "lamps-old": "org:policies/yard.md#^43557e5db74a",
   "pier-open": "org:policies/yard.md#^bd34b93876f1",
   "nets-inside": "org:policies/yard.md#^03a541636039",
-  "pier-closed": "org:policies/yard.md#^27b48f41f576"
+  "pier-closed": "org:policies/yard.md#^27b48f41f576",
+  "bridge-open": "org:policies/yard.md#^78b0533052c6",
+  "sand-shed": "org:policies/yard.md#^97704c5d6a9e",
+  "bridge-plan": "org:policies/yard.md#^65aae43ffe44",
+  "bridge-off": "org:policies/yard.md#^abc94e37ef0d",
+  "gate-squeak": "org:policies/yard.md#^38d2fc0928d1",
+  "pump-leak": "org:policies/yard.md#^d17b47ad22fd",
+  "both-seen": "org:policies/yard.md#^6bb8409b41c2"
  },
  "cites": {
   "rota-tuesday": [{"target": "Weekly 2026-11-03", "at": "m2", "file": "org:sources/weekly-2026-11-03.md"}],
@@ -211,6 +218,12 @@
   {"id": "withdrawn-joint-plan", "query": "street lamps", "on": "2026-12-10", "expect": {"state": "disputed", "reason": "no_replacement", "current": ["lamps-ten", "lamps-one", "lamps-old"], "previous": ["lamps-joint"]}},
   {"id": "found-by-a-withdrawn-joint-plan", "query": "one switch", "on": "2026-12-10", "expect": {"state": "disputed", "reason": "no_replacement", "current": ["lamps-ten", "lamps-one", "lamps-old"], "previous": ["lamps-joint"]}},
   {"id": "planned-joint-replacement-with-a-lost-pointer", "query": "pier boats", "on": "2026-12-10", "expect": {"state": "unknown", "reason": "indirect", "current": ["nets-inside"], "previous": ["pier-open"], "upcoming": ["pier-closed"]}},
+  {"id": "objection-to-an-endorsement-other-words", "query": "dry paper", "on": "2026-12-10", "expect": {"state": "disputed", "reason": "open_objection", "current": ["printer-damp", "printer-dry"]}},
+  {"id": "joint-plan-withdrawn-by-a-line-that-ended", "query": "bridge carts", "on": "2027-01-02", "expect": {"state": "unknown", "reason": "indirect", "current": ["sand-shed"], "previous": ["bridge-open", "bridge-plan", "bridge-off"]}},
+  {"id": "change-doubted-by-an-inference", "query": "shuttle hourly", "on": "2027-02-10", "expect": {"state": "unknown", "reason": "unconfirmed_replacement", "previous": ["shuttle-hourly", "shuttle-half"], "unconfirmed": ["shuttle-off"], "upcoming": ["shuttle-stop"]}},
+  {"id": "inferred-plan-still-to-come", "query": "parcels desk", "on": "2026-11-25", "expect": {"state": "current", "current": ["parcels-desk"], "upcoming": ["parcels-lockers", "parcels-no-lockers"]}},
+  {"id": "two-inferences-endorsed-in-one-line", "query": "gate squeaks", "on": "2026-12-10", "expect": {"state": "current", "current": ["gate-squeak"]}},
+  {"id": "found-by-an-endorsement-of-two", "query": "walk round", "on": "2026-12-10", "expect": {"state": "disputed", "reason": "no_replacement", "current": ["gate-squeak", "pump-leak"]}},
   {"id": "same-line-in-two-notes", "query": "guests paper", "on": "2026-12-10", "expect": {"state": "current", "current": ["book-tablet"], "previous": ["book-north", "book-south"]}},
   {"id": "two-sources", "query": "parking costs", "on": "2026-12-10", "expect": {"state": "current", "current": ["parking-four"]}},
   {"id": "undated", "query": "visitors reception", "on": "2026-12-10", "expect": {"state": "unknown", "reason": "undated", "undated": ["visitors-undated"]}},

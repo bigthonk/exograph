@@ -19,7 +19,8 @@ from tool_client import Recorder, Replay, Session
 DOCUMENT = load_cases()
 CASES = {case["id"]: case for case in DOCUMENT["cases"]}
 # Reviews of a line, which no list shows, and a decision that must not turn up at all.
-NOT_LISTED = {"latency-endorsed", "battery-self-endorsed", "printer-endorsed", "hum-endorsed", "bottles-upstairs"}
+NOT_LISTED = {"latency-endorsed", "battery-self-endorsed", "printer-endorsed", "hum-endorsed", "both-seen",
+              "bottles-upstairs"}
 
 
 def ask(case, client=None, **more):
@@ -54,7 +55,7 @@ class Answers(unittest.TestCase):
     def test_the_first_hit_alone_does_not_do(self):
         scores = baseline.score(Replay(RESPONSES), DOCUMENT).values()
         self.assertEqual((sum(p for p, _ in scores), sum(d for _, d in scores), len(scores)),
-                         (11, 25, 72))
+                         (13, 29, 78))
 
     def test_receipts_match_the_files(self):
         seen = set()
@@ -97,15 +98,22 @@ class Answers(unittest.TestCase):
         self.assertEqual(ask(CASES["future-replacement"])["current"][0]["to"], "2027-01-01")
 
     def test_an_inference_is_not_reported_as_having_ended_a_line(self):
-        ended = {x["id"]: x["ended"] for name in ("inferred-withdrawal-of-an-old-plan",
-                                                "inference-cannot-withdraw-a-replacement")
-                 for x in ask(CASES[name])["previous"]}
-        for name, want in (("shuttle-hourly", ("replaced", "2027-02-01")),
-                           ("shuttle-half", ("replaced", "2027-03-01")),
-                           ("parcels-desk", ("unconfirmed replacement", "2026-12-06"))):
-            self.assertEqual(tuple(ended[DOCUMENT["lines"][name]].values()), want)
-        plan = ask(CASES["inferred-withdrawal-of-an-old-plan"])["previous"][1]
-        self.assertEqual((plan["id"], plan["to"]), (DOCUMENT["lines"]["shuttle-half"], "2027-03-01"))
+        lines = DOCUMENT["lines"]
+
+        def dates(case, on, name):
+            """The confirmed end of a line, and how it stopped if it did."""
+            answer = ask({**CASES[case], "on": on})
+            receipt = next(x for x in receipts(answer) if x["id"] == lines[name])
+            return receipt["to"], tuple(receipt.get("ended", {}).values())
+        plan, parcels = "inferred-withdrawal-of-an-old-plan", "inference-cannot-withdraw-a-replacement"
+        for case, on, name, want in (
+                (plan, "2027-04-02", "shuttle-hourly", ("2027-02-01", ("replaced", "2027-02-01"))),
+                (plan, "2027-04-02", "shuttle-half", ("2027-03-01", ("replaced", "2027-03-01"))),
+                (plan, "2027-02-10", "shuttle-half", ("2027-03-01", ("unconfirmed replacement", "2026-12-04"))),
+                (parcels, "2026-11-25", "parcels-desk", (None, ())),
+                (parcels, "2026-12-10", "parcels-desk", (None, ("unconfirmed replacement", "2026-12-06")))):
+            with self.subTest(name, on=on):
+                self.assertEqual(dates(case, on, name), want)
 
     def test_a_line_that_goes_on_after_a_withdrawn_change_shows_no_end(self):
         answer = ask(CASES["withdrawn-change-on-its-day"])
