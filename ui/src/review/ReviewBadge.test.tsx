@@ -2,6 +2,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import { RouterProvider, createMemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 
+import { ApiError } from '../api/client';
 import type { Review } from '../api/generated';
 import { ROUTES } from '../app/router';
 import { SessionProvider } from '../app/session';
@@ -129,5 +130,38 @@ describe('the Review badge', () => {
       },
       { timeout: 3000 },
     );
+  });
+
+  it('rests the readings for the time a refused count asks for', async () => {
+    const answers: Record<string, unknown> = { status: STATUS, review: queue(1) };
+    const client = renderApp(answers);
+    const counts = () => client.calls.filter((c) => c.tool === 'review').length;
+    await screen.findAllByRole('link', { name: 'Review, 1 to review' });
+    const first = counts();
+    const refused = Promise.reject(new ApiError(429, 'refused', 'Later.', undefined, undefined, 2));
+    refused.catch(() => undefined);
+    answers['review'] = refused;
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await waitFor(
+      () => {
+        expect(counts()).toBe(first + 2);
+      },
+      { timeout: 3000 },
+    );
+    const from = Date.now();
+    answers['review'] = queue(4);
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1300));
+    });
+    expect(counts()).toBe(first + 2);
+    expect(
+      await screen.findAllByRole('link', { name: 'Review, 4 to review' }, { timeout: 3000 }),
+    ).toHaveLength(2);
+    expect(Date.now() - from).toBeGreaterThanOrEqual(1900);
   });
 });

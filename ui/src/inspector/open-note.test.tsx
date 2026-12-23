@@ -4,7 +4,7 @@
 // no loading state, the selection kept, a stopped note still stopped, a failure not
 // shown, and nothing read under a composer or a Resume draft in use.
 
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { RouterProvider, createMemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -452,7 +452,115 @@ describe('a note left open while it is written to elsewhere', () => {
     expect(screen.queryByText(/This note may have changed/)).not.toBeInTheDocument();
   });
 
-  it('goes on saying so when the reading the person asked for fails', async () => {
+  it('says so when the reading the person asked for fails, and keeps to the wait the server asked for', async () => {
+    const user = userEvent.setup();
+    const client = server();
+    renderApp(client, `${HREF}&line=${LINE}`);
+    await listbox();
+    await user.click(screen.getByRole('button', { name: 'Resume' }));
+    await screen.findByLabelText('Handoff Markdown');
+    changed();
+    const notice = await screen.findByText(/This note may have changed/, undefined, SOON);
+    const again = () => screen.getByRole('button', { name: 'Read again' });
+
+    // The reading is slow: the button says it is busy, and a second press asks nothing.
+    let fail: (error: unknown) => void = () => undefined;
+    client.now(
+      () =>
+        new Promise((_resolve, reject) => {
+          fail = reject;
+        }),
+    );
+    await user.click(again());
+    await waitFor(() => {
+      expect(client.reads()).toHaveLength(2);
+    });
+    expect(again()).toHaveAttribute('aria-busy', 'true');
+    expect(again()).toHaveAttribute('aria-disabled', 'true');
+    await user.click(again());
+    expect(client.reads()).toHaveLength(2);
+
+    // It is refused for two seconds. The person asked for it, so the page says so.
+    await act(async () => {
+      fail(new ApiError(429, 'refused', 'Too many reads just now.', undefined, undefined, 2));
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(notice).toHaveTextContent(
+        'This note may have changed since it was read, and reading it again failed: Too many reads just now.',
+      );
+    });
+    expect(again()).not.toHaveAttribute('aria-busy');
+    expect(again()).toHaveAttribute('aria-disabled', 'true');
+    expect(again()).toHaveAccessibleDescription(
+      'The server asked for time before the next reading.',
+    );
+    expect(screen.getByText('You can read again in 2 seconds.')).toBeVisible();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    // Not before the wait is over.
+    client.now(() => NOTE_READ);
+    await user.click(again());
+    expect(client.reads()).toHaveLength(2);
+    await waitFor(
+      () => {
+        expect(again()).not.toHaveAttribute('aria-disabled');
+      },
+      { timeout: 4000 },
+    );
+
+    // Then it lands, and the note is as it was: the draft stays, nothing more is said,
+    // and the focus is on Resume, not lost with the button.
+    await user.click(again());
+    await waitFor(() => {
+      expect(screen.queryByText(/This note may have changed/)).not.toBeInTheDocument();
+    }, SOON);
+    expect(client.reads()).toHaveLength(3);
+    expect(screen.queryByRole('button', { name: 'Read again' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Handoff Markdown')).toBeVisible();
+    expect(why()).toHaveTextContent('Current since 2026-11-20.');
+    expect(screen.getByRole('button', { name: 'Resume' })).toHaveFocus();
+  });
+
+  it('says nothing of a failure when the reading that failed was not asked for', async () => {
+    const user = userEvent.setup();
+    const client = server();
+    renderApp(client, `${HREF}&line=${LINE}`);
+    await listbox();
+    // The person asked for a reading once, under an earlier draft, and it landed.
+    await user.click(screen.getByRole('button', { name: 'Resume' }));
+    await screen.findByLabelText('Handoff Markdown');
+    changed();
+    await screen.findByText(/This note may have changed/, undefined, SOON);
+    await user.click(screen.getByRole('button', { name: 'Read again' }));
+    await waitFor(() => {
+      expect(screen.queryByText(/This note may have changed/)).not.toBeInTheDocument();
+    }, SOON);
+    await user.click(screen.getByRole('button', { name: 'Resume' }));
+    expect(client.reads()).toHaveLength(2);
+    // Later a reading fails quietly; then the draft is in use again, and one is left out.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+    });
+    client.now(() => {
+      throw new ApiError(503, 'internal', 'The server is busy.');
+    });
+    changed();
+    await waitFor(() => {
+      expect(client.reads()).toHaveLength(3);
+    }, SOON);
+    await user.click(screen.getByRole('button', { name: 'Resume' }));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+    });
+    changed();
+    const notice = await screen.findByText(/This note may have changed/, undefined, SOON);
+    expect(notice).toHaveTextContent(
+      'This note may have changed since it was read. Reading it again clears the draft if it has.',
+    );
+    expect(screen.getByRole('button', { name: 'Read again' })).not.toHaveAttribute('aria-disabled');
+  });
+
+  it('leaves the focus alone when the notice goes without having been asked', async () => {
     const user = userEvent.setup();
     const client = server();
     renderApp(client, `${HREF}&line=${LINE}`);
@@ -461,29 +569,41 @@ describe('a note left open while it is written to elsewhere', () => {
     await screen.findByLabelText('Handoff Markdown');
     changed();
     await screen.findByText(/This note may have changed/, undefined, SOON);
-    client.now(() => {
-      throw new ApiError(503, 'internal', 'The server is busy.');
+    // The draft is folded by a pointer that takes no focus: the hold ends.
+    act(() => {
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     });
-    await user.click(screen.getByRole('button', { name: 'Read again' }));
-    await waitFor(() => {
-      expect(client.reads()).toHaveLength(2);
-    });
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    });
-    // Nothing landed: the note may still have changed, and the page still says so.
-    expect(screen.getByText(/This note may have changed/)).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Read again' })).toBeVisible();
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    // It lands, and the note is as it was: the draft stays, and nothing more is said.
-    client.now(() => NOTE_READ);
-    await user.click(screen.getByRole('button', { name: 'Read again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
     await waitFor(() => {
       expect(screen.queryByText(/This note may have changed/)).not.toBeInTheDocument();
+    });
+    await waitFor(() => {
+      expect(client.reads()).toHaveLength(2);
     }, SOON);
-    expect(client.reads()).toHaveLength(3);
-    expect(screen.getByLabelText('Handoff Markdown')).toBeVisible();
-    expect(why()).toHaveTextContent('Current since 2026-11-20.');
+    expect(document.body).toHaveFocus();
+  });
+
+  it('puts the focus on Resume when the reading asked for clears the draft', async () => {
+    const user = userEvent.setup();
+    const client = server();
+    renderApp(client, `${HREF}&line=${LINE}`);
+    await listbox();
+    await user.click(screen.getByRole('button', { name: 'Resume' }));
+    await screen.findByLabelText('Handoff Markdown');
+    changed();
+    await screen.findByText(/This note may have changed/, undefined, SOON);
+    client.now(() => REPLACED_READ);
+    await user.click(screen.getByRole('button', { name: 'Read again' }));
+    await waitFor(() => {
+      expect(why()).toHaveTextContent('Replaced on 2026-12-01');
+    }, SOON);
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Resume' })).toHaveFocus();
+    });
+    expect(screen.getByRole('button', { name: 'Resume' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
   });
 
   it('has the place of the notice ready from the start, so that it is read out', async () => {

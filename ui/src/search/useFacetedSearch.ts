@@ -32,7 +32,7 @@ export interface FacetedSearch {
    * Nor while an earlier refresh is on its way, which is left to finish.
    */
   refresh: () => void;
-  /** How many refreshes have put their answer in place of the hits. */
+  /** How many refreshes have come back: the hits may be others since the last one. */
   refreshes: number;
   more: () => void;
 }

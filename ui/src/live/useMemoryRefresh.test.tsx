@@ -1,4 +1,5 @@
 import { act, renderHook } from '@testing-library/react';
+import { useLayoutEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../api/client';
@@ -114,6 +115,25 @@ describe('a view that reads again when the memory changed', () => {
     rerender({ hold: false, reading: { onItsWay: false, callOff, landed: 0 } });
     pass(LOOK_READING_MS);
     expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('calls it off with the commit, before anything else can land under the hold', () => {
+    const callOff = vi.fn();
+    const refresh = vi.fn();
+    const seen: number[] = [];
+    const { rerender } = renderHook(
+      ({ hold }: { hold: boolean }) => {
+        useMemoryRefresh(refresh, hold, { onItsWay: true, callOff, landed: 0 });
+        // What a layout effect after the hook's finds: an effect run later than the
+        // commit would not have called it off yet.
+        useLayoutEffect(() => {
+          if (hold) seen.push(callOff.mock.calls.length);
+        }, [hold]);
+      },
+      { initialProps: { hold: false } },
+    );
+    rerender({ hold: true });
+    expect(seen).toEqual([1]);
   });
 
   it('calls nothing off when no reading is on its way', () => {

@@ -449,4 +449,24 @@ describe('agent activity left open while an agent writes', () => {
     expect(openLine(rows()[2])).toHaveFocus();
     expect(openLine(rows()[2])).toBe(remembered);
   });
+
+  it('lands on the newest row at the first press when the person had moved to none', async () => {
+    let writes = WRITES;
+    const { user } = renderActivity(() => ({ items: writes, more: false }));
+    await screen.findByRole('list', { name: 'Agent writes' });
+    writes = [NEW, ...WRITES];
+    act(() => {
+      publishMemoryChange('write');
+    });
+    await waitFor(
+      () => {
+        expect(rows()).toHaveLength(3);
+      },
+      { timeout: 3000 },
+    );
+    await user.keyboard('j');
+    expect(
+      within(rows()[0] ?? document.body).getAllByRole('link', { name: /^Open line/ })[0],
+    ).toHaveFocus();
+  });
 });

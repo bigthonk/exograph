@@ -243,12 +243,12 @@ export default function ReviewPage() {
 
   const [pending, setPending] = useState<Record<string, Pending>>({});
   const [announcement, setAnnouncement] = useState('');
-  const [active, setActive] = useState(0);
   const links = useRef<Array<HTMLAnchorElement | null>>([]);
 
   const items = queue.items;
-  // An item that joins or leaves above the remembered one does not move it to a neighbour.
-  useKeptRow(items, itemKey, active, setActive);
+  // An item that joins or leaves above the row the person moved to does not move it to a
+  // neighbour.
+  const [active, setActive] = useKeptRow(items, itemKey);
   const waiting = items.some((i) => {
     const p = pending[itemKey(i)];
     return p !== undefined && !p.stalled;

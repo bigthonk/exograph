@@ -1,4 +1,7 @@
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState, type Ref } from 'react';
+
+import type { ApiError } from '../api/client';
+import { useRetryAfter } from '../api/useRetryAfter';
 
 import { Button } from '../components/Button';
 import type { NoteView } from '../provenance';
@@ -13,16 +16,27 @@ interface Props {
   ready: boolean;
 }
 
+/**
+ * The note may have changed since it was read, and was not read again because the draft
+ * is in use. `read` reads it now; a note that did change clears the draft.
+ */
+export interface MayHaveChanged {
+  read: () => void;
+  /** That reading is on its way. */
+  reading: boolean;
+  /** Why the reading the person asked for failed, if it did. */
+  failed: ApiError | undefined;
+}
+
 export function Resume({
   onUse,
   changed,
+  buttonRef,
   ...props
 }: Props & {
-  /**
-   * The note may have changed since it was read, and was not read again because the
-   * draft is in use. The call reads it now; a note that did change clears the draft.
-   */
-  changed?: (() => void) | undefined;
+  changed?: MayHaveChanged | undefined;
+  /** The Resume button, for the focus when the notice and its button go. */
+  buttonRef?: Ref<HTMLButtonElement> | undefined;
   /**
    * Whether the draft is in use: unfolded, or edited. A new revision of the note clears
    * it, so the inspector reads no new revision by itself meanwhile.
@@ -40,10 +54,14 @@ export function Resume({
   // A draft that goes away with its note is no longer in use.
   useEffect(() => () => onUse?.(false), [onUse]);
   const id = useId();
+  // A reading the person asked for that the server put off: not asked again before then.
+  const { wait } = useRetryAfter(changed?.failed);
+  const notNow = changed !== undefined && (changed.reading || wait > 0);
   return (
     <div className="border-b border-line p-4">
       <div className="flex flex-wrap items-center gap-3">
         <Button
+          ref={buttonRef}
           aria-expanded={ready && !!open}
           aria-controls={id}
           aria-disabled={!ready || undefined}
@@ -65,11 +83,42 @@ export function Resume({
       >
         {/* Mounted from the start, so that the words are read out when they arrive. */}
         <span role="status">
-          {changed
-            ? 'This note may have changed since it was read. Reading it again clears the draft if it has.'
-            : null}
+          {changed === undefined
+            ? null
+            : changed.failed
+              ? `This note may have changed since it was read, and reading it again failed: ${changed.failed.message}`
+              : 'This note may have changed since it was read. Reading it again clears the draft if it has.'}
         </span>
-        {changed ? <Button onClick={changed}>Read again</Button> : null}
+        {changed ? (
+          <>
+            <Button
+              aria-disabled={notNow || undefined}
+              aria-busy={changed.reading || undefined}
+              aria-describedby={wait > 0 ? `${id}-wait` : undefined}
+              onClick={() => {
+                if (!notNow) changed.read();
+              }}
+              className={
+                notNow
+                  ? 'cursor-not-allowed border-line-control bg-surface-2 text-fg-subtle hover:bg-surface-2'
+                  : ''
+              }
+            >
+              Read again
+            </Button>
+            {wait > 0 ? (
+              <>
+                <span id={`${id}-wait`} className="sr-only">
+                  The server asked for time before the next reading.
+                </span>
+                {/* The count changes each second, so it is shown but not read out. */}
+                <span aria-hidden="true" className="text-fg-muted tabular-nums">
+                  You can read again in {wait === 1 ? '1 second' : `${String(wait)} seconds`}.
+                </span>
+              </>
+            ) : null}
+          </>
+        ) : null}
       </div>
       <div id={id} hidden={!open || !ready}>
         {open !== undefined ? <Editor {...props} onEdited={setEdited} /> : null}

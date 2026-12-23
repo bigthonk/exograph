@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { publishMemoryChange, subscribeMemoryReadings } from './changes';
 
@@ -46,7 +46,8 @@ export function useMemoryRefresh(
     n: stretch.n,
     leftOut: null,
   });
-  useEffect(() => {
+  // With the commit, not after it: no reading lands or starts between the two.
+  useLayoutEffect(() => {
     const state = now.current;
     state.hold = hold;
     state.n = stretch.n;

@@ -319,7 +319,6 @@ export default function ActivityPage() {
   // A write made while the page is open joins the list (spec 8.5): the rows shown are
   // read again and stay meanwhile, so the list neither empties nor loses its place.
   useMemoryRefresh(list.refreshQuietly);
-  const [active, setActive] = useState(0);
   const links = useRef<Array<HTMLAnchorElement | null>>([]);
   const [now] = useState(() => new Date());
 
@@ -341,8 +340,8 @@ export default function ActivityPage() {
   };
 
   const writes = list.items;
-  // A write that joins above the remembered row does not move it to a neighbour.
-  useKeptRow(writes, writeKey, active, setActive);
+  // A write that joins above the row the person moved to does not move it to a neighbour.
+  const [active, setActive] = useKeptRow(writes, writeKey);
   const move = (step: number) => {
     if (writes.length === 0) return;
     // From outside the list the first press lands on the remembered row; it does not skip it.

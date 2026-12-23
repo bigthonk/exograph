@@ -873,4 +873,52 @@ describe('the inbox left open while the memory is written to elsewhere', () => {
       { timeout: 3000 },
     );
   });
+
+  it('rests the readings for the time a refused count asks for', async () => {
+    let refuse = false;
+    const api = fakeApi((route, args) => {
+      const query = args as Record<string, unknown>;
+      if (route !== 'review') return new Error(`unexpected ${route}`);
+      if (query['limit'] === 1 && query['kind']) {
+        if (refuse && query['kind'] === 'drift') {
+          return new ApiError(429, 'refused', 'Later.', undefined, undefined, 2);
+        }
+        return review([], { total: 1 });
+      }
+      return review(ALL);
+    });
+    renderInbox({ api });
+    await screen.findByRole('list', { name: 'Review inbox' });
+    const asked = () => api.calls.filter((c) => c.tool === 'review').length;
+    await waitFor(() => {
+      expect(asked()).toBe(4);
+    });
+    // The list and two counts come back; the count of drift is refused.
+    refuse = true;
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await waitFor(
+      () => {
+        expect(asked()).toBe(8);
+      },
+      { timeout: 3000 },
+    );
+    const from = Date.now();
+    refuse = false;
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1300));
+    });
+    expect(asked()).toBe(8);
+    await waitFor(
+      () => {
+        expect(asked()).toBe(12);
+      },
+      { timeout: 3000 },
+    );
+    expect(Date.now() - from).toBeGreaterThanOrEqual(1900);
+  });
 });

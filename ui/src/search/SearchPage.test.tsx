@@ -763,6 +763,40 @@ describe('results left open while the memory is written to elsewhere', () => {
     expect(current()).toEqual([expect.stringContaining('window closes')]);
   });
 
+  it('rests the readings for the time a refused refresh asks for', async () => {
+    const answers: Record<string, unknown> = { search: result([NOTE]) };
+    const client = fakeClient(answers);
+    renderApp(client, '/search?q=refund');
+    await screen.findByRole('list', { name: 'Search results' });
+    const searches = () => client.calls.filter((c) => c.tool === 'search').length;
+    const first = searches();
+    const refused = Promise.reject(new ApiError(429, 'refused', 'Later.', undefined, undefined, 2));
+    refused.catch(() => undefined);
+    answers['search'] = refused;
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await waitFor(() => {
+      expect(searches()).toBe(first + 1);
+    }, SOON);
+    const from = Date.now();
+    answers['search'] = result([LATER, NOTE]);
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1300));
+    });
+    expect(searches()).toBe(first + 1);
+    await waitFor(
+      () => {
+        expect(searches()).toBe(first + 2);
+      },
+      { timeout: 3000 },
+    );
+    expect(Date.now() - from).toBeGreaterThanOrEqual(1900);
+  });
+
   it('leaves More to finish, and a failure of More in place', async () => {
     const user = userEvent.setup();
     let releaseMore: ((fail: boolean) => void) | undefined;

@@ -51,6 +51,8 @@ export interface NoteQuery {
   cancelRefresh: () => void;
   /** How many refreshes have landed: the note shown is as the server had it then. */
   refreshes: number;
+  /** Why the last refresh failed, if it did: the page shows it only where the person asked. */
+  refreshError: ApiError | undefined;
 }
 
 const NO_READS: ReadResult[] = [];
@@ -230,5 +232,6 @@ export function useNote(target: NoteTarget): NoteQuery {
     refreshing,
     cancelRefresh,
     refreshes,
+    refreshError: background ? current.error : undefined,
   };
 }

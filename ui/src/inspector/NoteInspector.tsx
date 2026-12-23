@@ -368,6 +368,40 @@ export function NoteInspector({
   // may be out of date and offers the reading. Under a composer nothing is said: it
   // closes with the write, and the reading follows.
   const mayHaveChanged = memory.waiting && resumeInUse && request === undefined;
+  // The reading the person asks for from that notice is theirs: it shows as busy, and a
+  // failure of it is said, with the wait the server asked for.
+  const [askedAgain, setAskedAgain] = useState(false);
+  if (!mayHaveChanged && askedAgain) setAskedAgain(false);
+  const { readNow } = memory;
+  const readAgain = useCallback(() => {
+    setAskedAgain(true);
+    readNow();
+  }, [readNow]);
+  const changed = useMemo(
+    () =>
+      mayHaveChanged
+        ? {
+            read: readAgain,
+            reading: query.refreshing,
+            failed: askedAgain && !query.refreshing ? query.refreshError : undefined,
+          }
+        : undefined,
+    [mayHaveChanged, readAgain, query.refreshing, query.refreshError, askedAgain],
+  );
+  // The notice goes when that reading lands, and its button with it: the focus goes to
+  // Resume, of the draft kept or of the note as it is now.
+  const resumeButton = useRef<HTMLButtonElement | null>(null);
+  const focusResume = useRef(false);
+  useEffect(() => {
+    if (mayHaveChanged) {
+      focusResume.current = askedAgain;
+      return;
+    }
+    if (!focusResume.current) return;
+    focusResume.current = false;
+    const focused = document.activeElement;
+    if (focused === null || focused === document.body) resumeButton.current?.focus();
+  }, [mayHaveChanged, askedAgain]);
 
   const clearSelection = useCallback(() => {
     setSelectedNumber(undefined);
@@ -751,7 +785,8 @@ export function NoteInspector({
             day={day.slice(0, 10)}
             historical={!!asOf}
             onUse={setResumeInUse}
-            changed={mayHaveChanged ? memory.readNow : undefined}
+            changed={changed}
+            buttonRef={resumeButton}
             ready={
               !query.busy &&
               !query.error &&
