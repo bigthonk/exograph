@@ -136,6 +136,189 @@ fn sync_follows_a_moved_ref_and_forgets_a_ref_that_went() {
     assert_eq!(unknown.code, "not_found");
 }
 
+/// Everything at and under `top` with its permission bits, links not followed.
+fn modes_under(top: &std::path::Path) -> Vec<(std::path::PathBuf, bool, u32)> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let mut out = Vec::new();
+    let mut todo = vec![top.to_path_buf()];
+    while let Some(path) = todo.pop() {
+        let meta = std::fs::symlink_metadata(&path).unwrap();
+        if meta.is_dir() {
+            for entry in std::fs::read_dir(&path).unwrap() {
+                todo.push(entry.unwrap().path());
+            }
+        }
+        out.push((path, meta.is_dir(), meta.permissions().mode() & 0o7777));
+    }
+    out.sort();
+    out
+}
+
+/// The owner's files and directories under `root`: the vaults, the mirrors, the config
+/// and the root itself.
+fn owners_modes(root: &TestRoot) -> Vec<(std::path::PathBuf, bool, u32)> {
+    let mut all = modes_under(&root.dir.join("vaults"));
+    all.extend(modes_under(&root.dir.join("mirrors")));
+    all.push((root.dir.join("exograph.toml"), false, mode_of(&root.dir.join("exograph.toml"))));
+    all.push((root.dir.clone(), true, mode_of(&root.dir)));
+    all
+}
+
+/// Fails on the first entry of `now` that is not in `before` with the same mode.
+fn assert_same_modes(before: &[(std::path::PathBuf, bool, u32)], now: &[(std::path::PathBuf, bool, u32)]) {
+    assert_eq!(before.len(), now.len());
+    for (old, new) in before.iter().zip(now) {
+        assert_eq!(old, new);
+    }
+}
+
+fn mode_of(path: &std::path::Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::symlink_metadata(path).unwrap().permissions().mode() & 0o7777
+}
+
+/// Moves `main` of the test root to a new commit, so that a sync writes a head's files.
+fn move_main(root: &mut TestRoot) -> exo_git::Oid {
+    let next = root.git.commit(
+        &[("src/lib.rs", testkit::LIB_V1.as_bytes()), ("README.md", b"# tiny\n")],
+        &[root.main],
+        "Alex Example <alex@example.test>",
+        "Back to one function",
+    );
+    root.git.set_ref("refs/heads/main", &next);
+    next
+}
+
+/// docs/CONTRACT.md, section 1 and row 88: the index is open to the server's user
+/// only, directories 0700 and files 0600, whatever the umask. Under the usual umask
+/// (022) a build that left the modes to it made them 0755 and 0644.
+#[test]
+fn the_index_is_its_owners_alone_whatever_the_umask() {
+    let mut root = testkit::root("modes");
+    let config = Config::load(&root.dir).unwrap();
+    let index = root.dir.join("index");
+    let private = |what: &str| {
+        let all = modes_under(&index);
+        for (path, is_dir, mode) in &all {
+            assert_eq!(*mode, if *is_dir { 0o700 } else { 0o600 }, "{what}: {}", path.display());
+        }
+        all.len()
+    };
+
+    assert!(sync(&root.dir, &config, &SyncOptions::default()).unwrap().repos[1].error.is_none());
+    let first = private("the first sync");
+    // The lease, the vault's pair, a repository's files, its facts and a head's files.
+    let repo = store::repo_dir(&root.dir, TINY);
+    let refs = store::ref_dir(&repo, "refs/heads/main");
+    let text = store::text_dir(&refs, &root.main);
+    for made in [
+        store::lease_path(&root.dir),
+        store::vault_index_path(&root.dir),
+        store::vault_stamp_path(&root.dir),
+        repo.join("state"),
+        repo.join("blobs"),
+        store::graph_path(&refs, &root.main),
+        store::history_path(&refs, &root.main),
+        text.join("CURRENT"),
+    ] {
+        assert!(made.is_file(), "{}", made.display());
+    }
+    assert!(std::fs::read_dir(store::facts_dir(&repo)).unwrap().count() > 0);
+
+    // A head that moved: its text runs are copied to the new head's directory, and
+    // the files beside them are replaced.
+    let next = move_main(&mut root);
+    let before = owners_modes(&root);
+    let moved = sync(&root.dir, &config, &SyncOptions { repo: Some(TINY.to_string()), fetch: false }).unwrap();
+    assert_eq!(moved.repos[0].refs[0].new_head, next);
+    assert!(store::text_dir(&refs, &next).join("CURRENT").is_file());
+    assert!(private("a moved head") >= first);
+
+    // What the owner made is as it was: the vault, its note, the mirror and the root.
+    assert_same_modes(&before, &owners_modes(&root));
+}
+
+/// An index that an earlier build made under umask 022 is closed by the next process
+/// that takes the lease, and what that process writes is private. Nothing is ever
+/// opened further, and the owner's files keep their modes.
+#[test]
+fn an_index_of_an_earlier_build_is_closed_and_nothing_is_opened_further() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let chmod = |path: &std::path::Path, mode: u32| std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    let mut root = testkit::root("earlier");
+    let config = Config::load(&root.dir).unwrap();
+    sync(&root.dir, &config, &SyncOptions::default()).unwrap();
+    // As the earlier build left it, with a temporary file of a run that was stopped.
+    let index = root.dir.join("index");
+    let left = store::vault_index_path(&root.dir).with_extension("tmp");
+    std::fs::write(&left, b"half an index").unwrap();
+    for (path, is_dir, _) in modes_under(&index) {
+        chmod(&path, if is_dir { 0o755 } else { 0o644 });
+    }
+    let vault = root.dir.join("vaults/person/alex/decisions");
+    chmod(&vault, 0o755);
+    chmod(&vault.join("ledger.md"), 0o644);
+    let before = modes_under(&index);
+    let next = move_main(&mut root);
+    let owners = owners_modes(&root);
+
+    assert!(sync(&root.dir, &config, &SyncOptions::default()).unwrap().repos[1].error.is_none());
+    assert_eq!(mode_of(&index), 0o700);
+    assert_eq!(mode_of(&store::index_dir(&root.dir)), 0o700);
+    assert!(!left.exists());
+    // What this run wrote is private, the copies of the old head's text runs too.
+    let repo = store::repo_dir(&root.dir, TINY);
+    let refs = store::ref_dir(&repo, "refs/heads/main");
+    let text = store::text_dir(&refs, &next);
+    for written in [
+        store::vault_index_path(&root.dir),
+        store::vault_stamp_path(&root.dir),
+        repo.join("state"),
+        repo.join("blobs"),
+        store::graph_path(&refs, &next),
+        store::history_path(&refs, &next),
+    ] {
+        assert_eq!(mode_of(&written), 0o600, "{}", written.display());
+    }
+    let runs = modes_under(&text);
+    assert!(runs.len() > 2, "the directory, CURRENT and a run: {runs:?}");
+    for (path, is_dir, mode) in &runs {
+        assert_eq!(*mode, if *is_dir { 0o700 } else { 0o600 }, "{}", path.display());
+    }
+    // Everything else is as it was or closer, and what is new is private.
+    for (path, is_dir, mode) in modes_under(&index) {
+        match before.iter().find(|old| old.0 == path) {
+            Some(old) => assert_eq!(mode & !old.2, 0, "{} went from {:o} to {mode:o}", path.display(), old.2),
+            None => assert_eq!(mode, if is_dir { 0o700 } else { 0o600 }, "{}", path.display()),
+        }
+    }
+    assert_same_modes(&owners, &owners_modes(&root));
+
+    // Only what the group and the others had is taken: a directory that its owner
+    // cannot write stays so, a closed one is not touched, and a link is not followed.
+    let dir = testkit::temp_dir("closing");
+    for (given, kept) in [(0o755, 0o700), (0o711, 0o700), (0o570, 0o500), (0o500, 0o500), (0o700, 0o700), (0o1777, 0o700)] {
+        chmod(&dir, given);
+        store::close_to_others(&dir);
+        assert_eq!(mode_of(&dir), kept, "{given:o}");
+    }
+    chmod(&dir, 0o755);
+    let link = testkit::temp_dir("closing-link").join("index");
+    std::os::unix::fs::symlink(&dir, &link).unwrap();
+    store::close_to_others(&link);
+    assert_eq!(mode_of(&dir), 0o755);
+
+    // An `index/` with nothing of this build in it: the lease closes it and makes its own.
+    let bare = testkit::temp_dir("bare");
+    std::fs::create_dir(bare.join("index")).unwrap();
+    chmod(&bare.join("index"), 0o755);
+    let lease = store::Lease::try_acquire(&bare).unwrap().unwrap();
+    assert_eq!(mode_of(&bare.join("index")), 0o700);
+    assert_eq!(mode_of(&store::index_dir(&bare)), 0o700);
+    assert_eq!(mode_of(&store::lease_path(&bare)), 0o600);
+    drop(lease);
+}
+
 #[test]
 fn a_view_opens_what_sync_wrote_and_says_what_is_missing() {
     let (root, config) = synced("view");

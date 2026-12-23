@@ -114,17 +114,19 @@ pub fn now_unix() -> i64 {
     }
 }
 
-/// Writes `bytes` to `path` through a temporary file beside it and a rename.
+/// Writes `bytes` to `path` through a temporary file beside it and a rename. The
+/// directories it has to make are open to their owner only (0700), and so is the file
+/// (0600), whatever the umask (`docs/CONTRACT.md`, section 1).
 pub fn write_replacing(path: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(dir) = path.parent() {
-        if let Err(e) = std::fs::create_dir_all(dir) {
+        if let Err(e) = exo_write::fsio::create_private_dir_all(dir) {
             return Err(io(&format!("create {}", dir.display()), &e));
         }
     }
     let mut tmp = path.as_os_str().to_os_string();
     tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);
-    if let Err(e) = std::fs::write(&tmp, bytes) {
+    if let Err(e) = write_private(&tmp, bytes) {
         return Err(io(&format!("write {}", tmp.display()), &e));
     }
     if let Err(e) = std::fs::rename(&tmp, path) {
@@ -132,6 +134,46 @@ pub fn write_replacing(path: &Path, bytes: &[u8]) -> Result<()> {
         return Err(io(&format!("rename to {}", path.display()), &e));
     }
     Ok(())
+}
+
+/// A new file at `path` that only its owner can read and write (0600). What a run
+/// that was stopped left at `path` is removed first, so the file is this call's own
+/// (`O_EXCL`): it never keeps the mode of an older file, and is never opened through
+/// a link.
+fn new_private_file(path: &Path) -> std::io::Result<std::fs::File> {
+    let _ = std::fs::remove_file(path);
+    exo_write::fsio::new_private_file(path)
+}
+
+fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    new_private_file(path)?.write_all(bytes)
+}
+
+/// Copies the file `from` to a new file `to` that only its owner can read and write
+/// (0600), whatever the mode of `from`.
+pub fn copy_private(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut source = std::fs::File::open(from)?;
+    let mut file = new_private_file(to)?;
+    std::io::copy(&mut source, &mut file)?;
+    Ok(())
+}
+
+/// Takes from the directory `dir` what it grants to its group and to everyone else,
+/// if it grants them anything: an index that an earlier build made under an ordinary
+/// umask (0755) is closed to its owner. Nothing is ever added. A link is left as it
+/// is, and so is a directory the system will not let this process change, which is
+/// another user's.
+pub(crate) fn close_to_others(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let meta = match std::fs::symlink_metadata(dir) {
+        Ok(meta) => meta,
+        Err(_) => return,
+    };
+    let mode = meta.permissions().mode() & 0o7777;
+    if meta.is_dir() && mode & 0o077 != 0 {
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode & 0o700));
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -157,12 +199,18 @@ pub struct Lease {
 impl Lease {
     /// Takes the lease without waiting. `Ok(None)` when another process holds it.
     pub fn try_acquire(root_dir: &Path) -> Result<Option<Lease>> {
+        use std::os::unix::fs::OpenOptionsExt as _;
         let dir = index_dir(root_dir);
-        if let Err(e) = std::fs::create_dir_all(&dir) {
+        if let Err(e) = exo_write::fsio::create_private_dir_all(&dir) {
             return Err(io(&format!("create {}", dir.display()), &e));
         }
+        // Whoever writes the index asks for the lease first, so an index of an earlier
+        // build is closed here: `index/` and this build's directory in it. What is
+        // below them cannot be reached through them, and is private once rewritten.
+        close_to_others(&root_dir.join("index"));
+        close_to_others(&dir);
         let path = lease_path(root_dir);
-        let file = match std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path) {
+        let file = match std::fs::OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).open(&path) {
             Ok(file) => file,
             Err(e) => return Err(io(&format!("open {}", path.display()), &e)),
         };

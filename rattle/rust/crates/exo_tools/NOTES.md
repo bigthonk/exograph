@@ -87,6 +87,27 @@ of a commit (file list and facts) are not stored: a session rebuilds them from t
 and the facts cache on first use of a head (`RepoView::load_code`), with a cache that
 never writes.
 
+**Modes.** The index is open to the server's user only, whatever the umask, as the
+reference's is (`docs/CONTRACT.md`, section 1 and row 88): every directory made under
+`index/` is 0700 and every file 0600, the lock file and the temporary files too. A
+file is written under its temporary name with `O_EXCL`, after what a stopped run left
+under that name is removed, so it never takes the mode of an older file and is never
+opened through a link. The copies of a head's text runs are new files: `fs::copy`
+would give them the mode of their source. `exo_code` (the facts cache), `exo_text`
+(the runs and `CURRENT`) and `exo_search` (the text directory) do the same for what
+they make. An index that an earlier build made under an ordinary umask (0755 and
+0644) is closed when a process asks for the lease, which every writer does first:
+`index/` and `index/rattle-v1/` lose what they grant to the group and to everyone
+else, and nothing else changes. A link in their place is left alone, and so is a
+directory the system will not let the process change, which is another user's. What
+lies below them is then out of reach, and a file there becomes 0600 when it is next
+written. The vaults, the mirrors, the config and the root are the owner's, and their
+modes are never changed. Mirrors hold code only, and the reference leaves them to the
+umask too. Two things differ from the reference: its lock file is left to the umask
+(inside its 0700 `index/`), and it leaves an `index/` that exists as it is. The
+temporary names here are fixed (`<name>.tmp`), where row 88 says random: only the
+lease holder writes them, in a directory nobody else can enter.
+
 ## Missing and stale indexes (the decisions)
 
 | Situation | Answer | Reference |
@@ -380,6 +401,16 @@ arguments against the merge of scopes (`search`).
    `note_append` raises the write count exactly once per logged write.
 
 ## Tests
+
+The modes of the index: `the_index_is_its_owners_alone_whatever_the_umask` (every
+directory and file under `index/` after a first sync and after a head moved, and the
+owner's vault, mirror and root unchanged) and
+`an_index_of_an_earlier_build_is_closed_and_nothing_is_opened_further` (an index set to
+0755 and 0644 with a temporary file left in it, then a sync; what `close_to_others`
+does to six modes and to a link; a bare `index/`). A test cannot set its umask with
+the standard library alone, so these check what the process's umask gives: under 022
+or 002 they fail on a build that leaves the modes to it. `exograph/tests/modes.rs` (cargo only)
+starts the program from a shell with umask 022.
 
 `cargo test -p exo_tools`: unit tests of the pure parts in each module, and
 `src/tests.rs` over whole roots written without the git program (`testkit.rs` writes

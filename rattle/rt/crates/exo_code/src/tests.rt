@@ -1349,6 +1349,14 @@ fn temp_dir(name: &str) -> std::path::PathBuf {
     dir
 }
 
+/// The permission bits of what is at `path`.
+#[unconfined]
+#[partial]
+fn mode_of(path: &std::path::Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::symlink_metadata(path).unwrap().permissions().mode() & 0o7777
+}
+
 #[test]
 #[unconfined]
 #[partial]
@@ -1377,6 +1385,10 @@ fn the_cache_directory_keeps_one_file_per_content() {
         left += 1;
     }
     assert!(left == 1);
+    // The cache is its owner's alone, whatever the umask: directories 0700, records 0600.
+    assert!(mode_of(&file) == 0o600);
+    assert!(mode_of(file.parent().unwrap()) == 0o700);
+    assert!(mode_of(&root.join(format!("r{}", RULES_VERSION))) == 0o700);
     let mut second = CacheDir::new(&root);
     assert!(same_loaded(second.load(&oid), &record));
     std::fs::write(&file, &bytes[..bytes.len() - 1]).unwrap();
@@ -1384,8 +1396,17 @@ fn the_cache_directory_keeps_one_file_per_content() {
     std::fs::write(&file, encode_record(&other.to_hex(), &record)).unwrap();
     assert!(second.load(&oid).is_none());
     assert!(second.rejected == 2);
+    // A looser record, and a looser temporary file that a stopped run left, as an
+    // earlier build made them: neither lends its mode to the record written now.
+    use std::os::unix::fs::PermissionsExt as _;
+    let stopped = root.join(format!("r{}", RULES_VERSION)).join(&hex[..2]).join(format!("{}.tmp", &hex[2..]));
+    std::fs::write(&stopped, b"half a record").unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+    std::fs::set_permissions(&stopped, std::fs::Permissions::from_mode(0o644)).unwrap();
     second.save(&oid, &record);
     assert!(same_loaded(second.load(&oid), &record));
+    assert!(mode_of(&file) == 0o600);
+    assert!(!stopped.exists());
     let blocked = root.join("file");
     std::fs::write(&blocked, b"x").unwrap();
     let mut broken = CacheDir::new(&blocked);

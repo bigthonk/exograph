@@ -116,17 +116,23 @@ pub fn commit_inputs(source: &mut RepoSource, commit: &Oid) -> Result<RepoIndex,
     }
 }
 
-/// Brings the trigram index in `dir` (created when missing) to the text contents of
-/// `inputs`: contents it lacks are read from `source` and added in one new run,
-/// documents of other commits are removed by it, and once more than `max_runs` runs
-/// have gathered they are merged into one.
+/// Brings the trigram index in `dir` (created when missing, open to its owner only) to
+/// the text contents of `inputs`: contents it lacks are read from `source` and added in
+/// one new run, documents of other commits are removed by it, and once more than
+/// `max_runs` runs have gathered they are merged into one.
 pub fn sync_text_dir<B: BlobSource>(
     dir: &Path,
     inputs: &Inputs,
     source: &mut B,
     max_runs: u64,
 ) -> Result<(TrigramDir, BuildStats), RepoError> {
-    if let Err(error) = std::fs::create_dir_all(dir) {
+    // The index is its owner's alone: 0700 on Unix, whatever the umask
+    // (docs/CONTRACT.md, section 1).
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    if let Err(error) = builder.create(dir) {
         return Err(RepoError::Io(format!("{}: {error}", dir.display())));
     }
     let mut text = match TrigramDir::open(dir) {

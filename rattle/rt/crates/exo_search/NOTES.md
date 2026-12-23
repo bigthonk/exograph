@@ -20,7 +20,7 @@ crate that is not marked total. Each such function names its callee in its modul
 
 | `#[partial]` here | because of |
 |---|---|
-| `repo.rt`, the IO edge (but `RepoSource::new`, `cached_bytes`, `clear_cache` and `RepoError`'s `Debug`, which are total) | `exo_git_rt`'s `Repo::open`, `resolve_rev`, `blob`, `blob_size`; `exo_git_rt`'s `Error` `Display`; `exo_code_rt::index_commit` (it reads the commit from git); `exo_text_rt`'s `TrigramDir`; `std::fs::create_dir_all`, `Path::display` and `std::io::Error`'s `Display`; `exo_text_rt`'s derived `FileSource` `Debug` (a `std::fs::File`, printed by `RepoSearch`'s `Debug`); `RepoSource` and `RepoSearch` are `#[partial]` types since dropping a `Repo` may do IO |
+| `repo.rt`, the IO edge (but `RepoSource::new`, `cached_bytes`, `clear_cache` and `RepoError`'s `Debug`, which are total) | `exo_git_rt`'s `Repo::open`, `resolve_rev`, `blob`, `blob_size`; `exo_git_rt`'s `Error` `Display`; `exo_code_rt::index_commit` (it reads the commit from git); `exo_text_rt`'s `TrigramDir`; `std::fs::DirBuilder::create` (the text directory is made 0700, whatever the umask, as the twin's is), `Path::display` and `std::io::Error`'s `Display`; `exo_text_rt`'s derived `FileSource` `Debug` (a `std::fs::File`, printed by `RepoSearch`'s `Debug`); `RepoSource` and `RepoSearch` are `#[partial]` types since dropping a `Repo` may do IO |
 
 `exo_code_rt`'s `BlobSource` declares its methods confined (and `exo_text_rt`'s
 `Source` too), so the functions that read contents through one (`text_batch`,
