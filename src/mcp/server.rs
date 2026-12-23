@@ -67,8 +67,8 @@ use super::{schema::tool_defs, served};
 use crate::access::Caller;
 use crate::error::{Error, Result};
 use crate::store::{
-    Lease, Polled, RepoChanges, RepoConfig, RepoSync, Root, poll_remotes_except, sync_catalog,
-    sync_repo, sync_vault,
+    CONFIG_SETTLE, Lease, Polled, RepoChanges, RepoConfig, RepoSync, Root, poll_remotes_except,
+    sync_catalog, sync_repo, sync_vault,
 };
 
 /// How often the indexer looks at the vault's files, at most. A shorter
@@ -1239,9 +1239,7 @@ impl Indexer {
         if self.lease.is_none() {
             match Lease::try_acquire(&self.root) {
                 Ok(Some(lease)) => {
-                    let lease = Arc::new(lease);
-                    lock(&self.shared).adopt_lease(lease.clone());
-                    self.lease = Some(lease);
+                    self.lease = Some(Arc::new(lease));
                     log("took the indexer lease; this process indexes now");
                     // Read under the lease: from now on nobody else indexes.
                     self.confirmed = false;
@@ -1263,11 +1261,15 @@ impl Indexer {
         let Some(lease) = self.lease.clone() else {
             return;
         };
-        self.confirmed |= self.root.config_is_current();
         if !self.confirmed {
-            // Not even a repair: what it deletes could not be built again yet.
-            self.check_vault(&lease);
-            return;
+            // Not even a repair or a vault pass before that: each may delete an index
+            // file, which could not be built again yet. Nor do the sessions index what
+            // they write.
+            if !self.confirm(|| std::thread::sleep(CONFIG_SETTLE)) {
+                return;
+            }
+            self.confirmed = true;
+            lock(&self.shared).adopt_lease(lease.clone());
         }
         if self.signal.take_damage() {
             self.repair(&lease);
@@ -1292,6 +1294,18 @@ impl Indexer {
         }
         self.start_retry(&lease);
         self.check_vault(&lease);
+    }
+
+    /// Whether the list in force is that of the file, and still is after `pause`: a file
+    /// that is being saved can hold, for a moment, just what this process knew before.
+    fn confirm(&mut self, pause: impl FnOnce()) -> bool {
+        if !self.root.config_is_current() {
+            return false;
+        }
+        let list = self.root.config.repos.clone();
+        pause();
+        self.follow_config();
+        self.root.config_is_current() && self.root.config.repos == list
     }
 
     /// Reads `exograph.toml` again ([`Root::refresh_repos`]) and notes what the passes of
@@ -3368,17 +3382,35 @@ mod tests {
                 }
                 std::thread::sleep(Duration::from_millis(10));
             }
-            // Nor does it delete a damaged shard, which it could not build again.
-            signal.report_damage();
-            let shard = t.root.shard_path("x/one");
-            let whole = std::fs::read(&shard).unwrap();
-            std::fs::write(&shard, "no database").unwrap();
-            indexer.tick();
-            assert!(shard.exists());
-            std::fs::write(&shard, whole).unwrap();
             assert!(indexer.lease.is_some() && !indexer.synced);
             assert_eq!((refs("x/one"), refs("x/two")), (2, 2));
-            std::fs::write(t.root.config_path(), &newer).unwrap();
+            // Nor does it delete a damaged shard, which it could not build again, or a
+            // catalog another version made.
+            let shard = t.root.shard_path("x/one");
+            crate::store::db::remove_index_files(&shard).unwrap();
+            std::fs::write(&shard, "no database").unwrap();
+            signal.report_damage();
+            let catalog = crate::store::Catalog::open_rw(&t.root).unwrap().conn;
+            catalog
+                .execute(
+                    "UPDATE meta SET value = 'other' WHERE key = 'parser_set'",
+                    [],
+                )
+                .unwrap();
+            indexer.tick();
+            assert!(shard.exists() && signal.damaged.load(Ordering::Relaxed));
+            let rows = || -> u32 {
+                catalog
+                    .query_row("SELECT count(*) FROM repo", [], |r| r.get(0))
+                    .unwrap()
+            };
+            assert_eq!(rows(), 2);
+            drop(catalog);
+            // An editor saves the file, and what this process knew is all of it so far.
+            std::fs::write(t.root.config_path(), &older).unwrap();
+            indexer.follow_config();
+            assert!(!indexer.confirm(|| std::fs::write(t.root.config_path(), &newer).unwrap()));
+            assert_eq!(refs("x/two"), 2);
             indexer.tick();
             assert!(indexer.synced);
             assert_eq!((refs("x/one"), refs("x/two")), (2, 2));

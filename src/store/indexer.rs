@@ -290,15 +290,13 @@ fn sync_repo_once(root: &Root, lease: &Lease, repo: &RepoConfig, fetch: bool) ->
 
     // Opening replaces a shard that was made under other settings, so it too is not for
     // a pass that lost its lease or was given up.
-    let indexed = |shard: &Shard| db::heads(&shard.conn).is_ok_and(|heads| !heads.is_empty());
-    let had_an_index = Shard::open_ro(root, &repo.id).is_ok_and(|shard| indexed(&shard));
     let mut shard = crate::git::keep(|| {
         lease.check()?;
         Shard::open_rw(root, &repo.id, mirror.object_format())
     })
     .ok_or_else(|| Error::internal("the sync was given up"))??;
-    if had_an_index && !indexed(&shard) {
-        // It was replaced just now, and what it held is gone. The index of the old entry
+    if shard.replaced {
+        // What it held is gone. The index of the old entry
         // is what is to be served until the new one was synced, so it is made whole.
         crate::git::see_it_through();
     }

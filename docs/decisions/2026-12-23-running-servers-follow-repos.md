@@ -42,9 +42,9 @@ every one of them was restarted, in apps the user may not want to touch.
    `status` carries the reason as `server.config_error`: one line, at most 500 characters,
    without the lines of the file that the TOML parser quotes. The indexer thread also
    writes a bad file it meets at a tick to standard error. While the file is bad
-   the process that indexes goes on. One that has just taken over from it looks after the
-   notes only until it has read the file: it may have missed the last good list, and
-   would delete what its own lacks.
+   the process that indexes goes on. One that would take over from it does not begin
+   until it has read the file: it may have missed the last good list, and would delete
+   what its own lacks.
    The field is an addition to the answer of `status`; the tool file `tools-v2.json`, which
    describes arguments, does not change.
 6. **A hosted server still refuses requests while the file is bad.** It checks each caller

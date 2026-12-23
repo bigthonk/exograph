@@ -61,6 +61,9 @@ pub struct Shard {
     pub conn: Connection,
     pub repo_id: String,
     pub path: PathBuf,
+    /// True when opening it for writing deleted the file that was there and made this
+    /// one, which is empty, in its place.
+    pub replaced: bool,
 }
 
 /// An open catalog: the index of the root.
@@ -86,11 +89,12 @@ impl Shard {
             (META_TEXT_INDEX, crate::text::TEXT_INDEX.to_string()),
             (META_MAX_TEXT_BYTES, root.config.max_text_bytes.to_string()),
         ];
-        let conn = open_or_create(&path, SHARD_SQL, &expected)?;
+        let (conn, replaced) = open_or_replace(&path, SHARD_SQL, &expected)?;
         Ok(Shard {
             conn,
             repo_id: repo_id.to_string(),
             path,
+            replaced,
         })
     }
 
@@ -117,6 +121,7 @@ impl Shard {
             conn,
             repo_id: repo_id.to_string(),
             path,
+            replaced: false,
         })
     }
 
@@ -157,15 +162,26 @@ impl Catalog {
 }
 
 fn open_or_create(path: &Path, ddl: &str, expected_meta: &[(&str, String)]) -> Result<Connection> {
+    Ok(open_or_replace(path, ddl, expected_meta)?.0)
+}
+
+/// Opens the index file at `path` for writing, or makes it. True when a file was there
+/// that had to go for it.
+fn open_or_replace(
+    path: &Path,
+    ddl: &str,
+    expected_meta: &[(&str, String)],
+) -> Result<(Connection, bool)> {
     if let Some(dir) = path.parent() {
         crate::util::create_private_dir_all(dir)
             .map_err(|e| Error::io(format!("create {}", dir.display()), e))?;
     }
-    if path.exists() {
+    let replaced = path.exists();
+    if replaced {
         match open_writable(path) {
             Ok(conn) => {
                 if meta_matches(&conn, expected_meta) {
-                    return Ok(conn);
+                    return Ok((conn, false));
                 }
             }
             // Damaged, or not a database at all: treated like a missing file.
@@ -198,7 +214,7 @@ fn open_or_create(path: &Path, ddl: &str, expected_meta: &[(&str, String)]) -> R
     });
     let _ = remove_index_file(&creating);
     made?;
-    open_writable(path)
+    Ok((open_writable(path)?, replaced))
 }
 
 /// Makes the database at `path`, a name nothing else uses, with its tables and its

@@ -93,7 +93,7 @@ pub struct RepoChanges {
 
 /// How long [`Root::refresh_repos`] waits before it reads a changed file once more, to
 /// see that nobody is in the middle of writing it.
-const CONFIG_SETTLE: Duration = Duration::from_millis(50);
+pub(crate) const CONFIG_SETTLE: Duration = Duration::from_millis(50);
 
 impl Followed {
     /// Reads the file again. See [`Root::refresh_repos`].
