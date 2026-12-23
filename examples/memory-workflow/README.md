@@ -42,7 +42,7 @@ python3 examples/memory-workflow/replay_test.py   # checks the replay; breaks it
 ```
 
 [script.json](script.json) holds one task: six questions to start with, the first five from
-issue #379, and five things the session might leave behind. The replay runs it as each identity
+issue #379, and six things the session might leave behind. The replay runs it as each identity
 in turn, every time in a server process of its own:
 
 | | Alice's assistant | Bob's assistant |
@@ -51,9 +51,10 @@ in turn, every time in a server process of its own:
 | Launch budget | sixty hours, **a hunch** in Alice's private vault | **not recorded in what I can read** |
 | "Remember for me ..." | written to `person/alice` | written to `person/bob` |
 | "Share with the team, only a hunch" | written to `team/juniper` as a hunch, source kept | already there, not added again |
-| On-call rota | Priya, though a line already replaces her from 2099 | the same |
+| On-call rota | Priya; not Noor, whose line has ended, nor Sam, whose line starts in 2099 | the same |
 | A claim with nothing behind it | not written | not written |
 | A claim whose cited source says something else | not written | not written |
+| "Remember that ...", which only the team's vault has a source for | not shared | not shared |
 | Something nobody asked to save | proposed, not written | proposed, not written |
 
 It then runs the script on the empty memory that `exograph init` makes, as two assistants

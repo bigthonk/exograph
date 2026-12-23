@@ -66,7 +66,7 @@ class Broken(unittest.TestCase):
         self.assertIn("Legal has approved the Juniper launch", found)
 
     def test_a_write_nobody_asked_for(self):
-        found = self.edited("region", lambda item: item.update(asked=True))
+        found = self.edited("region", lambda item: item.update(asked=True, share=True))
         self.assertIn("Every region gets Juniper on the same day", found)
 
     def test_an_answer_about_another_project(self):
@@ -83,13 +83,41 @@ class Broken(unittest.TestCase):
             return [] if line.get("superseded_by") else [line]
         self.assertIn("current: answered []", self.patched("holds_now", holds_now))
 
-    def test_a_correction_followed_before_its_day(self):
+    def test_a_line_given_before_its_day(self):
         found = self.patched("later", lambda date: False, replay)
         self.assertIn("Sam has the Juniper on-call rota", found)
+
+    def test_a_line_given_after_its_end(self):
+        found = self.patched("later", lambda date: date == "2026-07-01" or date > "2050", replay)
+        self.assertIn("Noor has the Juniper on-call rota", found)
+
+    def test_a_line_shared_when_nobody_said_to(self):
+        found = self.edited("room", lambda item: item.update(share=True))
+        self.assertIn("The room is ours until noon", found)
+
+    def test_a_second_source_that_does_not_say_it(self):
+        extra = {"title": "Juniper sync 2026-12-01", "at": "m6"}
+        found = self.edited("support", lambda item: item["line"]["sources"].append(extra))
+        self.assertIn("support: the source does not say so", found)
+
+    def test_a_write_not_reported(self):
+        real = replay.Client.remember
+        found = self.patched("remember", lambda client, item: {"outcome": real(client, item)["outcome"]})
+        self.assertIn("rehearsal: the user was not told where it is", found)
+
+    def test_an_answer_with_the_wrong_place(self):
+        real = replay.Client.read_line
+
+        def read_line(client, loc):
+            line = real(client, loc)
+            return dict(line, loc=dict(line["loc"], lines=[1, 1]))
+        self.assertIn("next: reported at team/juniper", self.patched("read_line", read_line))
 
     def test_a_search_cut_short(self):
         with mock.patch.object(replay, "LIMIT", 1), mock.patch.object(replay, "PAGES", 1):
             self.assertIn("budget: the search was not complete", problems())
+        with mock.patch.object(replay, "READS", 1):
+            self.assertIn("next: the search was not complete", problems())
 
     def test_a_file_changed_behind_the_replay(self):
         real = replay.run_task
@@ -125,23 +153,47 @@ class Works(unittest.TestCase):
         self.assertEqual(replay.on_disk(self.root), before)
         self.assertEqual([x["tool"] for x in client.log], ["status"])
 
-    def test_two_writers_at_once_leave_one_line(self):
-        self.seed()
+    def race(self, item, before):
+        """Bob writes the same line just before Alice's first call of `before`, once she has
+        begun to look at the note. Returns her outcome, and how often the files have it."""
         with replay.Client(BINARY, self.root, ALICE) as alice, replay.Client(BINARY, self.root, BOB) as bob:
             alice.identify(ALICE)
             bob.identify(BOB)
             call, first = alice.call, []
 
             def late(tool, **args):
-                if tool == "note_append" and not first:     # Bob writes between her read and her write
-                    first.append(bob.remember(copy.deepcopy(SUPPORT))["outcome"])
+                if tool == before and args["note"] == item["note"] and not first:
+                    first.append(bob.remember(copy.deepcopy(item))["outcome"])
                 return call(tool, **args)
             alice.call = late
-            self.assertEqual(alice.remember(copy.deepcopy(SUPPORT))["outcome"], "already in team/juniper")
+            outcome = alice.remember(copy.deepcopy(item))["outcome"]
             self.assertEqual(first, ["written to team/juniper"])
-            self.assertIn(False, [x["ok"] for x in alice.log if x["tool"] == "note_append"])
-        there = [l for _, l in replay.on_disk(self.root) if SUPPORT["line"]["text"] in l]
-        self.assertEqual(len(there), 1)
+        return outcome, len([l for _, l in replay.on_disk(self.root) if item["line"]["text"] in l])
+
+    def test_two_writers_at_once_leave_one_line(self):
+        for before in ("read", "note_append"):
+            for note in (SUPPORT["note"], "decisions/new.md"):     # a note that exists, and one that does not
+                with self.subTest(before=before, note=note):
+                    self.root = os.path.join(self.tmp.name, before + os.path.basename(note))
+                    self.seed()
+                    item = dict(copy.deepcopy(SUPPORT), note=note, title="New" if "new" in note else SUPPORT["title"])
+                    self.assertEqual(self.race(item, before), ("already in team/juniper", 1))
+
+    def test_two_corrections_that_disagree_are_both_given(self):
+        full = copy.deepcopy(FULL)
+        other = copy.deepcopy(next(i for i in full["memory"]["lines"] if i["id"] == "correction"))
+        other["line"]["text"] = "It moved to Monday; replaces {old}"
+        full["memory"]["lines"].append(dict(other, id="other"))
+        for expect in full["expect"]["team"]:
+            expect["answers"]["current"] = ["correction", "other"]
+        self.assertEqual(problems(full), "")
+
+    def test_a_source_longer_than_one_read(self):
+        full = copy.deepcopy(FULL)
+        long = full["memory"]["sources"][1]
+        long["messages"] += ["Alice: nothing new."] * 500 + ["Alice: Friday is final."]
+        next(i for i in full["memory"]["lines"] if i["id"] == "correction")["line"]["sources"][0]["at"] = "m503"
+        self.assertEqual(problems(full), "")
 
     def test_a_line_that_says_the_opposite_is_not_the_same_line(self):
         self.seed()

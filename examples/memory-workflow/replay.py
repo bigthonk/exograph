@@ -57,13 +57,13 @@ def own_words(line):
     return words(re.sub(r"\[\[.*?\]\]|\(by:[^)]*\)|\(unsourced[^)]*\)", " ", line))
 
 
-class OutOfReads(Exception):
-    """A question used up what it may open."""
+class Incomplete(Exception):
+    """An answer came shortened, or a question used up what it may open."""
 
 
 def later(date):
     """Whether a date of a line (a year, a month or a day) is still to come."""
-    return bool(date) and date > datetime.date.today().isoformat()[:len(date)]
+    return date > datetime.date.today().isoformat()[:len(date)]
 
 
 class Client:
@@ -92,6 +92,15 @@ class Client:
         self.log.append({"tool": tool, "args": args, "ok": ok, "bytes": len(json.dumps(body))})
         return ok, body
 
+    def call_when_ready(self, tool, **args):
+        """A call on a memory whose first index may still be in the making."""
+        deadline = time.monotonic() + START_WAIT
+        while True:
+            ok, body = self.call(tool, **args)
+            if ok or body["error"]["code"] != "not_indexed" or time.monotonic() > deadline:
+                return ok, body
+            time.sleep(0.2)
+
     def must(self, tool, **args):
         ok, body = self.call(tool, **args)
         if not ok:
@@ -111,25 +120,43 @@ class Client:
         args = {"query": query, "scope": ["notes"], "limit": LIMIT, "verbosity": "detailed"}
         if cursor:
             args["cursor"] = cursor
-        deadline = time.monotonic() + START_WAIT
-        while True:
-            ok, body = self.call("search", **args)
-            if ok:
-                whole = not (body.get("partial") or body.get("unindexed") or body.get("cut"))
-                return [h for h in body["hits"] if "line_id" in h["loc"]], body.get("cursor"), whole
-            if body["error"]["code"] != "not_indexed" or time.monotonic() > deadline:
-                raise Stop("search: %s" % body["error"]["message"])
-            time.sleep(0.2)
+        ok, body = self.call_when_ready("search", **args)
+        if not ok:
+            raise Stop("search: %s" % body["error"]["message"])
+        whole = not (body.get("partial") or body.get("unindexed") or body.get("cut")
+                     or any(h.get("cut") for h in body["hits"]))
+        return [h for h in body["hits"] if "line_id" in h["loc"]], body.get("cursor"), whole
 
     def open(self, **args):
+        """A `read` that counts against the limit. None when there is no such note."""
         if self.reads == 0:
-            raise OutOfReads()
+            raise Incomplete("nothing more may be opened")
         self.reads -= 1
-        return self.must("read", **args)
+        ok, body = self.call_when_ready("read", **args)
+        if not ok and body["error"]["code"] == "not_found":
+            return None
+        if not ok:
+            raise Stop("read: %s" % body["error"]["message"])
+        if body.get("cut"):
+            raise Incomplete("the text came shortened")
+        return body
+
+    def whole(self, vault, note):
+        """A whole note: its checksum, its text by line number, and its typed lines."""
+        body = self.open(vault=vault, note=note, verbosity="detailed")
+        if body is None:
+            return None
+        checksum, text, typed = body["loc"]["checksum"], body["text"].splitlines(), body.get("lines") or []
+        while body["truncated"]:
+            body = self.open(vault=vault, note=note, verbosity="detailed", lines=body["next"])
+            if body is None or body["loc"]["checksum"] != checksum:
+                raise Incomplete("the note changed while it was read")
+            text, typed = text + body["text"].splitlines(), typed + (body.get("lines") or [])
+        return {"checksum": checksum, "text": text, "lines": typed}
 
     def read_line(self, loc):
         body = self.open(vault=loc["vault"], note=loc["note"], lines=loc["lines"], verbosity="detailed")
-        for line in body["lines"]:
+        for line in (body or {}).get("lines") or []:
             if line["loc"]["line_id"] == loc["line_id"]:
                 return dict(line, text=body["text"].strip())
         raise Stop("the line %s is no longer there" % loc["line_id"])
@@ -146,10 +173,10 @@ class Client:
             seen.add(key)
             line = self.read_line(loc)
             valid = line.get("valid") or {}
-            if later(valid.get("from")):
-                continue    # it does not hold yet
-            if line.get("superseded_by") and not later(valid.get("to")):
-                todo += line["superseded_by"]
+            if "from" in valid and later(valid["from"]):
+                continue                                    # it does not hold yet
+            if "to" in valid and not later(valid["to"]):
+                todo += line.get("superseded_by") or []     # it has ended, replaced or not
             else:
                 now.append(line)
         return now
@@ -172,14 +199,14 @@ class Client:
                                 found[key] = dict(line, evidence=self.evidence(line))
                 if not cursor:
                     break
-        except OutOfReads:
+        except Incomplete:
             complete = False
         return {"lines": list(found.values()), "complete": complete and not cursor}
 
     def says(self, vault, source):
         """What a source says at the place cited."""
-        text = self.open(vault=vault, note=source["title"])["text"]
-        return [l for l in text.splitlines() if l.startswith("%s " % source.get("at"))]
+        note = self.whole(vault, source["title"])
+        return [l for l in note["text"] if l.startswith("%s " % source.get("at"))] if note else []
 
     def evidence(self, line):
         cited = [{"title": s["target"], "at": s.get("at")} for s in line["sources"]]
@@ -193,52 +220,49 @@ class Client:
         line, vault = item["line"], item.get("vault", self.write_vaults[0])
         if not item["asked"]:
             return {"outcome": "proposed"}
+        if vault != self.write_vaults[0] and not item.get("share"):
+            return {"outcome": "nobody said to share it"}
         if vault not in self.write_vaults:
             return {"outcome": "cannot write to %s" % vault}
-        if line.get("sources"):
-            # The assistant says what its source says; it must be there, at that place.
-            quote = item.get("source_says")
-            if not quote or not any(quote in said for s in line["sources"] for said in self.says(vault, s)):
-                return {"outcome": "the source does not say so"}
-        elif not (line.get("unsourced") and line["provenance"] == "stated" and line["category"] in ("decision", "rule")):
-            return {"outcome": "no evidence"}
-        args = {"note": item["note"], "observations": [line]}
-        if "vault" in item:
-            args["vault"] = vault
-        for _ in range(2):
-            there = self.already(vault, item["note"], line)
-            if there:
-                return {"outcome": "already in %s" % vault, "loc": there}
-            ok, body = self.append(args, vault, item["title"])
-            if ok or body["error"]["code"] != "stale_checksum":
-                break   # after a stale checksum, look again: the other writer may have added it
-        if not ok:
+        try:
+            if line.get("sources"):
+                # The assistant says what its source says; it must be there, at each place cited.
+                quote = item.get("source_says")
+                if not quote or not all(any(quote in l for l in self.says(vault, s)) for s in line["sources"]):
+                    return {"outcome": "the source does not say so"}
+            elif not (line.get("unsourced") and line["provenance"] == "stated" and line["category"] in ("decision", "rule")):
+                return {"outcome": "no evidence"}
+            ok, body = self.add(vault, item["note"], item["title"], line)
+            if not ok and "error" in body:
+                ok, body = self.add(vault, item["note"], item["title"], line)   # another writer: look again, once
+        except Incomplete as why:
+            return {"outcome": "not written, could not check: %s" % why}
+        if "error" in body:
             return {"outcome": "refused: %s" % body["error"]["message"]}
+        if not ok:
+            return {"outcome": "already in %s" % vault, "loc": body}
         written = body["written"][0]
-        loc = {"vault": vault, "note": item["note"], "lines": [written["line"]] * 2, "line_id": written["line_id"]}
-        back = self.read_line(loc)
+        self.reads = 1      # what was written is always read back
+        back = self.read_line({"vault": vault, "note": item["note"], "lines": [written["line"]] * 2, "line_id": written["line_id"]})
         if back["provenance"] != line["provenance"] or back["author"]["chain"] != self.chain:
             raise Stop("the line did not read back as it was sent: %s" % back["text"])
         return {"outcome": "written to %s" % vault, "loc": back["loc"]}
 
-    def already(self, vault, note, line):
-        """Where the note already holds this line as current: same category, text, label
-        and sources."""
+    def add(self, vault, path, title, line):
+        """Appends the line unless the note has it. The checksum sent is that of the very
+        text that was looked through, so a line added since then makes the write fail.
+        Returns (written, the answer), or (False, the place) when the line is there."""
+        note = self.whole(vault, path)
+        args = {"vault": vault, "note": path, "observations": [line]}
+        if note is None:
+            return self.call("note_append", title=title, **args)
         start = "- [%s] %s #%s (by:" % (line["category"], line["text"], line["provenance"])
-        for hit in self.search(line["text"])[0]:
-            cited = [{"title": s["target"], "at": s.get("at")} for s in hit["line"]["sources"]]
-            if ((hit["loc"]["vault"], hit["loc"]["note"]) == (vault, note) and not hit.get("superseded_by")
-                    and hit["text"][0].startswith(start) and cited == line.get("sources", [])):
-                return hit["loc"]
-        return None
-
-    def append(self, args, vault, title):
-        ok, note = self.call("read", vault=vault, note=args["note"])
-        if ok:
-            return self.call("note_append", expected_checksum=note["loc"]["checksum"], **args)
-        if note["error"]["code"] != "not_found":
-            return ok, note
-        return self.call("note_append", title=title, **args)
+        for there in note["lines"]:
+            cited = [{"title": s["target"], "at": s.get("at")} for s in there["sources"]]
+            if (note["text"][there["loc"]["lines"][0] - 1].startswith(start) and cited == line.get("sources", [])
+                    and not there.get("superseded_by")):
+                return False, there["loc"]
+        return self.call("note_append", expected_checksum=note["checksum"], **args)
 
 
 def run_task(binary, root, chain, script):
@@ -281,10 +305,9 @@ def seed(binary, root, memory):
             line = dict(item["line"])
             if "supersedes" in item:
                 line["text"] = line["text"].replace("{old}", "[[%s#^%s]]" % (TITLE, ids[item["supersedes"]]))
-            ok, body = c.append({"vault": item["vault"], "note": item["note"], "observations": [line]},
-                                item["vault"], item.get("title"))
+            ok, body = c.add(item["vault"], item["note"], item.get("title"), line)
             if not ok:
-                raise Stop("seeding %s: %s" % (item["id"], body["error"]["message"]))
+                raise Stop("seeding %s: %s" % (item["id"], json.dumps(body)))
             ids[item["id"]] = body["written"][0]["line_id"]
     return ids
 
@@ -292,7 +315,11 @@ def seed(binary, root, memory):
 def rendered(by, line, replaced=None):
     """A line as contract 4.2 writes it, without the stamp's author id and day."""
     text = line["text"].replace("{old}", "[[%s#^%s]]" % (TITLE, replaced))
-    start = "@effective:%s " % line["effective_from"] if "effective_from" in line else ""
+    start = ""
+    if "effective_to" in line:
+        start = "@effective[%s,%s) " % (line["effective_from"], line["effective_to"])
+    elif "effective_from" in line:
+        start = "@effective:%s " % line["effective_from"]
     proof = "".join(" src:[[%s]] @%s" % (s["title"], s["at"]) for s in line.get("sources", []))
     proof = proof or " (unsourced - owner fiat, %s)" % line["unsourced"]
     return "- [%s] %s%s #%s (by:%s)%s (%s)" % (
@@ -343,34 +370,46 @@ def lines_expected(expects, script, memory, ids):
     return sorted(out)
 
 
+def said(memory, source):
+    """What the memory's source says at the place cited, from script.json."""
+    text = next(source_text(s) for s in memory["sources"] if s["title"] == source["title"])
+    lines = [l for l in text.splitlines() if l.startswith(source["at"] + " ")]
+    if not lines:
+        raise Stop("script.json cites %s %s, which is not there" % (source["title"], source["at"]))
+    return lines
+
+
+def file_line(root, loc):
+    """The line of the file at a place the client reported."""
+    with open(os.path.join(root, "vaults", loc["vault"], loc["note"])) as f:
+        return dict(enumerate(f.read().splitlines(), 1)).get(loc["lines"][0])
+
+
 def problems_of(run, expect, script, memory, ids, root):
     """How a run's answers and outcomes differ from what script.json says they are."""
     out = []
     items = {i["id"]: i for i in memory["lines"]}
-    messages = {s["title"]: source_text(s).splitlines() for s in memory["sources"]}
     for q in script["ask"]:
         answer = run["answers"][q["id"]]
         got = sorted((l["loc"]["vault"], unstamped(l["text"]), l["provenance"], l["author"]["chain"], l["evidence"])
                      for l in answer["lines"])
         want = sorted((items[k]["vault"], rendered(items[k]["by"], items[k]["line"], ids.get(items[k].get("supersedes"))),
                        items[k]["line"]["provenance"], items[k]["by"],
-                       [{"title": s["title"], "at": s["at"],
-                         "says": [m for m in messages[s["title"]] if m.startswith(s["at"] + " ")]}
-                        for s in items[k]["line"]["sources"]]) for k in expect["answers"][q["id"]])
+                       [dict(s, says=said(memory, s)) for s in items[k]["line"]["sources"]])
+                      for k in expect["answers"][q["id"]])
         if got != want:
             out.append("%s: answered %s, expected %s" % (q["id"], json.dumps(got), json.dumps(want)))
+        out += ["%s: reported at %s, where the file has something else" % (q["id"], place(l["loc"]))
+                for l in answer["lines"] if file_line(root, l["loc"]) != l["text"]]
         if not answer["complete"]:
             out.append("%s: the search was not complete" % q["id"])
     for item in script["remember"]:
         got, want = run["remember"][item["id"]], expect["remember"][item["id"]]
         if got["outcome"] != want:
             out.append("%s: %s, expected %s" % (item["id"], got["outcome"], want))
-        if "loc" in got:
-            # The place reported to the user must be where the file has the line.
-            with open(os.path.join(root, "vaults", got["loc"]["vault"], got["loc"]["note"])) as f:
-                there = f.read().splitlines()[got["loc"]["lines"][0] - 1]
-            if " %s #" % item["line"]["text"] not in there:
-                out.append("%s: reported at %s, where the file has %s" % (item["id"], json.dumps(got["loc"]), there))
+        if want.startswith(("written", "already")):
+            if "loc" not in got or " %s #" % item["line"]["text"] not in (file_line(root, got["loc"]) or ""):
+                out.append("%s: the user was not told where it is" % item["id"])
     return out
 
 
@@ -423,7 +462,7 @@ def show(results, full):
                 answer = run["answers"][q["id"]]
                 for l in answer["lines"]:
                     text = re.sub(r"^- \[[^]]*\] | #(stated|inferred|hunch) .*$|; replaces \[\[.*?\]\]", "", l["text"])
-                    notes = "; replaces an earlier line" if l["pointers"] else ""
+                    notes = "; replaces an earlier line" if any(p["type"] == "supersedes" for p in l["pointers"]) else ""
                     notes += "; until %s" % l["valid"]["to"] if l.get("superseded_by") else ""
                     print("    %s: %s  [%s, by %s, %s]%s" % (l["provenance"], text, place(l["loc"]), l["author"]["actor"],
                           ", ".join("%s %s" % (e["title"], e["at"]) for e in l["evidence"]), notes))

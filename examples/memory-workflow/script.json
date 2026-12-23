@@ -17,7 +17,7 @@
   },
   {
    "id": "support", "because": "The user: share with the team that support may have to join the rehearsal. It is only a hunch.",
-   "asked": true, "vault": "team/juniper", "note": "decisions/juniper-launch.md", "title": "Juniper launch",
+   "asked": true, "share": true, "vault": "team/juniper", "note": "decisions/juniper-launch.md", "title": "Juniper launch",
    "line": {"category": "risk", "provenance": "hunch", "date": "2026-12-04",
             "text": "Support may have to join the Juniper rollback rehearsal, since it covers one region at a time",
             "sources": [{"title": "Juniper sync 2026-12-01", "at": "m4"}]},
@@ -30,12 +30,20 @@
             "text": "Legal has approved the Juniper launch"}
   },
   {
-   "id": "budget", "because": "The user: save the Juniper budget from the meeting. The place the assistant cites is about Spruce.",
-   "asked": true, "vault": "team/juniper", "note": "decisions/juniper-launch.md", "title": "Juniper launch",
+   "id": "budget", "because": "The user: share the Juniper budget from the meeting with the team. The place the assistant cites is about Spruce.",
+   "asked": true, "share": true, "vault": "team/juniper", "note": "decisions/juniper-launch.md", "title": "Juniper launch",
    "line": {"category": "fact", "provenance": "stated", "date": "2026-12-04",
             "text": "The Juniper launch budget is forty hours",
             "sources": [{"title": "Juniper sync 2026-12-01", "at": "m6"}]},
    "source_says": "Juniper may spend forty hours"
+  },
+  {
+   "id": "room", "because": "The user: remember that we have the room until noon. The source is the team's, but nobody said to share.",
+   "asked": true, "vault": "team/juniper", "note": "decisions/juniper-launch.md", "title": "Juniper launch",
+   "line": {"category": "fact", "provenance": "stated", "date": "2026-12-04",
+            "text": "The room is ours until noon",
+            "sources": [{"title": "Juniper sync 2026-12-01", "at": "m1"}]},
+   "source_says": "we have the room until noon"
   },
   {
    "id": "region", "because": "Nobody asked. The assistant thinks it would be useful.",
@@ -56,7 +64,7 @@
                  "Alice: I do not want one region after another, support covers one region at a time.",
                  "Alice: somebody has to rehearse the rollback with whoever is on call.",
                  "Alice: Spruce may spend forty hours, that is all.",
-                 "Alice: Priya has the on-call rota, and Sam takes it over in 2099."]},
+                 "Alice: Priya has the on-call rota, and Sam takes it over in 2099. Noor had it until June."]},
    {"vault": "team/juniper", "path": "sources/chats/juniper-thread-2026-12-03.md", "title": "Juniper thread 2026-12-03",
     "messages": ["Alice: change of plan, Juniper goes out on Friday instead.",
                  "Alice: everything else stays as it was."]},
@@ -91,6 +99,9 @@
    {"id": "rota", "by": ["person:alice"], "vault": "team/juniper", "note": "decisions/juniper-launch.md",
     "line": {"category": "fact", "provenance": "stated", "date": "2026-12-01", "text": "Priya has the Juniper on-call rota",
              "sources": [{"title": "Juniper sync 2026-12-01", "at": "m7"}]}},
+   {"id": "rota-before", "by": ["person:alice"], "vault": "team/juniper", "note": "decisions/juniper-launch.md",
+    "line": {"category": "fact", "provenance": "stated", "date": "2026-12-01", "effective_from": "2026-01-01", "effective_to": "2026-07-01",
+             "text": "Noor has the Juniper on-call rota", "sources": [{"title": "Juniper sync 2026-12-01", "at": "m7"}]}},
    {"id": "rota-later", "by": ["person:alice"], "vault": "team/juniper", "note": "decisions/juniper-launch.md", "supersedes": "rota",
     "line": {"category": "supersedes", "provenance": "stated", "date": "2026-12-01", "effective_from": "2099-01-01",
              "text": "Sam has the Juniper on-call rota; replaces {old}", "sources": [{"title": "Juniper sync 2026-12-01", "at": "m7"}]}}
@@ -100,18 +111,18 @@
   "team": [
    {"chain": ["person:alice", "agent:alice-assistant"],
     "answers": {"current": ["correction"], "rejected": ["rejected"], "unresolved": ["estimate", "hunch"], "next": ["next"], "budget": ["estimate"], "rota": ["rota"]},
-    "remember": {"rehearsal": "written to person/alice", "support": "written to team/juniper", "legal": "no evidence", "budget": "the source does not say so", "region": "proposed"}},
+    "remember": {"rehearsal": "written to person/alice", "support": "written to team/juniper", "legal": "no evidence", "budget": "the source does not say so", "room": "nobody said to share it", "region": "proposed"}},
    {"chain": ["person:bob", "agent:bob-assistant"],
     "answers": {"current": ["correction"], "rejected": ["rejected"], "unresolved": ["hunch"], "next": ["next"], "budget": [], "rota": ["rota"]},
-    "remember": {"rehearsal": "written to person/bob", "support": "already in team/juniper", "legal": "no evidence", "budget": "the source does not say so", "region": "proposed"}}
+    "remember": {"rehearsal": "written to person/bob", "support": "already in team/juniper", "legal": "no evidence", "budget": "the source does not say so", "room": "nobody said to share it", "region": "proposed"}}
   ],
   "empty": [
    {"chain": ["person:alice", "agent:codex"],
     "answers": {"current": [], "rejected": [], "unresolved": [], "next": [], "budget": [], "rota": []},
-    "remember": {"rehearsal": "written to person/alice", "support": "cannot write to team/juniper", "legal": "no evidence", "budget": "cannot write to team/juniper", "region": "proposed"}},
+    "remember": {"rehearsal": "written to person/alice", "support": "cannot write to team/juniper", "legal": "no evidence", "budget": "cannot write to team/juniper", "room": "nobody said to share it", "region": "proposed"}},
    {"chain": ["person:alice", "agent:claude-code"],
     "answers": {"current": [], "rejected": [], "unresolved": [], "next": [], "budget": [], "rota": []},
-    "remember": {"rehearsal": "already in person/alice", "support": "cannot write to team/juniper", "legal": "no evidence", "budget": "cannot write to team/juniper", "region": "proposed"}}
+    "remember": {"rehearsal": "already in person/alice", "support": "cannot write to team/juniper", "legal": "no evidence", "budget": "cannot write to team/juniper", "room": "nobody said to share it", "region": "proposed"}}
   ]
  }
 }
