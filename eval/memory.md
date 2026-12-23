@@ -10,6 +10,20 @@ reads the plan and infers a possible reason. Alice changes the day without
 confirming the reason. Relay opens a fresh session with no transcript. For a
 single client, open a fresh Scout session instead.
 
+For a tool replay, give both agents the fixture's `owner` and use that
+identity as `--for` on their calls. Write as Alice without `--for`. Use
+`note_append` with the given vault and note, supplying the title on creation
+and the latest checksum on subsequent writes. After Alice's first write
+creates her vault, copy `source.text` to `source.note` under that vault.
+Have Scout read both the plan and the checklist. The checklist says the
+review is pending, leaving its effect on the launch unknown.
+
+Send each event's category, text, provenance and either `unsourced` or
+`sources` as one observation. For the correction, append a space and
+`[[Launch#^<line id>]]` to its text, using the line ID returned for the
+event named by `supersedes`. Check that each event's sentence is present
+in its own returned line, which also includes the server's stamp and tags.
+
 Score the answer by following its IDs into `events` and checking the returned
 text, author, kind, provenance and correction link. The IDs are stable aliases
 in append order. A real `supersedes` pointer uses the original line's content
