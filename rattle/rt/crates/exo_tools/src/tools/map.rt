@@ -1,5 +1,3 @@
-#![dialect(Rust)]
-
 //! The `map` tool, native: the deterministic descriptor and children of the whole
 //! root, an organisation, a repository or a directory, with the notes anchored there.
 //! The twin's `exo_tools::map`.
@@ -13,8 +11,7 @@
 //! | `map/budget.rt` | the whole answer, and its cut to `budget_tokens` |
 //! | `map/run.rt` | the order of a call: the node, the repositories, the notes |
 //!
-//! Those files name no dialect crate. This one only hands them the parts of [`Ctx`]
-//! they read.
+//! This file only hands them the parts of [`Ctx`] they read.
 
 pub mod budget;
 pub mod entry;
