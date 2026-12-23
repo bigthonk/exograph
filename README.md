@@ -44,11 +44,13 @@ curl -fsSL https://github.com/bigthonk/exograph/releases/latest/download/install
 ~/.local/bin/exograph init
 ```
 
-You need macOS or Linux, and `git`. `init` makes your memory in `~/exograph`, connects it
-to whichever of Claude Code, Claude Desktop, Cursor and Codex you have, and prints the
-result for each. One that already has a server named `exograph` is left as it is
-([what to do](docs/GUIDE.md#set-up-for-one-person)). If the installer says `~/.local/bin` is not on your `PATH`, add it as
-shown there. Homebrew and cargo are covered in the [guide](docs/GUIDE.md#install).
+You need macOS or Linux on a 64-bit Intel, AMD or Arm machine, `curl` and `git`. `init`
+makes your memory in `~/exograph`, connects it to whichever of Claude Code, Claude
+Desktop, Cursor and Codex you have, and prints the result for each. One that already has a
+server named `exograph` is left as it is ([what to
+do](docs/GUIDE.md#set-up-for-one-person)). If the installer says `~/.local/bin` is not on
+your `PATH`, add it as shown there. Homebrew and cargo are covered in the
+[guide](docs/GUIDE.md#install).
 
 ### Your first prompt
 

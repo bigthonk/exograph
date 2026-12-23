@@ -37,8 +37,10 @@ and `cargo binstall exograph` fetches the prebuilt binary.
 
 ## Set up for one person
 
-If the installer said `~/.local/bin` is not on your `PATH`, add it as shown there and open a
-new terminal. Every `exograph` command below needs it.
+If the installer said `~/.local/bin` is not on your `PATH`, run the line it printed. A line
+that writes to a file, such as `~/.zshrc`, takes effect in a new terminal; a bare `export`
+lasts only for the current one, so add it to your shell's startup file too. Every
+`exograph` command below needs it.
 
 ```sh
 exograph init
@@ -205,6 +207,10 @@ contract 7.4 says what happens to a call that takes longer.
 
 ## Writing as a person
 
+These examples use the root and the person of [Teams and access](#teams-and-access-by-hand).
+With the memory that `exograph init` made, leave out `--root myroot` and write your own name,
+the one `init` printed, for `alice`.
+
 A person writes as an assistant does, through `note_append`, and the server stamps the
 line `(by:alice@8f5c015b 2026-12-11)`, with the day's date. With no `vault`, the line
 goes to the caller's private vault:
@@ -228,6 +234,9 @@ evidence as a defect. Paragraphs and plain bullets outside `sources/` are stored
 lines.
 
 ## Bringing existing notes in
+
+As above, for the memory that `exograph init` made, use `~/exograph` for `myroot` and your own
+name for `alice`.
 
 There is no import command. What works today is to copy a folder of Markdown into
 `sources/` of a vault and run a sync:
@@ -284,5 +293,5 @@ target/release/exograph ui --open
 
 It serves on `127.0.0.1` to you alone and prints a link to open (`--open` opens it). It
 shows what you may read and nothing more, through the same checks as every MCP client. A
-shared server adds the same UI with `exograph serve --http <addr> --ui`, where each person
-signs in with their own credential.
+shared server adds the same UI with `target/release/exograph serve --http <addr> --ui`,
+where each person signs in with their own credential.
