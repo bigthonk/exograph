@@ -1,0 +1,798 @@
+#!/usr/bin/env python3
+"""Tests of proof_report.py against a made-up Bazel module and a stand-in for Bazel:
+python3 rattle/toolchain/proof_report_test.py
+
+Nothing here needs Bazel or Rattle. The stand-in answers `query`, `test` and `run` from a
+scenario file, writes the build events a real Bazel 9 writes, and can hang until it is
+interrupted or killed."""
+
+import copy
+import hashlib
+import json
+import os
+import shlex
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import proof_report  # noqa: E402
+
+TOOL = os.path.join(HERE, "proof_report.py")
+
+FAKE_BAZEL = r'''#!/usr/bin/env python3
+import json, os, signal, sys, time
+with open(os.environ["FAKE_BAZEL"], encoding="utf-8") as f:
+    s = json.load(f)
+args = sys.argv[1:]
+with open(s["log"], "a", encoding="utf-8") as f:
+    f.write(json.dumps(args) + "\n")
+if args == ["--version"]:
+    print("bazel 9.3.1")
+    sys.exit(0)
+verb = next(a for a in args if not a.startswith("-"))
+rest = args[args.index(verb) + 1:]
+def hang():
+    with open(s["ready"], "w", encoding="utf-8") as f:
+        f.write(str(os.getpid()))
+    time.sleep(600)
+if verb == "query":
+    output = next(a for a in rest if a.startswith("--output=")).split("=", 1)[1]
+    if output == "streamed_jsonproto":
+        sys.stdout.write(s["universe"])
+        sys.stderr.write(s.get("universe_error", ""))
+        sys.exit(s.get("universe_exit", 0))
+    if output == "label":
+        print("\n".join(s["requested"]))
+    if output == "location":
+        print(s["rattle"] + "/BUILD.bazel:1:1: source file @rattle//:BUILD.bazel")
+    sys.exit(0)
+if verb == "test":
+    path = next(a for a in rest if a.startswith("--build_event_json_file=")).split("=", 1)[1]
+    def stop(*_):
+        with open(path, "a", encoding="utf-8") as f:
+            for event in s.get("on_interrupt", []):
+                f.write(json.dumps(event) + "\n")
+        sys.exit(8)
+    signal.signal(signal.SIGINT, stop)
+    with open(path, "w", encoding="utf-8") as f:
+        for i, event in enumerate(s["events"]):
+            if i == s.get("hang_at"):
+                f.write(s.get("torn", ""))
+                f.flush()
+                hang()
+            f.write(json.dumps(event) + "\n")
+            f.flush()
+    sys.exit(s.get("test_exit", 0))
+if verb == "run":
+    label = next(a for a in rest if not a.startswith("-"))
+    signal.signal(signal.SIGINT, lambda *_: sys.exit(8))
+    if label == s.get("hang_run"):
+        hang()
+    sys.exit(s.get("dev", {}).get(label, 0))
+sys.exit(2)
+'''
+
+FAKE_CHECK = "import sys\nprint('2 native crates, 0 problems')\n"
+
+
+def rule(label, kind, made_by, made_as, tags=(), **attributes):
+    """One line of `bazel query --output=streamed_jsonproto`, as Bazel 9.3.1 writes a rule."""
+    listed = [
+        {"name": "generator_function", "type": "STRING", "stringValue": made_by, "explicitlySpecified": True},
+        {"name": "generator_name", "type": "STRING", "stringValue": made_as, "explicitlySpecified": True},
+        {"name": "tags", "type": "STRING_LIST", **({"stringListValue": list(tags)} if tags else {})},
+    ]
+    for name, value in attributes.items():
+        if isinstance(value, bool):
+            listed.append({"name": name, "type": "BOOLEAN", "intValue": int(value), "stringValue": str(value).lower(), "booleanValue": value})
+        elif isinstance(value, list):
+            listed.append({"name": name, "type": "STRING_LIST", **({"stringListValue": value} if value else {})})
+        elif value is not None:
+            listed.append({"name": name, "type": "LABEL", "stringValue": value})
+    return {"type": "RULE", "rule": {"name": label, "ruleClass": kind, "location": "/home/someone/BUILD.bazel:3:15", "attribute": listed}}
+
+
+def crate(package, name, proved=True, unproved=(), unproved_tests=(), test_proved=True, tags=()):
+    """The rules that a `rattle_library` and its `rattle_test` come to (Rattle's bazel/rules.bzl)."""
+    at = f"//{package}:{name}"
+    test = f"{name}_test"
+    own = {"proved": proved, "proves_on_build": True}
+    found = [
+        rule(at, "_library", "rattle_library", name, tags, unproved=list(unproved), with_tests=at + ".tests", **own),
+        rule(at + ".tests", "_library", "rattle_library", name, ["manual"], unproved=list(unproved) + list(unproved_tests), **own),
+        rule(at + "_files", "filegroup", "rattle_library", name),
+        rule(f"//{package}:{test}", "_crate_test", "rattle_test", test, ["runs_program"],
+             crate=at + ".tests", harness=f"//{package}:{test}_harness", io_harness=f"//{package}:{test}_io_harness"),
+    ]
+    if proved:
+        found.append(rule(at + ".dev", "_dev", "rattle_library", name, ["manual"], unproved=list(unproved), **own))
+        found.append(rule(at + ".tests.dev", "_dev", "rattle_library", name, ["manual"], unproved=list(unproved) + list(unproved_tests), **own))
+    for harness in (f"//{package}:{test}_harness", f"//{package}:{test}_io_harness"):
+        found.append(rule(harness, "_binary", "rattle_test", test, unproved=[], with_tests=harness + ".tests", proved=test_proved, proves_on_build=True))
+        found.append(rule(harness + ".tests", "_library", "rattle_test", test, ["manual"], unproved=[], proved=test_proved, proves_on_build=True))
+        found.append(rule(harness + "_files", "filegroup", "rattle_test", test))
+    return found
+
+
+def labels_of(rules, manual=False):
+    return [r["rule"]["name"] for r in rules if manual or "manual" not in next(a for a in r["rule"]["attribute"] if a["name"] == "tags").get("stringListValue", [])]
+
+
+def configured(label, kind):
+    return {"id": {"targetConfigured": {"label": label}}, "children": [{"targetCompleted": {"label": label, "configuration": {"id": "c1"}}}], "configured": {"targetKind": kind + " rule"}}
+
+
+def completed(label, success=True, groups=("default",)):
+    done = {"outputGroup": [{"name": g, "fileSets": [{"id": "0"}]} for g in groups]}
+    if success:
+        done["success"] = True
+    else:
+        done["failureDetail"] = {"message": "Checking the theorem of " + label + " failed: /home/someone/.cache/bz/sandbox/7/goal"}
+    return {"id": {"targetCompleted": {"label": label, "configuration": {"id": "c1"}}}, "completed": done}
+
+
+def summary(label, status="PASSED", cached=0):
+    return {"id": {"testSummary": {"label": label, "configuration": {"id": "c1"}}},
+            "testSummary": {"overallStatus": status, "totalRunCount": 1, "runCount": 1, "attemptCount": 1, "totalNumCached": cached}}
+
+
+def aborted(what, label, reason="USER_INTERRUPTED"):
+    return {"id": {what: {"label": label, "configuration": {"id": "c1"}}}, "aborted": {"reason": reason, "description": ""}}
+
+
+STARTED = {"id": {"started": {}}, "started": {"uuid": "u", "buildToolVersion": "9.3.1", "command": "test"}}
+
+
+def options(*effective):
+    return {"id": {"optionsParsed": {}}, "optionsParsed": {"cmdLine": ["--keep_going", *effective], "explicitCmdLine": list(effective)}}
+
+
+def finished(code=0, name="SUCCESS"):
+    return {"id": {"buildFinished": {}}, "finished": {"overallSuccess": code == 0, "exitCode": {"name": name, **({"code": code} if code else {})}}}
+
+
+METRICS = {"id": {"buildMetrics": {}}, "lastMessage": True,
+           "buildMetrics": {"actionSummary": {"actionsCreated": "40", "actionsExecuted": "12",
+                                              "runnerCount": [{"name": "total", "count": 12}, {"name": "disk cache hit", "count": 9}, {"name": "linux-sandbox", "count": 3}]}}}
+
+
+def events(rules, fail=(), fail_tests=(), opts=(), stop_before=None, exit_code=None):
+    """The build events of a `bazel test` of these rules, in the order Bazel 9.3.1 writes them."""
+    asked = labels_of(rules)
+    kinds = {r["rule"]["name"]: r["rule"]["ruleClass"] for r in rules}
+    out = [STARTED, options(*opts), {"id": {"pattern": {"pattern": ["//..."]}}, "children": [{"targetConfigured": {"label": l}} for l in asked], "expanded": {}}]
+    out += [configured(l, kinds[l]) for l in asked]
+    for label in asked:
+        if label == stop_before:
+            return out
+        out.append(completed(label, success=label not in fail))
+        if kinds[label].endswith("_test"):
+            status = "FAILED_TO_BUILD" if label in fail else "FAILED" if label in fail_tests else "PASSED"
+            out.append(summary(label, status))
+    code = exit_code if exit_code is not None else 1 if fail else 3 if fail_tests else 0
+    return out + [finished(code, {0: "SUCCESS", 1: "BUILD_FAILURE", 3: "TESTS_FAILED"}.get(code, "OTHER")), METRICS]
+
+
+class Module(unittest.TestCase):
+    """A made-up Bazel module in a git checkout, a Rattle checkout beside it, and the stand-in."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.top = os.path.realpath(self.dir.name)
+        self.repo = os.path.join(self.top, "exograph")
+        self.module = os.path.join(self.repo, "rattle")
+        self.rattle = os.path.join(self.top, "upstream", "rattle")
+        self.write(os.path.join(self.module, "MODULE.bazel"), 'module(name = "demo")\n')
+        self.write(os.path.join(self.module, ".bazelversion"), "9.3.1\n")
+        self.write(os.path.join(self.module, "rt", "check.py"), FAKE_CHECK)
+        self.write(os.path.join(self.rattle, "BUILD.bazel"), "")
+        self.write(os.path.join(self.rattle, "build", "rattle"), "the compiler\n")
+        self.write(os.path.join(self.top, "upstream", ".gitignore"), "rattle/build/\n")
+        self.commit(self.repo)
+        self.commit(os.path.join(self.top, "upstream"))
+        self.fake = os.path.join(self.top, "fake-bazel")
+        self.write(self.fake, FAKE_BAZEL)
+        os.chmod(self.fake, 0o755)
+        self.scenario_file = os.path.join(self.top, "scenario.json")
+        self.out = os.path.join(self.top, "report.json")
+        self.rules = crate("rt/crates/one", "one_rt") + crate("rust/crates/two", "two")
+        self.scenario = {"log": os.path.join(self.top, "bazel.log"), "ready": os.path.join(self.top, "ready"), "rattle": self.rattle,
+                         "requested": labels_of(self.rules, manual=True), "events": events(self.rules)}
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def write(self, path, text):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def git(self, folder, *args):
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com")
+        return subprocess.run(["git", "-C", folder, "-c", "commit.gpgsign=false", *args], check=True, capture_output=True, text=True, env=env).stdout.strip()
+
+    def commit(self, folder):
+        self.git(folder, "init", "-q")
+        self.git(folder, "add", "-A")
+        self.git(folder, "commit", "-q", "-m", "start")
+
+    def command(self, *args):
+        self.scenario["universe"] = "".join(json.dumps(r) + "\n" for r in self.rules)
+        with open(self.scenario_file, "w", encoding="utf-8") as f:
+            json.dump(self.scenario, f)
+        return [sys.executable, TOOL, "run", "--module", self.module, "--bazel", shlex.quote(self.fake), "--out", self.out, *args]
+
+    def env(self):
+        return dict(os.environ, FAKE_BAZEL=self.scenario_file)
+
+    def run_tool(self, *args):
+        done = subprocess.run(self.command(*args), capture_output=True, text=True, env=self.env(), timeout=120)
+        return done.returncode, done.stdout + done.stderr
+
+    def report(self):
+        return proof_report.load(self.out)
+
+    def show(self, *args):
+        done = subprocess.run([sys.executable, TOOL, "show", self.out, *args], capture_output=True, text=True, timeout=60)
+        return done.returncode, done.stdout + done.stderr
+
+    def target(self, label):
+        return next(t for t in self.report()["targets"] if t["label"] == label)
+
+    def bazel_calls(self):
+        with open(self.scenario["log"], encoding="utf-8") as f:
+            return [json.loads(line) for line in f]
+
+    def start_and_wait_for_hang(self, *args):
+        tool = subprocess.Popen(self.command(*args), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=self.env())
+        self.addCleanup(tool.stdout.close)
+        deadline = time.time() + 60
+        while not self.stand_in():
+            self.assertLess(time.time(), deadline, "the stand-in never reached its hang")
+            self.assertIsNone(tool.poll(), "the tool ended before the stand-in hung")
+            time.sleep(0.05)
+        return tool
+
+    def stand_in(self):
+        """The process id of the stand-in once it hangs, and 0 before."""
+        try:
+            with open(self.scenario["ready"], encoding="utf-8") as f:
+                return int(f.read() or 0)
+        except OSError:
+            return 0
+
+
+class CompleteRuns(Module):
+    def test_a_complete_run_of_a_fully_proved_module_is_all_clear(self):
+        code, said = self.run_tool()
+        self.assertEqual(code, 0, said)
+        self.assertIn("ALL CLEAR", said)
+        report = self.report()
+        self.assertEqual((report["state"], report["mode"], report["verdict"]["result"]), ("finished", "proved", "all clear"))
+        self.assertEqual(report["verdict"]["reasons"], [])
+        requested = [t for t in report["targets"] if t["requested"]]
+        self.assertEqual(sorted(t["label"] for t in requested), sorted(labels_of(self.rules)))
+        self.assertEqual({t["build"] for t in requested}, {"built"})
+        self.assertEqual([t["test"] for t in requested if t["role"] == "test"], ["passed", "passed"])
+        self.assertEqual(self.show()[0], 0)
+
+    def test_it_records_the_revisions_the_compiler_bazel_and_the_machine(self):
+        self.run_tool()
+        report = self.report()
+        self.assertEqual(report["source"]["exograph"]["revision"], self.git(self.repo, "rev-parse", "HEAD"))
+        self.assertEqual(report["source"]["exograph"]["dirty"], [])
+        self.assertEqual(report["source"]["rattle"]["revision"], self.git(self.rattle, "rev-parse", "HEAD"))
+        self.assertEqual(report["source"]["rattle"]["dirty"], [])
+        self.assertEqual(report["source"]["rattle"]["compiler_sha256"], hashlib.sha256(b"the compiler\n").hexdigest())
+        self.assertEqual(report["tools"], {"bazel": "9.3.1", "bazelversion_file": "9.3.1"})
+        self.assertEqual(report["build"]["bazel_version"], "9.3.1")
+        self.assertEqual(set(report["host"]), {"system", "machine", "avx2"})
+        self.assertEqual(report["build"]["actions"], {"executed": 12, "disk cache hit": 9, "linux-sandbox": 3})
+        self.assertEqual(report["rules_check"]["summary"], "2 native crates, 0 problems")
+        text = self.show()[1]
+        for expected in (report["source"]["exograph"]["revision"], report["source"]["rattle"]["revision"], report["source"]["rattle"]["compiler_sha256"], "9.3.1", report["id"]):
+            self.assertIn(expected, text)
+
+    def test_the_report_names_no_host_and_no_home_path(self):
+        home = os.path.join(self.top, "home")
+        os.makedirs(home)
+        self.scenario["events"] = events(self.rules, opts=[f"--disk_cache={home}/cache", f"--override_module=rattle={self.rattle}"])
+        done = subprocess.run(self.command(f"--bazel-flags=--disk_cache={home}/cache --override_module=rattle={self.rattle}"),
+                              capture_output=True, text=True, env=dict(self.env(), HOME=home), timeout=120)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        with open(self.out, encoding="utf-8") as f:
+            text = f.read()
+        for secret in (self.top, home, "/home/someone", os.uname().nodename):
+            self.assertNotIn(secret, text)
+        self.assertIn("--disk_cache=~/cache", self.report()["build"]["options"])
+        self.assertIn("--override_module=rattle=$RATTLE", self.report()["build"]["options"])
+
+    def test_bazel_gets_the_flags_and_the_query_only_those_that_choose_modules(self):
+        self.run_tool("--bazel-flags=--disk_cache=/c --override_module=rattle=/r", "--exclude", "//rust/crates/two/...", "//rt/...", "//rust/...")
+        calls = self.bazel_calls()
+        queries = [c for c in calls if "query" in c]
+        self.assertEqual(len(queries), 3)
+        for query in queries:
+            self.assertIn("--override_module=rattle=/r", query)
+            self.assertNotIn("--disk_cache=/c", query)
+        self.assertIn('kind(rule, set("//rt/..." "//rust/...") except set("//rust/crates/two/..."))', [q[-1] for q in queries])
+        test = next(c for c in calls if "test" in c)
+        self.assertEqual(test[:3], ["test", "--disk_cache=/c", "--override_module=rattle=/r"])
+        self.assertEqual(test[-4:], ["--", "//rt/...", "//rust/...", "-//rust/crates/two/..."])
+
+    def test_a_failed_target_and_a_failed_test_are_kept(self):
+        self.scenario["events"] = events(self.rules, fail=["//rt/crates/one:one_rt"], fail_tests=["//rust/crates/two:two_test"])
+        self.scenario["test_exit"] = 1
+        code, said = self.run_tool()
+        self.assertEqual(code, 1, said)
+        self.assertIn("FAILED", said)
+        self.assertNotIn("ALL CLEAR", said)
+        self.assertEqual(self.target("//rt/crates/one:one_rt")["build"], "failed")
+        self.assertIn("Checking the theorem", self.target("//rt/crates/one:one_rt")["build_detail"])
+        self.assertEqual((self.target("//rust/crates/two:two_test")["test"], self.target("//rust/crates/two:two_test")["test_status"]), ("failed", "FAILED"))
+        self.assertEqual(self.target("//rust/crates/two:two")["build"], "built")
+        self.assertIn("//rt/crates/one:one_rt", said)
+        self.assertIn("//rust/crates/two:two_test", said)
+
+    def test_a_target_bazel_never_reported_is_not_run_and_not_all_clear(self):
+        kept = [e for e in events(self.rules) if e["id"].get("targetCompleted", {}).get("label") != "//rust/crates/two:two"]
+        self.scenario["events"] = kept
+        code, said = self.run_tool()
+        self.assertEqual(code, 3, said)
+        self.assertIn("INCOMPLETE", said)
+        self.assertEqual(self.target("//rust/crates/two:two")["build"], "not run")
+
+    def test_proof_disabled_test_modules_and_harnesses_are_listed(self):
+        self.rules = crate("rt/crates/one", "one_rt") + crate("rust/crates/two", "two", unproved_tests=["tests", "reference_rows"], test_proved=False)
+        self.scenario["events"] = events(self.rules)
+        code, said = self.run_tool()
+        self.assertEqual(code, 4, said)
+        self.assertIn("PASSED WITH EXCEPTIONS", said)
+        self.assertNotIn("ALL CLEAR", said)
+        two = self.target("//rust/crates/two:two")
+        self.assertEqual(two["proving"], {"proved": True, "unproved_modules": [], "unproved_test_modules": ["tests", "reference_rows"], "proves_on_build": True})
+        self.assertEqual(self.target("//rust/crates/two:two_test")["harness_proved"], False)
+        self.assertEqual(self.target("//rt/crates/one:one_rt_test")["harness_proved"], True)
+        self.assertIn("tests, reference_rows", said)
+        self.assertIn("//rust/crates/two:two_test_harness", said)
+
+    def test_a_crate_with_proving_off_is_an_exception(self):
+        self.rules = crate("rt/crates/one", "one_rt", proved=False, test_proved=False) + crate("rust/crates/two", "two", unproved=["slow"])
+        self.scenario["events"] = events(self.rules)
+        code, said = self.run_tool()
+        self.assertEqual(code, 4, said)
+        self.assertEqual(self.target("//rt/crates/one:one_rt")["proving"]["proved"], False)
+        self.assertEqual(self.target("//rust/crates/two:two")["proving"]["unproved_modules"], ["slow"])
+        self.assertIn("proving is off", said)
+
+    def test_targets_left_out_are_listed_and_the_run_is_not_all_clear(self):
+        self.scenario["requested"] = labels_of(crate("rt/crates/one", "one_rt"), manual=True)
+        self.scenario["events"] = events(crate("rt/crates/one", "one_rt"))
+        code, said = self.run_tool("--exclude", "//rust/crates/two/...")
+        self.assertEqual(code, 4, said)
+        two = self.target("//rust/crates/two:two")
+        self.assertEqual((two["requested"], two["build"], two["left_out"]), (False, "not run", "outside the requested targets"))
+        self.assertEqual(self.report()["scope"], {"patterns": ["//..."], "exclude": ["//rust/crates/two/..."]})
+        self.assertIn("//rust/crates/two:two", said)
+
+    def test_a_crate_tagged_manual_is_left_out_but_the_derived_manual_rules_are_not_targets(self):
+        self.rules = crate("rt/crates/one", "one_rt") + crate("rust/crates/two", "two", tags=["manual"])
+        self.scenario["requested"] = labels_of(self.rules, manual=True)
+        self.scenario["events"] = events(self.rules)
+        code, said = self.run_tool()
+        self.assertEqual(code, 4, said)
+        self.assertEqual(self.target("//rust/crates/two:two")["left_out"], "tagged manual, which a wildcard skips")
+        listed = [t["label"] for t in self.report()["targets"]]
+        self.assertFalse([label for label in listed if label.endswith((".tests", ".dev"))])
+        self.assertEqual(self.report()["verdict"]["reasons"], ["1 target was left out of the run: //rust/crates/two:two"])
+
+    def test_uncommitted_changes_keep_a_run_from_all_clear(self):
+        self.write(os.path.join(self.module, "rt", "crates", "one", "src", "lib.rt"), "pub fn one() -> u32 { 1 }\n")
+        code, said = self.run_tool()
+        self.assertEqual(code, 4, said)
+        self.assertEqual(self.report()["source"]["exograph"]["dirty"], ["?? rattle/rt/crates/one/src/lib.rt"])
+        self.assertIn("uncommitted", said)
+
+    def test_what_bazel_and_the_report_leave_behind_is_not_a_change(self):
+        os.symlink(self.top, os.path.join(self.module, "bazel-bin"))
+        self.write(os.path.join(self.module, "MODULE.bazel.lock"), "{}\n")
+        self.out = os.path.join(self.module, "toolchain", "report.json")
+        os.makedirs(os.path.dirname(self.out))
+        code, said = self.run_tool()
+        self.assertEqual(code, 0, said)
+        self.assertEqual(self.report()["source"]["exograph"]["dirty"], [])
+
+    def test_a_rattle_checkout_without_git_or_compiler_is_said(self):
+        loose = os.path.join(self.top, "loose")
+        self.write(os.path.join(loose, "BUILD.bazel"), "")
+        self.scenario["rattle"] = loose
+        code, said = self.run_tool()
+        self.assertEqual(code, 4, said)
+        self.assertEqual(self.report()["source"]["rattle"], {"revision": None, "describe": None, "dirty": None, "compiler_sha256": None})
+        self.assertIn("revision of Rattle is unknown", said)
+        self.assertIn("compiler", said)
+
+    def test_options_that_narrow_the_run_are_exceptions(self):
+        for option in ("--output_groups=code", "--test_filter=one", "--build_tests_only", "--norun_validations", "--run_validations=false", "--test_tag_filters=-slow"):
+            with self.subTest(option=option):
+                self.scenario["events"] = events(self.rules, opts=[option])
+                code, said = self.run_tool()
+                self.assertEqual(code, 4, said)
+                self.assertIn(option, said)
+
+    def test_a_target_built_without_its_default_outputs_is_not_built(self):
+        changed = events(self.rules, opts=["--output_groups=code"])
+        for event in changed:
+            if event["id"].get("targetCompleted", {}).get("label") == "//rt/crates/one:one_rt":
+                event["completed"]["outputGroup"] = [{"name": "code"}]
+        self.scenario["events"] = changed
+        code, said = self.run_tool()
+        self.assertEqual(code, 3, said)
+        self.assertEqual(self.target("//rt/crates/one:one_rt")["build"], "not run")
+        self.assertIn("code", self.target("//rt/crates/one:one_rt")["build_detail"])
+
+    def test_a_failing_rules_check_fails_the_run(self):
+        self.write(os.path.join(self.module, "rt", "check.py"), "import sys\nprint('one: sets proved = False', file=sys.stderr)\nprint('2 native crates, 1 problems')\nsys.exit(1)\n")
+        self.git(self.repo, "commit", "-q", "-am", "break")
+        code, said = self.run_tool()
+        self.assertEqual(code, 1, said)
+        self.assertEqual(self.report()["rules_check"]["problems"], ["one: sets proved = False"])
+
+    def test_a_plan_bazel_cannot_give_is_never_all_clear(self):
+        self.scenario["universe_exit"] = 7
+        self.scenario["universe_error"] = "ERROR: no such package 'rt/crates/gone'\n"
+        self.rules = []
+        code, said = self.run_tool()
+        self.assertEqual(code, 3, said)
+        self.assertIn("no such package", self.report()["plan"]["error"])
+        self.assertNotIn("ALL CLEAR", said)
+
+    def test_a_target_the_plan_lacks_is_kept_and_the_run_is_incomplete(self):
+        extra = crate("rt/crates/three", "three_rt")
+        self.scenario["events"] = events(self.rules + extra)
+        code, said = self.run_tool()
+        self.assertEqual(code, 3, said)
+        self.assertEqual(self.target("//rt/crates/three:three_rt")["build"], "built")
+        self.assertEqual(self.target("//rt/crates/three:three_rt")["planned"], False)
+
+    def test_no_targets_is_not_all_clear(self):
+        self.rules = []
+        self.scenario["requested"] = []
+        code, said = self.run_tool()
+        self.assertEqual(code, 3, said)
+
+
+class InterruptedRuns(Module):
+    def interrupted_scenario(self):
+        """Bazel has built the first crate and hangs in the second; on SIGINT it says what it
+        dropped and ends with its exit code 8, as a real Bazel does."""
+        full = events(self.rules)
+        cut = events(self.rules, stop_before="//rust/crates/two:two")
+        self.scenario["events"] = cut + [None]
+        self.scenario["hang_at"] = len(cut)
+        left = [l for l in labels_of(self.rules) if not any(e["id"].get("targetCompleted", {}).get("label") == l for e in cut)]
+        self.scenario["on_interrupt"] = [aborted("targetCompleted", l) for l in left] + [finished(8, "INTERRUPTED"), METRICS]
+        return full, left
+
+    def test_an_interrupted_run_keeps_what_ran_and_what_did_not(self):
+        _, left = self.interrupted_scenario()
+        tool = self.start_and_wait_for_hang()
+        tool.send_signal(signal.SIGINT)
+        said = tool.communicate(timeout=60)[0]
+        self.assertEqual(tool.returncode, 3, said)
+        self.assertIn("INCOMPLETE", said)
+        self.assertNotIn("ALL CLEAR", said)
+        report = self.report()
+        self.assertEqual((report["state"], report["verdict"]["result"], report["build"]["exit"]), ("interrupted", "incomplete", 8))
+        self.assertEqual(self.target("//rt/crates/one:one_rt")["build"], "built")
+        self.assertEqual(self.target("//rt/crates/one:one_rt_test")["test"], "passed")
+        for label in left:
+            self.assertEqual(self.target(label)["build"], "not run", label)
+            self.assertIn(label, said)
+        self.assertEqual(self.target("//rust/crates/two:two_test")["test"], "not run")
+        self.assertEqual(self.show()[0], 3)
+
+    def test_sigterm_is_an_interruption_too(self):
+        self.interrupted_scenario()
+        tool = self.start_and_wait_for_hang()
+        tool.send_signal(signal.SIGTERM)
+        said = tool.communicate(timeout=60)[0]
+        self.assertEqual(tool.returncode, 3, said)
+        self.assertEqual(self.report()["state"], "interrupted")
+
+    def test_a_killed_run_leaves_a_report_that_says_it_did_not_end(self):
+        self.interrupted_scenario()
+        tool = self.start_and_wait_for_hang()
+        tool.kill()
+        os.kill(self.stand_in(), signal.SIGKILL)
+        tool.communicate(timeout=60)
+        report = self.report()
+        self.assertEqual((report["state"], report["verdict"]["result"]), ("running", "incomplete"))
+        self.assertEqual({t["build"] for t in report["targets"]}, {"not run"})
+        self.assertEqual(sorted(t["label"] for t in report["targets"] if t["requested"]), sorted(labels_of(self.rules)))
+        code, said = self.show()
+        self.assertEqual(code, 3, said)
+        self.assertIn("did not end", said)
+        self.assertNotIn("ALL CLEAR", said)
+
+    def test_a_bazel_that_dies_mid_stream_is_incomplete_even_if_every_target_was_seen(self):
+        full = events(self.rules)
+        self.scenario["events"] = full[:-2]
+        self.scenario["test_exit"] = 0
+        code, said = self.run_tool()
+        self.assertEqual(code, 3, said)
+        self.assertEqual(self.report()["build"]["stream_complete"], False)
+        self.assertIn("build events", said)
+
+    def test_a_torn_last_line_is_dropped_not_trusted(self):
+        cut = events(self.rules, stop_before="//rust/crates/two:two")
+        self.scenario["events"] = cut + [None]
+        self.scenario["hang_at"] = len(cut)
+        self.scenario["torn"] = json.dumps(completed("//rust/crates/two:two"))[:-9]
+        tool = self.start_and_wait_for_hang()
+        tool.send_signal(signal.SIGINT)
+        said = tool.communicate(timeout=60)[0]
+        self.assertEqual(tool.returncode, 3, said)
+        self.assertEqual(self.target("//rust/crates/two:two")["build"], "not run")
+
+    def test_an_interruption_before_bazel_starts_leaves_every_target_unrun(self):
+        self.scenario["events"] = [None]
+        self.scenario["hang_at"] = 0
+        tool = self.start_and_wait_for_hang()
+        tool.send_signal(signal.SIGINT)
+        said = tool.communicate(timeout=60)[0]
+        self.assertEqual(tool.returncode, 3, said)
+        self.assertEqual({t["build"] for t in self.report()["targets"]}, {"not run"})
+
+
+class CheckerRuns(Module):
+    def test_a_checker_run_is_never_all_clear_and_builds_nothing(self):
+        code, said = self.run_tool("--mode", "checker")
+        self.assertEqual(code, 5, said)
+        self.assertIn("CHECKED ONLY", said)
+        self.assertNotIn("ALL CLEAR", said)
+        report = self.report()
+        self.assertEqual((report["mode"], report["verdict"]["result"], report["build"]["ran"]), ("checker", "checked only", False))
+        self.assertEqual({t["build"] for t in report["targets"]}, {"not run"})
+        self.assertEqual(self.target("//rt/crates/one:one_rt")["checks"], {"//rt/crates/one:one_rt.dev": "passed", "//rt/crates/one:one_rt.tests.dev": "passed"})
+        self.assertFalse([c for c in self.bazel_calls() if "test" in c or "build" in c])
+        self.assertEqual(sum("run" in c for c in self.bazel_calls()), 4)
+
+    def test_a_failed_check_fails_and_an_interrupted_one_is_incomplete(self):
+        self.scenario["dev"] = {"//rt/crates/one:one_rt.tests.dev": 1}
+        code, said = self.run_tool("--mode", "checker")
+        self.assertEqual(code, 1, said)
+        self.assertEqual(self.target("//rt/crates/one:one_rt")["checks"]["//rt/crates/one:one_rt.tests.dev"], "failed")
+        self.scenario["dev"] = {}
+        self.scenario["hang_run"] = "//rust/crates/two:two.dev"
+        tool = self.start_and_wait_for_hang("--mode", "checker")
+        tool.send_signal(signal.SIGINT)
+        said = tool.communicate(timeout=60)[0]
+        self.assertEqual(tool.returncode, 3, said)
+        self.assertEqual(self.target("//rust/crates/two:two")["checks"], {"//rust/crates/two:two.dev": "not run", "//rust/crates/two:two.tests.dev": "not run"})
+        self.assertEqual(self.target("//rt/crates/one:one_rt")["checks"]["//rt/crates/one:one_rt.dev"], "passed")
+
+    def test_a_crate_with_proving_off_has_no_checker(self):
+        self.rules = crate("rt/crates/one", "one_rt", proved=False, test_proved=False)
+        self.scenario["requested"] = labels_of(self.rules, manual=True)
+        code, said = self.run_tool("--mode", "checker")
+        self.assertEqual(code, 5, said)
+        self.assertEqual(self.target("//rt/crates/one:one_rt")["checks"], {})
+
+
+class Judging(Module):
+    """No change to a complete, all-clear report may leave it all clear, except one that
+    makes no claim weaker."""
+
+    def complete(self):
+        code, said = self.run_tool()
+        self.assertEqual(code, 0, said)
+        return self.report()
+
+    def test_every_weakening_of_a_complete_report_loses_the_all_clear(self):
+        report = self.complete()
+        self.assertEqual(proof_report.judge(report)["result"], "all clear")
+
+        def first(role):
+            return next(i for i, t in enumerate(report["targets"]) if t["requested"] and t["role"] == role)
+
+        crate_at, test_at = first("crate"), first("test")
+        changes = {
+            "still running": lambda r: r.update(state="running"),
+            "interrupted": lambda r: r.update(state="interrupted"),
+            "an unknown state": lambda r: r.update(state="done"),
+            "checker mode": lambda r: r.update(mode="checker"),
+            "no end time": lambda r: r.update(ended=None),
+            "bazel did not run": lambda r: r["build"].update(ran=False),
+            "bazel exit 1": lambda r: r["build"].update(exit=1),
+            "bazel exit unknown": lambda r: r["build"].update(exit=None),
+            "bazel interrupted": lambda r: r["build"].update(exit=8),
+            "stream cut": lambda r: r["build"].update(stream_complete=False),
+            "narrowing option": lambda r: r["build"]["options"].append("--test_filter=x"),
+            "no plan": lambda r: r["plan"].update(ok=False),
+            "plan and bazel disagree": lambda r: r["plan"].update(not_expanded=["//x:y"]),
+            "rules check did not run": lambda r: r["rules_check"].update(ran=False),
+            "rules check failed": lambda r: r["rules_check"].update(exit=1),
+            "no targets": lambda r: r.update(targets=[]),
+            "a crate not run": lambda r: r["targets"][crate_at].update(build="not run"),
+            "a crate failed": lambda r: r["targets"][crate_at].update(build="failed"),
+            "a crate with an unknown outcome": lambda r: r["targets"][crate_at].update(build="fine"),
+            "a crate left out": lambda r: r["targets"][crate_at].update(requested=False, left_out="outside the requested targets"),
+            "a crate unplanned": lambda r: r["targets"][crate_at].update(planned=False),
+            "a crate unproved": lambda r: r["targets"][crate_at]["proving"].update(proved=False),
+            "a crate with unknown proving": lambda r: r["targets"][crate_at].update(proving=None),
+            "an unproved module": lambda r: r["targets"][crate_at]["proving"].update(unproved_modules=["m"]),
+            "an unproved test module": lambda r: r["targets"][crate_at]["proving"].update(unproved_test_modules=["tests"]),
+            "proofs not checked on build": lambda r: r["targets"][crate_at]["proving"].update(proves_on_build=False),
+            "a test not run": lambda r: r["targets"][test_at].update(test="not run"),
+            "a test failed": lambda r: r["targets"][test_at].update(test="failed"),
+            "a test with no result": lambda r: r["targets"][test_at].update(test=None),
+            "an unproved harness": lambda r: r["targets"][test_at].update(harness_proved=False),
+            "exograph revision unknown": lambda r: r["source"]["exograph"].update(revision=None),
+            "exograph dirty": lambda r: r["source"]["exograph"].update(dirty=[" M rattle/x"]),
+            "exograph dirt unknown": lambda r: r["source"]["exograph"].update(dirty=None),
+            "rattle revision unknown": lambda r: r["source"]["rattle"].update(revision=None),
+            "rattle dirty": lambda r: r["source"]["rattle"].update(dirty=["?? x"]),
+            "compiler unknown": lambda r: r["source"]["rattle"].update(compiler_sha256=None),
+            "scope narrowed": lambda r: r["scope"].update(patterns=["//rt/..."]),
+            "scope with exclusions": lambda r: r["scope"].update(exclude=["//rt/crates/one/..."]),
+            "bazel version unknown": lambda r: r["tools"].update(bazel=None),
+        }
+        for name, change in changes.items():
+            with self.subTest(change=name):
+                changed = copy.deepcopy(report)
+                change(changed)
+                judged = proof_report.judge(changed)
+                self.assertNotEqual(judged["result"], "all clear")
+                self.assertTrue(judged["reasons"])
+
+    def test_an_edited_report_is_refused(self):
+        report = self.complete()
+        with open(self.out, encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn('"build": "built"', text)
+        for edited in (text.replace(report["source"]["exograph"]["revision"], "0" * 40), text.replace('"state": "finished"', '"state": "running"'),
+                       text.replace('"schema": "exograph-rattle-proof-report/1"', '"schema": "exograph-rattle-proof-report/2"'), text[: len(text) // 2], "[]"):
+            with self.subTest(edited=edited[:40]):
+                with open(self.out, "w", encoding="utf-8") as f:
+                    f.write(edited)
+                with self.assertRaises(proof_report.Invalid):
+                    proof_report.load(self.out)
+                code, said = self.show()
+                self.assertEqual(code, 2, said)
+                self.assertNotIn("ALL CLEAR", said)
+
+    def test_a_stored_verdict_that_the_contents_do_not_give_is_refused(self):
+        self.scenario["events"] = events(self.rules, fail=["//rt/crates/one:one_rt"])
+        self.scenario["test_exit"] = 1
+        self.run_tool()
+        report = self.report()
+        report["verdict"] = {"result": "all clear", "reasons": []}
+        report["id"] = proof_report.identify(report)
+        with open(self.out, "w", encoding="utf-8") as f:
+            f.write(proof_report.dump(report))
+        with self.assertRaises(proof_report.Invalid):
+            proof_report.load(self.out)
+
+
+class Citing(Module):
+    """What the assurance table (rattle/assurance/) takes from a report: one target's evidence."""
+
+    def cite(self, *args):
+        done = subprocess.run([sys.executable, TOOL, "cite", self.out, *args], capture_output=True, text=True, timeout=60)
+        return done.returncode, done.stdout + done.stderr
+
+    def test_a_citation_gives_one_targets_evidence_with_the_revisions(self):
+        self.rules = crate("rt/crates/one", "one_rt") + crate("rust/crates/two", "two", unproved_tests=["tests"], test_proved=False)
+        self.scenario["events"] = events(self.rules)
+        self.run_tool()
+        code, said = self.cite("--json", "//rt/crates/one:one_rt", "//rt/crates/one:one_rt_test", "//rust/crates/two:two", "//rust/crates/two:two_test")
+        self.assertEqual(code, 0, said)
+        cited = json.loads(said)
+        report = self.report()
+        self.assertEqual((cited["report"], cited["schema"], cited["state"], cited["verdict"]), (report["id"], proof_report.SCHEMA, "finished", "passed with exceptions"))
+        self.assertEqual(cited["exograph"], report["source"]["exograph"]["revision"])
+        self.assertEqual(cited["rattle"], report["source"]["rattle"]["revision"])
+        by_label = {c["label"]: c for c in cited["citations"]}
+        self.assertEqual(by_label["//rt/crates/one:one_rt"]["evidence"], "proved")
+        self.assertEqual(by_label["//rt/crates/one:one_rt_test"]["evidence"], "tests passed")
+        self.assertEqual(by_label["//rust/crates/two:two"]["evidence"], "proved")
+        self.assertEqual(by_label["//rust/crates/two:two"]["unproved_test_modules"], ["tests"])
+        self.assertEqual(by_label["//rust/crates/two:two_test"]["evidence"], "tests passed, harness unproved")
+
+    def test_a_citation_of_anything_unbacked_fails(self):
+        self.scenario["requested"] = labels_of(crate("rt/crates/one", "one_rt"), manual=True)
+        self.scenario["events"] = events(crate("rt/crates/one", "one_rt"), fail=["//rt/crates/one:one_rt", "//rt/crates/one:one_rt_test"])
+        self.scenario["test_exit"] = 1
+        self.run_tool("//rt/crates/one/...")
+        for label, evidence in (("//rt/crates/one:one_rt", "failed"), ("//rust/crates/two:two", "not run"), ("//rust/crates/nine:nine", "not in the report"),
+                                ("//rt/crates/one:one_rt_test", "failed")):
+            with self.subTest(label=label):
+                code, said = self.cite(label)
+                self.assertEqual(code, 1, said)
+                self.assertIn(f"{label}: {evidence}", said)
+
+    def test_a_checker_run_backs_no_citation(self):
+        self.run_tool("--mode", "checker")
+        code, said = self.cite("//rt/crates/one:one_rt")
+        self.assertEqual(code, 1, said)
+        self.assertIn("//rt/crates/one:one_rt: checked only", said)
+
+    def test_a_crate_built_with_proving_off_is_not_proved(self):
+        self.rules = crate("rt/crates/one", "one_rt", proved=False, test_proved=False)
+        self.scenario["requested"] = labels_of(self.rules, manual=True)
+        self.scenario["events"] = events(self.rules)
+        self.run_tool()
+        code, said = self.cite("//rt/crates/one:one_rt")
+        self.assertEqual(code, 1, said)
+        self.assertIn("//rt/crates/one:one_rt: built, not proved", said)
+
+
+class Events(unittest.TestCase):
+    def read(self, listed, torn=""):
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as f:
+            f.write("".join(json.dumps(e) + "\n" for e in listed) + torn)
+        self.addCleanup(os.remove, f.name)
+        return proof_report.read_events(f.name)
+
+    def test_a_missing_file_is_an_empty_incomplete_stream(self):
+        read = proof_report.read_events(os.path.join(tempfile.gettempdir(), "no-such-events.json"))
+        self.assertEqual((read["complete"], read["targets"], read["exit"]), (False, {}, None))
+
+    def test_abort_reasons_that_are_failures(self):
+        read = self.read([aborted("targetCompleted", "//a:a", "ANALYSIS_FAILURE"), aborted("targetConfigured", "//a:b", "LOADING_FAILURE"),
+                          aborted("targetCompleted", "//a:c", "SKIPPED"), aborted("testSummary", "//a:c_test", "USER_INTERRUPTED")])
+        self.assertEqual(read["targets"]["//a:a"]["build"], "failed")
+        self.assertEqual(read["targets"]["//a:b"]["build"], "failed")
+        self.assertEqual((read["targets"]["//a:c"]["build"], read["targets"]["//a:c"]["build_detail"]), ("not run", "SKIPPED"))
+        self.assertEqual(read["targets"]["//a:c_test"]["test"], "not run")
+
+    def test_one_failed_configuration_fails_the_target(self):
+        other = completed("//a:a")
+        other["id"]["targetCompleted"]["configuration"]["id"] = "c2"
+        for order in ([completed("//a:a", success=False), other], [other, completed("//a:a", success=False)]):
+            self.assertEqual(self.read(order)["targets"]["//a:a"]["build"], "failed")
+
+    def test_test_statuses(self):
+        for status, outcome in (("PASSED", "passed"), ("FLAKY", "failed"), ("TIMEOUT", "failed"), ("FAILED", "failed"), ("INCOMPLETE", "failed"),
+                                ("REMOTE_FAILURE", "failed"), ("FAILED_TO_BUILD", "failed"), ("TOOL_HALTED_BEFORE_TESTING", "not run"), ("NO_STATUS", "not run"),
+                                ("SOMETHING_NEW", "failed")):
+            with self.subTest(status=status):
+                self.assertEqual(self.read([summary("//a:a_test", status)])["targets"]["//a:a_test"]["test"], outcome)
+
+    def test_a_line_that_is_not_an_event_marks_the_stream(self):
+        read = self.read([STARTED, completed("//a:a")], torn='{"id": {"targetCompleted": {"label": "//a:b"')
+        self.assertEqual((read["torn"], sorted(read["targets"])), (1, ["//a:a"]))
+
+
+class ThisRepository(unittest.TestCase):
+    def test_the_documented_format_names_every_field_the_tool_writes(self):
+        with open(os.path.join(HERE, "REPORT.md"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn(proof_report.SCHEMA, text)
+        for word in (*proof_report.FIELDS, *proof_report.TARGET_FIELDS, *proof_report.RESULTS, *proof_report.EVIDENCE):
+            self.assertIn(f"`{word}`", text, word)
+
+    def test_the_recorded_runs_still_load_and_say_what_the_document_says(self):
+        runs = os.path.join(HERE, "runs")
+        expected = {"complete.json": ("finished", "passed with exceptions"), "interrupted.json": ("interrupted", "incomplete")}
+        self.assertEqual(sorted(n for n in os.listdir(runs) if n.endswith(".json")), sorted(expected))
+        for name, (state, result) in expected.items():
+            with self.subTest(name=name):
+                report = proof_report.load(os.path.join(runs, name))
+                self.assertEqual((report["state"], report["verdict"]["result"]), (state, result))
+                with open(os.path.join(runs, name[: -len("json")] + "txt"), encoding="utf-8") as f:
+                    self.assertEqual(f.read(), proof_report.render(report))
+                with open(os.path.join(runs, name), encoding="utf-8") as f:
+                    text = f.read()
+                self.assertNotIn("/home/", text)
+                self.assertNotIn("/Users/", text)
+
+
+if __name__ == "__main__":
+    unittest.main()
