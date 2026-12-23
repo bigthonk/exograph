@@ -836,20 +836,29 @@ fn differential_repo_ids()
         assert!(is_local_path(url) == exo_config::is_local_path(url));
         assert!(is_agent_name(url) == exo_config::is_agent_name(url));
     }
-    // The one message that quotes the id it was given.
-    let ids = ["", "a\nb", "a\\b", "a//b", "a/-rf", "a\u{200b}", "a\"b/\u{e9}", "a/./b", "git@h:x/y", "example.test/a"];
-    let mut refused = 0;
-    for id in ids {
+    // The one message that quotes an id also when it is unusable.
+    let ids = [
+        ("", false),
+        ("a\nb", false),
+        ("a\\b", false),
+        ("a//b", false),
+        ("a/-rf", false),
+        ("a/./b", false),
+        ("a\u{200b}", true),
+        ("a\"b/\u{e9}", true),
+        ("git@h:x/y", true),
+        ("example.test/a", true),
+    ];
+    for (id, usable) in ids {
         match (validate_repo_id(id), exo_config::validate_repo_id(id)) {
-            (Ok(()), Ok(())) => {}
+            (Ok(()), Ok(())) => assert!(usable, "{id:?} is accepted"),
             (Err(a), Err(b)) => {
-                assert!(a.message() == b.to_string());
-                refused += 1;
+                assert!(a.message() == b.to_string(), "{id:?}");
+                assert!(!usable, "{id:?} is refused");
             }
-            _ => assert!(false, "validate_repo_id disagreed"),
+            _ => assert!(false, "validate_repo_id disagreed on {id:?}"),
         }
     }
-    assert!(refused == 6);
 }
 
 /// What is said of a `[[repo]]` table that is refused: its place in the file, or an id

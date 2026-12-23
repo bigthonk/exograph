@@ -11,7 +11,7 @@ Dependencies: the native `//rt/crates/exo_access:exo_access_rt` and
 use `test_deps` on `//rust/crates/exo_config` and the Rust crates its arguments need.
 
 The crate is 6,999 lines of code (unit tests inside source files counted as code)
-besides the tests in `src/tests.rt` (1,319), the differential tests (954) and the
+besides the tests in `src/tests.rt` (1,319), the differential tests (963) and the
 corpus (1,287). The specs are 832 lines and the proofs 5,552. A later
 split that keeps each piece near a thousand lines is the TOML reader (`lexer`,
 `strings`, `scalar`, `datetime`, `events`, `document`, `value`, `error`) apart from
@@ -345,22 +345,23 @@ for x86-64 and aarch64, through `OpenOptionsExt::custom_flags`; mips, sparc, alp
 and parisc number it otherwise, and a program built for one would wait at a pipe)
 and refuses what is not a regular file, as the twin does (its NOTES.md, difference
 8): a server reads the file again while it runs, and a named pipe put in its place
-would hold every session. It has no
-contract. `differential_read` compares it and `load` with the twin on a file, a
-missing file, a directory and bytes that are not UTF-8. A native test cannot make a
-pipe (it cannot start `mkfifo`), so the pipe is tested on the program: the case
-`config-is-a-pipe` of `//rt/crates/exograph:exograph_rt_vs_rust` runs the native
-`exograph` and the twin's on a root whose `exograph.toml` is a named pipe, under
-`timeout`, and requires each to say `it is not a regular file` and exit 1, for
-`credential list`, `call`, `sync` and `serve`. The twin's `tests/read.rs` does the
-same for the crate under cargo.
+would hold every session. It has no contract. `differential_read` compares it and
+`load` with the twin on a file, a missing file, a directory and bytes that are not
+UTF-8. A native test cannot make a pipe (it cannot start `mkfifo`), so the pipe is
+tested on the program: the case `config-is-a-pipe` of
+`//rt/crates/exograph:exograph_rt_vs_rust` runs the native `exograph` and the twin's
+on a root whose `exograph.toml` is a named pipe, under `timeout`, and requires each
+to say `it is not a regular file` and exit 1, for `credential list`, `call`, `sync`
+and `serve`. The twin's `tests/read.rs` calls `Config::read` and `Config::load` on
+such a root under cargo.
 
 What a refused `[[repo]]` table is called follows the twin too: an `id` the owner
 wrote, else `[[repo]] table N of the file`, and never the URL or an id made from
 it. An id the owner wrote is shown as written when it is usable, also where they
 wrote an scp-like URL there (`git@h:x/y` passes for an id; a URL with `://` has an
-empty segment and does not). `table_name`, `table_id`, `bad_table` and `unusable_id` are total; `N` is the
-number of entries read so far plus one, since every table before it left one.
+empty segment and does not). `table_name`, `table_id`, `bad_table` and `unusable_id`
+are total; `N` is the number of entries read so far plus one, since every table
+before it left one.
 That none of these messages holds the URL is tested (`differential_repo_tables`,
 and the cases in `repository_ids_from_urls`), not proved. It is a claim about what
 `Config::parse` says of a table's id and its refs. A message that begins
