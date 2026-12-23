@@ -34,7 +34,8 @@ export const PROBLEMS = {
   'list-unreadable': 'the suite does not say which tests it holds',
   'not-in-matrix': 'tests of the suite that ui/e2e/parity.json lacks',
   'not-in-suite': 'ui/e2e/parity.json names a test the suite does not hold',
-  'setup-failed': 'the binary does not serve the whole UI in this mode',
+  'setup-failed':
+    'the check before the journeys of this mode did not pass: of the browser, the build of the UI and what the binary serves (raw.log says which)',
   'no-report': 'the browser journeys left no report',
   'browser-error': 'errors of Playwright outside a journey',
   'browser-exit': 'Playwright ended in a way no journey explains',

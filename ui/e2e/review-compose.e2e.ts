@@ -13,10 +13,10 @@ import {
   issue,
   makeFixtureRoot,
   removeRoot,
-  startHosted,
+  startForAgent,
   startUi,
 } from './support/exograph.ts';
-import type { Server, UiServer } from './support/exograph.ts';
+import type { UiServer } from './support/exograph.ts';
 import { AI_LINES, DEFECT, HANDBOOK } from './support/vaults.ts';
 import { expect, open, test } from './support/test.ts';
 
@@ -426,11 +426,11 @@ test.describe('the write rule on the server', () => {
   test('refuses a write the UI must never make: another provenance, or an agent', async () => {
     const root = makeFixtureRoot('refuse', { atlasNotes: 3 });
     const before = vaultDigest(root);
-    const servers: Server[] = [];
+    const servers: { stop(): Promise<void> }[] = [];
     try {
       const alice = await startUi(root, 'person:alice');
       servers.push(alice);
-      const hosted = await startHosted(root);
+      const hosted = await startForAgent(root, alice);
       servers.push(hosted);
       const guess = {
         vault: 'person/alice',

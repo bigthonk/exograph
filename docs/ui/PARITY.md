@@ -15,6 +15,9 @@ npm run parity -- --binary "$(command -v exograph)"  # an installed build of the
 npm run parity -- --original                        # the original, built here from HEAD
 ```
 
+The original is the reference on x86-64 Linux with glibc only; on another platform its run
+ends as an unknown target.
+
 | Option | Does |
 |---|---|
 | `--revision <commit>` | The commit the binary must be built from. Default: `HEAD` of the checkout. Its UI still has to be the one this checkout builds |

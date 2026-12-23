@@ -59,8 +59,9 @@ export function namedByPage(html: string): string[] {
       if (name === 'src' || name === 'poster' || name === 'data') names.push(value);
       if (name === 'href' && !['a', 'area', 'base'].includes(element.localName)) names.push(value);
       if (name === 'srcset' || name === 'imagesrcset') {
-        for (const candidate of value.split(/,\s+/))
-          names.push(candidate.trim().split(/\s+/)[0] ?? '');
+        // Each candidate is a URL, which may hold commas but does not end in one, and
+        // what follows it up to the next comma.
+        for (const [, url = ''] of value.matchAll(/[\s,]*(\S*[^\s,])[^,]*/g)) names.push(url);
       }
     }
   }

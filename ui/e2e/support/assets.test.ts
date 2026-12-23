@@ -121,6 +121,18 @@ describe('the built UI', () => {
     expect(() => {
       expectWholeBuild(dist, rest);
     }).not.toThrow();
+    for (const [set, urls] of [
+      ['/a.png 1x,/b.png 2x', ['/a.png', '/b.png']],
+      ['/a.png, /b.png 2x,', ['/a.png', '/b.png']],
+      [
+        ' data:image/png;base64,eA== 1x,/b.png?v=1,2 2x',
+        ['data:image/png;base64,eA==', '/b.png?v=1,2'],
+      ],
+      ['/a.png', ['/a.png']],
+      ['', []],
+    ] as const) {
+      expect(namedByPage(`<img srcset="${set}">`), set).toEqual(urls);
+    }
     const css = join(dist, 'assets', 'odd.css');
     writeFileSync(css, "a { background: url('../large.PNG') } b { background: url(small.png) }");
     expect(() => {
