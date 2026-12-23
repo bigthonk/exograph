@@ -81,6 +81,11 @@
    "kind": "deliberate",
    "what": "Help includes the offline demo added after legacy-rust-final and clarifies which commands use the default root. The tag rejects demo as unknown. The rewrite can run it without a Git executable because note_append initializes the vault in process. The help fixture covers usage and exograph/tests/demo.rs checks the command."
   },
+  "exo_config/8": {
+   "kind": "deliberate",
+   "what": "A refused [[repo]] table is named by an id its owner wrote or by its place in the file, and no message quotes its URL or an id made from it, which can hold a secret. exograph.toml is opened without waiting, and only a regular file is read. The original does both since #339, after legacy-rust-final.",
+   "not_recorded": "No fixture has a [[repo]] table that is refused, or a pipe in place of the file. exo_config's reference cases hold the eleven messages as the original built from main gives them, and its tests/read.rs has the pipe."
+  },
   "exo_mcp/1": {
    "kind": "deliberate",
    "what": "Calls on one session run one at a time, and there is no session_busy.",

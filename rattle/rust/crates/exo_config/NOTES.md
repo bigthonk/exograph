@@ -8,8 +8,7 @@ side that `exograph init` uses. Ported from the reference's `src/store/config.rs
 
 ## State
 
-Done and tested: 40 tests pass under cargo with no warning. Not built with Bazel here
-(no Rattle toolchain on this machine); `BUILD.bazel` follows the siblings'. `specs/` and
+Done and tested: 41 unit tests and `tests/read.rs` pass under cargo with no warning. `specs/` and
 `proofs/` are empty.
 
 ## What it reads
@@ -97,6 +96,12 @@ TOML-only run of 1,250,558 documents also had none.
 answers (written by the harness's `record` mode); `the_reference_cases` replays them, so
 the agreement is checked without the harness.
 
+Eleven of its typed answers, all about a refused `[[repo]]` table, are no longer the
+tag's: they are what the original says since #339 (difference 8). On 2026-12-23 each of
+the file's 225 refusals was asked again of the original built from `main`, as `exograph
+credential list` on a root with that document; those eleven were the only ones that had
+changed, and the file holds the new text.
+
 ## Layout: several crates in one
 
 About 5,100 lines without tests, where the conventions ask for about 1,000. It splits
@@ -115,6 +120,7 @@ along the passes, each depending only on those above it:
 ```
 parse_toml(&str) -> Result<Table, TomlError>          // TomlError::{message, span, line_column, render}
 Config::load(root_dir) / Config::parse(text) -> exo_access::Result<Config>
+Config::read(root_dir) -> exo_access::Result<String>   // the file's text; load is parse(read)
 Config { principal, max_text_bytes, poll_seconds, commit_seconds, repos, people, agents, legacy, org }
 Config::{teams, teams_of, is_member, repo, write_config() -> exo_write::Config}
 RepoConfig { id, url, refs }::clone_url(root_dir)   PersonConfig { teams }
@@ -137,13 +143,29 @@ init::{NewRoot{organisation, person, agents, repos}::config_text, toml_string, r
 6. A datetime is kept as a validated value only; nothing in the config is a datetime.
 7. `default_root_from` is public, so the default root can be tested without the
    environment.
+8. **What is said of a refused `[[repo]]` table is the original's since #339, not the
+   tag's.** The message names the table by an `id` the owner wrote (`repository
+   "acme/pay": ...`), else by its place (`[[repo]] table 2 of the file: ...`), and never
+   quotes the URL or an id made from it: either can hold a password or a token, and
+   `status` and logs show these messages. The tag said `repository id "h/a/b" is
+   configured twice` and `cannot derive a repository id from "<url>": ...`.
+   `repo_id_from_url` by itself says `cannot derive a repository id from its url: ...`;
+   `validate_repo_id` still quotes the id it was given. `Config::load` reads through
+   `Config::read`, which opens without waiting and refuses what is not a regular file
+   (`read <path>: it is not a regular file`), where the tag would wait at a named pipe
+   for a writer. `tests/read.rs` (cargo only: it starts `mkfifo`) checks the pipe.
 
 ## std APIs
 
 `BTreeMap`, `String`/`str`/`char` methods, `i64`/`u64`/`i128`/`u128` `from_str_radix`
 and `FromStr`, `f64` `FromStr` and `Display`, `fs::{read_to_string, create_dir_all,
 OpenOptions with create_new, canonicalize}`, `env::{var, var_os, home_dir}`, `Path`.
-Each was found in Rattle's library. `%` is used rather than `is_multiple_of` (which
+Each was found in Rattle's library. So were those of `Config::read`: `OpenOptions::read`,
+`os::unix::fs::OpenOptionsExt::custom_flags` (`library/std/src/fs/options.rt`),
+`File::metadata`, `Metadata::is_file`, `io::Read::read_to_string`, `io::Error::other`
+and `env::consts::OS`. Neither std names `O_NONBLOCK`, so `open_nonblocking` picks the
+number by `OS` at run time: 0o4000 on Linux and Android, 4 elsewhere (macOS and the
+BSDs). It is behind `#[cfg(unix)]`, which the dialect takes as true. `%` is used rather than `is_multiple_of` (which
 exists too, `library/core/src/num/unsigned/dividing.rt:143`). `Debug for str` (`{:?}`),
 once listed here as not found, exists as `impl Debug for &str`
 (`library/std/src/fmt.rt:330`; corrected 2026-12-19).

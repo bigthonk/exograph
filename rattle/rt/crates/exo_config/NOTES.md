@@ -10,8 +10,8 @@ Dependencies: the native `//rt/crates/exo_access:exo_access_rt` and
 `exo_vault_rt`. No Rust crate is a dependency of the library. The differential tests
 use `test_deps` on `//rust/crates/exo_config` and the Rust crates its arguments need.
 
-The crate is 6,925 lines of code (unit tests inside source files counted as code)
-besides the tests in `src/tests.rt` (1,174), the differential tests (839) and the
+The crate is 6,997 lines of code (unit tests inside source files counted as code)
+besides the tests in `src/tests.rt` (1,234), the differential tests (916) and the
 corpus (1,287). The specs are 832 lines and the proofs 5,552. A later
 split that keeps each piece near a thousand lines is the TOML reader (`lexer`,
 `strings`, `scalar`, `datetime`, `events`, `document`, `value`, `error`) apart from
@@ -22,9 +22,9 @@ the typed config (`raw`, `plain`, `config`, `init`).
 `bazel build //rt/crates/exo_config:exo_config_rt` proves the library theorem and
 the tests theorem. No goal uses `proved = False`.
 
-- **Totality.** The crate is `#![total]`, and 229 of its 234 functions outside
+- **Totality.** The crate is `#![total]`, and 232 of its 239 functions outside
   the tests are total: they end, do no IO, and discharge every index, slice, cast
-  and overflow. The five `#[partial]` ones do IO (see "Not total"). Loops have
+  and overflow. The seven `#[partial]` ones do IO (see "Not total"). Loops have
   invariants and measures in `proofs/Invariants.antt`. Recursion of `on_array` and
   `on_inline_table` uses the size `4294967296 - depth`; `descend_path` and
   `descend_inline` recurse on the length of the path; the readers of the value
@@ -330,12 +330,29 @@ hand-built trees at 6,640 and 6,641 levels.
 
 ## Not total
 
-Five functions do IO and stay `#[partial]` and `#[unconfined]`: `Config::load`
-(reads the file) and, in `init`, `default_root` and `login_name` (read the
+Seven functions do IO and stay `#[partial]` and `#[unconfined]`: `Config::load`
+and `Config::read` (read the file; `read_failed` words its failure with the path)
+and, in `init`, `default_root` and `login_name` (read the
 environment), `repo_url` (canonicalises a path and looks for `.git`) and
 `write_config` (writes the file). Each passes what it read to a total function:
 `Config::parse`, `default_root_from`, `name_from_login`, and the path checks. The
 unit tests, the differential tests and `cases::cases` are `#[partial]` too.
+
+`Config::read` opens `exograph.toml` without waiting (`O_NONBLOCK`, 2048 on Linux,
+through `OpenOptionsExt::custom_flags`) and refuses what is not a regular file, as
+the twin does (its NOTES.md, difference 8): a server reads the file again while it
+runs, and a named pipe put in its place would hold every session. It has no
+contract. `differential_read` compares it and `load` with the twin on a file, a
+missing file, a directory and bytes that are not UTF-8; the pipe itself is tested
+in the twin's `tests/read.rs`, since a native test cannot start `mkfifo`.
+
+What a refused `[[repo]]` table is called follows the twin too: an `id` the owner
+wrote, else `[[repo]] table N of the file`, and never the URL or an id made from
+it. `table_name`, `table_id`, `bad_table` and `unusable_id` are total; `N` is the
+number of entries read so far plus one, since every table before it left one.
+That no message holds the URL is tested (`differential_repo_tables`, and the
+cases in `repository_ids_from_urls`), not proved. `from_table` still proves the
+ids unique: `proofs/Repos.antt` takes the id from `table_id`'s `Ok`.
 
 `Config` and `AgentConfig` do not derive `Clone`: `Org` and `Identity` from
 `exo_access_rt` have none. `Config::write_config` therefore builds the org again
