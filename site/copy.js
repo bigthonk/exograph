@@ -1,3 +1,10 @@
+// A local directory opens a file listing instead of serving its index page.
+if (location.protocol === "file:") {
+  for (const link of document.querySelectorAll('a[href="demo/"], a[href="./"]')) {
+    link.href += "index.html";
+  }
+}
+
 // Adds a Copy button to each command. Without this script the commands are still there to
 // select. It reads the page and writes the clipboard; it makes no request.
 for (const pre of document.querySelectorAll("#install pre")) {

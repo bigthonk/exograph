@@ -5,23 +5,59 @@ import { createRequire } from 'node:module';
 import { test } from 'node:test';
 
 const require = createRequire(new URL('../../ui/package.json', import.meta.url));
-const { chromium } = require('@playwright/test');
+const { chromium, expect } = require('@playwright/test');
 const { default: AxeBuilder } = require('@axe-core/playwright');
 const demo = new URL('index.html', import.meta.url);
+const home = new URL('../index.html', demo);
+const assets = new Set([
+  'index.html', 'demo.css', 'demo.js', 'replay.js',
+  '../index.html', '../style.css', '../favicon.svg', '../copy.js',
+].map(file => new URL(file, demo).href));
 
-for (const [width, height] of [[375, 812], [1280, 800]]) {
-  test(`offline handoff at ${width}px`, { timeout: 60_000 }, async t => {
+async function identity(page) {
+  const mark = page.locator('header img');
+  assert.ok(await mark.isVisible());
+  assert.ok(await mark.evaluate(img => img.naturalWidth > 0));
+  return page.evaluate(() => ({
+    mark: document.querySelector('header img').src,
+    header: getComputedStyle(document.querySelector('header')).backgroundColor,
+    background: getComputedStyle(document.body).backgroundColor,
+    action: getComputedStyle(document.querySelector('main .button')).backgroundColor,
+    font: getComputedStyle(document.querySelector('h1')).fontFamily,
+    weight: getComputedStyle(document.querySelector('h1')).fontWeight,
+  }));
+}
+
+for (const [width, height, colorScheme] of [
+  [375, 812, 'light'], [390, 844, 'dark'], [1280, 800, 'light'], [1280, 800, 'dark'],
+]) {
+  test(`offline handoff at ${width}px in ${colorScheme} mode`, { timeout: 60_000 }, async t => {
     const browser = await chromium.launch();
     t.after(() => browser.close());
-    const context = await browser.newContext({ viewport: { width, height }, offline: true });
+    const context = await browser.newContext({ viewport: { width, height }, colorScheme, offline: true });
     const page = await context.newPage();
     page.setDefaultTimeout(3000);
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
     page.on('request', r => {
-      if (!r.url().startsWith(new URL('.', demo).href)) errors.push(r.url());
+      if (!assets.has(r.url())) errors.push(r.url());
     });
     await page.goto(demo.href);
+    const homeLink = page.getByRole('link', { name: 'Exograph', exact: true });
+    assert.ok(await homeLink.isVisible());
+    const brand = await identity(page);
+    await homeLink.click();
+    assert.equal(page.url(), home.href);
+    assert.deepEqual(brand, await identity(page));
+    await homeLink.click();
+    assert.equal(page.url(), home.href);
+    const tryDemo = page.getByRole('link', { name: 'Try it in your browser' });
+    await expect(tryDemo).toHaveCount(3); // Hero, install section and footer.
+    for (const link of await tryDemo.all()) {
+      assert.equal(await link.evaluate(a => a.href), demo.href);
+    }
+    await tryDemo.first().click();
+    assert.equal(page.url(), demo.href);
     const button = name => page.getByRole('button', { name });
     const answer = page.locator('#answer');
     const evidence = page.locator('#evidence');
@@ -65,7 +101,7 @@ for (const [width, height] of [[375, 812], [1280, 800]]) {
     assert.match(await answer.innerText(), /Friday/);
     const install = page.getByRole('link', { name: /install exograph/i });
     assert.ok(await install.isVisible());
-    assert.equal(await install.getAttribute('href'), 'https://github.com/bigthonk/exograph#install');
+    assert.equal(await install.evaluate(link => link.href), home.href + '#install');
     await button('Scout').click();
     assert.ok(await install.isHidden());
     await button(/before correction/i).click();
@@ -92,9 +128,27 @@ for (const [width, height] of [[375, 812], [1280, 800]]) {
     assert.equal(await page.evaluate(() => document.activeElement.id), 'day');
     assert.match(await answer.innerText(), /Friday/);
     assert.ok(await install.isVisible());
+    await install.click();
+    assert.equal(page.url(), home.href + '#install');
+    assert.ok(await page.locator('section#install').isVisible());
+    await expect(page.locator('section#install h2')).toBeInViewport();
     assert.deepEqual(errors, []);
   });
 }
+
+test('the launch day stays legible as the viewport narrows', async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ offline: true, viewport: { width: 640, height: 800 } });
+  await page.goto(demo.href);
+  const day = page.locator('#day');
+  const size = () => day.evaluate(el => getComputedStyle(el).fontSize);
+  const initial = await size();
+  // At 200% browser zoom a 640px window has a 320 CSS pixel viewport.
+  await page.setViewportSize({ width: 320, height: 400 });
+  assert.equal(await size(), initial);
+  assert.ok(await day.evaluate(el => el.scrollWidth <= el.clientWidth));
+});
 
 test('an incomplete copy shows recovery instructions', async t => {
   const browser = await chromium.launch();
