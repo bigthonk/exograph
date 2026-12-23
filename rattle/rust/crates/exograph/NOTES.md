@@ -46,6 +46,15 @@ their files change. `status` fills `lag_seconds` from what the checks and fetche
 `exograph sync` is refused while a server holds the lease, as the reference's is. See
 `exo_tools/NOTES.md`, "The indexer".
 
+## The commit in the binary
+
+With the feature `revision`, `src/main.rs` writes `exograph-revision=<commit>;` into the
+program, from `EXOGRAPH_REVISION` at build time; without the variable the build fails. No
+command prints it, so the output stays the reference's. `ui/scripts/parity.mjs` reads it
+from the file (`docs/ui/PARITY.md`). Off by default, and Bazel builds without it.
+`tests/revision.rs` checks it: `EXOGRAPH_REVISION=$(git rev-parse HEAD) cargo test -p
+exograph --features revision`.
+
 ## Not done
 
 - `BUILD.bazel` was written by analogy with the sibling crates and has not been built

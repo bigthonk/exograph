@@ -8,7 +8,14 @@
 import type { Locator, Page } from '@playwright/test';
 
 import { authorRecord, noteLines, stampOf, vaultDigest, writeLog } from './support/disk.ts';
-import { issue, makeFixtureRoot, removeRoot, startHosted, startUi } from './support/exograph.ts';
+import {
+  identityTrust,
+  issue,
+  makeFixtureRoot,
+  removeRoot,
+  startHosted,
+  startUi,
+} from './support/exograph.ts';
 import type { Server, UiServer } from './support/exograph.ts';
 import { AI_LINES, DEFECT, HANDBOOK } from './support/vaults.ts';
 import { expect, open, test } from './support/test.ts';
@@ -122,7 +129,7 @@ function expectHumanLine(
     kind: 'human',
     actor: 'person:alice',
     chain: 'person:alice',
-    identity_trust: 'local',
+    identity_trust: identityTrust(),
   });
   expect(record['harness']).toMatch(/^exograph-ui /);
   expect(record['model']).toBeUndefined();

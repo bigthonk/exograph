@@ -3,6 +3,7 @@
 //
 //   npm run e2e                       build the UI and the binary, then run every journey
 //   npm run e2e -- --grep atlas       one journey
+//   npm run e2e -- --project=hosted   signed in to a shared server only (or local)
 //   EXOGRAPH_BIN=<path> npm run e2e   test that binary instead of building one
 //
 // docs/ui/ACCEPTANCE.md maps each acceptance criterion of issue 34 to these tests.
@@ -11,7 +12,7 @@ import { join } from 'node:path';
 
 import { defineConfig, devices } from '@playwright/test';
 
-import { REPO } from './support/exograph.ts';
+import { MODES, REPO } from './support/exograph.ts';
 
 const out = join(REPO, 'target', 'ui-e2e');
 
@@ -32,6 +33,8 @@ export default defineConfig({
     ['html', { open: 'never', outputFolder: join(out, 'report') }],
     ['json', { outputFile: join(out, 'results.json') }],
   ],
+  // Every journey runs twice: against `exograph ui`, and signed in to a hosted server.
+  projects: MODES.map((name) => ({ name })),
   use: {
     ...devices['Desktop Chrome'],
     viewport: { width: 1440, height: 900 },

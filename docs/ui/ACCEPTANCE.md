@@ -19,6 +19,9 @@ on `main` yet; the tests that will check it are written and wait for it.
 | The server's modules | `src/mcp/api/*.rs` (`#[cfg(test)]`) | `cargo test --workspace --locked` |
 | The UI's components, in jsdom | `ui/src/**/*.test.ts(x)` | `cd ui && npm test` |
 
+The browser journeys run in two modes, local and hosted. `docs/ui/PARITY.md` says how to
+hold an installed binary, such as a build of the rewrite, against them.
+
 The browser journeys do not run in CI yet: the CI job for `ui/` waits on a workflow
 change that needs the `workflow` scope. Their results are reported in each pull request
 that changes them, from a local run.

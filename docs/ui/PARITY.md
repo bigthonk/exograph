@@ -1,0 +1,78 @@
+# UI parity: the rewrite against the journeys of the original
+
+The rewrite (`rattle/rust/`) replaces the original only when a person can do with it what
+they do in the web UI today (issues 350 and 364). One command holds an installed
+`exograph` against the journeys in `docs/ui/ACCEPTANCE.md` and says, journey by journey,
+what passed, what failed and what is known to be missing.
+
+## Run it
+
+```sh
+cd ui
+npm ci
+npx playwright install chromium-headless-shell      # once per machine
+npm run parity -- --binary "$(command -v exograph)"  # an installed build of the rewrite
+npm run parity -- --original                        # the original, built here from HEAD
+```
+
+| Option | Does |
+|---|---|
+| `--revision <commit>` | The commit the binary must be built from. Default: `HEAD` of the checkout |
+| `--accept-omissions` | Exits 0 although journeys recorded as omitted did not pass |
+| `--record` | Also writes the report to `docs/ui/parity/<target>.md`, to commit |
+
+The report is `target/ui-parity/<target>/report.md`, with the same in `report.json`. It
+holds no token and no path of the machine. The raw output, traces and HTML report of a
+failure may (`ui/e2e/README.md`): do not share those.
+
+## The binary has to say what it is
+
+The runner reads the platform and the commit from the file itself. A build of the rewrite
+carries its commit when it is built with the feature `revision`, which does not compile
+without the commit:
+
+```sh
+cd rattle/rust
+EXOGRAPH_REVISION=$(git rev-parse HEAD) cargo build --release --locked -p exograph --features revision
+```
+
+A build with the UI adds its `ui` feature, once the rewrite has one (issue 358). The
+stamp is what the builder said: a release has to be built from a clean checkout of that
+commit. No command prints it, so `exograph --version` stays what the original prints. The
+original carries no commit; `--original` builds it, from a checkout without changes.
+
+## What fails
+
+The runner exits 0 only when every journey passed. It fails, and says why, when:
+
+- there is no program at the path, it does not start here, or it names no commit or
+  another one than asked for;
+- the page is not built in, or an asset the page names is missing;
+- a journey failed, was skipped or did not run;
+- a journey was omitted, unless `--accept-omissions` is given;
+- the matrix is out of date: a journey it does not list, or an omission that is over;
+- the checkout has uncommitted changes, or the binary changed while it was tested.
+
+## The matrix
+
+`ui/e2e/parity.json` lists the targets, every journey with the areas it covers, and:
+
+- **`scenarios`**: tests in `tests/` that run the binary as a process. They get it in
+  `EXOGRAPH_UI_TEST_BIN`. The runner first gives each a binary that does not exist: a
+  test that passes then runs some other program, and counts as not run.
+- **`omissions`**: what a target is known to lack, why, and the issues that track it. An
+  omission is removed when its journeys pass; the runner fails until it is.
+- **`missing`**: journeys nobody has written, and the test that covers each meanwhile.
+
+Every journey runs twice. `local` is `exograph ui`, one person's own server. `hosted` is
+`exograph serve --http --ui`, one server where each person is signed in with their own
+credential. A new journey in `ui/e2e/` needs its line in the matrix: `npm test` fails
+without it.
+
+## Where each target stands
+
+| Target | Report |
+|---|---|
+| `original-x86_64-unknown-linux-gnu` | [passes every browser journey](parity/original-x86_64-unknown-linux-gnu.md) |
+| `rewrite-x86_64-unknown-linux-gnu` | [no UI yet](parity/rewrite-x86_64-unknown-linux-gnu.md) (issues 356 to 363) |
+| `rewrite-x86_64-unknown-linux-musl`, `rewrite-aarch64-unknown-linux-musl`, `rewrite-aarch64-apple-darwin`, `rewrite-x86_64-apple-darwin` | Never run. They are the released targets (issue 351): run the installed archive on a machine of each |

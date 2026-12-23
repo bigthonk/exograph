@@ -16,12 +16,22 @@ npx playwright install chromium-headless-shell   # once per machine; not in the 
 npm run e2e                                      # builds ui/dist, then the binary, then runs every journey
 npm run e2e -- live.e2e.ts                       # one file
 npm run e2e -- -g "frame"                        # by title
+npm run e2e -- --project=hosted                  # one mode; without it, both
 ```
+
+Every journey runs in two modes, as two Playwright projects: `local` (`exograph ui`, a
+server for each person) and `hosted` (`exograph serve --http --ui`, one server where each
+person is signed in with their own credential). `startUi` and the `world` fixture serve
+the UI in the mode of the project that runs.
+
+To check an installed binary for a release, use `npm run parity` (`docs/ui/PARITY.md`): it
+also checks which commit the binary is built from, and reports what is missing. A new
+journey needs its line in `parity.json`.
 
 `npm run e2e` runs `npm run build`, then `cargo build --locked --features ui --bin
 exograph` (in `CARGO_TARGET_DIR` when set), then the journeys. Set `EXOGRAPH_BIN` to test a
-binary built elsewhere; the setup refuses a binary without the UI built in, which a plain
-`cargo build` or `cargo test` in the same target directory produces.
+binary built elsewhere; the setup refuses a binary that lacks the UI, which a plain `cargo
+build` or `cargo test` in the same target directory produces, or an asset its page names.
 
 The report, traces and screenshots of failures go to `target/ui-e2e/` at the
 repository root (`results.json`, `report/`, `artifacts/`). Timings and measurements
@@ -48,6 +58,7 @@ annotations or a summary of a run, never its traces, report or raw failure outpu
 | `support/features.ts` | Probes for pieces another stream is still building; see below                               |
 | `support/disk.ts`     | Reading a write from the vault files: its line, its author record, its write log entry      |
 | `*.e2e.ts`            | The journeys, one file per area                                                             |
+| `parity.json`         | Every journey, the areas it covers, and what each target is known to lack                   |
 
 ## Journeys that wait for another stream
 

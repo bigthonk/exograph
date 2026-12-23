@@ -192,7 +192,7 @@ function start(
   });
 }
 
-/** `exograph ui` for one person: the server, and the link it printed. */
+/** The UI for one person: the server, and the link that signs them in. */
 export class UiServer extends Server {
   readonly token: string;
   readonly person: string;
@@ -203,7 +203,7 @@ export class UiServer extends Server {
     this.person = person;
   }
 
-  /** The link the server printed: the page moves the token into session storage. */
+  /** The link `exograph ui` prints: the page moves the token into session storage. */
   link(path = '/'): string {
     return `${this.origin}${path}#token=${this.token}`;
   }
@@ -240,7 +240,57 @@ export class UiServer extends Server {
   }
 }
 
+/**
+ * How a person reaches the UI: `local` is `exograph ui`, their own server on loopback;
+ * `hosted` is `exograph serve --http --ui`, a shared server each person signs in to with
+ * a credential. Playwright runs every journey in both, as two projects, each in worker
+ * processes of its own (support/test.ts sets the mode when a worker starts).
+ */
+export const MODES = ['local', 'hosted'] as const;
+export type Mode = (typeof MODES)[number];
+let mode: Mode = 'local';
+
+export function setMode(name: string): void {
+  const known = MODES.find((m) => m === name);
+  if (!known) throw new Error(`no such mode: ${name} (${MODES.join(' or ')})`);
+  mode = known;
+}
+
+/** The author record's `identity_trust` of a write by a person signed in in this mode. */
+export function identityTrust(): string {
+  return mode === 'hosted' ? 'credential' : 'local';
+}
+
+/** The UI served to `person` in this worker's mode, signed in as they would be. */
 export async function startUi(root: string, person: string): Promise<UiServer> {
+  const [server] = await startUis(root, [person]);
+  if (!server) throw new Error('no server was started');
+  return server;
+}
+
+/** The UI for several people of one root: a server each, or one hosted server for all. */
+export async function startUis(root: string, people: string[]): Promise<UiServer[]> {
+  if (mode === 'hosted') {
+    const tokens = people.map((person) => issue(root, person));
+    const { child, origin, log } = await startHosted(root);
+    return people.map((person, i) => {
+      const server = new UiServer(child, origin, tokens[i] ?? '', person);
+      server.log.push(...log);
+      return server;
+    });
+  }
+  const servers: UiServer[] = [];
+  try {
+    for (const person of people) servers.push(await startLocal(root, person));
+  } catch (error) {
+    await Promise.all(servers.map((server) => server.stop()));
+    throw error;
+  }
+  return servers;
+}
+
+/** `exograph ui --as <person>`, signed in through the link it prints. */
+async function startLocal(root: string, person: string): Promise<UiServer> {
   const { child, match, log } = await start(
     ['ui', '--root', root, '--as', person, '--port', '0'],
     /open this link to use the UI: (http:\/\/127\.0\.0\.1:\d+)\/#token=(\S+)/,

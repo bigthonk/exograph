@@ -8,6 +8,15 @@ publish = false
 name = "exograph"
 path = "src/main.rs"
 
+[features]
+# Writes the commit named by $EXOGRAPH_REVISION into the program (src/main.rs), and does
+# not build without it. ui/scripts/parity.mjs reads it back from the file it tests.
+revision = []
+
+[[test]]
+name = "revision"
+required-features = ["revision"]
+
 [dependencies]
 exo_cli = { path = "../exo_cli" }
 exo_tools = { path = "../exo_tools" }
