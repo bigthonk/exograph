@@ -42,7 +42,7 @@ MODULE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCHEMA = "exograph-rattle-proof-report/1"
 
 FIELDS = ("schema", "id", "state", "mode", "started", "ended", "scope", "source", "tools", "host", "rules_check", "plan", "build", "verdict", "targets")
-TARGET_FIELDS = ("label", "rule", "role", "requested", "planned", "left_out", "proving", "harness_proved", "build", "build_detail", "test", "test_status", "checks")
+TARGET_FIELDS = ("label", "rule", "role", "requested", "planned", "left_out", "proving", "harness_proved", "build", "build_detail", "test", "test_status", "test_cached", "checks")
 MODES = ("proved", "checker")
 ALL_CLEAR, FAILED, INCOMPLETE, EXCEPTIONS, CHECKED = "all clear", "failed", "incomplete", "passed with exceptions", "checked only"
 RESULTS = (ALL_CLEAR, FAILED, INCOMPLETE, EXCEPTIONS, CHECKED)
@@ -250,15 +250,18 @@ def plan_targets(rules, asked, patterns):
         if carries:
             twin = rules.get(rule["with_tests"]) or {}
             own = rule["unproved"]
-            target["proving"] = {
+            # A crate whose NAME.tests the plan lacks has settings nobody read: `proving` is null.
+            target["proving"] = None if rule["with_tests"] and not twin else {
                 "proved": rule["proved"] and twin.get("proved", True) is True,
                 "unproved_modules": own,
                 "unproved_test_modules": [m for m in twin.get("unproved", []) if m not in own],
                 "proves_on_build": rule["proves_on_build"] is not False and twin.get("proves_on_build") is not False,
             }
         if target["role"] == TEST:
+            # A test that is no `rattle_test` (a `file_test`, say) has no harness to prove.
             proved = [rules[h]["proved"] if h in rules else None for h in rule["harnesses"]]
-            target["harness_proved"] = (all(p is True for p in proved) if None not in proved else None) if proved else None
+            if proved:
+                target["harness_proved"] = all(p is True for p in proved) if None not in proved else None
             target["test"] = NOT_RUN
         target["build"] = NOT_RUN
         targets.append(target)
@@ -333,8 +336,10 @@ def read_events(path):
             elif at(label).get("build") is None:
                 at(label)["build"] = BUILT
         elif kind == "testSummary" and label:
-            status = event.get("testSummary", {}).get("overallStatus", "NO_STATUS")
+            said = event.get("testSummary", {})
+            status = said.get("overallStatus", "NO_STATUS")
             at(label).update(test="passed" if status == "PASSED" else NOT_RUN if status in UNRUN_TESTS else FAILED, test_status=status)
+            at(label)["test_cached"] = int(said.get("totalNumCached", 0)) > 0
     return read
 
 
@@ -365,6 +370,8 @@ def apply_events(report, read, redact):
             target["test"] = seen.get("test", NOT_RUN)
             if seen.get("test_status"):
                 target["test_status"] = seen["test_status"]
+            if seen.get("test_cached"):
+                target["test_cached"] = True
     report["targets"].sort(key=lambda t: t["label"])
     report["build"].update(
         bazel_version=read["version"],
@@ -499,7 +506,7 @@ def judge(report):
     lazy = [label for label, p in proving if isinstance(p, dict) and p.get("proves_on_build") is not True]
     partial = [f"{label} ({', '.join(p['unproved_modules'])})" for label, p in proving if isinstance(p, dict) and p.get("unproved_modules")]
     partial_tests = [f"{label} ({', '.join(p['unproved_test_modules'])})" for label, p in proving if isinstance(p, dict) and p.get("unproved_test_modules")]
-    loose = [t["label"] for t in asked if t.get("role") == TEST and t.get("harness_proved") is not True]
+    loose = [t["label"] for t in asked if t.get("role") == TEST and "harness_proved" in t and t["harness_proved"] is not True]
     if unknown:
         exceptions.append(_count(unknown, "target has unknown proof settings", "targets have unknown proof settings"))
     if off:
@@ -526,6 +533,10 @@ def judge(report):
             exceptions.append(f"whether {name}'s sources had uncommitted changes is unknown")
         elif state_of["dirty"]:
             exceptions.append(f"{name}'s sources had uncommitted changes ({len(state_of['dirty'])} paths), so its revision does not name what was built")
+        if state_of.get("changed_during_run"):
+            exceptions.append(f"{name}'s checkout changed while the run went on, so its revision may not name what was built")
+        elif state_of.get("changed_during_run") is not False and state == "finished":
+            exceptions.append(f"whether {name}'s checkout changed while the run went on is unknown")
     if not (source.get("rattle") or {}).get("compiler_sha256"):
         exceptions.append("the compiler (build/rattle in Rattle's folder) was not found, so nothing names the compiler that ran")
 
@@ -568,7 +579,7 @@ def evidence(report, target):
     if target.get("role") == TEST:
         if target.get("test") != "passed":
             return NOT_RUN
-        return TESTS_PASSED if target.get("harness_proved") is True else TESTS_PASSED_UNPROVED
+        return TESTS_PASSED if target.get("harness_proved", True) is True else TESTS_PASSED_UNPROVED
     if _carries_proofs(target):
         proving = target.get("proving") or {}
         return PROVED if proving.get("proved") is True and proving.get("proves_on_build") is True else BUILT_UNPROVED
@@ -614,7 +625,11 @@ def load(path):
         raise Invalid(f"{path} does not list its targets")
     if report.get("id") != identify(report):
         raise Invalid(f"{path} was changed after it was written: its contents do not give its id")
-    if report.get("verdict") != judge(report):
+    try:
+        judged = judge(report)
+    except (AttributeError, KeyError, TypeError, ValueError) as error:
+        raise Invalid(f"{path} has a field of the wrong shape: {error!r}") from error
+    if report.get("verdict") != judged:
         raise Invalid(f"{path} states a verdict that its contents do not give")
     return report
 
@@ -647,8 +662,9 @@ def _outcome_words(report, target):
         words += f" ({target['build_detail']})"
     if target.get("role") == TEST:
         status = f" ({target['test_status']})" if target.get("test_status") not in (None, "PASSED") else ""
-        harness = {True: "proved", False: "NOT PROVED"}.get(target.get("harness_proved"), "unknown")
-        words += f"; tests {target.get('test') or NOT_RUN}{status}; harness {harness}"
+        harness = {True: "harness proved", False: "harness NOT PROVED"}.get(target.get("harness_proved"), "harness unknown") if "harness_proved" in target else "no harness"
+        cached = ", result taken from Bazel's cache" if target.get("test_cached") else ""
+        words += f"; tests {target.get('test') or NOT_RUN}{status}{cached}; {harness}"
     return words
 
 
@@ -658,7 +674,8 @@ def _changes(state_of):
     describe = f" ({state_of['describe']})" if state_of.get("describe") and not state_of["revision"].startswith(state_of["describe"]) else ""
     dirty = state_of.get("dirty")
     changes = "uncommitted changes unknown" if dirty is None else "no uncommitted changes" if not dirty else f"{len(dirty)} UNCOMMITTED CHANGES"
-    return f"{state_of['revision']}{describe}, {changes}"
+    moved = ", CHANGED DURING THE RUN" if state_of.get("changed_during_run") else ""
+    return f"{state_of['revision']}{describe}, {changes}{moved}"
 
 
 def render(report, everything=False):
@@ -691,7 +708,7 @@ def render(report, everything=False):
         f"Options:     {' '.join(build.get('options') or []) or 'none recorded'}",
     ]
     if actions:
-        lines.append(f"Actions:     {actions.get('executed', 0)} executed" + (f" ({how})" if how else ""))
+        lines.append(f"Actions:     {actions.get('executed', 0)} in all" + (f" ({how})" if how else ""))
     check_words = "did not run" if not check.get("ran") else check.get("summary") or f"exit code {check.get('exit')}"
     lines.append(f"Rules check: {check_words} (rt/check.py reads the BUILD files; it proves nothing)")
     lines += [f"  - {problem}" for problem in check.get("problems") or []]
@@ -863,7 +880,7 @@ def run(args, runner):
         "started": _now(),
         "ended": None,
         "scope": {"patterns": patterns, "exclude": args.exclude},
-        "source": {"exograph": source_state(module, bazel_leftovers(module, out)), "rattle": None},
+        "source": {"exograph": dict(source_state(module, bazel_leftovers(module, out)), changed_during_run=None), "rattle": None},
         "tools": {"bazel": said.strip().removeprefix("bazel ") or None, "bazelversion_file": version_file},
         "host": host(),
         "rules_check": {"ran": False},
@@ -900,7 +917,7 @@ def run(args, runner):
     code, said, _ = runner.call(base + ["query", *query_flags, "--output=location", "@rattle//:BUILD.bazel"], module, capture=True)
     rattle = os.path.dirname(os.path.realpath(said.split(":", 1)[0])) if code == 0 and said.strip() else None
     redact.add(rattle, "$RATTLE")
-    report["source"]["rattle"] = rattle_state(rattle)
+    report["source"]["rattle"] = dict(rattle_state(rattle), changed_during_run=None)
     save(report, out)
 
     wanted = [t for t in report["targets"] if t["requested"]]
@@ -928,6 +945,10 @@ def run(args, runner):
         finally:
             shutil.rmtree(folder, ignore_errors=True)
 
+    # A checkout that moved under the run is not what its revision says was built.
+    for key, now in (("exograph", source_state(module, bazel_leftovers(module, out))), ("rattle", rattle_state(rattle))):
+        was = report["source"][key]
+        was["changed_during_run"] = now != {name: value for name, value in was.items() if name != "changed_during_run"}
     report["state"] = "interrupted" if runner.interrupted else "finished"
     report["ended"] = _now()
     save(report, out)
