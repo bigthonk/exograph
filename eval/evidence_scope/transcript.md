@@ -59,11 +59,12 @@ text, and writes again.
 | hits it dropped | unknown | served, not cited |
 | *calls counted* | search 1 | note_append 1, search 2 |
 
-Another session reads the first 20 lines of a long file, then all of it. The second text is
-cut before its end. The record still names the whole file.
+Another session reads the first 20 lines of a long file and writes. It then asks for the
+whole file, gets a text cut before its end, and writes again. The record names the whole
+file, not the part that was sent.
 
-| | Read a file and its start |
-|---|---|
-| `gauge.log#L1-L20` | served, not cited |
-| `gauge.log` | served, not cited |
-| *calls counted* | read 2 |
+| | After its first 20 lines | After the cut text |
+|---|---|---|
+| `gauge.log#L1-L20` | served, not cited | served, not cited |
+| `gauge.log` | unknown | served, not cited |
+| *calls counted* | read 1 | note_append 1, read 2 |

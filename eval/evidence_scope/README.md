@@ -3,14 +3,15 @@
 A search for "water" finds the garden rule and a note about water balloons. The writer
 cites the rule. Can a reviewer tell the two apart afterwards? Yes: the line names its
 source, and the server records apart from it what the session was served.
-[transcript.md](transcript.md) shows both for ten lines, one of them reviewed twice.
+[transcript.md](transcript.md) shows both for eleven lines, one of them
+reviewed twice.
 
 ## What the words mean
 
 | Word | What is recorded | Where to read it |
 |---|---|---|
 | **cited** | The line itself names the place, as a `src:` source or a `code://` anchor. The writer put it there. | `read` at `detailed`: `sources` and `anchors` of the line. `links` of kind `relation` (name `src`) and `anchor` |
-| **served** | An answer the server sent this session before the write held the place. The server records it, the writer cannot add to it. | `links` of kind `evidence`. `served` in the write log |
+| **served** | An answer the server sent this session before the write gave the place as a location of its own. The server records it, the writer cannot add to it. | `links` of kind `evidence`. `served` in the write log |
 | **unknown** | Neither, as far as this reviewer can see. | Nothing to read |
 | **calls counted** | How many calls of each tool succeeded before the write. | `served.tools`, in the log and in the `detailed` answer of the write |
 
@@ -37,10 +38,12 @@ What not to conclude:
 - A hit that the size limit (256 KiB) drops from an answer does not count. A hit that stays
   counts, though its text may be shortened.
 - **Served is a location, not every byte of it.** A file whose text is cut at the size limit
-  is recorded as the whole file, and the record does not say the text was cut. Code read
-  with `max_lines` is recorded with the lines sent. A note is always recorded whole.
-- Looking up what another session was served does not make it served to this one. Only the
-  line asked about is.
+  is recorded as the whole file, and the record does not say the text was cut. A read of
+  code that `max_lines` stopped short is recorded with the lines sent. A note is always
+  recorded whole, by path and checksum, whichever of its lines an answer held.
+- The far end of an `anchor` or `evidence` edge of `links` does not count: it repeats what a
+  line or an earlier log says. So looking up what another session was served does not make
+  it served to this one. The note that holds the line asked about does count.
 - Every MCP session starts empty, also beside an open session of the same credential in the
   same server.
 
@@ -49,7 +52,8 @@ records" in [ASSUMPTIONS](../../docs/ASSUMPTIONS.md).
 
 ## Run it
 
-From the repository root, with Python 3.9 or later and git. No network, model or key.
+From the repository root, with Python 3.9 or later and git. Once Exograph is built it needs
+no model, no key and no network but the loopback address.
 
 ```sh
 cargo build --locked
@@ -60,8 +64,9 @@ It makes a synthetic root in a temporary directory, runs the sessions over stdio
 and reviews every line through `read` and `links`. The expected places are written out in
 `run.py` (`EXPECTED`), except which hits the cut answer kept: that is read from the answer
 the session got. It reviews again after deleting and rebuilding the index. The transcript
-goes to standard output, `PASS` or `FAIL` to standard error, and a failure exits 1. After a
-wanted change of wording, save the output as `transcript.md`.
+goes to standard output, `PASS` or `FAIL` to standard error. A failure exits 1, and so does
+an error of the run itself, with Python's message in place of `FAIL`. After a wanted change
+of wording, save the output as `transcript.md`.
 
 Not covered: requests without a session (protocol `2026-07-28`), the web UI's write
 sessions, `[[...#^id]]` pointers between lines, and answers of `map` and `history`. CI does

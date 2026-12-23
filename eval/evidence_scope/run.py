@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
@@ -28,7 +29,7 @@ REPO = "example.test/garden/pump"
 SCOUT = ["--as", "agent:scout", "--for", "person:alice"]
 CAP = 256 * 1024  # contract 3.2, "Cuts"
 BEDS = 40
-LOG_LINES = 1000
+GAUGE = [f"{n:04} {'x' * 300}\n" for n in range(1, 1001)]
 
 PUMP = "LIMIT = 40\n\n\ndef water_beds(minutes):\n    return min(minutes, LIMIT)\n"
 NOTES = {
@@ -82,10 +83,10 @@ def seed(binary, work):
     """Makes the root. Returns it with the key of every place in ROWS."""
     upstream, root = work / "upstream", work / "root"
     upstream.mkdir()
-    git(upstream, "init", "-q", "-b", "main")
-    (upstream / "pump.py").write_text(PUMP)
-    (upstream / "gauge.log").write_text(
-        "".join(f"{n:04} {'x' * 300}\n" for n in range(1, LOG_LINES + 1)))
+    git(upstream, "init", "-q")
+    git(upstream, "symbolic-ref", "HEAD", "refs/heads/main")
+    (upstream / "pump.py").write_bytes(PUMP.encode())
+    (upstream / "gauge.log").write_bytes("".join(GAUGE).encode())
     git(upstream, "add", "-A")
     git(upstream, "commit", "-qm", "Water the beds from the pump")
     commit = git(upstream, "rev-parse", "HEAD")
@@ -95,9 +96,10 @@ def seed(binary, work):
     mirror.parent.mkdir(parents=True)
     git(work, "clone", "-q", "--bare", upstream, mirror)
     (root / "exograph.toml").write_text(
+        # A JSON string is a TOML basic string.
         'schema = 2\norganisation = "garden"\n[people.alice]\n[people.bob]\n'
         '[agents.scout]\nowner = "person:alice"\n'
-        f'[[repo]]\nid = "{REPO}"\nurl = "{upstream}"\nrefs = ["main"]\n')
+        f'[[repo]]\nid = "{REPO}"\nurl = {json.dumps(str(upstream))}\nrefs = ["main"]\n')
 
     code = f"code://{REPO}/pump.py"
     # Many anchors make a detailed hit too long for all the beds to fit one answer.
@@ -109,7 +111,7 @@ def seed(binary, work):
     for path, text in files.items():
         target = root / "vaults" / path
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(text)
+        target.write_bytes(text.encode())
     sync(binary, root)
 
     note = {path: note_key(path, checksum(text)) for path, text in files.items()}
@@ -124,6 +126,7 @@ def seed(binary, work):
         "gauge": f"code://{REPO}/gauge.log@{commit}",
         "gauge part": f"code://{REPO}/gauge.log#L1-L20@{commit}",
         "beds": {note[path] for path in beds},
+        "bed lines": {note[path]: text.splitlines()[2] for path, text in beds.items()},
     }
 
 
@@ -209,8 +212,8 @@ class HttpSession(mcp.Server):
         self._post({"jsonrpc": "2.0", "method": method})
 
 
-def stdio(binary, root, caller):
-    server = mcp.Server(binary, str(root), caller)
+def stdio(binary, root, caller, check_shapes=False):
+    server = mcp.Server(binary, str(root), caller, check_shapes)
     server.handshake()
     return server
 
@@ -238,12 +241,17 @@ def check_served(answer, places, tools, label):
     expect(answer["served"]["tools"], tools, f"{label}: calls counted")
 
 
-def logged(root, vault, write_id):
-    session = write_id.split(".")[0]
-    path, = (root / "vaults" / vault / ".exograph/writes").glob(f"*/{session}.jsonl")
-    entry, = [e for e in map(json.loads, path.read_text().splitlines())
-              if e.get("id") == write_id]
-    return entry
+def check_log(root, answer, private, label):
+    """The log holds the answer's read-set and counts, less the notes in `private`, which
+    are only counted: readers of the shared vault may not know them (contract 5.2)."""
+    session = answer["write_id"].split(".")[0]
+    path, = (root / "vaults/org/.exograph/writes").glob(f"*/{session}.jsonl")
+    entry, = [e["served"] for e in map(json.loads, path.read_text().splitlines())
+              if e.get("id") == answer["write_id"]]
+    served = served_keys(answer["served"])
+    expect(entry["tools"], answer["served"]["tools"], f"{label}: counts in the log")
+    expect(served_keys(entry), served - private, f"{label}: places in the log")
+    expect(entry.get("redacted", 0), len(served & private), f"{label}: notes held back")
 
 
 # ---- the reviewer: what the public tools say of one line ----
@@ -253,18 +261,24 @@ def review(server, note, line_id=None):
     when the line has no write id: nothing recorded what its author was served."""
     answer = ask(server, "read", {"vault": "org", "note": note, "verbosity": "detailed"})
     line, = [x for x in answer["lines"] if line_id in (None, x["loc"]["line_id"])]
-    cited = {a["anchor"] for a in line["anchors"]}
+    anchors = {a["anchor"] for a in line["anchors"]}
+    expect([x["resolved"] for x in line["sources"]], [True] * len(line["sources"]), "sources")
+    sources = set()
     for source in line["sources"]:
         path = SOURCES[source["target"]]
-        cited.add(note_key(path, checksum(NOTES[path])))
+        sources.add(note_key(path, checksum(NOTES[path])))
 
-    def ends(kind):
+    def ends(kind, name=None):
         edges, _ = mcp.paged(server, "links", {
             "vault": "org", "note": note, "line_id": line["loc"]["line_id"],
             "direction": "out", "kind": [kind], "limit": 200}, "edges")
+        expect({(edge["kind"], edge.get("name")) for edge in edges} - {(kind, name)}, set(),
+               f"edges that are not {kind} {name or ''}")
         return [loc_key(edge["to"]) for edge in edges]
 
-    expect(set(ends("anchor") + ends("relation")), cited, "links and read agree on citations")
+    expect(set(ends("anchor")), anchors, "links and read agree on anchors")
+    expect(set(ends("relation", "src")), sources, "links and read agree on sources")
+    cited = anchors | sources
     served = ends("evidence")
     expect(len(served), len(set(served)), "places listed once")
     if "write_id" not in line:
@@ -309,12 +323,6 @@ def one_session(binary, root, at):
     finally:
         session.close()
 
-    # The log keeps the counts, and holds the private note back from the shared vault.
-    for answer in (first, second):
-        entry = logged(root, "org", answer["write_id"])["served"]
-        expect(entry["tools"], answer["served"]["tools"], "counts in the log")
-        expect(entry["redacted"], 1, "private notes held back from the log")
-        expect(served_keys(entry), served_keys(answer["served"]) - {at["pool"]}, "logged")
     return first, second
 
 
@@ -344,13 +352,19 @@ def sessions_of_one_server(binary, root, at):
         check=True, capture_output=True, text=True).stdout)
     server = subprocess.Popen([binary, "serve", "--root", str(root), "--http", "127.0.0.1:0"],
                               stderr=subprocess.PIPE, text=True)
+    # A server that never names its address is stopped, which ends the loop.
+    timer = threading.Timer(60, server.kill)
+    timer.start()
     try:
+        said = []
         for line in server.stderr:
+            said.append(line)
             if " over HTTP at http://" in line:
                 address = line.split(" over HTTP at http://")[1].split("/")[0]
                 break
         else:
-            raise RuntimeError("the HTTP server did not start")
+            raise RuntimeError("no address from the HTTP server: " + "".join(said)[-2000:])
+        timer.cancel()
         old, new = (HttpSession(address, issued["token"]) for _ in range(2))
         old.handshake()
         ask(old, "search", {"query": "balloons", "scope": ["notes"]})
@@ -366,6 +380,7 @@ def sessions_of_one_server(binary, root, at):
         check_served(later, [at["frost"]], {"read": 1, "note_append": 1}, "its second write")
         return searched, beside, later
     finally:
+        timer.cancel()
         server.terminate()
         server.communicate(timeout=60)
 
@@ -382,16 +397,26 @@ def cut_answers(binary, root, at):
     session = stdio(binary, root, SCOUT)
     try:
         cut = ask(session, "search", dict(query, verbosity="detailed"))
-        kept = {loc_key(hit["loc"]) for hit in cut["hits"]}
+        order = [loc_key(hit["loc"]) for hit in cut["hits"]]
+        kept = set(order)
         expect((cut["cut"], size(cut) <= CAP), (True, True), "the detailed answer is cut")
-        expect(kept < beds and len(kept) > 0, True, f"{len(kept)} of {BEDS} hits kept")
+        expect(len(order) == len(kept) and set() < kept < beds, True,
+               f"{len(order)} of {BEDS} hits kept")
         # A hit that stays is served though its text is shortened.
-        expect({hit.get("cut") for hit in cut["hits"]}, {True}, "shortened hits")
+        for hit in cut["hits"]:
+            line, (text,) = at["bed lines"][loc_key(hit["loc"])], hit["text"]
+            expect((hit["cut"], line.startswith(text), len(text) < len(line)), (True,) * 3,
+                   "a hit's text is the start of its line")
         first = write(session, "cut.md", "Straw in March.", "Garden walk")
         check_served(first, kept, {"search": 1}, "after the cut answer")
 
         whole = ask(session, "search", query)
-        expect((len(whole["hits"]), "cut" in whole), (BEDS, False), "the concise answer")
+        concise = [loc_key(hit["loc"]) for hit in whole["hits"]]
+        expect((len(concise), set(concise)), (BEDS, beds), "the concise answer has every hit")
+        expect([hit for hit in whole["hits"] if "text" in hit or "cut" in hit], [],
+               "concise hits with text")
+        expect(("cut" in whole, concise[:len(order)]), (False, order),
+               "the cut answer lost hits from its end")
         second = write(session, "cut.md", "Straw again in May.", "Garden walk",
                        before=first["checksum"])
         check_served(second, beds, {"search": 2, "note_append": 1}, "after the concise answer")
@@ -402,16 +427,26 @@ def cut_answers(binary, root, at):
     session = stdio(binary, root, SCOUT)
     try:
         gauge = {"repo": REPO, "path": "gauge.log"}
-        part = ask(session, "read", dict(gauge, max_lines=20))
-        expect((part["truncated"], "cut" in part), (True, False), "the first 20 lines")
+        start = ask(session, "read", dict(gauge, max_lines=20))
+        expect((loc_key(start["loc"]), start["text"]), (at["gauge part"], "".join(GAUGE[:20])),
+               "the first 20 lines")
+        part = write(session, "gauge.md", "Read the gauge weekly.", "Garden walk")
+        check_served(part, [at["gauge part"]], {"read": 1}, "after the first 20 lines")
+
         text = ask(session, "read", dict(gauge, max_lines=2000))
-        expect((text["cut"], size(text) <= CAP), (True, True), "the file is cut")
-        expect(f"\n{LOG_LINES:04} " in text["text"], False, "the last line was sent")
-        answer = write(session, "gauge.md", "Read the gauge weekly.", "Garden walk")
-        check_served(answer, [at["gauge part"], at["gauge"]], {"read": 2}, "cut texts")
+        everything = "".join(GAUGE)
+        expect((text["cut"], size(text) <= CAP, loc_key(text["loc"])),
+               (True, True, at["gauge"]), "the cut file")
+        expect((everything.startswith(text["text"]), len(text["text"]) < len(everything)),
+               (True, True), "the cut text is the start of the file")
+        whole = write(session, "gauge.md", "Write the reading down.", "Garden walk",
+                      before=part["checksum"])
+        check_served(whole, [at["gauge part"], at["gauge"]], {"read": 2, "note_append": 1},
+                     "after the cut file")
     finally:
         session.close()
-    return kept, (first, second), answer
+    return kept, {"After the cut answer": first, "After the concise one": second,
+                  "After its first 20 lines": part, "After the cut text": whole}
 
 
 # What a reviewer must find: the places each line cites, and those its session was served.
@@ -427,15 +462,18 @@ EXPECTED = {
     "Its second write": ({"walk"}, {"frost"}),
     "After the cut answer": ({"walk"}, {"kept"}),
     "After the concise one": ({"walk"}, {"kept", "dropped"}),
-    "Read a file and its start": ({"walk"}, {"gauge", "gauge part"}),
+    "After its first 20 lines": ({"walk"}, {"gauge part"}),
+    "After the cut text": ({"walk"}, {"gauge part", "gauge"}),
 }
 
 
 def reviews(binary, root, at, writes):
     """What a reviewer finds of each line, by the names of EXPECTED. Alice may read all
     of it; Bob may not read her private vault."""
-    alice = stdio(binary, root, ["--as", "person:alice"])
-    bob = stdio(binary, root, ["--as", "person:bob"])
+    # Every answer to them must have the contract's shape: a field that says something was
+    # held back from Bob would be one the contract does not list.
+    alice = stdio(binary, root, ["--as", "person:alice"], check_shapes=True)
+    bob = stdio(binary, root, ["--as", "person:bob"], check_shapes=True)
     try:
         found = {"By hand": review(alice, "rules.md")}
         for title, answer in writes.items():
@@ -443,6 +481,7 @@ def reviews(binary, root, at, writes):
             found[title] = review(alice, *line)
         found["First write, to Bob"] = review(
             bob, "watering.md", writes["First write"]["written"][0]["line_id"])
+        expect(alice.violations + bob.violations, [], "shapes of the answers")
     finally:
         alice.close()
         bob.close()
@@ -488,6 +527,7 @@ def transcript(found, at, writes):
     main = ["First write", "Second write", "Fresh session", "By hand", "First write, to Bob"]
     beside = ["Searched", "Opened beside it", "Its second write"]
     cut = ["After the cut answer", "After the concise one"]
+    long_file = ["After its first 20 lines", "After the cut text"]
     return f"""# What each line cites, and what its session was served
 
 Printed by `run.py`, which fails when a run differs. `README.md` says what the words mean.
@@ -531,12 +571,12 @@ text, and writes again.
 
 {table(found, at, cut, {"kept": "hits the cut answer kept, their text shortened",
                         "dropped": "hits it dropped"}, [calls(writes[t]) for t in cut])}
-Another session reads the first 20 lines of a long file, then all of it. The second text is
-cut before its end. The record still names the whole file.
+Another session reads the first 20 lines of a long file and writes. It then asks for the
+whole file, gets a text cut before its end, and writes again. The record names the whole
+file, not the part that was sent.
 
-{table(found, at, ["Read a file and its start"],
-       {"gauge part": "`gauge.log#L1-L20`", "gauge": "`gauge.log`"},
-       [calls(writes["Read a file and its start"])])}"""
+{table(found, at, long_file, {"gauge part": "`gauge.log#L1-L20`", "gauge": "`gauge.log`"},
+       [calls(writes[t]) for t in long_file])}"""
 
 
 def run(binary, work):
@@ -544,15 +584,16 @@ def run(binary, work):
     first, second = one_session(binary, root, at)
     fresh = fresh_session(binary, root, first, second)
     searched, beside, later = sessions_of_one_server(binary, root, at)
-    kept, (after_cut, after_concise), gauge = cut_answers(binary, root, at)
+    kept, after = cut_answers(binary, root, at)
     writes = {
         "First write": first, "Second write": second, "Fresh session": fresh,
         "Searched": searched, "Opened beside it": beside, "Its second write": later,
-        "After the cut answer": after_cut, "After the concise one": after_concise,
-        "Read a file and its start": gauge,
+        **after,
     }
     at.update({"kept": kept, "dropped": at["beds"] - kept,
                "watering": note_key("org/watering.md", second["checksum"])})
+    for title, answer in writes.items():
+        check_log(root, answer, {at["pool"]}, title)
     found = reviews(binary, root, at, writes)
 
     shutil.rmtree(root / "index")
@@ -571,7 +612,10 @@ def main():
             if name.startswith("GIT_"):
                 del os.environ[name]
         os.environ.update(HOME=tmp, XDG_CONFIG_HOME=tmp, GIT_CONFIG_NOSYSTEM="1")
-        text, kept = run(str(args.binary.resolve()), Path(tmp).resolve())
+        try:
+            text, kept = run(str(args.binary.resolve()), Path(tmp).resolve())
+        except AssertionError as error:
+            sys.exit(f"FAIL  {error}")
     print(text, end="")
     committed = (HERE / "transcript.md").read_text()
     if text != committed:
