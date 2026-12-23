@@ -1,5 +1,5 @@
 import type { NoteLoc, ObsLine, ReadResult } from '../api/generated';
-import { holdsOn, lineBody, parseLine, type NoteView } from '../provenance';
+import { holdsOn, lineBody, parseLine, pointerText, textParts, type NoteView } from '../provenance';
 
 export function bytes(text: string): number {
   return new TextEncoder().encode(text).length;
@@ -52,6 +52,7 @@ const priorities = [
   'Decision',
   'Correction',
   'Open question',
+  'Question cited by a decision',
   'Disputed',
   'Replacement unverified',
   'Needs review',
@@ -114,8 +115,22 @@ export function handoff(
 ) {
   const observations = note.rows.filter((row) => row.kind === 'observation');
   const byId = new Map<string, ObsLine>();
-  for (const { line } of observations) {
+  // A decision record can cite the question that prompted it. A correction
+  // need not repeat that link. A citation alone does not close the question.
+  const decisionLinks = new Set<string>();
+  for (const { line, raw } of observations) {
     if (line.loc.line_id) byId.set(line.loc.line_id, line);
+    if (
+      raw &&
+      line.category === 'decision' &&
+      line.provenance === 'stated' &&
+      line.valid &&
+      line.valid.from <= day
+    ) {
+      for (const part of textParts(lineBody(raw))) {
+        if (part.kind === 'link') decisionLinks.add(part.text);
+      }
+    }
   }
   const local = (loc: NoteLoc) =>
     loc.line_id && belongs(loc, note) ? byId.get(loc.line_id) : undefined;
@@ -172,12 +187,17 @@ export function handoff(
       filtered++;
       continue;
     }
-    const status = label(line, disputed);
+    const category = label(line, disputed);
+    const status =
+      category === 'Open question' && decisionLinks.has(pointerText(note.title, line.loc.line_id))
+        ? 'Question cited by a decision'
+        : category;
     const kind = unverified.has(line) ? 'Replacement unverified' : status;
     if (!kind || !body) continue;
     if (
       [
         'Open question',
+        'Question cited by a decision',
         'Disputed',
         'Needs review',
         'Unconfirmed',

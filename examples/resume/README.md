@@ -56,9 +56,12 @@ The draft also takes decisions, questions, rejected alternatives and code
 anchors. Other stated categories such as facts and rules are omitted unless
 anchored or flagged for review. Guesses in any category are unconfirmed.
 Resume keeps the original provenance even after an endorsement. It does
-not use endorsements to confirm a replacement. Open questions, objections,
+not use endorsements to confirm a replacement. Questions, objections,
 guesses, unverified replacements and lines needing review count as
-unresolved. An objection in this note marks its target disputed even when
+unresolved. A stated decision can cite the question that prompted it with
+`[[Note Title#^line_id]]`. Resume marks that question as cited even after
+the decision changes. A citation alone does not close the question.
+An objection in this note marks its target disputed even when
 the filter hides the objection. It follows corrections in this note until
 the objection itself ends or is replaced by a stated line.
 

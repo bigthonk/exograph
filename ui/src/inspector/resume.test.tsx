@@ -143,6 +143,46 @@ it('keeps a filtered objection open across corrections and ignores project names
   expect(markdown).toContain('Unresolved: 1');
 });
 
+it('distinguishes a decision record’s question from an open follow-up after correction', () => {
+  const valid = { from: '2026-01-01' };
+  const project = buildNote([
+    {
+      ...NOTE_READ,
+      text: [
+        '# Launch',
+        '- [question] Which day? #stated',
+        '- [question] Which venue? #stated',
+        '- [decision] Thursday [[Launch#^a]] [[Other#^b]] #stated',
+        '- [supersedes] Friday [[Launch#^c]] #stated',
+      ].join('\n'),
+      lines: [
+        obsLine({ loc: noteLoc(2, 'a'), category: 'question', valid }),
+        obsLine({ loc: noteLoc(3, 'b'), category: 'question', valid }),
+        obsLine({
+          loc: noteLoc(4, 'c'),
+          category: 'decision',
+          valid: { from: '2026-02-01', to: '2026-03-01' },
+          superseded_by: [noteLoc(5, 'd')],
+        }),
+        obsLine({
+          loc: noteLoc(5, 'd'),
+          category: 'supersedes',
+          valid: { from: '2026-03-01' },
+          pointers: [{ type: 'supersedes', target: 'Launch', line_id: 'c', resolved: true }],
+        }),
+      ],
+    },
+  ]);
+  if (!project) throw new Error('Missing project');
+  expect(handoff(project, '2026-01-01', '', 4096).markdown).toMatch(/Open question.*day/);
+  const { markdown } = handoff(project, '2026-03-01', '', 4096);
+  expect(markdown).toMatch(/Question cited by a decision.*day/);
+  expect(markdown).toMatch(/Open question.*venue/);
+  expect(markdown).toContain('Unresolved: 2');
+  expect(markdown).toContain('Friday');
+  expect(markdown).not.toContain('Thursday');
+});
+
 it('retires a stated decision only once its correction starts in Now', () => {
   const before = handoff(note, '2026-11-27', '', 4096);
   expect(before.markdown).toContain('30 days');
