@@ -44,8 +44,8 @@ import { idOf, sameLine } from './decisions.mjs';
  *
  * @typedef {{ to: 'stay' }
  *   | { to: 'panel', when: 'covering' | 'always' }
- *   | { to: 'item', level: 'note' | 'decision' | 'line' | 'source', id: string }} Focus
- *   An item is one of the note that the selection being left names.
+ *   | { to: 'item', level: 'note' | 'decision' | 'line' | 'source', id: string, note: string }} Focus
+ *   `note` tells apart two items with one id. A decision's is the note it began in.
  *
  * @typedef {{ from: Decision | null, to: Decision | null }} Decided
  */
@@ -170,7 +170,9 @@ export function show(s, data) {
   );
   /** @type {Selection} */
   const selection = {
-    ...at,
+    vault: at.vault,
+    // Its id is that of a line in the note it began in, so the two go together.
+    note: line || !decision ? at.note : decision.note,
     decision: decision?.id ?? null,
     line: line ? s.line : null,
     source: cited ? s.source : null,
@@ -278,11 +280,12 @@ export function focusFor(from, to, action, decided = { from: null, to: null }) {
   const chose = action && ['note', 'decision', 'line', 'source'].includes(action);
   if (!chose && isAbove(from, to, decided)) {
     const level = levelOf(to);
-    if (level === 'line') return { to: 'item', level: 'source', id: from.source ?? '' };
-    if (level !== 'overview') return { to: 'item', level: 'line', id: from.line ?? '' };
+    const note = from.note ?? '';
+    if (level === 'line') return { to: 'item', level: 'source', id: from.source ?? '', note };
+    if (level !== 'overview') return { to: 'item', level: 'line', id: from.line ?? '', note };
     return from.decision !== null
-      ? { to: 'item', level: 'decision', id: from.decision }
-      : { to: 'item', level: 'note', id: from.note ?? '' };
+      ? { to: 'item', level: 'decision', id: from.decision, note: decided.from?.note ?? note }
+      : { to: 'item', level: 'note', id: note, note };
   }
   if (sameSelection(from, { ...to, asOf: from.asOf })) {
     return chose ? { to: 'panel', when: 'always' } : { to: 'stay' };

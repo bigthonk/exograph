@@ -159,7 +159,7 @@ test('a correction in another note: down, up, into the address and back', () => 
   const above = step(at.selection, { type: 'up' }, at.decision);
   assert.equal(above.note, NOTE);
   // The browser's Back to the decision gives focus to the line that was opened from it.
-  const back = { to: 'item', level: 'line', id: idOf(friday) };
+  const back = { to: 'item', level: 'line', id: idOf(friday), note: 'projects/moved.md' };
   const [d] = two.decisions;
   assert.ok(d);
   const decided = { from: at.decision, to: show(atDecision, two).decision };
@@ -173,6 +173,45 @@ test('a correction in another note: down, up, into the address and back', () => 
   const again = show(readSelection(new URLSearchParams(selectionSearch(above))), two);
   assert.deepEqual([again.level, again.missing], ['decision', false]);
   assert.deepEqual(again.decision?.lines, all);
+});
+
+test('a decision opened from another of its notes is named by the note it began in', () => {
+  /** @param {string} note @param {string} id @param {ObsLine | null} by */
+  const at = (note, id, by) =>
+    like(thursday, { loc: { ...thursday.loc, note }, superseded_by: by ? [by.loc] : [] }, id);
+  const joint = at('b.md', 'c'.repeat(12), null);
+  const x = at('a.md', 'a'.repeat(12), joint);
+  const twin = at('b.md', 'a'.repeat(12), null);
+  const y = at('b.md', 'b'.repeat(12), joint);
+  const all = [twin, y, joint, x];
+  /** @type {Loaded} */
+  const two = {
+    ...data,
+    lines: all,
+    decisions: decisionsOf(all),
+    findNote: (_, note) => ({ vault: VAULT, note }),
+  };
+  const opened = show({ ...NOTHING, vault: VAULT, note: 'b.md', decision: idOf(y) }, two);
+  assert.deepEqual([opened.selection.note, opened.selection.decision], ['a.md', idOf(x)]);
+  const dated = step(opened.selection, { type: 'asOf', asOf: NOW });
+  assert.deepEqual(show(dated, two).decision, opened.decision);
+  // Choosing it again from its own note is choosing what is already chosen.
+  const again = step(opened.selection, {
+    type: 'decision',
+    vault: VAULT,
+    note: 'a.md',
+    decision: idOf(x),
+  });
+  assert.deepEqual(focusFor(opened.selection, again, 'decision'), { to: 'panel', when: 'always' });
+  // From the correction to the overview: this decision, not its twin beside the correction.
+  const line = show({ ...NOTHING, vault: VAULT, note: 'b.md', line: idOf(joint) }, two);
+  const top = step(line.selection, { type: 'overview' });
+  assert.deepEqual(focusFor(line.selection, top, 'overview', { from: line.decision, to: null }), {
+    to: 'item',
+    level: 'decision',
+    id: idOf(x),
+    note: 'a.md',
+  });
 });
 
 test('two lines that both replace one are both current', () => {
@@ -236,15 +275,31 @@ test('down to a source and back up again visits every level once', () => {
     to: 'item',
     level: 'source',
     id: RELEASE_CHECK,
+    note: NOTE,
   });
   assert.deepEqual(step(atFriday, { type: 'up' }), atDecision);
-  assert.deepEqual(focusFor(atFriday, atDecision), { to: 'item', level: 'line', id: idOf(friday) });
+  assert.deepEqual(focusFor(atFriday, atDecision), {
+    to: 'item',
+    level: 'line',
+    id: idOf(friday),
+    note: NOTE,
+  });
   const top = step(atDecision, { type: 'up' });
   assert.equal(levelOf(top), 'overview');
-  assert.deepEqual(focusFor(atDecision, top), { to: 'item', level: 'decision', id: decision.id });
+  assert.deepEqual(focusFor(atDecision, top), {
+    to: 'item',
+    level: 'decision',
+    id: decision.id,
+    note: NOTE,
+  });
   // One step from the deepest level to the overview focuses the same decision.
   assert.deepEqual(step(atSource, { type: 'overview' }), top);
-  assert.deepEqual(focusFor(atSource, top), { to: 'item', level: 'decision', id: decision.id });
+  assert.deepEqual(focusFor(atSource, top), {
+    to: 'item',
+    level: 'decision',
+    id: decision.id,
+    note: NOTE,
+  });
 });
 
 test('another line chosen while a source is open is a move across, not up', () => {

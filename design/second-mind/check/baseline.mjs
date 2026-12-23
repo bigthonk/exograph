@@ -34,6 +34,32 @@ const QUESTIONS = [
 /** The visible text of each block of the page: that of its own, not of blocks inside it. */
 const blocks = () => {
   const kinds = 'li, [role=option], article, section, aside, pre';
+  // Whether some of the text is left after what cuts it off. What a list or a panel can
+  // scroll to counts; the page is not scrolled here.
+  const onScreen = (text, parent) => {
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    return [...range.getClientRects()].some((rect) => {
+      let { left, top, right, bottom } = rect;
+      const middle = [(left + right) / 2, (top + bottom) / 2];
+      for (let el = parent; el && el !== document.body; el = el.parentElement) {
+        const style = getComputedStyle(el);
+        // A shape is the browser's to work out: is the text there to be pointed at?
+        const shaped = style.clipPath !== 'none' || style.clip !== 'auto';
+        if (shaped && !document.elementsFromPoint(...middle).includes(parent)) return false;
+        const box = el.getBoundingClientRect();
+        if (/auto|scroll/.test(style.overflow)) ({ left, top, right, bottom } = box);
+        else if (style.overflow !== 'visible') {
+          left = Math.max(left, box.left);
+          top = Math.max(top, box.top);
+          right = Math.min(right, box.right);
+          bottom = Math.min(bottom, box.bottom);
+        }
+        if (right - left <= 1 || bottom - top <= 1) return false;
+      }
+      return true;
+    });
+  };
   const texts = new Map();
   const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   while (walk.nextNode()) {
@@ -41,17 +67,7 @@ const blocks = () => {
     const block = parent?.closest(kinds);
     if (!block || !parent.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
       continue;
-    // Text kept for screen readers only is cut to nothing; it is not on the screen.
-    let cut = false;
-    for (let el = parent; el && !cut; el = el.parentElement) {
-      const style = getComputedStyle(el);
-      const { width, height } = el.getBoundingClientRect();
-      cut =
-        style.clipPath !== 'none' ||
-        style.clip !== 'auto' ||
-        (style.overflow !== 'visible' && (width <= 1 || height <= 1));
-    }
-    if (cut) continue;
+    if (!onScreen(walk.currentNode, parent)) continue;
     texts.set(block, `${texts.get(block) ?? ''} ${walk.currentNode.data}`);
   }
   return [...texts.values()].map((text) => text.replace(/\s+/g, ' '));
@@ -68,12 +84,24 @@ async function checkBlocks(browser) {
     'position:absolute;clip:rect(0,0,0,0)',
     'position:absolute;width:1px;height:1px;overflow:hidden',
   ];
+  const seen = [
+    '<span style="clip-path:inset(0)">Alice</span>',
+    '<div style="height:20px;overflow:auto"><p style="height:90px">-</p>Alice</div>',
+  ];
+  const item = (inside) => `<li>Friday ${inside}</li>`;
   await page.setContent(
     `<section>Friday, Alice<ul><li>Friday</li></ul></section>` +
-      hidden.map((css) => `<li>Friday<span style="${css}">Alice</span></li>`).join(''),
+      hidden.map((css) => item(`<span style="${css}">Alice</span>`)).join('') +
+      item(
+        '<div style="height:20px;overflow:hidden"><div style="transform:translateY(40px)">Alice</div></div>',
+      ) +
+      seen.map(item).join(''),
   );
   const read = (await page.evaluate(blocks)).map((text) => text.trim()).filter(Boolean);
-  assert.deepEqual(read, ['Friday, Alice', 'Friday', ...hidden.map(() => 'Friday')]);
+  assert.deepEqual(
+    read.map((text) => /Alice/.test(text)),
+    [true, false, ...hidden.map(() => false), false, ...seen.map(() => true)],
+  );
   await page.close();
 }
 

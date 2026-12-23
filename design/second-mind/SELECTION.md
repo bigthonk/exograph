@@ -57,8 +57,12 @@ an earlier date than the line it replaces. A line replaced along with a decision
 say, is not part of it. A line that replaces two decisions makes them one, and the id of
 either opens it; its own id is the first by note path, then by place in the note. Should
 two notes hold a line with the same id, the decision that began in the address's note is
-meant: two decisions are the same only when vault, first note and id are. If an address
-names a line and a decision that is not the line's, the line's own decision is shown.
+meant: two decisions are the same only when vault, first note and id are. So a decision
+opened from another of its notes is shown, and linked to from then on, under the note it
+began in, and an action that chooses one names that note.
+
+If an address names a line and a decision that is not the line's, the line's own decision
+is shown.
 
 Load a note's lines whole and work out the chosen day from them. `read` takes no `as_of`
 for a note, and dropping the lines that do not hold on the day would drop the first line,
