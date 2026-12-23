@@ -1607,7 +1607,11 @@ impl Indexer {
                 self.synced = false;
                 self.last_poll = None;
             }
-            Err(e) => log(format!("could not remove a damaged index file: {e}")),
+            Err(e) => {
+                log(format!("could not remove a damaged index file: {e}"));
+                // It does not say which ones it did remove; none of those is to wait.
+                self.failing.clear();
+            }
         }
     }
 
@@ -1652,13 +1656,13 @@ impl Indexer {
             }
             None => return,
         };
-        for (repo_id, message) in &failed {
-            log(format!("could not ask the remote of {repo_id}: {message}"));
-            self.note_outcome(&RepoSync {
-                repo_id: repo_id.clone(),
-                error: Some(message.clone()),
-                ..Default::default()
-            });
+        for done in &failed {
+            let message = done.error.as_deref().unwrap_or_default();
+            log(format!(
+                "could not ask the remote of {}: {message}",
+                done.repo_id
+            ));
+            self.note_outcome(done);
         }
         if behind.is_empty() {
             return;
@@ -2769,6 +2773,14 @@ mod tests {
 
         // The remote goes away.
         std::fs::rename(tmp.path().join("upstream"), tmp.path().join("gone")).unwrap();
+        let before = crate::util::now_unix();
+        let lease = indexer.lease.clone().unwrap();
+        let failed = sync_one(&t.root, &lease, t.root.config.repo(id).unwrap());
+        let polled = poll_remotes_except(&t.root, &lease, &[]).unwrap().failed;
+        for done in [&failed, &polled[0]] {
+            let at = done.failing_since.expect("the time it failed at");
+            assert!((before..=crate::util::now_unix()).contains(&at));
+        }
         indexer.last_poll = None;
         indexer.tick();
         assert_eq!(indexer.backing_off(), vec![id.to_string()]);

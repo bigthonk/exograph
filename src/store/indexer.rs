@@ -882,8 +882,8 @@ fn index_vault_in(catalog: &Connection, root: &Root) -> Result<VaultStats> {
 pub struct Polled {
     /// Repositories that are behind and should be synced.
     pub behind: Vec<String>,
-    /// Repositories whose remote could not be asked, with the reason.
-    pub failed: Vec<(String, String)>,
+    /// Repositories whose remote could not be asked, with the reason and the time.
+    pub failed: Vec<RepoSync>,
 }
 
 /// Asks every remote for the commits its tracked refs point at (`git ls-remote`) and
@@ -938,7 +938,12 @@ fn poll_once(root: &Root, lease: &Lease, skip: &[String]) -> Result<Polled> {
                 let message = e.to_string();
                 lease.check()?;
                 db::record_sync_error(&catalog.conn, &repo.id, now, &message)?;
-                polled.failed.push((repo.id.clone(), message));
+                polled.failed.push(RepoSync {
+                    repo_id: repo.id.clone(),
+                    error: Some(message),
+                    failing_since: Some(now),
+                    ..Default::default()
+                });
             }
         }
     }
