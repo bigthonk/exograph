@@ -26,6 +26,11 @@ use crate::call::Call;
 use crate::err::{Result, invalid, not_found};
 
 pub fn run(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
+    // Hosted writes run one at a time, and none while a commit looks at the vault.
+    let _writing = match ctx.pending {
+        Some(pending) => Some(pending.writing()),
+        None => None,
+    };
     let clock = crate::localtime::LocalClock;
     let request = read_request(call.args)?;
     let write_config = ctx.config.write_config();
@@ -49,6 +54,14 @@ pub fn run(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
     match outcome {
         Ok(result) => {
             *ctx.writes = seq;
+            if let Some(pending) = ctx.pending {
+                pending.mark_text(&result.vault);
+                // The write may also have added read lines to the logs of the vaults of
+                // the notes the session was served (contract 5.2).
+                for note in &ctx.reads.read_set.notes {
+                    pending.mark_text(&note.vault);
+                }
+            }
             Ok(result_json(&result))
         }
         Err(error) => {

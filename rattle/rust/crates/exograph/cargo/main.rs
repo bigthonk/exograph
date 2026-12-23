@@ -4,7 +4,7 @@
 
 fn main() -> std::process::ExitCode {
     exo_cli::run_process_with(exo_cli::Platform {
-        tools: exo_tools::Source::new(),
+        tools: exo_tools::Source::new().with_vault_git(exo_platform::vault_git),
         runner: exo_platform::Programs,
         shutdown: exo_platform::StopSignals::new(),
     })

@@ -179,6 +179,18 @@ impl Server {
     fn start(sandbox: &Sandbox) -> Server {
         let made = sandbox.run(&["init", "--root", "r", "--no-clients"]);
         assert!(made.status.success(), "{}", text(&made.stderr));
+        Server::start_on(sandbox)
+    }
+
+    /// On the root `r` that is there, committing every `seconds`.
+    fn start_committing(sandbox: &Sandbox, seconds: u32) -> Server {
+        let mut config = std::fs::read_to_string(sandbox.path("r/exograph.toml")).unwrap();
+        config.push_str(&format!("\n[hosted]\ncommit_seconds = {seconds}\n"));
+        std::fs::write(sandbox.path("r/exograph.toml"), config).unwrap();
+        Server::start_on(sandbox)
+    }
+
+    fn start_on(sandbox: &Sandbox) -> Server {
         let issued = sandbox.run(&["credential", "issue", "--root", "r", "--as", "person:dan"]);
         assert!(issued.status.success(), "{}", text(&issued.stderr));
         let token = member(&text(&issued.stdout), "token");
@@ -292,7 +304,7 @@ fn read_all(mut stream: TcpStream) -> String {
 
 fn append(id: u32, note: &str) -> String {
     format!(
-        r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"note_append","arguments":{{"note":"{note}","title":"T","observations":[{{"category":"fact","text":"Written at a stop","provenance":"stated","unsourced":"the test"}}]}}}}}}"#
+        r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"note_append","arguments":{{"note":"{note}","title":"{note}","observations":[{{"category":"fact","text":"Written at a stop","provenance":"stated","unsourced":"the test"}}]}}}}}}"#
     )
 }
 
@@ -384,4 +396,171 @@ fn a_signal_ends_a_stdio_server_as_before() {
     assert!(line.starts_with("exograph: serving "), "{line}");
     assert!(Command::new("kill").args(["-s", "TERM", &child.id().to_string()]).status().unwrap().success());
     assert_eq!(child.wait().unwrap().signal(), Some(15));
+}
+
+fn init(sandbox: &Sandbox) {
+    let made = sandbox.run(&["init", "--root", "r", "--no-clients"]);
+    assert!(made.status.success(), "{}", text(&made.stderr));
+}
+
+/// git in the vault of `person:dan`, as a person at a terminal runs it.
+fn git(sandbox: &Sandbox, args: &[&str]) -> String {
+    let ran = Command::new("git").arg("-C").arg(sandbox.path("r/vaults/person/dan")).args(args).output().unwrap();
+    assert!(ran.status.success(), "git {args:?}: {}", text(&ran.stderr));
+    text(&ran.stdout)
+}
+
+/// The ids of every entry of the vault's write log, sorted.
+fn logged_ids(sandbox: &Sandbox) -> Vec<String> {
+    let mut ids = Vec::new();
+    for month in std::fs::read_dir(sandbox.path("r/vaults/person/dan/.exograph/writes")).unwrap() {
+        for file in std::fs::read_dir(month.unwrap().path()).unwrap() {
+            for line in std::fs::read_to_string(file.unwrap().path()).unwrap().lines() {
+                if let Some(at) = line.find("\"id\":\"") {
+                    ids.push(line[at + 6..].split('"').next().unwrap().to_string());
+                }
+            }
+        }
+    }
+    ids.sort();
+    ids
+}
+
+/// The write ids the vault's commits name, sorted.
+fn committed_ids(sandbox: &Sandbox) -> Vec<String> {
+    let mut ids = Vec::new();
+    for line in git(sandbox, &["log", "--all", "--format=%B"]).lines() {
+        if let Some(id) = line.strip_prefix("Exograph-Write: ") {
+            ids.push(id.to_string());
+        }
+    }
+    ids.sort();
+    ids
+}
+
+/// Waits until `done`; false when it never is.
+fn eventually(mut done: impl FnMut() -> bool) -> bool {
+    let deadline = Instant::now() + PATIENCE;
+    while !done() {
+        if Instant::now() > deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    true
+}
+
+const LOCAL_WRITE: &str = r#"{"note":"local.md","title":"Local","observations":[{"category":"fact","text":"Written locally","provenance":"stated","unsourced":"the test"}]}"#;
+
+#[test]
+fn hosted_writes_are_committed_to_the_vault_with_their_ids() {
+    let sandbox = Sandbox::new("commits");
+    init(&sandbox);
+    // A write made locally, before the server starts, is committed at its first tick.
+    let local = sandbox.run(&["call", "--root", "r", "--as", "person:dan", "note_append", LOCAL_WRITE]);
+    assert!(local.status.success(), "{}{}", text(&local.stdout), text(&local.stderr));
+    assert_eq!(git(&sandbox, &["rev-list", "--all"]), "", "local mode commits nothing");
+
+    let mut server = Server::start_committing(&sandbox, 1);
+    server.wait_for("exograph: committed 1 write to vault person/dan");
+    let session = server.open_session();
+    for (id, note) in [(2, "hosted.md"), (3, "second.md")] {
+        let answer = read_all(server.send(Some(&session), &append(id, note)));
+        assert!(answer.contains("\"isError\":false"), "{answer}");
+    }
+    let all = logged_ids(&sandbox);
+    assert_eq!(all.len(), 3);
+    assert!(eventually(|| committed_ids(&sandbox) == all), "{:?}", committed_ids(&sandbox));
+    assert_eq!(git(&sandbox, &["status", "--porcelain"]), "");
+    assert_eq!(git(&sandbox, &["log", "-1", "--format=%an <%ae>"]).trim(), "exograph <exograph@localhost>");
+    let tracked = git(&sandbox, &["ls-files"]);
+    assert!(tracked.contains("hosted.md\n") && tracked.contains(".exograph/authors/"), "{tracked}");
+}
+
+#[test]
+fn a_signal_stops_the_hosted_server_after_one_last_commit() {
+    for name in ["TERM", "INT"] {
+        let sandbox = Sandbox::new(&format!("last-commit-{name}"));
+        init(&sandbox);
+        let server = Server::start_committing(&sandbox, 3600);
+        let session = server.open_session();
+        let answer = read_all(server.send(Some(&session), &append(2, "last.md")));
+        assert!(answer.contains("\"isError\":false"), "{answer}");
+        server.signal(name);
+        let (code, said) = server.ended();
+        assert_eq!(code, Some(0), "SIG{name}: {said:?}");
+        // The process has exited: whatever it committed is there now.
+        assert_eq!(committed_ids(&sandbox), logged_ids(&sandbox), "SIG{name}: {said:?}");
+        assert_eq!(git(&sandbox, &["status", "--porcelain"]), "", "SIG{name}");
+    }
+}
+
+/// SIGTERM while a write waits for the root's lock and a second of the same session waits
+/// its turn behind it: both are made and committed before the process exits.
+#[test]
+fn a_write_waiting_its_turn_at_a_signal_is_made_and_committed_before_the_exit() {
+    let sandbox = Sandbox::new("waiting");
+    init(&sandbox);
+    let mut server = Server::start_committing(&sandbox, 3600);
+    let session = server.open_session();
+    let held = write_lock(&sandbox.path("r"));
+    let mut calls = Vec::new();
+    for (id, note) in [(2, "first.md"), (3, "second.md")] {
+        let mut call = server.send(Some(&session), &append(id, note));
+        call.read_exact(&mut [0u8; 15]).unwrap();
+        calls.push(call);
+    }
+    server.signal("TERM");
+    server.wait_for("exograph: waiting up to 35 seconds for 2 running tool call(s) to finish");
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(server.child.try_wait().unwrap(), None, "the server left its writes behind");
+    drop(held);
+    let (code, said) = server.ended();
+    assert_eq!(code, Some(0), "{said:?}");
+    for note in ["first.md", "second.md"] {
+        assert!(sandbox.path("r/vaults/person/dan").join(note).exists(), "{note}: {said:?}");
+    }
+    assert_eq!(logged_ids(&sandbox).len(), 2);
+    assert_eq!(committed_ids(&sandbox), logged_ids(&sandbox));
+    assert_eq!(git(&sandbox, &["status", "--porcelain"]), "");
+}
+
+/// A git lock newer than the server fails every commit: the log says so, `status` counts
+/// the failures, and once the lock is gone the writes are committed and the count is over.
+#[test]
+fn commits_that_fail_are_counted_in_status_until_one_succeeds() {
+    let sandbox = Sandbox::new("failing");
+    init(&sandbox);
+    let mut server = Server::start_committing(&sandbox, 1);
+    let session = server.open_session();
+    read_all(server.send(Some(&session), &append(2, "a.md")));
+    let vault = sandbox.path("r/vaults/person/dan");
+    assert!(eventually(|| committed_ids(&sandbox).len() == 1));
+    std::fs::write(vault.join(".git/index.lock"), "").unwrap();
+    let answer = read_all(server.send(Some(&session), &append(3, "b.md")));
+    assert!(answer.contains("\"isError\":false"), "{answer}");
+    let line = server.wait_for("exograph: could not commit vault person/dan, will retry: git: git add failed (exit status: 128): ");
+    assert!(line.contains("index.lock"), "{line}");
+    let status = r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"status","arguments":{}}}"#;
+    let answer = read_all(server.send(Some(&session), status));
+    assert!(answer.contains("\"failed_commits\":"), "{answer}");
+    std::fs::remove_file(vault.join(".git/index.lock")).unwrap();
+    assert!(eventually(|| committed_ids(&sandbox) == logged_ids(&sandbox)));
+    assert!(eventually(|| !read_all(server.send(Some(&session), status)).contains("failed_commits")));
+}
+
+/// A lock that a git left before the server started is removed at the start.
+#[test]
+fn a_git_lock_older_than_the_server_is_removed() {
+    let sandbox = Sandbox::new("stale");
+    init(&sandbox);
+    let local = sandbox.run(&["call", "--root", "r", "--as", "person:dan", "note_append", LOCAL_WRITE]);
+    assert!(local.status.success(), "{}", text(&local.stderr));
+    let lock = sandbox.path("r/vaults/person/dan/.git/index.lock");
+    std::fs::write(&lock, "").unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    let mut server = Server::start_committing(&sandbox, 1);
+    server.wait_for("exograph: removed .git/index.lock of vault person/dan: it is older than this server, so the git that left it is gone");
+    server.wait_for("exograph: committed 1 write to vault person/dan");
+    assert!(!lock.exists());
 }

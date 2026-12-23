@@ -379,6 +379,7 @@ impl<S: ToolSource, L: Log> HttpServer<S, L> {
         let local = self.server.local_addr();
         let source = &self.hosted.host().source;
         source.start_serving(&self.root_dir, &self.config);
+        source.start_hosting(&self.root_dir, &self.config);
         let role = source.open(&self.root_dir, &self.config).role();
         self.hosted.host().log.line(&format!(
             "serving {} as {role} over HTTP at http://{local}/mcp",
@@ -411,6 +412,7 @@ impl<S: ToolSource, L: Log> HttpServer<S, L> {
         *lock(&over.done) = true;
         over.changed.notify_all();
         let _ = timer.join();
+        self.hosted.host().source.stop_hosting();
         self.hosted.host().source.stop_serving();
     }
 }

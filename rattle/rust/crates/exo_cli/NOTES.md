@@ -84,7 +84,7 @@ Nothing in this crate changes. `run_process_with(Platform { tools, runner, shutd
 also takes the two other seams below. `a_tools_crate_plugs_in_through_the_seam` tests it.
 
 What `serve` does not do, because it belongs to crates that are not built yet: the
-commit timer of hosted mode, the read set, closing running calls with a grace on stdio (calls
+read set, closing running calls with a grace on stdio (calls
 run one at a time on the reading thread, so the end of input is seen after the last
 answer).
 
@@ -266,19 +266,18 @@ the four that differ are differences 1, 3 and 8 below (three `serve` lines and o
    `exo_access`'s words (`expected an object`), not `serde_json`'s
    (`expected value at line 1 column 1`). That text comes from `exo_access`.
 9. **`status` on an indexed root** has no index to read (see above).
-10. **No panic hook**, no descriptor count, no vault commits in hosted mode.
+10. **No panic hook**, no descriptor count. Vault commits in hosted mode are the tool
+    source's (`ToolSource::start_hosting`, `stop_hosting`; `exo_tools/NOTES.md`,
+    "Hosted commits").
 11. Text that is not JSON (`call`'s arguments, a client's config) is refused when
     `exo_json` refuses it; the message is `serde_json`'s words from
     `exo_mcp::serde_text::error_text`, and `exo_json`'s own only if that has none.
 12. `write_replacing` removes its temporary file also when writing it failed.
 13. **While an HTTP server stops** (cargo's build), a new connection is answered `503`,
-    where the reference has closed its listener and the connection is refused; a write
-    that has not begun when the 35 seconds are over is not stopped from beginning (so the
-    line `N tool call(s) still running` lacks the reference's words about it), and one
-    under way is not waited for longer; and no last vault commit is made (difference
-    10). A call whose body is read but which is not counted yet when the stop begins is
-    refused with `503`, where the reference counts it and runs it. The answer of the last call is written before the exit, where the
-    reference can exit as soon as the call is over.
+    where the reference has closed its listener and the connection is refused. A call
+    whose body is read but which is not counted yet when the stop begins is refused with
+    `503`, where the reference counts it and runs it. The answer of the last call is
+    written before the exit, where the reference can exit as soon as the call is over.
 
 ## std APIs
 
