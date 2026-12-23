@@ -1,10 +1,11 @@
 #![dialect(Rust)]
 
 //! The native `links` against the twin's, call by call: calls through the native
-//! dispatch (`tools::run`) and through the twin's `Tools::run`, on one root with four
-//! repositories that name each other and four vaults of notes. Each answer, cursor
-//! included, or each error must print alike, and `Pair::follow`, which asks the corpus,
-//! goes on to the last page on both sides.
+//! dispatch (`tools::run`) and through the twin's `Tools::run`. The main corpus has
+//! four repositories that name each other and four vaults of notes. The ledger test
+//! uses two vaults on a separate root for each implementation's writes. Each answer,
+//! cursor included, or each error must print alike, and `Pair::follow`, which asks
+//! the corpus, goes on to the last page on both sides.
 
 use std::path::{Path, PathBuf};
 
@@ -920,6 +921,8 @@ fn ledger_evidence(pair: &mut Pair, limit: usize, count: usize) -> Vec<Value> {
     let mut edges = Vec::new();
     while edges.len() < count {
         let answer = pair.call(&args, true);
+        // Preserve the page even if both implementations make the same mistake.
+        keep(&pair.file, &pair.report);
         let page = exo_json::parse(&answer).unwrap();
         let items = page["edges"].as_array().unwrap();
         assert_eq!(items.len(), std::cmp::min(limit, count - edges.len()));
