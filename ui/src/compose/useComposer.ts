@@ -42,6 +42,8 @@ export interface ServerProblem {
 
 /** What the person has to compare with their draft before it is saved, and why. */
 export interface DraftChange extends NoteChange {
+  /** Lines that are no news, but that the draft would repeat or compete with. */
+  there: string[];
   /**
    * `opened`: the note as first read already holds a replacement of the line, or these
    * words; `stale`: it changed since the person last answered for it; `lost`: it changed
@@ -171,6 +173,7 @@ export interface WholeNote {
   text: string;
 }
 
+const ENDED = 'The session ended before the note was read.';
 const CUT = 'The server left out a part of the note, or did not say where it goes on.';
 
 /** The place and the text of one part, when the answer has both; else it is no part at all. */
@@ -192,9 +195,12 @@ function partOf(read: ReadResult): { loc: NoteLoc; text: string } {
 }
 
 /** Whether a text holds as many lines as its span: only a note's last may lack its end. */
-function spans(text: string, [from, to]: Lines): boolean {
-  const ends = text.split('\n').length - 1;
-  return ends + (text === '' || text.endsWith('\n') ? 0 : 1) === to - from + 1;
+function spans(text: string, [from, to]: Lines, last: boolean): boolean {
+  if (!Number.isInteger(from) || !Number.isInteger(to) || from < 1 || to < from) return false;
+  const whole = text.endsWith('\n');
+  return (
+    text !== '' && (whole || last) && text.split('\n').length - (whole ? 1 : 0) === to - from + 1
+  );
 }
 
 /**
@@ -216,7 +222,7 @@ export async function wholeNote(
     let text = first.text;
     // A note read in one go is named without lines; a part always with them.
     let span: Lines | undefined = first.loc.lines;
-    if (last.truncated ? span?.[0] !== 1 || !spans(text, span) : span) {
+    if (last.truncated ? span?.[0] !== 1 || !spans(text, span, false) : span) {
       throw new ApiError(0, 'internal', CUT);
     }
     while (last.truncated) {
@@ -244,12 +250,12 @@ export async function wholeNote(
         part.loc.vault !== vault ||
         part.loc.note !== note ||
         span?.[0] !== next[0] ||
-        !spans(part.text, span) ||
+        !spans(part.text, span, !last.truncated) ||
         (last.truncated ? last.next?.[1] !== next[1] : span[1] !== next[1])
       ) {
         throw new ApiError(0, 'internal', CUT);
       }
-      text += (text.endsWith('\n') ? '' : '\n') + part.text;
+      text += part.text;
     }
     return { vault, note, checksum, text };
   };
@@ -447,13 +453,14 @@ export function useComposer(
     }
     if (opening.current) return opening.current;
     const mine = epoch.current;
+    const sentAt = Date.now();
     const opened = transport.open().then((id) => {
       if (epoch.current !== mine || finished.current) {
         // Given up while it opened: the person left, or StrictMode remounted.
         void transport.close(id);
         throw CLOSED;
       }
-      session.current = { id, used: Date.now() };
+      session.current = { id, used: sentAt };
       return id;
     });
     const settled = opened.finally(() => {
@@ -470,14 +477,14 @@ export function useComposer(
       if (base) {
         return base.checksum === now.checksum
           ? undefined
-          : { ...noteChange(base.text, now.text), when: base.when };
+          : { ...noteChange(base.text, now.text), there: [], when: base.when };
       }
       if (asked.replacing === undefined) return undefined;
       // Every replacement there is, also when the request knew of one: there may be more.
-      const said = replacementsIn(now.text, asked.replacing);
+      const there = replacementsIn(now.text, asked.replacing);
       const removed = now.gone && asked.raw !== undefined ? [asked.raw] : [];
-      return said.length + removed.length > 0
-        ? { added: [], removed, said, when: 'opened' }
+      return there.length + removed.length > 0
+        ? { added: [], removed, said: [], there, when: 'opened' }
         : undefined;
     },
     [asked],
@@ -530,7 +537,10 @@ export function useComposer(
         read = await readWhole().catch(async (error: unknown) => {
           if (stale() || !ended(error)) throw error;
           id = await ensureSession();
-          return readWhole();
+          return readWhole().catch((again: unknown) => {
+            // Still not known whether there is a note: no answer, and not a missing one.
+            throw ended(again) ? new ApiError(0, 'internal', ENDED) : again;
+          });
         });
       } catch (error) {
         if (stale()) return undefined;
@@ -691,13 +701,13 @@ export function useComposer(
       const again = linesSaying(shown.text, confirmed.category, confirmed.text);
       const words = JSON.stringify([confirmed.category, confirmed.text]);
       const said = repeated.current.get(of) ?? new Set<string>();
-      const visible = shown.change?.said ?? [];
-      const unseen = said.has(words) ? [] : without(again, visible);
+      const { said: news = [], there = [] } = shown.change ?? {};
+      const unseen = said.has(words) ? [] : without(again, [...news, ...there]);
       if (again.length > 0) repeated.current.set(of, said.add(words));
       if (unseen.length > 0) {
         const change: DraftChange = shown.change
-          ? { ...shown.change, said: [...visible, ...unseen] }
-          : { added: [], removed: [], said: unseen, when: 'opened' };
+          ? { ...shown.change, there: [...there, ...unseen] }
+          : { added: [], removed: [], said: [], there: unseen, when: 'opened' };
         seen.current = { ...shown, change };
         setStand((s) => (s.note.state === 'existing' ? { ...s, note: { ...s.note, change } } : s));
         tell({

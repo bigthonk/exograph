@@ -168,6 +168,8 @@ describe('a note read whole', () => {
     ['a part with less text than it says', [FIRST, part([3, 5], 'c\n')]],
     ['a part without its last line', [FIRST, part([3, 5], 'c\nd\n')]],
     ['a last part that is empty', [FIRST, part([3, 4], 'c\nd\n', [5, 5]), part([5, 5], '')]],
+    ['a part that goes back', [FIRST, part([3, 2], '', [3, 5]), part([3, 5], 'c\nd\ne')]],
+    ['a part cut inside a line', [part([1, 2], 'a\nb', [3, 5]), part([3, 5], 'c\nd\ne')]],
     ['an end that names a way on', [{ ...FIRST, truncated: false }]],
     ['an end that names its lines only', [part([1, 2], 'a\nb\n')]],
     ['a last part that names a way on', [FIRST, { ...part([3, 5], 'c\nd\ne'), next: [6, 6] }]],

@@ -880,7 +880,8 @@ be read, the button stays off, the page says so and offers to try again.
 A part is never taken for the whole, however often it was tried. A session
 that ended answers `not_found` too, so a read that took longer than a
 session is sure to last is done again in a new one before the note counts
-as missing. The draft is kept throughout.
+as missing. If that one may have ended too, the note could not be read. The
+draft is kept throughout.
 
 Whatever that text holds that the person has not answered for is shown
 beside the draft before they can submit:

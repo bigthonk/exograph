@@ -5,7 +5,7 @@ import { useId } from 'react';
 
 import { LineText, parseLine } from '../provenance';
 import { kindName, placeText, plainText } from './plain';
-import { replaces, saysTheSame, without } from './note-change';
+import { replaces, saysTheSame } from './note-change';
 import type { DraftChange } from './useComposer';
 
 /** The most changed lines listed under each heading; the rest unfold. */
@@ -92,14 +92,14 @@ export function StaleComparison({
   const repeats = (raw: string) => saysTheSame(raw, category, text);
   const rivals = (raw: string) => lineId !== undefined && replaces(raw, lineId);
   const telling = (raw: string) => repeats(raw) || rivals(raw);
-  const written = change.said.some(repeats);
+  const holds = [...change.said, ...change.there];
+  const written = holds.some(repeats);
   // First what this draft would repeat or compete with; then the rest, in note order.
   const said = new Set(change.said);
   const first = (raw: string) => said.has(raw) && telling(raw);
   const added = [...change.added.filter(first), ...change.added.filter((raw) => !first(raw))];
-  // There when the note was first read: not new, but not said before either.
-  const there = without(change.said, change.added).filter(telling);
-  const replaced = !written && change.said.some(rivals);
+  const there = change.there.filter(telling);
+  const replaced = !written && holds.some(rivals);
   return (
     <section
       aria-labelledby={id}

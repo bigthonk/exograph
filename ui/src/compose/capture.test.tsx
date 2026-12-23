@@ -1408,6 +1408,27 @@ describe('what a comparison shows', () => {
     await screen.findByRole('dialog', { name: 'Memory saved' });
   });
 
+  // Round 11: the new example is not the memory that was there.
+  it('is a line that was there also when an example of it is new', async () => {
+    const memory = fakeMemory(SEED);
+    memory.rival(VAULT, NOTE, FRIDAY);
+    const { user } = setup(memory);
+    const text = await fillAdd(user);
+    await user.clear(text);
+    await user.type(text, 'The launch is on Monday');
+    memory.rehead(VAULT, NOTE, ['# Launch date', '```', FRIDAY, '```']);
+    await user.click(save());
+    await screen.findByRole('list', { name: 'Added to the note' });
+    await ready();
+    await user.clear(text);
+    await user.type(text, 'The launch is on Friday');
+    await user.click(save());
+    const there = await screen.findByRole('list', { name: 'In the note now' });
+    expect(within(there).getAllByRole('listitem')).toHaveLength(1);
+    expect(there).toHaveTextContent('Written by alice');
+    expect(memory.lines(VAULT, NOTE)).toHaveLength(2);
+  });
+
   it('tells an example that became a replacement of the line', async () => {
     const memory = fakeMemory(SEED);
     const rival = `- [supersedes] The launch is on Monday, replacing [[Launch date#^${memory.idOf('Thursday')}]] #stated (2026-12-18)`;
@@ -1428,7 +1449,9 @@ describe('what a comparison shows', () => {
     const { user } = setup(memory);
     await fillAdd(user);
     memory.edit(VAULT, NOTE, (raw) =>
-      raw.replace('[decision] ', '[decision] @effective[2026-12-20,2026-12-31) '),
+      raw
+        .replace('[decision] ', '[decision] @effective[2026-12-20,2026-12-31) ')
+        .replace(/\(2026-12-17\)$/, '(2026-12-16)'),
     );
     memory.rival(VAULT, NOTE, FRIDAY);
     memory.rival(VAULT, NOTE, FRIDAY);
@@ -1440,7 +1463,8 @@ describe('what a comparison shows', () => {
     expect(items[1]).toHaveTextContent('Friday');
     expect(items[2]).toHaveTextContent('applies from 2026-12-20 until 2026-12-31');
     expect(items[2]).toHaveTextContent('said in: planning call');
-    expect(items[2]).toHaveTextContent('observed 2026-12-17');
+    expect(items[2]).toHaveTextContent('Written by alice, 2026-12-17');
+    expect(items[2]).toHaveTextContent('observed 2026-12-16');
     expect(screen.getByRole('list', { name: 'No longer in the note' })).not.toHaveTextContent(
       'applies from',
     );
@@ -1722,6 +1746,56 @@ describe('looking a topic up', () => {
     expect(memory.transport.calls.map((c) => c.op)).toEqual([
       ...['open', 'read', 'close', 'open'],
       ...['read', 'read'],
+    ]);
+  });
+
+  // Round 11: a page that sleeps while its session opens, or in both reads.
+  it.each([
+    ['opened', 1, 's2'],
+    ['read', 2, 's3'],
+  ])('knows a note though the page slept while its session was %s', async (during, naps, last) => {
+    const memory = fakeMemory(LONG);
+    const read = memory.transport.read.bind(memory.transport);
+    const open = memory.transport.open.bind(memory.transport);
+    const over = new Set<string>();
+    const nap = (id: string) => {
+      if (over.size >= naps) return;
+      over.add(id);
+      idle();
+    };
+    memory.transport.open = async (...args) => {
+      const id = await open(...args);
+      if (during === 'opened') nap(id);
+      return id;
+    };
+    memory.transport.read = async (args, session, signal) => {
+      if (over.has(session)) {
+        throw new ApiError(404, 'not_found', 'no write session with that id is open');
+      }
+      const part = await read(args, session, signal);
+      nap(session);
+      return part;
+    };
+    const { user } = setup(memory);
+    run('capture.add');
+    await user.type(await screen.findByLabelText('What should be remembered?'), 'It ships');
+    await user.type(screen.getByLabelText('Topic'), 'Launch date');
+    await user.type(screen.getByLabelText('Where or when was this said?'), 'release review');
+    if (during === 'read') {
+      const again = await screen.findByRole('button', { name: 'Look it up again' });
+      expect(save()).toHaveAttribute('aria-disabled', 'true');
+      await user.click(again);
+    }
+    await waitFor(() => {
+      expect(screen.getByRole('region', { name: 'Preview' })).toHaveTextContent(
+        'Added to: Launch date',
+      );
+    });
+    await ready();
+    await user.click(save());
+    await screen.findByRole('dialog', { name: 'Memory saved' });
+    expect(memory.transport.calls.filter((c) => c.op === 'append')).toMatchObject([
+      { session: last },
     ]);
   });
 
