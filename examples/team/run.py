@@ -179,49 +179,54 @@ def names(place, answer):
             for name, known in LINES.items() if known[5] in text}
 
 
-def seen(session):
-    """What a caller finds by searching all it may read, what it finds by asking for each note
-    by its vault and path, both concise and detailed, and the vaults the search names.
-    Whatever is wrong with an answer goes into the same sets, by its place, so that it
-    differs from the expected."""
-    short, found = (session.must("search", query="deploys", scope=["notes"], limit=50, verbosity=detail)
-                    for detail in ("concise", "detailed"))
-    if any(f["more"] or f.get("partial") or f.get("unindexed") or f.get("cut") for f in (short, found)):
+def searched(session, detail, known):
+    """The lines that one search of all a caller may read gives, and the vaults it names.
+    `known` keeps which line each place is, for a concise search, which gives no text."""
+    body = session.must("search", query="deploys", scope=["notes"], limit=50, verbosity=detail)
+    if body["more"] or body.get("partial") or body.get("unindexed") or body.get("cut"):
         raise RuntimeError("the search was not complete")
-    places = {known[3:5] for known in LINES.values()}
-
-    by_search = set()
-    hits = {(hit["loc"]["vault"], hit["loc"]["note"]) for hit in found["hits"]}
-    for hit in found["hits"]:
-        by_search |= names((hit["loc"]["vault"], hit["loc"]["note"]), hit)
+    found, titles = set(), set()
+    for hit in body["hits"]:
+        loc = hit["loc"]
+        place = loc["vault"], loc["note"]
+        lines = names(place, hit)
+        found |= lines
+        if "line_id" not in loc:
+            titles.add(place)
+        elif detail == "detailed":
+            known[place, loc["line_id"]] = lines
+        else:
+            found |= known.get((place, loc["line_id"])) or {"%s in %s" % place[::-1]}
     # A hit on a title alone is right only where the caller finds a line as well.
-    for vault, note in hits - {LINES[name][3:5] for name in by_search if name in LINES}:
-        by_search.add("%s in %s" % (note, vault))
-    # A concise search gives places without the text: the same ones.
-    for vault, note in hits ^ {(hit["loc"]["vault"], hit["loc"]["note"]) for hit in short["hits"]}:
-        by_search.add("%s in %s, in one of two searches" % (note, vault))
-    by_detail = []
-    for detail in ("concise", "detailed"):
-        by_read = set()
-        for vault, note in places:
-            ok, body = session.call("read", vault=vault, note=note, verbosity=detail)
-            lines = names((vault, note), body)
-            if ok:
-                by_read |= lines
-                if not lines or body["loc"]["vault"] != vault or body["vaults"] != [vault]:
-                    by_read.add("%s in %s" % (note, vault))
-                continue
-            # Refused: as for a vault that is not there, and with nobody's line in it.
-            nobody = vault.split("/")[0] + "/nobody"
-            other = session.call("read", vault=nobody, note=note, verbosity=detail)[1]
-            if lines or body["error"]["code"] != "not_found" or json.loads(json.dumps(body).replace(vault, nobody)) != other:
-                by_read.add("%s in %s (%s)" % (note, vault, body["error"]["message"]))
-        by_detail.append(by_read)
-    concise, detailed = by_detail
-    if concise != detailed:     # a line that only one of the two gives is named with it
-        detailed = {"%s, when asked for %s" % (name, "concise" if name in concise else "detailed")
-                    if name in concise ^ detailed else name for name in concise | detailed}
-    return by_search, detailed, set(found["vaults"]) | set(short["vaults"])
+    found |= {"%s in %s" % place[::-1] for place in titles - {LINES[n][3:5] for n in found if n in LINES}}
+    return found, set(body["vaults"])
+
+
+def opened(session, detail):
+    """The lines a caller reads by asking for each note by its vault and path."""
+    found = set()
+    for vault, note in {known[3:5] for known in LINES.values()}:
+        ok, body = session.call("read", vault=vault, note=note, verbosity=detail)
+        lines = names((vault, note), body)
+        if ok:
+            found |= lines
+            if not lines or body["loc"]["vault"] != vault or body["vaults"] != [vault]:
+                found.add("%s in %s" % (note, vault))
+            continue
+        # Refused: as for a vault that is not there, and with nobody's line in it.
+        nobody = vault.split("/")[0] + "/nobody"
+        other = session.call("read", vault=nobody, note=note, verbosity=detail)[1]
+        if lines or body["error"]["code"] != "not_found" or json.loads(json.dumps(body).replace(vault, nobody)) != other:
+            found.add("%s in %s (%s)" % (note, vault, body["error"]["message"]))
+    return found
+
+
+def seen(session):
+    """What a caller sees, in each of the two forms of an answer: the lines it finds by a
+    search, the vaults the search names, and the lines it reads. Whatever is wrong with an
+    answer is among the lines, by its place, so that they differ from the expected."""
+    known = {}
+    return {detail: searched(session, detail, known) + (opened(session, detail),) for detail in ("detailed", "concise")}
 
 
 def line(session, name="the decision"):
@@ -291,10 +296,11 @@ def run(binary, root, say=print):
             problems.append("%s: got %s, expected %s" % (what, show(got), show(expected)) if isinstance(expected, set)
                             else "%s: got %r, expected %r" % (what, got, expected))
 
-    def check_seen(what, found, expected, vaults):
-        for how, got, want in zip(("what it searches and finds", "what it reads", "the vaults it searches"),
-                                  found, (expected, expected, vaults)):
-            check("%s: %s" % (what, how), got, want)
+    def check_seen(what, forms, expected, vaults):
+        for detail, (found, named, read) in forms.items():
+            check("%s: what a %s search gives" % (what, detail), found, expected)
+            check("%s: the vaults a %s search names" % (what, detail), named, vaults)
+            check("%s: what a %s read gives" % (what, detail), read, expected)
 
     def write_stage(number):
         for name, (stage, chain, vault, lands, note, text) in LINES.items():
@@ -352,7 +358,7 @@ def run(binary, root, say=print):
             check("%s: the vaults it may write to" % chain, set(me["write_vaults"]),
                   {v for v in reach if v == own or not v.startswith("agent/")})
             check_seen(chain, found, expected, reach)
-            say("  %-38s %s" % (chain, show(found[0])))
+            say("  %-38s %s" % (chain, show(found["detailed"][0])))
 
     say("1. Alice alone")
     configure(root, "1-alone.toml")
@@ -384,7 +390,7 @@ def run(binary, root, say=print):
         still = seen(s)
     check_seen("a server started before she left", still, ALICE_READS, REACH[ALICE][1])
     say("  a server started before she left, until it is closed:")
-    say("  %-38s %s" % (ALICES, show(still[0])))
+    say("  %-38s %s" % (ALICES, show(still["detailed"][0])))
     say("  every server is started again:")
     look(3)
     refuse_stage(3)

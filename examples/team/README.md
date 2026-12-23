@@ -163,15 +163,16 @@ deployment, and it needs a proxy for TLS. This example does not run it. See the
 ## How it is checked
 
 What each caller must see is written by hand in [run.py](run.py), from the contract. Each
-caller searches everything it may read, and also asks for every note by its place. The
-vaults the server names to it are compared too. A refused write must leave every file as it
-was, and any refusal must read the same as for a vault that does not exist. Author records are compared with the ones the contract's rule for ids gives.
+caller searches everything it may read, and also asks for every note by its place, for
+concise answers and for detailed ones. The vaults the server names to it are compared too.
+A refused write must leave every file as it was, and any refusal must read the same as for
+a vault that does not exist. Author records are compared with the ones the contract's rule
+for ids gives.
 
 ```sh
 python3 examples/team/run_test.py     # about a minute, on a busy machine
 ```
 
-It breaks the example in seventeen ways and expects the run to name each one. It also checks
-the output above, the edits above on a root that `init` made, the server that is still
-running, and the other ways to leave.
-CI does not run either script.
+It breaks the example in one way after another and expects the run to name each. It also
+checks the output above, the edits above on a root that `init` made, the server that is
+still running, and the other ways to leave. CI does not run either script.
