@@ -9,6 +9,7 @@ fixed, so a run repeats.
 
 import copy
 import hashlib
+import json
 import random
 import sys
 import unittest
@@ -48,7 +49,7 @@ class Line:
 class Model:
     """The tools over two notes, n.md and m.md, in the vault org. `again` are lines that are
     written a second time, at the end of their note."""
-    ending = "\n"
+    ending, titles = "\n", {"n.md": "n", "m.md": "m"}
 
     def __init__(self, lines, again=()):
         self.lines = list({line.key: line for line in lines}.values())
@@ -81,11 +82,16 @@ class Model:
     def search(self, args):
         """Every line that holds a word, of the notes that hold them all; if there is none, the
         lines that hold at least half the words, as partial matches."""
-        words, hits, partial = args["query"].split(), [], []
-        for rows in self.notes.values():
-            everywhere = all(any(word in x.text for x in rows) for word in words)
+        words, hits, partial = args["query"].lower().split(), [], []
+        for note, rows in self.notes.items():
+            title = self.titles[note].lower()
+            everywhere = all(word in title or any(word in x.text.lower() for x in rows) for word in words)
+            if args.get("path", note) != note:
+                continue
+            if "as_of" not in args and all(word in title for word in words):
+                hits.append({"loc": {"vault": "org", "note": note, "checksum": self.checksums[note]}})
             for at, line in enumerate(rows, 1):
-                valid, held = self.valid(line), sum(word in line.text for word in words)
+                valid, held = self.valid(line), sum(word in line.text.lower() for word in words)
                 if "as_of" in args and not (valid and valid["from"] <= args["as_of"] < valid.get("to", "9")):
                     continue
                 hit = {"loc": self.loc(line, at), "text": [line.text], "line": self.observation(at, line),
@@ -203,7 +209,7 @@ class Truth:
         return out
 
     def holds(self, line):
-        dated = line.dated or line.targets   # a line about another starts when it was written
+        dated = line.dated or line.category == "supersedes"   # it starts when it was written
         return bool(dated and line.start <= ON and (line.end is None or ON < line.end)
                     and not self.replacements(line))
 
@@ -270,7 +276,7 @@ class Properties(unittest.TestCase):
             for other in lines:
                 if other is alone or other.category == "endorsed":
                     continue
-                undated = not other.dated and not other.targets and not truth.replacements(other)
+                undated = not other.dated and other.category != "supersedes" and not truth.replacements(other)
                 if truth.holds(other) or undated:
                     self.assertFalse(truth.confirmed(other) and "apple" in other.text,
                                      self.vault + "\nagainst\n" + other.text)
@@ -308,7 +314,7 @@ class Properties(unittest.TestCase):
         for lines, answer, alone in self.answers():
             if alone and self.only(alone, lines):
                 seen += 1
-                again = ask(lines, " ".join(reversed(alone.words.split())))
+                again = ask(lines, " ".join(reversed(alone.words.upper().split())))
                 self.assertEqual((again["state"], again["current"]), ("current", answer["current"]),
                                  self.vault + "\nasked for\n" + alone.text)
         self.assertGreater(seen, VAULTS // 10)
@@ -489,6 +495,72 @@ class Properties(unittest.TestCase):
             model.__init__([fact], again=[fact])
             receipt = ca.current_answer(model, "apple", ON, waits=())["current"][0]
             self.assertEqual([receipt["quote"], receipt["copies"][0]["quote"]], [fact.text + rest] * 2)
+
+    def test_a_word_of_the_title_counts_for_every_line(self):
+        nine = Line("fact", "Apple", "stated", "ai", "2026-12-01", None, [])
+        ten = Line("fact", "apple North", "inferred", "ai", "2026-12-01", None, [])
+
+        class Named(Model):
+            titles = {"n.md": "n of the North", "m.md": "m"}
+        self.assertEqual(ca.current_answer(Named([nine, ten]), "north apple", ON, waits=())["state"], "disputed")
+        self.assertEqual(ca.current_answer(Model([nine, ten]), "north apple", ON, waits=())["state"], "unknown")
+
+    def test_the_title_of_another_note_does_not_count(self):
+        loc = {"vault": "org", "note": "a*.md", "checksum": "x"}   # which as a pattern matches both
+
+        class Both:
+            def call(self, tool, args):
+                return True, {"hits": [{"loc": {**loc, "note": name}} for name in names], "more": False, "vaults": ["org"]}
+        for names, want in ((["ab.md"], False), (["ab.md", "a*.md"], True)):
+            self.assertIs(ca.Reader(Both()).in_title(loc, "north"), want)
+
+    def test_a_letter_this_python_does_not_know_is_not_judged(self):
+        known = Line("fact", "apple \u0378", "stated", "ai", "2026-12-01", None, [])
+        for word, query in (("\u0379", "\u0378"), ("zz", "\u0378"), ("\u0378", "zz")):
+            lines = [Line("fact", "apple " + x, "stated", "ai", "2026-12-01", None, []) for x in (query, word)]
+            self.assertEqual(ask(lines, "apple " + query)["reason"], "incomplete")
+        self.assertEqual(ask([known], "apple \u0378")["state"], "current")
+
+    def test_only_a_replacement_starts_when_it_was_written(self):
+        guess = Line("fact", "apple", "inferred", "ai", "2026-12-01", None, [])
+        fact = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
+        for target, category, want in ((guess, "endorsed", ("unknown", "unconfirmed")),
+                                       (fact, "contradiction", ("unknown", "undated")), (fact, "supersedes", ("current", None))):
+            about = Line(category, "fig", "stated", "human", "2026-12-02", None, [target], dated=False)
+            answer = ask([target, about])
+            self.assertEqual((answer["state"], answer["reason"]), want)
+
+    def test_an_objection_in_another_vault_is_about_a_line_there(self):
+        """Two vaults hold the same line in a note of the same name, and one an objection to it."""
+        fact = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
+        doubt = Line("contradiction", "pear", "stated", "ai", "2026-12-02", None, [fact])
+
+        def renamed(body):
+            return json.loads(json.dumps(body).replace('"org"', '"team"'))
+
+        class Two:
+            one, other, title = Model([fact, doubt]), Model([fact]), None   # of the note in org
+
+            def call(self, tool, args):
+                if self.title and args.get("vault") == "org" and args["note"] == self.title:
+                    args = {**args, "note": "n.md"}
+                elif self.title and args.get("vault") == "org" and args.get("lines") == [1, 100]:
+                    ok, body = self.one.call(tool, args)
+                    return ok, {**body, "text": "# %s\n" % self.title}
+                if tool == "search":
+                    vaults = args.get("vault", ["org", "team"])
+                    hits = [x for vault, model in (("org", self.one), ("team", self.other)) if vault in vaults
+                            for x in (renamed if vault == "team" else dict)(model.search(args))["hits"]]
+                    return True, {"hits": hits, "more": False, "vaults": vaults}
+                if args["vault"] == "team":
+                    return True, renamed(getattr(self.other, tool)(args))
+                return self.one.call(tool, args)
+        answer = ca.current_answer(Two(), "apple", ON, waits=())
+        self.assertEqual([(x["vault"], x["answer"]["state"]) for x in answer["projects"]],
+                         [("org", "disputed"), ("team", "current")])
+        Two.title = "North"   # so the two are not taken for one project
+        answer = ca.current_answer(Two(), "apple", ON, waits=())
+        self.assertEqual((answer["state"], len(answer["current"])), ("disputed", 3))
 
     def test_links_in_a_circle_are_refused(self):
         guess = Line("fact", "apple", "inferred", "ai", "2026-12-01", None, [])

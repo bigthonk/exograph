@@ -42,20 +42,10 @@ def check(label, got, want):
         sys.exit("eval_replay: %s:\n  got      %s\n  expected %s" % (label, got, want))
 
 
-def why(state, claims):
-    """The reason for a dispute: whether one of the lines that hold objects to another."""
-    if state != "disputed":
-        return None
-    objects = any(x[4].startswith("- [contradiction] ") and "#%s]]" % y[2].split("#")[1] in x[4]
-                  for x in claims for y in claims)
-    return "contradiction" if objects else "no_replacement"
-
-
-def check_lists(label, answer, on, state, want):
+def check_lists(label, answer, on, state, reason, want):
     check(label + " day", answer["on"], on)
     check(label + " state", answer["state"], state)
-    want = {name: list(rows) for name, rows in want.items()}
-    check(label + " reason", answer["reason"], why(state, want["current"]))
+    check(label + " reason", answer["reason"], reason)
     for name in LISTS:
         check("%s %s" % (label, name), cited(answer, name), sorted(want.get(name, [])))
     check(label + " not ended", [x["id"] for name in LISTS for x in answer[name]
@@ -74,7 +64,7 @@ def ask_current(session):
                 note, number = place.rsplit(":", 1)
                 text = (root / note).read_bytes()
                 quote = text.decode().split("\n")[int(number) - 1]
-                key = hashlib.sha256(quote.removeprefix("- ").encode()).hexdigest()[:12]   # contract 4.4
+                key = hashlib.sha256(quote.strip().removeprefix("- ").encode()).hexdigest()[:12]   # contract 4.4
                 name = ("upcoming" if on < valid["from"] else
                         "previous" if valid.get("to", "9999") <= on else "current")
                 want[name].append((note, int(number), "%s:%s#^%s" % (*note.split("/", 1), key),
@@ -84,7 +74,9 @@ def ask_current(session):
             check(label + " key", sorted("%s:%d" % x[:2] for x in want["current"]),
                   sorted(row.get("conflict") or row["effective"]))
             answer = current_answer(session, case["query"], on)
-            check_lists(label, answer, on, "disputed" if "conflict" in row else "current", want)
+            # the key has replacements only, no objections
+            state, reason = ("disputed", "no_replacement") if "conflict" in row else ("current", None)
+            check_lists(label, answer, on, state, reason, want)
             receipts = [x for name in LISTS for x in answer[name]]
             place = {x["id"]: "%(vault)s/%(note)s:%(line)d" % x for x in receipts}
             check(label + " replacements", {place[x["id"]]: [place[by] for by in x["replaced_by"]]
@@ -109,7 +101,11 @@ def ask_disagreement(session, key):
                 x["valid"]["from"], x["valid"].get("to"))
     for ferry, want in key.items():
         answer = current_answer(session, ferry, DISAGREEMENT_DAY)
-        check_lists(ferry, answer, DISAGREEMENT_DAY, {"replaced": "current"}.get(want["status"], want["status"]),
+        holds = {ids([x["loc"]])[0] for x in want["current"]}
+        objects = any(holds & set(points(x, "contradicts")) for x in want["current"])
+        state, reason = {"replaced": ("current", None),
+                         "disputed": ("disputed", "contradiction" if objects else "no_replacement")}[want["status"]]
+        check_lists(ferry, answer, DISAGREEMENT_DAY, state, reason,
                     {name: map(row, want[name]) for name in ("current", "previous")})
         known = {x["quote"]: x for name in ("current", "previous") for x in want[name]}
         for receipt in answer["current"] + answer["previous"]:

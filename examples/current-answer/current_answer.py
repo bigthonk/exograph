@@ -97,13 +97,13 @@ def title_in(text, whole, name):
     """A note's title as the server reads it (contract 4.1): `title` in the frontmatter, else
     the first heading, else the file `name`. None if `text`, its first lines, does not settle
     it, or holds YAML or Markdown that this does not read."""
-    rows = [row.removesuffix("\r") for row in text.removeprefix("\ufeff").split("\n")]
+    rows = [row.removesuffix("\r") for row in text.split("\n")]
     end = -1
-    if rows[0].rstrip() == "---":
+    if rows[0].lstrip("\ufeff").rstrip() == "---":
         end = next((n for n, row in enumerate(rows) if n and row.rstrip() in ("---", "...")), -1)
-        if end < 0 and not whole or any(map(odd, rows[:end + 1])):
+        if end < 0 and not whole or any(map(odd, rows[1:end + 1])):
             return None
-    keys = [n for n in range(1, end) if re.match(r"(?! )[\"']?\s*title\s*[\"']?\s*:", rows[n])]
+    keys = [n for n in range(1, end) if re.match(r"(?![ \t])[\"']?\s*title\s*[\"']?\s*:", rows[n])]
     if keys:
         after = keys[0] + 1   # a value goes on over blank and indented lines
         while after < end and (not rows[after].strip() or rows[after][0] in " \t"):
@@ -225,9 +225,10 @@ class Line:
         self.contradicted_by, self.endorsed_by = each_once(into["contradicts"]), each_once(into["endorses"])
         valid = obs.get("valid") or {}
         self.start = valid.get("from")
-        # A line about another line starts, without a date of its own, when it was
-        # written: the server closes the replaced line on that day (contract 4.4).
-        if self.start is None and obs["pointers"] and obs.get("written"):
+        # A replacement without a date of its own starts when it was written, for the server
+        # closes the replaced line on that day (contract 4.4). No other line does: an undated
+        # endorsement confirms nothing, and an undated objection leaves the matter open.
+        if self.start is None and self.replaces and obs.get("written"):
             self.start = first_day(obs["written"])
         self.end = valid.get("to")
         self.end_written = writes_end(quote)
@@ -255,6 +256,7 @@ class Reader:
         self.seen = {}
         self.replaced_in_search = {}
         self.told = {}
+        self.words_in_titles = {}
         self.full = False
         self.vaults = None
 
@@ -308,7 +310,8 @@ class Reader:
                 by = {key_of(loc) for loc in hit.get("superseded_by") or []}
                 if self.replaced_in_search.setdefault(key_of(hit["loc"]), by) != by:
                     raise Moved(key_of(hit["loc"]))
-                self.told.setdefault(key_of(hit["loc"]), hit["line"])
+                if said(self.told.setdefault(key_of(hit["loc"]), hit["line"])) != said(hit["line"]):
+                    raise Moved(key_of(hit["loc"]))
         return hits
 
     def line(self, loc):
@@ -407,11 +410,12 @@ class Reader:
             return
         by_id = {}
         for line in self.lines.values():
-            by_id.setdefault(line.obs["loc"]["line_id"], []).append(line)
+            by_id.setdefault((line.obs["loc"]["vault"], line.obs["loc"]["line_id"]), []).append(line)
         for _, found in filter(None, self.notes.values()):
             for o in found.values():
                 for pointer in o["pointers"]:
-                    for line in by_id.get(pointer["line_id"], []) if pointer["resolved"] else []:
+                    same_id = by_id.get((o["loc"]["vault"], pointer["line_id"]), [])
+                    for line in same_id if pointer["resolved"] else []:
                         if (key_of(o["loc"]) not in map(key_of, line.into[pointer["type"]])
                                 and self.named(pointer["target"], [line.obs["loc"]])):
                             raise Moved(line.key)
@@ -437,7 +441,7 @@ class Reader:
         # The server must know the note by it. That alone proves little, as it also knows a
         # note by its path and its file name.
         if body.get("cut") or body["truncated"] or not title or not self.named(title, [loc]):
-            self.full = True   # words of the real title could match more lines
+            self.full = True   # another note could have the same name
             title = title or stem
         self.titles[note_of(loc)] = fold(title)
         return self.titles[note_of(loc)]
@@ -460,9 +464,23 @@ class Reader:
         if line_id(text) != hit["loc"]["line_id"]:   # shortened to fit the answer
             line = self.line(hit["loc"])
             text = line.quote if line else ""
-        text = fold(text)
-        missing = [w for w in words if w not in text]
-        return not missing or all(w in self.title(hit["loc"]) for w in missing)
+        folded = fold(text)
+        missing = [w for w in words if w not in folded]
+        if missing and any(unicodedata.category(x) == "Cn" for x in text + "".join(missing)):
+            self.full = True   # a letter newer than this Python, whose other case it does not know
+        return all(self.in_title(hit["loc"], w) for w in missing)
+
+    def in_title(self, loc, word):
+        """Whether the title of a note holds `word`. The server says so: it then gives the
+        note itself as a hit, beside those of its lines that hold the word."""
+        key = note_of(loc), word
+        if key not in self.words_in_titles:
+            hits, whole = self.pages("search", {"query": word, "scope": ["notes"], "limit": PAGE,
+                                                "vault": [loc["vault"]], "path": loc["note"]}, "hits")
+            self.full |= not whole
+            self.words_in_titles[key] = any(
+                note_of(h["loc"]) == key[0] and "line_id" not in h["loc"] and "matched" not in h for h in hits)
+        return self.words_in_titles[key]
 
 
 class Answer:

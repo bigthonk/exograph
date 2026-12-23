@@ -387,9 +387,9 @@ class Trust(unittest.TestCase):
 
         def title(tool, args, body):   # told by a read that gives no more than the text
             if tool == "read" and args.get("lines") == [1, 100]:
-                body["superseded"] = [{"line": 12, "by": [{"vault": "org", "note": "policies/office.md", "lines": [13, 13],
+                body["superseded"] = [{"line": 12, "by": [{"vault": "org", "note": "policies/north-desk.md", "lines": [13, 13],
                                                            "checksum": "sha256:" + "0" * 64, "line_id": "0" * 12}]}]
-        self.assert_refused("words-in-the-title", title)
+        self.assert_refused("same-line-in-two-notes", title)
 
     def test_a_place_only_a_replacement_names_is_checked(self):
         for place in (999, 12):   # past the end, and another line
@@ -535,9 +535,22 @@ class Trust(unittest.TestCase):
 
         def mistaken(tool, args, body):
             if tool == "read" and args.get("lines") == [1, 100]:
-                body["text"] = body["text"].replace("title: Office", "title: Offices")
-        self.assert_incomplete(ask(CASES["words-in-the-title"], Changed(cut)))
-        self.assert_incomplete(ask(CASES["words-in-the-title"], Changed(mistaken, lenient=True)))
+                body["text"] = body["text"].replace("title: North desk", "title: North")
+        self.assert_incomplete(ask(CASES["same-line-in-two-notes"], Changed(cut)))
+        self.assert_incomplete(ask(CASES["same-line-in-two-notes"], Changed(mistaken, lenient=True)))
+
+    def test_the_server_says_which_words_a_title_holds(self):
+        def without(tool, args, body):
+            if tool == "search" and "path" in args:
+                body["hits"] = [x for x in body["hits"] if "line_id" in x["loc"]]
+
+        def cut(tool, args, body):
+            if tool == "search" and "path" in args:
+                body["cut"] = True
+        case = CASES["words-in-the-title"]
+        self.assertEqual(ask(case)["state"], "current")
+        self.assertEqual(ask(case, Changed(without))["reason"], "leads_only")
+        self.assert_incomplete(ask(case, Changed(cut)))
 
     def test_the_title_is_read_as_the_server_reads_it(self):
         def front(yaml):
@@ -551,7 +564,8 @@ class Trust(unittest.TestCase):
                 (front("title:"), None), (front("title:\n  ferry"), None), (front("title: >\n  ferry"), None),
                 (front("title: ports # ferry"), None), (front("title: ports\n  # why"), None),
                 (front("title: ~"), None), (front("title: null"), None), (front("title: [a, b]"), None),
-                (front("title: a\ntitle: b"), None), (front('"title": a'), None), (front("title : a"), None),
+                (front("title: a\ntitle: b"), None), (front("x:\n\ttitle: a"), "Heading"),
+                ("\ufeff# a\n# b", "b"), ("\ufeff\ufeff---\ntitle: a\n---\n", "a"), (front('"title": a'), None), (front("title : a"), None),
                 (front('title: "a\\x41"'), None), (front("title: 'a"), None), (front("title: 'Sam''s"), None), (front("title:\u00a0a"), None), (front("title: a\u00a0b"), None), (front("title: a\x01b"), None),
                 (front("title: a\r\r"), None), (front("title: ' '"), None),
                 ("\ufeff---\r\ntitle: a\r\n---\r\n", "a"), ("---\ntitle: a\n...\n", "a"),
@@ -589,6 +603,13 @@ class Trust(unittest.TestCase):
                         line["provenance"] = "stated"
         self.assert_refused("inference-only", change)
 
+        def dated(tool, args, body):   # the two searches tell different things
+            if "as_of" in args:
+                for hit in body["hits"]:
+                    if "line" in hit:
+                        hit["line"]["provenance"] = "inferred"
+        self.assert_refused("owner-fiat", dated)
+
     def test_control_characters_separate_words(self):
         self.assertEqual(ca.words_of(" Ferry\x01leaves\x00\x85at\u2003NINE\x7f"), ["ferry", "leaves", "at", "nine"])
 
@@ -603,8 +624,8 @@ class Trust(unittest.TestCase):
     def test_a_note_known_by_its_path_does_not_prove_its_title(self):
         def wrapped(tool, args, body):   # the real title holds more words
             if tool == "read" and args.get("lines") == [1, 100]:
-                body["text"] = body["text"].replace("title: Office", "title: >\n  Office")
-        self.assert_incomplete(ask(CASES["words-in-the-title"], Changed(wrapped)))
+                body["text"] = body["text"].replace("title: North desk", "title: >\n  North desk")
+        self.assert_incomplete(ask(CASES["same-line-in-two-notes"], Changed(wrapped)))
 
     def test_a_title_may_come_after_the_lines_read(self):
         class Long:

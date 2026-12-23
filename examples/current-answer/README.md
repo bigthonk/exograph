@@ -45,8 +45,9 @@ The client calls `search`, `read` and `links` as they are. It never writes.
 
 1. Search the notes twice: without a date, for every wording there ever was, and with
    `as_of`, for what the server says holds that day.
-2. Keep the lines that, with their note's title, hold every word. A `words` search also
-   returns lines holding only one of the words when the note holds them all. Those become leads.
+2. Keep the lines that, with their note's title, hold every word; the server says which words
+   a title holds. A `words` search also returns lines holding only one of the words when the
+   note holds them all. Those become leads.
 3. Read each line exactly. Follow its pointers both ways, from line to line, until nothing
    new turns up. Two things do not tie the lines they name to each other: a change
    of several lines that is still to come, and one endorsement of several lines.
@@ -91,12 +92,15 @@ that line carries its own later `@effective` end date.
   `note_append` puts it. Otherwise the answer is `unknown`.
 - The checks are for notes that change between two calls. They also catch some answers that
   contradict each other, but the client relies on a server that keeps its contract.
-- When your words are partly in a note's title, or several notes match, the client reads the
-  titles: a `title:` of plain or quoted text, else the first heading, else the file name.
+- When several notes match, the client reads their titles, to notice notes of the same name:
+  a `title:` of plain or quoted text, else the first heading, else the file name.
   Other YAML, a code fence above that heading, or a title that the first 100 lines do not
   settle gives `unknown`.
 - It finds the file a line cites, not the place in it. Sources have no fixed format, so a
   message such as `m5`, a page or a date is given as the line has it and marked as not checked.
+- An endorsement or objection without a date of its own (`(2026-12-02)` at its end, or
+  `@effective`) has no day from which it holds. Such an endorsement confirms nothing, and such
+  an objection makes the answer `unknown`. A replacement starts on the day it was written.
 - A line edited by hand gets a new id, so older lines that point at it no longer do.
 - `--on` defaults to today on this machine, as the dates `exograph serve` stamps do.
 
