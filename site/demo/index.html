@@ -21,15 +21,15 @@
       </svg>
       Exograph
     </strong>
-    <button id="reset"><span aria-hidden="true">↺</span> Reset</button>
+    <button id="reset" hidden><span aria-hidden="true">↺</span> Reset</button>
   </header>
   <main>
-    <p class="label">Memory handoff · <span id="label"></span></p>
+    <p class="label">Memory handoff<span id="label"></span></p>
     <h1>When do we launch?</h1>
     <p class="intro">Apply Alice’s correction. See what a new reader knows without the chat.</p>
 
     <noscript>Enable JavaScript to try this local replay.</noscript>
-    <div class="replay">
+    <div class="replay" id="replay" hidden>
       <section class="reader" aria-label="Reader">
         <div class="switch" role="group" aria-label="Simulated clients">
           <button id="original" aria-pressed="true"></button>
@@ -37,11 +37,12 @@
         </div>
         <div id="answer" role="status" aria-atomic="true">
           <p id="context"></p>
-          <h2 id="day"></h2>
+          <h2 id="day" tabindex="-1"></h2>
           <p id="credit"></p>
-          <p class="reason"><strong>Scout’s guess · Unconfirmed</strong> <span id="guess"></span></p>
+          <p class="reason"><strong id="reason"></strong> <span id="guess"></span></p>
         </div>
         <button class="action" id="next"></button>
+        <p id="complete" hidden>Handoff complete</p>
         <a class="action" id="install" href="https://github.com/bigthonk/exograph#install" hidden>Install Exograph <span aria-hidden="true">↗</span></a>
       </section>
       <section class="memory" aria-labelledby="trail">

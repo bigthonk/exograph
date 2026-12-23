@@ -5,14 +5,16 @@ import { createRequire } from 'node:module';
 import { test } from 'node:test';
 
 const require = createRequire(new URL('../../ui/package.json', import.meta.url));
-const { chromium } = require('playwright');
+const { chromium } = require('@playwright/test');
+const { default: AxeBuilder } = require('@axe-core/playwright');
 const demo = new URL('index.html', import.meta.url);
 
 for (const [width, height] of [[375, 812], [1280, 800]]) {
   test(`offline handoff at ${width}px`, { timeout: 60_000 }, async t => {
     const browser = await chromium.launch();
     t.after(() => browser.close());
-    const page = await browser.newPage({ viewport: { width, height }, offline: true });
+    const context = await browser.newContext({ viewport: { width, height }, offline: true });
+    const page = await context.newPage();
     page.setDefaultTimeout(3000);
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
@@ -23,22 +25,27 @@ for (const [width, height] of [[375, 812], [1280, 800]]) {
     const button = name => page.getByRole('button', { name });
     const answer = page.locator('#answer');
     const evidence = page.locator('#evidence');
-    const checkWidth = async () => {
+    const checkLayout = async () => {
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      const { violations } = await new AxeBuilder({ page }).analyze();
+      assert.deepEqual(violations.map(v => v.id), []);
     };
 
     assert.match(await page.locator('body').innerText(), /simulated clients/i);
     assert.match(await answer.innerText(), /Thursday/);
     const initial = await page.locator('main').innerText();
-    await checkWidth();
+    await checkLayout();
     await button(/move launch to friday/i).click();
     assert.match(await answer.innerText(), /Friday/);
-    await button(/switch reader/i).click();
+    await checkLayout();
+    await button(/switch reader/i).dblclick();
+    assert.equal(page.url(), demo.href);
     assert.equal(await button('Relay').getAttribute('aria-pressed'), 'true');
     assert.match(await answer.innerText(), /Friday[\s\S]*Alice/);
     assert.match(await answer.innerText(), /unconfirmed/i);
     assert.match(await answer.innerText(), /accessibility review/);
     assert.match(await page.locator('body').innerText(), /no transcript/i);
+    await checkLayout();
     await page.getByText('Inspect evidence').click();
     assert.ok(await evidence.isVisible());
     assert.match(await evidence.innerText(), /Thursday/);
@@ -48,7 +55,7 @@ for (const [width, height] of [[375, 812], [1280, 800]]) {
     assert.match(await evidence.innerText(), /The accessibility review is still pending\./);
     assert.match(await evidence.innerText(), /No citation · planning update/);
     assert.match(await evidence.innerText(), /person:alice · stated · supersedes launch-1/);
-    await checkWidth();
+    await checkLayout();
     await button(/before correction/i).click();
     assert.match(await answer.innerText(), /Thursday/);
     assert.doesNotMatch(await evidence.innerText(), /Friday/);
@@ -58,6 +65,11 @@ for (const [width, height] of [[375, 812], [1280, 800]]) {
     const install = page.getByRole('link', { name: /install exograph/i });
     assert.ok(await install.isVisible());
     assert.equal(await install.getAttribute('href'), 'https://github.com/bigthonk/exograph#install');
+    await button('Scout').click();
+    assert.ok(await install.isHidden());
+    await button(/before correction/i).click();
+    await button(/return to friday/i).click();
+    assert.match(await answer.innerText(), /Friday/);
 
     await button(/reset/i).click();
     assert.equal(await page.locator('main').innerText(), initial);
@@ -70,6 +82,7 @@ for (const [width, height] of [[375, 812], [1280, 800]]) {
     assert.match(await answer.innerText(), /Thursday/);
     assert.doesNotMatch(await page.locator('#events').innerText(), /Friday/);
     await button(/move launch to friday/i).press('Enter');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'day');
     assert.match(await answer.innerText(), /Friday/);
     assert.ok(await install.isVisible());
     assert.deepEqual(errors, []);

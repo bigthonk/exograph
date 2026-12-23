@@ -13,7 +13,12 @@ function nameOf(actor) {
   return name[0].toUpperCase() + name.slice(1);
 }
 
-byId('label').textContent = replay.client_label;
+const eventById = id => replay.events.find(event => event.id === id);
+const dayOf = event => event.text.replace(/^The launch is |\.$/g, '');
+const corrected = eventById(replay.expected.handoff.current);
+const previous = eventById(corrected.supersedes);
+
+byId('label').textContent = ' · ' + replay.client_label;
 byId('original').textContent = nameOf(replay.writer);
 byId('fresh').textContent = nameOf(replay.reader);
 
@@ -34,7 +39,7 @@ function evidenceFor(fact) {
 function render() {
   const current = view === 'after';
   const snapshot = current ? replay.expected.handoff : replay.expected.without_correction;
-  const decision = replay.events.find(event => event.id === snapshot.current);
+  const decision = eventById(snapshot.current);
   const guess = replay.events.find(event => snapshot.unconfirmed.includes(event.id));
   const author = nameOf(decision.actor);
   const complete = current && fresh;
@@ -44,12 +49,16 @@ function render() {
   byId('before').setAttribute('aria-pressed', !current);
   byId('after').setAttribute('aria-pressed', current);
   byId('context').textContent = fresh ? 'Fresh session · No transcript' : 'Original session';
-  byId('day').textContent = decision.text.replace(/^The launch is |\.$/g, '');
-  byId('credit').textContent = author + (current ? ' moved it from Thursday.' : ' set the launch date.');
+  byId('day').textContent = dayOf(decision);
+  byId('credit').textContent = current
+    ? `${author} moved it from ${dayOf(previous)}.`
+    : `${author} set the launch date.`;
+  byId('reason').textContent = nameOf(guess.actor) + '’s guess · Unconfirmed';
   byId('guess').textContent = guess.text;
-  byId('next').textContent = view === 'before' ? 'Return to Friday' :
-    current ? 'Switch reader' : 'Move launch to Friday';
+  byId('next').textContent = current ? 'Switch reader'
+    : (view === 'before' ? 'Return to ' : 'Move launch to ') + dayOf(corrected);
   byId('next').hidden = complete;
+  byId('complete').hidden = !complete;
   byId('install').hidden = !complete;
 
   byId('events').replaceChildren();
@@ -71,7 +80,7 @@ byId('next').onclick = () => {
   if (view === 'after') fresh = true;
   else view = 'after';
   render();
-  if (byId('next').hidden) byId('install').focus();
+  if (byId('next').hidden) byId('day').focus();
 };
 byId('original').onclick = () => { fresh = false; render(); };
 byId('fresh').onclick = () => { fresh = true; render(); };
@@ -84,3 +93,5 @@ byId('reset').onclick = () => {
   render();
 };
 render();
+byId('replay').hidden = false;
+byId('reset').hidden = false;
