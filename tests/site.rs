@@ -278,6 +278,48 @@ fn the_page_offers_the_real_install_routes() {
     assert!(html.contains(&format!("Rust {rust} or later")));
 }
 
+/// The step after `exograph init` gives the README's first prompt, which names Exograph:
+/// asked only to "remember", Claude Code used its own built-in memory (README.md, "Your
+/// first prompt"). Exograph is then empty, and nothing reports an error. The step's markup
+/// is compared whole, so no other instruction fits in beside it and nothing in it can hide
+/// a word, and nothing else on the page starts with "Remember". Other wordings, and what
+/// the style sheet or the markup around the step could hide, are not looked for.
+#[test]
+fn the_first_prompt_names_exograph() {
+    let readme = read("README.md");
+    let (_, rest) = readme.split_once("### Your first prompt\n").unwrap();
+    let mut quotation = rest
+        .lines()
+        .take_while(|l| !l.trim_start().starts_with('#'))
+        .skip_while(|l| !l.starts_with('>'));
+    let prompt = quotation.next().unwrap().strip_prefix("> ").unwrap();
+    assert_eq!(quotation.next(), Some(""), "the prompt is one line");
+    assert!(prompt.starts_with("Remember in Exograph: "), "{prompt}");
+    // Plain words, so that the page's quotation, which is compared with it, has no markup.
+    assert!(!prompt.contains(['<', '&']), "{prompt}");
+
+    let html = page();
+    let (_, after_init) = html
+        .split_once("<pre class=\"big\"><code>exograph init</code></pre>")
+        .unwrap();
+    let (step, _) = after_init.split_once("<table").unwrap();
+    let folded = step.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert_eq!(
+        folded,
+        format!(
+            "<p class=\"lead\">This makes your memory in <code>~/exograph</code> and adds \
+             Exograph to the clients below that it finds on your machine. Restart one that \
+             <code>init</code> lists as registered, then say: <q>{prompt}</q></p> <p>Say \
+             “Exograph”: asked only to “remember”, Claude Code used its own built-in memory \
+             when we tried it.</p>"
+        )
+    );
+    let text = words(&html);
+    let said: Vec<&str> = text.split("Remember").skip(1).collect();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].starts_with(" in Exograph: "), "{}", said[0]);
+}
+
 /// The headings of a Markdown file are not checked, so the page links to whole files.
 #[test]
 fn every_link_leads_somewhere() {

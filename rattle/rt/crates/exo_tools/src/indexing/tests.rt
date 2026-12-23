@@ -512,6 +512,231 @@ fn limits_and_trust_stores_are_the_twins() {
 }
 
 // ---------------------------------------------------------------------------
+// The modes of the index
+// ---------------------------------------------------------------------------
+
+/// Everything at and under `top` with its nine permission bits, links not followed.
+/// (The bits above them are not looked at: a directory takes one from its parent.)
+#[unconfined]
+#[partial]
+fn modes_under(top: &Path) -> Vec<(PathBuf, bool, u32)> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let mut out = Vec::new();
+    let mut todo = vec![top.to_path_buf()];
+    while let Some(path) = todo.pop() {
+        let meta = std::fs::symlink_metadata(&path).unwrap();
+        if meta.is_dir() {
+            for entry in std::fs::read_dir(&path).unwrap() {
+                todo.push(entry.unwrap().path());
+            }
+        }
+        out.push((path, meta.is_dir(), meta.permissions().mode() & 0o777));
+    }
+    out.sort();
+    out
+}
+
+#[unconfined]
+#[partial]
+fn mode_of(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::symlink_metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+#[unconfined]
+#[partial]
+fn chmod(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+/// The mode a directory or a file of the index has: 0700 or 0600.
+fn private(is_dir: bool) -> u32 {
+    if is_dir { 0o700 } else { 0o600 }
+}
+
+/// Fails unless every directory at and under `top` is 0700 and every file 0600. How
+/// many there are.
+#[unconfined]
+#[partial]
+fn assert_private(top: &Path, what: &str) -> usize {
+    let all = modes_under(top);
+    for entry in all.iter() {
+        assert_eq!(entry.2, private(entry.1), "{what}: {}", entry.0.display());
+    }
+    all.len()
+}
+
+/// The owner's files and directories under a root: the vaults and the mirrors.
+#[unconfined]
+#[partial]
+fn owners_modes(f: &Fixture) -> Vec<(PathBuf, bool, u32)> {
+    let mut all = modes_under(&f.dir.join("vaults"));
+    all.extend(modes_under(&f.dir.join("mirrors")));
+    all.push((f.dir.clone(), true, mode_of(&f.dir)));
+    all
+}
+
+/// docs/CONTRACT.md, section 1 and row 88: the index is open to the server's user
+/// only, directories 0700 and files 0600. Under the usual umask (022) a build that
+/// left the modes to it made them 0755 and 0644.
+#[unconfined]
+#[partial]
+#[test]
+fn everything_made_under_the_index_is_its_owners_alone() {
+    let f = fixture("modes", false);
+    let index = f.dir.join("index");
+    let _ = rt_sync(&f, false, None);
+    let first = assert_private(&index, "the first sync");
+    // The lease, the vault's pair, a repository's files, its facts and a head's files.
+    for made in [
+        files::lease_path(&f.dir),
+        store::vault_index_path(&f.dir),
+        store::vault_stamp_path(&f.dir),
+        tiny_dir(&f).join("state"),
+        tiny_dir(&f).join("blobs"),
+        main_file(&f, "graph"),
+        main_file(&f, "history"),
+        main_file(&f, "text").join("CURRENT"),
+    ] {
+        assert!(made.is_file(), "{}", made.display());
+    }
+    assert!(modes_under(&store::facts_dir(&tiny_dir(&f))).len() > 2);
+
+    // A head that moved: its text runs are copied to the new head's directory, and
+    // the files beside them are replaced.
+    let old = main_file(&f, "text");
+    let mut runs: Vec<(std::ffi::OsString, Vec<u8>)> = Vec::new();
+    for entry in std::fs::read_dir(&old).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_name().to_string_lossy().ends_with(".run") {
+            runs.push((entry.file_name(), std::fs::read(entry.path()).unwrap()));
+        }
+    }
+    assert!(!runs.is_empty());
+    f.git.set_ref("refs/heads/main", &f.feature);
+    let before = owners_modes(&f);
+    let _ = rt_sync(&f, false, Some(TINY));
+    assert!(main_file(&f, "text") != old);
+    assert!(main_file(&f, "text").join("CURRENT").is_file());
+    for run in runs.iter() {
+        assert_eq!(std::fs::read(main_file(&f, "text").join(&run.0)).unwrap(), run.1, "{:?}", run.0);
+    }
+    assert!(assert_private(&index, "a moved head") >= first);
+
+    // What the owner made is as it was: the vault, its note, the mirror and the root.
+    assert_eq!(owners_modes(&f), before);
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+/// An index that an earlier build made under umask 022 keeps the modes of its
+/// directories (docs/CONTRACT.md, section 1: what is there keeps its mode until a file
+/// is rewritten), and what is written into it is private. Nothing is opened further,
+/// and the owner's files keep their modes.
+#[unconfined]
+#[partial]
+#[test]
+fn an_index_of_an_earlier_build_keeps_its_modes_and_what_is_written_is_private() {
+    let f = fixture("earlier", false);
+    let _ = rt_sync(&f, false, None);
+    // As the earlier build left it, with a temporary file of a run that was stopped,
+    // under the name this process writes the vault's index by.
+    let index = f.dir.join("index");
+    let left = store::vault_index_path(&f.dir).with_extension(format!("{}.tmp", std::process::id()));
+    std::fs::write(&left, b"half an index").unwrap();
+    for entry in modes_under(&index).iter() {
+        chmod(&entry.0, if entry.1 { 0o755 } else { 0o644 });
+    }
+    let vault = f.dir.join("vaults/person/alex/decisions");
+    chmod(&vault, 0o755);
+    chmod(&vault.join("ledger.md"), 0o644);
+    let before = modes_under(&index);
+    f.git.set_ref("refs/heads/main", &f.feature);
+    let owners = owners_modes(&f);
+
+    let _ = rt_sync(&f, false, None);
+    assert_eq!(mode_of(&index), 0o755);
+    assert_eq!(mode_of(&store::index_dir(&f.dir)), 0o755);
+    // The lock file is opened, not written again.
+    assert_eq!(mode_of(&files::lease_path(&f.dir)), 0o644);
+    assert!(!left.exists());
+    // What this run wrote is private, the copies of the old head's text runs too.
+    for written in [
+        store::vault_index_path(&f.dir),
+        store::vault_stamp_path(&f.dir),
+        tiny_dir(&f).join("state"),
+        tiny_dir(&f).join("blobs"),
+        main_file(&f, "graph"),
+        main_file(&f, "history"),
+    ] {
+        assert_eq!(mode_of(&written), 0o600, "{}", written.display());
+    }
+    assert!(assert_private(&main_file(&f, "text"), "the new head's text") > 2);
+    // A directory that was there has the mode it had, a file that or 0600, and what
+    // is new is private.
+    for entry in modes_under(&index).iter() {
+        let mut old = None;
+        for was in before.iter() {
+            if was.0 == entry.0 {
+                old = Some(was.2);
+            }
+        }
+        match old {
+            Some(old) => assert!(entry.2 == old || (!entry.1 && entry.2 == 0o600), "{} went from {old:o} to {:o}", entry.0.display(), entry.2),
+            None => assert_eq!(entry.2, private(entry.1), "{}", entry.0.display()),
+        }
+    }
+    assert_eq!(owners_modes(&f), owners);
+
+    // An `index/` that the owner made keeps its mode too, and what the lease makes in
+    // it is private.
+    let bare = f.dir.join("bare");
+    std::fs::create_dir_all(bare.join("index")).unwrap();
+    chmod(&bare.join("index"), 0o750);
+    let lease = rt_lease(&bare);
+    assert!(lease.is_some());
+    drop(lease);
+    assert_eq!(mode_of(&bare.join("index")), 0o750);
+    assert_eq!(mode_of(&store::index_dir(&bare)), 0o700);
+    assert_eq!(mode_of(&files::lease_path(&bare)), 0o600);
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+/// A copy in the index is its owner's alone whatever the mode of what it copies, and
+/// takes the place of nothing: not of a file that is there, and not of a link's target.
+#[unconfined]
+#[partial]
+#[test]
+fn a_copy_is_private_and_replaces_nothing() {
+    let dir = std::env::temp_dir().join(format!("exo_tools_rt-indexing-{}-copy", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let from = dir.join("from");
+    let to = dir.join("to");
+    std::fs::write(&from, b"a run").unwrap();
+    chmod(&from, 0o644);
+    files::copy_private(&from, &to).unwrap();
+    assert_eq!(std::fs::read(&to).unwrap(), b"a run");
+    assert_eq!((mode_of(&to), mode_of(&from)), (0o600, 0o644));
+
+    std::fs::write(&from, b"another run").unwrap();
+    assert_eq!(files::copy_private(&from, &to).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read(&to).unwrap(), b"a run");
+    let owners = dir.join("owners");
+    let link = dir.join("link");
+    std::fs::write(&owners, b"the owner's").unwrap();
+    std::os::unix::fs::symlink(&owners, &link).unwrap();
+    assert_eq!(files::copy_private(&from, &link).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read(&owners).unwrap(), b"the owner's");
+    assert!(files::copy_private(&dir.join("none"), &dir.join("new")).is_err());
+    assert!(!dir.join("new").exists());
+    // A copy that fails part way (a directory opens, and cannot be read) leaves no file.
+    assert!(files::copy_private(&dir, &dir.join("half")).is_err());
+    assert!(!dir.join("half").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ---------------------------------------------------------------------------
 // The lease
 // ---------------------------------------------------------------------------
 

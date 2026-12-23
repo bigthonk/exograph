@@ -88,23 +88,56 @@ _CASES = [
     ("credentials", [_INIT, "credential list --root r", "credential revoke --root r nosuch"], [0, 0, 1]),
     ("call", [_INIT, "call --root r status", "call --root r nosuch '{}'", "call --root r status 'not json'", "call --root r status '[1]'", "call --root r -- status '{}'"], [0, 0, 1, 1, 1, 0]),
     ("sync", [_INIT, "sync --root r", "sync --root r --repo nosuch"], [0, 0, 1]),
+    ("sync-open-index", [_INIT, "sync --root r"], [0, 0]),
     ("stdio-session", [_INIT, "serve --root r --as agent:cursor --for person:dan <in"], [0, 0]),
 ]
 
 _STEP = ('  env -i HOME="$T/s/home" USER=dan PATH="$T/s/empty" "$T/s/x/exograph" ' +
          '>>"$T/$1.out" 2>>"$T/$1.err" </dev/null %s; echo $? >>"$T/$1.codes"')
 
+# After the steps of these cases, the report lists what is under the index of each
+# program, with its kind and mode. The script runs under umask 022, and what a program
+# makes under the index is open to its owner only all the same (docs/CONTRACT.md,
+# section 1): directories 0700, files 0600. The second case starts with an `index/` and
+# an `index/rattle-v1/` that are there already, as `mkdir` makes them under that umask
+# (0755): they keep their modes, and what is made in them is private. The roots have no
+# repository (nothing here can make a mirror), so this is the lease and the vault's
+# pair. `find -printf` is GNU's: the native program is built for Linux only.
+_MODES = '  find r/index -printf "modes: $1: %y%m %p\\n" | LC_ALL=C sort >>"$REPORT"'
+_OPEN_INDEX = "  mkdir -p r/index/rattle-v1 && chmod 755 r/index r/index/rattle-v1"
+_MODES_CASES = {
+    "sync": [
+        "d700 r/index",
+        "d700 r/index/rattle-v1",
+        "d700 r/index/rattle-v1/vault",
+        "f600 r/index/rattle-v1/sync.lock",
+        "f600 r/index/rattle-v1/vault/index",
+        "f600 r/index/rattle-v1/vault/stamp",
+    ],
+    "sync-open-index": [
+        "d700 r/index/rattle-v1/vault",
+        "d755 r/index",
+        "d755 r/index/rattle-v1",
+        "f600 r/index/rattle-v1/sync.lock",
+        "f600 r/index/rattle-v1/vault/index",
+        "f600 r/index/rattle-v1/vault/stamp",
+    ],
+}
+
 # One shell function a case: `case_N rt|rust BINARY` runs its steps.
 _CASE_LINES = [
     line
     for i, case in enumerate(_CASES)
-    for line in ["case_%d() {" % i, '  start "$1" "$2"'] + [_STEP % step for step in case[1]] + ['  cd "$T"', "}"]
+    for line in ["case_%d() {" % i, '  start "$1" "$2"'] + ([_OPEN_INDEX] if case[0] == "sync-open-index" else []) +
+                [_STEP % step for step in case[1]] + ([_MODES] if case[0] in _MODES_CASES else []) + ['  cd "$T"', "}"]
 ]
 
 _SCRIPT = "\n".join([
     # A genrule's bash stops at the first failing command; here most steps fail on purpose.
     "set +e -u",
-    "T=$(mktemp -d)",
+    "umask 022",
+    # Without the setgid bit a directory would hand down to what is made in it.
+    'T=$(mktemp -d); chmod g-s "$T"',
     "start() {",
     '  rm -rf "$T/s"; mkdir -p "$T/s/x" "$T/s/home" "$T/s/work" "$T/s/empty"',
     '  cp "$2" "$T/s/x/exograph"; printf \'' + _SESSION + '\' >"$T/s/work/in"',
@@ -162,7 +195,8 @@ _EXPECTED_DIFF = {
 }
 
 _EXPECTED = "".join([
-    "%s: %s: exit %s\n%s" % (
+    "%s%s: %s: exit %s\n%s" % (
+        "".join(["modes: %s: %s\n" % (program, entry) for program in ["rt", "rust"] for entry in _MODES_CASES.get(name, [])]),
         "different" if delta else "same",
         name,
         " ".join([str(code) for code in codes]),

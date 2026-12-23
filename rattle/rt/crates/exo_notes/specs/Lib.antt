@@ -5,6 +5,7 @@ pub mod Codes
 pub mod Bytes
 pub mod Strings
 pub mod Header
+pub mod Rows
 pub mod Drift
 pub mod Resolve
 pub mod Writes

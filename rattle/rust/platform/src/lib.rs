@@ -21,9 +21,10 @@ pub use git::vault_git;
 use std::ffi::OsString;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use exo_access::{Error, Result};
-use exo_cli::{RunOutput, Runner, Shutdown};
+use exo_cli::{BrowserOpener, Log, RunOutput, Runner, Shutdown, StderrLog};
 use signal_hook::consts::{SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
 
@@ -41,6 +42,38 @@ impl Runner for Programs {
             Err(e) => Err(e.to_string()),
         }
     }
+
+    fn browser_opener(&self) -> Option<BrowserOpener> {
+        Some(open_browser)
+    }
+}
+
+fn open_browser(page: &Path) -> std::io::Result<()> {
+    let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    let mut child = Command::new(opener)
+        .arg(page)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    // Some openers stay alive as long as the browser. Start serving immediately.
+    let started = Instant::now();
+    let page = page.to_path_buf();
+    std::thread::spawn(move || {
+        if let Ok(status) = child.wait()
+            && failed_at_start(status.code(), started.elapsed())
+        {
+            let _ = std::fs::remove_file(page);
+            StderrLog.line("browser opener exited unsuccessfully; open the link above if needed");
+        }
+    });
+    Ok(())
+}
+
+// A signal (including a terminal Ctrl-C) or a later browser exit tells us
+// nothing about whether the page opened.
+fn failed_at_start(code: Option<i32>, elapsed: Duration) -> bool {
+    code.is_some_and(|code| code != 0) && elapsed < Duration::from_secs(5)
 }
 
 /// SIGTERM and SIGINT, as what stops a server.
@@ -95,6 +128,14 @@ impl Shutdown for StopSignals {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_early_error_exit_suggests_the_printed_link() {
+        assert!(failed_at_start(Some(1), Duration::ZERO));
+        assert!(!failed_at_start(Some(0), Duration::ZERO));
+        assert!(!failed_at_start(None, Duration::ZERO));
+        assert!(!failed_at_start(Some(1), Duration::from_secs(5)));
+    }
 
     fn sh(script: &str) -> std::result::Result<RunOutput, String> {
         Programs.run(Path::new("/bin/sh"), &["-c".into(), script.into()])
