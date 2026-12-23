@@ -144,6 +144,7 @@ LATE = "[\u019b\u0264\u1c89\u1c8a\ua7cb-\ua7cf\ua7d2-\ua7d5\ua7da-\ua7dc\U00010d
 
 
 MARKER = "[%s]*- " % SPACE   # of a list item, as an observation or a relation is
+OBSERVED = MARKER + r"\[(?!(?:x|X|-)\])(?=[^\]]*[^\]%s])[^\]]*\] .*[^%s]" % (SPACE, SPACE)   # but not a checkbox
 
 
 def fold(text):
@@ -225,7 +226,7 @@ def anchors_in(row):
         if commits:
             place, commit = run[0][first:][:commits[-1].start()], commits[-1][1]
             sure = (re.fullmatch(r"code://[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*", place)
-                    and len(commit) <= 64 and re.fullmatch(r"|[^\w\x80-\U0010ffff]", run[0][:first][-1:]))
+                    and len(commit) <= 64 and re.fullmatch(r"|[^A-Za-z0-9\x80-\U0010ffff]", run[0][:first][-1:]))
             yield run.start() + first, run.start() + first + commits[-1].end(), bool(sure)
 
 
@@ -449,13 +450,15 @@ class Reader:
         loc, rows = body["loc"], body["text"].split("\n")
         self.texts.setdefault(note_of(loc), {}).update((row, loc) for row in rows if "#^" in row)
         replaced = {line["line"]: line["by"] for line in body.get("superseded") or []}
-        first = (loc.get("lines") or [1])[0]
+        first, last = loc.get("lines") or [1, len(rows)]
         if (len(replaced) != len(body.get("superseded") or [])   # one list for a line, and no other row can have one
-                or any(not 0 <= at - first < len(rows) or not re.match(MARKER, rows[at - first]) for at in replaced)):
+                or any(not first <= at <= min(last, first + len(rows) - 1) or not re.match(OBSERVED, rows[at - first]) for at in replaced)):
             raise Moved(note_of(loc))
         for at, row in enumerate(rows, first):
             if re.match(MARKER, row):
-                self.ids[note_of(loc), at] = key_of({**loc, "line_id": line_id(row)})
+                key = key_of({**loc, "line_id": line_id(row)})
+                if self.ids.setdefault((note_of(loc), at), key) != key:
+                    raise Moved(key)
                 self.tell_replaced(loc, at, replaced.get(at))
 
     def tell_replaced(self, loc, at, by):

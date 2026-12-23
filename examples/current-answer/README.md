@@ -104,7 +104,8 @@ that line carries its own later `@effective` end date.
   is not found, and disputes nothing.
 - The search finds a word inside a longer one only in a note that also has a word beginning
   with it: `apple` finds `pineapple` only beside an `apple`, or in the Rust build an `ápple`. When it searches
-  with `mode: "regex"` (step 1) it finds every one. So a new line with the word, even an inference,
+  with `mode: "regex"` (step 1) it finds every one in a line. For titles this limit stays: a question
+  can be `unknown` because one has a word inside a longer one. So a new line with the word, even an inference,
   can bring to light a stated line that had it only inside a longer word, and with it an answer.
 - A question of several words can be `unknown` if a note's title has one of them in a spelling
   that the index keeps apart. So is every question with a character newer than this Python's Unicode

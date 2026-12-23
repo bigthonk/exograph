@@ -30,6 +30,7 @@ OTHER = "\u2603"   # in no group
 # Signs, marks of several scripts, and the letters that were marks: as the Rust build has them
 LETTERS_BUT_IN_THE_INDEX = "\U0001f130\U0001f150\U0001f170\u0345\u05b0\u064b\u0903\u093e\u0e4d\u102b" + "".join(
     map(chr, [*range(0x19b0, 0x19c1), 0x19c8, 0x19c9, 0x1cf2, 0x1cf3]))
+NOT_IN_THE_INDEX = [*LETTERS_BUT_IN_THE_INDEX, "\u19b0\u19b1", "\u19b0\u19b0", "\u19c8\u1cf2\u19c8", LETTERS_BUT_IN_THE_INDEX]
 CASELESS = ((0x2e80, 0xa4d0), (0xac00, 0xfb00), (0x12000, 0x16e00), (0x17000, 0x1d400))   # Chinese, Hangul and such
 
 NEW_CASE = ((0x19b, 0x19b), (0x264, 0x264), (0x1c89, 0x1c8a), (0xa7cb, 0xa7cf), (0xa7d2, 0xa7d5), (0xa7da, 0xa7dc),
@@ -93,8 +94,7 @@ def words():
                 out += [pair, ["q%sq" % c for c in pair]]
             else:
                 together.append(pair)
-    out += [[c] for c in LETTERS_BUT_IN_THE_INDEX]
-    out += [[word] for word in ("\u19b0\u19b1", "\u19b0\u19b0", "\u19c8\u1cf2\u19c8", LETTERS_BUT_IN_THE_INDEX)]
+    out += [[word] for word in NOT_IN_THE_INDEX]
     for some in parts(together, TOGETHER):
         one, other = map("".join, zip(*some))
         same = [one, other] + [one[:n] + other[n] + one[n + 1:] for n in range(len(one)) if len(one) > 1]
@@ -159,8 +159,8 @@ def check_groups(live):
 
 
 def check_words(live, some):
-    """The number of words asked for, and the pairs of letters of which one was asked for and the other found."""
-    asked, pairs = 0, set()
+    """The words asked for, and the pairs of letters of which one was asked for and the other found."""
+    asked, pairs = [], set()
     for n, same in some:
         for word in same:
             reader = Reader(live)
@@ -172,7 +172,7 @@ def check_words(live, some):
                               for at, other in enumerate(same) for row in ats)
                 if found != want or reader.full or not all(reader.matches(hit, [word]) for hit in hits):
                     sys.exit("letters_replay: %s among %s: found %s" % (ascii(word), ascii(same), found))
-            asked += 1
+            asked.append(word)
             pairs.update(pair for other in same for pair in zip(word, other))
     return asked, pairs
 
@@ -211,14 +211,15 @@ def main():
                 asked = [pool.submit(ask, check_words, words()[n::SESSIONS]) for n in range(SESSIONS)]
                 for check in checks:
                     check.result()
-                counts, pairs = zip(*(part.result() for part in asked))
+                asked, pairs = zip(*(part.result() for part in asked))
+                asked = sum(asked, [])
                 pairs = set().union(*pairs)
                 missing = [pair for same in spelled() for pair in itertools.permutations(
                     [c for c in same if not refused(c)], 2) if pair not in pairs]
-                missing += {(c,) for c in LETTERS_BUT_IN_THE_INDEX} - {tuple(word) for _, some in words() for word in some}
+                missing += [word for word in NOT_IN_THE_INDEX if word not in asked]
                 if missing:
                     sys.exit("letters_replay: not asked for: %.300s" % ascii(missing))
-                print("%d words found in every spelling" % sum(counts))
+                print("%d words found in every spelling" % len(asked))
 
 
 if __name__ == "__main__":

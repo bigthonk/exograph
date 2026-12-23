@@ -158,7 +158,7 @@ class Model:
         hits, partial = [], []
         for note, rows in self.notes.items():
             title = self.titles[note]
-            everywhere = all(holds(word, title) or any(holds(word, x.text) for x in rows) for word in words)
+            everywhere = all(any(holds(word, row) for row in [title, *self.rows(note)]) for word in words)
             held_by_index = [any(indexed(word, column) for column in (title, "".join(self.rows(note))))
                              for word in words if for_index(word)]
             everywhere &= all(held_by_index)
@@ -1392,6 +1392,11 @@ class Properties(unittest.TestCase):
         for query, found in (("n-fact fig", 0), ("xn-fact fig", 1)):   # nor do the title `n` and the text together
             hits = Model([Line("fact", "xn-fact nine", "stated", "ai", "2026-12-01", None, [])]).search({"query": query})["hits"]
             self.assertEqual(len(hits), found, query)
+        class Prose(Model):
+            def head(self, note):
+                return super().head(note) + ["ferry", ""] * (note == "n.md")
+        hits = Prose([lines[0]]).search({"query": "apple ferry"})["hits"]   # a word in the text of the note counts
+        self.assertEqual([(hit["loc"]["lines"], "matched" in hit) for hit in hits], [([3, 3], False)])
         for title, found in (("pineapple", 0), ("apple", 1)):   # of a note without lines
             model = Model([])
             model.titles = {"n.md": title, "m.md": "m"}
@@ -1444,6 +1449,8 @@ class Properties(unittest.TestCase):
                 self.assertRaises(ca.Moved, reader.check_ends)
 
     def test_an_anchor_ends_with_its_commit(self):
+        for before, sure in (("", True), ("_", True), ("(", True), ("a", False), ("7", False), ("\u00e9", False)):   # glued to a letter
+            self.assertEqual([ok for _, _, ok in ca.anchors_in("x %scode://a/b/c@abcdef0" % before)], [sure], before)
         for commit, sure in (("abcdef0", True), ("abcdef012345", True), ("a" * 64, True), ("a" * 65, False), ("1234567@abcdef0", False)):
             for after in (", y", "@x y", "@abcdef y"):
                 row = "x code://a/b/c@%s%s" % (commit, after)
@@ -1465,6 +1472,23 @@ class Properties(unittest.TestCase):
                     reader.ask("read", {})
                 else:
                     self.assertRaises(ca.Moved, reader.ask, "read", {})
+        for row, lines, fine in (("- [fact] a", [1, 1], True), ("  - [f x]  a", [1, 1], True), ("- a [fact] b", [1, 1], False), ("- [x] a", [1, 1], False),
+                                 ("- [X] a", [1, 1], False), ("- [-] a", [1, 1], False), ("- [ ] a", [1, 1], False), ("- [] a", [1, 1], False),
+                                 ("- [fact]a", [1, 1], False), ("- [fact] ", [1, 1], False), ("- [fact] a", [1, 0], False)):
+            told = {"loc": {**body["loc"], "lines": lines}, "text": row + "\n", "superseded": [{"line": 1, "by": by}]}
+            reader = ca.Reader(type("Told", (), {"call": lambda self, tool, args: (True, told)})())
+            if fine:
+                reader.ask("read", {})
+            else:
+                self.assertRaises(ca.Moved, reader.ask, "read", {})
+        told = {**body, "loc": {**body["loc"], "lines": [1, 9]}, "superseded": [{"line": 7, "by": by}]}   # fewer rows than it says
+        self.assertRaises(ca.Moved, ca.Reader(type("Told", (), {"call": lambda self, tool, args: (True, told)})()).ask, "read", {})
+        texts = [{"loc": {**body["loc"], "lines": [1, 1]}, "text": text} for text in ("- [fact] a\n", "- [fact] b\n")]
+        for told in (texts, texts[::-1]):   # nor two texts, whichever came last
+            reader = ca.Reader(type("Told", (), {"call": lambda self, tool, args: (True, told[args["n"]])})())
+            reader.ask("read", {"n": 0})
+            reader.ask("read", {"n": 0})
+            self.assertRaises(ca.Moved, reader.ask, "read", {"n": 1})
         other = {**model.loc(noon), "line_id": "0" * 12}   # a place has one line
         fig = Line("fact", "fig", "stated", "ai", "2026-12-01", None, [])
         third = {**Model([nine, noon, fig]).loc(fig), "line_id": "0" * 12}
