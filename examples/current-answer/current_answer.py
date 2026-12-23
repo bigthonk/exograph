@@ -199,6 +199,9 @@ def other_spellings(words):
         for at, c in enumerate(word):
             if kept_apart(c):
                 found["".join(letters[:at] + [one_of(kept_apart(c))] + letters[at + 1:])] = True
+        # The server may take a sign such as `🅰` or a mark for a letter, and ask its index, which does not.
+        if not any(map(str.isalnum, word)) and any(unicodedata.category(c)[0] == "M" or unicodedata.category(c) == "So" for c in word):
+            found["".join(letters)] = True
     out = []
     for one in found:
         if out and len(("%s|%s" % (out[-1], one)).encode()) <= MAX_QUERY:
@@ -243,7 +246,7 @@ def links_of(row):
 def plain_pointers(row):
     """The name and line id of what a line that is no observation replaces or contradicts: of its
     first link, unless that is a citation, and of the next too if it is not sure which is first."""
-    if re.match(MARKER + r"(?:supersed(?:es|ed)|contradicts) \[\[[^\[\]]+\]\]", row):
+    if re.match(MARKER + r"(?:supersedes|contradicts) \[\[[^\[\]]+\]\]", row):
         for name, at, cites, sure in links_of(row):
             if not (cites and sure):
                 yield name, at
@@ -280,8 +283,8 @@ def locations(body):
 
 
 def ends_of(edge):
-    """A link from one place to another."""
-    return edge["name"], places([edge["from"]])[0], places([edge["to"]])[0]
+    """A link from one place to another: a line, or a note as a whole."""
+    return edge["name"], *((key_of(x) if "line_id" in x else note_of(x), *x.get("lines", [])[:1]) for x in (edge["from"], edge["to"]))
 
 
 def cut(part):
@@ -354,7 +357,7 @@ class Line:
         self.cites_line = any(at and cites for _, at, cites, _ in links_of(quote))
         out = {"supersedes": [], "contradicts": [], "endorses": []}
         into = {"supersedes": [], "contradicts": [], "endorses": []}
-        self.edges = {ends_of(edge) for edge in edges if "line_id" in edge["from"] and "line_id" in edge["to"]}
+        self.edges = {ends_of(edge) for edge in edges if "line_id" in edge["from"]}
         self.about_by_text = False   # another line than an observation replaces or contradicts it
         for edge in edges:
             if "line_id" not in edge["from"]:
@@ -669,21 +672,16 @@ class Reader:
             if line and said(o) != said(line.obs):
                 raise Moved(line.key)
         self.check_replaced()
-        for o in self.observed.values():   # what a line points at, each copy of it does
-            line, one = self.lines.get(key_of(o["loc"])), places([o["loc"]])[0]
-            if line and any((name, one, other) not in line.edges for name, two, other in line.edges if two[0] == one[0]):
-                raise Moved(line.key)
+        for key, at in self.seen:   # what a line points at, each copy of it does
+            line = self.lines.get(key)
+            if line and any((name, (key, at), other) not in line.edges for name, one, other in line.edges if one[0] == key):
+                raise Moved(key)
         for edge in self.links.values():
-            name, one, by = edge["name"], key_of(edge["from"]), edge.get("by") or {}
-            if name == "src" and one in self.lines and len(each_once(self.lines[one].source_notes + [edge["to"]])) > len(
-                    self.lines[one].source_notes):
-                raise Moved(one)
+            one, by = key_of(edge["from"]), edge.get("by") or {}
             if one in self.lines and by != {k: self.lines[one].obs["author"][k] for k in by}:
                 raise Moved(one)
-            if "line_id" in edge["to"]:   # the links of either end have it
-                ends = filter(None, map(self.lines.get, (one, key_of(edge["to"]))))
-                if any(ends_of(edge) not in line.edges for line in ends):
-                    raise Moved(one)
+            if any(ends_of(edge) not in self.lines[end[0]].edges for end in ends_of(edge)[1:] if end[0] in self.lines):
+                raise Moved(one)   # the links of either end have it
 
     def check_replaced(self):
         """What replaces a line must be one thing in every answer: said of any place where the line

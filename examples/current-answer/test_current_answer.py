@@ -91,6 +91,23 @@ class Answers(unittest.TestCase):
                     seen.add(receipt["id"])
         self.assertEqual(seen, {x for name, x in DOCUMENT["lines"].items() if name not in NOT_LISTED})
 
+    def test_each_copy_of_a_line_has_its_citation(self):
+        case = CASES["line-written-twice"]
+        cited = set()
+
+        def less(tool, args, body):
+            """The second copy of a line loses the link to its source."""
+            for edge in body.get("edges") or []:
+                if edge["name"] == "src":
+                    cited.add((edge["from"]["note"], edge["from"]["line_id"], edge["from"]["lines"][0]))
+            last = {x[:2]: x[2] for x in sorted(cited)}
+            if tool == "links":
+                body["edges"] = [e for e in body["edges"] if e["name"] != "src" or [last[e["from"]["note"], e["from"]["line_id"]]] * 2
+                                 != e["from"]["lines"]]
+        self.assertEqual(ask(case, Changed(lambda *_: None))["state"], "current")
+        self.assertRaises(ca.Moved, ask, case, Changed(less), waits=())
+        self.assertGreater(len(cited), len({x[:2] for x in cited}))
+
     def test_only_a_person_can_endorse(self):
         endorsed = ask(CASES["endorsed-inference"])["current"][0]
         self.assertEqual(endorsed["provenance"], "inferred")

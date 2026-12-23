@@ -74,15 +74,24 @@ def holds(word, text):
     return bool(re.search("".join(letters.get(c) or re.escape(c) for c in word), text, re.IGNORECASE))
 
 
+def words_in(query):
+    """Contract 3.1: white space and control characters separate words."""
+    return re.findall(r"[^\s\x00-\x1f\x7f-\x9f]+", query)
+
+
 def indexed(word, text):
-    """Whether the full-text index has `word`: its parts in a row, the last of them a start."""
+    """Whether the full-text index has `word`: its parts in a row, the last of them a start. It is not
+    asked for a word without a letter or a digit. Letters in a circle are letters to the server, which
+    asks for them, and none to the index, which never has them."""
     def tokens(text):   # without accents, unlike the comparison that follows, and with an old idea of case
         text = "".join(c.lower() if unicodedata.ucd_3_2_0.category(c) == unicodedata.category(c) else c for c in text)
         text = unicodedata.normalize("NFD", text)
         return re.findall(r"[^\W_]+", re.sub("[\u0300-\u036f]", "", text))
     has, parts = tokens(text), tokens(word)
-    return not parts or any(has[at:at + len(parts) - 1] == parts[:-1] and has[at + len(parts) - 1].startswith(parts[-1])
-                            for at in range(len(has) - len(parts) + 1))
+    if not parts:
+        return not re.search("[\u24b6-\u24e9\U0001f130-\U0001f149\U0001f150-\U0001f169\U0001f170-\U0001f189]", word)
+    return any(has[at:at + len(parts) - 1] == parts[:-1] and has[at + len(parts) - 1].startswith(parts[-1])
+               for at in range(len(has) - len(parts) + 1))
 
 
 class Model:
@@ -140,7 +149,7 @@ class Model:
             raise AssertionError("a query longer than the server takes")
         if args.get("mode") == "regex":
             return self.matching(re.compile(args["query"]), args)
-        words = re.findall(r"[^\s\x00-\x1f\x7f-\x9f]+", args["query"])   # contract 3.1
+        words = words_in(args["query"])
         hits, partial = [], []
         for note, rows in self.notes.items():
             title = self.titles[note]
@@ -287,7 +296,7 @@ class Truth:
     def may_answer(self, words):
         """What the words match, what that endorsed or replaced if it names one line only,
         and what replaced any of it."""
-        out, todo = [], [x for x in self.lines if all(holds(word, x.text) for word in words.split())]
+        out, todo = [], [x for x in self.lines if all(holds(word, x.text) for word in words_in(words))]
         for line in list(todo):
             if (line.category == "endorsed" and len(line.targets) == 1
                     and self.confirmed(line) and self.holds(line)):
@@ -341,7 +350,7 @@ class Properties(unittest.TestCase):
 
     def only(self, line, lines):
         """True when no other line holds all the words of `line`."""
-        return not any(all(word in x.text for word in line.words.split()) for x in lines if x is not line)
+        return not any(all(word in x.text for word in words_in(line.words)) for x in lines if x is not line)
 
     def test_an_inference_can_keep_an_answer_back_and_never_give_one(self):
         kept = held_back = 0
@@ -1343,6 +1352,40 @@ class Properties(unittest.TestCase):
         line = Line("fact", "apple ferry", "stated", "ai", "2026-12-01", None, [])
         for query in ("apple\x01ferry", "\x7fferry\x9f apple", "apple\u3000ferry"):
             self.assertEqual(ask([line], query)["state"], "current")
+            self.assertEqual(Truth([line]).may_answer(query), [line])
+
+    def test_the_index_never_has_a_sign_that_it_is_asked_for(self):
+        for sign, found in (("\u24d0", False), ("\U0001f170", False), ("\u2603", True), ("q\u24d0q", True)):
+            line = Line("fact", sign, "stated", "ai", "2026-12-01", None, [])
+            model = Model([line])
+            self.assertEqual([hit["loc"] for hit in model.search({"query": sign})["hits"]], [model.loc(line)] * found, ascii(sign))
+            self.assertEqual(ask([line], sign)["state"], "current")   # which is searched for another way
+
+    def test_only_the_relations_that_the_server_knows_count(self):
+        """`superseded` is an older name of a category. As a plain relation it does nothing."""
+        for name, any_ in (("supersedes", True), ("contradicts", True), ("superseded", False), ("mentions", False)):
+            self.assertEqual(bool(list(ca.plain_pointers("- %s [[n#^0123456789ab]]" % name))), any_, name)
+
+    def test_a_copy_known_only_from_a_link_points_at_the_same(self):
+        """An endorsement is written twice, and only a link to the first of them shows that one."""
+        nine = Line("fact", "apple", "inferred", "ai", "2026-12-01", None, [])
+        seal = Line("endorsed", "fine", "stated", "human", "2026-12-02", None, [nine], note="m.md")
+        both = Model([nine, seal], [seal])
+
+        class Less(Model):
+            def links(self, args):
+                body = super().links(args)
+                return {**body, "edges": [e for e in body["edges"] if e["from"]["lines"] != [1, 1] or e["from"]["note"] != "m.md"]}
+        for kind, fine in ((Model, True), (Less, False)):
+            reader = ca.Reader(kind([nine, seal], [seal]))
+            reader.read_all([both.loc(nine), both.loc(seal, 2)])
+            mention = {"name": "mentions", "from": {**both.loc(nine), "lines": [1, 1]}, "to": both.loc(seal, 1)}
+            for loc in ca.locations(mention):
+                reader.same(loc)
+            if fine:
+                reader.check_ends()
+            else:
+                self.assertRaises(ca.Moved, reader.check_ends)
 
     def test_all_answers_list_the_same_replacements_of_a_line(self):
         """Also of one that is only shown."""
@@ -1572,7 +1615,7 @@ class Properties(unittest.TestCase):
         edges = [{"name": "src", "from": loc, "to": {"vault": "org", "note": "sources/%s.md" % x, "checksum": "x"}} for x in "ab"]
         for edge, fine in zip(edges, (True, False)):
             one = ca.Reader(model)
-            one.line(loc).source_notes = [edges[0]["to"]]
+            one.line(loc).source_notes, one.lines[ca.key_of(loc)].edges = [edges[0]["to"]], {ca.ends_of(edges[0])}
             ca.Reader(type("Told", (), {"call": lambda self, tool, args: (True, {"edges": [edge]})})(), one).ask("links", {})
             if fine:
                 one.check_ends()

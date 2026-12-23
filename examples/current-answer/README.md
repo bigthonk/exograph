@@ -47,7 +47,7 @@ The client calls `search`, `read` and `links` as they are. It never writes.
    `as_of`, for what the server says holds that day. If a word has a letter in a spelling that
    the word index may keep apart from another, such as `ა` and `Ა`, `σ` and `ς` or `s` and `ſ`,
    first look for the other spellings with `mode: "regex"`, which reads every note, and for signs
-   such as `ⓐ`, which the index does not have at all. If any
+   such as `ⓐ`, `🅰` or a lone accent, which the index does not have at all. If any
    title, observation or line of a source has one, or if that would take more than eight searches, make both searches that way,
    for each word in every spelling.
 2. Keep the lines that, with their note's title, hold every word; the server says which words
@@ -119,7 +119,7 @@ that line carries its own later `@effective` end date.
 - The server cuts an answer over 256 KiB short. The client takes nothing that such an answer says of a
   line for evidence, and reads the note in smaller parts. It does use the places and checksums in
   it, the notes that it lists, which are named as leads, and the lines of a search in which only
-  text was cut, which it reads again. If that is not possible, as for a very long line or list of
+  text was cut. Where it needs the text of such a line, it reads that again. If that is not possible, as for a very long line or list of
   links, the answer is `unknown`, and so is that of every other project of the same name.
 - The checks are for notes that change between two calls. They also catch some answers that
   contradict each other, but the client relies on a server that keeps its contract.

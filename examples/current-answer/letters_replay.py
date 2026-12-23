@@ -5,7 +5,7 @@
 
 The server's comparison takes more letters for one than its word index does, and which ones
 depends on the build. First the client's groups of such letters are checked against the
-server's comparison. Two letters of different groups differ in a bit of their group's number,
+server's comparison, and its expressions for a letter against the groups. Two letters of different groups differ in a bit of their group's number,
 so for each bit the letters that have it are sought, whatever the case, among those that do
 not: none may be found. And no letter may be left that is not one with the first of its group.
 Then words of several letters are asked for in every spelling.
@@ -21,11 +21,13 @@ import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from current_answer import Reader, current_answer, fold, kept_apart, uncased
+from current_answer import Reader, any_spelling, current_answer, fold, kept_apart, uncased
 from fixture_root import FIXTURE, fixture_root
 from tool_client import Session
 
 TOGETHER, DAY, SESSIONS = 12, "2026-12-10", 4
+OTHER = "\u2603"   # in no group
+LETTERS_BUT_IN_THE_INDEX = "\U0001f130\U0001f150\U0001f170\u0345\u093e\u0e4d"   # or so the Rust build has them
 CASELESS = ((0x2e80, 0xa4d0), (0xac00, 0xfb00), (0x12000, 0x16e00), (0x17000, 0x1d400))   # Chinese, Hangul and such
 
 NEW_CASE = ((0x19b, 0x19b), (0x264, 0x264), (0x1c89, 0x1c8a), (0xa7cb, 0xa7cf), (0xa7d2, 0xa7d5), (0xa7da, 0xa7dc),
@@ -84,6 +86,7 @@ def words():
                 out += [pair, ["q%sq" % c for c in pair]]
             else:
                 together.append(pair)
+    out += [[c] for c in LETTERS_BUT_IN_THE_INDEX]
     for some in parts(together, TOGETHER):
         one, other = map("".join, zip(*some))
         same = [one, other] + [one[:n] + other[n] + one[n + 1:] for n in range(len(one)) if len(one) > 1]
@@ -111,6 +114,9 @@ def fill(notes):
     for n, same in words():
         for at, word in enumerate(same):
             write(notes / "words" / str(n) / ("%d-%d.md" % (n, at)), rows(word))
+        others = [rows(same[0][:at] + OTHER + same[0][at + 1:])[0] for at in range(len(same[0]))]
+        write(notes / "words" / str(n) / ("%d-%d.md" % (n, len(same))),   # none may be found, but `s` is in `#stated`
+              [row for row in others if fold(same[0]) not in fold(row)])
 
 
 def check_groups(live):
@@ -127,6 +133,11 @@ def check_groups(live):
         if found:
             sys.exit("letters_replay: %s: %s" % (problem, ascii(found)[:300]))
     none([c for c in letters() if uncased(c) != refused(c)], "refused by the client, or not, against the list")
+    every, group = "".join(letters()), {c: same for same in spelled() for c in same}
+    for c in every:   # what the client asks for is the letter in its spellings and nothing else
+        asked, = any_spelling(c)
+        if c in group or asked not in (c, re.escape(c)):
+            none(set(re.findall(asked, every)) ^ set(group.get(c, c)), "the expression for %s has more or less" % ascii(c))
     if len(spelled()) < 1300:   # 1,427 with Unicode 15, and fewer before
         sys.exit("letters_replay: only %d groups of letters" % len(spelled()))
     for name, asked, others in halves():
