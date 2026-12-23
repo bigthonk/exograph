@@ -871,12 +871,53 @@ fn repository_ids_from_urls() {
             format!("{good}{other}[[repo]]\nurl = \"\"\n"),
             "[[repo]] table 3 of the file: cannot derive a repository id from its url: the url is empty",
         ),
+        // The owner's id is printed as `Debug` prints it.
+        (
+            format!("{good}[[repo]]\nurl = \"x\"\nid = \"a\\\"b\"\nrefs = []\n"),
+            "repository \"a\\\"b\": refs must name at least one ref",
+        ),
+        (
+            format!("{good}[[repo]]\nurl = \"x\"\nid = \"a\\u200Bb\"\nrefs = []\n"),
+            "repository \"a\\u{200b}b\": refs must name at least one ref",
+        ),
     ];
     for (tables, why) in more {
         assert_eq!(
             Config::parse(&format!("{head}{tables}")).unwrap_err().message(),
             format!("config: {why}")
         );
+    }
+    // A message of the TOML layer still shows the line it is about, URL and all, as
+    // the original's does: a fault of syntax, and a key or a value that the tables
+    // do not take.
+    let list = "url = [\"https://me:s3cret@example.test/a\"]";
+    let inline = "repo = [{ url = \"https://me:s3cret@example.test/a\", ref = [\"main\"] }]";
+    let open = "url = \"https://me:s3cret@example.test/a";
+    let shown = [
+        (
+            format!("{head}[[repo]]\n{list}\n"),
+            list,
+            "invalid type: sequence, expected a string",
+        ),
+        (
+            format!("{inline}\n{head}"),
+            inline,
+            "unknown field `ref`, expected one of `url`, `refs`, `id`",
+        ),
+        (
+            format!("{head}[[repo]]\n{open}\n"),
+            open,
+            "invalid basic string, expected `\"`",
+        ),
+    ];
+    for (text, line, why) in shown {
+        let said = Config::parse(&text).unwrap_err().message();
+        assert!(
+            said.starts_with("config: exograph.toml: TOML parse error at line "),
+            "{said}"
+        );
+        assert!(said.contains(format!(" | {line}\n").as_str()), "{said}");
+        assert!(said.ends_with(format!("\n{why}\n").as_str()), "{said}");
     }
 }
 
@@ -890,6 +931,10 @@ fn repository_id_validation() {
     for bad in ["", "/a", "a/", "a//b", "a/../b", "./a", "a\\b", "a/-rf", "a\nb"] {
         assert!(validate_repo_id(bad).is_err(), "{bad:?}");
     }
+    assert_eq!(
+        validate_repo_id("a/-rf").unwrap_err().message(),
+        "config: repository id \"a/-rf\" is not usable: a segment starts with '-'"
+    );
 }
 
 #[test]

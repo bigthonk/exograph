@@ -147,9 +147,11 @@ init::{NewRoot{organisation, person, agents, repos}::config_text, toml_string, r
    tag's.** The message names the table by an `id` the owner wrote (`repository
    "acme/pay": ...`), else by its place (`[[repo]] table 2 of the file: ...`), and never
    quotes the URL or an id made from it: either can hold a password or a token, and
-   `status` and logs show these messages. This holds for what `Config::parse` checks
-   once the TOML is read; a TOML syntax error still shows the line it is on, URL and
-   all, as in the original. The tag said `repository id "h/a/b" is
+   `status` and logs show these messages. This holds for what `Config::parse` says of
+   a table's id and its refs. A message that begins `exograph.toml: TOML parse error`
+   still shows the line it is about, URL and all, as in the original: a fault of
+   syntax, and a key or a value that the tables do not take (a `url` that is a list, a
+   misspelt key in an inline table). The tag said `repository id "h/a/b" is
    configured twice` and `cannot derive a repository id from "<url>": ...`.
    `repo_id_from_url` by itself says `cannot derive a repository id from its url: ...`;
    `validate_repo_id` still quotes the id it was given. `Config::load` reads through

@@ -151,8 +151,8 @@ whole stdio MCP session (`initialize`, `tools/list`, three `tools/call`s, `ping`
 last case the root's `exograph.toml` is a named pipe (`mkfifo`), and `credential list`,
 `call` and `sync` must each refuse it at once: the three run under `timeout`, so a program
 that waited at the pipe would exit 124 where 1 is required, and the report holds what each
-program said (`read r/exograph.toml: it is not a regular file`), since two programs that
-both waited would otherwise compare as the same. Each
+program said (`read r/exograph.toml: it is not a regular file`), since both also exit 1
+for other reasons (with no pipe made, each would say that there is no such file). Each
 binary is copied to the same path and run with an empty environment, so standard output,
 standard error and every exit code are compared byte for byte; the test also pins the
 exit codes that both give. In the three cases that close standard output or send it to

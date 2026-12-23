@@ -99,8 +99,9 @@ _STEP = ('  env -i HOME="$T/s/home" USER=dan PATH="$T/s/empty" "$T/s/x/exograph"
 # A named pipe where the root's exograph.toml should be: each program must refuse it at
 # once, and say so. Opening a pipe to read it waits until something opens it to write,
 # which nothing here does, so a program that waited is stopped by `timeout` and its
-# exit code is 124, not the 1 the case requires. The report then holds what each
-# program said, since both waiting would otherwise compare as the same.
+# exit code is 124, not the 1 the case requires. The report also holds what each
+# program said: both exit 1 for other reasons too (if `mkfifo` failed, each would say
+# that there is no such file), and the case would then pass without a pipe.
 _PIPE = "  mkdir r && mkfifo r/exograph.toml"
 _PIPE_STEP = "  timeout 20" + _STEP[1:]
 _SAID = '  sed "s/^/said: $1: /" "$T/$1.err" >>"$REPORT"'

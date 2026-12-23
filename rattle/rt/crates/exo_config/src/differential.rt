@@ -859,6 +859,9 @@ fn differential_repo_tables()
         "[[repo]]\nurl = \"\"\n",
         "[[repo]]\nurl = \"x\"\nid = \"\"\n",
         "[[repo]]\nurl = \"x\"\nid = \"a\\\\b\"\n",
+        // Ids of the owner's that `Debug` escapes.
+        "[[repo]]\nurl = \"https://example.test/c?token=s3cret\"\nid = \"a\\\"b\"\nrefs = []\n",
+        "[[repo]]\nurl = \"https://example.test/c?token=s3cret\"\nid = \"a\\u200Bb/\\u00E9\"\nrefs = []\n",
     ];
     let other = "[[repo]]\nurl = \"https://example.test/z?token=s3cret\"\n";
     for table in tables {
@@ -866,7 +869,7 @@ fn differential_repo_tables()
         for doc in [format!("{head}{good}{table}"), format!("{head}{other}{good}{table}")] {
             same_doc(&doc);
             let said = config_native(&doc);
-            assert!(said.starts_with("err config: [[repo]] table ") || said.starts_with("err config: repository \"acme/pay\": "));
+            assert!(said.starts_with("err config: [[repo]] table ") || said.starts_with("err config: repository \"a"));
             assert!(!said.contains("s3cret"));
             assert!(!said.contains("example.test"));
         }
@@ -881,6 +884,22 @@ fn differential_repo_tables()
         } else {
             assert!(table == good);
         }
+    }
+    // The TOML layer shows the line a message is about, as the twin's does: a fault
+    // of syntax, and a key or a value that the tables do not take.
+    let list = "url = [\"https://me:s3cret@example.test/a\"]";
+    let inline = "repo = [{ url = \"https://me:s3cret@example.test/a\", ref = [\"main\"] }]";
+    let open = "url = \"https://me:s3cret@example.test/a";
+    let shown = [
+        (format!("{head}[[repo]]\n{list}\n"), list),
+        (format!("{inline}\n{head}"), inline),
+        (format!("{head}[[repo]]\n{open}\n"), open),
+    ];
+    for (doc, line) in shown {
+        same_doc(&doc);
+        let said = config_native(&doc);
+        assert!(said.starts_with("err config: exograph.toml: TOML parse error at line "));
+        assert!(said.contains(format!(" | {line}\n").as_str()));
     }
 }
 
