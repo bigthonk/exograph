@@ -100,7 +100,13 @@ test('first run by keyboard, reset leaves real vaults alone, existing memory ope
       'vaults/person/alice/sources/',
     );
     await page.keyboard.press('Escape');
+    const refreshed = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === '/api/graph',
+    );
     await page.getByRole('button', { name: 'Open Atlas' }).press('Enter');
+    const graph = await refreshed;
+    expect(graph.status()).toBe(200);
+    await graph.finished();
     await expect(page.getByRole('heading', { level: 1, name: 'Atlas' })).toBeFocused();
     expect(vaultDigest(root)).toEqual(before);
 
@@ -116,6 +122,29 @@ test('first run by keyboard, reset leaves real vaults alone, existing memory ope
     await expect(page.getByRole('button', { name: 'Try the sample' })).toHaveCount(0);
   } finally {
     await Promise.all(servers.map((server) => server.stop()));
+    removeRoot(root);
+  }
+});
+
+test('a single Markdown source keeps the existing Atlas and is searchable', async ({ page }) => {
+  const root = tempRoot('source');
+  let server: UiServer | undefined;
+  try {
+    const sources = join(root, 'vaults', 'person', 'alice', 'sources');
+    mkdirSync(sources, { recursive: true });
+    writeFileSync(join(root, 'exograph.toml'), CONFIG);
+    writeFileSync(join(sources, 'rota.md'), '# On call\n\nOrchard rotates support weekly.\n');
+    sync(root);
+    server = await startUi(root, 'person:alice');
+    const status = await server.api('status', {});
+    expect(status.body).toMatchObject({ vault: { notes: 1 }, totals: { repos: 0 } });
+    await open(page, server, '/');
+    await expect(page.getByRole('heading', { name: 'No notes you can read yet.' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Try the sample' })).toHaveCount(0);
+    const search = await server.api('search', { query: 'Orchard', scope: ['notes'] });
+    expect(JSON.stringify(search.body)).toContain('sources/rota.md');
+  } finally {
+    await server?.stop();
     removeRoot(root);
   }
 });

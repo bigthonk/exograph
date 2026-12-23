@@ -684,9 +684,16 @@ function LiveAtlas() {
   const canWriteVault = selected ? session.vaults.write.includes(selected.note.vault) : false;
   const empty =
     snapshot.status === 'ready' && overview !== null && overview.vaults.every((v) => v.notes === 0);
-  const firstRun = useFirstRun(store, snapshot, !location.search);
   const listing = [...snapshot.vaults.values()].some((v) => v.status === 'loading');
   const vaultErrors = [...snapshot.vaults.entries()].filter(([, v]) => v.status === 'error');
+  const readyEmpty =
+    empty &&
+    !snapshot.error &&
+    !listing &&
+    vaultErrors.length === 0 &&
+    snapshot.pendingAsOf === undefined;
+  const firstRun = useFirstRun(store, snapshot, !location.search, readyEmpty);
+  if (firstRun.show) return <Welcome onOpenAtlas={firstRun.openAtlas} />;
   // A refusal that asks for time is shown before any other failure, the longest wait
   // first: Try again on it is never offered while the store would still hold back.
   const waitOf = (error: ApiError | null) =>
@@ -835,7 +842,7 @@ function LiveAtlas() {
     </div>
   );
 
-  const atlas = (
+  return (
     <Page
       title="Atlas"
       wide
@@ -880,6 +887,7 @@ function LiveAtlas() {
         className="flex min-h-[420px] flex-col overflow-hidden rounded-lg border border-line bg-surface shadow-sm"
       >
         <AsOfBanner asOf={asOf} resolved={resolved} />
+        {firstRun.error ? <ServerError error={firstRun.error} onRetry={firstRun.reload} /> : null}
         {snapshot.error && !firstRun.preparing ? (
           <div className="border-b border-line p-3">
             <ServerError
@@ -935,7 +943,7 @@ function LiveAtlas() {
               onOpenNote={open}
               onView={onView}
             />
-            {(snapshot.status === 'loading' && !overview) || firstRun.preparing ? (
+            {(snapshot.status === 'loading' && !overview) || firstRun.loading ? (
               <div className="absolute inset-0 grid place-items-center bg-sea">
                 <div className="w-72 rounded-lg border border-line bg-surface p-4 shadow-md">
                   <p className="mb-3 text-md font-medium text-fg">Loading the atlas</p>
@@ -943,7 +951,7 @@ function LiveAtlas() {
                 </div>
               </div>
             ) : null}
-            {empty ? (
+            {readyEmpty && !firstRun.error && !firstRun.loading ? (
               <div className="absolute inset-0 grid place-items-center bg-sea">
                 <div className="rounded-lg border border-line bg-surface shadow-md">
                   <EmptyState
@@ -1125,10 +1133,5 @@ function LiveAtlas() {
         />
       </div>
     </Page>
-  );
-  return empty && firstRun.check ? (
-    <Welcome onOpenAtlas={firstRun.openAtlas}>{atlas}</Welcome>
-  ) : (
-    atlas
   );
 }

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 
+import { useToolQuery } from '../api/hooks';
 import { useReadySession } from '../app/session-context';
 import type { AtlasSnapshot, AtlasStore } from '../atlas/data';
 
@@ -7,7 +8,12 @@ const STARTUP_DELAYS = [250, 750, 2000];
 
 /** Only consider an unfiltered Atlas at Now. A server starting on a new local
  * root may have opened the browser before its indexer created the catalog. */
-export function useFirstRun(store: AtlasStore, snapshot: AtlasSnapshot, landing: boolean) {
+export function useFirstRun(
+  store: AtlasStore,
+  snapshot: AtlasSnapshot,
+  landing: boolean,
+  empty: boolean,
+) {
   const session = useReadySession();
   const [dismissed, setDismissed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -30,13 +36,31 @@ export function useFirstRun(store: AtlasStore, snapshot: AtlasSnapshot, landing:
     return () => window.clearTimeout(timer);
   }, [starting, delay, store]);
 
+  // The graph counts only derived notes. Check for sources and repositories
+  // before replacing the Atlas. Keep it mounted while the check is pending.
+  const check = enabled && empty && !overview?.cut;
+  const { data, loading, error: statusError, reload } = useToolQuery('status', check ? {} : null);
+  useEffect(() => {
+    // A disabled query keeps its previous answer. Invalidate it without a
+    // request so returning from a deep link waits for fresh counts.
+    if (!check) reload();
+  }, [check, reload]);
+
+  const preparing = starting && attempt === 0;
   return {
-    check: enabled && !error && overview && !overview.cut && snapshot.pendingAsOf === undefined,
+    show:
+      !loading &&
+      data?.vault.notes === 0 &&
+      data.vault.skipped.unreadable === 0 &&
+      data.vault.skipped.oversize === 0 &&
+      data.totals.repos === 0,
     openAtlas: () => {
       setDismissed(true);
       void store.load();
     },
-    // Give the local indexer one tick before surfacing a startup error.
-    preparing: starting && attempt === 0,
+    preparing,
+    loading: preparing || loading,
+    error: statusError,
+    reload,
   };
 }

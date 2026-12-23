@@ -146,6 +146,57 @@ it('offers retry, never a sample, while the root is unreachable', async () => {
   expect(await screen.findByText('Try the sample')).toBeVisible();
 });
 
+it('hides empty actions if Open Atlas fails to refresh the graph', async () => {
+  let online = true;
+  const client = graphClient({
+    answer: () => {
+      if (!online) throw new ApiError(0, 'network', 'Refresh failed');
+      return empty;
+    },
+    tools: { status: fresh },
+  });
+  renderApp(client);
+  const open = await screen.findByRole('button', { name: 'Open Atlas' });
+  online = false;
+  await userEvent.click(open);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Refresh failed');
+  expect(screen.queryByText('No notes you can read yet.')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'New note' })).toBeNull();
+});
+
+it('keeps a failed vault listing and its retry visible on returning to the landing page', async () => {
+  const client = graphClient({
+    answer: (query) => {
+      if (query.vault) throw new ApiError(503, 'internal', 'Listing failed');
+      return empty;
+    },
+    tools: { status: fresh },
+  });
+  const router = renderApp(client, '/atlas?vault=eng');
+  expect(await screen.findByRole('alert')).toHaveTextContent('Listing failed');
+  await act(() => router.navigate('/atlas'));
+  expect(screen.getByRole('alert')).toHaveTextContent('Listing failed');
+  expect(screen.getByRole('button', { name: 'Try again' })).toBeVisible();
+  expect(screen.queryByText('Try the sample')).toBeNull();
+});
+
+it('keeps focus on Live firing when toggling it on a repository-only Atlas', async () => {
+  const client = graphClient({
+    answer: () => empty,
+    tools: { status: { ...fresh, totals: STATUS.totals } },
+  });
+  const router = renderApp(client);
+  await screen.findByText('No notes you can read yet.');
+  const toggle = screen.getByRole('button', { name: 'Live firing' });
+  toggle.focus();
+  await userEvent.keyboard('{Enter}');
+  expect(router.state.location.search).toBe('?live=1');
+  expect(toggle).toHaveFocus();
+  await userEvent.keyboard('{Enter}');
+  await screen.findByText('No notes you can read yet.');
+  expect(toggle).toHaveFocus();
+});
+
 it('offers hosted guidance without local commands or a write action for a reader', async () => {
   const client = graphClient({
     answer: () => empty,
