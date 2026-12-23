@@ -31,6 +31,11 @@ export interface ComparisonAddress {
     how?: 'push' | 'replace',
     citation?: string,
   ) => void;
+  /**
+   * Gives this history entry its citation, with the address as it is: an entry the Atlas
+   * wrote (a change of day) has none of its own.
+   */
+  mark: (citation: string) => void;
 }
 
 interface EntryState {
@@ -67,6 +72,13 @@ export function useComparisonAddress(): ComparisonAddress {
     },
     [search, navigate, pathname, from],
   );
+  const mark = useCallback<ComparisonAddress['mark']>(
+    (citation) => {
+      const entry: EntryState = { citation };
+      void navigate({ pathname, search }, { replace: true, state: entry });
+    },
+    [navigate, pathname, search],
+  );
   const decision = useMemo(() => new URLSearchParams(search).get('decision'), [search]);
-  return { at, decision, from, set };
+  return { at, decision, from, set, mark };
 }

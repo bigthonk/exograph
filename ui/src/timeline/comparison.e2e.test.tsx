@@ -1186,10 +1186,11 @@ it('writes only its own two parameters: the rest of the address stays', async ()
   );
   const kept = { decision: HARBOR_LINES.first, live: '1', extra: 'keep', folder: 'decisions' };
   await user.click(await screen.findByRole('button', { name: 'Compare' }));
-  // The decision in view is the refund limit's: its pair is named at once.
+  // The decision in view is the refund limit's: it is named at once, by its line.
   await waitFor(() => {
-    expect(address(router)).toMatchObject({ ...kept, compare: PAIR });
+    expect(address(router)).toMatchObject({ ...kept, compare: HARBOR_LINES.first });
   });
+  expect(await (await side(/^Before/)).findByText('50')).toBeVisible();
   await user.click((await side(/^After/)).getByRole('button', { name: 'Harbor call 2026-02-13' }));
   await waitFor(() => {
     expect(address(router)).toMatchObject({ ...kept, compare: PAIR, source: CALL });
@@ -1262,6 +1263,34 @@ it('gives the focus back on Back to the citation of the side a source was opened
   expect(other).not.toHaveFocus();
 });
 
+it('gives the focus back to the side a source was opened from after a change of day', async () => {
+  const user = userEvent.setup();
+  const both = withFirst((line) => ({
+    sources: [...line.sources, { target: 'Harbor call 2026-02-13', at: 'm3', resolved: true }],
+  }));
+  const router = renderApp(harborClient(both), `/atlas?${NOTE}&compare=open`);
+  const mine = (await side(/^After/)).getByRole('button', { name: 'Harbor call 2026-02-13' });
+  const other = (await side(/^Before/)).getByRole('button', { name: 'Harbor call 2026-02-13' });
+  await user.click(mine);
+  await waitFor(() => {
+    expect(address(router)['source']).toBe(CALL);
+  });
+  // The atlas writes the day, in an entry of its own.
+  await user.click(screen.getByRole('button', { name: /^2026-03-10 / }));
+  await waitFor(() => {
+    expect(address(router)).toMatchObject({ as_of: '2026-03-10', source: CALL });
+  });
+  await waitFor(() => {
+    expect(other).toHaveAttribute('aria-expanded', 'true');
+  });
+  await user.keyboard('{Escape}');
+  await waitFor(() => {
+    expect(address(router)['source']).toBeUndefined();
+  });
+  expect(mine).toHaveFocus();
+  expect(other).not.toHaveFocus();
+});
+
 it('claims no start for a line that never applied', async () => {
   // The earlier line would have started in March; its replacement applies from 16 February.
   const never = withFirst(() => ({
@@ -1302,7 +1331,7 @@ it('says what was not read: a note cut short, and a line whose details were cut'
       'No line of the part of this note that was read has been replaced, so there is no before and after to compare.',
     ),
   ).toBeVisible();
-  expect(panel.getByText(/only its beginning was compared/)).toBeVisible();
+  expect(panel.getByText(/a change whose earlier line is further down/)).toBeVisible();
   expect(address(router)['compare']).toBe('open');
   // A selected line that the read did not reach is not said to be unreplaced.
   await router.navigate(`/atlas?${NOTE}&compare=open&line=ffffffffffff`);
@@ -1408,21 +1437,16 @@ it('starts from the decision the address has in view', async () => {
   await user.click(await screen.findByRole('button', { name: 'Compare' }));
   const panel = await comparison();
   expect(await panel.findByText('Change 2 of 2')).toBeVisible();
-  // Its pair is named in the address, in the same history entry.
+  // It is named in the address by its line, in the same history entry.
   await waitFor(() => {
-    expect(address(router)).toMatchObject({
-      decision: 'bbbbbbbbbbbb',
-      compare: 'bbbbbbbbbbbb..cccccccccccc',
-    });
+    expect(address(router)).toMatchObject({ decision: 'bbbbbbbbbbbb', compare: 'bbbbbbbbbbbb' });
   });
   // A change of day goes through the atlas, which lets go of `decision`: the pair stays.
   await user.click(screen.getByRole('button', { name: /^2026-03-01 / }));
   await waitFor(() => {
-    expect(address(router)).toMatchObject({
-      as_of: '2026-03-01',
-      compare: 'bbbbbbbbbbbb..cccccccccccc',
-    });
+    expect(address(router)).toMatchObject({ as_of: '2026-03-01', compare: 'bbbbbbbbbbbb' });
   });
+  expect(address(router)['decision']).toBeUndefined();
   expect(panel.getByText('Change 2 of 2')).toBeVisible();
   // Back leaves the comparison in one step: naming the pair added no entry.
   await router.navigate(-1);
@@ -1449,6 +1473,41 @@ it('shows a decision in view that has no change alone, and no other decision in 
   expect(screen.queryByRole('article', { name: /^Before/ })).toBeNull();
   // The note's other change is offered, not shown.
   expect(panel.getByRole('button', { name: 'Show the change this note records' })).toBeVisible();
+});
+
+it('keeps the decision in view when the day changes before the note could be read', async () => {
+  const user = userEvent.setup();
+  const answers: Record<string, ReadResult | Error> = { [HARBOR_NOTE]: new Error('offline') };
+  const router = renderApp(
+    harborClient(HARBOR_READ, answers),
+    `/atlas?${NOTE}&decision=${HARBOR_LINES.unstamped}&compare=open`,
+  );
+  const panel = await comparison();
+  const again = await panel.findByRole('button', { name: /try again|retry/i });
+  screen.getByRole('slider', { name: 'View the brain as of' }).focus();
+  await user.keyboard('{ArrowLeft}');
+  await waitFor(() => {
+    expect(address(router)['as_of']).toBeDefined();
+  });
+  expect(address(router)['decision']).toBeUndefined();
+  expect(address(router)['compare']).toBe(HARBOR_LINES.unstamped);
+  Reflect.deleteProperty(answers, HARBOR_NOTE);
+  await user.click(
+    again.isConnected ? again : panel.getByRole('button', { name: /try again|retry/i }),
+  );
+  const line = within(await panel.findByRole('article', { name: /selected line/i }));
+  expect(line.getByText('The Harbor courier is Swift')).toBeVisible();
+  expect(screen.queryByRole('article', { name: /^Before/ })).toBeNull();
+});
+
+it('names both cards as lines of the note when the address names the note by its title', async () => {
+  renderApp(
+    harborClient(),
+    '/atlas?vault=team%2Fharbor&folder=decisions&note=Harbor%20refunds&compare=open',
+  );
+  await side(/^After/);
+  await side(/^Before/);
+  expect(screen.queryByText(/In another note/)).toBeNull();
 });
 
 it('keeps a decision that has no change, and its open source, when the day changes', async () => {
@@ -1634,6 +1693,9 @@ it('says so when the server cannot be asked which note a pointer names, and asks
   Reflect.deleteProperty(answers, 'Harbor refunds');
   await user.click(panel.getByRole('button', { name: 'Try again' }));
   expect(await panel.findByText(/It names a line of this note/)).toBeVisible();
+  // The button went with the answer: the focus is on the heading, not lost.
+  expect(panel.queryByRole('button', { name: 'Try again' })).toBeNull();
+  expect(screen.getByRole('heading', { name: /^Before and after/ })).toHaveFocus();
 });
 
 it('keeps the newer answer for a name when an older lookup of it comes back late', async () => {

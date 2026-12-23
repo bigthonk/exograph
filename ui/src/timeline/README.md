@@ -70,10 +70,10 @@ what could have been known is specified, not built, in
   selected line, else of the decision in view (the selection contract's `decision`, the id
   of its first line), else the note's first. A line or a decision in view that is part of
   no change is shown alone. Opening a source, stepping to another change and choosing the
-  note's change write both line ids. What the decision in view chose is written at once,
-  in the same history entry, since the Atlas does not keep `decision` when the day
-  changes: its pair, or its line id alone (`compare=<line id>`) when it is part of no
-  change. A replacement in another note is written as `<before id>..<after id>@<its note>`,
+  note's change write both line ids. The decision in view is written at once, by its line
+  id alone (`compare=<line id>`), in the same history entry and before the note is read,
+  since the Atlas does not keep `decision` when the day changes. A line named alone
+  stands for its change, or for itself when it is part of none. A replacement in another note is written as `<before id>..<after id>@<its note>`,
   since a line id is unique only within a note. A pair that is not among the note's
   changes is said to be missing: no other change is shown under its name.
 - `source` is the selection contract's (`design/second-mind/SELECTION.md`): the path of the
@@ -86,7 +86,8 @@ what could have been known is specified, not built, in
   cites is not shown, and its name stays in the address as written.
 - Which citation a source was opened from (the side and its place in the list) is kept in
   the history entry's state, not in the address: it only says where the focus returns
-  when two citations name the same source. An address opened without it takes the first.
+  when two citations name the same source. An entry the Atlas writes with the same source
+  open (a change of day) is given it again. An address opened without it takes the first.
 - The comparison's own writes set these two parameters and leave every other one as it is.
   A change of day goes through the scrubber, which writes the address as the Atlas does on
   any of its own actions (`src/atlas/url.ts`), keeping the parameters the Atlas reads.
@@ -112,6 +113,7 @@ what could have been known is specified, not built, in
 - A line marked as replaced by a line the server gives no id is said to be replaced, with
   no pair to show.
 - A note longer than one `read` (2,000 lines) is compared over what was read, and the sheet
-  says so.
+  says so: a change whose earlier line is further down is not listed. A replacement
+  further down, of a line that was read, is read from its own lines.
 - While the sheet is open the map and its panels are inert. Close it to choose another note
   or line; the next and previous change are in the sheet.

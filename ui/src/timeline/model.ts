@@ -120,7 +120,7 @@ export interface ComparedPair {
   note?: string;
 }
 
-/** What `compare` in the address asks for: a pair, or one line that is part of none. */
+/** What `compare` in the address asks for: a pair, or one line, the line in view. */
 export type Compared = ComparedPair | { only: string };
 
 export function isPair(compared: Compared | null): compared is ComparedPair {
@@ -130,7 +130,7 @@ export function isPair(compared: Compared | null): compared is ComparedPair {
 /**
  * `compare=<before line id>..<after line id>`, with `@<note>` after it when the
  * replacement is in another note: a line id is unique only within its note. A line id
- * alone is a line shown alone, one that is part of no change. Null when it names
+ * alone is the line in view: its change is shown, or the line alone. Null when it names
  * neither (`open`, or nothing that reads as one).
  */
 export function readCompare(value: string | null): Compared | null {

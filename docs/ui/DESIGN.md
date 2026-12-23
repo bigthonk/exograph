@@ -687,7 +687,7 @@ is now recorded as applying then, not what had been written. A stamp is shown
 as a stamp, never as proof of when a line was written. The pair is
 `compare=<before line id>..<after line id>` in the address (`open` until a pair
 is named, `@<note>` after it for a replacement in another note, and one line id
-alone for a line in view that is part of no change), and
+alone for the line in view, which stands for its change or for itself), and
 `source` names the cited source whose text is open, so Back and a reload
 restore both. The sheet reads today's lines and claims nothing about what a
 note said on an earlier day (`ui/src/timeline/README.md`).

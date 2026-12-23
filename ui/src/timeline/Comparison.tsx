@@ -778,7 +778,7 @@ function OpenComparison({
   vault,
   note,
 }: ComparisonProps & { vault: string; note: string }) {
-  const { at, decision, from, set } = useComparisonAddress();
+  const { at, decision, from, set, mark } = useComparisonAddress();
   const session = useReadySession();
   const { overlayOpen } = useKeyboard();
   const read = useToolQuery('read', {
@@ -821,15 +821,14 @@ function OpenComparison({
   const selected = focus === null ? undefined : lines.find((l) => l.line.loc.line_id === focus);
   const alone = change || stale ? undefined : selected;
 
-  // What the decision in view chose is named in the address, in the same history entry:
-  // its pair, or its line when it is part of no change. A change of day goes through the
-  // atlas, which keeps `compare` and not `decision`, and what is on show must not change
-  // with the day.
+  // The decision in view is named in the address by its line id, in the same history
+  // entry and before the note is read: a change of day goes through the atlas, which
+  // keeps `compare` and not `decision`, and what is on show must not change with the day.
+  // A line named alone stands for its change, or for itself when it is part of none.
   const byDecision = at.line === null && decision !== null && at.compare === COMPARE_OPEN;
-  const chosen = !byDecision || !data ? null : change ? compareValue(change) : decision;
   useEffect(() => {
-    if (chosen !== null) set({ compare: chosen }, 'replace');
-  }, [chosen, set]);
+    if (byDecision) set({ compare: decision }, 'replace');
+  }, [byDecision, decision, set]);
 
   // Which note each citation on show names, asked of the server while a source is open:
   // that alone says which citation holds the open source.
@@ -898,15 +897,27 @@ function OpenComparison({
     if (document.activeElement?.id === TOGGLE_ID) top.current?.focus();
   }, []);
 
-  // The citation that holds the open source for the focus: the one this history entry
-  // was opened from, if it is open now; else the first that is.
+  // Which citation the open source was opened from is the history entry's to say. An
+  // entry the atlas wrote with the same source open (a change of day) says nothing, so
+  // it is given what the entry before it said.
+  const openedFrom = useRef<{ source: string; citation: string } | null>(null);
+  useEffect(() => {
+    if (at.source === null) openedFrom.current = null;
+    else if (from !== null) openedFrom.current = { source: at.source, citation: from };
+    else if (openedFrom.current?.source === at.source) mark(openedFrom.current.citation);
+  }, [at.source, from, mark]);
+
+  // The citation that holds the open source for the focus: the one it was opened from,
+  // if it is open now; else the first that is.
   const openCitation = useCallback(() => {
     const open = [
       ...(ref.current?.querySelectorAll<HTMLElement>('button[data-source][aria-expanded="true"]') ??
         []),
     ];
-    return open.find((button) => button.dataset['cite'] === from) ?? open[0] ?? null;
-  }, [ref, from]);
+    const kept = openedFrom.current?.source === at.source ? openedFrom.current.citation : null;
+    const want = from ?? kept;
+    return open.find((button) => button.dataset['cite'] === want) ?? open[0] ?? null;
+  }, [ref, from, at.source]);
 
   // Escape steps back one level wherever the focus is, as the atlas's own does: the open
   // source first, then the comparison. It is heard before the atlas hears it (on
@@ -948,7 +959,9 @@ function OpenComparison({
     if (to && focusLost()) (to.isConnected ? to : top.current)?.focus();
   });
 
-  const shared = { day, today, asOf, viewer: session.caller.actor, home: note, quote, onSource };
+  // The note as the server names it: the address may name it another way.
+  const home = data && 'note' in data.loc ? data.loc.note : note;
+  const shared = { day, today, asOf, viewer: session.caller.actor, home, quote, onSource };
   const part = data?.truncated ? 'the part of this note that was read' : 'this note';
   let body: ReactNode;
   if (read.error && !read.loading) {
@@ -1048,7 +1061,7 @@ function OpenComparison({
     // What the selected line's own pointers say it replaces, when its details are whole.
     const says =
       alone && !alone.line.cut
-        ? replaces(alone.line, lines, note, (name) => pointed.paths.get(name))
+        ? replaces(alone.line, lines, home, (name) => pointed.paths.get(name))
         : null;
     const pointers = says
       ? says.here +
@@ -1110,7 +1123,14 @@ function OpenComparison({
               server could not be asked which note that is, so whether it is this note is not known
               here.
             </span>
-            <Button className="h-7 text-sm" onClick={pointed.retry}>
+            <Button
+              className="h-7 text-sm"
+              onClick={() => {
+                // The button goes with the answer: the heading takes the focus.
+                pointed.retry();
+                top.current?.focus();
+              }}
+            >
               Try again
             </Button>
           </p>
@@ -1226,8 +1246,8 @@ function OpenComparison({
       ) : null}
       {data?.truncated ? (
         <p className="text-fg-muted">
-          This note is longer than one read, so only its beginning was compared: a change further
-          down is not listed.
+          This note is longer than one read: a change whose earlier line is further down than what
+          was read is not listed.
         </p>
       ) : null}
       {data && (change || alone) ? <p className="text-fg-muted">{CAVEAT}</p> : null}
