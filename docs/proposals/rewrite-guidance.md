@@ -49,6 +49,7 @@ what a program must do, not that each one already does it.
 | "one SQLite file per repository plus a catalog"; Store: SQLite with FTS5; text index: FTS5 trigram | Original only | Decision 1 |
 | Language: Rust, one static binary | Binds for what is released | #347 makes the Cargo-built rewrite the product. The native program is Rattle and is not for release |
 | Parsing with tree-sitter, Git through `gix`, MCP through `rmcp` | Original only | [The rewrite's rules](../../rattle/CONVENTIONS.md) allow std only, except in `rattle/rust/platform/`. Decision 3 |
+| System `git` subprocess for fetch and ls-remote | In conflict | The same conflict as in the contract, below. Decision 1 |
 | No model in the indexing path; eight tools; locations, never summaries; authorship on every line | Binds | Contract 0, 3 and 5 |
 | Naming: `exograph`, never `exo`; agents never publish | Binds | The rewrite's `exograph` crate keeps `publish = false` |
 | Rule 1, no new features, tools, modules or dependencies without asking | Binds | |
@@ -58,7 +59,7 @@ what a program must do, not that each one already does it.
 | Rules 4, 5, 7, 8 and 9 (licences, public data, honest numbers, tests, invented rules) | Binds | |
 | Not doing: "Human UI" | Replaced | The owner decided on a UI in #34 and to keep it in #350. Neither names this line, so it still reads as a ban |
 | Not doing: dashboards, review queues | Replaced in part | The Inspector's [review](../decisions/2026-12-21-api-triage-routes.md) and [activity](../decisions/2026-12-21-api-activity.md) views only |
-| Not doing: embeddings, a graph database, extracted summaries, agent-written SQL, language servers | Binds | |
+| Not doing: embeddings, a graph database, extracted summaries, agent-written SQL, language servers, a Writers page, anything else of the previous system | Binds | |
 | Rule 3, stop at review gates, and the session plan that sets them | Unclear | Work now runs from issues. The last stage, "Scale and hybrid", is not finished: embeddings are not built. Decision 4 |
 
 ### docs/ARCHITECTURE.md
@@ -89,7 +90,7 @@ out of date:
 | 7.7 and 7.8, rows 25 and 46: the server runs `git init` and commits hosted vaults | In conflict | Both rewrites write a new vault's empty repository as files. The Rattle builds of both cannot start git, so they never commit. Decision 1 |
 | 1, the file names inside `index/` | Original only | Decision 1 |
 | 1, "exograph only reads" `exograph.toml` | Binds | `init` may write a new one and never replaces one (7.8, row 96). #329 runs into this; see section 5 |
-| 7.8, row 85, what a mirror holds: branches, tags, notes and refs tracked by full name, never `refs/pull/*` | Binds | |
+| 7.8, row 85, what a mirror holds: branches, tags, notes and any ref tracked by its full name, and no other, such as an untracked `refs/pull/*` | Binds | |
 | 1 and 7.8, row 85, that mirrors change "only by running system git" | In conflict | The rewrite fetches in process. Its Cargo build is to use system git for more sources ([#348](https://github.com/bigthonk/exograph/issues/348)). Decision 1 |
 | 2, the index schema | Original only | Decision 1 |
 
@@ -247,9 +248,9 @@ note records that as a debt, not as leave for the next feature.
 
 | # | Decision | Recommended | If accepted, edit |
 |---|---|---|---|
-| 1 | Do these bind the rewrites: section 2 of the contract; the file names inside `index/`, live events included; and which steps must run system git (fetching, `git init`, hosted commits)? | No, on these terms. Each of the two layouts keeps its own index under `index/`, held to contract 0 and to "always safe to delete". Mirrors hold what row 85 says, however they are fetched. A new vault is a valid empty git repository, however it is made. A build that cannot commit hosted vaults says so in its docs and is not the released one. | A new decision note, a row in contract 7.8 that names rows 25, 46, 85 and 100, and KICKOFF's store and text index rows |
+| 1 | Do these bind the rewrites: section 2 of the contract; the file names inside `index/`, live events included; and which steps must run system git (fetching, `git init`, hosted commits)? | No, on these terms. Each of the two layouts keeps its own index under `index/`, held to contract 0 and to "always safe to delete". Mirrors hold what row 85 says, however they are fetched. A new vault is a valid empty git repository, however it is made. A build that cannot commit hosted vaults says so in its docs and is not the released one. | A new decision note, a row in contract 7.8 that names rows 25, 46, 85 and 100, and KICKOFF's store, text index and Git rows |
 | 2 | Is #329 built in the rewrite only? | Yes, as in section 5. | #329 and #339, by comment. The contract parts get notes of their own |
-| 3 | Do KICKOFF's module cap and library choices apply to the rewrites? | The library choices do not. In place of the cap, a new crate needs asking. `rattle/CONVENTIONS.md` stands: std only, with `rattle/rust/platform/` the one place for an outside crate, and that needs asking too. | KICKOFF rule 1 and its decision table |
+| 3 | Do KICKOFF's module cap and library choices apply to the rewrites? | The library choices do not. In place of the cap, a new crate needs asking. The dependency rules of `rattle/CONVENTIONS.md` stand: std only, with `rattle/rust/platform/` the one place for an outside crate, and that needs asking too. | KICKOFF rule 1 and its decision table |
 | 4 | Is KICKOFF's session plan, with the gates of rule 3, still how work is run? | No: close it as a dated record, and move its unfinished stage to issues. Changes to the contract, releases and merges still wait for the owner. | KICKOFF rule 3, a dated line above the plan, and the "stage 5" of its embeddings line |
 | 5 | Does the freeze cover `tests/`? | Yes for new behaviour of the original. Tests may still change to run against the rewrite, or to cover files outside `src/`. | A dated line in the freeze note |
 | 6 | Does work that only matches the original need a failing evaluation question? | No: a failing compatibility fixture or test is enough. | KICKOFF rule 2, by a dated line |
