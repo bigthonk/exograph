@@ -252,32 +252,42 @@ impl Config {
 
         let mut repos: Vec<RepoConfig> = Vec::with_capacity(raw.repo.len());
         for (i, r) in raw.repo.into_iter().enumerate() {
-            let id = match r.id {
-                Some(id) => id,
-                None => repo_id_from_url(&r.url).map_err(|e| match e {
-                    Error::Config(why) => {
-                        Error::config(format!("[[repo]] table {} of the file: {why}", i + 1))
-                    }
-                    e => e,
-                })?,
+            // What a message calls it. An id made from the URL is not shown: it holds what
+            // the URL has after its host, which may be a secret, and `status` and logs show
+            // these messages.
+            let what = match &r.id {
+                Some(id) => format!("repository {id:?}"),
+                None => format!("[[repo]] table {} of the file", i + 1),
             };
-            validate_repo_id(&id)?;
+            let bad = |why: &str| Error::config(format!("{what}: {why}"));
+            let id = match r.id {
+                Some(id) => {
+                    validate_repo_id(&id)?;
+                    id
+                }
+                None => {
+                    let id = repo_id_from_url(&r.url).map_err(|e| match e {
+                        Error::Config(why) => bad(&why),
+                        e => e,
+                    })?;
+                    if let Some(why) = unusable_id(&id) {
+                        return Err(bad(&format!(
+                            "the id made from its url is not usable: {why}"
+                        )));
+                    }
+                    id
+                }
+            };
             if repos.iter().any(|other| other.id == id) {
-                return Err(Error::config(format!(
-                    "repository id {id:?} is configured twice"
-                )));
+                return Err(bad("its id is configured twice"));
             }
             let refs = r.refs.unwrap_or_else(|| vec!["HEAD".to_string()]);
             if refs.is_empty() || refs.iter().any(|name| name.trim().is_empty()) {
-                return Err(Error::config(format!(
-                    "repository {id:?}: refs must name at least one ref"
-                )));
+                return Err(bad("refs must name at least one ref"));
             }
             for (i, name) in refs.iter().enumerate() {
                 if refs[..i].contains(name) {
-                    return Err(Error::config(format!(
-                        "repository {id:?}: ref {name:?} is listed twice"
-                    )));
+                    return Err(bad(&format!("ref {name:?} is listed twice")));
                 }
             }
             repos.push(RepoConfig {
@@ -627,22 +637,31 @@ pub fn repo_id_from_url(url: &str) -> Result<String> {
 /// so it must be a clean relative path: `/`-separated, no empty, `.` or `..` segment, no
 /// backslash, no control character, and no leading `-` in a segment.
 pub fn validate_repo_id(id: &str) -> Result<()> {
-    let bad = |why: &str| Error::config(format!("repository id {id:?} is not usable: {why}"));
+    match unusable_id(id) {
+        None => Ok(()),
+        Some(why) => Err(Error::config(format!(
+            "repository id {id:?} is not usable: {why}"
+        ))),
+    }
+}
+
+/// Why `id` cannot be a repository id, without quoting it.
+fn unusable_id(id: &str) -> Option<&'static str> {
     if id.is_empty() {
-        return Err(bad("it is empty"));
+        return Some("it is empty");
     }
     if id.chars().any(|c| c.is_control() || c == '\\') {
-        return Err(bad("it holds a control character or a backslash"));
+        return Some("it holds a control character or a backslash");
     }
     for seg in id.split('/') {
         if seg.is_empty() || seg == "." || seg == ".." {
-            return Err(bad("it has an empty, '.' or '..' segment"));
+            return Some("it has an empty, '.' or '..' segment");
         }
         if seg.starts_with('-') {
-            return Err(bad("a segment starts with '-'"));
+            return Some("a segment starts with '-'");
         }
     }
-    Ok(())
+    None
 }
 
 #[cfg(test)]
@@ -1176,13 +1195,42 @@ kind = "human"
         ] {
             assert!(repo_id_from_url(url).is_err(), "{url:?}");
         }
-        let tables =
-            "[[repo]]\nurl = \"/srv/a\"\n[[repo]]\nurl = \"https://me:s3cret@example.test/\"\n";
-        let e = Config::parse(&format!("{}{tables}", crate::store::testkit::CONFIG_HEAD));
-        assert_eq!(
-            e.unwrap_err().to_string(),
-            "config: [[repo]] table 2 of the file: cannot derive a repository id from its url: it has no path"
-        );
+        // No message about a table without an `id` shows any of its URL.
+        let head = crate::store::testkit::CONFIG_HEAD;
+        let good = "[[repo]]\nurl = \"https://example.test/a?token=s3cret\"\n";
+        for (url, refs, why) in [
+            (
+                "https://me:s3cret@example.test/",
+                "[\"HEAD\"]",
+                "cannot derive a repository id from its url: it has no path",
+            ),
+            (
+                "https://example.test/a?token=s3cret",
+                "[\"HEAD\"]",
+                "its id is configured twice",
+            ),
+            (
+                "https://example.test/b?token=s3cret",
+                "[]",
+                "refs must name at least one ref",
+            ),
+            (
+                "https://example.test/b?token=s3cret",
+                "[\"x\", \"x\"]",
+                "ref \"x\" is listed twice",
+            ),
+            (
+                "https://example.test/-b?token=s3cret",
+                "[\"HEAD\"]",
+                "the id made from its url is not usable: a segment starts with '-'",
+            ),
+        ] {
+            let text = format!("{head}{good}[[repo]]\nurl = {url:?}\nrefs = {refs}\n");
+            assert_eq!(
+                Config::parse(&text).unwrap_err().to_string(),
+                format!("config: [[repo]] table 2 of the file: {why}")
+            );
+        }
     }
 
     #[test]

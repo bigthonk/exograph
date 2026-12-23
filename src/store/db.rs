@@ -439,19 +439,21 @@ pub fn remove_damaged(root: &Root, lease: &Lease) -> (Removed, Result<()>) {
             path.try_exists()
                 .map_err(|e| Error::io(format!("look for {}", path.display()), e))
         };
-        let mut found = false;
+        let (mut found, mut deleted) = (false, false);
         let mut look = || {
             found = there()?;
             if found && is_damaged(path)? {
                 lease.check()?;
                 remove_index_file(path)?;
+                deleted = true;
             }
             Ok(())
         };
         if let Err(e) = look() {
             done = Err(e);
         }
-        found && !there().unwrap_or(true)
+        // It may be gone even so, and only a file beside it is left.
+        deleted || (found && !there().unwrap_or(true))
     };
     removed.catalog = remove(&catalog);
     for repo in &root.config.repos {

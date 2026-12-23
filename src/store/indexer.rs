@@ -138,8 +138,9 @@ pub struct RepoSync {
     /// It was synced in an earlier run, whose catalog could not be written: a failure
     /// recorded before that is over. Says nothing of the remote as it is now.
     pub recovered: bool,
-    /// When the remote was asked, in Unix seconds: in this run, or in the earlier one that
-    /// `recovered` tells of.
+    /// When the remote last answered with what is indexed now, in Unix seconds: in this
+    /// run, or in an earlier one whose catalog could not be written, even if it has failed
+    /// since.
     pub asked_at: Option<i64>,
 }
 
@@ -768,9 +769,7 @@ fn sync_catalog_once(root: &Root, lease: &Lease, synced: &[RepoSync]) -> Result<
             Err(Error::NotIndexed(_)) => Vec::new(),
             Err(e) => return Err(e),
         };
-        let done = synced
-            .iter()
-            .find(|s| s.repo_id == repo.id && s.error.is_none());
+        let done = synced.iter().find(|s| s.repo_id == repo.id);
         let asked_at = done.and_then(|s| s.asked_at);
         let kept: Vec<String> = {
             let mut stmt = tx.prepare("SELECT ref_name FROM repo_ref WHERE repo_id = ?1")?;

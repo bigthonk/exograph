@@ -1125,7 +1125,8 @@ struct Indexer {
     /// Repositories whose last sync or remote check failed.
     failing: HashMap<String, Failing>,
     /// Repositories that were synced and the catalog was not told yet, because the pass
-    /// could not write it, and when their remotes were asked, in Unix seconds.
+    /// could not write it, and when their remotes were asked, in Unix seconds. One that has
+    /// failed since is in `failing` too.
     recovered: BTreeMap<String, Option<i64>>,
     /// When to look for damaged files again, and after how many repairs in a row that
     /// could not look at one or delete it.
@@ -1580,7 +1581,6 @@ impl Indexer {
             self.recovered.insert(repo_id.clone(), done.asked_at);
             return;
         };
-        self.recovered.remove(repo_id);
         let (count, since) = match self.failing.get(repo_id) {
             Some(failing) => (failing.times, failing.since),
             None => (0, done.failing_since.unwrap_or_else(crate::util::now_unix)),
@@ -1665,12 +1665,17 @@ impl Indexer {
         mut synced: Vec<RepoSync>,
     ) -> Result<crate::vault::VaultStats> {
         for (repo_id, failing) in &self.failing {
+            let asked_at = self.recovered.get(repo_id).copied().flatten();
             match synced.iter_mut().find(|done| done.repo_id == *repo_id) {
-                Some(done) => done.failing_since = Some(failing.since),
+                Some(done) => {
+                    done.failing_since = Some(failing.since);
+                    done.asked_at = done.asked_at.or(asked_at);
+                }
                 None => synced.push(RepoSync {
                     repo_id: repo_id.clone(),
                     error: Some(failing.error.clone()),
                     failing_since: Some(failing.since),
+                    asked_at,
                     ..Default::default()
                 }),
             }
@@ -1836,12 +1841,12 @@ pub fn serve(root: Root, caller: Option<Caller>) -> Result<()> {
         Stop::listen()?
     };
     let ctx = Ctx::open_as(root.clone(), caller, true)?;
+    let background = start_background(root.clone(), ctx)?;
     log(format!(
         "serving {} as {}",
         root.dir().display(),
-        ctx.role.as_str()
+        lock(&background.shared).role.as_str()
     ));
-    let background = start_background(root.clone(), ctx)?;
     let handler = Handler {
         shared: background.shared.clone(),
         root: root.clone(),
@@ -3222,10 +3227,24 @@ mod tests {
         assert_ne!(before.0, Some(repo.head()));
         assert!(indexer.recovered[id].is_some());
         indexer.recovered.insert(id.into(), Some(2000));
+        let recovered = indexer.recovered.clone();
         set_checked(2000);
         indexer.write_catalog(&lease, Vec::new()).unwrap();
         assert_eq!(recorded(), None);
         assert_eq!(asked(), (Some(repo.head()), Some(2000)));
+        // Nor is it forgotten when the remote fails before a pass can write it.
+        let conn = crate::store::Catalog::open_rw(&t.root).unwrap().conn;
+        conn.execute("UPDATE repo_ref SET remote_head = ?1", [before.0])
+            .unwrap();
+        drop(conn);
+        set_checked(1000);
+        indexer.recovered = recovered;
+        let head = repo.head();
+        std::fs::rename(&upstream, &gone).unwrap();
+        full_pass(&mut indexer);
+        assert!(indexer.synced && indexer.failing.contains_key(id));
+        assert!(recorded().is_some());
+        assert_eq!(asked(), (Some(head), Some(2000)));
         assert!(indexer.recovered.is_empty());
     }
 

@@ -1600,8 +1600,8 @@ pub fn serve_http(
         Stop::listen()?
     };
     let ctx = Ctx::open_as(root.clone(), None, true)?;
-    let role = ctx.role.as_str();
     let background = start_background(root.clone(), ctx)?;
+    let role = lock(&background.shared).role.as_str();
     commits::remove_stale_index_locks(&root, started);
     let committer = commits::start(root.clone());
     let pending = committer.pending.clone();
