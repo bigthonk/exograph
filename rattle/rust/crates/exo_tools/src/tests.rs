@@ -1257,3 +1257,16 @@ fn hosting_without_a_git_commits_nothing() {
     let refused = call(&mut tools, &root, "note_append", r#"{"note":"a.md","title":"A","observations":[{"category":"fact","text":"x","provenance":"stated","unsourced":"the test"}]}"#).unwrap_err();
     assert!(refused.message.contains("the server is closing"), "{}", refused.message);
 }
+
+/// A request that outlasts the stop may open its session after it.
+#[test]
+fn a_session_opened_after_the_end_of_hosting_cannot_write() {
+    use exo_cli::ToolSource;
+    let (root, config) = synced("late-session");
+    let source = crate::Source::new().with_vault_git(noted_git);
+    source.start_hosting(&root.dir, &config);
+    source.stop_hosting();
+    let mut tools = source.open(&root.dir, &config);
+    let refused = call(&mut tools, &root, "note_append", r#"{"note":"a.md","title":"A","observations":[{"category":"fact","text":"x","provenance":"stated","unsourced":"the test"}]}"#).unwrap_err();
+    assert!(refused.message.contains("the server is closing"), "{}", refused.message);
+}

@@ -161,8 +161,9 @@ passes in, `Source::new().with_vault_git(git)`; cargo's `exograph` passes
   session was served, and holds `Pending::writing` for the whole call, as a commit does.
 - All sessions of one HTTP server share one `RootState`, and so one write gate.
   `ToolSource::stop_hosting` closes it, git or no git: a call left behind after the 35
-  seconds makes no write it has not begun, one under way gets 10 seconds more
-  (`WRITE_GRACE`), and then the last commit is made.
+  seconds makes no write it has not begun, and one under way gets 10 seconds more
+  (`WRITE_GRACE`). Then the last commit is made. As in the reference it waits for a
+  `note_append` that has not returned, which gives up on the root's lock after 30 seconds.
 
 ## Deliberate differences from the reference
 

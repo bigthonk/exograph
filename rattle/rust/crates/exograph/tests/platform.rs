@@ -477,6 +477,34 @@ fn hosted_writes_are_committed_to_the_vault_with_their_ids() {
     assert!(tracked.contains("hosted.md\n") && tracked.contains(".exograph/authors/"), "{tracked}");
 }
 
+/// A write to a shared vault leaves a read line in the log of a private vault whose note
+/// the session was served (contract 5.2), and that vault is committed too.
+#[test]
+fn a_write_also_commits_the_vaults_it_leaves_read_lines_in() {
+    let sandbox = Sandbox::new("commits-read-lines");
+    init(&sandbox);
+    let config = std::fs::read_to_string(sandbox.path("r/exograph.toml")).unwrap();
+    std::fs::write(sandbox.path("r/exograph.toml"), format!("{config}\n[people.blake]\n")).unwrap();
+    let local = sandbox.run(&["call", "--root", "r", "--as", "person:dan", "note_append", LOCAL_WRITE]);
+    assert!(local.status.success(), "{}{}", text(&local.stdout), text(&local.stderr));
+
+    let mut server = Server::start_committing(&sandbox, 1);
+    server.wait_for("exograph: committed 1 write to vault person/dan");
+    let committed = || git(&sandbox, &["ls-tree", "-r", "--name-only", "HEAD"]);
+    let before = committed();
+    let session = server.open_session();
+    let read = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"read","arguments":{"note":"local.md","vault":"person/dan"}}}"#;
+    let answer = read_all(server.send(Some(&session), read));
+    assert!(answer.contains("\"isError\":false"), "{answer}");
+    let shared = append(3, "shared.md").replace("\"note\":", "\"vault\":\"org\",\"note\":");
+    let answer = read_all(server.send(Some(&session), &shared));
+    assert!(answer.contains("\"isError\":false"), "{answer}");
+    server.wait_for("exograph: committed 1 write to vault org");
+    assert!(eventually(|| committed() != before), "no read line was committed");
+    assert!(committed().contains(".exograph/writes/"), "{}", committed());
+    assert!(eventually(|| git(&sandbox, &["status", "--porcelain"]).is_empty()));
+}
+
 #[test]
 fn a_signal_stops_the_hosted_server_after_one_last_commit() {
     for name in ["TERM", "INT"] {

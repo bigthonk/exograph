@@ -361,8 +361,9 @@ impl exo_cli::ToolSource for Source {
     }
 
     /// Ends writing and commits once more ([`commits::Hosting::stop`]).
+    /// The closed gate stays, so a session opened after this cannot write either.
     fn stop_hosting(&self) {
-        let running = self.hosting().take();
+        let running = self.hosting().clone();
         if let Some(running) = running {
             running.stop(commits::WRITE_GRACE);
         }
