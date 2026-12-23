@@ -255,7 +255,10 @@ def inputs_not_in_git(labels, roots):
                     # `..` in a link is taken after the links before it, as the system does.
                     at.pop()
                     todo = to.split(os.sep) + todo
-            return "/".join(at) in tracked or "/".join(at) in folders
+                elif "/".join(at) not in tracked and "/".join(at) not in folders:
+                    # A folder that only this machine has, also one that a `..` leaves again.
+                    return False
+            return not at or "/".join(at) in tracked or "/".join(at) in folders
 
         missing, looked_at = [], set()
         for label in labels:
@@ -652,25 +655,27 @@ def read_events(path):
             outcome, status = max(bad, key=lambda word: _RANK[word[0]])
         elif entry["summaries"] and entry["attempts"] and where in built.get(label, set()):
             outcome, status = "passed", "PASSED"
-        elif entry["summaries"]:
-            outcome, status = NOT_RUN, None
         else:
-            continue
+            # A summary with no attempt, attempts with no summary, or a pass where the
+            # test was not built: no result.
+            outcome, status = NOT_RUN, None
         now = at(label)
         # The label's outcome is its worst configuration's, with that one's word.
         if "test" not in now or _RANK.get(outcome, 0) > _RANK.get(now["test"], 0):
-            now.update(test=outcome, test_status=status)
-        now["test_cached"] = now.get("test_cached", False) or entry["cached"]
+            now.update(test=outcome, test_status=status, test_cached=entry["cached"] and outcome == "passed")
+        elif outcome == now["test"] == "passed":
+            # Passed in each: from the cache only if every configuration's pass was.
+            now["test_cached"] = now["test_cached"] and entry["cached"]
     for key in ("build", "test"):
         for label, configurations in announced[key].items():
             seen = reported[key].get(label, set())
             # A result that names no configuration is of none of those announced.
             if key in at(label) and {c for c in configurations if c != "*"} - seen:
-                worse(label, key, NOT_RUN, **({"build_detail": "Bazel announced a result for one of its configurations and gave none"} if key == "build" else {"test_status": None}))
+                worse(label, key, NOT_RUN, **({"build_detail": "Bazel announced a result for one of its configurations and gave none"} if key == "build" else {"test_status": None, "test_cached": False}))
     for label, seen in read["targets"].items():
         # Every configuration in which the test was built has to have its result.
         if "test" in seen and built.get(label, set()) - {where for (name, where) in tests if name == label}:
-            worse(label, "test", NOT_RUN, test_status=None)
+            worse(label, "test", NOT_RUN, test_status=None, test_cached=False)
         if seen.get("test_status") is None:
             seen.pop("test_status", None)
     return read
@@ -769,9 +774,10 @@ def _harnesses_whole(report, target):
         return None
     by_label = {t.get("label"): t for t in report.get("targets") or []}
     listed = target.get("harnesses")
-    if not isinstance(listed, list) or not listed or target.get("harness_proving") is not True:
+    # Rattle's `rattle_test` gives a test two programs: its harness and its IO harness.
+    if not isinstance(listed, list) or len(listed) != 2 or listed[0] == listed[1] or target.get("harness_proving") is not True:
         return False
-    return all(_carries_proofs(by_label.get(h) or {}) and by_label[h].get("proving") == WHOLE for h in listed)
+    return all((by_label.get(h) or {}).get("role") == HARNESS and by_label[h].get("rule") == "_binary" and by_label[h].get("proving") == WHOLE for h in listed)
 
 
 def source_problems(report):
@@ -877,7 +883,7 @@ def judge(report):
         if not bad and not good:
             incomplete.append("no check ran: the targets asked for have no crate with a checker")
         strange = [o for o in build.get("options") or [] if unknown_option(o)]
-        if strange or not isinstance(build.get("options"), list):
+        if strange or ((good or bad) and not isinstance(build.get("options"), list)):
             # `--script_path` makes `bazel run` write a script and run nothing.
             incomplete.append("the checker ran with Bazel options that are not known to leave it whole: " + (" ".join(strange) or "unknown ones"))
         if none:
@@ -1284,6 +1290,8 @@ def render_citations(cited):
             notes.append("test modules not proved: " + ", ".join(one["unproved_test_modules"]))
         if one.get("axioms"):
             notes.append("axioms: " + ", ".join(one["axioms"]))
+        if one.get("role") == HARNESS:
+            notes.append("a test harness, whose theorem may be empty: cite the crate and the test")
         if one.get("processor"):
             notes.append("processor: " + one["processor"])
         if one.get("sliced"):
@@ -1358,7 +1366,9 @@ def run(args, runner):
     """Runs the steps and writes the report after each. None when the report file exists
     already: nothing is run then, and the file is left as it is."""
     module = os.path.realpath(args.module)
-    out = os.path.abspath(args.out)
+    # The folder as it is now: a link on the way to it that moves during the run (Bazel
+    # moves `bazel-bin`) must not move the report to where another file is.
+    out = os.path.join(os.path.realpath(os.path.dirname(os.path.abspath(args.out))), os.path.basename(args.out))
     try:
         claim(out)
     except FileExistsError:
@@ -1461,35 +1471,55 @@ def _run(args, runner, module, out):
             read_by_bazel += ["//:" + name for name in MODULE_FILES if os.path.lexists(os.path.join(module, name))]
             # The rules check is no Bazel target: it reads rt/crates, and is itself a file.
             ignored = _git(module, "ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--", "rt/crates")
+            links = _git(module, "ls-files", "-s", "-z", "--", "rt/crates")
             read_by_bazel += ["//:rt/check.py"] + ["//:" + path for path in (ignored or "").split("\0") if path]
+            # A tracked link there is followed like any other path: it has to end in the commit.
+            read_by_bazel += ["//:" + entry.partition("\t")[2] for entry in (links or "").split("\0") if entry.startswith("120000 ")]
             outside = inputs_not_in_git(read_by_bazel, {"": (module, []), **({"rattle": (rattle, ["build/rattle"])} if rattle else {})})
-            report["source"]["exograph"]["inputs_not_in_git"] = outside[""] if whole and ignored is not None else None
+            report["source"]["exograph"]["inputs_not_in_git"] = outside[""] if whole and None not in (ignored, links) else None
             report["source"]["rattle"]["inputs_not_in_git"] = outside.get("rattle") if of_rattle else None
     save(report, out)
 
     wanted = [t for t in report["targets"] if t["requested"]]
     started, effective = False, None
-    if args.mode == "checker":
-        crates = [t for t in wanted if t["role"] == CRATE]
-        for target in crates:
-            target["checks"] = {dev: NOT_RUN for dev in checkers(rules, target)}
-        report["build"]["command"] = redact(shlex.join([os.path.basename(base[0]), *base[1:], "run", *flags, "NAME.dev"]))
-        # Those given here. What a .bazelrc adds to `run` is not seen.
-        report["build"]["options"] = [redact(flag) for flag in flags]
-        save(report, out)
-        for target in crates:
-            for dev in target["checks"]:
-                code, _, _ = runner.call(base + ["run", *flags, dev], module)
-                started = started or code is not None
-                if code is not None and not runner.interrupted:
-                    target["checks"][dev] = "passed" if code == 0 else FAILED
-                # After each trial: a tool that is killed in the next one keeps this one.
-                save(report, out)
-    elif wanted or not report["plan"]["ok"]:
-        folder = tempfile.mkdtemp(prefix="proof-report-")
-        events = os.path.join(folder, "events.json")
-        command = base + ["test", *flags, f"--build_event_json_file={events}", "--", *patterns, *("-" + p for p in args.exclude)]
-        try:
+    # The build is told to read the Rattle checkout that was recorded, after whatever else
+    # it is given: the last such option is the one Bazel takes.
+    bound = [f"--override_module=rattle={rattle}"] if rattle else []
+    folder = tempfile.mkdtemp(prefix="proof-report-")
+    events = os.path.join(folder, "events.json")
+    try:
+        if args.mode == "checker":
+            crates = [t for t in wanted if t["role"] == CRATE]
+            for target in crates:
+                target["checks"] = {dev: NOT_RUN for dev in checkers(rules, target)}
+            report["build"]["command"] = redact(shlex.join([os.path.basename(base[0]), *base[1:], "run", *flags, *bound, "NAME.dev"]))
+            # The effective options of every trial, those of a .bazelrc included, from
+            # the trial's own build events. Null until a trial gave them, and for good
+            # once a trial did not.
+            seen_options, report["build"]["options"] = [], None
+            save(report, out)
+            for target in crates:
+                for dev in target["checks"]:
+                    if os.path.lexists(events):
+                        os.remove(events)
+                    code, _, _ = runner.call(base + ["run", *flags, *bound, f"--build_event_json_file={events}", dev], module)
+                    started = started or code is not None
+                    if code is not None and not runner.interrupted:
+                        effective = read_events(events)["options"]
+                        if effective is None:
+                            # Nothing says that this was a run of the checker (`--script_path`
+                            # in a .bazelrc makes `bazel run` write a script and run nothing).
+                            seen_options = None
+                            target["checks"][dev] = FAILED if code != 0 else NOT_RUN
+                        else:
+                            if seen_options is not None:
+                                seen_options += [o for o in effective if o not in seen_options and not o.startswith("--build_event_json_file=")]
+                            target["checks"][dev] = "passed" if code == 0 else FAILED
+                        report["build"]["options"] = None if seen_options is None else [redact(o) for o in seen_options]
+                    # After each trial: a tool that is killed in the next one keeps this one.
+                    save(report, out)
+        elif wanted or not report["plan"]["ok"]:
+            command = base + ["test", *flags, *bound, f"--build_event_json_file={events}", "--", *patterns, *("-" + p for p in args.exclude)]
             code, _, error = runner.call(command, module)
             started = code is not None
             said = [os.path.basename(command[0]), *(c for c in command[1:] if not c.startswith("--build_event_json_file="))]
@@ -1499,20 +1529,20 @@ def _run(args, runner, module, out):
             read = read_events(events)
             effective = read["options"]
             apply_events(report, read, redact)
-        finally:
-            shutil.rmtree(folder, ignore_errors=True)
-        # Before anything else can hang or be killed: the outcomes are in the file.
-        save(report, out)
+            # Before anything else can hang or be killed: the outcomes are in the file.
+            save(report, out)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
     if started and rattle:
-        # The queries and the build each resolve the module `rattle`, and a .bazelrc can
-        # give them different options. The build's own effective options say where it
-        # was pointed, and its output base holds what Bazel resolved last.
-        named = [o.split("=", 2)[2] for o in effective or flags if o.startswith("--override_module=rattle=")]
+        # Confirmed when the build's own effective options, from its events, name the
+        # recorded checkout last, and the output base, which holds what Bazel resolved
+        # last, does not name another.
+        named = [o.split("=", 2)[2] for o in effective or [] if o.startswith("--override_module=rattle=")]
         code, said, _ = runner.call(base + ["info", "output_base"], module, capture=True, always=True)
         used = built_rattle(said.strip().splitlines()[-1]) if code == 0 and said.strip() else None
         same = [os.path.realpath(os.path.join(module, path)) == os.path.realpath(rattle) for path in named[-1:] + ([used] if used else [])]
-        report["source"]["rattle"]["confirmed_by_build"] = None if used is None else all(same)
+        report["source"]["rattle"]["confirmed_by_build"] = None if used is None and not named else bool(named) and all(same)
 
     # A checkout that moved under the run is not what its revision says was built.
     kept = ("revision", "describe", "dirty", "compiler_sha256")

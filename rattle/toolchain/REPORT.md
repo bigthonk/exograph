@@ -15,11 +15,15 @@ Bazel.
 From `rattle/`, on sources that are committed:
 
 ```sh
-python3 toolchain/proof_report.py run --out REPORT.json        # everything: //...
-python3 toolchain/proof_report.py run --out REPORT.json --exclude //rust/crates/exo_syntax/...
-python3 toolchain/proof_report.py run --out REPORT.json --mode checker //rt/crates/exo_hash/...
-python3 toolchain/proof_report.py show REPORT.json             # print it again; --all lists every target
+python3 toolchain/proof_report.py run --out OUT/all.json        # everything: //...
+python3 toolchain/proof_report.py run --out OUT/part.json --exclude //rust/crates/exo_syntax/...
+python3 toolchain/proof_report.py run --out OUT/checked.json --mode checker //rt/crates/exo_hash/...
+python3 toolchain/proof_report.py show OUT/all.json             # print it again; --all lists every target
 ```
+
+`OUT` is a folder outside the checkout. Every run needs a file name of its own: a run
+never writes over a file. The folder is the one that the path names when the run starts,
+also if a link on the way to it moves during the run.
 
 Startup options go in `--bazel` and the options of `bazel test` in `--bazel-flags`,
 written with `=`, as for `rt/check.py`:
@@ -61,9 +65,13 @@ after each:
    (`git replace`), so a commit's name stands for that commit's own contents.
 5. It runs `bazel test` on the patterns with `--build_event_json_file`, and reads each
    target's outcome from the events Bazel wrote. With `--mode checker` it runs
-   `bazel run NAME.dev` for each crate instead.
-6. It checks that the build read the Rattle checkout of step 3: from the build's own
-   effective options, and from what Bazel's output base holds (`bazel info output_base`).
+   `bazel run NAME.dev` for each crate instead, and reads each trial's effective options
+   from that trial's events. Either way it gives Bazel `--override_module=rattle=` with
+   the checkout of step 3 as the last option, so the build reads the recorded checkout
+   whatever a `.bazelrc` says.
+6. It checks that the build read the Rattle checkout of step 3: the build's own
+   effective options have to name it last, and what Bazel's output base holds
+   (`bazel info output_base`) must not be another.
    Then it reads both checkouts again, to see whether they changed.
 
 It never runs cargo.
@@ -78,7 +86,7 @@ It never runs cargo.
 | `mode` | `proved`: the proved build and the tests ran (`bazel test`). `checker`: only the `NAME.dev` trials ran, which give no verdict |
 | `started`, `ended` | UTC times. `ended` is null while `running` |
 | `scope` | `patterns` asked for (`//...` unless given) and the patterns of `--exclude` |
-| `source` | For `exograph` and `rattle`: `revision` (the commit), `describe` (`git describe --tags --always`) and `dirty`, the lines of `git status --porcelain` for uncommitted changes, untracked files included, and a line `hidden PATH` for each file marked assume-unchanged or skip-worktree, whose changes `git status` leaves out. `inputs_not_in_git` lists the files Bazel reads for the module's targets that the commit does not hold: a source, BUILD or `.bzl` file that git ignores, a link that leaves the checkout, or an untracked link to a tracked file (the path is followed part by part as the system follows it, and every link on the way has to be tracked and stay in the checkout); for Exograph also `rt/check.py` and ignored files under `rt/crates`, which the rules check reads; null when that could not be found out, or when Bazel's list lacks the BUILD file of a package of the plan or has no file of Rattle. The compiler, `build/rattle` by that name, is not listed there: its digest is recorded. git is run without the caller's `GIT_*` variables, so that `GIT_DIR` cannot point it at another repository. For `rattle` also `compiler_sha256`, the SHA-256 of `build/rattle`, the bootstrapped compiler that Bazel copies. Null where it could not be found out. All of this is read before Bazel starts and again at the end, and `changed_during_run` says whether the two differ. For `rattle` also `confirmed_by_build`: `true` when the checkout that Bazel's output base holds for the module `rattle` after the build is the one these revisions are of, and the build's effective options name no other (`--override_module=rattle=...`); `false` when either names another; null when that could not be found out. AnTT is in Rattle's checkout, so Rattle's revision covers it. Bazel's own `bazel-*` links and `MODULE.bazel.lock` in `rattle/`, and the report file with its lock, do not count as changes |
+| `source` | For `exograph` and `rattle`: `revision` (the commit), `describe` (`git describe --tags --always`) and `dirty`, the lines of `git status --porcelain` for uncommitted changes, untracked files included, and a line `hidden PATH` for each file marked assume-unchanged or skip-worktree, whose changes `git status` leaves out. `inputs_not_in_git` lists the files Bazel reads for the module's targets that the commit does not hold: a source, BUILD or `.bzl` file that git ignores, a link that leaves the checkout, or an untracked link to a tracked file (the path is followed part by part as the system follows it, and every link on the way has to be tracked and stay in the checkout); for Exograph also `rt/check.py` and ignored files under `rt/crates`, which the rules check reads; null when that could not be found out, or when Bazel's list lacks the BUILD file of a package of the plan or has no file of Rattle. The compiler, `build/rattle` by that name, is not listed there: its digest is recorded. git is run without the caller's `GIT_*` variables, so that `GIT_DIR` cannot point it at another repository. For `rattle` also `compiler_sha256`, the SHA-256 of `build/rattle`, the bootstrapped compiler that Bazel copies. Null where it could not be found out. All of this is read before Bazel starts and again at the end, and `changed_during_run` says whether the two differ. For `rattle` also `confirmed_by_build`: `true` when the build's effective options name the checkout these revisions are of last (`--override_module=rattle=...`, which the tool itself gives), and the checkout that Bazel's output base holds for the module `rattle` after the build is not another; `false` when either names another or the options do not name it; null when neither could be found out. AnTT is in Rattle's checkout, so Rattle's revision covers it. Bazel's own `bazel-*` links and `MODULE.bazel.lock` in `rattle/`, and the report file with its lock, do not count as changes |
 | `tools` | `bazel`, from `bazel --version`, and `bazelversion_file`, what `.bazelversion` asks for |
 | `host` | `system`, `machine` (the architecture) and `avx2`, which Rattle needs. No host name: a report is meant to be published |
 | `rules_check` | Whether `rt/check.py` `ran`, its `exit` code, its `summary` line and the `problems` it printed |
@@ -104,13 +112,13 @@ Each entry of `targets`:
 | `left_out` | Why it was not requested: `outside the requested targets`, or `tagged manual, which a wildcard skips` |
 | `planned` | `false` for a target that Bazel built though the plan lacks it. Absent otherwise |
 | `proving` | For a crate or harness, from the rule's attributes: `proved`; `unproved_modules`, the modules its theorem leaves out (`unproved`); `unproved_test_modules`, those that only its tests have (`unproved_tests`); `proves_on_build`; `axioms`, what its proofs may assume (a logical axiom such as `Prim.Axiom.lem`, or the contracts of foreign code); `processor`, empty unless the theorem holds only for one processor (`x86-64-v4+...`); `sliced`, true for a crate whose own theorem only says that its types check, because a program's verdict proves what it reaches of it; and `needs_type_depth`, -1 unless the theorem is proved from one `max_type_depth` up. For a program with foreign code these are also those of the crate it is made of (`NAME.crate`), whose proof it is. Null when an attribute could not be read (one that a `select()` sets has no value in a query), or the crate's `NAME.tests` is not in the plan |
-| `harnesses` | For a `rattle_test`: the labels of its harnesses. Absent for a test of another rule, which has none |
+| `harnesses` | For a `rattle_test`: the labels of its harness and its IO harness, which have to be two `_binary` targets of the report with the role `harness`. Absent for a test of another rule, which has none |
 | `harness_proving` | For a `rattle_test`: whether the rules of all its harnesses have proving fully on (`proved`, `proves_on_build`, no module left out, no axiom, no processor, not sliced, no type depth). This is a setting, like `proving`. Whether the harnesses were built is the `build` of their own entries |
 | `build` | `built`, `failed` or `not run` |
 | `build_detail` | Why, when Bazel said: the failure, or the reason it dropped the target |
 | `test` | For a test: `passed`, `failed` or `not run` |
 | `test_status` | Bazel's own word for it, from the test's summary (`PASSED`, `FAILED`, `TIMEOUT`, `FLAKY`, `FAILED_TO_BUILD`), or from a failed attempt when no summary came. It is the word of the configuration that gives the test its outcome, and absent when the test is `not run` for want of a result. A pass needs a summary and an attempt behind it, in every configuration the test was built in; a test that lost an attempt that Bazel announced is `not run`. Anything but `PASSED` is `failed` here, a flaky pass too |
-| `test_cached` | `true` when Bazel took the test's result from its cache instead of running it. Absent otherwise |
+| `test_cached` | `true` when the test passed and Bazel took that result from its cache instead of running it, in every configuration. Absent otherwise |
 | `checks` | In a checker run, for a crate: each `NAME.dev` trial with `passed`, `failed` or `not run`. Empty for a crate with proving off, which has no checker |
 
 The targets are every rule of the module but two kinds that Rattle's macros derive from a
@@ -140,9 +148,10 @@ was written. `run` ends with exit code 2 when the file that `--out` names exists
 
 No report of a partial run is `all clear`. An interrupted run is `incomplete` whatever had
 passed by then, and so is a run that was killed: the file it leaves is the last one it
-wrote, with `state` `running`. Killed while Bazel ran, that is the one written before
-Bazel started, with every target `not run`; killed after Bazel ended, it has Bazel's
-outcomes; killed in a checker run, it has the trials that had ended. The first write
+wrote, with `state` `running`. The report is written before Bazel starts, with every
+target `not run`; again once Bazel has ended and its events are read; and in a checker
+run after every trial. A run that is killed between two of these writes leaves the
+earlier one, so its file may lack outcomes that Bazel had reached. The first write
 comes first, before the run reads a file or starts a program. A signal
 counts as an interruption until the last look at the sources has ended; one that comes
 while the last report is being written waits for it, and the file says `finished`, which
@@ -216,18 +225,18 @@ A report is a record that a careful builder makes, not a proof against the build
 - Only the files of the module and of Rattle's checkout are compared with git. What
   Bazel fetches or generates in other repositories (rules_rust, Bazel's own tools, what
   Rattle's module extensions make from its checkout) is not compared with anything.
-- That the build read the recorded Rattle checkout is taken from the build's effective
-  options and from the output base after the build. Another Bazel client that uses the
-  same output base with other options at that moment could change what is found there.
-  Give a release run an output base of its own.
+- The build is told to read the recorded Rattle checkout, and its effective options
+  have to say so. The output base is looked at too, after the build: another Bazel
+  client that uses the same output base with other options at that moment can make a
+  run say `false` there that read the right checkout. Give a release run an output
+  base of its own.
 - A program with `proves_on_build` off is cited as `built, not proved`, like a library,
   although Rattle's rules still need the program's own verdict to link it: the report
   says less than the build did there, not more.
-- A checker run sees the options given to it, not what a `.bazelrc` adds to `bazel run`.
-  A checker run backs no citation in any case.
 - `proved` for a harness says that its build checked the proofs it has. The IO harness
   of a crate without `io` tests has an empty theorem and an empty executable (Rattle's
-  `is_io_harness`), so there it says little. Cite the crate and the test.
+  `is_io_harness`), so there it says little. Cite the crate and the test: `cite` gives a
+  harness's `role` and says this next to its evidence.
 - A test that its source marks as ignored is skipped by Rattle's test runner, and the
   test target still passes. The report has the target's outcome, not a list of its tests.
 - The rule classes and options the tool knows are lists in `proof_report.py`, made from
