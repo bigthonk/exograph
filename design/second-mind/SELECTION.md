@@ -22,7 +22,8 @@ pure functions over the types in `ui/src/api/generated.ts`, for a team to copy o
 | `asOf` | `as_of` | As today: absent means now |
 
 `folder` and `live` stay the Atlas's own and are kept, `folder` only while the vault stays
-the same. A parameter neither owns is kept too.
+the same. A parameter that is none of these eight is kept too, which the Atlas does not do
+today.
 
 The way down is `overview > decision > line > source`. A note that holds no decision, or
 several, can be chosen with `note` alone and then stands in the decision's place. Going up
@@ -30,8 +31,8 @@ from either leads to the overview.
 
 Reading the address and showing it are two steps:
 
-1. `readSelection` takes each field as written, as the Atlas does. An address without the
-   two new parameters reads and writes exactly as it does today.
+1. `readSelection` takes each field as written, as the Atlas does. An address of the
+   Atlas's six parameters reads and writes exactly as it does today.
 2. `show` keeps the part the loaded data can show, and works out the level. The page draws
    that part, and every action starts from it. The address stays as it is until the next
    action. An address with only a `note` shows the note's decision when it holds one.
@@ -46,9 +47,14 @@ category `decision`. Its id is the id of that first line. A correction appends a
 leaves the first one as it was, so a link to a decision still works after it changes and
 opens on what holds now. A link with `line` stays on that line, even once it is replaced.
 
+A replacement can be in another note than the line it replaces. The decision can then be
+addressed from either note. Load the notes that a line's `superseded_by` and its
+`supersedes` pointers name, or the decision looks shorter than it is.
+
 What replaced what gives the order of the lines. The dates do not: a correction can carry
 an earlier date than the line it replaces. A line that replaces two decisions makes them
-one, and the id of either opens it.
+one, and the id of either opens it. If an address names a line and a decision that is not
+the line's, the line's own decision is shown.
 
 Load a note's lines whole and work out the chosen day from them. `read` takes no `as_of`
 for a note, and dropping the lines that do not hold on the day would drop the first line,
@@ -59,11 +65,11 @@ is `as_of`, or today's date:
 
 | Word | Rule |
 |---|---|
-| current | Started by the day, not replaced by it, and not past its own end |
-| replaced | A line that replaces it had started by the day. When that line is in a note that is not loaded, the end the server gives this line tells |
+| current | Started by the day, not replaced by it, and not past its own end. A line the server gives no `valid` range has always held |
+| replaced | A line that replaces it had started by the day. Until that line's note is loaded, the end the server gives this line stands in for its start |
 | not yet | Starts after the day |
 | ended | Past its own end, with nothing in its place |
-| unconfirmed | `#inferred` or `#hunch`, with no endorsement written by a person. An endorsement counts when it names this line's id and this line's note: an id is unique only within a note |
+| unconfirmed | `#inferred` or `#hunch`, with no endorsement by a person that holds on the day. An endorsement counts when it names this line's id and this line's note: an id is unique only within a note |
 | beside the decision | Another line of the same note. The page says "Also in this note" and never "because": nothing in the data says that the line explains the decision |
 
 Two lines can both be current, when both replace the same one and neither replaces the
@@ -87,6 +93,9 @@ other. Show both.
 - `Escape` closes an open menu, dialog or draft first, and the selection afterwards.
 - Choosing what is already chosen changes nothing and moves focus to the panel's heading:
   the short way in for the keyboard when the panel stands beside the surface.
+- Until the index catches up, a line just written is not in the answer of `read`. The view
+  keeps it among its loaded lines from the answer of `note_append` (`docs/ui/DESIGN.md`,
+  section 8.4), so the selection finds it.
 - Going up from a source or a line does not move the map or scroll the list.
 - If the item that should take focus is gone, focus goes to the heading of the surface.
 

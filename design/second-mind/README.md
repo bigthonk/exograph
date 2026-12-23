@@ -47,6 +47,6 @@ node design/second-mind/check/baseline.mjs
 
 `--check` makes stamp dates, checksums and write ids equal before it compares, because they
 change with every capture. It compares everything else: the words, the authors, the shapes
-and which id points at which.
+and which id points at which. The binary's version is recorded in the file and not compared.
 
 CI does not run these.

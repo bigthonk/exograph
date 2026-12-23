@@ -30,14 +30,15 @@ const QUESTIONS = [
   ['What does the source say?', [[/Nobody gave a reason in this meeting/]]],
 ];
 
-/** The visible text of the smallest blocks of the page that a visitor reads as one thing. */
+/** The visible text of each block of the page, without that of the blocks inside it. */
 const blocks = () => {
   const all = [...document.querySelectorAll('li, [role=option], article, section, aside, pre')];
-  return all
-    .filter(
-      (el) => el.checkVisibility() && !all.some((other) => other !== el && el.contains(other)),
-    )
-    .map((el) => el.innerText);
+  const shown = all.filter((el) => el.checkVisibility());
+  return shown.map((el) =>
+    shown
+      .filter((inner) => inner !== el && el.contains(inner))
+      .reduce((text, inner) => text.replace(inner.innerText, ''), el.innerText),
+  );
 };
 
 const root = tempRoot('second-mind-baseline');
@@ -48,17 +49,21 @@ try {
   server = await startUi(root, 'person:alice');
   browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  // The reads a step starts, but not the stream of live events, which never ends.
+  const reads = new Set();
+  page.on('request', (r) => /\/api\/(?!events)/.test(r.url()) && reads.add(r));
+  for (const end of ['requestfinished', 'requestfailed']) page.on(end, (r) => reads.delete(r));
   await page.goto(server.link('/'));
   await page.getByRole('tree').waitFor();
 
   const answered = new Map();
   let steps = 0;
   const look = async () => {
-    // The reads a step starts have been answered once the text stops changing.
+    // Settled: no read is waiting and the text has stopped changing.
     let last = '';
     for (let same = 0; same < 6;) {
       const text = await page.evaluate(() => document.body.innerText);
-      same = text === last ? same + 1 : 0;
+      same = text === last && reads.size === 0 ? same + 1 : 0;
       last = text;
       await page.waitForTimeout(100);
     }

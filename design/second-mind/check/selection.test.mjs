@@ -44,7 +44,9 @@ function load(state) {
     findNote: (vault, note) =>
       note in reads && (vault === null || vault === VAULT) ? { vault: VAULT, note } : undefined,
     sourcePath: (_, cited) =>
-      /** @type {Graph} */ (graph).vaults[0]?.sources?.find((s) => s.title === cited)?.path,
+      /** @type {Graph} */ (graph).vaults[0]?.sources?.find(
+        (s) => s.title === cited || s.path === cited,
+      )?.path,
   };
   const decision = decisions.find((d) => d.note === NOTE);
   const [thursday, friday] = decision?.lines ?? [];
@@ -93,6 +95,9 @@ test('now has both ends too: a line that has not started, and one past its end',
   assert.equal(standingOf(like(friday, { valid: { from: '2027-01-01' } }), NOW, []), 'later');
   const past = like(friday, { valid: { from: '2026-12-01', to: '2026-12-20' } });
   assert.equal(standingOf(past, NOW, []), 'ended');
+  // No range from the server: it has always held, as in the Atlas.
+  const { valid: _, ...undated } = friday;
+  assert.equal(standingOf(undated, '2026-12-01', []), 'current');
 });
 
 test('a correction dated before the line it replaces does not hide the decision', () => {
@@ -115,6 +120,32 @@ test('one line that replaces two decisions makes them one, found by either id', 
   assert.equal(seen.missing, false);
 });
 
+test('a line of another category that is replaced with a decision does not name it', () => {
+  const beside = like(reason, { superseded_by: [friday.loc] });
+  const [d] = decisionsOf([thursday, beside, friday]);
+  assert.deepEqual(d?.firsts, [idOf(thursday)]);
+});
+
+test('a correction in another note: down, up, into the address and back', () => {
+  const elsewhere = like(friday, { loc: { ...friday.loc, note: 'projects/moved.md' } });
+  const old = like(thursday, { superseded_by: [elsewhere.loc] });
+  const all = [old, elsewhere];
+  /** @type {Loaded} */
+  const two = {
+    ...data,
+    lines: all,
+    decisions: decisionsOf(all),
+    findNote: (_, note) => ({ vault: VAULT, note }),
+  };
+  const address = `?vault=person%2Falice&note=projects%2Fmoved.md&line=${idOf(friday)}`;
+  const at = show(readSelection(new URLSearchParams(address)), two);
+  assert.equal(at.selection.decision, decision.id);
+  const above = step(at.selection, { type: 'up' });
+  const again = show(readSelection(new URLSearchParams(selectionSearch(above))), two);
+  assert.deepEqual([again.level, again.missing], ['decision', false]);
+  assert.deepEqual(again.decision?.lines, all);
+});
+
 test('two lines that both replace one are both current', () => {
   const other = like(friday, {}, 'f'.repeat(12));
   const old = like(thursday, { superseded_by: [friday.loc, other.loc] });
@@ -125,7 +156,7 @@ test('two lines that both replace one are both current', () => {
 });
 
 test('the inferred reason is unconfirmed, and is not a decision or part of this one', () => {
-  assert.equal(supportOf(reason, lines, 'Launch'), 'unconfirmed');
+  assert.equal(supportOf(reason, NOW, lines, 'Launch'), 'unconfirmed');
   assert.ok(!data.decisions.some((d) => d.lines.includes(reason)));
 });
 
@@ -140,12 +171,15 @@ test('only a person’s endorsement of that line in that note confirms an infere
       },
       'e'.repeat(12),
     );
-  /** @param {ObsLine} extra */
-  const support = (extra) => supportOf(reason, [...lines, extra], 'Launch');
+  /** @param {ObsLine} extra @param {string} [day] */
+  const support = (extra, day = NOW) => supportOf(reason, day, [...lines, extra], 'Launch');
   assert.equal(support(endorsement(thursday, 'Launch')), 'confirmed');
   assert.equal(support(endorsement(thursday, NOTE)), 'confirmed');
   assert.equal(support(endorsement(reason, 'Launch')), 'unconfirmed');
   assert.equal(support(endorsement(thursday, 'Another note')), 'unconfirmed');
+  const late = like(endorsement(thursday, 'Launch'), { valid: { from: '2026-12-20' } });
+  assert.equal(support(late, '2026-12-19'), 'unconfirmed');
+  assert.equal(support(late, '2026-12-20'), 'confirmed');
 });
 
 /** @type {Selection} */
@@ -211,15 +245,42 @@ test('an address with only a note opens on its one decision', () => {
   assert.equal(seen.missing, false);
 });
 
+test('choosing what is chosen leads into the panel; Back to the same place does not', () => {
+  assert.deepEqual(focusFor(atDecision, atDecision, 'decision'), { to: 'panel', when: 'always' });
+  assert.deepEqual(focusFor(atDecision, atDecision), { to: 'stay' });
+});
+
 test('a source the line does not cite is not shown; one it cites is', () => {
   assert.deepEqual(show(atSource, data).selection, atSource);
   const wrong = { ...atFriday, source: 'sources/launch-plan.md' };
   assert.deepEqual(show(wrong, data).selection, atFriday);
+  // A citation can name its source by path.
+  const byPath = like(friday, { sources: [{ target: RELEASE_CHECK, resolved: true }] });
+  const all = [thursday, byPath];
+  const named = { ...data, lines: all, decisions: decisionsOf(all) };
+  assert.deepEqual(show(atSource, named).selection, atSource);
+  // The pricing line's source is gone.
+  const pricing = lines.find((l) => l.loc.note === 'business/pricing.md');
+  assert.ok(pricing);
+  const gone = show(
+    {
+      ...NOTHING,
+      vault: VAULT,
+      note: pricing.loc.note,
+      line: idOf(pricing),
+      source: 'sources/pricing-call.md',
+    },
+    data,
+  );
+  assert.deepEqual([gone.level, gone.missing], ['line', false]);
 });
 
 test('a name that is not here is said to be missing, and the level above is shown', () => {
   const line = show({ ...atDecision, line: '0'.repeat(12) }, data);
   assert.deepEqual([line.missing, line.selection], [true, atDecision]);
+  // The line is shown, and the decision the address names is still said to be missing.
+  const wrong = show({ ...atFriday, decision: '0'.repeat(12) }, data);
+  assert.deepEqual([wrong.missing, wrong.selection], [true, atFriday]);
   const note = show({ ...atDecision, note: 'gone.md' }, data);
   assert.deepEqual([note.missing, note.level], [true, 'overview']);
   // Friday's line does not exist without the correction.

@@ -10,10 +10,10 @@
  *
  * @typedef {object} Decision
  * @property {string} id       The line id of its first line. A correction never changes it.
- * @property {string[]} firsts The ids of every line it began from: more than one when a
- *   line replaced two decisions and so made them one. `id` is the first of them.
+ * @property {string[]} firsts The ids of every decision it began from: more than one when
+ *   a line replaced two decisions and so made them one. `id` is the first of them.
  * @property {string} vault
- * @property {string} note
+ * @property {string} note     The note of its first line. A later line can be in another.
  * @property {ObsLine[]} lines What was replaced before what replaced it.
  *
  * @typedef {'current' | 'replaced' | 'ended' | 'later'} Standing
@@ -23,8 +23,13 @@
 /** The line's id. A line `read` returns always has one. @param {ObsLine} line */
 export const idOf = (line) => line.loc.line_id ?? '';
 
-/** The day a line starts to hold; '' when it has no date. @param {ObsLine} line */
-export const dayOf = (line) => line.valid?.from ?? line.date ?? line.written ?? '';
+/**
+ * The day a line starts to hold. A line the server gives no range has always held, as in
+ * the Atlas (`holdsOn` of ui/src/provenance/model.ts).
+ *
+ * @param {ObsLine} line
+ */
+const startOf = (line) => line.valid?.from ?? '';
 
 /** @param {Pick<NoteLoc, 'vault' | 'note' | 'line_id'>} loc */
 const keyOf = (loc) => JSON.stringify([loc.vault, loc.note, loc.line_id]);
@@ -76,12 +81,12 @@ export function decisionsOf(lines) {
       if (!ready) break;
       ordered.push(ready);
     }
-    const firsts = inFile.filter((l) => previous.get(l)?.length === 0);
-    const first = firsts.find((l) => l.category === 'decision');
+    const firsts = inFile.filter((l) => previous.get(l)?.length === 0 && l.category === 'decision');
+    const [first] = firsts;
     if (!first) continue;
     out.push({
       id: idOf(first),
-      firsts: [first, ...firsts.filter((l) => l !== first)].map(idOf),
+      firsts: firsts.map(idOf),
       vault: first.loc.vault,
       note: first.loc.note,
       lines: ordered,
@@ -100,14 +105,14 @@ export function decisionsOf(lines) {
  * @returns {Standing}
  */
 export function standingOf(line, day, lines) {
-  if (dayOf(line) > day) return 'later';
+  if (startOf(line) > day) return 'later';
   const end = line.valid?.to;
   const over = end !== undefined && end <= day;
   const replaced = (line.superseded_by ?? []).some((by) => {
     const other = lines.find((l) => keyOf(l.loc) === keyOf(by));
-    // One in a note that is not loaded has no date here. The server ends a line where its
-    // first replacement starts, so the line's own end tells; with no end, it is replaced.
-    return other ? dayOf(other) <= day : end === undefined || over;
+    // One in a note still to be loaded has no date here. The server ends a line where its
+    // first replacement starts, unless the line gives its own end, so that end tells.
+    return other ? startOf(other) <= day : end === undefined || over;
   });
   if (replaced) return 'replaced';
   return over ? 'ended' : 'current';
@@ -115,20 +120,22 @@ export function standingOf(line, day, lines) {
 
 /**
  * How far a line can be relied on. Only a person's endorsement confirms an agent's
- * inference: another agent repeating it does not.
+ * inference, from the day that endorsement holds: another agent repeating it does not.
  *
  * @param {ObsLine} line
+ * @param {string} day
  * @param {readonly ObsLine[]} lines
  * @param {string} title The title of the line's note: a pointer names a note by its title
  *   or its path, and a line id is only unique within a note.
  * @returns {Support}
  */
-export function supportOf(line, lines, title) {
+export function supportOf(line, day, lines, title) {
   if (line.provenance === null) return 'untagged';
   if (line.provenance === 'stated') return 'stated';
   const endorsed = lines.some(
     (other) =>
       other.author.kind === 'human' &&
+      startOf(other) <= day &&
       other.loc.vault === line.loc.vault &&
       other.pointers.some(
         (p) =>

@@ -137,7 +137,10 @@ export function show(s, data) {
   const at = data.findNote(s.vault, s.note);
   if (!at) return { selection: top, level: 'overview', missing: true, decision: null, line: null };
 
-  const inNote = data.decisions.filter((d) => d.vault === at.vault && d.note === at.note);
+  // A decision is found from the note of any of its lines: a correction can be in another.
+  const inNote = data.decisions.filter((d) =>
+    d.lines.some((l) => l.loc.vault === at.vault && l.loc.note === at.note),
+  );
   const named = inNote.find((d) => s.decision !== null && d.firsts.includes(s.decision));
   const line =
     data.lines.find(
@@ -160,7 +163,7 @@ export function show(s, data) {
     source: cited ? s.source : null,
     asOf: s.asOf,
   };
-  const missing = (s.line !== null && !line) || (s.decision !== null && !named && !line);
+  const missing = (s.line !== null && !line) || (s.decision !== null && !named);
   return { selection, level: levelOf(selection), missing, decision, line };
 }
 
@@ -227,8 +230,8 @@ function isAbove(from, to) {
  * Where focus goes when what the page shows moves from `from` to `to`, by an action or by
  * the browser's Back. Up: to the item that opened the level just left. Down or across: to
  * the panel's heading, but only when the panel covers the item the person used; beside
- * it, focus stays on the item. After a correction the controls used are gone, so the
- * panel's heading takes focus always.
+ * it, focus stays on the item. Choosing what is already chosen is the way into the panel.
+ * After a correction the controls used are gone, so the panel's heading takes focus too.
  *
  * @param {Selection} from
  * @param {Selection} to
@@ -245,8 +248,9 @@ export function focusFor(from, to, action) {
       ? { to: 'item', level: 'decision', id: from.decision }
       : { to: 'item', level: 'note', id: from.note ?? '' };
   }
-  const chosen = { ...to, asOf: from.asOf };
-  return sameSelection(from, chosen) || levelOf(to) === 'overview'
-    ? { to: 'stay' }
-    : { to: 'panel', when: 'covering' };
+  if (sameSelection(from, { ...to, asOf: from.asOf })) {
+    const again = action && ['note', 'decision', 'line', 'source'].includes(action);
+    return again ? { to: 'panel', when: 'always' } : { to: 'stay' };
+  }
+  return levelOf(to) === 'overview' ? { to: 'stay' } : { to: 'panel', when: 'covering' };
 }
