@@ -61,12 +61,15 @@ def identify(path):
         for folder, kind in [(RATTLE.parent, "original Rust"), (RATTLE / "rust", "portable Rust")]:
             for profile in ("debug", "release"):
                 candidate = folder / "target" / profile / EXE
-                if candidate.is_file():
+                try:
                     location = f"the default {kind} Cargo {profile} output location (hint only)."
                     if path.samefile(candidate):
                         result += f" This is the file at {location}"
-                    elif digest(candidate) == fingerprint:
+                    elif candidate.is_file() and digest(candidate) == fingerprint:
                         result += f" Same bytes as the file at {location}"
+                except OSError:
+                    # A missing or unreadable optional hint cannot identify the selected file.
+                    continue
     return f"{result} SHA-256 `{fingerprint}`."
 
 
@@ -114,7 +117,8 @@ def link(label, path, anchor, *, test=False):
                 raise ValueError(f"{version}: check test attributes for {anchor} in {path}")
         lines[version] = text.count("\n", 0, start) + 1
     line = lines[REVISION]
-    return f"[{label}]({REPO}/blob/{REVISION}/rattle/{path}#L{line})"
+    view = "?plain=1" if path.endswith(".md") else ""
+    return f"[{label}]({REPO}/blob/{REVISION}/rattle/{path}{view}#L{line})"
 
 
 def issue(number):
@@ -187,7 +191,7 @@ def guarantees():
 The native {binary} target depends on {tools}, which depends on all three
 libraries below. The contracts apply only to those libraries. They give no end-to-end guarantee
 about a server, installed package, access configuration or individual vault.
-No result is attributed to unknown binaries, original Rust releases, Cargo
+No native proof is attributed to unknown binaries, original Rust releases, Cargo
 builds or the Rust dialect.
 The checks below ran on x86-64 Linux with Bazel 9.3.1 and Rattle checkout
 `{COMPILER}`. This report checks references only. It runs no proofs or tests.

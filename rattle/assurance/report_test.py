@@ -24,6 +24,15 @@ class AssuranceTest(unittest.TestCase):
         for crate in ("exo_notes_gate", "exo_notes", "exo_graph"):
             self.assertIn(f"//rt/crates/{crate}:{crate}_rt_test", text)
         self.assertIn(f"/blob/{report.REVISION}/rattle/rt/crates/exo_graph/src/codec.rt#L514", text)
+        readme = Path(report.__file__).with_name("README.md").read_text(encoding="utf-8")
+        for revision in (report.REVISION, report.COMPILER):
+            self.assertIn(revision, readme)
+
+    def test_mutation_links_to_plain_text_across_line_breaks(self):
+        path = "rt/crates/exo_graph/NOTES.md"
+        with patch.object(report, "original", return_value="for exactly\n  7 edges"):
+            url = report.link("mutation", path, "exactly 7 edges")
+            self.assertTrue(url.endswith("NOTES.md?plain=1#L1)"))
 
     def test_line_numbers_follow_the_recorded_blob(self):
         path = "rt/crates/exo_graph/src/codec.rt"
@@ -57,7 +66,7 @@ class AssuranceTest(unittest.TestCase):
         path = "rust/crates/exo_graph/src/tests.rs"
         name = "a_graph_survives_encoding_and_decoding"
         for side in ("checkout", report.REVISION):
-            for attr in ("#[ignore]\n", "#[cfg(any())]"):
+            for attr in ("#[ignore]\n", "#[cfg(any())]\n// explained"):
                 versions = report.versions(path)
                 versions[side] = f"{attr}\n#[test]\nfn {name}()"
                 with patch.object(report, "versions", return_value=versions):
@@ -85,7 +94,7 @@ class AssuranceTest(unittest.TestCase):
                 report.guarantees()
 
     def test_binary_uses_bytes_without_running_it(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as tmp, patch.object(report, "RATTLE", Path(tmp) / "rattle"):
             path = Path(tmp) / "exograph_rt"
             path.write_bytes(b"synthetic")
             self.assertIn("unknown", report.identify(path))
@@ -108,6 +117,8 @@ class AssuranceTest(unittest.TestCase):
             copy = Path(tmp) / "copy"
             copy.write_bytes(path.read_bytes())
             self.assertIn("Same bytes", report.identify(copy))
+            with patch.object(Path, "samefile", side_effect=PermissionError):
+                self.assertIn("unknown", report.identify(copy))
 
     def test_proof_scope_for_each_recorded_build(self):
         for fingerprint, label in report.BINARIES.items():
@@ -117,6 +128,16 @@ class AssuranceTest(unittest.TestCase):
                 self.assertIn("only their contracts", result)
             else:
                 self.assertIn("None of the native proofs below apply", result)
+
+    def test_cli_from_another_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "sample"
+            file.write_bytes(b"synthetic")
+            result = subprocess.run([sys.executable, report.__file__, "--binary", file],
+                                    cwd=tmp, text=True, capture_output=True, check=True)
+            self.assertTrue(result.stdout.startswith("# Memory guarantees"))
+            self.assertIn(report.digest(file), result.stdout)
+            self.assertIn(report.REVISION, result.stdout)
 
     def test_invalid_binary_prints_no_table(self):
         result = subprocess.run([sys.executable, report.__file__, "--binary", str(report.RATTLE)],

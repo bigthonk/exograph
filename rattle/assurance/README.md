@@ -12,16 +12,16 @@ and Git. It includes the evidence links, commands, assumptions and a failed
 mutation. No vault, credentials, Bazel installation or model calls are needed.
 
 ```sh
-python3 rattle/assurance/report.py
-mkdir -p target
-python3 rattle/assurance/report.py --binary ./target/release/exograph > target/memory.md
 python3 rattle/assurance/report_test.py
+mkdir -p target
+python3 rattle/assurance/report.py > target/memory.md
 ```
 
 ## Which binary?
 
 By default the script fingerprints the first `exograph` on PATH. For a server
-or an MCP client, pass the executable from its launch command. A running
+or an MCP client, pass the executable from its launch command with
+`--binary FILE`. A running
 process might still be using an older file. The script reads the selected file
 without executing it and omits local paths from the report.
 
@@ -53,8 +53,9 @@ The report describes a particular build. It needs the recorded Exograph
 commit in local Git history. In a shallow clone, fetch it first with
 `git fetch origin 6f237a48849f7f5d64165c9940e45452145b93eb`. Each source
 link resolves to a unique text fragment in that commit and in the checkout.
-The script checks test names and adjacent attributes, then uses [the native checker](../rt/check.py)
-to validate the local proof settings and target labels. A missing or ambiguous
+The script checks test names and adjacent single-line attributes, then uses
+[the native checker](../rt/check.py) to validate the local proof settings
+and target labels of the three table crates. A missing or ambiguous
 reference exits nonzero before printing the table. Issue numbers are links
 for follow-up and their live status is never queried.
 
