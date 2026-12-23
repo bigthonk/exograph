@@ -17,10 +17,12 @@ the decoder makes.
 > same bytes.
 
 I tried to break it. In a disposable copy of the native Rattle rewrite, I
-added one line just after the decoder reads the edge count.
+added a check just after the decoder reads the edge count.
 
 ```rust
-if n_edges == 7 { return Err(DecodeError::Edges); }
+if n_edges == 7 {
+    return Err(DecodeError::Edges);
+}
 ```
 
 Seven was arbitrary. I could hand this decoder a perfectly good graph
@@ -35,19 +37,21 @@ get that graph back. For every native `Graph`, the
 [round trip](https://github.com/bigthonk/exograph/blob/49129306ac77f2f51ff7157567289a31d88d95c6/rattle/rt/crates/exo_graph/src/codec.rt#L510-L526)
 has to return `Ok(graph)`.
 
-The proved build failed at my new return. The name of the open goal
-tells me which promise I broke.
+That round trip relies on a second promise in the decoder. When I built
+the library, the prover stopped at my new return with this open goal.
 
 ```text
 returns-then-n_edges-eq7-clause-complete
 ```
 
-The [decoder’s second clause](https://github.com/bigthonk/exograph/blob/49129306ac77f2f51ff7157567289a31d88d95c6/rattle/rt/crates/exo_graph/src/codec.rt#L343-L358),
+The [decoder’s second clause](https://github.com/bigthonk/exograph/blob/49129306ac77f2f51ff7157567289a31d88d95c6/rattle/rt/crates/exo_graph/src/codec.rt#L343-L359),
 `complete`, says that given the encoded bytes of valid arrays, I have to
-succeed and recover all ten arrays. Seven is a legal count. I have no
-way to justify returning an error just for that count.
+succeed and recover all ten arrays. An open goal can mean I owe the
+prover a better argument. Here I can [give a counterexample](seven-edges.md#read-the-failure).
+One site can legitimately point to seven different symbols. My new
+check would turn its valid encoding away.
 
-I removed the line. The build passed again. [Repeat the experiment](seven-edges.md)
+I removed the check. The build passed again. [Repeat the experiment](seven-edges.md)
 to see the failing proof before running a single test.
 
 ## What I’d ask about a memory
@@ -63,7 +67,7 @@ vault and [the caller may read that vault](https://github.com/bigthonk/exograph/
 The gate relies on the caller’s read list and a sealed index.
 **That clause leaves room for omissions.**
 [Tests compare the listing with the Rust twin](https://github.com/bigthonk/exograph/blob/49129306ac77f2f51ff7157567289a31d88d95c6/rattle/rt/crates/exo_notes_gate/src/tests.rt#L547),
-while [completeness remains open](https://github.com/bigthonk/exograph/blob/49129306ac77f2f51ff7157567289a31d88d95c6/rattle/rt/crates/exo_notes_gate/NOTES.md#open-goals-and-what-is-not-claimed).
+while [the contract makes no claim of completeness](https://github.com/bigthonk/exograph/blob/49129306ac77f2f51ff7157567289a31d88d95c6/rattle/rt/crates/exo_notes_gate/NOTES.md#open-goals-and-what-is-not-claimed).
 
 Even within storage I have to be precise. If I take a note index apart
 and seal its tables again, do I get the same parts back?

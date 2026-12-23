@@ -4,8 +4,8 @@
 
 You remember a Thursday launch. A different assistant, with none of your
 old chat, says Friday. What would you need to see before trusting it?
-Exograph keeps the plan, the correction and who wrote each line together
-in a [Markdown note](../../eval/memory.md).
+In [this replay](../../eval/memory.md), Exograph keeps the plan, the
+correction and who wrote each line together in a Markdown note.
 
 [Watch the handoff](../../demo/launch/launch.mp4) ·
 [English captions](../../demo/launch/launch.vtt) ·
@@ -16,7 +16,7 @@ Alice. The screens illustrate a real offline run. The UI is unshipped.
 
 [![Relay finds Alice’s Friday update and the Thursday entry it replaced.](../../demo/launch/history.png)](../../demo/launch/launch.mp4)
 
-| Time | Still | Caption |
+| Time | Still | What happens |
 | --- | --- | --- |
 | 0:00 | [Plan](../../demo/launch/plan.png) | Alice writes “The launch is Thursday.” |
 | 0:08 | [Scout](../../demo/launch/scout.png) | Scout reads the checklist. It marks a possible link to the accessibility review as an inference. |
