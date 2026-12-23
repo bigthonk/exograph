@@ -403,13 +403,13 @@ export class StdioAgent {
   readonly child: ChildProcess;
   private id = 0;
   private readonly waiting = new Map<number, (message: unknown) => void>();
-  private readonly exit: Promise<void>;
+  private readonly exit: Promise<number | string>;
 
   private constructor(child: ChildProcess) {
     this.child = child;
     this.exit = new Promise((resolveExit) => {
-      child.once('exit', () => {
-        resolveExit();
+      child.once('exit', (code, signal) => {
+        resolveExit(code ?? signal ?? 'unknown');
       });
     });
     if (!child.stdout) throw new Error('no standard output');
@@ -472,13 +472,14 @@ export class StdioAgent {
     return this.request('tools/call', { name, arguments: args });
   }
 
-  /** Ends the session (stdin closed, SIGTERM) and waits for the server to exit. */
+  /** End the MCP session with EOF, so the recorder can drain before process exit. */
   async stop(): Promise<void> {
-    if (this.child.exitCode !== null || this.child.signalCode !== null) return;
-    this.child.stdin?.end();
-    this.child.kill('SIGTERM');
+    if (this.child.exitCode === null && this.child.signalCode === null) this.child.stdin?.end();
     const timer = setTimeout(() => this.child.kill('SIGKILL'), 10_000);
-    await this.exit;
+    const status = await this.exit;
     clearTimeout(timer);
+    if (status !== 0) {
+      throw new Error(`stdio server failed to close cleanly: ${String(status)}`);
+    }
   }
 }

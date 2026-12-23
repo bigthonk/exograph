@@ -50,8 +50,11 @@ the workspace share a name, and cargo gives no output-collision warning. Bazel:
   leave. A repository at another URL (a local path, ssh) is indexed as its mirror is on
   disk, with a note on standard error, or reported as having no mirror if it has
   none. Credentials come from the URL only (no credential helpers).
-- **There is no web UI**: no `exograph ui`, no `serve --http --ui`, no `/api/*` (issue
-  #350).
+- **Inspector build instructions.** Both `exograph ui` and `serve --http <addr> --ui`
+  serve the API. Without embedded assets the page gives the build command for this
+  workspace. The [Inspector decision](../../../../docs/decisions/2026-12-23-brain-inspector-rewrite.md)
+  describes how to build with the frontend in `ui/` and how the review inbox uses the
+  same current index as MCP.
 
 `fixtures/compat/differences.json` lists these and the differences the other crates'
 notes number.

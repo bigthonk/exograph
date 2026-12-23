@@ -57,7 +57,9 @@ use that instead. The line is stamped with the client's agent and with you.
 To index code as well, give the repositories the first time you run `init`:
 `exograph init --repo .` inside one, or `--repo` with a clone URL. On a memory that exists,
 `init` refuses `--repo`: add a table for each repository to `exograph.toml`, in the folder
-`init` printed (`~/exograph` by default), then restart the client.
+`init` printed (`~/exograph` by default). Running servers from a source build follow the
+file without a restart. Release 0.1.0 does not: when any client runs it, restart them all,
+because one server indexes for all of them, and it may be that one.
 
 ```toml
 [[repo]]
@@ -65,7 +67,8 @@ url = "https://github.com/BurntSushi/memchr.git"   # or the path of a local repo
 ```
 
 A shallow clone cannot be indexed: use a full clone or its URL. A running server clones and
-indexes in the background.
+indexes in the background: usually within seconds, though one that is busy with other
+repositories finishes those first.
 
 `init` prints what it did for each client. One that already has a server named `exograph`
 is left as it is, so it may point at another memory: to connect it to this one, remove that

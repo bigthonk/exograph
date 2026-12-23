@@ -1451,6 +1451,26 @@
           "message": "body: the body could not be read, or is larger than 4194304 bytes"
          }
         }
+       },
+       "differs": {
+        "why": "exo_mcp/7",
+        "rewrite": {
+         "status": "HTTP/1.1 413 Payload Too Large",
+         "headers": [
+          "content-type: application/json",
+          "cache-control: no-store",
+          "x-content-type-options: nosniff",
+          "connection: close",
+          ""
+         ],
+         "json": {
+          "error": {
+           "code": "invalid_argument",
+           "field": "body",
+           "message": "body: the body could not be read, or is larger than 4194304 bytes"
+          }
+         }
+        }
        }
       },
       {
@@ -1649,6 +1669,58 @@
          "</html>",
          ""
         ]
+       },
+       "differs": {
+        "why": "exograph/fallback",
+        "rewrite": {
+         "status": "HTTP/1.1 200 OK",
+         "headers": [
+          "content-type: text/html; charset=utf-8",
+          "content-security-policy: default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+          "x-content-type-options: nosniff",
+          "x-frame-options: DENY",
+          "referrer-policy: no-referrer",
+          "cross-origin-opener-policy: same-origin",
+          "cross-origin-resource-policy: same-origin",
+          "permissions-policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+          "cache-control: no-cache",
+          ""
+         ],
+         "body": [
+          "<!doctype html>",
+          "<html lang=\"en\">",
+          "<head>",
+          "<meta charset=\"utf-8\">",
+          "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
+          "<meta name=\"color-scheme\" content=\"light dark\">",
+          "<title>Exograph</title>",
+          "<style>",
+          "  :root { color-scheme: light dark; --fg: #16181d; --muted: #5b6170; --bg: #f7f7f8; --card: #fff; --line: #e3e4e8; --accent: #4f46e5; }",
+          "  @media (prefers-color-scheme: dark) { :root { --fg: #eceef3; --muted: #9aa1b2; --bg: #0d0f14; --card: #151821; --line: #262b38; --accent: #8b87ff; } }",
+          "  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--bg); color: var(--fg);",
+          "         font: 15px/1.55 ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif; }",
+          "  main { max-width: 34rem; margin: 2rem; padding: 2rem 2.25rem; background: var(--card); border: 1px solid var(--line); border-radius: 14px; }",
+          "  h1 { font-size: 1.15rem; margin: 0 0 .75rem; letter-spacing: -0.01em; }",
+          "  p { margin: .6rem 0; color: var(--muted); }",
+          "  code, pre { font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }",
+          "  pre { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: .75rem 1rem; overflow-x: auto; color: var(--fg); }",
+          "  b { color: var(--accent); font-weight: 600; }",
+          "</style>",
+          "</head>",
+          "<body>",
+          "<main>",
+          "  <h1><b>Exograph</b> &middot; the web UI is not built into this binary</h1>",
+          "  <p>This server answers the UI's API, but its pages were not built in: the binary was built without the <code>ui</code> feature.</p>",
+          "  <p>To build it from a checkout, build the UI (Node 22.12 or later), then the binary with the feature:</p>",
+          "  <pre>cd ui &amp;&amp; npm ci &amp;&amp; npm run build &amp;&amp; cd ..",
+          "cargo build --manifest-path rattle/rust/Cargo.toml -p exograph --release --features ui</pre>",
+          "  <p>To work on the UI itself, run <code>npm run dev</code> in <code>ui/</code>; it serves the pages and passes <code>/api</code> to this server.</p>",
+          "</main>",
+          "</body>",
+          "</html>",
+          ""
+         ]
+        }
        }
       },
       {
@@ -1703,6 +1775,58 @@
          "</html>",
          ""
         ]
+       },
+       "differs": {
+        "why": "exograph/fallback",
+        "rewrite": {
+         "status": "HTTP/1.1 200 OK",
+         "headers": [
+          "content-type: text/html; charset=utf-8",
+          "content-security-policy: default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+          "x-content-type-options: nosniff",
+          "x-frame-options: DENY",
+          "referrer-policy: no-referrer",
+          "cross-origin-opener-policy: same-origin",
+          "cross-origin-resource-policy: same-origin",
+          "permissions-policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+          "cache-control: no-cache",
+          ""
+         ],
+         "body": [
+          "<!doctype html>",
+          "<html lang=\"en\">",
+          "<head>",
+          "<meta charset=\"utf-8\">",
+          "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
+          "<meta name=\"color-scheme\" content=\"light dark\">",
+          "<title>Exograph</title>",
+          "<style>",
+          "  :root { color-scheme: light dark; --fg: #16181d; --muted: #5b6170; --bg: #f7f7f8; --card: #fff; --line: #e3e4e8; --accent: #4f46e5; }",
+          "  @media (prefers-color-scheme: dark) { :root { --fg: #eceef3; --muted: #9aa1b2; --bg: #0d0f14; --card: #151821; --line: #262b38; --accent: #8b87ff; } }",
+          "  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--bg); color: var(--fg);",
+          "         font: 15px/1.55 ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif; }",
+          "  main { max-width: 34rem; margin: 2rem; padding: 2rem 2.25rem; background: var(--card); border: 1px solid var(--line); border-radius: 14px; }",
+          "  h1 { font-size: 1.15rem; margin: 0 0 .75rem; letter-spacing: -0.01em; }",
+          "  p { margin: .6rem 0; color: var(--muted); }",
+          "  code, pre { font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }",
+          "  pre { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: .75rem 1rem; overflow-x: auto; color: var(--fg); }",
+          "  b { color: var(--accent); font-weight: 600; }",
+          "</style>",
+          "</head>",
+          "<body>",
+          "<main>",
+          "  <h1><b>Exograph</b> &middot; the web UI is not built into this binary</h1>",
+          "  <p>This server answers the UI's API, but its pages were not built in: the binary was built without the <code>ui</code> feature.</p>",
+          "  <p>To build it from a checkout, build the UI (Node 22.12 or later), then the binary with the feature:</p>",
+          "  <pre>cd ui &amp;&amp; npm ci &amp;&amp; npm run build &amp;&amp; cd ..",
+          "cargo build --manifest-path rattle/rust/Cargo.toml -p exograph --release --features ui</pre>",
+          "  <p>To work on the UI itself, run <code>npm run dev</code> in <code>ui/</code>; it serves the pages and passes <code>/api</code> to this server.</p>",
+          "</main>",
+          "</body>",
+          "</html>",
+          ""
+         ]
+        }
        }
       },
       {
@@ -1760,11 +1884,7 @@
        }
       }
      ],
-     "expect": {"serves":["exograph: serving {S}/work/r as reader over HTTP at http://{host}/mcp",""]},
-     "differs": {
-      "why": "exograph/ui",
-      "rewrite": {"exit":2,"stderr":["exograph: unknown option \"--ui\"","","{usage}",""]}
-     }
+     "expect": {"serves":["exograph: serving {S}/work/r as reader over HTTP at http://{host}/mcp",""]}
     }
    ]
   },
@@ -4519,11 +4639,7 @@
        }
       }
      ],
-     "expect": {"serves":["exograph: serving {S}/work/r as reader over HTTP at http://{host}/mcp",""]},
-     "differs": {
-      "why": "exograph/ui",
-      "rewrite": {"exit":2,"stderr":["exograph: unknown option \"--ui\"","","{usage}",""]}
-     }
+     "expect": {"serves":["exograph: serving {S}/work/r as reader over HTTP at http://{host}/mcp",""]}
     }
    ]
   },
@@ -5061,11 +5177,7 @@
        }
       }
      ],
-     "expect": {"serves":["exograph: serving {S}/work/r as reader over HTTP at http://{host}/mcp",""]},
-     "differs": {
-      "why": "exograph/ui",
-      "rewrite": {"exit":2,"stderr":["exograph: unknown option \"--ui\"","","{usage}",""]}
-     }
+     "expect": {"serves":["exograph: serving {S}/work/r as reader over HTTP at http://{host}/mcp",""]}
     },
     {
      "files": "work/r/vaults/person/alex",
@@ -5142,22 +5254,6 @@
        "- [rule] Written in the browser #stated (by:alex@a751f038 {today}) (unsourced - owner fiat, owner fiat) (2026-11-30)",
        ""
       ]
-     },
-     "differs": {
-      "why": "exograph/ui",
-      "rewrite": {
-       "journal.md": [
-        "---",
-        "title: Journal",
-        "author: alex",
-        "---",
-        "# Journal",
-        "",
-        "- [idea] Teach the report to read refunds #hunch (by:alex 2026-11-20) (2026-11-20)",
-        "- [todo] Ask Priya about [[Month end]] (by:alex 2026-11-20)",
-        ""
-       ]
-      }
      }
     }
    ]
@@ -6011,6 +6107,325 @@
          "more": false,
          "total": 37
         }
+       },
+       "differs": {
+        "why": "exo_tools/3",
+        "rewrite": {
+         "status": "HTTP/1.1 200 OK",
+         "headers": ["content-type: application/json","cache-control: no-store","x-content-type-options: nosniff",""],
+         "json": {
+          "items": [
+           {
+            "kind": "defect",
+            "line_id": "be419e36b6ed",
+            "note": "people/priya-nair.md",
+            "provenance": null,
+            "reason": "no provenance tag",
+            "text": "- [role] Runs the ledger migration",
+            "vault": "team/platform"
+           },
+           {
+            "kind": "defect",
+            "line_id": "173542bd3054",
+            "note": "people/priya-nair.md",
+            "provenance": null,
+            "reason": "no provenance tag",
+            "text": "- [contact] Usually reachable in the payments channel (unsourced - owner fiat, hallway 2026-09)",
+            "vault": "team/platform"
+           },
+           {
+            "kind": "defect",
+            "line_id": "e7b1f04f868b",
+            "note": "people/sam-field.md",
+            "provenance": "hunch",
+            "reason": "no evidence: no src: citation, code:// anchor or unsourced marker",
+            "text": "- [preference] Prefers design notes before code review #hunch (2026-09)",
+            "vault": "team/platform"
+           },
+           {
+            "kind": "defect",
+            "line_id": "6b622d269799",
+            "note": "projects/ledger.md",
+            "provenance": null,
+            "reason": "no provenance tag",
+            "text": "- [note] The whole ledger was read at code://example.test/acme/ledger@e36744bc59d6568198065664ecba391524eb0cc4 (by:claude 2026-11-03)",
+            "vault": "team/platform"
+           },
+           {
+            "kind": "defect",
+            "line_id": "06807adf4311",
+            "note": "projects/ledger.md",
+            "provenance": null,
+            "reason": "no provenance tag",
+            "text": "- [question] Who owns the café ☕ rate? (by:sam 2026-11-05)",
+            "vault": "team/platform"
+           },
+           {
+            "kind": "defect",
+            "line_id": "e00b74fffcc8",
+            "note": "projects/payments-platform.md",
+            "provenance": null,
+            "reason": "no provenance tag",
+            "text": "- [note] The whole service was read at code://example.test/acme/payments@3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d (by:claude 2026-09-15)",
+            "vault": "team/platform"
+           },
+           {
+            "kind": "drift",
+            "line_id": "3b52e81e3977",
+            "note": "handbook.md",
+            "provenance": "inferred",
+            "reason": "changed code://example.test/acme/services/c/checksum.c#step@d51aefa93e71f5c23c84b7951e3ad5ff352f590b",
+            "text": "- [fact] The checksum step was read at code://example.test/acme/services/c/checksum.c#step@d51aefa93e71f5c23c84b7951e3ad5ff352f590b #inferred (by:priya 2026-10-02) (2026-10-02)",
+            "vault": "org"
+           },
+           {
+            "kind": "drift",
+            "line_id": "3db758c219f4",
+            "note": "decisions/refund-window.md",
+            "provenance": "inferred",
+            "reason": "unresolved code://example.test/acme/payments/src/refund.rs#RefundService.check_window@3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d",
+            "text": "- [rule] A refund request older than the window is declined automatically, in code://example.test/acme/payments/src/refund.rs#RefundService.check_window@3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d #inferred (by:claude-code@5d4553b9 2026-09-15) src:[[Refund policy handbook]] p.7 (2026-09-15)",
+            "vault": "team/platform"
+           },
+           {
+            "kind": "drift",
+            "line_id": "8d040d80f8ee",
+            "note": "projects/ledger.md",
+            "provenance": "inferred",
+            "reason": "gone code://example.test/acme/ledger/src/account.rs#Account.post@2c30babd47645f7bf81fa48408782bb7a799ef1e",
+            "text": "- [fact] An entry is posted through code://example.test/acme/ledger/src/account.rs#Account.post@2c30babd47645f7bf81fa48408782bb7a799ef1e #inferred (by:claude 2026-11-02) src:[[Ledger design review 2026-10-30]] @m1 (2026-10-30)",
+            "vault": "team/platform"
+           },
+           {
+            "kind": "drift",
+            "line_id": "4120ee2f33f5",
+            "note": "projects/ledger.md",
+            "provenance": "stated",
+            "reason": "changed code://example.test/acme/ledger/src/refund.rs#refund@eabb4495ee8fb1ccd1cec3a27faf8ad903b542f7",
+            "text": "- [fact] A refund turns the sign in code://example.test/acme/ledger/src/refund.rs#refund@eabb4495ee8fb1ccd1cec3a27faf8ad903b542f7 #stated (by:claude 2026-11-02) src:[[Ledger design review 2026-10-30]] @m3 (2026-10-30)",
+            "vault": "team/platform"
+           },
+           {
+            "kind": "drift",
+            "line_id": "7895f18ab1a7",
+            "note": "projects/ledger.md",
+            "provenance": "inferred",
+            "reason": "gone code://example.test/acme/ledger/tools/report.py#Report.add@8c0b417fe2123e2e64df989a4626ceccf8a65002",
+            "text": "- [fact] The report was a script of its own code://example.test/acme/ledger/tools/report.py#Report.add@8c0b417fe2123e2e64df989a4626ceccf8a65002 #inferred (by:claude 2026-11-03) (2026-11-03)",
+            "vault": "team/platform"
+           },
+           {
+            "kind": "drift",
+            "line_id": "dbbd61ac18d5",
+            "note": "projects/ledger.md",
+            "provenance": "hunch",
+            "reason": "unresolved code://example.test/acme/ledger/README.md@0123456789abcdef0123456789abcdef01234567",
+            "text": "- [fact] An unknown commit pins code://example.test/acme/ledger/README.md@0123456789abcdef0123456789abcdef01234567 #hunch (by:claude 2026-11-04) (2026-11-04)",
+            "vault": "team/platform"
+           },
+           {
+            "kind": "drift",
+            "line_id": "0f8ab20f2b06",
+            "note": "projects/payments-platform.md",
+            "provenance": "inferred",
+            "reason": "unresolved code://example.test/acme/payments/src/refund.rs#RefundService.issue@3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d",
+            "text": "- [fact] Refunds go through code://example.test/acme/payments/src/refund.rs#RefundService.issue@3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d #inferred (by:claude 2026-09-15) src:[[Payments sync 2026-09-14]] @m4 (2026-09-14)",
+            "vault": "team/platform"
+           },
+           {
+            "kind": "drift",
+            "line_id": "f3cd82c632f0",
+            "note": "projects/payments-platform.md",
+            "provenance": "stated",
+            "reason": "unresolved code://example.test/acme/payments/src/retry.rs#L12-L40@3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d",
+            "text": "- [fact] Retries are capped in code://example.test/acme/payments/src/retry.rs#L12-L40@3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d #stated (by:claude 2026-09-15) src:[[Payments sync 2026-09-14]] @m2 (2026-09-14)",
+            "vault": "team/platform"
+           },
+           {
+            "kind": "drift",
+            "line_id": "638f7d65460c",
+            "note": "projects/payments-platform.md",
+            "provenance": "stated",
+            "reason": "unresolved code://example.test/acme/payments/config/settlement%20jobs.toml@3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d",
+            "text": "- [fact] The settlement job is configured in code://example.test/acme/payments/config/settlement%20jobs.toml@3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d #stated (by:claude 2026-09-15) (unsourced - owner fiat, walkthrough 2026-09-15) (2026-09-15)",
+            "vault": "team/platform"
+           },
+           {
+            "kind": "drift",
+            "line_id": "e00b74fffcc8",
+            "note": "projects/payments-platform.md",
+            "provenance": null,
+            "reason": "unresolved code://example.test/acme/payments@3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d",
+            "text": "- [note] The whole service was read at code://example.test/acme/payments@3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d (by:claude 2026-09-15)",
+            "vault": "team/platform"
+           },
+           {
+            "kind": "drift",
+            "line_id": "32911b51ea3a",
+            "note": "projects/payments-platform.md",
+            "provenance": "hunch",
+            "reason": "unresolved code://example.test/acme/fraud/src/retry.rs@0123456789abcdef0123456789abcdef01234567",
+            "text": "- [idea] The fraud service may share the retry code code://example.test/acme/fraud/src/retry.rs@0123456789abcdef0123456789abcdef01234567 #hunch (by:claude 2026-10-02) (2026-10-02)",
+            "vault": "team/platform"
+           },
+           {
+            "kind": "drift",
+            "line_id": "215ccd9a76db",
+            "note": "projects/payments-platform.md",
+            "provenance": "inferred",
+            "reason": "unresolved code://example.test/acme/payments/README.md@3c9d0e1",
+            "text": "- [fact] An older reading pinned a short commit code://example.test/acme/payments/README.md@3c9d0e1 #inferred (by:claude 2026-09-15) (2026-09-15)",
+            "vault": "team/platform"
+           },
+           {
+            "kind": "inference",
+            "line_id": "3b52e81e3977",
+            "note": "handbook.md",
+            "provenance": "inferred",
+            "reason": "unreviewed #inferred",
+            "text": "- [fact] The checksum step was read at code://example.test/acme/services/c/checksum.c#step@d51aefa93e71f5c23c84b7951e3ad5ff352f590b #inferred (by:priya 2026-10-02) (2026-10-02)",
+            "vault": "org"
+           },
+           {
+            "kind": "inference",
+            "line_id": "e7b1f04f868b",
+            "note": "people/sam-field.md",
+            "provenance": "hunch",
+            "reason": "unreviewed #hunch",
+            "text": "- [preference] Prefers design notes before code review #hunch (2026-09)",
+            "vault": "team/platform"
+           },
+           {
+            "kind": "inference",
+            "line_id": "017fdb0870e1",
+            "note": "people/sam-field.md",
+            "provenance": "inferred",
+            "reason": "unreviewed #inferred",
+            "text": "- [fact] Wrote the idempotency key scheme #inferred src:[[Payments sync 2026-09-14]] @m5",
+            "vault": "team/platform"
+           },
+           {
+            "kind": "inference",
+            "line_id": "1e13555ee149",
+            "note": "projects/ledger-migration.md",
+            "provenance": "inferred",
+            "reason": "unreviewed #inferred",
+            "text": "- [fact] Refunds will be computed from ledger entries after the migration #inferred (by:research-bot@565b99a4 2026-10-03) src:[[Payments sync 2026-09-14]] @m4 (2026-09-14)",
+            "vault": "team/platform"
+           },
+           {
+            "kind": "inference",
+            "line_id": "908e975c6f84",
+            "note": "projects/ledger-migration.md",
+            "provenance": "hunch",
+            "reason": "unreviewed #hunch",
+            "text": "- [risk] The 30 day window in [[Refund window]] is checked against order data that the migration removes #hunch (by:research-bot@565b99a4 2026-10-03) src:[[sources/meetings/payments-sync-2026-09-14.md]] @m4 (2026-10-03)",
+            "vault": "team/platform"
+           },
+           {
+            "kind": "inference",
+            "line_id": "8d040d80f8ee",
+            "note": "projects/ledger.md",
+            "provenance": "inferred",
+            "reason": "unreviewed #inferred",
+            "text": "- [fact] An entry is posted through code://example.test/acme/ledger/src/account.rs#Account.post@2c30babd47645f7bf81fa48408782bb7a799ef1e #inferred (by:claude 2026-11-02) src:[[Ledger design review 2026-10-30]] @m1 (2026-10-30)",
+            "vault": "team/platform"
+           },
+           {
+            "kind": "inference",
+            "line_id": "28ef0047e1d0",
+            "note": "projects/ledger.md",
+            "provenance": "inferred",
+            "reason": "unreviewed #inferred",
+            "text": "- [fact] The balance is read at code://example.test/acme/ledger/src/account/mod.rs#Account.balance@e36744bc59d6568198065664ecba391524eb0cc4 #inferred (by:claude 2026-11-02) (2026-11-02)",
+            "vault": "team/platform"
+           },
+           {
+            "kind": "inference",
+            "line_id": "6a611951a808",
+            "note": "projects/ledger.md",
+            "provenance": "inferred",
+            "reason": "unreviewed #inferred",
+            "text": "- [fact] The refund code is unchanged since code://example.test/acme/ledger/src/refund.rs@e36744bc59d6568198065664ecba391524eb0cc4 #inferred (by:claude 2026-11-02) (2026-11-02)",
+            "vault": "team/platform"
+           },
+           {
+            "kind": "inference",
+            "line_id": "2ca0a21f8fe2",
+            "note": "projects/ledger.md",
+            "provenance": "inferred",
+            "reason": "unreviewed #inferred",
+            "text": "- [fact] The limit is one line code://example.test/acme/ledger/src/lib.rs#L10-L12@e36744bc59d6568198065664ecba391524eb0cc4 #inferred (by:claude 2026-11-03) (2026-11-03)",
+            "vault": "team/platform"
+           },
+           {
+            "kind": "inference",
+            "line_id": "1a8ddd38dc3c",
+            "note": "projects/ledger.md",
+            "provenance": "inferred",
+            "reason": "unreviewed #inferred",
+            "text": "- [fact] The limit was once here code://example.test/acme/ledger/src/lib.rs#L8@2c30babd47645f7bf81fa48408782bb7a799ef1e #inferred (by:claude 2026-11-03) (2026-11-03)",
+            "vault": "team/platform"
+           },
+           {
+            "kind": "inference",
+            "line_id": "7895f18ab1a7",
+            "note": "projects/ledger.md",
+            "provenance": "inferred",
+            "reason": "unreviewed #inferred",
+            "text": "- [fact] The report was a script of its own code://example.test/acme/ledger/tools/report.py#Report.add@8c0b417fe2123e2e64df989a4626ceccf8a65002 #inferred (by:claude 2026-11-03) (2026-11-03)",
+            "vault": "team/platform"
+           },
+           {
+            "kind": "inference",
+            "line_id": "c0945633d76b",
+            "note": "projects/ledger.md",
+            "provenance": "inferred",
+            "reason": "unreviewed #inferred",
+            "text": "- [fact] The web front asks code://example.test/acme/web/src/api.ts#LedgerApi.balance@9108db4c16 #inferred (by:claude 2026-11-04) (2026-11-04)",
+            "vault": "team/platform"
+           },
+           {
+            "kind": "inference",
+            "line_id": "dbbd61ac18d5",
+            "note": "projects/ledger.md",
+            "provenance": "hunch",
+            "reason": "unreviewed #hunch",
+            "text": "- [fact] An unknown commit pins code://example.test/acme/ledger/README.md@0123456789abcdef0123456789abcdef01234567 #hunch (by:claude 2026-11-04) (2026-11-04)",
+            "vault": "team/platform"
+           },
+           {
+            "kind": "inference",
+            "line_id": "0f8ab20f2b06",
+            "note": "projects/payments-platform.md",
+            "provenance": "inferred",
+            "reason": "unreviewed #inferred",
+            "text": "- [fact] Refunds go through code://example.test/acme/payments/src/refund.rs#RefundService.issue@3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d #inferred (by:claude 2026-09-15) src:[[Payments sync 2026-09-14]] @m4 (2026-09-14)",
+            "vault": "team/platform"
+           },
+           {
+            "kind": "inference",
+            "line_id": "32911b51ea3a",
+            "note": "projects/payments-platform.md",
+            "provenance": "hunch",
+            "reason": "unreviewed #hunch",
+            "text": "- [idea] The fraud service may share the retry code code://example.test/acme/fraud/src/retry.rs@0123456789abcdef0123456789abcdef01234567 #hunch (by:claude 2026-10-02) (2026-10-02)",
+            "vault": "team/platform"
+           },
+           {
+            "kind": "inference",
+            "line_id": "215ccd9a76db",
+            "note": "projects/payments-platform.md",
+            "provenance": "inferred",
+            "reason": "unreviewed #inferred",
+            "text": "- [fact] An older reading pinned a short commit code://example.test/acme/payments/README.md@3c9d0e1 #inferred (by:claude 2026-09-15) (2026-09-15)",
+            "vault": "team/platform"
+           }
+          ],
+          "more": false,
+          "total": 34
+         }
+        }
        }
       },
       {
@@ -6109,11 +6524,7 @@
        }
       }
      ],
-     "expect": {"serves":["exograph: serving {S}/work/r as reader over HTTP at http://{host}/mcp",""]},
-     "differs": {
-      "why": "exograph/ui",
-      "rewrite": {"exit":2,"stderr":["exograph: unknown option \"--ui\"","","{usage}",""]}
-     }
+     "expect": {"serves":["exograph: serving {S}/work/r as reader over HTTP at http://{host}/mcp",""]}
     },
     {
      "files": "work/r/vaults/person/alex",
@@ -6157,22 +6568,6 @@
        "- [supersedes] Priya said yes [[Journal#^894f3c73356a]] #stated (by:alex@a751f038 {today}) (unsourced - owner fiat, owner fiat) ({today})",
        ""
       ]
-     },
-     "differs": {
-      "why": "exograph/ui",
-      "rewrite": {
-       "journal.md": [
-        "---",
-        "title: Journal",
-        "author: alex",
-        "---",
-        "# Journal",
-        "",
-        "- [idea] Teach the report to read refunds #hunch (by:alex 2026-11-20) (2026-11-20)",
-        "- [todo] Ask Priya about [[Month end]] (by:alex 2026-11-20)",
-        ""
-       ]
-      }
      }
     }
    ]
@@ -7345,11 +7740,7 @@
        }
       }
      ],
-     "expect": {"serves":["exograph: serving {S}/work/r as reader over HTTP at http://{host}/mcp",""]},
-     "differs": {
-      "why": "exograph/ui",
-      "rewrite": {"exit":2,"stderr":["exograph: unknown option \"--ui\"","","{usage}",""]}
-     }
+     "expect": {"serves":["exograph: serving {S}/work/r as reader over HTTP at http://{host}/mcp",""]}
     }
    ]
   },
@@ -7814,6 +8205,58 @@
          "</html>",
          ""
         ]
+       },
+       "differs": {
+        "why": "exograph/fallback",
+        "rewrite": {
+         "status": "HTTP/1.1 200 OK",
+         "headers": [
+          "content-type: text/html; charset=utf-8",
+          "content-security-policy: default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+          "x-content-type-options: nosniff",
+          "x-frame-options: DENY",
+          "referrer-policy: no-referrer",
+          "cross-origin-opener-policy: same-origin",
+          "cross-origin-resource-policy: same-origin",
+          "permissions-policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+          "cache-control: no-cache",
+          ""
+         ],
+         "body": [
+          "<!doctype html>",
+          "<html lang=\"en\">",
+          "<head>",
+          "<meta charset=\"utf-8\">",
+          "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
+          "<meta name=\"color-scheme\" content=\"light dark\">",
+          "<title>Exograph</title>",
+          "<style>",
+          "  :root { color-scheme: light dark; --fg: #16181d; --muted: #5b6170; --bg: #f7f7f8; --card: #fff; --line: #e3e4e8; --accent: #4f46e5; }",
+          "  @media (prefers-color-scheme: dark) { :root { --fg: #eceef3; --muted: #9aa1b2; --bg: #0d0f14; --card: #151821; --line: #262b38; --accent: #8b87ff; } }",
+          "  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--bg); color: var(--fg);",
+          "         font: 15px/1.55 ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif; }",
+          "  main { max-width: 34rem; margin: 2rem; padding: 2rem 2.25rem; background: var(--card); border: 1px solid var(--line); border-radius: 14px; }",
+          "  h1 { font-size: 1.15rem; margin: 0 0 .75rem; letter-spacing: -0.01em; }",
+          "  p { margin: .6rem 0; color: var(--muted); }",
+          "  code, pre { font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }",
+          "  pre { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: .75rem 1rem; overflow-x: auto; color: var(--fg); }",
+          "  b { color: var(--accent); font-weight: 600; }",
+          "</style>",
+          "</head>",
+          "<body>",
+          "<main>",
+          "  <h1><b>Exograph</b> &middot; the web UI is not built into this binary</h1>",
+          "  <p>This server answers the UI's API, but its pages were not built in: the binary was built without the <code>ui</code> feature.</p>",
+          "  <p>To build it from a checkout, build the UI (Node 22.12 or later), then the binary with the feature:</p>",
+          "  <pre>cd ui &amp;&amp; npm ci &amp;&amp; npm run build &amp;&amp; cd ..",
+          "cargo build --manifest-path rattle/rust/Cargo.toml -p exograph --release --features ui</pre>",
+          "  <p>To work on the UI itself, run <code>npm run dev</code> in <code>ui/</code>; it serves the pages and passes <code>/api</code> to this server.</p>",
+          "</main>",
+          "</body>",
+          "</html>",
+          ""
+         ]
+        }
        }
       }
      ],
@@ -7824,8 +8267,7 @@
        "exograph: open this link to use the UI: http://{host}/#token=exgui_{ui-token1}",
        ""
       ]
-     },
-     "differs": {"why":"exograph/ui","rewrite":{"exit":2,"stderr":["exograph: unknown command \"ui\"","","{usage}",""]}}
+     }
     },
     {
      "run": ["ui","--root","r","--as","agent:juno"],
@@ -7835,8 +8277,7 @@
        "exograph: as: the web UI acts as one person (--as person:<name>), not as agent:juno; an agent connects through `exograph serve`",
        ""
       ]
-     },
-     "differs": {"why":"exograph/ui","rewrite":{"exit":2,"stderr":["exograph: unknown command \"ui\"","","{usage}",""]}}
+     }
     },
     {
      "run": ["ui","--root","nosuch"],
@@ -7846,13 +8287,11 @@
        "exograph: config: nosuch has no exograph.toml: run `exograph init` to make a root there, or give --root <dir>",
        ""
       ]
-     },
-     "differs": {"why":"exograph/ui","rewrite":{"exit":2,"stderr":["exograph: unknown command \"ui\"","","{usage}",""]}}
+     }
     },
     {
      "run": ["ui","--root","r","--port","http"],
-     "expect": {"exit":2,"stderr":["exograph: --port takes a port number, not \"http\"","","{usage}",""]},
-     "differs": {"why":"exograph/ui","rewrite":{"exit":2,"stderr":["exograph: unknown command \"ui\"","","{usage}",""]}}
+     "expect": {"exit":2,"stderr":["exograph: --port takes a port number, not \"http\"","","{usage}",""]}
     },
     {
      "files": "work/r/vaults/person/alex",
@@ -7924,22 +8363,6 @@
        "- [rule] Written in the browser #stated (by:alex@3357e07b {today}) (unsourced - owner fiat, owner fiat) (2026-11-30)",
        ""
       ]
-     },
-     "differs": {
-      "why": "exograph/ui",
-      "rewrite": {
-       "journal.md": [
-        "---",
-        "title: Journal",
-        "author: alex",
-        "---",
-        "# Journal",
-        "",
-        "- [idea] Teach the report to read refunds #hunch (by:alex 2026-11-20) (2026-11-20)",
-        "- [todo] Ask Priya about [[Month end]] (by:alex 2026-11-20)",
-        ""
-       ]
-      }
      }
     }
    ]

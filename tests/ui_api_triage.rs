@@ -18,6 +18,7 @@
 //!   session, one runs and the other is `refused`: the session writes once.
 
 mod ui_api_schema;
+mod ui_binary;
 mod ui_routes;
 
 use exograph::mcp::api::status_of;

@@ -13,7 +13,13 @@ path = "src/lib.rs"
 name = "exograph-skeleton"
 path = "skeleton/src/main.rs"
 
+[features]
+default = ["browser"]
+browser = []
+ui = []
+
 [dependencies]
+exo_hash = { path = "../exo_hash" }
 exo_access = { path = "../exo_access" }
 exo_config = { path = "../exo_config" }
 exo_http = { path = "../exo_http" }

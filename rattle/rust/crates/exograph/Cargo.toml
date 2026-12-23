@@ -16,6 +16,7 @@ name = "rattle_main"
 path = "src/main.rs"
 
 [features]
+ui = ["exo_cli/ui"]
 # Writes the commit named by $EXOGRAPH_REVISION into the program (cargo/main.rs), and does
 # not build without it. ui/scripts/parity.mjs reads it back from the file it tests.
 revision = []
