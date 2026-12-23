@@ -765,6 +765,41 @@ sleep 5
 }
 
 #[test]
+fn fetch_keeps_gits_mirror_ownership_check() {
+    let f = Fixture::new("ownership");
+    f.configure("git@example.test:work");
+    // Only the mirror should see Git's simulated different owner.
+    fs::write(
+        f.0.join("ssh"),
+        format!("unset GIT_TEST_ASSUME_DIFFERENT_OWNER\n{SSH}"),
+    )
+    .unwrap();
+    fs::write(
+        f.0.join(".gitconfig"),
+        "[safe]\n directory =\n bareRepository = explicit\n",
+    )
+    .unwrap();
+    f.sync(true);
+    let packed = f.mirror().join("packed-refs");
+    let before = fs::read(&packed).unwrap();
+    let tip = f.commit("two");
+    let output = f
+        .exograph("sync")
+        .env("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+        .output()
+        .unwrap();
+    let report = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(1), "{report}");
+    assert!(
+        report.contains("git fetch failed") && report.contains("refused the repository owner"),
+        "{report}"
+    );
+    assert_eq!(fs::read(&packed).unwrap(), before);
+    f.no_stage();
+    assert!(f.sync(true).contains(&tip));
+}
+
+#[test]
 fn detached_checkout_at_a_branch_tip_uses_the_same_branch_as_git() {
     for (name, extra, default) in [
         ("single", false, "other"),

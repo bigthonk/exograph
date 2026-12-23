@@ -83,9 +83,10 @@ fn command(dir: Option<&Path>, background: bool) -> Result<Command, String> {
             .map_err(|_| "git directory contains a path list separator")?;
         cmd.env("GIT_CEILING_DIRECTORIES", ceiling);
     }
-    // Name the validated mirror explicitly, including under safe.bareRepository=explicit.
+    // Permit discovery only at the validated mirror, bounded by the ceiling
+    // above. An explicit --git-dir would skip Git's ownership check.
     if dir.is_some() {
-        cmd.arg("--git-dir=.");
+        cmd.args(["-c", "safe.bareRepository=all"]);
     }
     cmd.current_dir(cwd)
         .env("GIT_TERMINAL_PROMPT", "0")
