@@ -41,6 +41,36 @@ def leak(root, tool, body):
         body["hits"][0]["text"] = ["The launch is Friday."]
 
 
+def denial(root, tool, body):
+    error = body.get("error", {})
+    if tool == "read" and "person/alice" in error.get("message", ""):
+        error["message"] += " (one matching note)"
+
+
+def wrong_receipt(root, tool, body):
+    if tool == "note_append" and body.get("vault") == run.TEAM:
+        body["served"]["notes"].append(dict(vault="person/alice", path="sources/checklist.md"))
+
+
+def unindexed(root, tool, body):
+    if tool == "search" and not body["hits"]:
+        body["unindexed"] = {"notes": True}
+
+
+def wrong_author(root, tool, body):
+    if tool == "links":
+        for edge in body["edges"]:
+            if edge["to"]["note"] == "sources/checklist.md":
+                edge["by"] = dict(actor="person:alice", kind="human")
+
+
+def lose_marker(root, tool, body):
+    if tool == "read":
+        for line in body.get("lines", []):
+            if line.get("unsourced") == "planning update":
+                del line["unsourced"]
+
+
 def uncertain(root, tool, body):
     if tool == "note_append" and body.get("error", {}).get("code") == "stale_checksum":
         body["error"] = {"code": "internal", "message": "outcome unknown"}
@@ -73,7 +103,12 @@ if __name__ == "__main__":
         else:
             raise AssertionError("gate accepted a missing replay")
     reject("private text in a team hit", leak, "scope leak")
+    reject("revealing denial", denial, "distinguishable denial")
+    reject("private read in a team receipt", wrong_receipt, "scope leak")
+    reject("unindexed privacy probe", unindexed, "incomplete search")
+    reject("misattributed evidence", wrong_author, "wrong evidence edges")
+    reject("missing correction marker", lose_marker, "wrong observation evidence")
     reject("uncertain write outcome", uncertain, "unexpected write failure")
     reject("lost correction", lose_correction, "wrong current decision")
     reject("changed write after restore", wrong_write, "bad citation")
-    reject("missing evidence after restore", lost_evidence, "missing checklist evidence")
+    reject("missing evidence after restore", lost_evidence, "wrong evidence edges")

@@ -21,8 +21,9 @@ platform. Never infer the other three results from one pass.
 Use Python 3.9 or newer with the standard library, Git, `file`, `sh`, `tar`,
 `curl` (for local file URLs) and `sha256sum` or `shasum`. Use a trusted
 release build and its matching checkout. Set `target` to the matrix target
-and `name` to the exact archive version, including the leading `v` and
-any `-dev.<revision>` suffix. The runner takes these paths:
+and `name` to the exact archive version, `vX.Y.Z` or
+`vX.Y.Z-dev.<12 hex digits>`. The installed executable must report
+`X.Y.Z`. The runner takes the following paths.
 
 - `--release` points to a directory containing
   `exograph-$name-$target.tar.gz`, the versioned `install.sh` and
@@ -36,7 +37,7 @@ any `-dev.<revision>` suffix. The runner takes these paths:
   This tests the shipped original. The separate compatibility suite uses
   the later `legacy-rust-final` reference.
 - The checkout supplies [the v1 replay](../../demo/memory/replay-v1.json),
-  [the stdio client](../mcp.py), the installer helpers, version manifest
+  [the stdio client](../mcp.py), the installer helpers
   and installer template. No account, model, client registration, existing
   root or credentials are needed. The runner never downloads a missing input.
 
@@ -65,10 +66,13 @@ SHA-256, original version and replay version.
    and Scout's inference from the checklist. In a different team, Bob
    writes a Tuesday plan with the same title and path. Carol and Alice's
    Relay each find only their own launch, and an explicit read of the
-   other vault must fail. Check this before the correction as a control.
+   other vault must fail exactly as for an absent vault. Probe both vaults'
+   distinctive terms with both readers. Check this before the correction
+   as a control.
 3. Race Alice's Friday correction against Scout's invitation update on
    one checksum. Require one success and one stale edit. Reread and
-   reapply just the stale edit once. Any uncertain outcome fails the run.
+   reapply just the stale edit once. Check each writer's read-set against
+   that session's actual reads. Any uncertain outcome fails the run.
 4. Restart with fresh readers. Check both edits, the replacement in both
    directions, line hashes, locations, authors, provenance, write IDs and
    checklist evidence. Stop all clients, copy only `exograph.toml` and
@@ -76,7 +80,8 @@ SHA-256, original version and replay version.
    one, run `sync --no-fetch` and require identical answers.
 5. Repeat the tool exercise starting from a root created, written and
    indexed by v0.1.0. Install the candidate over it before the race,
-   sync offline and require the pre-correction answers to survive.
+   sync offline and require the pre-correction citations to survive.
+   Search scores and ordering may change across versions.
    No manual root migration is allowed.
 
 To test the checker, substitute `test_gate.py` for `run.py` with the same

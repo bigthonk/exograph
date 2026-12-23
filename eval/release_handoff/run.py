@@ -8,8 +8,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
-import subprocess
 import sys
 import tempfile
 from threading import Barrier, Timer
@@ -90,6 +90,8 @@ def client(machine, actor):
     # are started on the main thread before any concurrent calls.
     with patch.dict(os.environ, machine.env, clear=True):
         server = mcp.Server(machine.bin, machine.root, flags)
+    server.actor = actor
+    server.reads = []
     timeout = Timer(60, server.proc.kill)
     timeout.start()
     try:
@@ -102,11 +104,49 @@ def client(machine, actor):
     require(code == 0, f"{actor} server failed or timed out ({code})")
 
 
-def call(server, tool, args, error=None):
+def ordered(notes):
+    return sorted(notes, key=lambda n: (n["path"], n["checksum"]))
+
+
+def invoke(server, tool, args):
+    """Inspect every reply, including writer read-sets and stale errors."""
     ok, body, _ = server.call(tool, args)
-    require(ok if error is None else not ok and body["error"]["code"] == error,
-            f"{tool} expected {error or 'success'}, got {body}")
+    forbidden = (["person/alice", "alice", "scout", "planning", "thursday", "friday",
+                  "accessibility", "invitations", "checklist", "inbox"]
+                 if server.actor in ("person:bob", "person:carol")
+                 else [TEAM, "person:bob", "by:bob", "team meeting", "marigold", "tuesday"])
+    text = json.dumps(body).casefold()
+    require(not any(word in text for word in forbidden), f"scope leak to {server.actor} in {tool}")
+    if ok and tool == "read":
+        loc = body["loc"]
+        server.reads.append(dict(vault=loc["vault"], path=loc["note"], checksum=loc["checksum"]))
+    if ok and tool == "note_append":
+        served = body["served"]
+        expected = dict(code=[], commits=[], notes=ordered(server.reads),
+                        tools={"read": len(server.reads)} if server.reads else {})
+        require(dict(served, notes=ordered(served["notes"])) == expected, "unexpected writer read-set")
+    if ok and tool == "search":
+        require(not body["more"] and not body.get("unindexed") and not body.get("partial")
+                and not body.get("cut") and not body.get("skipped"), "incomplete search")
+    return ok, body
+
+
+def call(server, tool, args):
+    ok, body = invoke(server, tool, args)
+    require(ok, f"{tool} failed: {body}")
     return body
+
+
+def denied(server, note, hidden):
+    # The error may echo the requested vault. It must be indistinguishable
+    # from a request naming a nonexistent vault of the same kind.
+    missing = hidden.split("/")[0] + "/absent"
+    ok, baseline = invoke(server, "read", dict(note, vault=missing))
+    require(not ok and baseline["error"]["code"] == "not_found", "expected missing vault")
+    ok, actual, _ = server.call("read", dict(note, vault=hidden))
+    message = baseline["error"]["message"].replace(missing, hidden)
+    require(not ok and actual == {"error": {"code": "not_found", "message": message}},
+            "distinguishable denial")
 
 
 def append(note, event, **options):
@@ -150,7 +190,7 @@ def race(machine, note, story, receipts):
     def write(pair):
         server, event = pair
         barrier.wait(timeout=10)
-        return server.call("note_append", append(note, event, expected_checksum=checksum))
+        return invoke(server, "note_append", append(note, event, expected_checksum=checksum))
 
     with client(machine, change["actor"]) as alice, client(machine, OTHER["actor"]) as scout:
         pairs = [(alice, correction), (scout, OTHER)]
@@ -159,9 +199,9 @@ def race(machine, note, story, receipts):
             require(call(server, "read", note)["loc"]["checksum"] == checksum, "writers disagree before race")
         with ThreadPoolExecutor(max_workers=2) as pool:
             results = list(pool.map(write, pairs))
-        require(sum(ok for ok, _, _ in results) == 1, f"expected one race winner, got {results}")
-        winner = next(body for ok, body, _ in results if ok)
-        for (server, event), (ok, body, _) in zip(pairs, results):
+        require(sum(ok for ok, _ in results) == 1, f"expected one race winner, got {results}")
+        winner = next(body for ok, body in results if ok)
+        for (server, event), (ok, body) in zip(pairs, results):
             if not ok:
                 error = body["error"]
                 require(error["code"] == "stale_checksum" and error["checksum"] == winner["checksum"],
@@ -196,12 +236,18 @@ def check_lines(root, note, read, hits, events, receipts, title):
         sentence = event["text"]
         if "supersedes" in event:
             sentence += f" [[{title}#^{observed[0]['loc']['line_id']}]]"
+        sources = [dict(target=s["title"], resolved=True) for s in event.get("sources", [])]
+        token = (f"src:[[{sources[0]['target']}]]" if sources
+                 else f"(unsourced - owner fiat, {event['unsourced']})")
+        stamp = f"(by:{actor.split(':')[1]}@{author['id']} {line['written']})"
+        canonical = f"- [{event['category']}] {sentence} #{event['provenance']} {stamp} {token} ({line['date']})"
+        require(line.get("unsourced") == event.get("unsourced") and line["sources"] == sources
+                and text == canonical, "wrong observation evidence")
         require(line_id == written["line_id"] and line["write_id"] and line["write_id"] == receipt["write_id"]
                 and author == receipt["author"] and author["origin"] == "record"
                 and author["actor"] == actor and author["kind"] == event["kind"] and author["chain"] == chain
                 and line["category"] == event["category"] and line["provenance"] == event["provenance"]
-                and receipt["text"] == [text]
-                and text.startswith(f"- [{event['category']}] {sentence} #{event['provenance']} "),
+                and receipt["text"] == [text],
                 f"bad citation for {event}")
         hit, = [h for h in hits if h["loc"] == place]
         require(hit["line"] == line and hit["text"] == [text]
@@ -211,13 +257,16 @@ def check_lines(root, note, read, hits, events, receipts, title):
     return observed
 
 
-def check_scope(actor, hidden, answers, denied):
-    require(hidden not in json.dumps(answers), f"hidden vault exposed to {actor}")
-    # The not_found message may echo the vault explicitly named in the request.
-    forbidden = (["marigold", "tuesday"] if hidden == TEAM
-                 else ["thursday", "friday", "accessibility", "invitations", "checklist"])
-    text = json.dumps([answers, denied]).casefold()
-    require(not any(word in text for word in forbidden), f"scope leak to {actor}")
+def check_edges(links, lines, writes):
+    expected = []
+    for line, receipt in zip(lines, writes):
+        by = dict(actor=line["author"]["actor"], kind=line["author"]["kind"])
+        for item in receipt["served"]["notes"]:
+            target = dict(vault=item["vault"], note=item["path"], checksum=item["checksum"])
+            expected.append((line["loc"], target, by, "evidence"))
+    actual = [(e["from"], e["to"], e["by"], e["kind"]) for e in links["edges"]]
+    require(not links["more"] and len(actual) == len(expected)
+            and all(edge in actual for edge in expected), "wrong evidence edges")
 
 
 def recall(machine, story, note, receipts, team):
@@ -235,14 +284,18 @@ def recall(machine, story, note, receipts, team):
                     f"wrong search scope for {actor}")
             found = dict(vault=hits[0]["loc"]["vault"], note=hits[0]["loc"]["note"])
             read = call(reader, "read", dict(found, verbosity="detailed"))
-            denied = call(reader, "read", dict(note, vault=hidden), error="not_found")
-            probe = "accessibility" if visible == TEAM else "marigold"
-            private = call(reader, "search", dict(scope=["notes"], query=probe))
-            require(private["hits"] == [] and not private["more"], f"scope leak to {actor} for {probe}")
+            denied(reader, note, hidden)
+            probes = []
+            for term, vault, receipt in [("marigold", TEAM, team), ("thursday", note["vault"], receipts[0])]:
+                probe = call(reader, "search", dict(scope=["notes"], query=term))
+                expected = [receipt["written"][0]["line_id"]] if vault == visible else []
+                require(visible in probe["vaults"] and [h["loc"]["line_id"] for h in probe["hits"]] == expected
+                        and all(h["loc"]["vault"] == visible for h in probe["hits"]), f"wrong scope for {term}")
+                probes.append(probe)
             links = call(reader, "links", dict(found, direction="out", kind=["evidence"], verbosity="detailed"))
-            answers = [search, private, read, links]
-            check_scope(actor, hidden, answers, denied)
             lines = check_lines(machine.root, found, read, hits, events, writes, story["title"])
+            check_edges(links, lines, writes)
+            answers = dict(search=search, probes=probes, read=read, links=links)
             snapshots.append(answers)
             if visible == TEAM:
                 continue
@@ -258,13 +311,12 @@ def recall(machine, story, note, receipts, team):
             source = story["source"]
             require(reason["sources"] == [dict(target=source["title"], resolved=True)], "unresolved inference")
             evidence = call(reader, "read", dict(found, note=reason["sources"][0]["target"]))
-            check_scope(actor, hidden, [evidence], denied)
             checksum = "sha256:" + hashlib.sha256(source["text"].encode()).hexdigest()
             require(evidence["text"] == source["text"]
                     and evidence["loc"] == dict(vault=visible, note=source["note"], checksum=checksum) and any(
                         e["from"] == reason["loc"] and e["to"] == evidence["loc"] for e in links["edges"]),
                     "missing checklist evidence")
-            answers.append(evidence)
+            answers["source"] = evidence
     return snapshots
 
 
@@ -278,7 +330,12 @@ def exercise(machine, story, new, old=None):
         machine.install(new)
         require(machine.digest() != original, "still running the original")
         sync(machine)
-        require(recall(machine, story, note, receipts, team) == control, "changed citations on upgrade")
+        upgraded = recall(machine, story, note, receipts, team)
+        # Both releases already passed the same search and evidence checks.
+        # Scores and hit order can change between versions.
+        for before, after in zip(control, upgraded):
+            require(before["read"] == after["read"] and before.get("source") == after.get("source"),
+                    "changed citations on upgrade")
     race(machine, note, story, receipts)
     sync(machine)
     before = recall(machine, story, note, receipts, team)
@@ -313,17 +370,19 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--release", type=Path, required=True, help="directory with archive, install.sh and SHA256SUMS")
     ap.add_argument("--original", type=Path, required=True, help="directory with the v0.1.0 archive")
-    ap.add_argument("--name", required=True, help="release name from packaging/version.sh --name")
+    ap.add_argument("--name", required=True, help="archive release name, e.g. v0.1.0")
     ap.add_argument("--target", required=True, choices=sorted(install.ORIGINAL_SUMS))
     args = ap.parse_args()
     require(args.target == install.this_target(), "release target does not match this machine")
     story = replay(REPLAY)
-    version = REPO / "packaging/version.sh"
-    subprocess.run([version, "--check", args.name], check=True)
+    # The producing job supplies its release name. Check the installed
+    # executable against that version, independent of the workspace layout.
+    version = re.fullmatch(r"v([0-9]+\.[0-9]+\.[0-9]+)(?:-dev\.[0-9a-f]{12})?", args.name)
+    require(version, "expected vX.Y.Z or vX.Y.Z-dev.<12 hex digits>")
     with tempfile.TemporaryDirectory(prefix="release-handoff-") as tmp:
         base = Path(tmp).resolve()
         old = install.original_release(base / "old", args.original)
-        new = install.Release(base / "new", args.name, subprocess.check_output([version], text=True).strip())
+        new = install.Release(base / "new", args.name, version[1])
         new.files.mkdir(parents=True)
         for name in [new.archive, "install.sh", "SHA256SUMS"]:
             shutil.copyfile(args.release / name, new.files / name)
