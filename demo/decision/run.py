@@ -91,12 +91,15 @@ class Engineer:
                          direction="out", verbosity="detailed")["edges"]
         pin, = line["anchors"]
         code = self.ask("read", anchor=pin["anchor"])
+        evidence = [e["to"] for e in links if e.get("name") == "src"]
         return {
             "at": place(loc), "line_id": loc["line_id"], "text": text,
             "category": line["category"], "author": line["author"]["actor"],
             "valid": line["valid"], "replaced_by": line.get("superseded_by", []),
             "pointers": line["pointers"],
-            "evidence": [e["to"]["note"] for e in links if e.get("name") == "src"],
+            "evidence": [loc["note"] for loc in evidence],
+            "evidence_text": [self.ask("read", vault=loc["vault"], note=loc["note"])["text"]
+                              for loc in evidence],
             "mentions": [e["to"] for e in links if e.get("name") == "mentions"],
             "pin": pin, "pinned_at": code["loc"], "pinned_text": code["text"],
         }
@@ -135,13 +138,15 @@ class Engineer:
         decision = self.rationale(hit["loc"])
         mention, = decision["mentions"]
         alternative, words = self.note_line(mention)
+        other_pin, = alternative["anchors"]
+        other_code = self.ask("read", anchor=other_pin["anchor"])["text"]
         replacements = [self.rationale(loc) for loc in decision["replaced_by"]]
         pinned = decision["pinned_at"]
         # What a reader sees without asking for detail: the prompt to review.
         note = self.ask("read", vault="org", note="retries.md")
         log = self.ask("history", op="log", repo=[REPO], verbosity="detailed")["commits"]
         return {"latest": log[0], "decision": decision,
-                "alternative": dict(alternative, text=words),
+                "alternative": dict(alternative, text=words, pin=other_pin, pinned_text=other_code),
                 "replacements": replacements,
                 "edits": self.edits(pinned), "code": self.find(pinned["path"], pinned["symbol"]),
                 "flagged": note.get("drift", []), "superseded": note.get("superseded", [])}
@@ -161,6 +166,9 @@ def check_rationale(label, got, want, commit, valid):
     """The words, author, evidence and pinned code stay the same at every revision."""
     for key in ("at", "author", "evidence", "pinned_text"):
         check(f"{label} {key}", got[key], want[key])
+    check(f"{label} anchor", got["pin"]["anchor"], want["anchor"])
+    check(f"{label} evidence text", got["evidence_text"],
+          [(HERE / "root/vaults/org" / note).read_text() for note in want["evidence"]])
     check(f"{label} pin", (place(got["pinned_at"]), got["pinned_at"]["commit"]),
           (want["pinned_at"], commit))
     check(f"{label} dates", got["valid"], valid)
@@ -175,14 +183,17 @@ def check_trace(row, got, correction):
     ends = {"to": EXPECTED["correction"]["from"]} if correction else {}
     check_rationale("decision", decision, want, EXPECTED["revisions"][0]["commit"],
                     {"from": want["from"], **ends})
-    check("alternative", (place(got["alternative"]["loc"]), got["alternative"]["category"],
-                          got["alternative"]["text"], got["alternative"]["author"]["actor"]),
-          (want["alternative"], "alternative", committed[11], want["author"]))
+    other = got["alternative"]
+    check("alternative", (other["category"], other["text"], other["author"]["actor"]),
+          ("alternative", committed[11], want["author"]))
+    check("alternative pin", {"at": place(other["loc"]), "anchor": other["pin"]["anchor"],
+                              "pinned_text": other["pinned_text"]}, want["alternative"])
 
     check("replacements", [r["line_id"] for r in got["replacements"]],
           [correction["line_id"]] if correction else [])
     for reply in got["replacements"]:
-        check("correction", (reply["category"], reply["replaced_by"]), ("supersedes", []))
+        check("correction", (reply["category"], reply["replaced_by"]),
+              (EXPECTED["correction"]["category"], []))
         check("correction text", CORRECTION["observations"][0]["text"] in reply["text"], True)
         check("correction pointer", [(p["type"], p["line_id"], p["resolved"])
                                      for p in reply["pointers"]],
@@ -194,7 +205,7 @@ def check_trace(row, got, correction):
                          for s in got["superseded"]],
           [(13, [correction["line_id"]])] if correction else [])
 
-    pins = {"decision": decision["pin"], "alternative": got["alternative"]["anchors"][0]}
+    pins = {"decision": decision["pin"], "alternative": other["pin"]}
     for reply in got["replacements"]:
         pins["correction"] = reply["pin"]
     drift = {k: v for k, v in row["drift"].items() if k != "correction" or correction}
@@ -253,8 +264,8 @@ def check_unresolved(root, row):
     pins = [pin for line in note["lines"] for pin in line["anchors"]]
     check("unresolved pins", len(pins), len(EXPECTED["unresolved"]))
     for pin, want in zip(pins, EXPECTED["unresolved"]):
-        check("unresolved", (pin["anchor"], pin["drift"], pin.get("head")),
-              (want["anchor"], "unresolved", row["commit"] if want["has_head"] else None))
+        check("unresolved", (pin["anchor"], pin["drift"], pin["basis"], pin.get("head")),
+              (want["anchor"], "unresolved", "symbol", row["commit"] if want["has_head"] else None))
     return pins
 
 

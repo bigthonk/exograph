@@ -5,7 +5,12 @@
     "author": "person:mara",
     "from": "2026-03-02",
     "evidence": ["sources/gateway-limits.md"],
-    "alternative": "retries.md:12",
+    "alternative": {
+      "at": "retries.md:12",
+      "anchor": "code://example.test/juniper/webhooks/retry.py#L6-L7@d4766c6a894fea84c36f78a5288e369542cdf78d",
+      "pinned_text": "def retry_delay(attempt):\n    return 30\n"
+    },
+    "anchor": "code://example.test/juniper/webhooks/retry.py#retry_delay@d4766c6a894fea84c36f78a5288e369542cdf78d",
     "pinned_at": "retry.py#retry_delay:6-7",
     "pinned_text": "def retry_delay(attempt):\n    return 30\n"
   },
@@ -15,6 +20,7 @@
     "author": "person:theo",
     "from": "2026-06-09",
     "evidence": ["sources/gateway-restart.md"],
+    "anchor": "code://example.test/juniper/webhooks/retry.py#retry_delay@f70b2196e42f9d4929242d6da20b4a80449b0650",
     "pinned_at": "retry.py#retry_delay:12-14",
     "pinned_text": "def retry_delay(attempt):\n    \"\"\"Seconds to wait after a failed attempt.\"\"\"\n    return 30 * 2 ** (attempt - 1)\n"
   },
