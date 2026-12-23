@@ -101,7 +101,8 @@ function LiveAtlas() {
     [location.search],
   );
   const locRef = useRef(loc);
-  useEffect(() => {
+  // Before the screen shows it: a key pressed right then starts from what is shown.
+  useLayoutEffect(() => {
     locRef.current = loc;
   }, [loc]);
   // A trace step clicked on another view opens the atlas with this state; naming its

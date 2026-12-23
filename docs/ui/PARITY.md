@@ -84,7 +84,8 @@ The runner exits 0 only when every journey passed. It fails, and says why, when:
   another one than asked for;
 - the UI is not built in, or a file of it is missing, differs from what this checkout
   builds, or is served as another kind or without its compression, or the build lacks a
-  file that its page or a style sheet names;
+  file that its page or a style sheet names (a file the binary holds beyond
+  those is not noticed: build it from a clean checkout);
 - a journey failed, was skipped or did not run;
 - a journey was omitted, unless `--accept-omissions` is given;
 - a suite does not say which tests it holds: all its checks fail, and the others still run;

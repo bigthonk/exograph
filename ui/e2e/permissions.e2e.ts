@@ -104,6 +104,12 @@ async function aliceAgentWorks(root: string) {
 /** Every vault by pattern: `*` matches inside one segment (docs/CONTRACT.md). */
 const ALL_VAULTS = ['*', '*/*'];
 
+/** The notes a search found, as `vault path`: `vaults` names those searched, found or not. */
+function found(body: unknown): string[] {
+  const { hits } = body as { hits: Array<{ loc: { vault?: string; note?: string } }> };
+  return [...new Set(hits.map(({ loc }) => `${loc.vault ?? ''} ${loc.note ?? ''}`))].sort();
+}
+
 /** An answer's text without the words of the call, which an answer may repeat. */
 function unasked(body: unknown, args: object): string {
   const words = Object.values(args).filter((v): v is string => typeof v === 'string');
@@ -200,18 +206,16 @@ test.describe('a person who cannot read a vault sees nothing of it', () => {
       // Alike is not enough: beside what he asked for himself, it names nothing hidden.
       expectNoSecret(unasked(api.body, args), `the answer to bob's ${said}`);
       if ('query' in args && args.query === 'ledgerword') {
-        for (const own of ['team/finance', 'person/bob']) {
-          expect(JSON.stringify(api.body), said).toContain(own);
-        }
+        expect(found(api.body), said).toEqual(['person/bob diary.md', 'team/finance ledger.md']);
       }
     }
-    // To alice the same two searches do name what only she may read.
-    for (const [call, vault] of [
-      [calls[0], 'person/alice'],
-      [calls[1], 'team/platform'],
+    // Alice finds by the same two searches what only she may read.
+    for (const [call, note] of [
+      [calls[0], /^person\/alice vendor-shortlist\.md$/],
+      [calls[1], /^team\/platform /],
     ] as const) {
       const { body } = await world.alice.api(...(call ?? ['', {}]));
-      expect(JSON.stringify(body), JSON.stringify(call)).toContain(vault);
+      expect(found(body), JSON.stringify(call)).toContainEqual(expect.stringMatching(note));
     }
     // A vault bob cannot read answers as a vault that does not exist.
     const hidden = await world.bob.get('graph', { vault: 'person/alice' });
