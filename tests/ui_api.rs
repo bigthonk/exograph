@@ -861,9 +861,17 @@ fn a_hosted_session_loses_team_access_on_the_next_request() {
     assert_eq!(search()["hits"], json!([]));
     let session = server.session(&token);
     assert_eq!(session.status, 200);
-    let readable = strings(&session.json()["vaults"]["read"]);
-    assert!(!readable.iter().any(|vault| vault == "team/platform"));
-    assert!(readable.iter().any(|vault| vault == "person/alice"));
+    let vaults = &session.json()["vaults"];
+    assert_eq!(
+        strings(&vaults["read"]),
+        [
+            "agent/alice-assistant",
+            "agent/narrow",
+            "org",
+            "person/alice"
+        ]
+    );
+    assert_eq!(strings(&vaults["write"]), ["person/alice", "org"]);
 }
 
 #[test]
