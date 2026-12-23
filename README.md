@@ -94,7 +94,7 @@ A handoff like the one above is a page you can click through, `site/demo/index.h
 ([about it](site/demo/README.md)). You move a launch from Thursday to Friday, switch to an
 assistant that saw none of it, and look at what its answer rests on. The page is not
 hosted anywhere yet, so you need a copy of this repository, and nothing else: no Exograph,
-no server, no build and no network.
+no server and no build. Once you have the copy, the page uses no network.
 
 ```sh
 git clone https://github.com/bigthonk/exograph exograph-demo

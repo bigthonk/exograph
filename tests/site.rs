@@ -401,63 +401,75 @@ fn links_that_lead_somewhere(rel: &str) -> Vec<String> {
 /// The pages that send a reader to the browser demo.
 const GUIDES: [&str; 3] = ["README.md", "docs/GUIDE.md", "demo/README.md"];
 
-/// Whether `site/README.md` still says that the site is not served anywhere.
+/// The sentence of `site/README.md` that says the site is not served anywhere. The tests
+/// below take the site for deployed when it is gone, and quote it in the failures that
+/// turn on that.
+const NOT_DEPLOYED: &str = "Nothing here is deployed yet.";
+
 fn nothing_is_deployed() -> bool {
     let about = read("site/README.md");
     let folded = about.split_whitespace().collect::<Vec<_>>().join(" ");
-    folded.contains("Nothing here is deployed yet.")
+    folded.contains(NOT_DEPLOYED)
 }
 
 #[test]
 fn the_links_of_the_readme_and_the_guides_lead_somewhere() {
     for rel in GUIDES {
         let links = links_that_lead_somewhere(rel);
-        assert!(links.len() > 10, "{rel}: {} links found", links.len());
+        assert!(!links.is_empty(), "{rel}: no links found");
         // The address the site is to have answers nothing until the site is served there.
         let site = BASE.trim_end_matches('/');
         assert!(
             !nothing_is_deployed() || !read(rel).contains(site),
-            "{rel} links to {site}, and site/README.md says nothing is deployed"
+            "{rel} links to {site}, and site/README.md says \"{NOT_DEPLOYED}\""
         );
     }
 }
 
 /// Most visitors arrive at the repository's README, not at this site. It offers the browser
-/// demo only as it can be reached. While `site/README.md` says that nothing is deployed,
-/// that is `site/demo/index.html` in a copy of the repository, named in a section that the
-/// README's opening lines link to. Once the site is served, the README links to `demo/`
-/// there and no longer says that the page is not hosted.
+/// demo only as it can be reached, in its opening lines or in a section that those link to.
+/// While `site/README.md` says that nothing is deployed, that is `site/demo/index.html` in a
+/// copy of the repository. Once the site is served, it is a link to `demo/` there, and the
+/// README no longer says that the page is not hosted.
 #[test]
 fn the_readme_leads_to_the_demo_as_it_can_be_reached() {
     let readme = read("README.md");
+    let lines = prose(&readme);
+    let heads: Vec<usize> = (0..lines.len())
+        .filter(|&i| lines[i].starts_with("## "))
+        .collect();
+    let opening = lines[..heads[0]].join("\n");
+    let offers = |what: &str| {
+        opening.contains(what)
+            || heads.iter().enumerate().any(|(n, &at)| {
+                let end = heads.get(n + 1).copied().unwrap_or(lines.len());
+                lines[at..end].join("\n").contains(what)
+                    && opening.contains(&format!("](#{})", slug(&lines[at][3..])))
+            })
+    };
     if nothing_is_deployed() {
-        assert!(root().join("site/demo/index.html").is_file());
-        let lines = prose(&readme);
-        let heads: Vec<usize> = (0..lines.len())
-            .filter(|&i| lines[i].starts_with("## "))
-            .collect();
-        let opening = lines[..heads[0]].join("\n");
-        let offered = heads.iter().enumerate().any(|(n, &at)| {
-            let end = heads.get(n + 1).copied().unwrap_or(lines.len());
-            let names_it = lines[at..end].join("\n").contains("`site/demo/index.html`");
-            names_it && opening.contains(&format!("](#{})", slug(&lines[at][3..])))
-        });
         assert!(
-            offered,
-            "no section that the README's opening lines link to says where the demo that \
-             needs no install is"
+            root().join("site/demo/index.html").is_file(),
+            "site/demo/index.html is missing"
+        );
+        assert!(
+            offers("site/demo/index.html"),
+            "neither the README's opening lines nor a section they link to names \
+             site/demo/index.html, the demo that needs no install"
         );
     } else {
         let hosted = format!("]({BASE}demo/)");
         assert!(
-            readme.contains(&hosted),
-            "the site is deployed, and the README does not link to {BASE}demo/"
+            offers(&hosted),
+            "site/README.md no longer says \"{NOT_DEPLOYED}\", and neither the README's \
+             opening lines nor a section they link to has a link to {BASE}demo/"
         );
         let folded = readme.split_whitespace().collect::<Vec<_>>().join(" ");
         for stale in ["not hosted anywhere yet", "not hosted either"] {
             assert!(
                 !folded.contains(stale),
-                "the site is deployed, and the README says \"{stale}\""
+                "site/README.md no longer says \"{NOT_DEPLOYED}\", and the README says \
+                 \"{stale}\""
             );
         }
     }

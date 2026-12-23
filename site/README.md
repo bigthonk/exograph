@@ -33,8 +33,8 @@ Then open <http://127.0.0.1:8000/>.
   Exograph on the visitor's machine;
 - its text has WCAG 2.2 AA contrast in both themes, and the first visit is at most 40 KiB;
 - the repository's README offers the demo as it can be reached: as `site/demo/index.html`
-  in a copy of the repository while nothing is deployed, in the section its opening lines
-  link to, and at the site's address after;
+  in a copy of the repository while nothing is deployed, and at the site's address
+  after, in its opening lines or in a section they link to;
 - the links of that README, `docs/GUIDE.md` and `demo/README.md` to sections and files
   lead somewhere, and none goes to the site's address before it is deployed.
 
@@ -46,9 +46,11 @@ Then open <http://127.0.0.1:8000/>.
 - **Deploying it.** Whether and where the site is served is the owner's decision. When it
   is served, take the two sentences about nothing being deployed out of the first
   paragraph above. In the repository's README, point "Try a handoff without installing"
-  at the hosted `demo/`, and say no longer that the page is "not hosted anywhere yet" or
-  that the Larkspur demo is "not hosted either". `cargo test --test site` fails until
-  that is done.
+  at the hosted `demo/`, drop "not hosted anywhere yet", and drop "either" from the
+  Larkspur section, which stays a demo for the reader's own machine.
+  `cargo test --test site` fails until the README is done. It does not check what
+  `docs/GUIDE.md` and `demo/README.md` say about the page, so change those by hand; it
+  does follow their link to that section of the README, and fails if the section is gone.
 - **The social card.** `social/card.svg` is the source. After an edit, render it with
   Chrome (its text uses Inter when installed, else the system's font):
   `chrome --headless --hide-scrollbars --window-size=1200,630 --screenshot=site/social/card.png "file://$PWD/site/social/card.svg"`
