@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -68,64 +69,97 @@ def decision(text):
 def seed(binary, root, upstream):
     """The root of eval/restore, then the legacy note, two more writes by Scout for Alice
     in one new session, and one by Bob."""
-    _, first, _, head = restore.seed(binary, root, upstream)
+    private, first, anchor, head = restore.seed(binary, root, upstream)
     org = root / "vaults/org"
     (org / LEGACY["note"]).write_text(LEGACY_TEXT)
     (org / ".exograph/authors/015ee0e9.md").write_text(RECORD_V1)
     log = org / f".exograph/writes/2026-11/{ENTRY_V1['session']}.jsonl"
-    log.parent.mkdir()
+    log.parent.mkdir(exist_ok=True)
     log.write_text(json.dumps(ENTRY_V1) + "\n")
 
     writes = [first]
-    server = restore.mcp.Server(binary, root, ["--as", "agent:scout", "--for", "person:alice"])
-    try:
-        server.handshake()
-        ok, body, _ = server.call("read", restore.PRIVATE)
-        expect(ok, True, body)
-        for text in ("Check at ten minutes.", "Turn the tray once."):
-            ok, body, _ = server.call("note_append", dict(
-                restore.SHARED, observations=decision(text), verbosity="detailed",
-                expected_checksum=writes[-1]["checksum"]))
+
+    def session(caller, read, *notes):
+        server = restore.mcp.Server(binary, root, caller)
+        try:
+            server.handshake()
+            ok, body, _ = server.call("read", read)
             expect(ok, True, body)
-            writes.append(body)
-    finally:
-        result = server.close()
-    expect(result, 0, "server shutdown")
-    writes.append(restore.call(binary, root, "note_append", dict(
-        HANDOVER, title="Handover", observations=decision("Bob takes the ovens.")), "bob"))
-    return writes, head
+            for note in notes:
+                if note["note"] == writes[-1]["note"]:
+                    note["expected_checksum"] = writes[-1]["checksum"]
+                ok, body, _ = server.call("note_append", dict(note, verbosity="detailed"))
+                expect(ok, True, body)
+                writes.append(body)
+        finally:
+            result = server.close()
+        expect(result, 0, "server shutdown")
+
+    session(["--as", "agent:scout", "--for", "person:alice"], restore.PRIVATE,
+            dict(restore.SHARED, observations=decision("Check at ten minutes.")),
+            dict(restore.SHARED, observations=decision("Turn the tray once.")))
+    session(["--as", "person:bob"], restore.SOURCE,
+            dict(HANDOVER, title="Handover", observations=decision("Bob takes the ovens.")))
+    return private, writes, anchor, head
+
+
+def ask(binary, root, tool, args, person):
+    """The answer, or the error code."""
+    result = subprocess.run([binary, "call", "--root", root, "--as", "person:" + person,
+                             tool, json.dumps(args)], capture_output=True, text=True)
+    body = json.loads(result.stdout)
+    expect(result.returncode, 1 if "error" in body else 0, f"{tool} {args}: {result.stderr}")
+    return body["error"]["code"] if "error" in body else body
 
 
 def observe(binary, root):
     answers = {}
     for person in ("alice", "bob"):
-        answers[person] = {"status": restore.call(binary, root, "status", {}, person)}
+        answers[person] = {"status": ask(binary, root, "status", {}, person)}
         for name, note in NOTES.items():
             answers[person][name] = {
-                "read": restore.call(binary, root, "read", dict(note, verbosity="detailed"),
-                                     person),
-                "links": restore.call(binary, root, "links", dict(
-                    note, kind=["evidence"], direction="out"), person)}
+                "read": ask(binary, root, "read", dict(note, verbosity="detailed"), person),
+                "links": ask(binary, root, "links",
+                             dict(note, kind=["evidence"], direction="out"), person)}
     return answers
 
 
-def check_baseline(answers, writes):
+def check_baseline(root, answers, private, writes, anchor):
     """Empty or equally wrong answers on both sides would prove nothing."""
-    for person, private in (("alice", 3), ("bob", 0)):
-        lines = answers[person]["timing"]["read"]["lines"]
-        expect([line["write_id"] for line in lines], [w["write_id"] for w in writes[:3]], "writes")
-        for line in lines:
-            expect(line["author"], writes[0]["author"], "author")
-        edges = answers[person]["timing"]["links"]["edges"]
-        expect(sum(edge["to"].get("vault") == "person/alice" for edge in edges), private,
-               f"private evidence for {person}")
-        line, = answers[person]["handover"]["read"]["lines"]
-        expect(line["write_id"], writes[3]["write_id"], "Bob's write")
-        lines = answers[person]["legacy"]["read"]["lines"]
-        expect([line["author"]["origin"] for line in lines], ["implicit", "implicit", "record"],
-               "legacy authors")
-        expect([line.get("write_id") for line in lines], [None, None, ENTRY_V1["id"]],
-               "legacy writes")
+    ids = [write["written"][0]["line_id"] for write in writes]
+    recipe = (root / "vaults/org" / restore.SOURCE["note"]).read_bytes()
+    recipe = dict(restore.SOURCE, checksum="sha256:" + hashlib.sha256(recipe).hexdigest())
+    trial = dict(restore.PRIVATE, checksum=private["checksum"])
+    code = dict(repo=restore.REPO, path="timer.py", lines=[1, 1], commit=anchor.split("@")[1])
+    for person in ("alice", "bob"):
+        seen = answers[person]
+        for name, note in NOTES.items():
+            expect(seen[name]["read"]["text"].encode(),
+                   (root / "vaults/org" / note["note"]).read_bytes(), f"{name}: text")
+            expect(seen[name]["links"]["more"], False, f"{name}: links")
+
+        def credit(name):
+            return [(line["loc"]["line_id"], line.get("write_id"), line["author"])
+                    for line in seen[name]["read"]["lines"]]
+
+        def evidence(name):
+            return [(edge["from"]["line_id"], edge["to"]) for edge in seen[name]["links"]["edges"]]
+
+        expect(credit("timing"), [(line_id, write["write_id"], writes[0]["author"])
+                                  for line_id, write in zip(ids, writes[:3])], "timing")
+        # Each line's evidence is what its session was served, in the order of the index.
+        served = [(ids[0], recipe), (ids[0], trial), (ids[0], code),
+                  (ids[1], trial), (ids[2], trial)]
+        expect(evidence("timing"), [item for item in served if person == "alice"
+                                    or item[1] is not trial], f"evidence for {person}")
+        expect(credit("handover"), [(ids[3], writes[3]["write_id"], writes[3]["author"])],
+               "handover")
+        expect(evidence("handover"), [(ids[3], recipe)], "handover evidence")
+        expect([(write, author["origin"]) for _, write, author in credit("legacy")],
+               [(None, "implicit"), (None, "implicit"), (ENTRY_V1["id"], "record")], "legacy")
+        expect(evidence("legacy"), [], "legacy evidence")
+        vault = seen["status"]["vault"]
+        expect((vault["rejected_authors"], vault["skipped"]["unreadable"]), (0, 0), "status")
     expect(writes[0]["author"]["chain"], ["person:alice", "agent:scout"], "Scout's chain")
 
 
@@ -168,13 +202,22 @@ def without_read_line(answers, line_id):
     return after
 
 
+def without_handover(answers):
+    after = deepcopy(answers)
+    for views in after.values():
+        views["status"]["vault"]["notes"] -= 1
+        views["status"]["vault"]["lines"] -= 1
+        views["handover"] = {"read": "not_found", "links": "not_found"}
+    return after
+
+
 def facts(findings):
     return [{key: value for key, value in item.items() if key != "recover"} for item in findings]
 
 
 def run(binary, fixture, work):
     root, upstream, snapshot = work / "original", work / "upstream", work / "snapshot"
-    writes, head = seed(fixture, root, upstream)
+    private, writes, anchor, head = seed(fixture, root, upstream)
     author = writes[0]["author"]
     session = writes[1]["write_id"].split(".")[0]
     restore.backup(root, snapshot)
@@ -186,67 +229,68 @@ def run(binary, fixture, work):
     shutil.copytree(snapshot, control)
     restore.rebuild(binary, control, head)
     answers = observe(binary, control)
-    check_baseline(answers, writes)
+    check_baseline(control, answers, private, writes, anchor)
     files = restore.files(control)
     report = check.check(control)
     expect((report["missing"], report["unexplained"]), ([], []), "complete copy")
-    expect(check.compare(control, before), [], "complete copy against the inventory")
+    expect(check.compare(control, before), ([], []), "complete copy against the inventory")
     expect(report["vaults"], {
-        "org": dict(lines=7, author_records=3, write_entries=5, read_lines=0,
+        "org": dict(lines=7, author_records=3, write_entries=5, read_lines=0, oversize_notes=0,
                     never_recorded=NEVER_RECORDED),
         "person/alice": dict(lines=1, author_records=1, write_entries=1, read_lines=3,
-                             never_recorded=dict.fromkeys(NEVER_RECORDED, 0)),
+                             oversize_notes=0, never_recorded=dict.fromkeys(NEVER_RECORDED, 0)),
     }, "control counts")
-    for person in ("alice", "bob"):
-        vault = answers[person]["status"]["vault"]
-        expect((vault["rejected_authors"], vault["skipped"]["unreadable"]), (0, 0), "status")
     expect(restore.files(control), files, "the check changed the root")
     print("CONTROL  Complete copy: no loss found. Four older forms counted, none called a loss.")
 
-    def lose(name, damage, expected, missing=(), unexplained=(), absent=()):
+    def lose(name, damage, expected, missing=(), unexplained=(), records=(), others=()):
         copy = work / name
         shutil.copytree(snapshot, copy)
         damage(copy)
         restore.rebuild(binary, copy, head)
+        if expected == answers:
+            raise AssertionError(f"{name}: the loss should change an answer")
         expect(observe(binary, copy), expected, f"{name}: answers")
         report = check.check(copy)
         expect(facts(report["missing"]), list(missing), f"{name}: missing")
         expect(facts(report["unexplained"]), list(unexplained), f"{name}: unexplained")
         found = check.compare(copy, before)
-        expect({item["file"]: (item["state"], item["lines_before"], item["lines_now"])
-                for item in found}, dict(absent), f"{name}: inventory")
+        for items, wanted in zip(found, (records, others)):
+            expect([(item["file"], item["state"], item["lines_before"], item["lines_now"])
+                    for item in items], list(wanted), f"{name}: inventory")
         # The recovery instructions: copy back what is named, rebuild, check again.
-        for item in found:
+        for item in found[0] + found[1]:
             shutil.copy2(snapshot / item["file"], copy / item["file"])
         restore.sync(binary, copy)
         expect(observe(binary, copy), answers, f"{name}: recovered answers")
         report = check.check(copy)
         expect((report["missing"], report["unexplained"], check.compare(copy, before)),
-               ([], [], []), f"{name}: recovered")
+               ([], [], ([], [])), f"{name}: recovered")
 
-    def path(vault, write):
-        return restore.log_file(snapshot, vault, write["write_id"]).relative_to(snapshot)
+    def log(vault, write):
+        file = restore.log_file(snapshot, vault, write["write_id"])
+        return file.relative_to(snapshot).as_posix()
 
-    record = Path(f"vaults/org/.exograph/authors/{author['id']}.md")
+    record = f"vaults/org/.exograph/authors/{author['id']}.md"
     lose("author", lambda copy: (copy / record).unlink(),
          without_author(answers, author, writes[:3]),
          missing=[dict(kind="author_record", vault="org", author=author["id"], entries=3, lines=3,
-                       file=str(record), state="absent")],
-         absent={str(record): ("absent", 12, 0)})
+                       file=record, state="absent")],
+         records=[(record, "absent", 12, 0)])
     print("LOSS  Author record: status is unchanged and Scout no longer acts for Alice. "
           "Found: 1 record, 3 writes, 3 lines.")
 
-    log = path("org", writes[1])
-    lose("log", lambda copy: (copy / log).unlink(),
+    second = log("org", writes[1])
+    lose("log", lambda copy: (copy / second).unlink(),
          without_writes(answers, "timing", {w["write_id"] for w in writes[1:3]}),
          missing=[dict(kind="write_entry", vault="org", at_least=2, orders=[[2, 3]],
                        writes=[f"{session}.1", f"{session}.2"])],
          unexplained=[dict(kind="unlogged_lines", vault="org", lines=2, notes={"timing.md": 2})],
-         absent={str(log): ("absent", 2, 0)})
+         records=[(second, "absent", 2, 0)])
     print("LOSS  Write log: status is unchanged, two write ids and their evidence are gone. "
           "Found: 2 writes.")
 
-    reads = path("person/alice", writes[2])
+    reads = log("person/alice", writes[2])
 
     def cut(copy):
         first, _ = (copy / reads).read_text().splitlines(keepends=True)
@@ -255,35 +299,28 @@ def run(binary, fixture, work):
     lose("read-line", cut, without_read_line(answers, writes[2]["written"][0]["line_id"]),
          missing=[dict(kind="read_line", vault="org", write=writes[2]["write_id"],
                        note="timing.md", named=0, expected=1)],
-         absent={str(reads): ("changed", 2, 1)})
+         records=[(reads, "changed", 2, 1)])
     print("LOSS  Cross-vault read line: status and Bob's answers are unchanged, one of Alice's "
           "links is gone. Found: 0 of 1 read notes.")
 
-    last = path("org", writes[3])
+    last = log("org", writes[3])
     lose("latest-log", lambda copy: (copy / last).unlink(),
          without_writes(answers, "handover", {writes[3]["write_id"]}),
          unexplained=[dict(kind="unlogged_lines", vault="org", lines=1,
                            notes={"handover.md": 1})],
-         absent={str(last): ("absent", 1, 0)})
+         records=[(last, "absent", 1, 0)])
     print("REVIEW  Newest write log: one stamped line has no entry, as after a hand edit. "
           "The inventory settles it.")
 
-    note = Path("vaults/org/handover.md")
-    gone = work / "no-trace"
-    shutil.copytree(snapshot, gone)
-    (gone / last).unlink()
-    (gone / note).unlink()
-    restore.rebuild(binary, gone, head)
-    for person in ("alice", "bob"):
-        status = deepcopy(answers[person]["status"])
-        status["vault"]["notes"] -= 1
-        status["vault"]["lines"] -= 1
-        expect(restore.call(binary, gone, "status", {}, person), status, "no trace: status")
-        restore.call(binary, gone, "read", HANDOVER, person, missing=True)
-    report = check.check(gone)
-    expect((report["missing"], report["unexplained"]), ([], []), "no trace")
-    expect(sorted(item["file"] for item in check.compare(gone, before)),
-           sorted([str(last), str(note)]), "no trace against the inventory")
+    note = "vaults/org/" + HANDOVER["note"]
+
+    def lose_both(copy):
+        (copy / last).unlink()
+        (copy / note).unlink()
+
+    lines = (snapshot / note).read_bytes().count(b"\n")
+    lose("no-trace", lose_both, without_handover(answers), records=[(last, "absent", 1, 0)],
+         others=[(note, "absent", lines, 0)])
     print("NO TRACE  Newest write log and its note: the files show nothing. "
           "Only the inventory names both.")
     print("PASS  Every loss had the expected answers and counts, and each file copied back "

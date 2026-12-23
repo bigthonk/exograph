@@ -18,7 +18,7 @@ python3 eval/integrity/check_test.py   # the checker alone, no binary needed
 ```
 
 `run.py` starts from the complete copy of [`eval/restore`](../restore/README.md) (#382).
-It adds a second session by Scout, a write by Bob and a note in the older forms, then
+It adds a second session by Scout, a session by Bob and a note in the older forms, then
 damages one fresh copy at a time. For Alice and Bob it compares `status`, detailed
 `read` and evidence `links` on three notes with the exact answers expected, runs the
 checker, copies the lost file back and requires the original answers again.
@@ -40,26 +40,30 @@ python3 eval/integrity/run.py --fixture-binary target/release/exograph \
 | Scout's author record | same | Three lines turn from `record` to `implicit`. Scout stays the author, but that it acted for Alice, its owner and its client are gone, with three write ids and their evidence | 1 record missing, named by 3 writes and 3 lines |
 | One session's write log | same | Authors stay. Two write ids and their evidence are gone | At least 2 writes missing, by number and id. 2 lines without an entry |
 | One cross-vault read line | same | Alice loses one link to her private note. Bob's answers do not change | 0 of 1 left-out notes named for that write |
-| The newest write log | same | Authors stay. One write id and its evidence are gone | Unexplained: 1 line without an entry |
+| The newest write log | same | Authors stay. Bob's write id and its link to the recipe are gone | Unexplained: 1 line without an entry |
 | The newest write log and its note | one note and one line fewer | `not_found` | Nothing. The inventory names both files |
 
 ## What can be detected
 
 **Proved by the files that are left.** The verdict is `INCOMPLETE`.
 
-| Loss | Evidence | Count given |
+| Not there | Evidence | Count given |
 | --- | --- | --- |
-| Author record | A write entry names an author id with no whole record. The server writes the record first | Writes and lines that name it |
+| Author record | A write entry names an author id that no valid record has. The server writes the record first | Writes and lines that name it |
 | Write entries | A gap in the vault's `order`, or a read line in another vault for a write that is not logged | A lower bound: the larger of the two |
-| Cross-vault read lines | An entry that landed counts more left-out notes (`redacted`) than the read lines name | Notes named, of notes expected |
+| Cross-vault read lines | An entry counts more left-out notes (`redacted`) than read lines name, and the note's checksum or a later entry proves that the write landed | Notes named, of notes expected |
 
-**Suspicious, but a hand edit looks the same.** The verdict is `REVIEW`.
+A read line can also be absent because its vault had already been removed when the
+write was made. The evidence is incomplete either way, and a backup shows which it was.
+
+**Suspicious, but there may be nothing to recover.** The verdict is `REVIEW`.
 
 - A line stamped with an author id that no write entry holds, or whose record is absent
-  when no entry names it. A line pasted from another vault looks like this too.
+  when no entry names it. A line edited or pasted by hand looks the same.
+- Too few read lines for a write that may never have finished.
 - A number missing from a session. Sessions number their writes across vaults, and a
   server may skip a number after a failed write.
-- A log line that cannot be parsed. An append cut short leaves one and lost no write.
+- A log line the server would not take. An append cut short leaves one and lost no write.
 
 One lost write can show up in more than one of these.
 
@@ -73,8 +77,9 @@ One lost write can show up in more than one of these.
 - The end of a vault's log once writing has resumed. The next write takes one more than
   the highest number left, so it uses a lost number again and leaves no gap.
 
-`status` already counts a record whose fields do not match its id. The checker only
-tests that a record is whole, so look at both.
+The checker takes a log line, a stamp or a record only where the server does. It does
+not model two rules: a record whose id belongs to someone in `exograph.toml`, which
+`status` counts as rejected, and the server's limits on the total size of the logs.
 
 ## Older notes are not damaged notes
 
@@ -84,8 +89,9 @@ These forms are counted under `older form, not a loss` and never change the verd
 - a version 1 author record, which has no chain, owners or identity trust;
 - a write entry with no `order`. Gaps are looked for only among entries that have one.
 
-An entry with no `redacted` count is not expected to have read lines. An interrupted
-write, logged but never in its note, is not a loss either.
+An entry with no `redacted` count is not expected to have read lines. A write that was
+logged but has no line in its note, as after an interruption, is not a loss either. A
+note over 8 MiB is not indexed, so its lines are not looked at.
 
 ## Check a restored root
 
@@ -93,8 +99,8 @@ The checker needs Python 3 and a stopped schema-2 root. It opens files for readi
 Its output and the inventory hold vault names, note paths and write ids, but no note
 text. Protect them like the most private vault.
 
-1. Before copying, with every writer stopped, record what is there. `--save` refuses to
-   overwrite a file and creates it readable by its owner only. Fix or understand any
+1. Before copying, with every writer stopped, record what is there. `--save` takes a new
+   file outside the root and creates it readable by its owner only. Fix or understand any
    finding first: an inventory of an incomplete root cannot show what was already lost.
 
    ```sh
@@ -108,12 +114,14 @@ text. Protect them like the most private vault.
    ```
 
    Exit code 0 means no loss was found, 1 means something is missing or unexplained, and
-   2 means the root could not be checked. A log may have grown since the inventory. Any
-   other change to a listed file is reported, edited notes included.
+   2 means the root could not be checked. A log may have grown since the inventory. A
+   record or log that is absent or changed in any other way counts as missing. A note or
+   other file that differs is only up for review, since people edit those.
 
 3. For each finding, follow the instruction printed under it. In every case:
    - Keep all writers stopped until the root is recovered or you accept the loss.
-   - Copy the named file back from a backup. If the vault's own git ever committed it,
+   - Copy the named file back from a backup, unless the one here is newer. If the vault's
+     own git ever committed a record,
      `git -C "$DEST/vaults/org" log --all -- .exograph/authors/ID.md` finds the commit.
      Local mode commits nothing by itself.
    - Rebuild with `exograph sync --root "$DEST" --no-fetch` and check again.
