@@ -281,15 +281,25 @@ def inputs_not_in_git(labels, roots):
 
 def files_under(folder, inside):
     """The files under a folder of the module, links followed, as paths from the module's
-    root. A folder that a link leads back to is walked once."""
+    root, with every link to a folder on the way as a path of its own: a folder that was
+    walked under another name is not walked again, but the link that names it is looked
+    at. None when a folder could not be read: a list with a hole is no list."""
     found, walked = [], set()
-    for here, folders, files in os.walk(os.path.join(folder, inside), followlinks=True):
-        real = os.path.realpath(here)
-        if real in walked:
-            folders[:] = []
-            continue
-        walked.add(real)
-        found += [os.path.relpath(os.path.join(here, name), folder) for name in files]
+
+    def stop(error):
+        raise error
+
+    try:
+        for here, folders, files in os.walk(os.path.join(folder, inside), followlinks=True, onerror=stop):
+            real = os.path.realpath(here)
+            if real in walked:
+                folders[:] = []
+                continue
+            walked.add(real)
+            found += [os.path.relpath(os.path.join(here, name), folder) for name in files]
+            found += [os.path.relpath(os.path.join(here, name), folder) for name in folders if os.path.islink(os.path.join(here, name))]
+    except OSError:
+        return None
     return sorted(found)
 
 
@@ -489,6 +499,7 @@ def plan_targets(rules, asked, patterns):
     twins = {r["with_tests"] for r in rules.values() if r["with_tests"] in rules}
     # By what the tests name, and by the macro that made it: either says harness.
     harnesses = {h for r in rules.values() for h in r["harnesses"]}
+    harnesses |= {rules[h]["with_tests"] for h in harnesses if h in rules and rules[h]["with_tests"]}
     explicit = _explicit(patterns)
     targets = []
     for label in sorted(rules):
@@ -897,7 +908,7 @@ def judge(report):
         if unrun:
             incomplete.append(_count(unrun, "check did not run", "checks did not run"))
         if not bad and not good:
-            incomplete.append("no check ran: the targets asked for have no crate with a checker")
+            incomplete.append("no check ran" + ("" if unrun else ": the targets asked for have no crate with a checker"))
         strange = [o for o in build.get("options") or [] if unknown_option(o)]
         if strange or ((good or bad) and not isinstance(build.get("options"), list)):
             # `--script_path` makes `bazel run` write a script and run nothing.
@@ -1499,10 +1510,20 @@ def _run(args, runner, module, out):
             read_by_bazel += ["//:" + name for name in MODULE_FILES if os.path.lexists(os.path.join(module, name))]
             # The rules check is no Bazel target: it is a file, and it reads what is under
             # rt/crates, through links too. Every file it can reach there is looked at.
-            read_by_bazel += ["//:rt/check.py"] + ["//:" + path for path in files_under(module, "rt/crates")]
+            reached = files_under(module, "rt/crates")
+            read_by_bazel += ["//:rt/check.py"] + ["//:" + path for path in reached or []]
             outside = inputs_not_in_git(read_by_bazel, {"": (module, []), **({"rattle": (rattle, ["build/rattle"])} if rattle else {})})
-            report["source"]["exograph"]["inputs_not_in_git"] = outside[""] if whole else None
+            report["source"]["exograph"]["inputs_not_in_git"] = outside[""] if whole and reached is not None else None
             report["source"]["rattle"]["inputs_not_in_git"] = outside.get("rattle") if of_rattle else None
+        if rattle:
+            # The plan is made by Rattle's macros. An option that only the queries get (a
+            # repository override in a .bazelrc, say) can point them at another checkout
+            # than the one recorded, so they are asked again, with the options they had.
+            code, said, _ = runner.call(base + ["query", *query_flags, "--output=location", "@rattle//:BUILD.bazel"], module, capture=True)
+            still = os.path.dirname(os.path.realpath(said.split(":", 1)[0])) if code == 0 and said.strip() else None
+            if still != rattle:
+                report["plan"].update(ok=False, error=report["plan"]["error"] or "the queries that gave the plan did not read the recorded Rattle checkout: asked again, Bazel "
+                                      + (f"names {redact(still)}" if still else "could not say where Rattle is"))
     save(report, out)
 
     wanted = [t for t in report["targets"] if t["requested"]]
@@ -1527,20 +1548,22 @@ def _run(args, runner, module, out):
                         os.remove(events)
                     code, _, _ = runner.call(base + ["run", *flags, *bound, f"--build_event_json_file={events}", dev], module)
                     started = started or code is not None
-                    if code is not None and not runner.interrupted:
-                        effective = read_events(events)["options"]
+                    if code is not None:
+                        # A trial that was interrupted says nothing, its options included.
+                        effective = None if runner.interrupted else read_events(events)["options"]
                         trials.append(effective)
                         if effective is None:
                             seen_options = None
                         elif seen_options is not None:
                             seen_options += [o for o in effective if o not in seen_options and not o.startswith("--build_event_json_file=")]
+                        report["build"]["options"] = None if seen_options is None else [redact(o) for o in seen_options]
+                    if code is not None and not runner.interrupted:
                         # A pass is a trial that ran the checker: its own events give its
                         # options, and all of them are known to leave it whole
                         # (`--script_path` in a .bazelrc makes `bazel run` write a script,
                         # run nothing and exit 0).
                         ran = effective is not None and not any(unknown_option(o) for o in effective if not o.startswith("--build_event_json_file="))
                         target["checks"][dev] = FAILED if code != 0 else "passed" if ran else NOT_RUN
-                        report["build"]["options"] = None if seen_options is None else [redact(o) for o in seen_options]
                     # After each trial: a tool that is killed in the next one keeps this one.
                     save(report, out)
         elif wanted or not report["plan"]["ok"]:

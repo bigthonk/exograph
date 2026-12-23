@@ -64,7 +64,12 @@ if verb == "query":
     elif output == "label":
         print("\n".join(s["requested"]))
     if output == "location":
-        print(s["rattle"] + "/BUILD.bazel:1:1: source file @rattle//:BUILD.bazel")
+        with open(s["log"], encoding="utf-8") as f:
+            asked = sum('"--output=location"' in line for line in f)
+        where = s["rattle"] if asked == 1 else s.get("rattle_later", s["rattle"])
+        if where is None:
+            sys.exit(7)
+        print(where + "/BUILD.bazel:1:1: source file @rattle//:BUILD.bazel")
     sys.exit(0)
 if verb == "test":
     path = next(a for a in rest if a.startswith("--build_event_json_file=")).split("=", 1)[1]
@@ -439,7 +444,7 @@ class CompleteRuns(Module):
         self.run_tool("--bazel-flags=--disk_cache=/c --override_module=rattle=/r", "--exclude", "//rust/crates/two/...", "//rt/...", "//rust/...")
         calls = self.bazel_calls()
         queries = [c for c in calls if "query" in c]
-        self.assertEqual(len(queries), 4)
+        self.assertEqual(len(queries), 5)
         for query in queries:
             self.assertIn("--override_module=rattle=/r", query)
             self.assertNotIn("--disk_cache=/c", query)
@@ -998,6 +1003,42 @@ class CompleteRuns(Module):
         code, said = self.run_tool()
         self.assertEqual(code, 0, said)
 
+    def test_a_second_name_for_a_crate_folder_has_to_be_in_the_commit(self):
+        # An ignored link rt/crates/copy -> one: the rules check finds two crates, and a
+        # clean checkout has one. The folder was walked as `one`; the link is looked at
+        # all the same.
+        self.write(os.path.join(self.repo, ".gitignore"), "copy\n")
+        self.git(self.repo, "add", "-A")
+        self.git(self.repo, "commit", "-q", "-m", "ignore")
+        os.symlink("one", os.path.join(self.module, "rt", "crates", "copy"))
+        self.assertEqual(self.git(self.repo, "status", "--porcelain"), "")
+        for first in ("one", "copy"):
+            real_walk = os.walk
+
+            def walk(top, **how):
+                for here, folders, files in real_walk(top, **how):
+                    folders.sort(key=lambda name: name != first)
+                    yield here, folders, files
+
+            with mock.patch.object(os, "walk", walk):
+                self.assertIn("rt/crates/copy", proof_report.files_under(self.module, "rt/crates"))
+        code, said = self.run_tool()
+        self.assertEqual(code, 4, said)
+        self.assertIn("//:rt/crates/copy", self.report()["source"]["exograph"]["inputs_not_in_git"])
+
+    def test_a_folder_that_cannot_be_read_leaves_the_inputs_unknown(self):
+        locked = os.path.join(self.module, "rt", "crates", "one", "locked")
+        os.mkdir(locked, 0o000)
+        self.addCleanup(lambda: os.path.isdir(locked) and os.chmod(locked, 0o700))
+        if os.access(locked, os.R_OK):
+            self.skipTest("this user reads every folder")
+        self.assertIsNone(proof_report.files_under(self.module, "rt/crates"))
+        code, said = self.run_tool()
+        self.assertEqual(code, 4, said)
+        self.assertIsNone(self.report()["source"]["exograph"]["inputs_not_in_git"])
+        self.assertIn("whether the build reads files of Exograph that its commit does not hold is unknown", said)
+        self.assertEqual(proof_report.evidence(self.report(), self.target("//rt/crates/one:one_rt")), "unclear")
+
     def test_a_folder_on_the_way_has_to_be_in_the_commit(self):
         # `check.py` is a tracked link to `scratch/../actual_check.py`. The system needs
         # the folder `scratch` to follow it, and a clean checkout has none.
@@ -1074,7 +1115,7 @@ class CompleteRuns(Module):
         # after the plan was read has to count as one that changed during the run.
         self.run_tool()
         outputs = [next(a for a in call if a.startswith("--output=")) for call in self.bazel_calls() if "query" in call]
-        self.assertEqual(outputs, ["--output=location", "--output=streamed_jsonproto", "--output=label", "--output=label"])
+        self.assertEqual(outputs, ["--output=location", "--output=streamed_jsonproto", "--output=label", "--output=label", "--output=location"])
 
     def test_the_build_is_told_to_read_the_recorded_rattle_checkout(self):
         # A .bazelrc line for `build` that the queries do not get names another checkout.
@@ -1119,6 +1160,23 @@ class CompleteRuns(Module):
         for call in queries[1:] + [next(call for call in calls if "test" in call)]:
             named = [option for option in call if option.startswith("--override_module=rattle=")]
             self.assertEqual(named[-1], bound)
+
+    def test_queries_that_read_another_rattle_checkout_give_no_plan(self):
+        # An option that only the queries get, a repository override in a .bazelrc say,
+        # which the build's events never show. Asked again after the plan, with the same
+        # options, Bazel names another checkout than the one recorded, or none.
+        other = os.path.join(self.top, "other", "rattle")
+        self.write(os.path.join(other, "BUILD.bazel"), "")
+        for later, words in ((other, "asked again, Bazel names " + other), (None, "asked again, Bazel could not say where Rattle is")):
+            with self.subTest(later=later):
+                self.scenario["rattle_later"] = later
+                if os.path.exists(self.scenario["log"]):
+                    os.remove(self.scenario["log"])
+                code, said = self.run_tool()
+                self.assertEqual(code, 3, said)
+                self.assertEqual(self.report()["plan"]["ok"], False)
+                self.assertIn("the queries that gave the plan did not read the recorded Rattle checkout: " + words, self.report()["plan"]["error"])
+                self.assertIn("Bazel could not list the module's targets", said)
 
     def test_a_crate_without_complete_default_outputs_is_not_built(self):
         # A library's proof checks are among its default outputs.
@@ -1534,6 +1592,10 @@ class CheckerRuns(Module):
         self.assertEqual(tool.returncode, 3, said)
         self.assertEqual(self.target("//rust/crates/two:two")["checks"], {"//rust/crates/two:two.dev": "not run", "//rust/crates/two:two.tests.dev": "not run"})
         self.assertEqual(self.target("//rt/crates/one:one_rt")["checks"]["//rt/crates/one:one_rt.dev"], "passed")
+        # The trial that was interrupted gave no options: with it, nothing confirms the
+        # checkout, though the two before it named the right one.
+        self.assertIsNone(self.report()["build"]["options"])
+        self.assertIsNone(self.report()["source"]["rattle"]["confirmed_by_build"])
 
     def test_a_checker_run_that_is_killed_keeps_the_trials_that_ended(self):
         self.scenario["dev"] = {"//rt/crates/one:one_rt.dev": 1}
@@ -1596,6 +1658,8 @@ class CheckerRuns(Module):
             self.assertEqual(proof_report.evidence(self.report(), self.target(label)), "not run")
         self.assertIn("4 checks did not run", said)
         self.assertIn("ran no checker", said)
+        self.assertIn("  - no check ran\n", said)
+        self.assertNotIn("have no crate with a checker", said)
         # A trial that fails is a failure all the same.
         self.scenario["dev"] = {"//rt/crates/one:one_rt.dev": 1}
         code, said = self.run_tool("--mode", "checker")
@@ -1808,6 +1872,14 @@ class Citing(Module):
                 one["rule"]["attribute"] = [a for a in one["rule"]["attribute"] if a["name"] != "generator_function"]
         self.run_tool()
         self.assertEqual(self.target("//rt/crates/one:one_rt_test_io_harness")["role"], "harness")
+        # So is the harness with its tests, a library, when it is asked for by name.
+        for one in self.rules:
+            one["rule"]["attribute"] = [a for a in one["rule"]["attribute"] if a["name"] != "generator_function"]
+        twin = "//rt/crates/one:one_rt_test_io_harness.tests"
+        rules, problems = proof_report.read_plan("".join(json.dumps(one) + "\n" for one in self.rules))
+        self.assertEqual(problems, [])
+        roles = {t["label"]: t["role"] for t in proof_report.plan_targets(rules, {twin}, [twin])}
+        self.assertEqual((roles[twin], roles["//rt/crates/one:one_rt_test_harness"], roles["//rt/crates/one:one_rt"]), ("harness", "harness", "crate"))
         # A harness is cited as what it is: its theorem may be empty.
         code, said = self.cite("//rt/crates/one:one_rt_test_io_harness")
         self.assertIn("//rt/crates/one:one_rt_test_io_harness: proved (a test harness, whose theorem may be empty: cite the crate and the test)", said)
@@ -1997,9 +2069,11 @@ class Events(unittest.TestCase):
             self.assertEqual((seen["test"], seen["test_status"], seen["test_cached"]), ("failed", "TIMEOUT", False))
         self.assertEqual(self.read(cached)["targets"][a]["test_cached"], True)
         # Two runs of which one came from the cache: the test was run.
-        half = summary(a, cached=1)
+        half, second = summary(a, cached=1), attempt(a)
         half["testSummary"].update(totalRunCount=2, runCount=2)
-        self.assertEqual(self.read([completed(a), attempt(a), half])["targets"][a]["test_cached"], False)
+        second["id"]["testResult"]["run"] = 2
+        seen = self.read([completed(a), attempt(a), second, half])["targets"][a]
+        self.assertEqual((seen["test"], seen["test_cached"]), ("passed", False))
         for order in (cached + fresh, fresh + cached):
             self.assertEqual(self.read(order)["targets"][a]["test_cached"], False)
 
