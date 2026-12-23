@@ -44,6 +44,9 @@ pub fn init_bare(path: &Path) -> Result<()> {
     filled
 }
 
+pub const BARE_CONFIG: &[u8] =
+    b"[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = true\n";
+
 fn fill_bare(path: &Path) -> Result<()> {
     for dir in [
         "objects",
@@ -60,10 +63,7 @@ fn fill_bare(path: &Path) -> Result<()> {
     }
     let files: [(&str, &[u8]); 2] = [
         ("HEAD", b"ref: refs/heads/master\n"),
-        (
-            "config",
-            b"[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = true\n",
-        ),
+        ("config", BARE_CONFIG),
     ];
     for (name, bytes) in files {
         write_new(path, &path.join(name), bytes)?;

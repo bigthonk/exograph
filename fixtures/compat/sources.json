@@ -52,29 +52,6 @@
        ],
        "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
       }
-     },
-     "differs": {
-      "why": "exo_tools/1",
-      "rewrite": {
-       "exit": 1,
-       "json": {
-        "ok": false,
-        "repos": [
-         {
-          "cloned": false,
-          "error": "repository example.test/acme/web has no mirror yet, and {S}/up/web.git: this build fetches over https:// and http:// only",
-          "fetched": false,
-          "missing_refs": [],
-          "new_blobs": 0,
-          "refs": [],
-          "removed_blobs": 0,
-          "repo": "example.test/acme/web",
-          "skipped": {"binary":0,"not_utf8":0,"oversize":0}
-         }
-        ],
-        "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
-       }
-      }
      }
     },
     {
@@ -106,29 +83,6 @@
        ],
        "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
       }
-     },
-     "differs": {
-      "why": "exo_tools/1",
-      "rewrite": {
-       "exit": 1,
-       "json": {
-        "ok": false,
-        "repos": [
-         {
-          "cloned": false,
-          "error": "repository example.test/acme/web has no mirror yet, and {S}/up/web.git: this build fetches over https:// and http:// only",
-          "fetched": false,
-          "missing_refs": [],
-          "new_blobs": 0,
-          "refs": [],
-          "removed_blobs": 0,
-          "repo": "example.test/acme/web",
-          "skipped": {"binary":0,"not_utf8":0,"oversize":0}
-         }
-        ],
-        "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
-       }
-      }
      }
     },
     {
@@ -150,14 +104,6 @@
        },
        "text": "{\n  \"name\": \"@acme/web\",\n  \"version\": \"1.5.0\",\n",
        "truncated": false
-      }
-     },
-     "differs": {
-      "why": "exo_tools/1",
-      "rewrite": {
-       "exit": 1,
-       "json": {"error":{"code":"not_indexed","message":"repository example.test/acme/web has not been fetched yet"}},
-       "stderr": ["exograph: repository example.test/acme/web has not been fetched yet",""]
       }
      }
     },
@@ -236,29 +182,6 @@
        ],
        "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
       }
-     },
-     "differs": {
-      "why": "exo_tools/1",
-      "rewrite": {
-       "exit": 1,
-       "json": {
-        "ok": false,
-        "repos": [
-         {
-          "cloned": false,
-          "error": "repository example.test/acme/web has no mirror yet, and file://{S}/up/web.git: this build fetches over https:// and http:// only",
-          "fetched": false,
-          "missing_refs": [],
-          "new_blobs": 0,
-          "refs": [],
-          "removed_blobs": 0,
-          "repo": "example.test/acme/web",
-          "skipped": {"binary":0,"not_utf8":0,"oversize":0}
-         }
-        ],
-        "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
-       }
-      }
      }
     },
     {
@@ -280,14 +203,6 @@
        },
        "text": "{\n  \"name\": \"@acme/web\",\n  \"version\": \"1.5.0\",\n",
        "truncated": false
-      }
-     },
-     "differs": {
-      "why": "exo_tools/1",
-      "rewrite": {
-       "exit": 1,
-       "json": {"error":{"code":"not_indexed","message":"repository example.test/acme/web has not been fetched yet"}},
-       "stderr": ["exograph: repository example.test/acme/web has not been fetched yet",""]
       }
      }
     },
@@ -371,29 +286,6 @@
        ],
        "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
       }
-     },
-     "differs": {
-      "why": "exo_tools/1",
-      "rewrite": {
-       "exit": 1,
-       "json": {
-        "ok": false,
-        "repos": [
-         {
-          "cloned": false,
-          "error": "repository example.test/acme/web has no mirror yet, and ssh://***@host.example.test{S}/up/web.git: this build fetches over https:// and http:// only",
-          "fetched": false,
-          "missing_refs": [],
-          "new_blobs": 0,
-          "refs": [],
-          "removed_blobs": 0,
-          "repo": "example.test/acme/web",
-          "skipped": {"binary":0,"not_utf8":0,"oversize":0}
-         }
-        ],
-        "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
-       }
-      }
      }
     },
     {
@@ -415,14 +307,6 @@
        },
        "text": "{\n  \"name\": \"@acme/web\",\n  \"version\": \"1.5.0\",\n",
        "truncated": false
-      }
-     },
-     "differs": {
-      "why": "exo_tools/1",
-      "rewrite": {
-       "exit": 1,
-       "json": {"error":{"code":"not_indexed","message":"repository example.test/acme/web has not been fetched yet"}},
-       "stderr": ["exograph: repository example.test/acme/web has not been fetched yet",""]
       }
      }
     },
@@ -506,29 +390,6 @@
        ],
        "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
       }
-     },
-     "differs": {
-      "why": "exo_tools/1",
-      "rewrite": {
-       "exit": 1,
-       "json": {
-        "ok": false,
-        "repos": [
-         {
-          "cloned": false,
-          "error": "repository example.test/acme/web has no mirror yet, and git@host.example.test:{S}/up/web.git: this build fetches over https:// and http:// only",
-          "fetched": false,
-          "missing_refs": [],
-          "new_blobs": 0,
-          "refs": [],
-          "removed_blobs": 0,
-          "repo": "example.test/acme/web",
-          "skipped": {"binary":0,"not_utf8":0,"oversize":0}
-         }
-        ],
-        "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
-       }
-      }
      }
     },
     {
@@ -550,14 +411,6 @@
        },
        "text": "{\n  \"name\": \"@acme/web\",\n  \"version\": \"1.5.0\",\n",
        "truncated": false
-      }
-     },
-     "differs": {
-      "why": "exo_tools/1",
-      "rewrite": {
-       "exit": 1,
-       "json": {"error":{"code":"not_indexed","message":"repository example.test/acme/web has not been fetched yet"}},
-       "stderr": ["exograph: repository example.test/acme/web has not been fetched yet",""]
       }
      }
     },
@@ -642,7 +495,7 @@
         "repos": [
          {
           "cloned": false,
-          "error": "repository example.test/acme/web has no mirror yet, and git@host.example.test:web.git: this build fetches over https:// and http:// only",
+          "error": "git: git ls-remote failed (exit status: 128): permission denied (check SSH keys and repository access)",
           "fetched": false,
           "missing_refs": [],
           "new_blobs": 0,
@@ -730,7 +583,7 @@
         "repos": [
          {
           "cloned": false,
-          "error": "repository example.test/acme/none has no mirror yet, and {S}/up/none.git: this build fetches over https:// and http:// only",
+          "error": "git: git ls-remote failed (exit status: 128): repository not found (check the path and access)",
           "fetched": false,
           "missing_refs": [],
           "new_blobs": 0,
@@ -819,29 +672,6 @@
        ],
        "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
       }
-     },
-     "differs": {
-      "why": "exo_tools/1",
-      "rewrite": {
-       "exit": 1,
-       "json": {
-        "ok": false,
-        "repos": [
-         {
-          "cloned": false,
-          "error": "git: HTTP 401: the server asks for credentials (or there is no such repository); for a private one, put a user and token in the repository URL",
-          "fetched": false,
-          "missing_refs": [],
-          "new_blobs": 0,
-          "refs": [],
-          "removed_blobs": 0,
-          "repo": "example.test/acme/web",
-          "skipped": {"binary":0,"not_utf8":0,"oversize":0}
-         }
-        ],
-        "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
-       }
-      }
      }
     },
     {
@@ -863,14 +693,6 @@
        },
        "text": "{\n  \"name\": \"@acme/web\",\n  \"version\": \"1.5.0\",\n",
        "truncated": false
-      }
-     },
-     "differs": {
-      "why": "exo_tools/1",
-      "rewrite": {
-       "exit": 1,
-       "json": {"error":{"code":"not_indexed","message":"repository example.test/acme/web has not been fetched yet"}},
-       "stderr": ["exograph: repository example.test/acme/web has not been fetched yet",""]
       }
      }
     },
@@ -896,30 +718,6 @@
        "[people.dan]",
        ""
       ]
-     },
-     "differs": {
-      "why": "exo_tools/1",
-      "rewrite": {
-       "home/": "",
-       "home/.git-credentials": ["http://dan:sesame@{git host}",""],
-       "home/.gitconfig": ["[credential]","\thelper = store",""],
-       "work/": "",
-       "work/r/": "",
-       "work/r/exograph.toml": [
-        "schema = 2",
-        "organisation = \"larkspur\"",
-        "",
-        "[fetch]",
-        "poll_seconds = 3600",
-        "",
-        "[[repo]]",
-        "url = \"http://{git host}/private/web.git\"",
-        "id  = \"example.test/acme/web\"",
-        "",
-        "[people.dan]",
-        ""
-       ]
-      }
      }
     }
    ]
@@ -977,7 +775,7 @@
         "repos": [
          {
           "cloned": false,
-          "error": "git: HTTP 401: the server asks for credentials (or there is no such repository); for a private one, put a user and token in the repository URL",
+          "error": "git: git ls-remote failed (exit status: 128): authentication failed (check Git credentials)",
           "fetched": false,
           "missing_refs": [],
           "new_blobs": 0,
