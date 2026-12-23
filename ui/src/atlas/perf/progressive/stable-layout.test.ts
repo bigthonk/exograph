@@ -31,7 +31,7 @@ function foldersOf(paths: readonly string[]) {
   }));
 }
 
-function lay(paths: readonly string[], index: readonly FolderCount[], total: number) {
+function lay(paths: readonly string[], index: readonly FolderCount[] | null, total: number) {
   const island = stableWorld([{ id: VAULT, notes: total }], []).byId.get(VAULT);
   if (!island) throw new Error('no island');
   return { island, layout: stableVault(island, index, foldersOf(paths), []) };
@@ -218,6 +218,29 @@ describe('a vault on its island', () => {
     expect(grown.seats.get('glossary')?.cap).toBe(capacity(few.length + more.length));
     expect(grown.notes).toHaveLength(few.length + more.length);
     expect(new Set(places(grown.notes).values()).size).toBe(grown.notes.length);
+  });
+
+  // A limit, held here so that it is known: every folder has room for at least eight
+  // notes, and the ground is sized for the vault's notes, so many small folders crowd it.
+  it('crowds a vault of many small folders closer than a disc is wide', () => {
+    const many = Array.from(
+      { length: 200 },
+      (_, i) => `folder-${String(i).padStart(3, '0')}/note.md`,
+    );
+    const { island, layout } = lay(many, null, many.length);
+    expect(layout.notes).toHaveLength(many.length);
+    let nearest = Infinity;
+    for (const [i, note] of layout.notes.entries()) {
+      expect(Math.hypot(note.x - island.inner.cx, note.y - island.inner.cy)).toBeLessThanOrEqual(
+        island.inner.r,
+      );
+      for (const other of layout.notes.slice(i + 1)) {
+        nearest = Math.min(nearest, Math.hypot(note.x - other.x, note.y - other.y));
+      }
+    }
+    // The smallest disc is 16 px wide (layout.ts, discRadius).
+    expect(nearest).toBeLessThan(16);
+    expect(nearest).toBeGreaterThan(0);
   });
 
   it('counts a folder the index does not name, or names too small, by its notes', () => {

@@ -30,12 +30,13 @@ import { cpus, freemem, loadavg, totalmem, release, platform, arch } from 'node:
 import { dirname, join, resolve } from 'node:path';
 
 import { chromium } from '@playwright/test';
-import { format } from 'prettier';
+import { format, resolveConfig } from 'prettier';
 
 import {
   REPO,
   binaryFrom,
   buildPrototype,
+  here,
   loadModules,
   run,
   seedRoot,
@@ -132,18 +133,22 @@ function probe() {
       const ended = value.ends.push.bind(value.ends);
       value.ends.push = (...args) => {
         const frame = {
+          // The engine pushes the frame's duration just before its end.
+          began: args[0] - (value.frames[value.frames.length - 1] ?? 0),
           end: args[0],
           // Planned and painted, not a moved copy of the last picture.
           painted,
           discs: painted ? discs : 0,
           // How many updates the page had handed over when the frame drew.
           drawn: value.updates.length,
-          // When the browser began its next frame: this one's picture was made by then.
+          // When the browser's next frame ran: this one's picture was made by then. The
+          // clock is read in the callback; its argument is the frame's nominal time,
+          // which can lie in the past.
           next: null,
         };
         bench.frames.push(frame);
-        requestAnimationFrame((now) => {
-          frame.next = now;
+        requestAnimationFrame(() => {
+          frame.next = performance.now();
         });
         painted = false;
         discs = 0;
@@ -247,7 +252,12 @@ function gather(page) {
       firstHeld: firstHeld?.at ?? null,
       firstNotes: firstDiscs?.end ?? null,
       firstDiscs: firstDiscs?.discs ?? null,
-      allNotes: lastHeld && lastHeld.held > 0 ? frame(lastHeld.at) : null,
+      // Settled: the first painted frame after the last thing the load brought, an
+      // answer (a refusal too) or a change of the notes held.
+      settled:
+        lastHeld && lastHeld.held > 0
+          ? frame(Math.max(lastHeld.at, ...graph.map((e) => e.responseEnd)))
+          : null,
       ready: ready ? frame(ready.at) : null,
       held: lastHeld?.held ?? 0,
       requests: graph.length,
@@ -259,7 +269,6 @@ function gather(page) {
         panelSeen === null
           ? null
           : waited.reduce((sum, e) => sum + (e.responseEnd - e.requestStart), 0),
-      lastResponse: graph.length ? Math.max(...graph.map((e) => e.responseEnd)) : null,
       restarts: root ? Number(root.getAttribute('data-progressive-restarts')) : null,
       state: root ? root.getAttribute('data-progressive-state') : null,
     };
@@ -431,7 +440,7 @@ async function scenarioLink(env) {
     firstDiscs: pick(samples, 'firstDiscs'),
     drawnAfterText: span(samples, 'text', 'firstNotes'),
     // With the note framed, the map also lists the other vaults in view.
-    settled: pick(samples, 'allNotes'),
+    settled: pick(samples, 'settled'),
     // What the panel waited for, and everything the load asked for until it settled.
     answersBeforePanel: pick(samples, 'answerMsBeforePanel'),
     requestsBeforePanel: pick(samples, 'requestsBeforePanel'),
@@ -465,7 +474,7 @@ async function scenarioLink(env) {
       note: beyond,
       shown: got.panel !== null,
       held: got.held,
-      settled: got.allNotes,
+      settled: got.settled,
       truncation: await truncation(other.page),
     };
     await other.context.close();
@@ -577,7 +586,12 @@ function stats(values) {
   return summarize(values.map((v) => Math.round(v * 100) / 100));
 }
 
-/** Frame times while the camera moves, at each level of detail (design spec 8.1, 12). */
+/**
+ * Frame times while the camera moves, at each level of detail (design spec 8.1, 12).
+ * The camera is driven on every frame from inside the page, so a slow frame delays the
+ * next as it does under a person's hand, and only the browser's frames in which the
+ * engine ran are counted.
+ */
 async function scenarioFrames(env) {
   const tab = env.linkTab;
   if (!tab) throw new Error('frames needs the page of the link scenario');
@@ -586,13 +600,44 @@ async function scenarioFrames(env) {
   const box = await canvas.boundingBox();
   if (!box) throw new Error('no canvas');
   const centre = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-  const wheel = async (times, deltaY) => {
-    await page.mouse.move(centre.x, centre.y);
-    for (let i = 0; i < times; i++) {
-      await page.mouse.wheel(0, deltaY);
-      await page.waitForTimeout(16);
-    }
-  };
+  // A wheel step of `deltaY` zooms by exp(-deltaY * WHEEL) (engine.ts, onWheel).
+  const WHEEL = 0.0016;
+  const STEP = 30;
+  // One leg of the drive: this many frames, zooming by SWEEP in all.
+  const LEG = 40;
+  const SWEEP = 1.62;
+  const zoomNow = () =>
+    page.evaluate(() => {
+      const text = [...document.querySelectorAll('span')].find((s) =>
+        /^\d+%$/.test(s.textContent ?? ''),
+      );
+      return text ? Number.parseInt(text.textContent ?? '0', 10) / 100 : 0;
+    });
+  /** A wheel event on the canvas on each of `frames` frames, `deltaY` each. */
+  const wheelEveryFrame = (frames, deltaY) =>
+    page.evaluate(
+      ([count, delta, x, y]) =>
+        new Promise((done) => {
+          const target = document.querySelector('[data-testid="atlas-canvas"]');
+          let left = count;
+          const step = () => {
+            target.dispatchEvent(
+              new WheelEvent('wheel', {
+                deltaY: delta,
+                clientX: x,
+                clientY: y,
+                bubbles: true,
+                cancelable: true,
+              }),
+            );
+            left -= 1;
+            if (left > 0) requestAnimationFrame(step);
+            else done();
+          };
+          requestAnimationFrame(step);
+        }),
+      [frames, deltaY, centre.x, centre.y],
+    );
   const drag = async (dx, dy, steps = 60) => {
     await page.mouse.move(centre.x, centre.y);
     await page.mouse.down();
@@ -602,23 +647,13 @@ async function scenarioFrames(env) {
     }
     await page.mouse.up();
   };
-  const zoomNow = () =>
-    page.evaluate(() => {
-      const text = [...document.querySelectorAll('span')].find((s) =>
-        /^\d+%$/.test(s.textContent ?? ''),
-      );
-      return text ? Number.parseInt(text.textContent ?? '0', 10) / 100 : 0;
-    });
-  // A wheel step of `deltaY` zooms by exp(-deltaY * WHEEL) (engine.ts, onWheel).
-  const WHEEL = 0.0016;
-  const STEP = 30;
   // Fit, then wheel to `target` (null: stay at the fit) in steps no larger than STEP.
   const zoomTo = async (target) => {
     await page.getByRole('button', { name: 'Fit the atlas' }).click();
     await page.waitForTimeout(700);
-    // A small world fits at a zoom that already draws discs: the islands-only level is
-    // then measured further out.
-    if (target === null && (await zoomNow()) > 0.33) target = 0.3;
+    // The islands-only level needs room to zoom in by SWEEP below 0.35: a small world
+    // fits at a zoom too near it, and is then measured further out.
+    if (target === null && (await zoomNow()) > 0.2) target = 0.2;
     if (target !== null) {
       // Twice: the readout is in whole percent, so the first aim is rough at a small zoom.
       for (let pass = 0; pass < 2; pass++) {
@@ -639,78 +674,65 @@ async function scenarioFrames(env) {
     await page.waitForTimeout(600);
     return zoomNow();
   };
-  const measure = async (label, zoom, drive) => {
-    await page.evaluate(() => {
-      const perf = window.__exographAtlasPerf;
-      perf.frames.length = 0;
-      perf.crisp.length = 0;
-      perf.ends.length = 0;
-      perf.drawn.length = 0;
-      window.__benchFrom = window.__bench.frames.length;
-      // The browser's own frames while the camera moves: the time between two of them
-      // holds everything a frame costs, painting and compositing included.
-      const gaps = [];
-      window.__benchGaps = gaps;
-      window.__benchGapsOn = true;
-      let last = performance.now();
-      const tick = (now) => {
-        gaps.push(now - last);
-        last = now;
-        if (window.__benchGapsOn) requestAnimationFrame(tick);
-      };
-      requestAnimationFrame(tick);
-    });
-    await drive();
-    const got = await page.evaluate(() => {
-      window.__benchGapsOn = false;
-      return {
-        frames: window.__exographAtlasPerf.frames,
-        crisp: window.__exographAtlasPerf.crisp,
-        gaps: window.__benchGaps.slice(1),
-        // The most discs one frame of the drive painted: what the level had in view.
-        discs: Math.max(0, ...window.__bench.frames.slice(window.__benchFrom).map((f) => f.discs)),
-      };
-    });
-    await page.waitForTimeout(300);
-    return {
-      label,
-      zoom,
-      held: (await truncation(page)).held,
-      discs: got.discs,
-      all: stats(got.frames),
-      crisp: stats(got.crisp),
-      interval: stats(got.gaps),
-    };
-  };
-  // Each level is driven from a zoom that leaves room for ten wheel steps (a factor of
-  // 1.62) inside it: in and back out, or at the fit view out and back in.
-  const SWEEP = Math.exp(10 * STEP * WHEEL);
   const levels = [];
   for (const [start, low, high, label] of [
-    [null, 0, 0.35, 'fit view, below 0.35: islands'],
+    [null, 0, 0.35, 'as far out as the fit, below 0.35: islands'],
     [0.4, 0.35, 0.7, '0.35 to 0.70: discs'],
     [0.72, 0.7, 1.2, '0.70 to 1.20: titles and edges'],
     [1.3, 1.2, Infinity, 'above 1.20: glyphs'],
   ]) {
     const zoom = await zoomTo(start);
-    const inward = start !== null;
-    let turned = zoom;
-    const level = await measure(label, zoom, async () => {
-      await drag(400, 200, 90);
-      await drag(-400, -200, 90);
-      await wheel(10, inward ? -STEP : STEP);
-      await page.waitForTimeout(300);
-      turned = await zoomNow();
-      await wheel(10, inward ? STEP : -STEP);
+    const from = await page.evaluate(() => {
+      const perf = window.__exographAtlasPerf;
+      perf.frames.length = 0;
+      perf.crisp.length = 0;
+      perf.ends.length = 0;
+      perf.drawn.length = 0;
+      return window.__bench.frames.length;
     });
+    // Dragged there and back, then zoomed in by SWEEP and back out, a step every frame.
+    await drag(400, 200, 90);
+    await drag(-400, -200, 90);
+    const each = Math.log(SWEEP) / WHEEL / LEG;
+    await wheelEveryFrame(LEG, -each);
+    await page.waitForTimeout(300);
+    const turned = await zoomNow();
+    await wheelEveryFrame(LEG, each);
+    await page.waitForTimeout(300);
+    const ended = await zoomNow();
+    const got = await page.evaluate((first) => {
+      // Every frame the engine ran in the drive, from its start to the browser's next
+      // frame: what one frame of the map cost, drawing included.
+      const ran = window.__bench.frames.slice(first).filter((f) => f.next !== null);
+      const cost = (f) => f.next - f.began;
+      return {
+        frames: window.__exographAtlasPerf.frames,
+        crisp: window.__exographAtlasPerf.crisp,
+        interval: ran.map(cost),
+        paintedInterval: ran.filter((f) => f.painted).map(cost),
+        // The most discs one frame of the drive painted: what the level had in view.
+        discs: Math.max(0, ...ran.map((f) => f.discs)),
+      };
+    }, from);
     // The readout is in whole percent: half a percent of slack at each end.
-    const swept = [Math.min(zoom, turned), Math.max(zoom, turned)];
+    const swept = [Math.min(zoom, turned, ended), Math.max(zoom, turned, ended)];
     if (swept[0] < low - 0.005 || swept[1] > high + 0.005) {
       throw new Error(
         `${label}: the camera went from ${String(swept[0])} to ${String(swept[1])}, out of its level`,
       );
     }
-    levels.push({ ...level, swept, sweep: SWEEP });
+    levels.push({
+      label,
+      zoom,
+      swept,
+      held: (await truncation(page)).held,
+      discs: got.discs,
+      all: stats(got.frames),
+      crisp: stats(got.crisp),
+      // Of every frame the engine ran, and of those it planned and painted.
+      interval: stats(got.interval),
+      paintedInterval: stats(got.paintedInterval),
+    });
   }
   return { budgetMs: 16.7, levels };
 }
@@ -1077,7 +1099,7 @@ async function scenarioConcurrent(env) {
         loads.filter((l) => l.outcome === 'complete' || l.outcome === 'restarted'),
         'panel',
       ),
-      settled: pick(loads, 'allNotes'),
+      settled: pick(loads, 'settled'),
       requests: pick(loads, 'requests'),
       details: [...new Set(loads.map((l) => l.detail).filter(Boolean))].slice(0, 3),
     };
@@ -1299,8 +1321,9 @@ const results = {
 
 async function save() {
   mkdirSync(dirname(out), { recursive: true });
-  // As `npm run lint` wants a file under ui/.
-  writeFileSync(out, await format(JSON.stringify(results), { parser: 'json', printWidth: 100 }));
+  // As `npm run lint` wants a file under ui/, with the repository's own options.
+  const options = await resolveConfig(join(here, 'results.json'));
+  writeFileSync(out, await format(JSON.stringify(results), { ...options, parser: 'json' }));
 }
 
 let proto = null;

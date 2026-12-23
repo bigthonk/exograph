@@ -347,6 +347,54 @@ describe('the progressive loader', () => {
     expect((asked[1] ?? 0) - (asked[0] ?? 0)).toBeGreaterThanOrEqual(95);
   });
 
+  it('holds back the requests queued for their turn when the server asks for time', async () => {
+    const ids = ['a', 'b', 'c', 'd', 'e', 'f'];
+    const source = world(Object.fromEntries(ids.map((id) => [id, 40])));
+    const store = new ProgressiveStore(source, ids);
+    await store.load();
+    source.delayMs = 20;
+    const sent: Array<[vault: string | undefined, at: number]> = [];
+    let refusedAt = 0;
+    const graph = source.graph.bind(source);
+    source.graph = (query, options) => {
+      sent.push([query.vault, performance.now()]);
+      return graph(query, options);
+    };
+    source.before = (query) => {
+      if (query.vault !== 'a' || refusedAt > 0) return;
+      refusedAt = performance.now();
+      // A fifth of a second.
+      throw new ApiError(429, 'internal', 'Slow down.', undefined, undefined, 0.2);
+    };
+    // Four go out at once; two wait for their turn.
+    for (const id of ids) store.focus(id);
+    for (const id of ids.slice(1)) expect((await settled(store, id)).loaded).toBe(40);
+    expect(source.peak).toBeLessThanOrEqual(MAX_IN_FLIGHT);
+    expect(store.getSnapshot().vaults.get('a')?.status).toBe('error');
+    const late = sent.filter(([, at]) => at > refusedAt);
+    expect(late.map(([vault]) => vault).sort()).toEqual(['e', 'f']);
+    for (const [, at] of late) expect(at - refusedAt).toBeGreaterThanOrEqual(190);
+  });
+
+  it('leaves a vault whose listing failed to the person', async () => {
+    const source = world({ [A]: 120, [B]: 40 });
+    const { store } = await open(source, A);
+    source.before = (query) => {
+      if (query.vault === B) throw new ApiError(500, 'internal', 'Broken.');
+    };
+    store.focus(B);
+    expect((await settled(store, B)).status).toBe('error');
+    let from = source.queries.length;
+    await store.refresh();
+    // The timer's look asks its one question and does not try the failed vault again.
+    expect(source.queries.slice(from)).toEqual([{ vault: A, cursor: '0:1' }]);
+    source.before = () => undefined;
+    from = source.queries.length;
+    store.focus(B);
+    expect((await settled(store, B)).loaded).toBe(40);
+    expect(source.queries.slice(from)).toEqual([{ vault: B }]);
+  });
+
   it('shows a failed look and asks nothing more', async () => {
     const source = world({ [A]: 120 });
     const { store } = await open(source, A);

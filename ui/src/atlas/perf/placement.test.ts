@@ -69,6 +69,8 @@ describe('the two layouts', () => {
     const production = arrival(overview, VAULT, pages, productionPlaces);
     expect(production.steps).toBe(2);
     expect(production.notes).toBe(600);
+    // The last page's notes were never drawn before a later page.
+    expect(production.drawnBefore).toBe(400);
     expect(production.movedAtLeastOnce).toBeGreaterThan(300);
     expect(production.worstStep?.moved).toBeGreaterThan(150);
     const stable = arrival(overview, VAULT, pages, stablePlaces);
@@ -116,6 +118,7 @@ describe('the two layouts', () => {
     expect(arrival(overview, VAULT, pages.slice(0, 1), stablePlaces)).toMatchObject({
       steps: 0,
       notes: 200,
+      drawnBefore: 0,
       worstStep: null,
     });
   });

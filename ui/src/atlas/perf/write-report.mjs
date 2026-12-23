@@ -9,9 +9,9 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-import { format } from 'prettier';
+import { format, resolveConfig } from 'prettier';
 
-import { here, loadModules, UI } from './harness.mjs';
+import { here, loadModules } from './harness.mjs';
 
 const argv = process.argv.slice(2);
 const option = (name, fallback) => {
@@ -32,8 +32,14 @@ try {
 } finally {
   await modules.close();
 }
-// As `npm run lint` wants it.
-text = await format(text, { parser: 'markdown', filepath: join(UI, 'RESULTS.md') });
+// Formatted as `npm run lint` wants the report beside this script, with the
+// repository's own options, wherever this copy is written.
+const styled = join(here, 'RESULTS.md');
+text = await format(text, {
+  ...(await resolveConfig(styled)),
+  parser: 'markdown',
+  filepath: styled,
+});
 
 if (argv.includes('--check')) {
   if (readFileSync(out, 'utf8') !== text) {

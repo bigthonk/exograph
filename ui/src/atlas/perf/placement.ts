@@ -99,6 +99,8 @@ export interface Arrival {
   steps: number;
   /** Notes placed by the last page. */
   notes: number;
+  /** Notes placed before the last page: those a later page could move. */
+  drawnBefore: number;
   /** Notes that were somewhere else after an earlier page than after the last. */
   movedAtLeastOnce: number;
   /** The step that moved the most notes. */
@@ -121,10 +123,12 @@ export function arrival(
   let worstStep: Displacement | null = null;
   let before: Map<string, Place> | null = null;
   let steps = 0;
+  let drawnBefore = 0;
   for (let n = 1; n <= pages.length; n++) {
     const after = layout(overview, mergePages(vault, pages.slice(0, n), cap), memory);
     if (before) {
       steps += 1;
+      drawnBefore = before.size;
       const step = displacement(before, after);
       if (!worstStep || step.moved > worstStep.moved) worstStep = step;
       for (const [key, was] of before) {
@@ -134,5 +138,11 @@ export function arrival(
     }
     before = after;
   }
-  return { steps, notes: before?.size ?? 0, movedAtLeastOnce: moved.size, worstStep };
+  return {
+    steps,
+    notes: before?.size ?? 0,
+    drawnBefore,
+    movedAtLeastOnce: moved.size,
+    worstStep,
+  };
 }

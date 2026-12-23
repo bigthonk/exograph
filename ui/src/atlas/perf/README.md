@@ -59,11 +59,13 @@ the page is the production build it embeds, and the browser is headless Chromium
 - **p50 and p95** are by nearest rank (`stats.ts`), so each is a sample that was
   measured; with fewer than 20 samples the p95 is the slowest.
 - A **frame** counts when the engine planned and painted it. While the camera moves the
-  engine often only moves its last picture; such a frame draws nothing new and ends no
-  timing here. The benchmark's page script (`probe` in `bench.mjs`) tells the two apart
+  engine may only move its last picture (it does after a frame whose script took more
+  than 8 ms); such a frame draws nothing new and ends no timing here. The benchmark's page script (`probe` in `bench.mjs`) tells the two apart
   by watching the arrays of the engine's own probe (`?perf`) as the engine fills them,
   and counts the discs a frame painted by counting the disc-sized circles put on a
-  path. It changes nothing the page does, and costs a counter for each disc.
+  path. It changes nothing the page draws. It costs a counter for each disc, one
+  callback in the browser's next frame for each frame of the engine, and an observer of
+  the count of notes held.
 - A timing that ends when the map **settles** ends with the first such frame at or after
   the last thing the step brought: an answer of `/api/graph`, or a change of the count of
   notes the page holds. Times are from the navigation, or from the input.
@@ -71,9 +73,15 @@ the page is the production build it embeds, and the browser is headless Chromium
   notes is not enough: below a zoom of 0.35 the map draws islands only.
 - A **scope switch** ends with the first painted frame that drew what the switch handed
   to the map (the engine's probe counts the updates each frame has drawn) and that came
-  after the last answer. It is given on two clocks: the start of the browser's next
-  frame, which the spec's "100 ms to the next paint" is held against, and the end of the
-  frame's script. The camera's flight to the vault goes on after that frame.
+  after the last answer. It is given on two clocks: when the browser's next frame ran
+  (the clock is read inside that frame), which the spec's "100 ms to the next paint" is
+  held against, and the end of the frame's script. The camera's flight to the vault goes
+  on after that frame.
+- **A frame of the map while the camera moves** is taken from the frame's start to when
+  the browser's next frame ran, so it holds the drawing as well as the script. Only the
+  browser's frames in which the engine ran are counted. The zoom is driven from inside
+  the page with a wheel step on every frame, so a slow frame delays the next; the drag
+  is driven from outside it, about one step in three frames.
 - The **revision** in the report is that of the checkout the benchmark ran from. The
   binary names its version, not its revision, so the report also gives its digest and
   build time, and says whether the page it serves is the build in the checkout's
@@ -88,7 +96,7 @@ the page is the production build it embeds, and the browser is headless Chromium
 | `open`       | Opens `/atlas`: the shell, the vaults as text in the tree, the fit view drawn                                                          |
 | `link`       | Opens a link to a note of the largest vault: its panel shown, the map settled, the requests; then a link to a note past the memory cap |
 | `switch`     | Focuses the largest vault's row in the tree, then the second largest's, again and again                                                |
-| `frames`     | Pans and zooms inside each level of detail: the engine's own frame clock and the browser's frame intervals                             |
+| `frames`     | Pans and zooms inside each level of detail: the engine's own frame clock, and each of its frames to the browser's next                 |
 | `profile`    | The read-only rendering profile (below)                                                                                                |
 | `prototype`  | Opens the prototype on the same vault                                                                                                  |
 | `write`      | New notes written by an assistant's persistent MCP session: the write, the listing before and after, the open page, both layouts       |
@@ -119,7 +127,8 @@ untouched, and changes three things around them:
   date. The page looks for changes on a timer, with one request while nothing has
   changed and a vault of more than one page is held, and merges what it finds into what
   is shown. After a `429` or `503` every request of the page waits for as long as the
-  answer asked.
+  answer asked, those already queued for their turn too. A vault whose listing failed
+  is not tried again by the timer: it waits for the person, as in production.
 - **Stable layout** (`stable-layout.ts`). A note's place comes from its own path and its
   folder's capacity, not from its rank, so pages arriving and notes being written move
   no note that is drawn. A reload gives one arrangement for one set of notes.
@@ -147,9 +156,19 @@ Its limits, which a production change would have to settle:
   drawn then move, in an open page too: the report gives the figure for one such write.
 - It keeps the memory cap, so it truncates as production does, and says so.
 - Its way to learn that something changed is the oldest cursor it keeps, asked again,
-  which costs the server a page. A vault that fits one page leaves no cursor: it is
-  listed again on every look unless a newer cursor of another vault vouches for it. A
-  revision of each vault in the overview would say the same for less.
+  which costs the server a page. A vault that fits one page leaves no cursor. While a
+  larger vault is held, its cursor vouches for the small vaults listed after it was
+  issued; one listed before it is listed once more. With no larger vault held, every
+  look lists the small vaults again. A revision of each vault in the overview would say
+  the same for less.
+- What its timer costs under a stream of writes is not measured: the concurrent scenario
+  runs the prototype with the timer off. Each look then finds its cursor expired and
+  reads the overview and every held vault again.
+- A folder gets room for at least eight notes, while the island's ground is sized for
+  the vault's notes. A vault of many small top folders (200 notes in 200 folders, say)
+  therefore has far more places than its ground was sized for, and its discs are drawn
+  closer than their own width. The seeded root has four or five folders to a vault and
+  does not show this; a test in `stable-layout.test.ts` holds the figure.
 - It has no filters, time scrubber, note panel or tree; its list stands in for the tree.
 
 ## What a production change would take

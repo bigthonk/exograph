@@ -224,11 +224,6 @@ export class ProgressiveStore {
   /** One GET /api/graph, never more than MAX_IN_FLIGHT at once (design spec 8.1). */
   private async ask(query: GraphQuery): Promise<Graph> {
     const signal = this.signal();
-    // While the server asked to be left alone, every request waits, as in the
-    // production store: a listing under way and a vault just focused alike.
-    for (let wait = this.holdUntil - Date.now(); wait > 0; wait = this.holdUntil - Date.now()) {
-      await pause(wait, signal);
-    }
     if (this.inFlight >= MAX_IN_FLIGHT) {
       // The request that ends hands its place on.
       await new Promise<void>((go) => this.waiting.push(go));
@@ -240,6 +235,12 @@ export class ProgressiveStore {
       this.inFlight += 1;
     }
     try {
+      // While the server asked to be left alone, every request waits, as in the
+      // production store: one just made, and one that was queued for its turn when the
+      // server asked. It waits with its turn taken, so those behind it wait too.
+      for (let wait = this.holdUntil - Date.now(); wait > 0; wait = this.holdUntil - Date.now()) {
+        await pause(wait, signal);
+      }
       return await this.source.graph(query, { signal });
     } catch (error) {
       if (
@@ -314,8 +315,9 @@ export class ProgressiveStore {
   /**
    * Looks for changes, and lists again behind the notes shown each held vault that may
    * have changed: all of them with `all`, or when a readable note has changed since the
-   * oldest listing that left a cursor; otherwise those listed before it, and any whose
-   * last listing failed.
+   * oldest listing that left a cursor; otherwise those listed before it, and any that
+   * kept changing while it was listed. Without `all`, a vault whose listing failed is
+   * left as it is.
    */
   async refresh(all = false): Promise<void> {
     // Not while the server asked to be left alone, and not twice at once: a look that
@@ -337,9 +339,16 @@ export class ProgressiveStore {
     const looked = all ? 'changed' : await this.unchangedSince(held());
     // The question itself failed: nothing more is asked, and what is shown stays.
     if (looked === 'failed') return;
+    // A vault whose listing failed waits for the person, as in production: `focus`, or
+    // a look asked for with `all`. The timer's look does not try it again.
+    const failed = (id: string) => this.snapshot.vaults.get(id)?.status === 'error';
     if (looked === 'changed') {
       if (!(await this.load())) return;
-      await Promise.all(held().map((id) => this.list(id)));
+      await Promise.all(
+        held()
+          .filter((id) => all || !failed(id))
+          .map((id) => this.list(id)),
+      );
       return;
     }
     // The server answers and nothing has changed: a failed look's error is over.
@@ -349,12 +358,9 @@ export class ProgressiveStore {
       const made = this.listed.get(id);
       // A listing is as old as its cursor, or with no cursor as its question.
       const from = made?.issued ?? made?.asked;
-      return (
-        from === undefined ||
-        from < looked.since ||
-        state?.status === 'error' ||
-        state?.stale === true
-      );
+      // One that kept changing is tried again.
+      if (failed(id)) return false;
+      return from === undefined || from < looked.since || state?.stale === true;
     });
     if (again.length === 0) return;
     // A vault listed again may have a new count: the overview is read with it.

@@ -227,7 +227,9 @@ export function Prototype({ api, readable, initialVault, pollSeconds }: Prototyp
       </header>
       <p role="status" className="border-b border-line bg-surface px-4 py-2 text-sm text-fg">
         {snapshot.error
-          ? `The vaults could not be listed: ${snapshot.error.message}`
+          ? overview
+            ? `Looking for changes failed, so what is shown may be out of date: ${snapshot.error.message}`
+            : `The vaults could not be listed: ${snapshot.error.message}`
           : !overview
             ? 'Listing the vaults you can read.'
             : focused === null

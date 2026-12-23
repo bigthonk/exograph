@@ -116,6 +116,7 @@ function size(notes: number, scale: number, patch: Partial<Scenarios> = {}): Siz
             all: stat(1, 1.5),
             crisp: stat(1, 1.5),
             interval: stat(16.7, 16.8),
+            paintedInterval: stat(33.3, 50),
           },
         ],
       },
@@ -147,10 +148,17 @@ function size(notes: number, scale: number, patch: Partial<Scenarios> = {}): Siz
           production: {
             steps: 2,
             notes: 600,
+            drawnBefore: 400,
             movedAtLeastOnce: 399,
             worstStep: { ...still, moved: 396 },
           },
-          prototype: { steps: 2, notes: 600, movedAtLeastOnce: 0, worstStep: still },
+          prototype: {
+            steps: 2,
+            notes: 600,
+            drawnBefore: 400,
+            movedAtLeastOnce: 0,
+            worstStep: still,
+          },
         },
         outgrown: {
           folder: 'runbooks',
@@ -342,7 +350,7 @@ describe('the report', () => {
       '| 1,000 | 150 (3 requests) | 60 (1 request) | 18 / 30 | 2.0 / 3.0 | 5 | 0 | 800 |',
     );
     expect(text).toContain(
-      '| 1,000 | discs | 0.40 to 0.65 | 1,000 | 412 | 1.0 / 1.5 | 17 / 17 | 17 |',
+      '| 1,000 | discs | 0.40 to 0.65 | 1,000 | 412 | 1.0 / 1.5 | 17 / 17 (5) | 33 / 50 (5) | 17 |',
     );
     expect(text).toContain('| 9.0 / 10 | 35 / 43 | 140 / 170 (the overview and 3 pages) |');
     expect(text).toContain(
@@ -363,7 +371,7 @@ describe('the report', () => {
     // The open prototype page's own figures end the write's row.
     expect(text).toContain('| no | 580 | 1,300 ms | 0 of 600 (p95 0.0, most 0.0 px) |');
     expect(text).toContain(
-      '| 1,000 | production | 3 | 399 of 600 | 396 of 600 (p95 0.0, most 0.0 px) |',
+      '| 1,000 | production | 3 | 399 of 400 | 396 of 600 (p95 0.0, most 0.0 px) |',
     );
     expect(text).toContain(
       '| frame planned, painted and drawn by the browser at 0.7 (titles and edges) | 69 (590 drawn) |',
@@ -429,6 +437,7 @@ describe('the report', () => {
             all: stat(1, 2),
             crisp: stat(1, 2),
             interval: stat(16.7, 33.4),
+            paintedInterval: stat(33.3, 50),
           },
           // Within a millisecond of the budget: the display's own rounding, not a missed frame.
           {
@@ -440,13 +449,14 @@ describe('the report', () => {
             all: stat(1, 2),
             crisp: stat(1, 2),
             interval: stat(16.7, 17.6),
+            paintedInterval: stat(16.7, 17.6),
           },
         ],
       },
     });
     expect(regressions(results([janky])).map((r) => r.text)).toEqual([
       "A repeated scope switch, to the browser's next frame: p95 101 ms, over the budget of 100 ms.",
-      'Browser frame interval while moving (discs): p95 33 ms, over the budget of 17 ms.',
+      'A frame of the map while the camera moves (discs): p95 33 ms, over the budget of 17 ms.',
     ]);
   });
 
@@ -471,7 +481,7 @@ describe('the report', () => {
     // Six times ten milliseconds is not a hundred more: too small to count.
     expect(found.some((r) => r.text.startsWith('one write by an assistant'))).toBe(false);
     // The frame interval did not change with the size.
-    expect(found.some((r) => r.text.startsWith('frame interval'))).toBe(false);
+    expect(found.some((r) => r.text.startsWith('a frame of the map'))).toBe(false);
   });
 
   it('lists what got slower than an older run of the same size', () => {
@@ -569,7 +579,10 @@ describe('the report', () => {
     expect(lines[0]).not.toContain('not in paging');
     // Only what the panel waited for, and both pages from the same moment.
     expect(lines[1]).toContain('110 of 500 ms (22%) over 4 requests at 1,000 notes');
-    expect(lines[2]).toContain('70 ms against 90 ms at 1,000 notes');
+    // The fixture's first discs come before its listing is whole.
+    expect(lines[2]).toContain(
+      '70 ms against 90 ms at 1,000 notes (its listing was whole 130 ms later)',
+    );
     expect(lines[3]).toContain(
       'the first page after a write took 72 ms against 35 ms before, and answers were as quick as before 2,400 ms after the write',
     );
@@ -577,10 +590,14 @@ describe('the report', () => {
       'at 1,000 notes 9 complete, 6 restarted of 15 loads (without the writer: 15 complete)',
     );
     expect(lines[5]).toContain(
-      "one new note moved 104 of 600 drawn notes in the production layout (0 of 600 in the open prototype page, 5 in the prototype's layout after a reload), and drawing page by page would have moved 399 of 600 (prototype: 0)",
+      "one new note moved 104 of 600 drawn notes in the production layout (0 of 600 in the open prototype page, 5 in the prototype's layout after a reload), and drawing page by page would have moved 399 of the 400 drawn before the last page (prototype: 0)",
     );
     expect(lines[6]).toContain(
       "with 590 of 600 held notes in view on a 1,000-note root, 1.4 ms on the engine's clock and 69 ms once the browser has drawn it",
+    );
+    // Each size's one level ran five frames and painted them all.
+    expect(lines[6]).toContain(
+      'in the drives of the frame table it painted 10 of 10 frames afresh.',
     );
     expect(
       bottlenecks(
@@ -642,7 +659,7 @@ describe('the report', () => {
   it('compares the same measures between sizes and runs', () => {
     const found = measures(size(1000, 1).scenarios);
     expect(found.get('Atlas opened cold: fit view drawn')).toBe(430);
-    expect(found.get('frame interval while moving, discs')).toBe(16.8);
+    expect(found.get('a frame of the map while moving, discs')).toBe(16.8);
     expect(found.get('first focus of the largest vault (measured once)')).toBe(150);
     expect(found.get('first page of a listing after a write (measured once)')).toBe(72);
     expect(found.get('scope switch, repeated')).toBe(30);

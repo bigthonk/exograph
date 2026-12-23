@@ -114,7 +114,12 @@ export interface Scenarios {
       held: number;
       all: Stat;
       crisp: Stat;
+      /**
+       * From a frame's start to the browser's next frame: of every frame the engine ran
+       * in the drive, and of those it planned and painted.
+       */
       interval: Stat;
+      paintedInterval: Stat;
     }>;
   };
   write?: Failed & {
@@ -309,7 +314,7 @@ export function measures(scenarios: Scenarios): Map<string, number> {
   put('prototype opened cold: first notes painted', scenarios.prototype?.cold?.firstNotes);
   put('prototype opened cold: whole listing held', scenarios.prototype?.cold?.allNotes);
   for (const level of scenarios.frames?.levels ?? []) {
-    put(`frame interval while moving, ${level.label}`, level.interval);
+    put(`a frame of the map while moving, ${level.label}`, level.interval);
   }
   return found;
 }
@@ -360,7 +365,7 @@ export function regressions(results: Results, baseline?: Results): Regression[] 
     );
     for (const level of scenarios.frames?.levels ?? []) {
       budget(
-        `Browser frame interval while moving (${level.label})`,
+        `A frame of the map while the camera moves (${level.label})`,
         level.interval,
         BUDGETS.frame,
         FRAME_SLACK,
@@ -509,9 +514,14 @@ export function bottlenecks(results: Results): string[] {
   }
   const first = each((size) => {
     const production = size.scenarios.link?.cold?.drawnAfterText;
-    const prototype = size.scenarios.prototype?.cold?.drawnAfterText;
-    if (!production || !prototype) return null;
-    return `${ms(prototype.p50)} ms against ${ms(production.p50)} ms at ${int(size.notes)} notes`;
+    const times = size.scenarios.prototype?.cold;
+    if (!production || !times?.drawnAfterText) return null;
+    // Whether the prototype's first discs came before its listing was whole.
+    const early =
+      times.firstNotes && times.allNotes && times.firstNotes.p50 < times.allNotes.p50
+        ? `its listing was whole ${ms(times.allNotes.p50 - times.firstNotes.p50)} ms later`
+        : 'its listing was already whole, so this shows a shorter flight and not progressive drawing';
+    return `${ms(times.drawnAfterText.p50)} ms against ${ms(production.p50)} ms at ${int(size.notes)} notes (${early})`;
   });
   if (first) {
     lines.push(
@@ -547,7 +557,7 @@ export function bottlenecks(results: Results): string[] {
     const arrival = size.scenarios.write?.pageByPage;
     if (!first || !arrival) return null;
     const open = size.scenarios.write?.prototype?.moved;
-    return `at ${int(size.notes)} notes one new note moved ${int(first.production.moved)} of ${int(first.production.compared)} drawn notes in the production layout (${open ? `${int(open.moved)} of ${int(open.compared)} in the open prototype page, ` : ''}${int(first.prototypeReloaded.moved)} in the prototype's layout after a reload), and drawing page by page would have moved ${int(arrival.production.movedAtLeastOnce)} of ${int(arrival.production.notes)} (prototype: ${int(arrival.prototype.movedAtLeastOnce)})`;
+    return `at ${int(size.notes)} notes one new note moved ${int(first.production.moved)} of ${int(first.production.compared)} drawn notes in the production layout (${open ? `${int(open.moved)} of ${int(open.compared)} in the open prototype page, ` : ''}${int(first.prototypeReloaded.moved)} in the prototype's layout after a reload), and drawing page by page would have moved ${int(arrival.production.movedAtLeastOnce)} of the ${int(arrival.production.drawnBefore)} drawn before the last page (prototype: ${int(arrival.prototype.movedAtLeastOnce)})`;
   });
   if (moved) {
     lines.push(
@@ -568,8 +578,22 @@ export function bottlenecks(results: Results): string[] {
     return `with ${int(drawn.out)} of ${int(held)} held notes in view on a ${int(size.notes)}-note root, ${ms(recorded.ms)} ms on the engine's clock and ${ms(drawn.ms)} ms once the browser has drawn it`;
   });
   if (raster) {
+    // The engine keeps a picture to move while the camera moves only after a frame
+    // whose script took more than 8 ms (engine.ts, SLOW_FRAME_MS).
+    let ran = 0;
+    let painted = 0;
+    for (const size of sizes) {
+      for (const level of size.scenarios.frames?.levels ?? []) {
+        ran += level.interval?.n ?? 0;
+        painted += level.paintedInterval?.n ?? 0;
+      }
+    }
+    const reuse =
+      ran > 0
+        ? ` The engine goes by the same clock when it decides whether to move its last picture instead of painting while the camera moves (it does after a frame whose script took more than 8 ms): in the drives of the frame table it painted ${int(painted)} of ${int(ran)} frames afresh.`
+        : '';
     lines.push(
-      `- **The engine's frame clock stops before the browser draws.** One frame with titles and edges, the camera on the middle of the island: ${raster}. The frame probe (\`?perf\`) therefore reads far under what such a frame costs; the intervals between the browser's own frames, in the frame table, hold the drawing too. This browser draws in software, so a machine with a GPU will draw faster.`,
+      `- **The engine's frame clock stops before the browser draws.** One frame with titles and edges, the camera on the middle of the island: ${raster}. The frame probe (\`?perf\`) therefore reads far under what such a frame costs; the frame table's times to the browser's next frame hold the drawing too.${reuse} This browser draws in software, so a machine with a GPU will draw faster.`,
     );
   }
   return lines;
@@ -666,6 +690,12 @@ function opening(results: Results): string[] {
     'The fit view: every vault as an island, no notes asked for.',
     '',
     ...table(['Notes', 'State', 'Shell painted', 'Vaults listed as text', 'Map drawn'], rows),
+    ...(rows.length
+      ? [
+          "“Map drawn” is the end of the script of the first frame the map painted with the vaults, the engine's clock. The two columns before it are times after the browser's paint, a later clock, so it can read lower than they do.",
+          '',
+        ]
+      : []),
     "A link to a note (`/atlas?vault=…&note=…`): the vault's notes are listed, the map flies to the note, its panel opens. With the note framed the map then lists the other vaults in view, until it settles; the requests and bytes are those of the whole load, as the median of the samples with their range when they differ. “Note panel shown” is a time after the browser's paint; “Map settled” is the end of a frame's script, an earlier clock, so on a root where nothing else is listed it can read lower than the panel.",
     '',
     ...table(
@@ -748,7 +778,8 @@ function frames(results: Results): string[] {
         int(level.held),
         int(level.discs),
         pair(level.all),
-        pair(level.interval),
+        `${pair(level.interval)} (${String(level.interval?.n ?? 0)})`,
+        `${pair(level.paintedInterval)} (${String(level.paintedInterval?.n ?? 0)})`,
         ms(level.interval?.max),
       ]);
     }
@@ -756,7 +787,7 @@ function frames(results: Results): string[] {
   return [
     '## Frames while the camera moves',
     '',
-    `Dragging and wheel-zooming at each level of detail. Each level starts from the fit view, wheeled to a zoom that leaves room inside the level; the camera is dragged there and back, then zoomed by a factor of 1.62 and back (outwards at the fit view), and the run fails if it leaves the level. The column gives the zooms it went between, and the most discs one frame painted. The engine's clock is the production probe (\`?perf\`): the time the frame's script took. The interval is the time between two of the browser's own frames while the camera was driven, which also holds the drawing; the budget is ${String(BUDGETS.frame)} ms, and a p95 within ${String(FRAME_SLACK)} ms of it is not listed as over.`,
+    `Dragging and zooming at each level of detail. Each level starts from the fit view, wheeled to a zoom that leaves room inside the level (the first level stays as far out as the camera goes, or at 0.20 on a small world). The camera is dragged there and back, then zoomed in by a factor of 1.62 and back out with a wheel step on every frame, so that a slow frame delays the next; the run fails if the zoom leaves the level. The Zoom column gives the zooms it went between, and the next the most discs one frame painted. The engine's clock is the production probe (\`?perf\`): the time the frame's script took. A frame's whole cost is taken from its start to the start of the browser's next frame, which holds the drawing too, for every frame the engine ran in the drive (browser frames in which the map did nothing are not counted) and for those it planned and painted; the number of frames is in brackets. The engine moves its last picture instead of painting only after a frame whose script took more than 8 ms; where no frame did, the two columns hold the same frames. The budget is ${String(BUDGETS.frame)} ms on every frame the engine ran, and a p95 within ${String(FRAME_SLACK)} ms of it is not listed as over. The drag is driven from outside the page, about one step in three frames.`,
     '',
     ...table(
       [
@@ -766,7 +797,8 @@ function frames(results: Results): string[] {
         'Notes held',
         'Most discs in a frame',
         "Engine's clock",
-        'Frame interval',
+        'A frame, to the next (frames)',
+        'A painted frame, to the next (frames)',
         'Longest',
       ],
       rows,
@@ -821,7 +853,7 @@ function writing(results: Results): string[] {
         int(size.notes),
         name,
         String(arrival.steps + 1),
-        `${int(arrival.movedAtLeastOnce)} of ${int(arrival.notes)}`,
+        `${int(arrival.movedAtLeastOnce)} of ${int(arrival.drawnBefore)}`,
         arrival.worstStep ? moves(arrival.worstStep) : 'none',
       ]);
     }
@@ -857,7 +889,7 @@ function writing(results: Results): string[] {
       ],
       rows,
     ),
-    "Where the notes that were drawn before the write are once it is drawn: how many moved more than half a pixel, and how far. These two columns are computed from the server's listings before and after the write with each page's own layout code, not read from a page: the production page shows a write only after a reload, and a reloaded prototype starts with no memory of where its notes were.",
+    "Where the notes that were drawn before the write are once it is drawn: how many moved more than half a pixel, and how far. These two columns are computed from the server's listings before and after the write with each page's own layout code, not read from a page: the production page shows a write only after a reload, and a reloaded prototype starts with no memory of where its notes were. Each row is one write. The note that sorts last went to the vault's last folder. What the production layout moves for such a note depends on where its one new place falls: in another folder's part of the island it moves the folders after that one, as a note that sorts last in an earlier folder does.",
     '',
     ...table(
       [
@@ -868,10 +900,16 @@ function writing(results: Results): string[] {
       ],
       layout,
     ),
-    "What drawing the listing page by page does to notes already drawn, in each layout, from the listing's own pages (the production page does not draw page by page; this is why).",
+    "What drawing the listing page by page does to notes already drawn, in each layout, from the listing's own pages (the production page does not draw page by page; this is why). The notes of the last page are not counted: nothing came after them.",
     '',
     ...table(
-      ['Notes', 'Layout', 'Pages', 'Notes moved at least once', 'The page that moved the most'],
+      [
+        'Notes',
+        'Layout',
+        'Pages',
+        'Notes moved at least once, of those drawn before the last page',
+        'The page that moved the most',
+      ],
       arrivals,
     ),
     "The stable layout's limit: a folder that outgrows the room kept for it is laid out again, and its island with it. The benchmark writes to the folder nearest that point until it is past it. Computed from the listings before and after with the prototype's layout code, as a page left open (with its memory of where its notes were).",
