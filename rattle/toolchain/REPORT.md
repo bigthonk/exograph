@@ -292,7 +292,7 @@ each. `proof_report_test.py` loads both and compares the text.
 - `runs/interrupted.json`, `runs/interrupted.txt`: the same command, interrupted with
   Ctrl-C (SIGINT) while Bazel was building.
 
-Both were made on 2026-12-23 at Exograph `d0486b4b5b5b977aff0b498d3848a2b0dc2f2755` and
+Both were made on 2026-12-23 at Exograph `4f40143b6fbfeb9ef06aa9037da1209b5ab2a722` and
 Rattle `3237c1496bb7566637d2bacf51c67d8c984d4e56`, with Bazel 9.3.1 on x86-64 Linux and the
 compiler `f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0`, by
 
@@ -313,19 +313,19 @@ actions of every kind and does not say which of them were proofs.
 | Verdict | `passed with exceptions` | `incomplete` |
 | Exit code of `run` | 4 | 3 |
 | Bazel's exit code | 0 | 8 |
-| Targets built | 522 of 522 | 512 of 522; 10 `not run` |
-| Tests | 74 `passed` | 7 `passed`, 67 `not run` |
+| Targets built | 522 of 522 | 465 of 522; 57 `not run` |
+| Tests | 74 `passed` | 8 `passed`, 66 `not run` |
 
 The complete run is not all clear for the reasons given above: eight harnesses with proving
 off and four crates that leave test modules unproved. The interrupted run was stopped a few
-seconds in, when 7 tests had passed: the disk cache held most of what Bazel had to build,
-so only ten targets were still unbuilt. Every target Bazel had not finished is in it as
+seconds in, when 8 tests had passed: the disk cache held most of what Bazel had to build,
+so 57 targets were still unbuilt. Every target Bazel had not finished is in it as
 `not run`, and what had finished keeps its result:
 
 ```console
 $ python3 toolchain/proof_report.py cite toolchain/runs/interrupted.json //rt/crates/exo_hash:exo_hash_rt //rust/crates/exograph:exograph
-report sha256:2afdb50a37fa9f51ad3894cb3c0348b2c2f0577220675e7f4f136031931ea9c3 (interrupted, incomplete)
-exograph d0486b4b5b5b977aff0b498d3848a2b0dc2f2755, rattle 3237c1496bb7566637d2bacf51c67d8c984d4e56
+report sha256:d7a543b45b49a1c2c60177e75747978ddbf34ff37a28bb7350493f6538279df4 (interrupted, incomplete)
+exograph 4f40143b6fbfeb9ef06aa9037da1209b5ab2a722, rattle 3237c1496bb7566637d2bacf51c67d8c984d4e56
 //rt/crates/exo_hash:exo_hash_rt: proved
 //rust/crates/exograph:exograph: not run
 ```
