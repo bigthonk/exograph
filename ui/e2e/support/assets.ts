@@ -1,9 +1,16 @@
 // Whether a server serves the built UI whole: its page, and each file the page names.
 
-/** The files a page names in a `src` or `href`, in any quoting, as absolute URLs. */
+/** The files a page names in a `src`, `href` or `srcset`, in any quoting, as absolute URLs. */
 export function filesOf(html: string, page: string): string[] {
   const values = [...html.matchAll(/\s(?:src|href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi)];
-  return [...new Set(values.map((m) => new URL(m[1] ?? m[2] ?? m[3] ?? '', page).href))];
+  const sets = [...html.matchAll(/\ssrcset\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)];
+  const names = [
+    ...values.map((m) => m[1] ?? m[2] ?? m[3] ?? ''),
+    ...sets.flatMap((m) =>
+      (m[1] ?? m[2] ?? '').split(',').map((s) => s.trim().split(/\s+/)[0] ?? ''),
+    ),
+  ];
+  return [...new Set(names.map((name) => new URL(name, page).href))];
 }
 
 /** Fails unless `origin` serves the built page, and every file it names from itself. */
@@ -23,7 +30,7 @@ export async function expectBuiltUi(origin: string): Promise<void> {
   for (const file of files) {
     const { origin: from, pathname } = new URL(file);
     if (from !== origin) throw new Error(`the page of the UI names a file of ${from}`);
-    const answer = await fetch(file);
+    const answer = await fetch(file, { redirect: 'error' });
     // A path the server does not know can be answered with the page itself.
     const type = answer.headers.get('content-type') ?? '';
     const size = (await answer.arrayBuffer()).byteLength;

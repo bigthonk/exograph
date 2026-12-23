@@ -175,7 +175,7 @@
     },
     {
       "file": "permissions.e2e.ts",
-      "title": "a person who cannot read a vault sees nothing of it › hosted: bob signs in with his own credential and is shown only his vaults",
+      "title": "a person who cannot read a vault sees nothing of it › bob signs in with his own token and is shown only his vaults",
       "areas": ["sign-in", "access"]
     },
     {

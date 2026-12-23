@@ -61,8 +61,11 @@ The runner exits 0 only when every journey passed. It fails, and says why, when:
 
 - **`scenarios`**: tests in `tests/` that run the binary as a process. Each runs by
   itself, and gets in `EXOGRAPH_UI_TEST_BIN` a launcher that notes its start and becomes
-  the binary. A test that never starts it ran some other program, and counts as not run.
-- **`omissions`**: what a target is known to lack, why, and the issues that track it. An
+  the binary. The binary cargo builds for the tests is replaced by one that only notes its
+  start: a scenario that runs it, or never runs the given one, counts as not run.
+- **`omissions`**: what a target is known to lack, why, and the issues that track it.
+  `browser` and `process` cover every such check that could not run, never one that ran
+  and failed; a list of names covers those checks however they ended. An
   omission is removed when its journeys pass; the runner fails until it is.
 - **`missing`**: journeys nobody has written, and the test that covers each meanwhile.
 

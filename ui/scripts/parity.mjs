@@ -44,8 +44,8 @@ import {
 const UI = join(dirname(fileURLToPath(import.meta.url)), '..');
 const REPO = resolve(UI, '..');
 const OUT = join(REPO, 'target', 'ui-parity');
-/** What the checks and the original are built from: a report on them names a commit. */
-const SOURCES = ['Cargo.toml', 'Cargo.lock', 'src', 'tests', 'docs/contract', 'ui'];
+/** What the checks and both programs are built from: a report on them names a commit. */
+const SOURCES = ['Cargo.toml', 'Cargo.lock', 'src', 'tests', 'docs/contract', 'ui', 'rattle/rust'];
 
 /** @param {string} message @returns {never} */
 function fail(message) {
@@ -96,23 +96,32 @@ if (opts.revision !== undefined) {
   }
 }
 
+/**
+ * The executables `cargo <args>` builds, as cargo names them.
+ * @param {string[]} args @param {Record<string, string>} [env]
+ */
+function cargoBuilt(args, env = {}) {
+  const said = execFileSync('cargo', [...args, '--message-format=json-render-diagnostics'], {
+    cwd: REPO,
+    encoding: 'utf8',
+    env: { ...process.env, ...env },
+    stdio: ['ignore', 'pipe', 'inherit'],
+    maxBuffer: 1 << 28,
+  });
+  return said
+    .split('\n')
+    .filter((l) => l.startsWith('{'))
+    .map((l) => JSON.parse(l))
+    .filter((m) => m.reason === 'compiler-artifact' && m.executable);
+}
+
 /** The original, built from HEAD here: the path cargo says it wrote. */
 function buildOriginal() {
   // It carries no commit of its own: it is known by being built from a clean checkout.
   if (!harnessClean) fail('--original needs a checkout without uncommitted changes');
   execFileSync('npm', ['run', 'build'], { cwd: UI, stdio: ['ignore', 2, 2] });
   const args = ['build', '--release', '--locked', '--features', 'ui', '--bin', 'exograph'];
-  const said = execFileSync('cargo', [...args, '--message-format=json-render-diagnostics'], {
-    cwd: REPO,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'inherit'],
-    maxBuffer: 1 << 28,
-  });
-  const built = said
-    .split('\n')
-    .filter((l) => l.startsWith('{'))
-    .map((l) => JSON.parse(l))
-    .find((m) => m.reason === 'compiler-artifact' && m.executable && m.target.name === 'exograph');
+  const built = cargoBuilt(args).find((m) => m.target.name === 'exograph');
   return built ? String(built.executable) : fail('cargo names no executable it built');
 }
 
@@ -163,17 +172,44 @@ const matrix = JSON.parse(readFileSync(join(UI, 'e2e', 'parity.json'), 'utf8'));
 /** @type {Map<string, import('./parity/judge.mjs').Outcome>} */
 const outcomes = new Map();
 
-// Each scenario runs alone, given a launcher that notes that it was started and becomes
-// the binary: the note is the evidence that the scenario ran it.
+// The scenarios are built in this run's folder. The binary under test goes to them as a
+// launcher that notes its start, and cargo's own binary, which a test may run instead,
+// becomes a program that only notes that. So the notes say what each scenario ran.
 const starts = join(RUN, 'starts');
 const launcher = join(RUN, 'launcher');
-writeFileSync(launcher, '#!/bin/sh\necho start >> "$PARITY_STARTS"\nexec "$PARITY_BINARY" "$@"\n', {
-  mode: 0o755,
-});
+const note = (/** @type {string} */ which, /** @type {string} */ then) =>
+  `#!/bin/sh\necho ${which} >> "$PARITY_STARTS"\n${then}\n`;
+writeFileSync(launcher, note('given', 'exec "$PARITY_BINARY" "$@"'), { mode: 0o755 });
+/** @type {Map<string, string>} */
+const programs = new Map();
+if (matrix.scenarios.length > 0) {
+  console.error('parity: building the process scenarios');
+  const tests = [...new Set(matrix.scenarios.map((s) => s.test))].flatMap((t) => ['--test', t]);
+  const target = join(RUN, 'cargo');
+  try {
+    const built = cargoBuilt(['test', '--no-run', '--locked', ...tests], {
+      CARGO_TARGET_DIR: target,
+      CARGO_INCREMENTAL: '0',
+      CARGO_PROFILE_DEV_DEBUG: '0',
+    });
+    for (const m of built) {
+      if (m.target.kind.includes('test')) programs.set(m.target.name, m.executable);
+      // Removed first: cargo links it to another file it keeps.
+      else if (m.target.kind.includes('bin') && !m.profile.test) {
+        rmSync(m.executable);
+        writeFileSync(m.executable, note('other', 'exit 97'), { mode: 0o755 });
+      }
+    }
+  } catch {
+    problems.push('the process scenarios do not build');
+  }
+}
 for (const { test, name } of matrix.scenarios) {
+  const program = programs.get(test);
+  if (program === undefined) continue;
   console.error(`parity: tests/${test}.rs: ${name}`);
   writeFileSync(starts, '');
-  const done = spawnSync('cargo', ['test', '--locked', '--test', test, '--', '--exact', name], {
+  const done = spawnSync(program, ['--exact', name], {
     cwd: REPO,
     encoding: 'utf8',
     env: {
@@ -184,10 +220,11 @@ for (const { test, name } of matrix.scenarios) {
     },
     maxBuffer: 1 << 28,
   });
-  const outcome = scenarioOutcome(name, done, readFileSync(starts, 'utf8').length);
-  if (outcome.status !== 'passed') console.error(done.stdout, done.stderr);
+  const outcome = scenarioOutcome(name, done, readFileSync(starts, 'utf8').split('\n'));
+  if (outcome.status === 'failed') console.error(done.stdout, done.stderr);
   outcomes.set(`process ${scenarioKey(test, name)}`, outcome);
 }
+rmSync(join(RUN, 'cargo'), { recursive: true, force: true });
 
 console.error('parity: the browser journeys, local and hosted');
 /** @type {NodeJS.ProcessEnv} */

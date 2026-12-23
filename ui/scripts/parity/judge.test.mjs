@@ -55,6 +55,9 @@ describe('the evidence in a binary', () => {
     expect(tripleOf(elf(183, null))).toBe('aarch64-unknown-linux-musl');
     const still = Buffer.concat([elf(62, null), Buffer.from('glibc.malloc.arena_max')]);
     expect(tripleOf(still)).toBe('x86_64-unknown-linux-gnu');
+    // What a program says of its loader goes before any text it holds.
+    const text = Buffer.concat([elf(62, '/lib/ld-musl-x86_64.so.1'), Buffer.from('glibc.malloc.')]);
+    expect(tripleOf(text)).toBe('x86_64-unknown-linux-musl');
     const mac = Buffer.alloc(64);
     mac.writeUInt32LE(0xfeedfacf, 0);
     mac.writeUInt32LE(0x0100000c, 4);
@@ -117,6 +120,20 @@ describe('the verdict', () => {
     outcomes.set(`process ${scenarioKey('ui_x', 'works')}`, { status: 'failed' });
     expect(passes(judge(known, target, outcomes, []), true)).toBe(false);
     expect(judge(known, target, allPass(), []).problems).toHaveLength(1);
+  });
+
+  it('excuses by a blanket omission what could not run, not what ran and failed', () => {
+    const all = {
+      targets: [target],
+      journeys: /** @type {const} */ ('browser'),
+      why: 'x',
+      issues: [1],
+    };
+    const outcomes = allPass().set(`local ${key}`, { status: 'failed' });
+    outcomes.delete(`hosted ${key}`);
+    const verdict = judge({ ...matrix, omissions: [all] }, target, outcomes, []);
+    expect(verdict.failed.map((i) => i.how)).toEqual(['local']);
+    expect(verdict.omitted.map((i) => i.how)).toEqual(['hosted']);
   });
 
   it('never passes a run in which nothing passed, whatever is omitted', () => {
@@ -213,14 +230,19 @@ describe('the reports it reads', () => {
     expect(read.outcomes.size).toBe(0);
   });
 
-  it('counts a scenario only when it started the binary it was given', () => {
-    const ran = (/** @type {number} */ status, /** @type {string} */ stdout, starts = 1) =>
-      scenarioOutcome('a', { status, stdout }, starts).status;
+  it('counts a scenario only when it started the binary it was given, and no other', () => {
+    const ran = (
+      /** @type {number} */ status,
+      /** @type {string} */ stdout,
+      /** @type {string[]} */ starts = ['given', ''],
+    ) => scenarioOutcome('a', { status, stdout }, starts).status;
     expect(ran(0, 'running 1 test\ntest a ... ok\n')).toBe('passed');
-    expect(ran(0, 'test a ... ok\n', 0)).toBe('not run');
+    expect(ran(0, 'test a ... ok\n', [''])).toBe('not run');
+    expect(ran(0, 'test a ... ok\n', ['given', 'other', ''])).toBe('not run');
+    expect(ran(101, 'test a ... FAILED\n', ['other', ''])).toBe('not run');
     expect(ran(101, 'test a ... FAILED\n')).toBe('failed');
     expect(ran(101, 'test a ... ok\n')).toBe('failed');
-    expect(ran(0, 'running 0 tests\n')).toBe('not run');
+    expect(ran(0, 'running 0 tests\n')).toBe('failed');
   });
 
   it('reports an end of Playwright that no journey explains', () => {
@@ -250,6 +272,11 @@ describe('the reports it reads', () => {
       'goto http://127.0.0.1:1/atlas#token=<redacted> failed',
     );
     expect(clean('exgui_12ab at file:///x/y and ~/z')).toBe('<redacted> at <path> and <path>');
+    expect(clean('error:/Users/example/private/file.rs')).toBe('error:<path>');
+    expect(clean("open '/Users/example/My Files/a b.rs' failed")).toBe('open <path> failed');
+    expect(clean("goto '/atlas?vault=org' and /api/read")).toBe(
+      "goto '/atlas?vault=org' and /api/read",
+    );
     expect(clean('lacks an asset of its own page: /assets/a.js')).toContain('/assets/a.js');
   });
 });

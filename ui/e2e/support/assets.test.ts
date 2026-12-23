@@ -35,6 +35,21 @@ describe('the built UI', () => {
     ]);
   });
 
+  it('names every image of a srcset, and follows no redirect', async () => {
+    const html = `${PAGE}<img srcset="/a.png 1x, /b.png 2x">`;
+    expect(filesOf(html, `${ORIGIN}/`).slice(3)).toEqual([`${ORIGIN}/a.png`, `${ORIGIN}/b.png`]);
+    serve(['/app.js', '/app.css', '/icon.svg', '/a.png'], html);
+    await expect(expectBuiltUi(ORIGIN)).rejects.toThrow('own page: /b.png');
+    const redirects: unknown[] = [];
+    const answer = globalThis.fetch as (url: string) => Promise<Response>;
+    vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+      if (new URL(url).pathname !== '/') redirects.push(init?.redirect);
+      return answer(url);
+    });
+    await expect(expectBuiltUi(ORIGIN)).rejects.toThrow();
+    expect(new Set(redirects)).toEqual(new Set(['error']));
+  });
+
   it('is whole only when each of them is served', async () => {
     serve(['/app.js', '/app.css', '/icon.svg']);
     await expect(expectBuiltUi(ORIGIN)).resolves.toBeUndefined();

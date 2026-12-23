@@ -47,16 +47,17 @@ export function tripleOf(bytes) {
   if (bytes.readUInt32BE(0) === 0x7f454c46 && bytes[4] === 2 && bytes[5] === 1) {
     const arch = { 62: 'x86_64', 183: 'aarch64' }[bytes.readUInt16LE(18)];
     if (!arch) return null;
-    // A glibc build asks for its loader by name, or, linked statically, holds the names
-    // of glibc's own settings. The released musl builds are static and have neither.
-    let libc = bytes.includes('glibc.malloc.') ? 'gnu' : 'musl';
+    // A program that asks for a loader names its libc by it. A static one, as the released
+    // musl builds are, is glibc's if it holds the names of glibc's own settings.
+    let libc = '';
     const at = Number(bytes.readBigUInt64LE(32));
     for (let i = 0; i < bytes.readUInt16LE(56); i++) {
       const header = at + i * bytes.readUInt16LE(54);
       if (header + 56 > bytes.length || bytes.readUInt32LE(header) !== 3) continue;
       const offset = Number(bytes.readBigUInt64LE(header + 8));
-      if (bytes.toString('latin1', offset, offset + 64).includes('ld-linux')) libc = 'gnu';
+      libc = bytes.toString('latin1', offset, offset + 64).includes('ld-linux') ? 'gnu' : 'musl';
     }
+    libc ||= bytes.includes('glibc.malloc.') ? 'gnu' : 'musl';
     return `${arch}-unknown-linux-${libc}`;
   }
   if (bytes.readUInt32LE(0) === 0xfeedfacf) {
@@ -106,10 +107,11 @@ export function readPlaywright(report) {
 }
 
 /**
- * The outcome of one test run by itself with `cargo test -- --exact`, given a program
- * that notes each start. A pass that never started the program says nothing about it.
+ * The outcome of one test that a test program ran by itself (`--exact`), by the programs
+ * the test started: `given`, the binary under test, or `other`, the one cargo built. A
+ * test that started another, or none, says nothing about the binary under test.
  * @param {string} name @param {{ status: number | null, stdout: string }} done
- * @param {number} starts
+ * @param {string[]} starts
  * @returns {Outcome}
  */
 export function scenarioOutcome(name, done, starts) {
@@ -117,9 +119,12 @@ export function scenarioOutcome(name, done, starts) {
     .split('\n')
     .find((l) => l.startsWith(`test ${name} ... `))
     ?.slice(`test ${name} ... `.length);
-  if (result === undefined) return { status: 'not run', reason: 'cargo test did not run it' };
-  if (starts === 0) {
-    return { status: 'not run', reason: 'it does not run the binary in EXOGRAPH_UI_TEST_BIN' };
+  if (result === undefined) {
+    return { status: 'failed', reason: `the test did not run (status ${done.status})` };
+  }
+  if (!starts.includes('given') || starts.includes('other')) {
+    const reason = 'it does not run only the binary in EXOGRAPH_UI_TEST_BIN';
+    return { status: 'not run', reason };
   }
   return { status: result === 'ok' && done.status === 0 ? 'passed' : 'failed' };
 }
@@ -136,6 +141,10 @@ export function playwrightEnd(end, items) {
     `Playwright ended with ${end.signal ?? `status ${end.status}`}, not explained by a journey`,
   ];
 }
+
+/** Whether a path is one the UI's server answers. */
+const isUi = (/** @type {string} */ path) =>
+  /^\/(api|assets|mcp|atlas|search|inspect|activity|review|status)\b/.test(path);
 
 /**
  * The first line of a message, as a report may hold it: no colours, credentials or file
@@ -155,10 +164,12 @@ export function clean(text) {
     .replace(/token=[^\s"'&]+/gi, 'token=<redacted>')
     .replace(/\b(bearer|basic)\s+[^\s"']+/gi, '$1 <redacted>')
     .replace(/\bexg(ui)?_\w+/g, '<redacted>')
-    .replace(/file:\/\/[^\s"']+/g, '<path>')
-    .replace(
-      /(?<![\w:/.<>-])[/~](?!(?:api|assets|mcp|atlas|search|inspect|activity|review|status)\b)[^\s"'`:,;)]+/g,
-      '<path>',
+    // A path in quotes may hold spaces; any other ends at one. A URL is no path.
+    .replace(/(["'`])(?:file:\/\/)?[/~](?!\w+\1)[^"'`]*\1/g, (all) =>
+      isUi(all.slice(1)) ? all : '<path>',
+    )
+    .replace(/(https?:\/\/[^\s"'`]+)|(?<![\w<>.-])(?:file:\/\/)?[/~][^\s"'`,;)]+/g, (all, url) =>
+      url || isUi(all) ? all : '<path>',
     );
   return out.length > 300 ? `${out.slice(0, 300)}…` : out;
 }
@@ -187,7 +198,8 @@ export function judge(matrix, target, outcomes, problems) {
     const outcome = outcomes.get(`${how} ${key}`) ?? { status: 'not run' };
     const omission = omissions.find((o) =>
       typeof o.journeys === 'string'
-        ? (o.journeys === 'process') === (how === 'process')
+        ? // Excuses what could not run, never a journey that ran and failed.
+          outcome.status === 'not run' && (o.journeys === 'process') === (how === 'process')
         : o.journeys.includes(key),
     );
     items.push({

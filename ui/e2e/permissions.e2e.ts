@@ -12,7 +12,7 @@
 
 import type { Page } from '@playwright/test';
 
-import { type UiServer, StdioAgent, call, issue, startHosted } from './support/exograph.ts';
+import { type UiServer, StdioAgent, call } from './support/exograph.ts';
 import { ALICE_SECRETS, AI_LINES } from './support/vaults.ts';
 import { expect, open, recordApi, test } from './support/test.ts';
 
@@ -171,35 +171,26 @@ test.describe('a person who cannot read a vault sees nothing of it', () => {
     expect(JSON.stringify((await world.alice.get('review')).body)).toContain(AI_LINES.vendor);
   });
 
-  test('hosted: bob signs in with his own credential and is shown only his vaults', async ({
-    page,
-    world,
-  }) => {
-    const hosted = await startHosted(world.root);
-    try {
-      const token = issue(world.root, 'person:bob');
-      const seen = recordApi(page);
-      await page.goto(`${hosted.origin}/atlas`);
-      const field = page.getByRole('textbox');
-      await field.fill(token);
-      await field.press('Enter');
-      await expect(page.getByRole('heading', { level: 1, name: 'Atlas' })).toBeVisible();
-      await expect(page.getByRole('treeitem', { name: /^team\/finance/ })).toBeVisible();
-      await walkEveryView(page);
-      const answers = await seen.answers();
-      expect(answers.filter((a) => a.body !== '').length).toBeGreaterThan(5);
-      for (const { url, body } of answers) expectNoSecret(body, `hosted answer ${url}`);
-      // A wrong token is refused and says so; the field stays, and nothing is shown.
-      const other = await page.context().newPage();
-      await other.goto(`${hosted.origin}/atlas`);
-      await other.getByRole('textbox').fill('exg_000000000000_00');
-      await other.getByRole('textbox').press('Enter');
-      await expect(other.getByRole('alert')).toBeVisible();
-      await expect(other.getByRole('textbox')).toBeVisible();
-      await expect(other.getByRole('tree')).toHaveCount(0);
-      await other.close();
-    } finally {
-      await hosted.stop();
-    }
+  test('bob signs in with his own token and is shown only his vaults', async ({ page, world }) => {
+    const seen = recordApi(page);
+    await page.goto(`${world.bob.origin}/atlas`);
+    const field = page.getByRole('textbox');
+    await field.fill(world.bob.token);
+    await field.press('Enter');
+    await expect(page.getByRole('heading', { level: 1, name: 'Atlas' })).toBeVisible();
+    await expect(page.getByRole('treeitem', { name: /^team\/finance/ })).toBeVisible();
+    await walkEveryView(page);
+    const answers = await seen.answers();
+    expect(answers.filter((a) => a.body !== '').length).toBeGreaterThan(5);
+    for (const { url, body } of answers) expectNoSecret(body, `answer after sign-in ${url}`);
+    // A wrong token is refused and says so; the field stays, and nothing is shown.
+    const other = await page.context().newPage();
+    await other.goto(`${world.bob.origin}/atlas`);
+    await other.getByRole('textbox').fill('exg_000000000000_00');
+    await other.getByRole('textbox').press('Enter');
+    await expect(other.getByRole('alert')).toBeVisible();
+    await expect(other.getByRole('textbox')).toBeVisible();
+    await expect(other.getByRole('tree')).toHaveCount(0);
+    await other.close();
   });
 });
