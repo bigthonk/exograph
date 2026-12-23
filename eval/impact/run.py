@@ -93,6 +93,12 @@ def sync(binary, root):
                    stdout=subprocess.DEVNULL)
 
 
+def snapshot(root):
+    vaults = root / "vaults"
+    return {p.relative_to(vaults): sha256(p.read_bytes()).hexdigest()
+            for p in vaults.rglob("*.md")}
+
+
 def seed(binary, root):
     (root / "exograph.toml").write_text(
         'schema = 2\norganisation = "example"\n[people.alex]\nteams = []\n')
@@ -231,12 +237,16 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         seed(args.binary, root)
+        original = snapshot(root)
         with session(args.binary, root) as server:
             first = evaluate(server, root, True)
+        check("notes after first walk", snapshot(root), original)
         shutil.rmtree(root / "index")
         sync(args.binary, root)
+        check("notes after rebuild", snapshot(root), original)
         with session(args.binary, root) as server:
             check("rebuild", evaluate(server, root, False), first)
+        check("notes after second walk", snapshot(root), original)
     print("PASS: same paths after rebuild. Review candidates only. No decisions invalidated.")
 
 
