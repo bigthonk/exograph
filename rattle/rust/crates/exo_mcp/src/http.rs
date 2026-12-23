@@ -196,7 +196,8 @@ struct Passing {
 }
 
 /// One request in flight, from when it is handled; gives its place back when dropped.
-/// The stream that answers a request holds it until its end is written.
+/// The stream that answers a request holds it until its end is written, but for the one
+/// that answers `initialize`.
 struct InFlight {
     gate: Arc<Gate>,
     is_call: bool,
@@ -631,7 +632,8 @@ impl<H: Host> Hosted<H> {
     }
 
     /// Stops as the reference does: refuse new requests, wait for the calls in flight
-    /// for [`CALLS_GRACE`], then end the accept loop. True when every call finished.
+    /// for [`CALLS_GRACE`], then end the accept loop. True when every request counted
+    /// was over in time.
     pub fn shutdown(&self, stopper: &exo_http::Stopper) -> bool {
         self.shutdown_within(stopper, CALLS_GRACE)
     }

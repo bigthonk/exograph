@@ -145,9 +145,10 @@ impl Log for StderrLog {
 /// is made by `main` and handed in. See NOTES.md, "Signals".
 pub trait Shutdown: Send + 'static {
     /// Starts to listen, before the server starts any work a stop must clean up: what
-    /// asks from now on is told by [`Shutdown::wait`] instead of ending the process. An
-    /// HTTP server calls it once; no other command does, so that a signal ends them on
-    /// the spot. Nothing to do by default.
+    /// asks from now on is told by [`Shutdown::wait`] instead of ending the process.
+    /// [`serve_http`] calls it, once; [`HttpServer::run`] does not, so whoever calls that
+    /// one calls this first. No other command does, so that a signal ends them on the
+    /// spot. Nothing to do by default.
     fn listen(&mut self) -> Result<()> {
         Ok(())
     }

@@ -673,15 +673,21 @@ fn a_stop_waits_for_the_answers_and_lets_no_request_in_behind_it() {
 /// request is waited for too, but no line calls it a tool call.
 #[test]
 fn a_stop_leaves_a_call_that_outlasts_the_grace() {
-    for (method, said) in [
-        ("tools/call", &["waiting up to 0 seconds for 1 running tool call(s) to finish", "1 tool call(s) still running"][..]),
-        ("tools/list", &[][..]),
-    ] {
+    let lines = &["waiting up to 0 seconds for 1 running tool call(s) to finish", "1 tool call(s) still running"][..];
+    for (method, said) in [("tools/call", lines), ("tools/list", &[][..]), ("server/discover", &[][..])] {
         let fixture = fixture();
         let session = fixture.open();
         let auth = fixture.auth();
-        let headers = [("Authorization", auth.as_str()), ACCEPT, JSON, ("Mcp-Session-Id", session.as_str())];
-        let body = format!(r#"{{"jsonrpc":"2.0","id":2,"method":"{method}","params":{{"name":"status","arguments":{{}}}}}}"#);
+        let mut headers = vec![("Authorization", auth.as_str()), ACCEPT, JSON];
+        let mut body = format!(r#"{{"jsonrpc":"2.0","id":2,"method":"{method}","params":{{"name":"status","arguments":{{}}}}}}"#);
+        if method == "server/discover" {
+            // One that stands alone, outside any session.
+            body = format!(r#"{{"jsonrpc":"2.0","id":2,"method":"{method}","params":{{{}}}}}"#, super::session::META_2026);
+            headers.push(("MCP-Protocol-Version", "2026-07-28"));
+            headers.push(("Mcp-Method", method));
+        } else {
+            headers.push(("Mcp-Session-Id", session.as_str()));
+        }
         let bytes = request_bytes("POST", "/mcp", &headers, body.as_bytes());
         let (request, _) = exo_http::parse::parse_request(&bytes, Limits::standard(), usize::MAX).unwrap().unwrap();
         let Admission::Accept { ticket, .. } = fixture.hosted.admit(&request.head, peer()) else { panic!("{method}") };
