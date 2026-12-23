@@ -4,7 +4,7 @@
 // until asked for. Everything here is a field of the line's record or an answer of `links`
 // and `read`: it gives no reasons, because the record holds none.
 
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode, type RefObject } from 'react';
 import { Link as RouterLink } from 'react-router';
 
 import type { NoteLoc, ObsLine } from '../api/generated';
@@ -42,12 +42,15 @@ function StandingNote({
   asOf,
   now,
   startOf,
+  heading,
 }: {
   line: ObsLine;
   raw: string | undefined;
   asOf: string | undefined;
   now: string;
   startOf: ((loc: NoteLoc) => string | undefined) | undefined;
+  /** The panel's heading: it keeps the focus when following the link removes the link. */
+  heading: RefObject<HTMLHeadingElement | null>;
 }) {
   const { state, text } = standing(line, asOf?.slice(0, 10) ?? now, { raw, startOf });
   // One replacement has one place to go; several are listed under Replacement.
@@ -63,7 +66,11 @@ function StandingNote({
       {replacement ? (
         <>
           {' '}
-          <RouterLink to={inspectLineHref(replacement, asOf)} className={LINK}>
+          <RouterLink
+            to={inspectLineHref(replacement, asOf)}
+            className={LINK}
+            onClick={() => heading.current?.focus()}
+          >
             {text.startsWith('Replaced on')
               ? 'Open the line that replaced it'
               : 'Open the newer line'}
@@ -97,10 +104,13 @@ export function WhyPanel({
   /** What can be done about the line: Correct or Supersede, and Endorse. */
   actions?: ReactNode;
 }) {
+  const heading = useRef<HTMLHeadingElement>(null);
   return (
     <div className="flex flex-col gap-6">
       <header className="flex flex-col gap-3">
-        <h2 className="text-lg break-words text-fg">{headline(line, viewer)}</h2>
+        <h2 ref={heading} tabIndex={-1} className="text-lg break-words text-fg">
+          {headline(line, viewer)}
+        </h2>
         <blockquote className="border-l-2 border-line-control pl-3">
           {raw === undefined ? (
             <p className="text-md text-fg-muted italic">The text of this line was not read.</p>
@@ -115,7 +125,14 @@ export function WhyPanel({
           <ProvenanceChip provenance={line.provenance} />
         </div>
         <p className="text-md text-fg-muted">{meaning(line, viewer)}</p>
-        <StandingNote line={line} raw={raw} asOf={asOf} now={now} startOf={startOf} />
+        <StandingNote
+          line={line}
+          raw={raw}
+          asOf={asOf}
+          now={now}
+          startOf={startOf}
+          heading={heading}
+        />
         {actions}
       </header>
       <LineagePanel line={line} raw={raw} asOf={asOf} viewer={viewer} />

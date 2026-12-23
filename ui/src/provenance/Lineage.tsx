@@ -43,6 +43,7 @@ import {
   shortOid,
 } from './model';
 import {
+  currentText,
   driftText,
   handedThrough,
   isNamed,
@@ -599,9 +600,7 @@ export function TimeSection({ line, raw }: { line: ObsLine; raw: string | undefi
           </Fact>
         ) : null}
         <Fact term="Current">
-          <span className="tabular-nums">
-            {line.valid ? rangeText(line.valid) : 'no date known'}
-          </span>
+          <span className="tabular-nums">{currentText(line, raw)}</span>
         </Fact>
       </Facts>
     </Section>
@@ -693,7 +692,7 @@ function StepRow({
       )}
       {step.line?.valid ? (
         <span className="text-sm text-fg-muted tabular-nums">
-          Current {rangeText(step.line.valid)}
+          Current {currentText(step.line, step.raw)}
         </span>
       ) : null}
       <span className="text-sm text-fg-muted">

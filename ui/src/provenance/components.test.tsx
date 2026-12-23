@@ -343,8 +343,13 @@ describe('the lineage panel (spec 8.3)', () => {
       ),
     );
     const time = screen.getByRole('region', { name: 'Time' });
-    // Effective and valid agree here.
-    expect(within(time).getAllByText('2026-06-10 until 2026-07-27')).toHaveLength(2);
+    expect(within(time).getByText('Takes effect').nextElementSibling).toHaveTextContent(
+      /^2026-06-10 until 2026-07-27$/,
+    );
+    // The end is the line's own, and a newer line replaces it: that can come sooner.
+    expect(within(time).getByText('Current').nextElementSibling).toHaveTextContent(
+      /^2026-06-10 until 2026-07-27 at the latest: a newer line replaces it$/,
+    );
     expect(within(time).getByText('2026-11-01')).toBeInTheDocument();
   });
 

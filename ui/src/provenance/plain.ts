@@ -174,15 +174,18 @@ export function standing(
       const ended = ownEnd && to && to < started ? ` Its own dates had ended on ${to}.` : '';
       return { state: 'replaced', text: `Replaced on ${started}.${ended}` };
     }
-    // The replacement is in a note not read here, so it may not have started yet.
+    // The replacement is in a note not read here, or has no date: claim none.
     const own = from ? ` This line’s own dates run from ${from}${to ? ` until ${to}` : ''}.` : '';
     return {
       state: 'replaced',
-      text: `A newer line replaces this one, from the date given under Replacement.${own}`,
+      text: `A newer line replaces this one: see Replacement.${own}`,
     };
   }
   const coming = (line.superseded_by?.length ?? 0) > 0;
-  if (!from) return { state: 'undated', text: 'No date says when this became current.' };
+  if (!from) {
+    const later = starts[0] ? ` A newer line replaces it from ${starts[0]}.` : '';
+    return { state: 'undated', text: `No date says when this became current.${later}` };
+  }
   if (day < from) return { state: 'later', text: `Not current yet. It starts on ${from}.` };
   if (to && day >= to) return { state: 'ended', text: `Ended on ${to}.${span}` };
   // The next replacement this note knows the start of, when it comes before the line's own end.
@@ -204,6 +207,25 @@ export function standing(
 /** A date range as words: "2026-06-10 until 2026-07-27", "from 2026-06-10, with no end". */
 export function rangeText(range: { from: string; to?: string | undefined }): string {
   return range.to ? `${range.from} until ${range.to}` : `from ${range.from}, with no end`;
+}
+
+/**
+ * When a line is current, as words, agreeing with `standing`. `valid.to` is the day of the
+ * replacement only when the line has no end of its own (contract 4.2); otherwise a
+ * replacement can come sooner, and an undated one leaves no end at all.
+ */
+export function currentText(
+  line: Pick<ObsLine, 'valid' | 'superseded_by'>,
+  raw: string | undefined,
+): string {
+  const { valid } = line;
+  if (!valid) return 'no date known';
+  if ((line.superseded_by?.length ?? 0) === 0) return rangeText(valid);
+  if (!valid.to) return `from ${valid.from}, until a newer line replaces it`;
+  const ends = raw === undefined || parseLine(raw).effective?.to !== undefined;
+  return ends
+    ? `${valid.from} until ${valid.to} at the latest: a newer line replaces it`
+    : rangeText(valid);
 }
 
 /** Today where the reader is, as a note writes a day. */

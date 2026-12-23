@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { Author } from '../api/generated';
 import {
   currentDay,
+  currentText,
   driftText,
   handedThrough,
   headline,
@@ -112,7 +113,7 @@ describe('whether a line is current', () => {
     });
     // With the text unread, `to` may be the line's own end, so no day is named for it.
     expect(standing(replaced, '2026-12-23').text).toBe(
-      'A newer line replaces this one, from the date given under Replacement. This line’s own dates run from 2026-11-01 until 2026-11-28.',
+      'A newer line replaces this one: see Replacement. This line’s own dates run from 2026-11-01 until 2026-11-28.',
     );
     expect(standing(replaced, '2026-11-10').state).toBe('current');
     // A start the note does give counts all the same, as in the list.
@@ -135,7 +136,7 @@ describe('whether a line is current', () => {
     const { state, text } = standing(replaced, '2026-12-23', { raw });
     expect(state).toBe('replaced');
     expect(text).toBe(
-      'A newer line replaces this one, from the date given under Replacement. This line’s own dates run from 2026-11-01 until 2026-11-28.',
+      'A newer line replaces this one: see Replacement. This line’s own dates run from 2026-11-01 until 2026-11-28.',
     );
     // Before that end, the start of a replacement in another note is not known: no day
     // is claimed, past or to come.
@@ -169,6 +170,28 @@ describe('whether a line is current', () => {
     expect(currentDay(['2026-12-24'], now)).toBe('2026-12-24');
     expect(currentDay(['2026-12-25', '2027-06-01'], now)).toBe('2026-12-23');
     expect(currentDay(['2027-01-01'], new Date(2026, 11, 31))).toBe('2027-01-01');
+  });
+
+  it('gives the days of a replaced line without contradicting its standing', () => {
+    const own = '- [status] @effective[2026-11-01,2026-11-28) Cached #stated';
+    expect(currentText(replaced, '- [fact] x')).toBe('2026-11-01 until 2026-11-28');
+    expect(currentText(replaced, own)).toBe(
+      '2026-11-01 until 2026-11-28 at the latest: a newer line replaces it',
+    );
+    // An undated replacement gives the line no end, and no date to promise.
+    const undated = { valid: { from: '2026-11-01' }, superseded_by: by1 };
+    expect(currentText(undated, '- [fact] x')).toBe(
+      'from 2026-11-01, until a newer line replaces it',
+    );
+    expect(standing(undated, '2026-12-23', { raw: '- [fact] x' }).text).toBe(
+      'A newer line replaces this one: see Replacement. This line’s own dates run from 2026-11-01.',
+    );
+    expect(currentText({ valid: { from: '2026-11-01' } }, undefined)).toBe(
+      'from 2026-11-01, with no end',
+    );
+    expect(
+      standing({ superseded_by: by1 }, '2026-12-23', { startOf: () => '2027-01-01' }).text,
+    ).toBe('No date says when this became current. A newer line replaces it from 2027-01-01.');
   });
 
   it('says when no date is known, when a line starts later, and when it is open', () => {

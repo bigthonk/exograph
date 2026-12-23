@@ -353,6 +353,17 @@ describe('the inspector', () => {
     ).toBeInTheDocument();
   });
 
+  it('keeps the focus in the panel when the link to the replacement is followed', async () => {
+    const user = userEvent.setup();
+    const router = renderApp(server(), `${HREF}&line=d7e2abc9b87a`);
+    await listbox();
+    await user.click(screen.getByRole('link', { name: 'Open the line that replaced it' }));
+    expect(params(router).get('line')).toBe('a1b2c3d4e5f6');
+    const panel = screen.getByRole('complementary', { name: 'Why this line' });
+    expect(panel).toContainElement(document.activeElement as HTMLElement);
+    expect(within(panel).getByRole('heading', { level: 2 })).toHaveFocus();
+  });
+
   it('opens the drawer on the first line clicked, with none selected before', async () => {
     setViewportWidth(900);
     const user = userEvent.setup();
