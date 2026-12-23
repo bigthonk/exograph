@@ -44,6 +44,7 @@ class Corpus(unittest.TestCase):
         with tempfile.TemporaryDirectory() as other:
             more = corpus.build(other, 32)
         self.assertEqual(more[:8], self.pins)
+        self.assertEqual(self.heads[1:], corpus.CHANGED_HEADS)
         self.assertEqual(corpus.digest(more), corpus.DIGESTS[32])
 
     def test_git_agrees_with_what_the_change_is_said_to_do(self):
@@ -69,7 +70,7 @@ class Corpus(unittest.TestCase):
             self.assertIn((True, kind, state), states)
 
     def test_the_change_alters_the_answers_listed_by_hand_and_no_others(self):
-        self.assertEqual(len(corpus.AFFECTED), 19)
+        self.assertEqual(len(corpus.AFFECTED), 21)
         for size in corpus.SIZES:
             pins = self.pins + ["%040x" % i for i in range(8, size)]
             old, new = run.expected(size, pins, 0, pins[3]), run.expected(size, pins, 1, self.heads[1])
@@ -173,28 +174,48 @@ class Report(unittest.TestCase):
         self.assertEqual(run.summary(profiles), "FAIL  (repositories passed: 8, 100; failed: 32)")
 
     def test_what_an_interrupt_kept_from_running_is_missing_too(self):
-        def interrupted(size):
-            raise KeyboardInterrupt
-        profiles = run.run_profiles([8, 32], interrupted)
+        profiles = run.run_profiles([8, 32], lambda size: ({"decisions": 5}, run.INTERRUPTED))
         self.assertEqual([p["status"] for p in profiles], ["failed", "not run", "not run"])
         self.assertEqual([p["reason"] for p in profiles],
                          ["interrupted", "the run ended before it", "not asked for: --sizes 100"])
+        self.assertEqual(profiles[0]["decisions"], 5)
         self.assertTrue(run.summary(profiles).startswith("FAIL"))
 
-    def test_the_report_is_complete_before_anything_ran_and_after_each_size(self):
+    def test_the_report_is_saved_after_each_size(self):
         saved = []
         run.run_profiles([8, 32], lambda size: (MEASURED, None), lambda p: saved.append([x["status"] for x in p]))
-        self.assertEqual(saved, [["not run"] * 3, ["passed", "not run", "not run"], ["passed", "passed", "not run"]])
+        self.assertEqual(saved, [["passed", "not run", "not run"], ["passed", "passed", "not run"]])
+
+    def main(self, temp, script):
+        """Runs run.py with a stand-in for the binary. Returns (exit code, output, statuses, report)."""
+        binary, out = os.path.join(temp, "binary"), os.path.join(temp, "report.json")
+        if script:
+            with open(binary, "w") as f:
+                f.write("#!/bin/sh\n%s\n" % script)
+            os.chmod(binary, 0o755)
+        done = subprocess.run([sys.executable, run.__file__, "--binary", binary, "--sizes", "8", "100",
+                               "--timeout", "1", "--out", out], capture_output=True, text=True, timeout=60)
+        with open(out) as f:
+            text = f.read()
+        return done.returncode, done.stdout, [p["status"] for p in json.loads(text)["profiles"]], text
 
     def test_a_binary_that_does_not_run_leaves_a_report(self):
+        for script in (None, "exit 3", "exec sleep 30"):
+            with tempfile.TemporaryDirectory() as temp:
+                code, output, statuses, text = self.main(temp, script)
+                self.assertEqual((code, statuses), (1, ["failed", "not run", "failed"]))
+                self.assertIn("FAIL  (repositories failed: 8, 100; not run: 32)", output)
+                self.assertNotIn(temp, text)
+
+    def test_saving_touches_no_other_file(self):
         with tempfile.TemporaryDirectory() as temp:
-            out = os.path.join(temp, "report.json")
-            done = subprocess.run([sys.executable, run.__file__, "--binary", os.path.join(temp, "none"), "--sizes", "8",
-                                   "100", "--out", out], capture_output=True, text=True)
-            self.assertEqual(done.returncode, 1)
-            self.assertIn("FAIL  (repositories failed: 8, 100; not run: 32)", done.stdout)
-            with open(out) as f:
-                self.assertEqual([p["status"] for p in json.load(f)["profiles"]], ["failed", "not run", "failed"])
+            for name in ("report.json", "report.json.new", "report.json.tmp"):
+                with open(os.path.join(temp, name), "w") as f:
+                    f.write("an older file")
+            self.main(temp, None)
+            self.assertEqual(sorted(os.listdir(temp)), ["report.json", "report.json.new", "report.json.tmp"])
+            with open(os.path.join(temp, "report.json.new")) as f:
+                self.assertEqual(f.read(), "an older file")
 
 
 if __name__ == "__main__":

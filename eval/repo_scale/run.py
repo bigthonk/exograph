@@ -9,9 +9,9 @@
 Python standard library and git only. No model, no network, no key. Each size is a profile
 of its own, in a root of its own (`corpus.py`):
 
-1. the mirrors are written, and `sync --no-fetch` indexes them, three times from nothing
-   and three times with nothing to do;
-2. every question is asked, and each answer must be what the generator expects;
+1. the mirrors are written, and `sync --no-fetch` indexes them from nothing, three times;
+2. every question is asked each time, and each answer must be what the generator expects;
+   then it syncs three times with nothing to do;
 3. one repository changes. Before the next sync the answers must still be the old ones and
    score as wrong: the control;
 4. it is synced, and changed and synced twice more. After each sync all answers must be
@@ -45,6 +45,7 @@ import corpus  # noqa: E402
 import mcp  # noqa: E402
 
 BINARY = os.path.join(os.path.dirname(os.path.dirname(HERE)), "target", "release", "exograph")
+INTERRUPTED = "interrupted"
 REPEATS = 3         # of each kind of sync, and of starting a server
 # Servers that share the questions whose answers are checked, not timed.
 READERS = min(8, os.cpu_count() or 1)
@@ -85,7 +86,9 @@ def expected(size, pins, revision, head):
         surfaced = [x for x in found if x["drift"] != "none"]
         drifted += len(surfaced)
         out["search for decision %d" % d.number] = ordered([d.loc, d.line_loc(9)])
-        out["note of decision %d" % d.number] = [d.loc, d.text, ordered(found), ordered(surfaced)]
+        out["note of decision %d" % d.number] = [
+            d.loc, d.text, [[d.line_loc(n), ordered(x for x in found if x["line"] == n)] for n in (9, 10)],
+            ordered(surfaced)]
     for i in range(size):
         manifest = code[i]["Cargo.toml"].split("\n")
         for needed in corpus.depends_on(i):
@@ -98,7 +101,13 @@ def expected(size, pins, revision, head):
             for j in {i, *corpus.depends_on(i)}:
                 if "quote_%03d(" % j in line:
                     calls[j].append(place(i, heads[i], "src/api.rs", n, n, "quote_%03d" % i))
+    settles = []
     for i in range(size):
+        line = code[i]["src/api.rs"].split("\n").index("pub fn settle(amount: u64) -> u64 {") + 1
+        settles.append(place(i, heads[i], "src/api.rs", line, line, "settle"))
+        batch = "BATCH_%03d" % i
+        line = next(n for n, text in enumerate(code[i]["src/limits.rs"].split("\n"), 1) if batch in text)
+        out["place of %s" % batch] = [place(i, heads[i], "src/limits.rs", line, line, batch)]
         out["anchors into %s" % corpus.repo_id(i)] = ordered(cited[i])
         out["packages of %s" % corpus.repo_id(i)] = ordered(packages[i])
         out["definition and calls of quote_%03d" % i] = ordered(calls[i])
@@ -106,6 +115,7 @@ def expected(size, pins, revision, head):
             out["definition of %s" % name] = [
                 [name, "function", place(i, heads[i], path, *corpus.span(code[i][path], name), name)]
             ] if path in code[i] else []
+    out["every settle"] = ordered(settles)
     out["status"] = {"role": "reader", "heads": {corpus.repo_id(i): heads[i] for i in range(size)},
                      "notes": len(notes), "lines": 2 * len(notes), "defects": 0, "drifted": drifted}
     return out
@@ -128,7 +138,11 @@ class Answers:
         for i in range(size)[share::READERS]:
             self.repository(i)
         if share == 0:
+            self.given["every settle"] = self.places(EVERY_SETTLE)
             self.status()
+
+    def places(self, args):
+        return ordered(h["loc"] for h in self.pages("search", args, "hits"))
 
     def status(self):
         body = self.call("status", {"verbosity": "detailed"}, keep=False)
@@ -155,11 +169,10 @@ class Answers:
         return items
 
     def decision(self, d):
-        hits = self.pages("search", {"query": "rounding " + d.word}, "hits")
-        self.given["search for decision %d" % d.number] = ordered(h["loc"] for h in hits)
+        self.given["search for decision %d" % d.number] = self.places({"query": "rounding " + d.word})
         body = self.call("read", {"vault": "org", "note": d.path, "verbosity": "detailed"})
         self.given["note of decision %d" % d.number] = [
-            body["loc"], body["text"], ordered(a for line in body["lines"] for a in line["anchors"]),
+            body["loc"], body["text"], [[line["loc"], ordered(line["anchors"])] for line in body["lines"]],
             ordered(body.get("drift", []))]
         for a in d.anchors:
             body = self.call("read", {"anchor": a.url})
@@ -171,11 +184,18 @@ class Answers:
         self.given["anchors into %s" % repo] = ordered(link(e) for e in self.pages("links", anchors_into(i), "edges"))
         self.given["packages of %s" % repo] = ordered(
             [e["name"], e["from"], e["to"]] for e in self.pages("links", {"repo": repo, "kind": ["package"]}, "edges"))
-        self.given["definition and calls of quote_%03d" % i] = ordered(h["loc"] for h in self.pages(
-            "search", {"query": "quote_%03d(" % i, "mode": "literal", "scope": ["code"]}, "hits"))
+        self.given["definition and calls of quote_%03d" % i] = self.places(literal("quote_%03d(" % i))
+        self.given["place of BATCH_%03d" % i] = self.places(literal("BATCH_%03d" % i))
         for name in ("quote_%03d" % i, "legacy_%03d" % i):
             self.given["definition of %s" % name] = ordered(
                 [s["name"], s["kind"], s["loc"]] for s in self.pages("symbol", {"op": "definitions", "name": name}, "symbols"))
+
+
+def literal(text, **more):
+    return dict({"query": text, "mode": "literal", "scope": ["code"]}, **more)
+
+
+EVERY_SETTLE = literal("fn settle(", limit=PAGE)
 
 
 def anchors_into(i):
@@ -306,17 +326,16 @@ class Profile:
             return ordered(h["loc"] for h in body["hits"]) == right["search for decision %d" % d.number]
 
         def finds_name(i, body):
-            line = corpus.files(i)["src/limits.rs"].split("\n").index("pub const BATCH_%03d: u32 = %d;" % (i, 100 + i)) + 1
-            return [(h["loc"]["repo"], h["loc"]["path"], h["loc"]["lines"]) for h in body["hits"]] == [
-                (corpus.repo_id(i), "src/limits.rs", [line, line])]
+            return [h["loc"] for h in body["hits"]] == right["place of BATCH_%03d" % i]
 
         def fills_a_page(_, body):
-            return (len({h["loc"]["repo"] for h in body["hits"]}) == len(body["hits"]) == min(PAGE, self.size)
-                    and all(h["loc"].get("symbol") == "settle" for h in body["hits"])
-                    and body["more"] == (self.size > PAGE))
+            hits = [h["loc"] for h in body["hits"]]
+            return (len(hits) == len({h["repo"] for h in hits}) == min(PAGE, self.size)
+                    and all(h in right["every settle"] for h in hits) and body["more"] == (self.size > PAGE))
 
-        def shows_drift(d, body):
-            return ordered(body.get("drift", [])) == right["note of decision %d" % d.number][3]
+        def is_note(d, body):
+            loc, text, _, surfaced = right["note of decision %d" % d.number]
+            return [body["loc"], body["text"], ordered(body.get("drift", []))] == [loc, text, surfaced]
 
         def sweep():
             total = 0
@@ -338,17 +357,16 @@ class Profile:
             "one decision, in code and notes": sampled(
                 "search", notes, lambda d: {"query": "rounding " + d.word}, finds),
             "a name in one repository": sampled(
-                "search", every, lambda i: {"query": "BATCH_%03d" % i, "mode": "literal", "scope": ["code"]}, finds_name),
+                "search", every, lambda i: literal("BATCH_%03d" % i), finds_name),
             "a name in every repository, first page": sampled(
-                "search", every, lambda i: {"query": "fn settle(", "mode": "literal", "scope": ["code"], "limit": PAGE},
-                fills_a_page),
+                "search", every, lambda i: EVERY_SETTLE, fills_a_page),
         }
         self.measured["drift_ms"] = {
             "how many anchors drifted (status)": sampled(
                 "status", every, lambda i: {}, lambda _, body: body["vault"]["drifted"] == right["status"]["drifted"]),
             "a decision with drifted anchors (read)": sampled(
-                "read", surfaced, lambda d: {"vault": "org", "note": d.path}, shows_drift),
-            "any decision (read)": sampled("read", notes, lambda d: {"vault": "org", "note": d.path}, shows_drift),
+                "read", surfaced, lambda d: {"vault": "org", "note": d.path}, is_note),
+            "any decision (read)": sampled("read", notes, lambda d: {"vault": "org", "note": d.path}, is_note),
             "anchors into the changed repository (links)": sampled(
                 "links", [changed], anchors_into,
                 lambda i, body: ordered(map(link, body["edges"])) == right["anchors into %s" % corpus.repo_id(i)]),
@@ -361,10 +379,11 @@ class Profile:
         for _ in range(REPEATS):
             start = time.perf_counter()
             with self.serving() as server:
-                self.timed(server, "search", {"query": "rounding " + corpus.codename(corpus.CHANGED)},
-                           lambda body: ordered(h["loc"] for h in body["hits"])
-                           == right["search for decision %d" % corpus.CHANGED])
-                took.append(round(1000 * (time.perf_counter() - start), 1))
+                ready = 1000 * (time.perf_counter() - start)
+                answered, _ = self.timed(server, "search", {"query": "rounding " + corpus.codename(corpus.CHANGED)},
+                                         lambda body: ordered(h["loc"] for h in body["hits"])
+                                         == right["search for decision %d" % corpus.CHANGED])
+            took.append(round(ready + answered, 1))
         self.measured["new_server_to_first_search_ms"] = took
 
     def sizes(self, when):
@@ -382,19 +401,23 @@ class Profile:
         if corpus.digest(pins) != corpus.DIGESTS[self.size]:
             raise Failed("the generated commits are not those of corpus.DIGESTS: %s" % corpus.digest(pins))
 
+        # Each index is judged before anything can mend it: another sync, or its deletion.
+        old = expected(self.size, pins, 0, pins[corpus.CHANGED])
         for n in range(REPEATS):
             if n:
                 self.delete_index()
             self.sync("first", everything)
-        self.sizes("after the first sync")
+            if not n:
+                self.sizes("after the first sync")
+            self.judge("after first sync %d" % (n + 1), self.ask(pins)[0], old)
         for _ in range(REPEATS):
             self.sync("nothing changed", {})
-        old = expected(self.size, pins, 0, pins[corpus.CHANGED])
-        self.judge("before any change", self.ask(pins)[0], old)
 
         heads = list(pins)
         for revision in range(1, REPEATS + 1):
             heads[corpus.CHANGED] = corpus.change(self.root, revision, heads)
+            if heads[corpus.CHANGED] != corpus.CHANGED_HEADS[revision - 1]:
+                raise Failed("change %d is not the commit of corpus.CHANGED_HEADS" % revision)
             right = expected(self.size, pins, revision, heads[corpus.CHANGED])
             if revision == 1:
                 # The control: the index is a commit behind, and the score must say so.
@@ -425,27 +448,27 @@ class Profile:
 
 # ---- the report ----
 
+def planned(sizes):
+    """The report before anything ran: every size is missing."""
+    return [{"repositories": size, "status": "not run",
+             "reason": "the run ended before it" if size in sizes else "not asked for: --sizes %d" % size}
+            for size in corpus.SIZES]
+
+
 def run_profiles(sizes, run, save=lambda profiles: None):
     """One entry for each size there is. `run(size)` returns (measured, what failed or None).
-    `save` gets all entries before the first run and after each, so that a run which is
-    killed leaves a report of what is missing."""
-    out = [{"repositories": size, "status": "not run",
-            "reason": "the run ended before it" if size in sizes else "not asked for: --sizes %d" % size}
-           for size in corpus.SIZES]
-    save(out)
+    `save` gets all entries after each run, so that one which is killed leaves a report of
+    what is missing."""
+    out = planned(sizes)
     for n, size in enumerate(corpus.SIZES):
         if size not in sizes:
             continue
-        stop = False
-        try:
-            measured, why = run(size)
-        except KeyboardInterrupt:
-            measured, why, stop = {}, "interrupted", True
+        measured, why = run(size)
         out[n] = dict({"repositories": size, "status": "failed" if why else "passed"}, **measured)
         if why:
             out[n]["reason"] = why
         save(out)
-        if stop:
+        if why == INTERRUPTED:
             break
     return out
 
@@ -503,15 +526,6 @@ def main():
     args = parser.parse_args()
     binary = os.path.abspath(args.binary)
     out = os.path.abspath(args.out) if args.out else None
-    broken = None
-    try:
-        version = subprocess.run([binary, "--version"], capture_output=True, text=True, check=True).stdout.strip()
-        with open(binary, "rb") as f:
-            digest = hashlib.sha256(f.read()).hexdigest()
-        print("%s, sha256 %s" % (version, digest[:12]), flush=True)
-    except (OSError, subprocess.SubprocessError) as e:
-        version = digest = None
-        broken = "the binary does not run: %s" % e
     if args.keep:
         work = os.path.abspath(args.keep)
         os.makedirs(work)
@@ -520,16 +534,32 @@ def main():
     clean = corpus.environment(work)
     os.environ.clear()
     os.environ.update(clean)
-    report = {"binary": {"version": version, "sha256": digest, "revision": args.revision},
+    report = {"binary": {"version": None, "sha256": None, "revision": args.revision},
               "machine": {"system": platform.system(), "arch": platform.machine(), "cpus": os.cpu_count(),
                           "load_average_before": [round(x, 1) for x in os.getloadavg()]}}
 
     def save(profiles):
         if out:
-            with open(out + ".new", "w") as f:
+            with tempfile.NamedTemporaryFile("w", dir=os.path.dirname(out), delete=False) as f:
                 json.dump(dict(report, profiles=profiles), f, indent=1)
                 f.write("\n")
-            os.replace(out + ".new", out)
+            os.replace(f.name, out)
+
+    def told(e):
+        """What went wrong, without the paths of this machine."""
+        return ("%s: %s" % (type(e).__name__, e)).replace(work, "<work>").replace(binary, "<binary>")
+
+    save(planned(args.sizes))
+    broken = None
+    try:
+        version = subprocess.run([binary, "--version"], capture_output=True, text=True, check=True,
+                                 timeout=args.timeout).stdout.strip()
+        with open(binary, "rb") as f:
+            digest = hashlib.sha256(f.read()).hexdigest()
+        report["binary"].update(version=version, sha256=digest)
+        print("%s, sha256 %s" % (version, digest[:12]), flush=True)
+    except (OSError, subprocess.SubprocessError) as e:
+        broken = "the binary does not run: " + told(e)
 
     def run(size):
         if broken:
@@ -540,8 +570,10 @@ def main():
         start = time.perf_counter()
         try:
             profile.run()
+        except KeyboardInterrupt:
+            why = INTERRUPTED
         except Exception as e:
-            why = "%s: %s" % (type(e).__name__, e)
+            why = told(e)
         measured = dict(profile.measured, questions=profile.questions, seconds=round(time.perf_counter() - start, 1))
         print("%4d repositories: %s, %d answers checked in %.0f s" % (
             size, "failed: " + why if why else "passed", profile.questions, measured["seconds"]), flush=True)

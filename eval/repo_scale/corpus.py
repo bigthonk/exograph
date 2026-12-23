@@ -25,6 +25,12 @@ DIGESTS = {
     32: "5f70ed46018008a54f0d5af121e49a11e494b3c81333d437c2e476c1892e63d4",
     100: "d89c3b8c6381c99fce4dc7c5b58c6e52399b207b4ef06b07e3fb8aa18e4222a0",
 }
+# The commits of the three changes. They are the same at every size too.
+CHANGED_HEADS = [
+    "6bb454f30bf278c84aeac7d6872e5f4fb7dfa666",
+    "136bcf480fb275e9fdb9013d19976824f6c03e25",
+    "d3c518a34bf65d1d10b3580edc0ce5b54ce19cf5",
+]
 CHANGED = 3             # cited by decisions 3, 4, 6 and 7, so by four at every size
 FIRST_DECISION = 3      # from here on, the three services of a decision are three
 PARTS = 6
@@ -39,7 +45,8 @@ CALLER = ["--as", "person:alex"]
 # The questions of `run.expected` whose right answer the first change alters, by hand and at
 # every size: what names svc-003 or its commit, and nothing else.
 AFFECTED = sorted(
-    ["status", "anchors into example.test/scale/svc-003", "definition of quote_003", "definition of legacy_003"]
+    ["status", "anchors into example.test/scale/svc-003", "definition of quote_003", "definition of legacy_003",
+     "place of BATCH_003", "every settle"]
     + ["note of decision %d" % i for i in (3, 4, 6, 7)]
     + ["packages of example.test/scale/svc-%03d" % i for i in (0, 1, 2, 3, 4, 6, 7)]
     + ["definition and calls of quote_%03d" % i for i in (0, 1, 2, 3)])
