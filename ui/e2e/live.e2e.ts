@@ -18,7 +18,7 @@ import {
   issue,
   makeFixtureRoot,
   removeRoot,
-  startHosted,
+  startForAgent,
   startUi,
 } from './support/exograph.ts';
 import { needs } from './support/features.ts';
@@ -125,8 +125,8 @@ test.describe('live agent activity', () => {
 
   test('an HTTP agent’s calls show in the trace drawer within 500ms', async ({ page, world }) => {
     const token = issue(world.root, 'agent:alice-assistant');
-    const hosted = await startHosted(world.root);
-    const agent = new HttpAgent(hosted.origin, token);
+    const server = await startForAgent(world.root, world.alice);
+    const agent = new HttpAgent(server.origin, token);
     const timings: string[] = [];
     try {
       await agent.initialize();
@@ -144,7 +144,7 @@ test.describe('live agent activity', () => {
         expect(seen - finished).toBeLessThan(BUDGET_MS);
       }
     } finally {
-      await hosted.stop();
+      await server.stop();
       test.info().annotations.push({ type: 'latency (http)', description: timings.join('; ') });
     }
   });
@@ -156,14 +156,14 @@ test.describe('live agent activity', () => {
     // Anyone with a token can call /api/<tool>: the server marks those calls via ui, and
     // only the viewer's own are hidden until "Show my own calls" (spec 8.6).
     const token = issue(world.root, 'agent:alice-assistant');
-    const hosted = await startHosted(world.root);
+    const server = await startForAgent(world.root, world.alice);
     try {
       await open(page, world.alice, '/atlas');
       await connected(page);
       const agents = `apiagentmarker${Date.now()}`;
       const own = `apiownmarker${Date.now()}`;
       await watchDrawer(page, [agents, own]);
-      const response = await fetch(`${hosted.origin}/api/search`, {
+      const response = await fetch(`${server.origin}/api/search`, {
         method: 'POST',
         headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
         body: JSON.stringify({ query: agents, scope: ['notes'] }),
@@ -179,14 +179,14 @@ test.describe('live agent activity', () => {
       await page.getByRole('checkbox', { name: 'Show my own calls' }).check();
       await seenAt(page, own);
     } finally {
-      await hosted.stop();
+      await server.stop();
     }
   });
 
   test('watching does not slow MCP calls, over stdio or HTTP', async ({ page, world }) => {
     const token = issue(world.root, 'agent:alice-assistant');
-    const hosted = await startHosted(world.root);
-    const http = new HttpAgent(hosted.origin, token);
+    const server = await startForAgent(world.root, world.alice);
+    const http = new HttpAgent(server.origin, token);
     const agents: Array<{ name: string; call: (query: string) => Promise<unknown> }> = [
       { name: 'HTTP', call: (query) => http.call('search', { query, scope: ['notes'] }) },
     ];
@@ -261,7 +261,7 @@ test.describe('live agent activity', () => {
       }
     } finally {
       await stdio?.stop();
-      await hosted.stop();
+      await server.stop();
       test.info().annotations.push({ type: 'MCP call time', description: notes.join('; ') });
     }
   });

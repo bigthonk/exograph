@@ -316,6 +316,18 @@ export async function startHosted(root: string): Promise<Server> {
   return server;
 }
 
+/**
+ * The HTTP server an agent calls while `viewer` watches: hosted, the one that serves the
+ * viewer; locally one of its own, on the same root.
+ */
+export async function startForAgent(
+  root: string,
+  viewer: UiServer,
+): Promise<{ origin: string; stop(): Promise<void> }> {
+  if (mode === 'hosted') return { origin: viewer.origin, stop: () => Promise.resolve() };
+  return startHosted(root);
+}
+
 /** One MCP call over streamable HTTP, with a bearer credential; resolves on its answer. */
 export class HttpAgent {
   readonly origin: string;

@@ -74,7 +74,7 @@ The runner exits 0 only when every journey passed. It fails, and says why, when:
 - a suite does not say which tests it holds: all its checks fail, and the others still run;
 - the matrix is out of date: it lacks a test that a suite holds, names one that none holds
   or a `mode` other than `local` or `hosted`, or has an omission that is over;
-- the checkout has uncommitted changes, or Playwright ended in a way no journey explains.
+- the checkout has uncommitted changes or changed during the run, or Playwright ended in a way no journey explains.
 
 ## The matrix
 

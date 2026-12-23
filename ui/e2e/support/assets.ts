@@ -13,6 +13,17 @@ export function filesOf(html: string, page: string): string[] {
   return [...new Set(names.map((name) => new URL(name, page).href))];
 }
 
+/** The type each kind of file is served as. Any other answer is not that file. */
+const TYPES: Record<string, string> = {
+  css: 'text/css',
+  ico: 'image/x-icon',
+  js: 'text/javascript',
+  png: 'image/png',
+  svg: 'image/svg+xml',
+  webmanifest: 'application/manifest+json',
+  woff2: 'font/woff2',
+};
+
 /** Fails unless `origin` serves the built page, and every file it names from itself. */
 export async function expectBuiltUi(origin: string): Promise<void> {
   const page = await fetch(`${origin}/`, { redirect: 'error' });
@@ -31,10 +42,12 @@ export async function expectBuiltUi(origin: string): Promise<void> {
     const { origin: from, pathname } = new URL(file);
     if (from !== origin) throw new Error(`the page of the UI names a file of ${from}`);
     const answer = await fetch(file, { redirect: 'error' });
-    // A path the server does not know can be answered with the page itself.
-    const type = (answer.headers.get('content-type') ?? 'text/html').toLowerCase();
+    // A path the server does not know can be answered with the page itself, or a message.
+    const type = (answer.headers.get('content-type') ?? '').split(';')[0]?.trim().toLowerCase();
+    const wanted = TYPES[pathname.split('.').at(-1) ?? ''];
+    if (!wanted) throw new Error(`no type is known for an asset of the page: ${pathname}`);
     const size = (await answer.arrayBuffer()).byteLength;
-    if (answer.status !== 200 || type.includes('text/html') || size === 0) {
+    if (answer.status !== 200 || type !== wanted || size === 0) {
       throw new Error(`the binary lacks an asset of its own page: ${pathname}`);
     }
   }

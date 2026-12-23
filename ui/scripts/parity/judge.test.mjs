@@ -345,6 +345,11 @@ describe('what the suites say', () => {
       expect(read(null)).toBeNull();
     }
     expect(listedJourneys({ status: 0, stdout: 'no JSON' })).toBeNull();
+    // A line that is not read, and a listing cut short.
+    for (const said of ['a: test\nb: TEST\n\n2 tests, 0 benchmarks\n', 'a: test\n', '']) {
+      expect(listedTests({ status: 0, stdout: said })).toBeNull();
+    }
+    expect(listedTests({ status: 0, stdout: 'a: test\n\n1 test, 0 benchmarks\n' })).toEqual(['a']);
     expect(listedJourneys({ status: 0, stdout: report([suite], [{ message: 'x' }]) })).toBeNull();
   });
 });
@@ -405,7 +410,10 @@ describe('the report', () => {
       acceptOmissions: false,
       version: `exograph ${text}`,
       node: text,
-      scenarioList: { status: 0, stdout: `works: test\n${more}: test\n${text}\n` },
+      scenarioList: {
+        status: 0,
+        stdout: `works: test\n${more}: test\n${text}\n\n2 tests, 0 benchmarks\n`,
+      },
       scenarioRuns: new Map([
         [
           'works',
@@ -470,6 +478,8 @@ describe('the report', () => {
     expect(markdown).toContain('**Not passed.**');
     expect(markdown).toContain('| search | 0 of 1 | 0 of 1 | 0 of 1 |');
     expect(markdown).toContain('## Omitted: later.');
+    // The journeys are of another commit than the binary.
+    expect(markdown).toContain(`--binary <path> --revision ${'a'.repeat(40)}\``);
     expect(markdown).toContain(`- **local** ${key} (failed: \`failed\`)`);
     expect(markdown).toContain(
       `- **process** ${scenarioKey(ACCEPTANCE, 'works')} (failed: \`failed\`)`,
@@ -578,6 +588,13 @@ describe('npm run parity', () => {
     const done = spawnSync(process.execPath, args, { encoding: 'utf8', env });
     expect(done.status).toBe(1);
     expect(done.stderr).toContain('needs a checkout without uncommitted changes');
+    // Nor does it take the state of another repository for its own.
+    const other = join(dir, 'other');
+    mkdirSync(other);
+    execFileSync('git', ['init', '-q', other], { env });
+    const misled = { ...env, GIT_DIR: join(other, '.git'), GIT_WORK_TREE: other };
+    const again = spawnSync(process.execPath, args, { encoding: 'utf8', env: misled });
+    expect(again.stderr).toContain('needs a checkout without uncommitted changes');
   });
 
   it('follows a link before the .. after it', () => {

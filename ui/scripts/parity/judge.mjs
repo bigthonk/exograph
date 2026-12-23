@@ -25,7 +25,7 @@ export const REASONS = /** @type {const} */ ([
 
 /** What can be wrong with a run besides its checks. */
 export const PROBLEMS = {
-  'dirty-checkout': 'the checkout has uncommitted changes',
+  'dirty-checkout': 'the checkout has uncommitted changes, or changed during the run',
   'unknown-target': 'the target is not in ui/e2e/parity.json',
   'unknown-mode': 'a journey in ui/e2e/parity.json has a mode that does not exist',
   'omission-over': 'an omission is over, remove it',
@@ -125,12 +125,15 @@ export function tripleOf(bytes) {
 }
 
 /**
- * The tests a test program says it holds (`--list`), or null when it does not say.
+ * The tests a test program says it holds (`--list`), or null when it does not say, or
+ * says another number of them than it lists.
  * @param {Done | null} done
  */
 export function listedTests(done) {
   if (!done || done.status !== 0 || done.stdout === null) return null;
-  return Array.from(done.stdout.matchAll(/^(.+): test$/gm), (m) => m[1] ?? '');
+  const names = Array.from(done.stdout.matchAll(/^(.+): test$/gm), (m) => m[1] ?? '');
+  const count = /^(\d+) tests?, \d+ benchmarks?$/m.exec(done.stdout)?.[1];
+  return count === String(names.length) ? names : null;
 }
 
 /**
@@ -405,6 +408,7 @@ function markdown(matrix, run, verdict, ok) {
   };
   const options = [
     run.original ? '--original' : '--binary <path>',
+    ...(run.revision === run.harness ? [] : [`--revision ${run.revision}`]),
     ...(run.accept_omissions ? ['--accept-omissions'] : []),
   ].join(' ');
   const out = [

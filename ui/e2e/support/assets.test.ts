@@ -6,6 +6,13 @@ const ORIGIN = 'http://127.0.0.1:1';
 const PAGE = `<script src="/app.js"></script><link rel=stylesheet href=/app.css>
   <link rel='icon' href='./icon.svg'>`;
 
+const TYPE: Record<string, string> = {
+  css: 'text/css; charset=utf-8',
+  js: 'Text/JavaScript; charset=utf-8',
+  png: 'image/png',
+  svg: 'image/svg+xml',
+};
+
 /**
  * A server that has `files`, and answers any other path with the page, as the UI's does,
  * of the type `html` or of none.
@@ -19,12 +26,12 @@ function serve(
   vi.stubGlobal('fetch', (url: string) => {
     const { pathname } = new URL(url);
     const found = files.includes(pathname);
-    const type = found ? 'text/plain' : html;
+    const type = found ? TYPE[pathname.split('.').at(-1) ?? ''] : html;
     // Bytes: a Response gives text a type of its own.
     return Promise.resolve(
       new Response(new TextEncoder().encode(found ? 'body' : page), {
         headers: {
-          ...(type === null ? {} : { 'content-type': type }),
+          ...(type ? { 'content-type': type } : {}),
           'content-security-policy': policy,
         },
       }),
@@ -72,8 +79,10 @@ describe('the built UI', () => {
     ] as const) {
       serve([...files]);
       await expect(expectBuiltUi(ORIGIN)).rejects.toThrow(`own page: ${missing}`);
-      serve([...files], PAGE, "script-src 'self'", null);
-      await expect(expectBuiltUi(ORIGIN)).rejects.toThrow(`own page: ${missing}`);
+      for (const type of [null, 'text/plain', 'application/octet-stream']) {
+        serve([...files], PAGE, "script-src 'self'", type);
+        await expect(expectBuiltUi(ORIGIN)).rejects.toThrow(`own page: ${missing}`);
+      }
     }
   });
 

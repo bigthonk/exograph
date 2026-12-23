@@ -53,8 +53,13 @@ function fail(message) {
   process.exit(1);
 }
 
+/** Of this checkout: a GIT_DIR and the like of the caller's could name another. */
+const GIT_ENV = Object.fromEntries(
+  Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')),
+);
 /** @param {string[]} args */
-const git = (args) => execFileSync('git', args, { cwd: REPO, encoding: 'utf8' }).trim();
+const git = (args) =>
+  execFileSync('git', args, { cwd: REPO, encoding: 'utf8', env: GIT_ENV }).trim();
 
 function options() {
   try {
@@ -80,7 +85,7 @@ function options() {
 }
 
 const opts = options();
-const harnessClean =
+const isClean = () =>
   git([
     'status',
     '--porcelain',
@@ -89,6 +94,7 @@ const harnessClean =
     '.',
     ...APART.map((p) => `:!${p}`),
   ]) === '';
+const harnessClean = isClean();
 const head = git(['rev-parse', 'HEAD']);
 
 /** The commit asked for, in full. */
@@ -239,6 +245,10 @@ function buildScenarios() {
   return program;
 }
 
+/** How long a list of tests, and a scenario, may take: one that hangs must not stop the run. */
+const LIST = { timeout: 120_000, killSignal: /** @type {const} */ ('SIGKILL') };
+const SCENARIO = { ...LIST, timeout: 600_000 };
+
 /** Runs a program to its end and keeps what it said. @param {string} what @param {string} program @param {string[]} args @param {import('node:child_process').SpawnSyncOptions} options */
 function finish(what, program, args, options) {
   const done = spawnSync(program, args, { ...options, encoding: 'utf8', maxBuffer: 1 << 28 });
@@ -248,13 +258,14 @@ function finish(what, program, args, options) {
 
 const scenarios = buildScenarios();
 const scenarioList =
-  scenarios === null ? null : finish('the list of scenarios', scenarios, ['--list'], {});
+  scenarios === null ? null : finish('the list of scenarios', scenarios, ['--list'], LIST);
 /** @type {import('./parity/judge.mjs').Raw['scenarioRuns']} */
 const scenarioRuns = new Map();
 for (const name of listedTests(scenarioList) ?? []) {
   console.error(`parity: tests/${ACCEPTANCE}.rs: ${name}`);
   writeFileSync(starts, '');
   const done = finish(name, String(scenarios), ['--exact', name], {
+    ...SCENARIO,
     cwd: REPO,
     env: {
       ...process.env,
@@ -273,7 +284,11 @@ delete env['E2E_FRAME_P95_MS'];
 const cli = join(UI, 'node_modules', '@playwright', 'test', 'cli.js');
 const playwright = [cli, 'test', '-c', 'e2e/playwright.config.ts'];
 const list = [...playwright, '--list', '--reporter=json'];
-const browserList = finish('the list of journeys', process.execPath, list, { cwd: UI, env });
+const browserList = finish('the list of journeys', process.execPath, list, {
+  ...LIST,
+  cwd: UI,
+  env,
+});
 let browser = null;
 if (listedJourneys(browserList) !== null) {
   console.error('parity: the browser journeys, local and hosted; this takes minutes');
@@ -299,7 +314,8 @@ const { ok, run, verdict, markdown } = assess(matrix, {
   triple,
   revision,
   head,
-  clean: harnessClean,
+  // Still, too: what ran was read from the checkout until now.
+  clean: harnessClean && isClean() && git(['rev-parse', 'HEAD']) === head,
   acceptOmissions: opts['accept-omissions'],
   version: started.stdout,
   node: process.version,
