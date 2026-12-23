@@ -79,8 +79,8 @@ and the next call re-reads `state`. The notes index and its stamp are two files.
 stamp names its index by digest, and a session that finds another index beside it builds
 the notes index in memory. `rm -rf index/` under a running server takes the lease file
 too, so until the server's next tick it and a new `sync` can both write there; for the
-same reason a temporary name holds the process id (a process killed while writing leaves
-one such file, until `index/` is deleted). The indexer writes the pair again when the
+same reason a temporary name holds the process id (a process killed while writing the
+notes index leaves one such file, until `index/` is deleted). The indexer writes the pair again when the
 lengths differ. It does not read the index on every tick, so another index of the same
 length stays until the vault changes, and sessions build theirs in memory until then.
 

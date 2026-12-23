@@ -479,13 +479,11 @@ impl<L: Lister> Indexer<L> {
             Ok(text) => text,
             Err(_) => String::new(),
         };
+        let index = std::fs::metadata(store::vault_index_path(&self.root_dir));
         let files = crate::shared::notes::vault_stamp(&self.root_dir);
-        let current = match crate::shared::notes::stored_len(stored.as_str(), files.as_str()) {
-            Some(len) => match std::fs::metadata(store::vault_index_path(&self.root_dir)) {
-                Ok(index) => index.is_file() && index.len() == len,
-                Err(_) => false,
-            },
-            None => false,
+        let current = match (crate::shared::notes::stored_len(stored.as_str(), files.as_str()), index) {
+            (Some(len), Ok(index)) => index.is_file() && index.len() == len,
+            _ => false,
         };
         if current {
             return;

@@ -1022,6 +1022,21 @@ fn an_index_beside_the_stamp_of_another_is_not_used_and_is_written_again() {
     let (other, new) = (index_with("Secund"), index_with("Second"));
     assert_eq!(opened(), (true, Some(2)));
 
+    // What is not a whole stamp of these files names no index.
+    let digest = "0".repeat(64);
+    for (stored, len) in [
+        (crate::notes::stored_stamp("files\n", b"index"), Some(5)),
+        ("files\n".to_string(), None),
+        (String::new(), None),
+        ("files\nindex 12".to_string(), None),
+        ("files\nindex 12\n".to_string(), None),
+        (format!("files\nindex 12 {digest}"), None),
+        (format!("files\nindex x {digest}\n"), None),
+        (format!("files\nindex 99 0\nindex 12 {digest}\n"), None),
+    ] {
+        assert_eq!(crate::notes::stored_len(&stored, "files\n"), len, "{stored}");
+    }
+
     // The older index, and a whole one of the same length.
     assert!(other != new && other.len() == new.len() && exo_notes::codec::decode(&other).is_ok());
     for index in [&old, &other] {

@@ -979,9 +979,12 @@ fn the_indexer_syncs_follows_its_mirrors_and_the_vault_and_takes_the_lease_back(
 
     // A new note: the stored notes index follows at the next tick.
     let older = std::fs::read(store::vault_index_path(&f.dir)).unwrap();
-    std::fs::write(f.dir.join("vaults/person/alex/notes/second.md"), "# Secund\n\n- [fact] Another. #stated\n").unwrap();
+    // First under another name of the same length, which changes the stamp whatever the
+    // clock of the file system is.
+    std::fs::write(f.dir.join("vaults/person/alex/notes/secund.md"), "# Second\n\n- [fact] Another. #stated\n").unwrap();
     indexer.tick(&background);
     let other = std::fs::read(store::vault_index_path(&f.dir)).unwrap();
+    std::fs::remove_file(f.dir.join("vaults/person/alex/notes/secund.md")).unwrap();
     std::fs::write(f.dir.join("vaults/person/alex/notes/second.md"), "# Second\n\n- [fact] Another. #stated\n").unwrap();
     indexer.tick(&background);
     let stamp = std::fs::read_to_string(store::vault_stamp_path(&f.dir)).unwrap();
@@ -1011,7 +1014,26 @@ fn the_indexer_syncs_follows_its_mirrors_and_the_vault_and_takes_the_lease_back(
     assert!(exo_notes_rt::codec::decode(other.as_slice()).is_ok());
     std::fs::write(store::vault_index_path(&f.dir), &other).unwrap();
     assert_eq!(from_disk(), (false, false));
+    indexer.tick(&background);
+    assert_eq!(std::fs::read(store::vault_index_path(&f.dir)).unwrap(), other, "a tick reads no digest");
     std::fs::write(store::vault_index_path(&f.dir), &index).unwrap();
+
+    // What is not a whole stamp of these files names no index.
+    let digest = "0".repeat(64);
+    for (stored, len) in [
+        (stamp.clone(), Some(index.len() as u64)),
+        (files.clone(), None),
+        (String::new(), None),
+        (format!("{files}index 12"), None),
+        (format!("{files}index 12\n"), None),
+        (format!("{files}index 12 {digest}"), None),
+        (format!("{files}index 12 {digest}\n"), Some(12)),
+        (format!("{files}index x {digest}\n"), None),
+        (format!("{files}index 99 0\nindex 12 {digest}\n"), None),
+    ] {
+        assert_eq!(crate::shared::notes::stored_len(&stored, &files), len, "{stored}");
+        assert_eq!(exo_tools::notes::stored_len(&stored, &files), len, "{stored}");
+    }
 
     // `index/` deleted: the lease is taken again on a new lock file, and everything is
     // indexed again.

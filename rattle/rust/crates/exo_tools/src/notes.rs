@@ -3,8 +3,9 @@
 //!
 //! `sync` writes the index (`exo_notes::codec`) and a stamp of the vault files it was
 //! built from. A session uses that index while the stamp still describes the files and
-//! names that index; when the files changed since (a `note_append`, an edit by hand) it builds the
-//! index again in memory from the files as they are, and never writes it.
+//! names that index. When the files changed since (a `note_append`, an edit by hand), or
+//! the index is another one, it builds the index again in memory from the files as they
+//! are, and never writes it.
 
 use std::path::{Path, PathBuf};
 
@@ -84,10 +85,13 @@ pub fn stored_stamp(files: &str, index: &[u8]) -> String {
 }
 
 /// The length of the index that `stored` was written for, when it was built from the
-/// files that `files` describes.
+/// files that `files` describes and from no more: the digest ends the stamp.
 pub fn stored_len(stored: &str, files: &str) -> Option<u64> {
-    let index = stored.strip_prefix(files)?.strip_prefix("index ")?;
-    let (len, _) = index.split_once(' ')?;
+    let index = stored.strip_prefix(files)?.strip_prefix("index ")?.strip_suffix('\n')?;
+    let (len, digest) = index.split_once(' ')?;
+    if digest.len() != 64 {
+        return None;
+    }
     len.parse().ok()
 }
 

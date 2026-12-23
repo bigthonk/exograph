@@ -117,6 +117,8 @@ pub fn now_unix() -> i64 {
 /// Writes `bytes` to `path` through a temporary file beside it and a rename. The
 /// temporary name holds the process id (`<name>.<process id>.tmp`): after
 /// `rm -rf index/` two processes can write the same file at once (`Lease::still_held`).
+/// Processes in two containers can have one id. Then a rename can fail, and a session
+/// still takes only the index that the stamp names.
 pub fn write_replacing(path: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(dir) = path.parent() {
         if let Err(e) = std::fs::create_dir_all(dir) {
