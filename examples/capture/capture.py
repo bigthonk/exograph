@@ -83,10 +83,16 @@ class Session:
                     if not isinstance(answer.get("result"), dict):
                         raise NoAnswer("%s: %s" % (method, json.dumps(answer.get("error"))))
                     return answer["result"]
-        except (OSError, ValueError) as why:
+        except ValueError as why:
             raise NoAnswer("%s: %s" % (method, why)) from None
+        except OSError:
+            pass            # its input is closed: it has ended, and may have said why
         finally:
             timer.cancel()
+        try:
+            self.proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
         self.errors.seek(0)
         said = self.errors.read().decode(errors="replace").strip().splitlines()
         raise NoAnswer("exograph serve ended%s" % (": " + said[-1] if said else ""))
