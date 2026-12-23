@@ -86,9 +86,9 @@ helped ones apart, and say how many did not finish.
 six days after the session day. The Juniper date does not count, and neither does the
 follow-up call.
 
-- They reached this step if the call took place and the vault held the 9 March line by the
-  end of the session, whatever `save` says. Then it is `pass` or `fail`, never `helped`. Otherwise it is `not_reached`:
-  silence is not "did not come back".
+- They reached this step if the call took place and the vault held the 9 March line by
+  the end of the session, whatever `save` says. Then it is `pass` or `fail`, never
+  `helped`. Otherwise it is `not_reached`: silence is not "did not come back".
 - `return_days` is the number of such days. `return_evidence` is `shown` if they showed a
   dated line or conversation, else `said`.
 - `return_reason`, for a `fail`: `no_need`, `forgot`, `used_other` (their assistant's own
@@ -157,8 +157,9 @@ Decided before the first session. If it has to change, write here what, when and
 
    If it showed at more than one step, use the earliest.
 4. **Rank** by people stopped, then by people stopped or held, then by the earlier step,
-   because it hides what comes after. The first three are the top blockers; if there is a
-   tie for third place, name them all. Give the split by arm, client and client version beside each, but do not rank on it.
+   because it hides what comes after. The first three are the top blockers; if there is
+   a tie for third place, name them all. Give the split by arm, client and client
+   version beside each, but do not rank on it.
 5. **Act.** Each top blocker becomes an issue with its counts, what was seen, and a check
    that fails today. It is fixed when new people get past that step on the new build, not
    when the change is merged.
