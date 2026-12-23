@@ -149,12 +149,18 @@ def disclose_in_both(root, actor, tool, args, body):
             body["error"]["message"] += " The launch may depend on"
 
 
-def wrong_title(root, actor, tool, args, body):
-    if actor == "person:bob" and tool == "note_append":
-        path = root / "vaults" / run.TEAM / args["note"]
-        data = path.read_bytes().replace(b"Launch\n", b"Launch 2\n")
-        path.write_bytes(data)
-        body["checksum"] = "sha256:" + hashlib.sha256(data).hexdigest()
+def wrong_title(wrapped=False):
+    def change(root, actor, tool, args, body):
+        if actor == "person:bob" and tool == "note_append":
+            path = root / "vaults" / run.TEAM / args["note"]
+            data = path.read_bytes()
+            if wrapped:
+                data = data.replace(b"title: Launch\n", b"title: Launch\n  2\n", 1)
+            else:
+                data = data.replace(b"Launch\n", b"Launch 2\n")
+            path.write_bytes(data)
+            body["checksum"] = "sha256:" + hashlib.sha256(data).hexdigest()
+    return change
 
 
 def omit_vault(root, actor, tool, args, body):
@@ -162,24 +168,32 @@ def omit_vault(root, actor, tool, args, body):
         body["vaults"] = [run.TEAM]
 
 
-def check_transcript(output, want):
-    # Damage only the displayed event. The answer and JSON stay correct.
-    display(output, want)
-    altered = output.replace("agent:scout (inferred)", "person:alice (stated)", 1)
-    try:
-        display(altered, want)
-    except ValueError as error:
-        if str(error) != "wrong displayed handoff":
-            raise
-        return
-    raise AssertionError("gate accepted incorrect displayed attribution")
+def check_transcripts():
+    display = run.check_display
+    tested = set()
+
+    def mutate(output, want):
+        # Damage only the displayed event. The answer and JSON stay correct.
+        display(output, want)
+        altered = output.replace("agent:scout (inferred)", "person:alice (stated)", 1)
+        try:
+            display(altered, want)
+        except ValueError as error:
+            if str(error) != "wrong displayed handoff":
+                raise
+            tested.add((want["reader"], bool(want["answer"]["history"])))
+            return
+        raise AssertionError("gate accepted incorrect displayed attribution")
+
+    with patch.object(run, "check_display", mutate):
+        run.main()
+    if tested != {("agent:relay", True), ("agent:scout", True), ("agent:relay", False)}:
+        raise AssertionError(f"incomplete transcript controls: {tested}")
+    print("rejected incorrect displayed attribution in all three variants")
 
 
 if __name__ == "__main__":
-    display = run.check_display
-    with patch.object(run, "check_display", check_transcript):
-        run.main()
-    print("rejected incorrect displayed attribution")
+    check_transcripts()
     with tempfile.TemporaryDirectory() as tmp, patch.object(run, "REPLAY", Path(tmp) / "absent.json"):
         try:
             run.main()
@@ -208,5 +222,6 @@ if __name__ == "__main__":
     reject("partial negative probe", partial_match, "incomplete search")
     reject("contradictory validity", open_thursday, "wrong validity interval")
     reject("identical private fragments in both errors", disclose_in_both, "denial changed with vault data")
-    reject("renamed team title", wrong_title, "wrong persisted title")
+    reject("renamed team title", wrong_title(), "wrong persisted title")
+    reject("wrapped team title with unchanged heading", wrong_title(wrapped=True), "wrong persisted title")
     reject("omitted reachable vault", omit_vault, "incomplete search reach")

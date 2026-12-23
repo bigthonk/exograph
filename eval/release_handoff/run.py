@@ -159,10 +159,12 @@ def check_file(root, args, body):
 
 
 def check_title(text, title):
-    # Both vaults must really contain an identically titled document.
+    # These are newly created notes. Require the canonical writer format
+    # (§4.1) so a wrapped scalar or duplicate key cannot change the title.
     front, _, content = text.partition("\n---\n")
-    titles = [line for line in front.splitlines() if line.startswith("title:")]
-    require(titles == ["title: " + title] and content.startswith("# " + title + "\n"),
+    header = (rf"---\ntitle: {re.escape(title)}\ntype: [a-z0-9-]+\nderived: true\n"
+              r"author: [a-z0-9-]+\ncreated: [0-9]{4}-[0-9]{2}-[0-9]{2}")
+    require(re.fullmatch(header, front) and content.startswith("# " + title + "\n"),
             "wrong persisted title")
 
 
