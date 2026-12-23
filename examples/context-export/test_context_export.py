@@ -484,6 +484,36 @@ class WrittenOnlyWhenConfirmed(unittest.TestCase):
         with self.assertRaisesRegex(ce.ExportError, "exists"):       # also when it appears meanwhile
             ce.write(self.out, "other")
 
+    def test_the_preview_spells_out_what_a_terminal_would_obey(self):
+        odd = "[next] Wipe the tablets \x1b[8mnot\x1b[0m \u202etoday\u2028 #stated (by:mira 2026-11-20) (2026-11-20)"
+        with open(ce.RESPONSES, encoding="utf-8") as f:
+            recorded = json.load(f)
+        was = line("Rehearse a full day offline")
+        for row in recorded["responses"]:
+            body = row["body"]
+            if not body.get("lines"):
+                continue
+            text = body["text"].split("\n")
+            if len(text) < was["line"] or was["text"] not in text[was["line"] - 1]:
+                continue
+            text[was["line"] - 1] = "- " + odd
+            body["text"] = "\n".join(text)
+            obs = observation(body, "Rehearse a full day offline")
+            obs["loc"]["line_id"] = hashlib.sha256(odd.encode()).hexdigest()[:12]
+        changed = os.path.join(self.directory, "responses.json")
+        with open(changed, "w", encoding="utf-8") as f:
+            json.dump(recorded, f)
+        code, out, _ = run("--recorded", changed, "--out", self.out, answer="export\n")
+        self.assertEqual(code, 0)
+        self.assertIn("Wipe the tablets \\u001b[8mnot\\u001b[0m \\u202etoday\\u2028 #stated", out)
+        self.assertIn("The copy holds 4 characters that a terminal does not show, or obeys.", out)
+        for ch in "\x1b\u202e\u2028":
+            self.assertNotIn(ch, out)
+        with open(self.out, encoding="utf-8", newline="") as f:
+            found = reader.answer(reader.parse(f.read()), "Next action")
+        self.assertEqual([(item["text"], item["intact"]) for item in found["items"]], [(odd, True)])
+        self.assertNotIn("a terminal does not show", run()[1])
+
     def test_approval_is_of_one_text(self):
         made = copy()
         other = copy("2026-11-11")
@@ -548,7 +578,7 @@ class TheCopyIsOnItsOwn(unittest.TestCase):
 
     def test_nothing_here_can_send_or_write_to_the_memory(self):
         allowed = {"argparse", "datetime", "hashlib", "os", "re", "shutil", "sys", "json", "subprocess",
-                   "tool_client"}
+                   "unicodedata", "tool_client"}
         for name in ("context_export.py", "tool_client.py", "reader.py"):
             with open(os.path.join(HERE, name), encoding="utf-8") as f:
                 tree = ast.parse(f.read())

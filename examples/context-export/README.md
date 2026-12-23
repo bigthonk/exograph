@@ -1,0 +1,171 @@
+# Take context to a tool that cannot reach the memory
+
+Your next tool has no Exograph server: a chat in a browser, an assistant on another
+machine, a colleague's editor. This makes a small Markdown copy of one project note, or of
+one decision in it, that you paste or attach there. You see the exact text first, with
+what the next tool will and will not be able to see, and nothing is written until you say
+so.
+
+**This is a local prototype.** It writes one file on your machine and sends nothing
+anywhere. Whether Exograph should offer exports at all, and to whom, is not decided:
+see [Before this is offered to anyone](#before-this-is-offered-to-anyone).
+
+Try it on recorded responses. It needs Python 3.9 or later and nothing else:
+
+```sh
+python3 examples/context-export/context_export.py --replay Tern --on 2026-12-01
+python3 examples/context-export/reader.py examples/context-export/sample/tern.md
+```
+
+The first shows the copy of an invented project, Tern, and writes nothing. The second
+is the next tool: it reads [the copy](sample/tern.md) and nothing else, and answers
+"what is the next action?" with the line, its number and id, who stated it and from when.
+
+On your own memory:
+
+```sh
+python3 examples/context-export/context_export.py --root <root> --as person:<you> "<note title or path>" --out context.md
+```
+
+It prints the preview and asks. Type `export` to write `context.md`; anything else, or
+Ctrl-C, writes nothing. `--vault` names the vault when several hold the note,
+`--decision <line id>` copies one line with the lines of the note tied to it, `--on` asks
+about another day, and `--budget` sets the most bytes the copy may be. The binary is
+`exograph` on PATH, or `--binary`.
+
+## What the next client will see
+
+Only the file. The preview lists what is in it, from the copy itself:
+
+| In the copy | Not in the copy |
+|---|---|
+| The chosen lines, word for word, with the tags written on them: category, provenance, author stamp, source names, code anchors, dates | Lines that were replaced or have ended, that start later, or that are facts and other kinds; they are counted |
+| For each line its number and id, who wrote it and whether a person or an AI, from when it holds, and what it replaces or objects to | The note's other text and its relation lines |
+| The names of sources and notes those lines mention | The text of any source or linked note |
+| Code locations as repository, path and commit | Code |
+| The vault, the note's path and checksum, the day asked about, the day of the copy and who made it | Every other note and vault, session logs, the author records |
+
+A name is in the copy only if a copied line says it. A source the caller cannot open is
+still named by the line that cites it, so the preview marks it `not found by this caller`
+for you to judge. The next client cannot look anything up: a citation can be checked only
+by someone who can read that vault.
+
+## A copy does not follow the memory
+
+The preview says this before every write, and each copy says it in its second paragraph:
+
+- **Exograph cannot change or take back a copy.** A correction made later is not in it.
+- **A copy does not inherit access changes.** Whoever holds the file can read it, also
+  after they lose access to the vault, leave the team or the organisation, or after the
+  note is deleted. Removing someone from `exograph.toml` takes back nothing they copied.
+- **Whoever receives it can pass it on.** Give it only to people and tools that may read
+  those lines today. Pasting it into a hosted assistant gives it to that provider.
+
+`access_change.py` plays this on a real server: Jonas copies the note, is taken out of
+the team, and the action is corrected. The server then answers him as if the note did
+not exist and gives Mira the new action; his file still says what it said.
+
+## What is copied
+
+One note, read whole at one revision with `read`, and nothing it links to. A line is
+copied when it holds on the day and is one of these, in this order:
+
+| Kind | A line that holds and |
+|---|---|
+| Next action | is a stated `next`, `todo` or `follow-up` |
+| Decision | is a stated `decision` |
+| Correction | is a stated `supersedes` whose replaced lines are of different kinds, or not in this note |
+| Open question | is a stated `question` |
+| Disputed | is an objection (`contradiction`), or has an objection that holds |
+| Replacement unverified | was replaced only by a line nobody stated, or by a line of another note |
+| Needs review | has no date, no provenance tag, or a pointer that does not resolve. A line that points at another and has no date of its own starts on the day it was written |
+| Affected file | is stated, of another category, and has a code anchor |
+| Rejected | is a stated `rejected` |
+| Unconfirmed | is an inference or a hunch, of any category |
+
+A stated `supersedes` line takes the kind of what it replaces when every replaced line is
+in this note and they agree: a corrected next action is a next action, and its citation
+says which line it replaces. An objection replaced together with its target is settled
+and does not count. A guess is never a next action or a decision, and a guessed
+correction replaces nothing: the stated line stays, marked `Replacement unverified`. An
+endorsement is shown on the line it endorses and promotes nothing. No text is
+interpreted; the kinds come from categories, provenance tags and pointers.
+
+Each item is the line as the file has it, without the list marker. Its id is the first
+12 hex digits of the SHA-256 of exactly those bytes ([contract](../../docs/CONTRACT.md)
+4.4), so the reader can tell a line that was edited after the copy was made. The note's
+checksum names the revision. Time is in the copy three ways: the day asked about, each
+line's own dates, and the day of the copy.
+
+## The byte budget
+
+The whole file counts, in UTF-8 bytes: heading, warning, items and the report. The
+default is 4096 and `--budget` takes 256 to 65536. Items go in by kind in the order
+above; one that does not fit is skipped and a smaller one after it may still go in. The
+last line of the copy counts what was left out and names the kinds left out for space,
+so the next tool knows when "no next action here" only means "it did not fit". The
+heading, warning and report take about 700 bytes; when no item fits beside them, nothing
+is written and the message gives the sizes.
+
+A budget never changes what a line is. A decision with an objection is `Disputed` also
+when the objection itself did not fit.
+
+## Confirming and cancelling
+
+| You run | It does |
+|---|---|
+| no `--out` | Shows the preview and the digest of the copy. Writes nothing. |
+| `--out FILE` | Shows the preview, then asks. Only the word `export` writes. |
+| `--out FILE --approve sha256:...` | For scripts and agents: writes only if the copy made now has that digest, so only text someone previewed. After a correction it refuses. |
+
+The file is new and readable by its owner only (0600). An existing file is never
+replaced, and a write that fails leaves no file. Characters a terminal would hide or
+obey, such as escape sequences and text-direction marks, are spelled out in the preview
+(`\u001b`) and counted, so a line cannot show you less than it writes.
+
+## Before this is offered to anyone
+
+This example exists to make the questions concrete, not to answer them. For the owner to
+decide before any export leaves a prototype:
+
+1. Which vault kinds may be exported at all, and by which callers? Here any caller may
+   copy any note it can read, a private one included.
+2. Should a copy be recorded, as a write is? Nothing logs it here, so the organisation
+   cannot tell what left.
+3. Should names of sources and people be copied? Here they are, when a copied line holds
+   them, and the preview lists them.
+4. May an agent approve a copy, or only a person? `--approve` is satisfied by whoever ran
+   the preview.
+
+It follows two pieces of work that are still open. The kinds and the budget rule are
+those proposed for the Resume action of a project note (#414), with two differences: a
+line is copied whole, tags included, so that its id can be checked, and a correction takes
+the kind of what it corrects. The preview, the explicit confirmation and the statement of
+what cannot be recalled are what the sharing preview asks for (#421). Neither is needed
+to run this.
+
+## Limits
+
+- One note. A correction or an objection written in another note is not looked for; a
+  line replaced from another note is marked `Replacement unverified`.
+- The reader in this folder is a fixed rule, not a model. It shows that the answer is in
+  the text and can be found without the memory, not that a given assistant will find it.
+- A local server believes `--as`. What a caller may read is decided there, not here.
+- `--on` and the day of the copy default to today on this machine.
+
+## Fixture and checks
+
+`fixture/` is an invented organisation with hand-dated notes. `responses.json` is what a
+real server answered, and `sample/tern.md` the copy made from it.
+
+```sh
+python3 examples/context-export/test_context_export.py                                 # offline
+python3 examples/context-export/record.py --binary target/release/exograph --check     # a real server
+python3 examples/context-export/access_change.py --binary target/release/exograph      # access and corrections
+```
+
+The tests find what a copy must hold in the fixture's files, by counting lines and
+hashing them, and read every copy back through `reader.py`, which shares no code with
+the exporter. They cover the next action on four days, every way of not confirming, every
+budget from 256 bytes up to the whole copy, and what is left out. The evaluation question
+is [eval/context-export.md](../../eval/context-export.md). CI runs none of these.
