@@ -11,9 +11,9 @@ context: the tool definitions, the arguments of the calls and the answers. No mo
 network, no key. README.md says what is counted and what is not.
 
 Exits 1, and writes no report, when an answer or its source is not the expected one, when
-an answer breaks a response shape, when a second run on a new root differs, or when one of
-two controls (the decision taken out, a missing answer put in) does not change the answer. Python
-standard library only.
+the tool list or an answer is not what the contract says, when a second run on a new root
+differs, or when one of two controls (the decision taken out, a missing answer put in)
+does not give its own answer. README.md has the whole list. Python standard library only.
 """
 import argparse
 import hashlib
@@ -92,21 +92,44 @@ class Tee:
 
 
 class Session:
-    """One assistant's session: the tool definitions once, then the calls it makes."""
+    """One assistant's session: the tool definitions once, then the calls it makes. Used
+    in a `with`, which stops the server whatever happens."""
 
     def __init__(self, binary, root):
         self.server = mcp.Server(str(binary), str(root), READER, check_shapes=True)
         self.wire = self.server.proc.stdout = Tee(self.server.proc.stdout)
         self.calls = []
-        self.server.handshake()
+
+    def __enter__(self):
+        try:
+            self.server.handshake()
+            self.tools_bytes = self.list_tools()
+        except BaseException:
+            self.server.close()
+            raise
+        return self
+
+    def __exit__(self, failure, *_):
+        code = self.server.close()
+        if failure:
+            return
+        if code != 0:
+            raise Failed("the server exited %s" % code)
+        if self.server.violations:
+            raise Failed("not the contract's response shape: %s" % self.server.violations)
+
+    def list_tools(self):
+        """The bytes of the tool definitions."""
         listed = self.server.tools()
         wrong = mcp.tools_problems(listed)
+        if len(listed) != len(mcp.TOOLS):
+            wrong.append("tools/list has %d tools, not %d" % (len(listed), len(mcp.TOOLS)))
         if wrong:
             raise Failed("\n".join(wrong))
         tools = compact(listed)
         if tools.encode() not in self.wire.last:
             raise Failed("tools/list is not compact JSON on the wire: its bytes cannot be counted")
-        self.tools_bytes = len(tools.encode())
+        return len(tools.encode())
 
     def ask(self, tool, **args):
         ok, body, _ = self.server.call(tool, args)
@@ -116,13 +139,6 @@ class Session:
         self.calls.append({"tool": tool, "arguments": args, "argument_bytes": size(args),
                            "returned_bytes": len(text.encode())})
         return body
-
-    def close(self):
-        code = self.server.close()
-        if code != 0:
-            raise Failed("the server exited %s" % code)
-        if self.server.violations:
-            raise Failed("not the contract's response shape: %s" % self.server.violations)
 
 
 class Reader:
@@ -229,10 +245,9 @@ def prepare(binary, root, edit=None):
 def measure(binary, root, name, strategy):
     """One question by one strategy, in a session of its own."""
     question = QUESTIONS[name]
-    session = Session(binary, root)
     reader = Reader(question["answer"])
-    STRATEGIES[strategy](session, reader, question["query"])
-    session.close()
+    with Session(binary, root) as session:
+        STRATEGIES[strategy](session, reader, question["query"])
     return row(name, strategy, reader.answers(), reader.was_served(question["served"]),
                session.tools_bytes, session.calls)
 

@@ -8,6 +8,7 @@ import io
 from pathlib import Path
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -82,6 +83,60 @@ class Strategies(unittest.TestCase):
         self.assertEqual((answers, len(calls)), (ANSWER, 2))
         answers, _ = ask("detailed search, full note", search, served("# Export service handoff\n"))
         self.assertEqual(answers, [], "the text of the hit was taken for the note's")
+
+
+class FakeServer:
+    """mcp.Server with a fixed tool list and exit code."""
+
+    def __init__(self, listed, wire=None, violations=(), code=0):
+        line = wire or run.compact({"result": {"tools": listed}})
+        self.proc = SimpleNamespace(stdout=io.BytesIO(line.encode()))
+        self.listed, self.violations, self.code, self.closed = listed, list(violations), code, 0
+
+    def handshake(self):
+        pass
+
+    def tools(self):
+        self.proc.stdout.readline()
+        return self.listed
+
+    def close(self):
+        self.closed += 1
+        return self.code
+
+
+class Sessions(unittest.TestCase):
+    TOOLS = [dict(tool, name=name) for name, tool in run.mcp.contract_tools().items()]
+
+    def session(self, server, failure=None):
+        """The bytes of the tool list; the server must be closed once whatever happens."""
+        try:
+            with mock.patch.object(run.mcp, "Server", return_value=server):
+                with run.Session("exograph", "root") as session:
+                    if failure:
+                        raise failure
+                    return session.tools_bytes
+        finally:
+            self.assertEqual(server.closed, 1)
+
+    def test_the_contract_s_tool_list_is_counted_as_sent(self):
+        self.assertEqual(self.session(FakeServer(self.TOOLS)), run.size(self.TOOLS))
+
+    def test_a_session_that_breaks_the_contract_fails(self):
+        for name, server in {
+            "a tool missing": FakeServer(self.TOOLS[1:]),
+            "a tool twice": FakeServer(self.TOOLS + self.TOOLS[:1]),
+            "a description changed": FakeServer([dict(self.TOOLS[0], description="")] + self.TOOLS[1:]),
+            "other bytes on the wire": FakeServer(self.TOOLS, wire=run.json.dumps(self.TOOLS)),
+            "a response shape broken": FakeServer(self.TOOLS, violations=["search: no hits"]),
+            "a bad exit": FakeServer(self.TOOLS, code=1),
+        }.items():
+            with self.subTest(name), self.assertRaises(run.Failed):
+                self.session(server)
+
+    def test_a_failure_in_a_session_is_the_one_reported(self):
+        with self.assertRaisesRegex(run.Failed, "the first"):
+            self.session(FakeServer(self.TOOLS, code=1), run.Failed("the first"))
 
 
 class Answers(unittest.TestCase):
