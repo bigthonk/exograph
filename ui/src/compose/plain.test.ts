@@ -119,6 +119,9 @@ describe('what changed in a note', () => {
     const memory = read('# T', '```', '```', raw);
     expect(noteChange(example, memory)).toEqual({ added: [raw], removed: [raw], said: [raw] });
     expect(noteChange(memory, example)).toEqual({ added: [raw], removed: [raw], said: [] });
+    const rival = line(draftText('The launch is on Monday', TARGET), 'supersedes');
+    const { said } = noteChange(read('```', rival, '```'), read('```', '```', rival));
+    expect(said.filter((l) => replaces(l, ID))).toEqual([rival]);
   });
 
   it('finds a title however far down its heading is', () => {
@@ -163,6 +166,11 @@ describe('a note read whole', () => {
     ['a way on that skips a line', [part([1, 2], 'a\nb\n', [4, 5])]],
     ['a part without its text', [FIRST, { ...part([3, 5], ''), text: undefined }]],
     ['a part with less text than it says', [FIRST, part([3, 5], 'c\n')]],
+    ['a part without its last line', [FIRST, part([3, 5], 'c\nd\n')]],
+    ['a last part that is empty', [FIRST, part([3, 4], 'c\nd\n', [5, 5]), part([5, 5], '')]],
+    ['an end that names a way on', [{ ...FIRST, truncated: false }]],
+    ['an end that names its lines only', [part([1, 2], 'a\nb\n')]],
+    ['a last part that names a way on', [FIRST, { ...part([3, 5], 'c\nd\ne'), next: [6, 6] }]],
     ['a part that starts late', [FIRST, part([4, 5], 'd\ne\n')]],
     ['a part that ends early', [FIRST, part([3, 4], 'c\nd\n')]],
     ['a part that goes on to another end', [FIRST, part([3, 3], 'c\n', [4, 4])]],

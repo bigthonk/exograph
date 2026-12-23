@@ -1329,6 +1329,15 @@ describe('an answer that does not say what was written', () => {
       () => ({ vault: VAULT, note: NOTE, author: { actor: 'person:alice' }, written: [] }),
     ],
     [
+      'a path that is not quite this one',
+      () => ({
+        vault: VAULT,
+        note: ` ${NOTE}`,
+        author: { actor: 'person:alice' },
+        written: [{ line: 13, line_id: 'feedfacecafe' }],
+      }),
+    ],
+    [
       'another note',
       () => ({
         vault: 'team/launch',
@@ -1368,6 +1377,52 @@ describe('an answer that does not say what was written', () => {
 });
 
 describe('what a comparison shows', () => {
+  // Round 10: one line with these words on the screen does not stand for another.
+  it('is every line with the draft’s words, also one that was there before', async () => {
+    const memory = fakeMemory(SEED);
+    memory.rival(VAULT, NOTE, FRIDAY);
+    const { user } = setup(memory);
+    const text = await fillAdd(user);
+    await user.clear(text);
+    await user.type(text, 'The launch is on Monday');
+    memory.rival(
+      VAULT,
+      NOTE,
+      '- [decision] The launch is on Friday #stated (by:bob@5e6f7a8b 2026-12-18) (unsourced - owner fiat, standup) (2026-12-18)',
+    );
+    await user.click(save());
+    await waitFor(() => {
+      expect(comparison()).toHaveTextContent('Written by bob');
+    });
+    expect(comparison()).not.toHaveTextContent('Written by alice');
+    await ready();
+    await user.clear(text);
+    await user.type(text, 'The launch is on Friday');
+    await user.click(save());
+    await waitFor(() => {
+      expect(comparison()).toHaveTextContent('Written by alice');
+    });
+    expect(comparison()).toHaveTextContent('Written by bob');
+    expect(memory.lines(VAULT, NOTE)).toHaveLength(3);
+    await user.click(save());
+    await screen.findByRole('dialog', { name: 'Memory saved' });
+  });
+
+  it('tells an example that became a replacement of the line', async () => {
+    const memory = fakeMemory(SEED);
+    const rival = `- [supersedes] The launch is on Monday, replacing [[Launch date#^${memory.idOf('Thursday')}]] #stated (2026-12-18)`;
+    memory.rehead(VAULT, NOTE, ['# Launch date', '```', rival, '```']);
+    const { user } = setup(memory);
+    await draftFriday(user);
+    expect(comparison()).not.toBeInTheDocument();
+    memory.rehead(VAULT, NOTE, ['# Launch date', '```', '```', rival]);
+    await user.click(save());
+    await waitFor(() => {
+      expect(comparison()).toHaveTextContent('was already replaced');
+    });
+    expect(memory.lines(VAULT, NOTE)).toEqual([THURSDAY]);
+  });
+
   it('tells versions apart by their dates and evidence, and counts equal lines', async () => {
     const memory = fakeMemory(SEED);
     const { user } = setup(memory);
@@ -1385,6 +1440,7 @@ describe('what a comparison shows', () => {
     expect(items[1]).toHaveTextContent('Friday');
     expect(items[2]).toHaveTextContent('applies from 2026-12-20 until 2026-12-31');
     expect(items[2]).toHaveTextContent('said in: planning call');
+    expect(items[2]).toHaveTextContent('observed 2026-12-17');
     expect(screen.getByRole('list', { name: 'No longer in the note' })).not.toHaveTextContent(
       'applies from',
     );
@@ -1636,6 +1692,37 @@ describe('looking a topic up', () => {
     await screen.findByRole('dialog', { name: 'Memory saved' });
     expect(memory.lines(VAULT, 'notes/launch.md')).toEqual([THURSDAY]);
     expect(memory.lines(VAULT, 'notes/launch-2.md')).toHaveLength(1);
+  });
+
+  // Round 10: the page slept between the answer to the first part and its arrival.
+  it('does not take a session that ended on the way for a note that is not there', async () => {
+    const memory = fakeMemory(LONG);
+    const read = memory.transport.read.bind(memory.transport);
+    let slept = false;
+    memory.transport.read = async (args, session, signal) => {
+      if (slept && session === 's1') {
+        throw new ApiError(404, 'not_found', 'no write session with that id is open');
+      }
+      const part = await read(args, session, signal);
+      if (!slept) {
+        slept = true;
+        idle();
+      }
+      return part;
+    };
+    const { user } = setup(memory);
+    run('capture.add');
+    await user.type(await screen.findByLabelText('What should be remembered?'), 'It ships');
+    await user.type(screen.getByLabelText('Topic'), 'Launch date');
+    await waitFor(() => {
+      expect(screen.getByRole('region', { name: 'Preview' })).toHaveTextContent(
+        'Added to: Launch date',
+      );
+    });
+    expect(memory.transport.calls.map((c) => c.op)).toEqual([
+      ...['open', 'read', 'close', 'open'],
+      ...['read', 'read'],
+    ]);
   });
 
   it('sees that its note was renamed since', async () => {

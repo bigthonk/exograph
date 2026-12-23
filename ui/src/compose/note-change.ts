@@ -56,6 +56,16 @@ export function noteChange(before: string, after: string): NoteChange {
   };
 }
 
+/** The lines beyond those of `others`, each counted as often as it is there. */
+export function without(lines: readonly string[], others: readonly string[]): string[] {
+  const left = [...others];
+  return lines.filter((raw) => {
+    const at = left.indexOf(raw);
+    if (at >= 0) left.splice(at, 1);
+    return at < 0;
+  });
+}
+
 /** Whether a line says exactly `text` in the same category, whoever wrote it. */
 export function saysTheSame(raw: string, category: string, text: string): boolean {
   const line = parseLine(raw);

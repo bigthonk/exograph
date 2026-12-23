@@ -877,8 +877,10 @@ has to start where the one before it ends. A note that changes on the way is rea
 submit button is `aria-disabled`, its key does nothing, and the reason
 beside it says that the note is being read and how far. When a part cannot
 be read, the button stays off, the page says so and offers to try again.
-A part is never taken for the whole, however often it was tried. The
-draft is kept throughout.
+A part is never taken for the whole, however often it was tried. A session
+that ended answers `not_found` too, so a read that took longer than a
+session is sure to last is done again in a new one before the note counts
+as missing. The draft is kept throughout.
 
 Whatever that text holds that the person has not answered for is shown
 beside the draft before they can submit:
@@ -887,8 +889,8 @@ beside the draft before they can submit:
   since the note was as they saw it when they pressed submit.
 - When a replacement opens: every line in the note that replaces the
   original already, also when one was known before.
-- On a submit: lines with the same words and category as the draft, once for
-  every wording that is submitted.
+- On a submit: every line with the same words and category as the draft that
+  is not on the screen yet, once for every wording that is submitted.
 
 Submitting again is the answer to what is shown, and to nothing later: a
 note that changes once more is compared once more. If the line to replace

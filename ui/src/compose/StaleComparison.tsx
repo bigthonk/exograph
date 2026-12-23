@@ -5,7 +5,7 @@ import { useId } from 'react';
 
 import { LineText, parseLine } from '../provenance';
 import { kindName, placeText, plainText } from './plain';
-import { replaces, saysTheSame } from './note-change';
+import { replaces, saysTheSame, without } from './note-change';
 import type { DraftChange } from './useComposer';
 
 /** The most changed lines listed under each heading; the rest unfold. */
@@ -20,6 +20,7 @@ function ChangedLine({ raw, plain }: { raw: string; plain: boolean }) {
     line.stamp ? `Written by ${line.stamp.name}, ${line.stamp.date}` : 'No author stamp',
     plain ? kindName(line.category) : `[${line.category}]`,
     line.provenance,
+    line.date && `observed ${line.date}`,
     effective && `applies from ${effective.from}${effective.to ? ` until ${effective.to}` : ''}`,
     sources.length > 0 &&
       `citing ${sources.map((s) => (s.at ? `${s.target}, ${placeText(s.at)}` : s.target)).join('; ')}`,
@@ -97,7 +98,7 @@ export function StaleComparison({
   const first = (raw: string) => said.has(raw) && telling(raw);
   const added = [...change.added.filter(first), ...change.added.filter((raw) => !first(raw))];
   // There when the note was first read: not new, but not said before either.
-  const there = change.said.filter((raw) => telling(raw) && !change.added.includes(raw));
+  const there = without(change.said, change.added).filter(telling);
   const replaced = !written && change.said.some(rivals);
   return (
     <section
