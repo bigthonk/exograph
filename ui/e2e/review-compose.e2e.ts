@@ -105,9 +105,9 @@ async function expectWriteSession(server: UiServer, seen: Sessions, route: strin
 const unsourced = (where: string) => `(unsourced - owner fiat, ${where})`;
 
 /**
- * Checks the one line the UI appended to a note: what the person `wrote`, `#stated`, stamped with alice's author
- * id, whose record says a human wrote it through the UI, and whose write log entry is a
- * `note_append` of that line after the UI read the note.
+ * Checks the one line the UI appended to a note's observations: what the person `wrote`,
+ * `#stated`, stamped with alice's author id, whose record says a human wrote it through the
+ * UI, and whose write log entry is a `note_append` of that line after the UI read the note.
  */
 function expectHumanLine(
   root: string,
@@ -127,8 +127,10 @@ function expectHumanLine(
     const rest = [...after];
     rest.splice(rest.indexOf(line), 1);
     expect(rest, 'the rest of the note as it was').toEqual(before);
-    const last = after.filter((l) => l.startsWith('- [')).at(-1);
-    expect(last, 'appended after the note’s observations').toBe(line);
+    const section = after.slice(after.indexOf('## Observations') + 1);
+    const next = section.findIndex((l) => l.startsWith('## '));
+    const own = section.slice(0, next < 0 ? undefined : next).filter((l) => l.startsWith('- ['));
+    expect(own.at(-1), 'the last of the note’s observations').toBe(line);
   }
   const stamp = stampOf(line);
   expect(stamp?.name).toBe('alice');

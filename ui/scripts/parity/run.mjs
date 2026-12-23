@@ -1,6 +1,7 @@
 // Runs a program to its end, and ends everything it started if it is stopped before.
 
 import { spawn } from 'node:child_process';
+import { constants } from 'node:os';
 
 const SIGNALS = /** @type {const} */ (['SIGINT', 'SIGTERM', 'SIGHUP']);
 /** How long a program that is stopped may take to end what it started itself. */
@@ -10,17 +11,22 @@ const GRACE = 10_000;
  * Runs a program in a process group of its own. At its time limit, and when this process
  * is interrupted, the whole group is stopped, the program and all it started: first by
  * SIGINT, on which Playwright closes its browsers, which are in groups of their own; then
- * what is left by SIGKILL.
+ * what is left by SIGKILL. An interruption then ends this process as a shell would say it,
+ * with 128 and the signal's number, and so through its `exit` listeners.
  * @param {string} program @param {string[]} args
- * @param {{ timeout: number, cwd?: string, env?: NodeJS.ProcessEnv, output?: number }} options
- *   `output` is an open file for all the program says, instead of `stdout` and `stderr`
+ * @param {{ timeout?: number, cwd?: string, env?: NodeJS.ProcessEnv, out?: number, err?: number }} options
+ *   `out` and `err` are open files for what it says, which `stdout` and `stderr` then lack
  * @returns {Promise<{ status: number | null, stdout: string | null, stderr: string, error?: Error & { code?: string } }>}
  *   no `stdout` for a program that could not be started
  */
-export function runGroup(program, args, { timeout, cwd, env, output }) {
+export function runGroup(program, args, { timeout, cwd, env, out, err }) {
   return new Promise((resolve) => {
-    const to = output ?? 'pipe';
-    const child = spawn(program, args, { cwd, env, detached: true, stdio: ['ignore', to, to] });
+    const child = spawn(program, args, {
+      cwd,
+      env,
+      detached: true,
+      stdio: ['ignore', out ?? 'pipe', err ?? 'pipe'],
+    });
     /** @type {(Error & { code?: string }) | undefined} */
     let error;
     /** @type {NodeJS.Signals | undefined} */
@@ -42,10 +48,11 @@ export function runGroup(program, args, { timeout, cwd, env, output }) {
       send('SIGINT');
       grace = setTimeout(() => send('SIGKILL'), GRACE);
     };
-    const timer = setTimeout(() => {
+    const late = () => {
       error = Object.assign(new Error(`stopped after ${timeout} ms`), { code: 'ETIMEDOUT' });
       stop();
-    }, timeout);
+    };
+    const timer = timeout === undefined ? undefined : setTimeout(late, timeout);
     /** @param {NodeJS.Signals} signal */
     const interrupted = (signal) => {
       interruption = signal;
@@ -58,8 +65,7 @@ export function runGroup(program, args, { timeout, cwd, env, output }) {
       clearTimeout(grace);
       if (grace) send('SIGKILL');
       for (const signal of SIGNALS) process.off(signal, interrupted);
-      // With no listener left, the signal does to this process what it does by default.
-      if (interruption) process.kill(process.pid, interruption);
+      if (interruption) process.exit(128 + constants.signals[interruption]);
       else resolve(done);
     };
     child.stdout?.setEncoding('utf8').on('data', (text) => (stdout += text));

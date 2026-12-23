@@ -398,7 +398,7 @@
     },
     {
       "area": "editing",
-      "what": "A correction of a note that changed after the composer opened (`stale_checksum`): the page reloads the note, keeps the draft and asks again.",
+      "what": "A correction from Review of a note that changed after the composer opened (quick capture has a journey for it) (`stale_checksum`): the page reloads the note, keeps the draft and asks again.",
       "checked_by": "`ui/src/compose/Composer.test.tsx`"
     },
     {

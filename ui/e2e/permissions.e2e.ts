@@ -197,6 +197,11 @@ test.describe('a person who cannot read a vault sees nothing of it', () => {
       expect(api.body, said).toEqual(mcp);
       // Alike is not enough: beside what he asked for himself, it names nothing hidden.
       expectNoSecret(unasked(api.body, args), `the answer to bob's ${said}`);
+      if ('query' in args && args.query === 'ledgerword') {
+        for (const own of ['team/finance', 'person/bob']) {
+          expect(JSON.stringify(api.body), said).toContain(own);
+        }
+      }
     }
     // To alice the same two searches do name what only she may read.
     for (const [call, vault] of [

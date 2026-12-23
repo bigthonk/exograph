@@ -15,7 +15,7 @@
 // failures; the report says which, by name and code. What the programs and the browser said
 // goes to `raw.log` beside it, which is not for committing.
 
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   accessSync,
@@ -146,15 +146,15 @@ const BUILD = {
  * The executables `cargo <args>` builds, as cargo names them.
  * @param {string[]} args @param {Record<string, string>} [env]
  */
-function cargoBuilt(args, env = {}) {
-  const said = execFileSync('cargo', [...args, '--message-format=json-render-diagnostics'], {
+async function cargoBuilt(args, env = {}) {
+  const json = [...args, '--message-format=json-render-diagnostics'];
+  const { status, stdout, error } = await runGroup('cargo', json, {
     cwd: REPO,
-    encoding: 'utf8',
     env: { ...process.env, ...env },
-    stdio: ['ignore', 'pipe', raw],
-    maxBuffer: 1 << 28,
+    err: raw,
   });
-  return said
+  if (status !== 0) throw error ?? new Error(`cargo ended with status ${status}`);
+  return String(stdout)
     .split('\n')
     .filter((l) => l.startsWith('{'))
     .map((l) => JSON.parse(l))
@@ -165,25 +165,24 @@ function cargoBuilt(args, env = {}) {
  * Builds ui/dist: what the original embeds, and what a binary has to serve
  * (ui/e2e/mode.setup.ts). The same sources give the same bytes.
  */
-function buildUi() {
+async function buildUi() {
   console.error('parity: building the UI');
-  try {
-    execFileSync('npm', ['run', 'build'], { cwd: UI, stdio: ['ignore', raw, raw] });
-  } catch (error) {
-    keep('building the UI', error);
+  const done = await runGroup('npm', ['run', 'build'], { cwd: UI, out: raw, err: raw });
+  if (done.status !== 0) {
+    keep('building the UI', `status ${done.status}`, done.error);
     fail(`the UI does not build: ${shown(RAW)}`);
   }
 }
 
 /** The original, built from HEAD here: the path cargo says it wrote. */
-function buildOriginal() {
+async function buildOriginal() {
   // It carries no commit of its own: it is known by being built from a clean checkout.
   if (!harnessClean) fail('--original needs a checkout without uncommitted changes');
-  buildUi();
+  await buildUi();
   console.error('parity: building the original');
   try {
     const args = ['build', '--release', '--locked', '--features', 'ui', '--bin', 'exograph'];
-    const built = cargoBuilt(args, BUILD).find((m) => m.target.name === 'exograph');
+    const built = (await cargoBuilt(args, BUILD)).find((m) => m.target.name === 'exograph');
     if (built) return String(built.executable);
   } catch (error) {
     keep('building the original', error);
@@ -194,7 +193,7 @@ function buildOriginal() {
 /** The bytes under test: read once, and everything below is about them. */
 let bytes;
 if (opts.binary === undefined) {
-  bytes = readFileSync(buildOriginal());
+  bytes = readFileSync(await buildOriginal());
 } else {
   // npm runs this in ui/; a relative path is the caller's.
   // Joined as text: `..` after a symbolic link is the file system's to resolve.
@@ -228,11 +227,7 @@ if (opts.binary !== undefined) {
 const binary = join(RUN, 'exograph');
 writeFileSync(binary, bytes, { mode: 0o755 });
 
-const started = spawnSync(binary, ['--version'], {
-  encoding: 'utf8',
-  timeout: 30_000,
-  killSignal: 'SIGKILL',
-});
+const started = await runGroup(binary, ['--version'], { timeout: 30_000 });
 keep(
   `exograph --version, ${bytes.length} bytes, SHA-256 ${createHash('sha256').update(bytes).digest('hex')}`,
   started.error,
@@ -244,7 +239,7 @@ if (started.status !== 0) {
     `the binary (${triple}) does not start on this machine (${process.platform} ${process.arch}): ${shown(RAW)}`,
   );
 }
-if (opts.binary !== undefined) buildUi();
+if (opts.binary !== undefined) await buildUi();
 
 // The scenarios are built in this run's folder. The binary under test goes to them as a
 // launcher that notes its start, and cargo's own binary, which a test may run instead,
@@ -255,12 +250,12 @@ const note = (/** @type {string} */ which, /** @type {string} */ then) =>
   `#!/bin/sh\necho ${which} >> "$PARITY_STARTS"\n${then}\n`;
 writeFileSync(launcher, note('given', 'exec "$PARITY_BINARY" "$@"'), { mode: 0o755 });
 
-/** The built scenario program, or null when it does not build. @returns {string | null} */
-function buildScenarios() {
+/** The built scenario program, or null when it does not build. @returns {Promise<string | null>} */
+async function buildScenarios() {
   console.error('parity: building the process scenarios');
   let program = null;
   try {
-    const built = cargoBuilt(['test', '--no-run', '--locked', '--test', ACCEPTANCE], BUILD);
+    const built = await cargoBuilt(['test', '--no-run', '--locked', '--test', ACCEPTANCE], BUILD);
     for (const m of built) {
       if (m.target.kind.includes('test')) program = String(m.executable);
       // Removed first: cargo links it to another file it keeps.
@@ -297,7 +292,7 @@ async function finish(what, program, args, options) {
   return done;
 }
 
-const scenarios = buildScenarios();
+const scenarios = await buildScenarios();
 const scenarioList =
   scenarios === null ? null : await finish('the list of scenarios', scenarios, ['--list'], LIST);
 /** @type {import('./parity/judge.mjs').Raw['scenarioRuns']} */
@@ -340,7 +335,8 @@ if (listedJourneys(browserList) !== null) {
     ...JOURNEYS,
     cwd: UI,
     env,
-    output: raw,
+    out: raw,
+    err: raw,
   });
   let report = null;
   try {
@@ -362,7 +358,7 @@ const { ok, run, verdict, markdown } = assess(matrix, {
   // Still, too: what ran was read from the checkout until now.
   clean: harnessClean && isClean() && git(['rev-parse', 'HEAD']) === head,
   acceptOmissions: opts['accept-omissions'],
-  version: started.stdout,
+  version: started.stdout ?? '',
   node: process.version,
   scenarioList,
   scenarioRuns,

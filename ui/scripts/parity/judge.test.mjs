@@ -5,11 +5,12 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { constants, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -56,6 +57,51 @@ function elf(/** @type {number} */ machine, /** @type {string | null} */ loader)
   bytes.writeBigUInt64LE(BigInt(loader?.length ?? 0), 96);
   bytes.write(loader ?? '', 128);
   return bytes;
+}
+
+/** Ended: gone, or on Linux dead and only not yet reaped, as where process 1 reaps none. */
+const ended = (/** @type {number} */ pid) => {
+  try {
+    process.kill(pid, 0);
+  } catch {
+    return true;
+  }
+  if (process.platform !== 'linux') return false;
+  try {
+    return /\) [ZX] /.test(readFileSync(`/proc/${pid}/stat`, 'utf8'));
+  } catch {
+    return true;
+  }
+};
+
+/** The environment without a caller's GIT_DIR and the like, which can name another repository. */
+const env = Object.fromEntries(
+  Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')),
+);
+
+/**
+ * A repository of its own that holds the runner and `files`, in one commit.
+ * @param {Record<string, string>} [files]
+ */
+function checkout(files = {}) {
+  const repo = mkdtempSync(join(tmpdir(), 'exograph-checkout-'));
+  const scripts = join(repo, 'ui', 'scripts');
+  mkdirSync(join(scripts, 'parity'), { recursive: true });
+  mkdirSync(join(repo, 'ui', 'public'));
+  for (const file of ['parity.mjs', 'parity/judge.mjs', 'parity/run.mjs']) {
+    copyFileSync(join(UI, 'scripts', file), join(scripts, file));
+  }
+  for (const [file, text] of Object.entries(files)) writeFileSync(join(repo, file), text);
+  const git = (/** @type {string[]} */ ...args) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', ...args], {
+      cwd: repo,
+      env,
+    });
+  git('init', '-q');
+  writeFileSync(join(repo, '.git', 'info', 'exclude'), '/target\n');
+  git('add', '.');
+  git('-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'x');
+  return { repo, git, script: join(scripts, 'parity.mjs') };
 }
 
 describe('the evidence in a binary', () => {
@@ -558,11 +604,12 @@ describe('the report', () => {
   });
 
   it('leaves what was said in a folder that git ignores', () => {
-    const args = ['check-ignore', '-q', 'target/ui-parity/original-x/raw.log'];
-    const env = Object.fromEntries(
-      Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')),
+    const { repo, git } = checkout();
+    copyFileSync(join(UI, '..', '.gitignore'), join(repo, '.gitignore'));
+    expect(git('check-ignore', 'target/ui-parity/original-x/raw.log').toString()).toContain(
+      'raw.log',
     );
-    expect(spawnSync('git', args, { cwd: join(UI, '..'), env }).status).toBe(0);
+    rmSync(repo, { recursive: true });
   });
 });
 
@@ -571,20 +618,6 @@ describe('a program that the runner supervises', () => {
   const waiting = (/** @type {string} */ says) => {
     const child = JSON.stringify(`setInterval(() => {}, 1000); ${says}`);
     return `require('node:child_process').execFileSync(process.execPath, ['-e', ${child}], { stdio: 'inherit' })`;
-  };
-  /** Ended: gone, or on Linux dead and only not yet reaped, as where process 1 reaps none. */
-  const ended = (/** @type {number} */ pid) => {
-    try {
-      process.kill(pid, 0);
-    } catch {
-      return true;
-    }
-    if (process.platform !== 'linux') return false;
-    try {
-      return /\) [ZX] /.test(readFileSync(`/proc/${pid}/stat`, 'utf8'));
-    } catch {
-      return true;
-    }
   };
   const gone = async (/** @type {number} */ pid) => {
     expect(pid).toBeGreaterThan(0);
@@ -606,7 +639,7 @@ describe('a program that the runner supervises', () => {
       ['SIGINT', '{ timeout: 60_000 }'],
       ['SIGTERM', '{ timeout: 60_000 }'],
       // As the journeys run: what they say goes to a file.
-      ['SIGTERM', '{ timeout: 60_000, output: 2 }'],
+      ['SIGTERM', '{ timeout: 60_000, out: 2, err: 2 }'],
     ]),
   )(
     'ends so too on %s, run with %s',
@@ -620,8 +653,8 @@ describe('a program that the runner supervises', () => {
       await runGroup(process.execPath, ['-e', ${JSON.stringify(waiting(says))}], ${options});`;
       const runner = spawn(process.execPath, ['--input-type=module', '-e', script]);
       const end = new Promise((done) =>
-        runner.on('exit', (_, by) => {
-          done(by);
+        runner.on('exit', (code) => {
+          done(code);
         }),
       );
       const pid = await vi.waitFor(() => {
@@ -630,7 +663,7 @@ describe('a program that the runner supervises', () => {
         return Number(text);
       }, 10_000);
       runner.kill(signal);
-      expect(await end).toBe(signal);
+      expect(await end).toBe(128 + constants.signals[signal]);
       await gone(pid);
       rmSync(dirname(said), { recursive: true });
     },
@@ -710,12 +743,12 @@ describe('npm run parity', () => {
   afterAll(() => {
     rmSync(dir, { recursive: true, force: true });
   });
-  // Without the caller's GIT_DIR and the like, which can name another repository.
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')),
-  );
+  const { repo: ours, script } = checkout();
+  afterAll(() => {
+    rmSync(ours, { recursive: true, force: true });
+  });
   const run = (/** @type {string[]} */ ...args) => {
-    const done = spawnSync(process.execPath, [join(UI, 'scripts', 'parity.mjs'), ...args], {
+    const done = spawnSync(process.execPath, [script, ...args], {
       encoding: 'utf8',
       env: { ...env, INIT_CWD: dir },
     });
@@ -737,24 +770,10 @@ describe('npm run parity', () => {
   });
 
   it('sees an untracked file, whatever git is configured to show', () => {
-    const repo = join(dir, 'repo');
-    const scripts = join(repo, 'ui', 'scripts');
-    mkdirSync(join(scripts, 'parity'), { recursive: true });
-    mkdirSync(join(repo, 'ui', 'public'));
-    for (const file of ['parity.mjs', 'parity/judge.mjs', 'parity/run.mjs']) {
-      copyFileSync(join(UI, 'scripts', file), join(scripts, file));
-    }
-    const git = (/** @type {string[]} */ ...args) =>
-      execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', ...args], {
-        cwd: repo,
-        env,
-      });
-    git('init', '-q');
+    const { repo, git, script } = checkout();
     git('config', 'status.showUntrackedFiles', 'no');
-    git('add', '.');
-    git('-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'x');
     writeFileSync(join(repo, 'ui', 'public', 'extra.svg'), '<svg/>');
-    const args = [join(scripts, 'parity.mjs'), '--original'];
+    const args = [script, '--original'];
     const done = spawnSync(process.execPath, args, { encoding: 'utf8', env });
     expect(done.status).toBe(1);
     expect(done.stderr).toContain('needs a checkout without uncommitted changes');
@@ -784,7 +803,37 @@ describe('npm run parity', () => {
     const misled = { ...env, GIT_DIR: join(other, '.git'), GIT_WORK_TREE: other };
     const again = spawnSync(process.execPath, args, { encoding: 'utf8', env: misled });
     expect(again.stderr).toContain('needs a checkout without uncommitted changes');
+    rmSync(repo, { recursive: true });
   });
+
+  it('interrupted in a build, ends it and leaves no build of its own', async () => {
+    // A UI build that makes something in the run's cargo folder, says its number and waits.
+    const wait = `
+      const fs = require('node:fs');
+      const out = '../target/ui-parity/';
+      fs.mkdirSync(out + fs.readdirSync(out)[0] + '/cargo');
+      fs.writeFileSync('../target/pid', String(process.pid));
+      setInterval(() => {}, 1000);`;
+    const { repo, script } = checkout({
+      'ui/package.json': JSON.stringify({ scripts: { build: 'node wait.cjs' } }),
+      'ui/wait.cjs': wait,
+    });
+    const runner = spawn(process.execPath, [script, '--original'], { env, stdio: 'ignore' });
+    const end = new Promise((done) => runner.on('exit', done));
+    const pid = await vi.waitFor(() => {
+      const text = readFileSync(join(repo, 'target', 'pid'), 'utf8');
+      expect(text).not.toBe('');
+      return Number(text);
+    }, 20_000);
+    runner.kill('SIGTERM');
+    expect(await end).toBe(143);
+    await vi.waitFor(() => {
+      expect(ended(pid)).toBe(true);
+    });
+    const out = join(repo, 'target', 'ui-parity');
+    expect(readdirSync(join(out, readdirSync(out)[0] ?? ''))).toEqual(['raw.log']);
+    rmSync(repo, { recursive: true });
+  }, 40_000);
 
   it('follows a link before the .. after it', () => {
     mkdirSync(join(dir, 'v3', 'bin'), { recursive: true });
