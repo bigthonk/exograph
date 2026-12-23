@@ -1028,6 +1028,18 @@ class CompleteRuns(Module):
 
         with mock.patch.object(os, "lstat", lstat):
             self.assertIsNone(proof_report.files_under(self.module, "rt/crates"))
+        # So does the folder at the top, when it cannot be looked at. Only one that is
+        # not there is empty.
+        for failing in ("lstat", "stat", "listdir"):
+            real = getattr(os, failing)
+
+            def fails(path, *more, real=real, **how):
+                if str(path).endswith(os.path.join("rt", "crates")):
+                    raise OSError(5, "Input/output error")
+                return real(path, *more, **how)
+
+            with mock.patch.object(os, failing, fails):
+                self.assertIsNone(proof_report.files_under(self.module, "rt/crates"), failing)
         self.assertEqual(proof_report.files_under(self.module, "rt/none"), [])
         code, said = self.run_tool()
         self.assertEqual(code, 4, said)
@@ -1180,7 +1192,11 @@ class CompleteRuns(Module):
         shared = os.path.join(self.top, "shared", "rattle")
         os.makedirs(shared)
         os.symlink(os.path.join(self.rattle, "BUILD.bazel"), os.path.join(shared, "BUILD.bazel"))
-        for later, words in ((other, "asked again, Bazel names "), (shared, "asked again, Bazel names "), (None, "asked again, Bazel could not say where Rattle is")):
+        # A folder in the recorded checkout, with a colon in its name: read up to the first
+        # colon, its BUILD file would be taken for one in the recorded checkout.
+        inside = os.path.join(self.rattle, "snapshot:old")
+        for later, words in ((other, "asked again, Bazel names "), (shared, "asked again, Bazel names "), (inside, "asked again, Bazel names "),
+                             (None, "asked again, Bazel could not say where Rattle is")):
             with self.subTest(later=later):
                 self.scenario["rattle_later"] = later
                 if os.path.exists(self.scenario["log"]):
@@ -1190,7 +1206,7 @@ class CompleteRuns(Module):
                 self.assertEqual(self.report()["plan"]["ok"], False)
                 self.assertIn("the queries that gave the plan did not read the recorded Rattle checkout: " + words, self.report()["plan"]["error"])
                 if later:
-                    self.assertTrue(self.report()["plan"]["error"].endswith(os.path.join(os.path.basename(os.path.dirname(later)), "rattle")))
+                    self.assertTrue(self.report()["plan"]["error"].endswith(os.sep + os.path.basename(later)), self.report()["plan"]["error"])
                 self.assertIn("Bazel could not list the module's targets", said)
                 # The build itself went well, and read the recorded checkout. Its proof
                 # settings are of the plan, though, and the plan backs nothing.
@@ -1199,6 +1215,17 @@ class CompleteRuns(Module):
                     self.assertEqual(proof_report.evidence(self.report(), self.target(label)), "unclear")
                 cited = subprocess.run([sys.executable, TOOL, "cite", self.out, "//rt/crates/one:one_rt"], capture_output=True, text=True, timeout=60)
                 self.assertEqual((cited.returncode, "//rt/crates/one:one_rt: unclear" in cited.stdout), (1, True), cited.stdout)
+
+    def test_the_folder_that_bazel_names_is_read_from_the_end_of_its_answer(self):
+        named = proof_report._folder_named
+        self.assertEqual(named("/work/rattle/BUILD.bazel:1:1: source file @rattle//:BUILD.bazel\n"), "/work/rattle")
+        self.assertEqual(named("/work/rattle/snapshot:old/BUILD.bazel:1:1: source file @rattle//:BUILD.bazel\n"), "/work/rattle/snapshot:old")
+        self.assertEqual(named("/work/a b/BUILD.bazel:12:3: source file @@rattle+//:BUILD.bazel"), "/work/a b")
+        for unclear in ("", "\n", "rattle/BUILD.bazel:1:1: source file @rattle//:BUILD.bazel", "/work/rattle/BUILD.bazel", "/work/rattle/BUILD:1:1: source file @rattle//:BUILD",
+                        "/work/rattle/BUILD.bazel:1:1: source file @rattle//:BUILD.bazel\n/work/other/BUILD.bazel:1:1: source file @rattle//:BUILD.bazel\n",
+                        "/work/a/BUILD.bazel:1:1: source file x/BUILD.bazel:1:1: source file @rattle//:BUILD.bazel",
+                        "/work/rattle/BUILD.bazel:1:1: source file @rattle//:BUILD.bazel and more"):
+            self.assertIsNone(named(unclear), unclear)
 
     def test_a_crate_without_complete_default_outputs_is_not_built(self):
         # A library's proof checks are among its default outputs.
@@ -1657,6 +1684,34 @@ class CheckerRuns(Module):
         self.assertEqual(self.target("//rt/crates/one:one_rt")["checks"], {"//rt/crates/one:one_rt.dev": "failed", "//rt/crates/one:one_rt.tests.dev": "not run"})
         self.assertIn("1 check failed: //rt/crates/one:one_rt.dev", report["verdict"]["reasons"])
 
+    def test_a_signal_right_after_a_trial_has_ended_keeps_the_trials_failure(self):
+        # The checker had exited, with a failure, and no child was told to stop.
+        self.scenario["dev"] = {"//rt/crates/one:one_rt.dev": 1}
+        self.command()
+        args = argparse.Namespace(module=self.module, out=self.out, bazel=shlex.quote(self.fake), bazel_flags="", mode="checker", exclude=[], patterns=[])
+        runner = proof_report.Runner()
+        before = {number: signal.getsignal(number) for number in proof_report.SIGNALS}
+        self.addCleanup(lambda: [signal.signal(number, handler) for number, handler in before.items()])
+        runner.install()
+        real_call, trials = runner.call, []
+
+        def call(argv, *more, **how):
+            result = real_call(argv, *more, **how)
+            if "run" in argv and result[0] is not None:
+                trials.append(result[0])
+                os.kill(os.getpid(), signal.SIGTERM)
+            return result
+
+        runner.call = call
+        with mock.patch.dict(os.environ, FAKE_BAZEL=self.scenario_file), contextlib.redirect_stderr(io.StringIO()):
+            report = proof_report.run(args, runner)
+        self.assertEqual(trials, [1])
+        self.assertEqual((report["state"], report["verdict"]["result"]), ("interrupted", "incomplete"))
+        self.assertEqual(self.target("//rt/crates/one:one_rt")["checks"], {"//rt/crates/one:one_rt.dev": "failed", "//rt/crates/one:one_rt.tests.dev": "not run"})
+        self.assertIn("1 check failed: //rt/crates/one:one_rt.dev", report["verdict"]["reasons"])
+        # And the same of the rules check, which is one command too.
+        self.assertFalse(runner.cut)
+
     def test_a_crate_with_proving_off_has_no_checker(self):
         self.rules = crate("rt/crates/one", "one_rt", proved=False, test_proved=False) + crate("rust/crates/two", "two")
         self.scenario["requested"] = labels_of(self.rules, manual=True)
@@ -1926,24 +1981,32 @@ class Citing(Module):
         self.assertEqual(problems, [])
         roles = {t["label"]: t["role"] for t in proof_report.plan_targets(rules, {twin}, [twin])}
         self.assertEqual((roles[twin], roles["//rt/crates/one:one_rt_test_harness"], roles["//rt/crates/one:one_rt"]), ("harness", "harness", "crate"))
-        # A harness with foreign code is made of NAME.crate, and that one has the twin.
+        # A harness with foreign code is made of NAME.crate, a library, and that one has
+        # the twin: under a program whose verdict is conditional (foreign axioms), and
+        # under one that proves nothing (`proved = False`).
         at = "//rt/crates/app:app_test"
         own = {"proved": True, "proves_on_build": True, "axioms": [], "processor": None, "unproved": [], "sliced": False, "needs_type_depth": -1}
-        foreign = [
-            rule(at, "_crate_test", None, "app_test", harness=at + "_harness", io_harness=at + "_io_harness"),
-            rule(at + "_harness", "_binary", None, "app_test", with_tests=at + "_harness.tests", **own),
-            rule(at + "_harness.tests", "_library", None, "app_test", ["manual"], with_tests=None, **own),
-            rule(at + "_io_harness", "_conditional_binary", None, "app_test", crate=at + "_io_harness.crate", **{k: v for k, v in own.items() if k != "proves_on_build"}),
-            rule(at + "_io_harness.crate", "_binary", None, "app_test", ["manual"], with_tests=at + "_io_harness.tests", **own),
-            rule(at + "_io_harness.tests", "_library", None, "app_test", ["manual"], with_tests=None, **own),
-        ]
-        for one in foreign:
-            one["rule"]["attribute"] = [a for a in one["rule"]["attribute"] if a["name"] != "generator_function"]
-        rules, problems = proof_report.read_plan("".join(json.dumps(one) + "\n" for one in foreign))
-        self.assertEqual(problems, [])
-        asked = {at + "_io_harness.tests", at + "_io_harness.crate", at + "_io_harness"}
-        roles = {t["label"]: t["role"] for t in proof_report.plan_targets(rules, asked, sorted(asked))}
-        self.assertEqual({roles[label] for label in asked}, {"harness"})
+        off = dict(own, proved=False)
+        conditional = {k: v for k, v in own.items() if k != "proves_on_build"}
+        for proved in (True, False):
+            with self.subTest(proved=proved):
+                foreign = [rule(at, "_crate_test", None, "app_test", harness=at + "_harness", io_harness=at + "_io_harness")]
+                for harness in (at + "_harness", at + "_io_harness"):
+                    part = own if proved else off
+                    foreign += [
+                        rule(harness, "_conditional_binary", None, "app_test", crate=harness + ".crate", **conditional) if proved
+                        else rule(harness, "_hosted_binary", None, "app_test", crate=harness + ".crate"),
+                        rule(harness + ".crate", "_library", None, "app_test", with_tests=harness + ".tests", **part),
+                        rule(harness + ".tests", "_library", None, "app_test", ["manual"], with_tests=None, **part),
+                    ]
+                for one in foreign:
+                    one["rule"]["attribute"] = [a for a in one["rule"]["attribute"] if a["name"] != "generator_function"]
+                rules, problems = proof_report.read_plan("".join(json.dumps(one) + "\n" for one in foreign))
+                self.assertEqual(problems, [])
+                asked = {harness + part for harness in (at + "_harness", at + "_io_harness") for part in ("", ".crate", ".tests")}
+                roles = {t["label"]: t["role"] for t in proof_report.plan_targets(rules, asked, sorted(asked))}
+                self.assertEqual({label: roles.get(label) for label in asked}, dict.fromkeys(asked, "harness"))
+                self.assertEqual(roles[at], "test")
         # A harness is cited as what it is: its theorem may be empty.
         code, said = self.cite("//rt/crates/one:one_rt_test_io_harness")
         self.assertIn("//rt/crates/one:one_rt_test_io_harness: proved (a test harness, whose theorem may be empty: cite the crate and the test)", said)

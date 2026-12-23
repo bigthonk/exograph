@@ -288,10 +288,11 @@ def files_under(folder, inside):
     found, walked = [], set()
 
     def walk(here):
-        real = os.path.realpath(here)
-        if real in walked:
+        # The folder itself, whatever name led here.
+        seen = os.stat(here)
+        if (seen.st_dev, seen.st_ino) in walked:
             return
-        walked.add(real)
+        walked.add((seen.st_dev, seen.st_ino))
         for name in sorted(os.listdir(here)):
             path = os.path.join(here, name)
             kind = os.lstat(path).st_mode
@@ -309,8 +310,12 @@ def files_under(folder, inside):
                 found.append(os.path.relpath(path, folder))
 
     try:
-        if os.path.lexists(os.path.join(folder, inside)):
-            walk(os.path.join(folder, inside))
+        try:
+            # Only a folder that is not there is empty. Any other error is a hole.
+            os.lstat(os.path.join(folder, inside))
+        except FileNotFoundError:
+            return []
+        walk(os.path.join(folder, inside))
     except OSError:
         return None
     return sorted(found)
@@ -447,6 +452,9 @@ def read_plan(text):
         if kind in CONDITIONAL_RULES:
             # Its checks are validations of every build, and its proof is that of its crate.
             entry.update(proves_on_build=True, crate=read("crate", str))
+        if kind in UNPROVED_PROGRAMS:
+            # Proves nothing; the crate it is made of says what belongs to it.
+            entry["crate"] = read("crate", text_or_none)
         if kind in HARNESSED_TESTS:
             entry["harnesses"] = [h for h in (read("harness", text_or_none), read("io_harness", text_or_none)) if h]
         entry["readable"] = not missing
@@ -1363,6 +1371,7 @@ class Runner:
         self.child = None
         self.interrupted = False
         self.told = None
+        self.cut = False
 
     def install(self):
         for number in SIGNALS:
@@ -1383,7 +1392,10 @@ class Runner:
 
     def call(self, argv, cwd, capture=False, always=False):
         """(exit code, stdout, stderr) of a command; the code is None if it did not start.
-        After an interruption nothing starts but a command that `always` does."""
+        After an interruption nothing starts but a command that `always` does. `cut` says
+        afterwards whether this command was told to stop: its result is then no result.
+        A signal that comes when the command has ended does not take its result away."""
+        self.cut = False
         if self.interrupted and not always:
             return None, "", ""
         print("+ " + shlex.join(argv), file=sys.stderr, flush=True)
@@ -1394,8 +1406,11 @@ class Runner:
             return None, "", str(error)
         if self.interrupted and not always:
             self._tell()
-        out, err = self.child.communicate()
-        code, self.child = self.child.returncode, None
+        child = self.child
+        out, err = child.communicate()
+        # `_tell` tells only a child that has no exit code yet.
+        self.cut = self.told is child
+        code, self.child = child.returncode, None
         return code, out or "", err or ""
 
 
@@ -1409,12 +1424,21 @@ def _last_lines(text, redact, count=6):
     return redact("\n".join(text.strip().splitlines()[-count:]))[:1200]
 
 
+LOCATION_END = re.compile(r"/BUILD\.bazel:\d+:\d+: source file ")
+LOCATION = re.compile(r"(/.*)/BUILD\.bazel:\d+:\d+: source file \S+")
+
+
 def _folder_named(location):
     """The folder of the file that `bazel query --output=location` names, with the links
     on the way to the folder followed. Not the folder of what the file itself may link
     to: a BUILD file that is a link into another checkout is still this folder's."""
-    path = location.strip().split(":", 1)[0]
-    return os.path.realpath(os.path.dirname(path)) if os.path.isabs(path) else None
+    lines = [line for line in location.splitlines() if line.strip()]
+    found = LOCATION.fullmatch(lines[0]) if len(lines) == 1 else None
+    # A folder's name may hold a colon, and what not. Read from the end of the line, and
+    # only when one reading is possible.
+    if not found or LOCATION_END.search(found.group(1) + "/"):
+        return None
+    return os.path.realpath(found.group(1))
 
 
 def destination(path):
@@ -1482,7 +1506,7 @@ def _run(args, runner, module, out):
     check = os.path.join(module, "rt", "check.py")
     if os.path.isfile(check):
         code, said, problems = runner.call([sys.executable, check], module, capture=True)
-        if code is not None and not runner.interrupted:
+        if code is not None and not runner.cut:
             report["rules_check"] = {"ran": True, "exit": code, "summary": redact(said.strip().splitlines()[-1]) if said.strip() else None,
                                      "problems": [redact(line) for line in problems.splitlines() if line.strip()][:200]}
     save(report, out)
@@ -1576,9 +1600,9 @@ def _run(args, runner, module, out):
                         os.remove(events)
                     code, _, _ = runner.call(base + ["run", *flags, *bound, f"--build_event_json_file={events}", dev], module)
                     started = started or code is not None
-                    # Looked at once, when the trial has ended: a signal that comes after
-                    # this is of the next step, and this trial keeps its outcome.
-                    ended = code is not None and not runner.interrupted
+                    # Whether this trial itself was told to stop. A signal that comes
+                    # when it has ended is of the next step, and it keeps its outcome.
+                    ended = code is not None and not runner.cut
                     if code is not None:
                         # A trial that was interrupted says nothing, its options included.
                         effective = read_events(events)["options"] if ended else None

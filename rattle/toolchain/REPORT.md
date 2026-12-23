@@ -74,7 +74,8 @@ after each:
    more where Rattle is, with the options the queries had: another answer than the
    recorded checkout means that the plan is not of it, and the run is incomplete. (The
    checkout is the folder that Bazel's answer names, not the folder of a file that the
-   BUILD file there may be a link to.)
+   BUILD file there may be a link to. An answer that can be read in two ways, or is not
+   one line, names none.)
 6. It checks that the build read the Rattle checkout of step 3: the build's own
    effective options have to name it last, and what Bazel's output base holds
    (`bazel info output_base`) must not be another.
@@ -113,7 +114,7 @@ Each entry of `targets`:
 |---|---|
 | `label` | The Bazel label |
 | `rule` | Its rule class, as Bazel names it (`_library`, `_binary`, `_crate_test`, `filegroup`) |
-| `role` | By the rule class, not by the proof attributes. `crate`: a `rattle_library` or `rattle_binary` (`_library`, `_binary`), a program with foreign code and `axioms` (`_conditional_binary`), or a program that no verdict covers (`_hosted_binary`: a `rattle_join`, or foreign code with `proved = False`), which counts as proving off. `harness`: a test's executable, which `rattle_test` makes: a program that a test names as its harness, that program with its tests (`NAME.tests`), or what this macro made. `test`: a test target. `other`: anything else, such as the `NAME_files` group of a crate, or the `NAME.shims` and `NAME.imports` steps of a program with foreign code, which have a crate's attributes and prove nothing. A rule class the tool does not know is `other` too, and an exception |
+| `role` | By the rule class, not by the proof attributes. `crate`: a `rattle_library` or `rattle_binary` (`_library`, `_binary`), a program with foreign code and `axioms` (`_conditional_binary`), or a program that no verdict covers (`_hosted_binary`: a `rattle_join`, or foreign code with `proved = False`), which counts as proving off. `harness`: a test's executable, which `rattle_test` makes: a program that a test names as its harness, that program with its tests (`NAME.tests`), the crate that one with foreign code is made of (`NAME.crate`), or what this macro made. `test`: a test target. `other`: anything else, such as the `NAME_files` group of a crate, or the `NAME.shims` and `NAME.imports` steps of a program with foreign code, which have a crate's attributes and prove nothing. A rule class the tool does not know is `other` too, and an exception |
 | `requested` | Whether this run asked Bazel for it |
 | `left_out` | Why it was not requested: `outside the requested targets`, or `tagged manual, which a wildcard skips` |
 | `planned` | `false` for a target that Bazel built though the plan lacks it. Absent otherwise |
