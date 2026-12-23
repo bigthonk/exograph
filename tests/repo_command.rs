@@ -238,7 +238,8 @@ fn one_command_adds_a_checkout_to_every_running_server() {
     for server in &mut servers {
         let status = server.call("status", json!({"verbosity": "detailed"}));
         assert_eq!(status["repos"], json!([]));
-        assert!(!server.finds("render_quokka"));
+        let found = server.call("search", json!({"query": "render_quokka"}));
+        assert_eq!(found["hits"], json!([]));
     }
 
     // All the time it was the same three processes, in the same roles.

@@ -1008,9 +1008,9 @@ tool says how far each repository is (one of release 0.1.0 must be restarted to 
             }
             print_json(&repo_json(&added.repo))?;
             print_err(
-                "exograph: added; running servers take it up within seconds and index it once \
-                 its remote answers (one of release 0.1.0 must be restarted first). With none \
-                 running, run `exograph sync`\n",
+                "exograph: added to exograph.toml. Running servers take it up within seconds \
+                 (one of release 0.1.0 must be restarted first), and their `status` tool says \
+                 how far it is. With none running, run `exograph sync`\n",
             );
             Ok(ExitCode::SUCCESS)
         }

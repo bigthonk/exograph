@@ -34,8 +34,10 @@ comments and layout stay, but for the comments inside a table that is removed. T
    change, else the file is left alone and the command says to edit it by hand. The new file
    is renamed into place, under the root's write lock. It keeps the mode, the owner and
    the group of the old one, but not access control lists.
-7. **An entry that cannot be reached now is added all the same,** with a warning: a remote
-   can be away. `status` says so until it answers.
+7. **A remote that does not answer now is added all the same,** with a warning: it can be
+   away. `status` says so until it answers. A local path or `file://` URL must exist, and
+   such a URL with `%` and two hex digits is refused: git would decode it, and look in
+   another directory than the one that was checked.
 8. **`exograph sync` beside a running server still refuses, and says what to do.** The server
    syncs by itself: a change of the file within seconds, the remotes at every poll. Having
    the command ask the server and wait for its report was drafted and left out: it needs

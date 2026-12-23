@@ -64,7 +64,7 @@ pub fn add_repo(
             refs.to_vec()
         },
     };
-    // Before the remote is asked, and again under the lock.
+    // Before the remote is asked about named refs, and again under the lock.
     refuse_duplicate(&Config::load(root.dir())?, &repo.id)?;
     if !(asked && refs.is_empty()) {
         notes.extend(look_at_refs(&repo, refs));
@@ -185,18 +185,17 @@ fn source(root: &Root, value: &str, follow_defaults: bool, cwd: &Path) -> Result
     let Some(origin) = origin else {
         return Ok(itself("it has no remote called origin"));
     };
-    if is_local_path(&origin) || origin.starts_with("file://") {
-        return Ok(itself("its origin is a local directory too"));
-    }
     // The checkout's own configuration may send git elsewhere (`url.<base>.insteadOf`). What
-    // the user's does, it does for the indexer too, so the URL is then kept as written.
+    // the user's does, it does for the indexer too, so the URL is then kept as written,
+    // unless it would be taken for a path.
     let sent_to = |dir: Option<&Path>| -> Result<String> {
         let args = ["ls-remote", "--get-url", "--", &origin];
         let out = git::run_git(dir, args, None, LOCAL_LIMIT)?;
         Ok(String::from_utf8_lossy(&out).trim().to_string())
     };
     let here = sent_to(Some(checkout))?;
-    let origin = if here == sent_to(None)? { origin } else { here };
+    let keep = !is_local_path(&origin) && here == sent_to(None)?;
+    let origin = if keep { origin } else { here };
     if is_local_path(&origin) || origin.starts_with("file://") {
         return Ok(itself("its origin is a local directory too"));
     }
@@ -302,7 +301,11 @@ pub fn without_userinfo(url: &str) -> String {
     let Some(user) = userinfo(url) else {
         return url.to_string();
     };
-    let http = url.starts_with("https://") || url.starts_with("http://");
+    let http = url.split_once("://").is_some_and(|(scheme, _)| {
+        ["http", "https"]
+            .iter()
+            .any(|s| scheme.eq_ignore_ascii_case(s))
+    });
     match user.split_once(':') {
         _ if http => url.replacen(&format!("{user}@"), "", 1),
         Some((name, _)) => url.replacen(&format!("{user}@"), &format!("{name}@"), 1),
@@ -582,6 +585,7 @@ mod tests {
         assert!(!e.to_string().contains("a:b"), "{e}");
         for (url, clean) in [
             ("https://t0ken@h/x.git", "https://h/x.git"),
+            ("HTTPS://t0ken@h/x.git", "HTTPS://h/x.git"),
             ("https://u:p@h:8443/x", "https://h:8443/x"),
             ("ssh://git:p@h/x", "ssh://git@h/x"),
             ("ssh://git@h/x", "ssh://git@h/x"),
@@ -615,6 +619,12 @@ mod tests {
         ]);
         let from = source(&root, "code", true, tmp.path()).unwrap();
         assert!(from.notes[0].contains("/fork/x.git"), "{:?}", from.notes);
+        // Also when the URL would pass for a path without it.
+        repo.git(&["config", "--unset-all", "remote.origin.url"]);
+        repo.git(&["config", "remote.origin.url", "acme/x.git"]);
+        repo.git(&["config", "url.http://127.0.0.1:1/acme/.insteadOf", "acme/"]);
+        let from = source(&root, "code", true, tmp.path()).unwrap();
+        assert!(from.notes[0].contains(":1/acme/x.git"), "{:?}", from.notes);
 
         let odd = tmp.path().join("team:work/code");
         std::fs::create_dir_all(odd.parent().unwrap()).unwrap();
