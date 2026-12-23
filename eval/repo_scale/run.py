@@ -118,8 +118,11 @@ def expected(size, pins, revision, head):
                 [name, "function", place(i, heads[i], path, *corpus.span(code[i][path], name), name)]
             ] if path in code[i] else []
     out["every settle"], out["every BATCH"] = ordered(settles), ordered(batches)
-    out["status"] = {"role": "reader", "repos": size, "behind": 0, "heads": [[corpus.repo_id(i), heads[i]] for i in range(size)],
-                     "notes": len(notes), "lines": 2 * len(notes), "defects": 0, "drifted": drifted}
+    out["status"] = {
+        "role": "reader", "heads": [[corpus.repo_id(i), heads[i]] for i in range(size)],
+        "totals": {"repos": size, "behind": 0, "max_lag_seconds": 0},
+        "vault": {"notes": len(notes), "lines": 2 * len(notes), "drifted": drifted, "defects": 0,
+                  "rejected_authors": 0, "skipped": {"oversize": 0, "unreadable": 0}}}
     return out
 
 
@@ -127,8 +130,7 @@ def expected(size, pins, revision, head):
 
 def counts(status):
     """What a concise `status` tells too: all but the heads."""
-    return dict({k: status["vault"][k] for k in ("notes", "lines", "defects", "drifted")},
-                role=status["server"]["role"], repos=status["totals"]["repos"], behind=status["totals"]["behind"])
+    return {"role": status["server"]["role"], "totals": status["totals"], "vault": status["vault"]}
 
 
 def tells_counts(status, right):
@@ -478,7 +480,7 @@ class Profile:
             self.sync("one repository changed", {changed: heads[corpus.CHANGED]})
             given, raw = self.ask(pins)
             self.judge("after change %d" % revision, given, right)
-        self.measured["drifted_anchors"] = right["status"]["drifted"]
+        self.measured["drifted_anchors"] = right["status"]["vault"]["drifted"]
         self.sizes("after the changes")
 
         with self.reading():

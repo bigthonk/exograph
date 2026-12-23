@@ -75,7 +75,7 @@ class Corpus(unittest.TestCase):
             pins = self.pins + ["%040x" % i for i in range(8, size)]
             old, new = run.expected(size, pins, 0, pins[3]), run.expected(size, pins, 1, self.heads[1])
             self.assertEqual(run.differing(old, new), corpus.AFFECTED)
-            self.assertEqual((old["status"]["drifted"], new["status"]["drifted"]), (0, 3))
+            self.assertEqual((old["status"]["vault"]["drifted"], new["status"]["vault"]["drifted"]), (0, 3))
 
     def test_the_persons_git_settings_do_not_reach_the_fixture(self):
         with tempfile.TemporaryDirectory() as other, mock.patch.dict(os.environ):
@@ -183,8 +183,7 @@ class Asking(unittest.TestCase):
 
     def test_a_repository_listed_twice_is_a_wrong_status(self):
         right = run.expected(8, ["%040x" % i for i in range(8)], 0, "%040x" % 3)["status"]
-        body = {"vault": {k: right[k] for k in ("notes", "lines", "defects", "drifted")}, "server": {"role": "reader"},
-                "totals": {"repos": 8, "behind": 0}, "repos": [{"repo": r, "indexed": c} for r, c in right["heads"]]}
+        body = {"vault": right["vault"], "server": {"role": "reader"}, "totals": right["totals"], "repos": [{"repo": r, "indexed": c} for r, c in right["heads"]]}
         answers = self.answers(body, dict(body, repos=[{"repo": corpus.repo_id(3), "indexed": "f" * 40}] + body["repos"]))
         answers.status()
         self.assertEqual(answers.given["status"], right)
@@ -192,9 +191,13 @@ class Asking(unittest.TestCase):
         self.assertNotEqual(answers.given["status"], right)
         for repos, is_right in (([], True), (body["repos"], False), (body["repos"][:1], False)):
             self.assertEqual(run.tells_counts(dict(body, repos=repos), {"status": right}), is_right)
-        for wrong in ({"totals": {"repos": 7, "behind": 0}}, {"totals": {"repos": 8, "behind": 1}},
-                      {"server": {"role": "indexer"}}, {"vault": dict(body["vault"], drifted=1)}):
-            self.assertFalse(run.tells_counts(dict(body, repos=[], **wrong), {"status": right}))
+        wrong = [{"server": {"role": "indexer"}}]
+        wrong += [{part: dict(body[part], **{k: 77})} for part in ("totals", "vault") for k in body[part] if k != "skipped"]
+        wrong += [{"vault": dict(body["vault"], skipped=dict(body["vault"]["skipped"], **{k: 1}))}
+                  for k in ("oversize", "unreadable")]
+        self.assertEqual(len(wrong), 1 + 3 + 5 + 2)
+        for change in wrong:
+            self.assertFalse(run.tells_counts(dict(body, repos=[], **change), {"status": right}), change)
 
 
 class Syncing(unittest.TestCase):
