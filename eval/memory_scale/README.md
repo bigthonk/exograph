@@ -51,8 +51,8 @@ query has exactly one expected version.
 1. **first** starts from a synced index. Both readers must find the one parcel
    token in the right note, with its on-disk checksum, exact line, source and
    message number. Check both locations, the structured category, provenance,
-   date and author, and the search response shape. Partial responses and
-   partial matches fail.
+   date and author, the line ID computed from disk and the search response
+   shape. Cut, skipped, unindexed and partial results fail.
 2. **repeat** asks the identical question and requires identical answers.
 3. **append** calls `note_append` with the old checksum and one new receipt.
    Check that the old bytes survive, the receipt occurs once and the returned
@@ -68,8 +68,11 @@ query has exactly one expected version.
 5. **rebuild** closes the processes, releases the lock, removes only the temporary
    root's `index/` and times `sync --no-fetch`. Verify exact note and observation
    counts, no skips or defects, then compare the complete answers for both
-   observations with fresh calls. Verification and deletion are outside the
-   sync timing.
+   observations with fresh calls. Compare the synced Markdown paths, lengths
+   and modification times before and after the edit. Only the target note may
+   differ, excluding internal author records. This check cannot detect an
+   unrelated edit that preserves both length and modification time.
+   Verification and deletion are outside the sync timing.
 
 An untimed fresh call after every sync, including the initial one, checks that
 the stored index is usable. A broken index could otherwise pass replay because

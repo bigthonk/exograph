@@ -44,7 +44,8 @@ class Scale(unittest.TestCase):
 
     def test_hit_needs_exact_evidence_and_a_complete_match(self):
         data = b"receipt000000 issued\n"
-        loc = dict(vault=run.VAULT, note=run.note(0), checksum=run.checksum(data), lines=[1, 1])
+        loc = dict(vault=run.VAULT, note=run.note(0), checksum=run.checksum(data),
+                   lines=[1, 1], line_id="e308cc51ae42")
         source = dict(target="Dispatch 0", at="m2", resolved=True)
         hit = dict(loc=loc, text=data.decode().splitlines(), scope="notes",
                    line=dict(loc=loc, sources=[source], category="fact", provenance="stated",
@@ -52,8 +53,10 @@ class Scale(unittest.TestCase):
         body = dict(hits=[hit], more=False)
         args = run.note(0), "receipt000000", data, "Dispatch 0", "m2"
         run.check_hit(body, *args)
-        with self.assertRaisesRegex(ValueError, "complete hit"):
-            run.check_hit(dict(body, match="partial"), *args)
+        for incomplete in (dict(match="partial"), dict(cut=True), dict(hits=[dict(hit, cut=True)]),
+                           dict(unindexed={"notes": True}), dict(skipped=[{"scope": "notes"}])):
+            with self.assertRaisesRegex(ValueError, "complete hit"):
+                run.check_hit(dict(body, **incomplete), *args)
         hit["line"]["loc"] = dict(loc, checksum="old")
         with self.assertRaisesRegex(ValueError, "conflicting locations"):
             run.check_hit(body, *args)
@@ -65,7 +68,8 @@ class Scale(unittest.TestCase):
 
     def test_original_observation_cannot_inherit_the_new_write(self):
         data = b"parcel000000 arrived\n"
-        loc = dict(vault=run.VAULT, note=run.note(0), checksum=run.checksum(data), lines=[1, 1])
+        loc = dict(vault=run.VAULT, note=run.note(0), checksum=run.checksum(data),
+                   lines=[1, 1], line_id="f82c04fb00e7")
         line = dict(loc=loc, category="fact", provenance="stated", author=dict(actor="person:alice"),
                     date="2026-12-01", written="2026-12-01",
                     sources=[dict(target="Dispatch 0", at="m1", resolved=True)])
@@ -73,6 +77,13 @@ class Scale(unittest.TestCase):
         body = dict(hits=[hit], more=False)
         args = run.note(0), "parcel000000", data, "Dispatch 0", "m1"
         run.check_hit(body, *args)
+        original_id = loc.pop("line_id")
+        with self.assertRaisesRegex(ValueError, "line ID"):
+            run.check_hit(body, *args)
+        loc["line_id"] = "e308cc51ae42"  # The receipt's ID.
+        with self.assertRaisesRegex(ValueError, "line ID"):
+            run.check_hit(body, *args)
+        loc["line_id"] = original_id
         for field, value in (("provenance", "inferred"), ("category", "decision"),
                              ("date", "2026-12-02"), ("write_id", "123456789abc.1")):
             hit["line"] = dict(line, **{field: value})
@@ -117,6 +128,19 @@ class Scale(unittest.TestCase):
             with self.subTest(lines=damage_at), patch.object(run, "sync", damage):
                 with self.assertRaisesRegex(ValueError, "stored index"):
                     run.measure(BINARY.resolve(), 20, 20, 1)
+
+    def test_collateral_edit_fails(self):
+        call = run.call
+
+        def edit(binary, root, client, tool, args):
+            result = call(binary, root, client, tool, args)
+            if tool == "note_append":
+                other = root / "vaults" / run.VAULT / run.note(15)
+                other.write_text(other.read_text().replace("arrived", "cancelled"))
+            return result
+
+        with patch.object(run, "call", edit), self.assertRaisesRegex(ValueError, "another note"):
+            run.measure(BINARY.resolve(), 20, 20, 1)
 
     def test_smoke(self):
         result = subprocess.check_output([sys.executable, str(Path(run.__file__)),

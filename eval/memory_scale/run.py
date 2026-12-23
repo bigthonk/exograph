@@ -138,6 +138,20 @@ def index_bytes(root):
     return size
 
 
+def other_notes(root, path, count):
+    """The synced Markdown stamps except internal author records and the edited note."""
+    stamp = (root / "index/rattle-v1/vault/stamp").read_text().splitlines()
+    require(stamp[0] == "exo_tools vault stamp 1", "unknown stamp format")
+    notes = {}
+    for entry in stamp[1:]:
+        size, modified, name = entry.split(" ", 2)
+        if name.endswith(".md") and "/.exograph/" not in name:
+            notes[name] = (size, modified)
+    require(len(notes) == count, "unexpected Markdown count in vault stamp")
+    del notes[f"{VAULT}/{path}"]
+    return notes
+
+
 def search(binary, root, client, token):
     args = dict(query=token, scope=["notes"], verbosity="detailed")
     body, sample = call(binary, root, client, "search", args)
@@ -169,8 +183,17 @@ def check_stored_index(binary, root):
         saved.replace(source)
 
 
+def cut(value):
+    if isinstance(value, dict):
+        return value.get("cut") or any(cut(item) for item in value.values())
+    if isinstance(value, list):
+        return any(cut(item) for item in value)
+    return False
+
+
 def check_hit(body, path, token, data, source, at):
     require(not body["more"] and not body.get("partial") and body.get("match") != "partial"
+            and not cut(body) and not body.get("unindexed") and not body.get("skipped")
             and len(body["hits"]) == 1,
             f"expected one complete hit for {token}: {body}")
     hit = body["hits"][0]
@@ -179,6 +202,10 @@ def check_hit(body, path, token, data, source, at):
     require(hit["line"]["loc"] == loc, f"conflicting locations for {token}")
     lines = data.decode().splitlines()
     number, = [i for i, line in enumerate(lines, 1) if token in line]
+    # Contract 4.4, the id is computed from the observation without its list marker.
+    text = lines[number - 1].strip().removeprefix("- ")
+    require(loc.get("line_id") == hashlib.sha256(text.encode()).hexdigest()[:12],
+            f"wrong line ID for {token}")
     require(hit["scope"] == "notes" and loc["vault"] == VAULT and loc["note"] == path
             and loc["lines"] == [number, number] and hit["text"] == [lines[number - 1]]
             and hit["line"]["sources"] == [dict(target=source, at=at, resolved=True)],
@@ -216,6 +243,7 @@ def trial(binary, root, pool, mode, i, count, sources, rows):
     old, new = f"parcel{i:06}", f"receipt{i:06}"
     source = f"Dispatch {i % sources}"
     size = index_bytes(root)
+    unchanged = other_notes(root, path, count)
 
     def query(phase, token, data):
         # Both readers issue a request against the same version of the vault.
@@ -264,6 +292,8 @@ def trial(binary, root, pool, mode, i, count, sources, rows):
         rows["append"].append(dict(sample, index_bytes=size))
 
         changed = query("changed", new, after)
+        require(first["hits"][0]["loc"]["line_id"] != changed["hits"][0]["loc"]["line_id"],
+                "observations share a line ID")
         require(changed["hits"][0]["loc"]["line_id"] == body["written"][0]["line_id"],
                 "search missed the appended line")
         line = changed["hits"][0]["line"]
@@ -277,6 +307,7 @@ def trial(binary, root, pool, mode, i, count, sources, rows):
 
     shutil.rmtree(root / "index")
     sample = sync(binary, root, count, count - sources + i + 1)
+    require(other_notes(root, path, count) == unchanged, "another note changed")
     for token, expected in [(old, original), (new, changed)]:
         rebuilt, _ = search(binary, root, None, token)
         require(rebuilt == expected, f"rebuild changed the answer for {token}")
