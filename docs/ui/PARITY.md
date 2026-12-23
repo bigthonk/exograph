@@ -41,10 +41,10 @@ EXOGRAPH_REVISION=$(git rev-parse HEAD) cargo build --release --locked -p exogra
 
 A build with the UI adds its `ui` feature, once the rewrite has one (issue 358). The
 stamp is what the builder said: a release has to be built from a clean checkout of that
-commit. A static Linux program is taken for a musl build, unless it holds the names of
-glibc's settings: then it could be either, and the runner refuses it. No command prints
-the commit, so `exograph --version` stays what the original prints. The original carries
-no commit; `--original` builds it, from a checkout without changes.
+commit. The feature also writes the C library of a Linux build, `musl` or `gnu`, because
+the header of a static program does not name it: one that does not say is refused. No
+command prints either, so `exograph --version` stays what the original prints. The
+original carries no commit; `--original` builds it, from a checkout without changes.
 
 ## What fails
 
@@ -72,8 +72,8 @@ The runner exits 0 only when every journey passed. It fails, and says why, when:
   omission is removed when its journeys pass; the runner fails until it is.
 - **`missing`**: journeys nobody has written, and the test that covers each meanwhile.
 
-Every journey runs twice, unless its `modes` in the matrix name one: the Setup page connects
-a local root only. `local` is `exograph ui`, one person's own server. `hosted` is
+Every journey runs twice, unless its line in the matrix names one `mode`: the Setup page
+connects a local root only. `local` is `exograph ui`, one person's own server. `hosted` is
 `exograph serve --http --ui`, one server where each person is signed in with their own
 credential. Each mode is checked first to serve the page and its assets; a mode that does
 not leaves the other's journeys to run. A new journey in `ui/e2e/` needs its line in the matrix: `npm test` fails

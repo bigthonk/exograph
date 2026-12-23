@@ -6,6 +6,15 @@
 /// No command prints it: what they print is the reference's.
 #[cfg(feature = "revision")]
 const REVISION: &str = concat!("exograph-revision=", env!("EXOGRAPH_REVISION"), ";");
+/// The C library it was built for: the header of a static program does not say.
+#[cfg(feature = "revision")]
+const LIBC: &str = if cfg!(target_env = "musl") {
+    "exograph-libc=musl;"
+} else if cfg!(target_env = "gnu") {
+    "exograph-libc=gnu;"
+} else {
+    ""
+};
 #[cfg(feature = "revision")]
 const _: () = {
     let id = env!("EXOGRAPH_REVISION").as_bytes();
@@ -23,7 +32,7 @@ const _: () = {
 fn main() -> std::process::ExitCode {
     // Used, so that the linker keeps it.
     #[cfg(feature = "revision")]
-    std::hint::black_box(REVISION);
+    std::hint::black_box((REVISION, LIBC));
     exo_cli::run_process_with(exo_cli::Platform {
         tools: exo_tools::Source::new().with_vault_git(exo_platform::vault_git),
         runner: exo_platform::Programs,

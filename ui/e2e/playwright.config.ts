@@ -33,7 +33,7 @@ export default defineConfig({
     ['html', { open: 'never', outputFolder: join(out, 'report') }],
     ['json', { outputFile: join(out, 'results.json') }],
   ],
-  // Every journey runs twice: against `exograph ui`, and signed in to a hosted server.
+  // The journeys run against `exograph ui`, and again signed in to a hosted server.
   // In each mode the binary first has to serve the UI (mode.setup.ts); a mode that does
   // not skips its own journeys and leaves the other's alone.
   projects: MODES.flatMap((name) => [

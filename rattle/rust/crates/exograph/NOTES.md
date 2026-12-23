@@ -66,9 +66,10 @@ their files change. `status` fills `lag_seconds` from what the checks and fetche
 ## The commit in the binary
 
 With the feature `revision`, `cargo/main.rs` writes `exograph-revision=<commit>;` into the
-program, from `EXOGRAPH_REVISION` at build time; without a full commit id there the build fails. No
-command prints it, so the output stays the reference's. `ui/scripts/parity.mjs` reads it
-from the file (`docs/ui/PARITY.md`). Off by default, and Bazel builds without it.
+program, from `EXOGRAPH_REVISION` at build time; without a full commit id there the build
+fails. On Linux it also writes `exograph-libc=<musl or gnu>;`, which the header of a static
+program does not say. No command prints them, so the output stays the reference's.
+`ui/scripts/parity.mjs` reads them from the file (`docs/ui/PARITY.md`). Off by default, and Bazel builds without it.
 `tests/revision.rs` checks it: `EXOGRAPH_REVISION=$(git rev-parse HEAD) cargo test -p
 exograph --features revision`.
 

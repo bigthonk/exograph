@@ -243,7 +243,7 @@ export class UiServer extends Server {
 /**
  * How a person reaches the UI: `local` is `exograph ui`, their own server on loopback;
  * `hosted` is `exograph serve --http --ui`, a shared server each person signs in to with
- * a credential. Playwright runs every journey in both, as two projects, each in worker
+ * a credential. Playwright runs the journeys in both, as two projects, each in worker
  * processes of its own (support/test.ts sets the mode when a worker starts).
  */
 export const MODES = ['local', 'hosted'] as const;

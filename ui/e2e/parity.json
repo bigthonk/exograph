@@ -241,7 +241,7 @@
     {
       "file": "setup.e2e.ts",
       "title": "Setup verifies the decision written over stdio and opens the stored line",
-      "modes": ["local"],
+      "mode": "local",
       "areas": ["attribution", "keyboard", "accessibility"]
     },
     {

@@ -34,6 +34,8 @@ const UI = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 /** @type {import('./judge.mjs').Matrix} */
 const real = JSON.parse(readFileSync(join(UI, 'e2e', 'parity.json'), 'utf8'));
 
+const LOADER = '/lib64/ld-linux-x86-64.so.2';
+
 /** A 64-bit little-endian ELF header with one program header: a PT_INTERP, if `loader`. */
 function elf(/** @type {number} */ machine, /** @type {string | null} */ loader) {
   const bytes = Buffer.alloc(256);
@@ -60,17 +62,26 @@ describe('the evidence in a binary', () => {
   });
 
   it('reads the platform from the header', () => {
-    expect(tripleOf(elf(62, '/lib64/ld-linux-x86-64.so.2'))).toBe('x86_64-unknown-linux-gnu');
-    expect(tripleOf(elf(62, null))).toBe('x86_64-unknown-linux-musl');
-    expect(tripleOf(elf(183, null))).toBe('aarch64-unknown-linux-musl');
-    // Static, with glibc's names: a glibc build, or a musl one that speaks of them.
-    const still = Buffer.concat([elf(62, null), Buffer.from('glibc.malloc.arena_max')]);
-    expect(tripleOf(still)).toBeNull();
+    expect(tripleOf(elf(62, LOADER))).toBe('x86_64-unknown-linux-gnu');
+    // A static program is what its build wrote, never a guess from other text or from none.
+    const still = (/** @type {number} */ machine, /** @type {string} */ text) =>
+      tripleOf(Buffer.concat([elf(machine, null), Buffer.from(text)]));
+    expect(still(62, 'glibc.malloc.arena_max exograph-libc=musl;')).toBe(
+      'x86_64-unknown-linux-musl',
+    );
+    expect(still(183, 'exograph-libc=musl;')).toBe('aarch64-unknown-linux-musl');
+    expect(still(62, 'exograph-libc=gnu;')).toBe('x86_64-unknown-linux-gnu');
+    expect(still(62, 'glibc.malloc.arena_max')).toBeNull();
+    expect(still(62, '')).toBeNull();
+    expect(still(62, 'exograph-libc=gnu;exograph-libc=musl;')).toBeNull();
     const nix = `/nix/store/${'h'.repeat(32)}-glibc-2.40-123/lib/ld-linux-x86-64.so.2`;
     expect(tripleOf(elf(62, nix))).toBe('x86_64-unknown-linux-gnu');
     expect(tripleOf(elf(62, '/lib/ld-other.so'))).toBeNull();
     // What a program says of its loader goes before any text it holds.
-    const text = Buffer.concat([elf(62, '/lib/ld-musl-x86_64.so.1'), Buffer.from('glibc.malloc.')]);
+    const text = Buffer.concat([
+      elf(62, '/lib/ld-musl-x86_64.so.1'),
+      Buffer.from('exograph-libc=gnu;'),
+    ]);
     expect(tripleOf(text)).toBe('x86_64-unknown-linux-musl');
     const mac = Buffer.alloc(64);
     mac.writeUInt32LE(0xfeedfacf, 0);
@@ -115,11 +126,16 @@ describe('the verdict', () => {
   });
 
   it('asks for a journey of one mode in that mode only', () => {
-    const local = { ...matrix, journeys: [{ ...journey, modes: ['local'] }] };
+    const local = { ...matrix, journeys: [{ ...journey, mode: 'local' }] };
     const outcomes = allPass();
     expect(judge(local, target, outcomes, []).problems).toHaveLength(1);
     outcomes.delete(`hosted ${key}`);
     expect(passes(judge(local, target, outcomes, []), false)).toBe(true);
+    // No value of `mode` takes a journey out of the check.
+    for (const mode of ['', 'locale']) {
+      const odd = { ...matrix, journeys: [{ ...journey, mode }] };
+      expect(passes(judge(odd, target, outcomes, []), true), mode).toBe(false);
+    }
     outcomes.delete(`local ${key}`);
     expect(passes(judge(local, target, outcomes, []), true)).toBe(false);
   });
@@ -338,6 +354,14 @@ describe('the reports it reads', () => {
       "sign-in failed: { token: '<redacted>' }",
     );
     expect(clean("{ 'refresh_token': 'opaque-1' }")).toBe("{ 'refresh_token': '<redacted>' }");
+    for (const scheme of ['Bearer', 'Basic']) {
+      expect(clean(`failed: { token: '${scheme} opaque-1' }`)).toBe(
+        "failed: { token: '<redacted>' }",
+      );
+      expect(clean(`token=${scheme} opaque-1`)).not.toContain('opaque-1');
+    }
+    expect(clean('token="it\'s opaque-1" x')).toBe('token="<redacted>" x');
+    expect(clean('{"token":"opaque 1","a":2}')).toBe('{"token":"<redacted>","a":2}');
     expect(clean('ECONNREFUSED [2001:db8::10]:8080')).toBe('ECONNREFUSED <host>:8080');
     for (const host of ['2001:db8::10:8080', 'fe80::1%eth0', '::ffff:192.0.2.1']) {
       expect(clean(`connect ECONNREFUSED ${host} - Local`)).toBe(
@@ -357,7 +381,7 @@ describe('the reports it reads', () => {
 
 /** The tests a Rust test file holds, whatever stands between `#[test]` and the function. */
 const testsOf = (/** @type {string} */ source) =>
-  [...source.matchAll(/#\[test\][\s\S]*?\bfn (\w+)/g)].map((m) => m[1]);
+  [...source.matchAll(/^\s*#\[test\][\s\S]*?\bfn (\w+)/gm)].map((m) => m[1]);
 
 describe('ui/e2e/parity.json', () => {
   it('lists each journey of the suite once, and only those', { timeout: 60_000 }, () => {
@@ -369,7 +393,7 @@ describe('ui/e2e/parity.json', () => {
     const done = spawnSync(process.execPath, args, { cwd: UI, encoding: 'utf8', env });
     const suite = [...readPlaywright(JSON.parse(done.stdout)).outcomes.keys()];
     const listed = real.journeys.flatMap((j) =>
-      (j.modes ?? MODES).map((mode) => `${mode} ${journeyKey(j.file, j.title)}`),
+      (j.mode ? [j.mode] : MODES).map((mode) => `${mode} ${journeyKey(j.file, j.title)}`),
     );
     expect(suite.length).toBeGreaterThan(0);
     expect(listed.sort()).toEqual(suite.sort());
@@ -381,7 +405,7 @@ describe('ui/e2e/parity.json', () => {
     for (const area of areas) {
       expect(real.areas).toContain(area);
       expect(
-        real.journeys.some((j) => !j.modes && j.areas.includes(area)),
+        real.journeys.some((j) => !j.mode && j.areas.includes(area)),
         area,
       ).toBe(true);
     }
@@ -396,9 +420,11 @@ describe('ui/e2e/parity.json', () => {
   });
 
   it('lists every scenario of tests/ui_acceptance.rs, and no other', () => {
-    expect(testsOf('#[test]\n#[allow(unused)]\nfn a() {}\nfn no() {}\n#[test]\nfn b() {}')).toEqual(
-      ['a', 'b'],
-    );
+    expect(
+      testsOf(
+        '//! Uses #[test].\nfn no() {}\n#[test]\n#[allow(unused)]\nfn a() {}\nfn no() {}\n#[test]\nfn b() {}',
+      ),
+    ).toEqual(['a', 'b']);
     // Named here, not taken from the matrix: a matrix without scenarios is wrong too.
     const written = testsOf(readFileSync(join(UI, '..', 'tests', 'ui_acceptance.rs'), 'utf8'));
     expect(written.length).toBeGreaterThan(0);
@@ -412,10 +438,14 @@ describe('npm run parity', () => {
   afterAll(() => {
     rmSync(dir, { recursive: true, force: true });
   });
+  // Without the caller's GIT_DIR and the like, which can name another repository.
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')),
+  );
   const run = (/** @type {string[]} */ ...args) => {
     const done = spawnSync(process.execPath, [join(UI, 'scripts', 'parity.mjs'), ...args], {
       encoding: 'utf8',
-      env: { ...process.env, INIT_CWD: dir },
+      env: { ...env, INIT_CWD: dir },
     });
     return { status: done.status, err: done.stderr };
   };
@@ -445,6 +475,7 @@ describe('npm run parity', () => {
     const git = (/** @type {string[]} */ ...args) =>
       execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', ...args], {
         cwd: repo,
+        env,
       });
     git('init', '-q');
     git('config', 'status.showUntrackedFiles', 'no');
@@ -452,7 +483,7 @@ describe('npm run parity', () => {
     git('-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'x');
     writeFileSync(join(repo, 'ui', 'public', 'extra.svg'), '<svg/>');
     const args = [join(scripts, 'parity.mjs'), '--original'];
-    const done = spawnSync(process.execPath, args, { encoding: 'utf8' });
+    const done = spawnSync(process.execPath, args, { encoding: 'utf8', env });
     expect(done.status).toBe(1);
     expect(done.stderr).toContain('needs a checkout without uncommitted changes');
   });
@@ -460,16 +491,16 @@ describe('npm run parity', () => {
   it('follows a link before the .. after it', () => {
     mkdirSync(join(dir, 'v3', 'bin'), { recursive: true });
     symlinkSync(join('v3', 'bin'), join(dir, 'current'));
-    program('exograph', elf(62, null));
+    program('exograph', elf(62, LOADER));
     program(
       join('v3', 'exograph'),
-      Buffer.concat([elf(62, null), Buffer.from('exograph-revision=v3;')]),
+      Buffer.concat([elf(62, LOADER), Buffer.from('exograph-revision=v3;')]),
     );
     expect(run('--binary', 'current/../exograph').err).toContain('built from v3');
   });
 
   it('fails on a binary that names no commit, or another one', () => {
-    const plain = program('plain', elf(62, null));
+    const plain = program('plain', elf(62, LOADER));
     expect(run('--binary', plain)).toMatchObject({
       status: 1,
       err: expect.stringContaining('does not say which commit'),
@@ -477,7 +508,7 @@ describe('npm run parity', () => {
     const other = 'b'.repeat(40);
     const stale = program(
       'stale',
-      Buffer.concat([elf(62, null), Buffer.from(`exograph-revision=${other};`)]),
+      Buffer.concat([elf(62, LOADER), Buffer.from(`exograph-revision=${other};`)]),
     );
     expect(run('--binary', stale)).toMatchObject({
       status: 1,

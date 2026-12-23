@@ -19,11 +19,11 @@ npm run e2e -- -g "frame"                        # by title
 npm run e2e -- --project=hosted                  # one mode; without it, both
 ```
 
-Every journey runs in two modes, as two Playwright projects: `local` (`exograph ui`, a
+Journeys run in two modes, as two Playwright projects: `local` (`exograph ui`, a
 server for each person) and `hosted` (`exograph serve --http --ui`, one server where each
 person is signed in with their own credential). `startUi` and the `world` fixture serve
-the UI in the mode of the project that runs. `setup.e2e.ts` runs in `local` only: the Setup
-page connects a local root.
+the UI in the mode of the project that runs. Only `setup.e2e.ts` runs in `local` alone: the
+Setup page connects a local root.
 
 To check an installed binary for a release, use `npm run parity` (`docs/ui/PARITY.md`): it
 also checks which commit the binary is built from, and reports what is missing. A new

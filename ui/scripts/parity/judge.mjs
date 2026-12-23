@@ -6,7 +6,7 @@
 export const MODES = ['local', 'hosted'];
 
 /**
- * @typedef {{ file: string, title: string, areas: string[], modes?: string[] }} Journey
+ * @typedef {{ file: string, title: string, areas: string[], mode?: string }} Journey
  * @typedef {{ targets: string[], journeys: 'browser' | 'process' | string[], why: string, issues: number[] }} Omission
  * @typedef {{
  *   targets: string[],
@@ -48,8 +48,7 @@ export function tripleOf(bytes) {
     const arch = { 62: 'x86_64', 183: 'aarch64' }[bytes.readUInt16LE(18)];
     if (!arch) return null;
     // A program that asks for a loader names its libc by it. A static one, as the released
-    // musl builds are, does not. A static glibc holds the names of glibc's settings, but so
-    // may the text of a musl program: with them it could be either, and is refused.
+    // musl builds are, does not: its build writes it, with the crate's feature `revision`.
     let libc = '';
     const at = Number(bytes.readBigUInt64LE(32));
     for (let i = 0; i < bytes.readUInt16LE(56); i++) {
@@ -64,8 +63,12 @@ export function tripleOf(bytes) {
       libc = /\/ld-linux-/.test(loader) ? 'gnu' : /\/ld-musl-/.test(loader) ? 'musl' : '';
       if (libc === '') return null;
     }
-    if (libc === '' && bytes.includes('glibc.malloc.')) return null;
-    libc ||= 'musl';
+    if (libc === '') {
+      const said = bytes.toString('latin1').matchAll(/exograph-libc=(gnu|musl);/g);
+      const names = new Set([...said].map((m) => m[1] ?? ''));
+      if (names.size !== 1) return null;
+      [libc = ''] = names;
+    }
     return `${arch}-unknown-linux-${libc}`;
   }
   if (bytes.readUInt32LE(0) === 0xfeedfacf) {
@@ -186,7 +189,9 @@ export function clean(text) {
   // A line that ends in a colon says what comes next.
   const line = lines.slice(0, lines[0]?.endsWith(':') ? 2 : 1).join(' ');
   const out = line
-    .replace(/(token["']?\s*[=:]\s*["']?)[^\s"'&,}]+/gi, '$1<redacted>')
+    .replace(/\b(bearer|basic)\s+[^\s"']+/gi, '$1 <redacted>')
+    // All of a value in quotes, which may hold spaces.
+    .replace(/(token["']?\s*[=:]\s*)(?:(["'])(?:(?!\2).)*|[^\s"'&,}]+)/gi, '$1$2<redacted>')
     .replace(/\b(ENOTFOUND|EAI_AGAIN)\s+\S+/g, '$1 <host>')
     // An IPv6 address: `::` somewhere, or all eight groups.
     .replace(
@@ -194,7 +199,6 @@ export function clean(text) {
       '<host>',
     )
     .replace(/\b(?!127\.0\.0\.1\b)\d{1,3}(\.\d{1,3}){3}\b/g, '<host>')
-    .replace(/\b(bearer|basic)\s+[^\s"']+/gi, '$1 <redacted>')
     .replace(/\bexg(ui)?_\w+/g, '<redacted>')
     // A path in quotes may hold spaces; any other ends at one. Only a loopback URL stays.
     .replace(/(["'`])(?:file:\/\/)?[/~](?!\w+\1)[^"'`]*\1/g, (all) =>
@@ -245,7 +249,7 @@ export function judge(matrix, target, outcomes, problems) {
     });
   };
   for (const j of matrix.journeys) {
-    for (const mode of j.modes ?? MODES) add(mode, journeyKey(j.file, j.title), j.areas);
+    for (const mode of j.mode ? [j.mode] : MODES) add(mode, journeyKey(j.file, j.title), j.areas);
   }
   for (const s of matrix.scenarios) add('process', scenarioKey(s.test, s.name), s.areas);
 
