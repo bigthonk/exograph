@@ -307,7 +307,10 @@ test('an id that two decisions share is not used while another tells them apart'
   for (const now of [a, b]) {
     const shared = show({ ...address, decision: x, line: null }, now);
     assert.deepEqual([shared.level, shared.missing, shared.decision], ['note', false, null]);
-    assert.equal(show({ ...address, decision: x }, now).decision, null);
+    // A line that it names as well is still open, with the note above it.
+    const beside = show({ ...address, decision: x }, now);
+    assert.deepEqual([beside.level, beside.missing, beside.decision], ['line', false, null]);
+    assert.equal(levelOf(step(beside.selection, { type: 'up' })), 'note');
   }
 });
 
@@ -533,10 +536,15 @@ test('a vault the person cannot read is not kept, nor its folder', () => {
 test('a path in two vaults, in an address without one, is asked about', () => {
   const both = ['org', VAULT].map((vault) => ({ vault, note: NOTE }));
   for (const found of [both, both.toReversed()]) {
-    const seen = show({ ...atDecision, vault: null }, { ...data, findNotes: () => found });
+    const all = { ...data, vaults: [VAULT, 'org'], findNotes: () => found };
+    const seen = show({ ...atDecision, vault: null }, all);
     assert.deepEqual([seen.level, seen.missing, seen.several], ['overview', false, found]);
   }
   assert.equal(show(atDecision, data).several, undefined);
+  // A note still loaded from a vault that can no longer be read is not one of them.
+  const kept = { ...data, findNotes: () => both };
+  assert.deepEqual(show({ ...atDecision, vault: null }, kept).selection, atDecision);
+  assert.equal(show({ ...atDecision, vault: null }, { ...kept, vaults: [] }).missing, true);
   // The answer keeps all of the address: the folder, the line and its source.
   const { vault: _, ...rest } = atSource;
   const params = new URLSearchParams({ folder: 'projects' });

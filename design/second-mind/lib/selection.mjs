@@ -204,7 +204,7 @@ export function show(s, data) {
     const missing = s.line !== null || s.decision !== null;
     return { selection: top, level: 'overview', missing, decision: null, line: null };
   }
-  const found = data.findNotes(s.vault, s.note);
+  const found = data.findNotes(s.vault, s.note).filter((n) => data.vaults.includes(n.vault));
   const [at] = found;
   if (!at) return { selection: top, level: 'overview', missing: true, decision: null, line: null };
   if (found.length > 1) {
