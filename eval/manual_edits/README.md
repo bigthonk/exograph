@@ -15,10 +15,11 @@ vault. Here is every match for `marigold` before the edit. Line numbers start at
 | `stall.md` 11 | Fact with provenance and an unsourced reason | Yes | `agent:scout`, implicit |
 | [`review.md`](fixture/review.md) 1 | Endorsement of both facts | Yes | `agent:unknown`, implicit |
 
-The unstamped facts inherit `author: scout` from the note. The review has no
-frontmatter author. None of these lines has a write ID. `status` counts three notes, three
-observations and one defect. The missing provenance and evidence on line 10
-account for that defect. A missing stamp alone does not.
+The unstamped facts [inherit `author: scout`](../../docs/CONTRACT.md#42-lines)
+from the note. The review has no frontmatter author. None of these lines has
+a write ID. `status` counts three notes, three observations and one defect.
+The missing provenance and evidence on line 10 account for that defect.
+A missing stamp alone does not.
 
 Changing **dawn** to **noon** on derived line 10 changes its content-based line ID.
 Search now finds `dawn` only in the source and `noon` only on derived line 10.
@@ -30,9 +31,11 @@ time still resolves. The defect count stays at one.
 1. Keep the original. [Copy the Markdown](../../docs/GUIDE.md#bringing-existing-notes-in)
    into `sources/` in the intended vault under an unused name, then run
    `exograph sync --root myroot --no-fetch`. Treat the copy as immutable.
-2. Check the source with `read`. In this example Alex confirms **dawn** and calls
-   `note_append` as `person:alex` in the shared `org` vault. For an existing derived
-   note, use its current `read.loc.checksum` in place of the placeholder.
+2. Check the source with `read`. Alex confirms **dawn** and
+   [writes as a person](../../docs/GUIDE.md#writing-as-a-person) with
+   `exograph call --root myroot --as person:alex note_append` and the JSON
+   below as one argument. This example uses the shared `org` vault. For an
+   existing derived note, substitute its current `read.loc.checksum`.
 
 ```json
 {
@@ -52,8 +55,12 @@ For a new derived note, supply `title` instead of `expected_checksum`. In the
 example, the append adds line 12 with `author.origin` set to `record`, a write ID
 and a resolved citation. Search finds the new fact alongside the old one.
 The earlier bytes, implicit credit, defect and broken pointer remain. A reviewer
-can cite the new line ID in a fresh endorsement. See [the note and authorship
-rules](../../docs/CONTRACT.md#44-line-ids-and-pointers).
+can cite the new line ID in a fresh endorsement.
+
+A plain `fact` leaves both opening times on record without marking either as
+replaced. To mark **noon** as replaced, use category `supersedes` instead and
+include a [pointer](../../docs/CONTRACT.md#44-line-ids-and-pointers) in the text
+using the **current** ID of line 10, such as `[[stall.md#^<line id>]]`.
 
 ## Run the check
 

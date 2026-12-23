@@ -128,11 +128,12 @@ def evaluate(server, derived, write=None):
 
 def search(server, query, wanted, files, observations):
     hits = call(server, "search", scope=["notes"], query=query)["hits"]
-    found = []
+    # Use 0 for a title so an unexpected title or paragraph shows in the diff.
+    found = [(hit["loc"]["note"], hit["loc"].get("lines", [0])[0]) for hit in hits]
+    check(query + " hits", sorted(found), sorted(wanted))
     for hit in hits:
         loc = hit["loc"]
         path, n = loc["note"], loc["lines"][0]
-        found.append((path, n))
         check("matching text", hit["text"], [files[path].splitlines()[n - 1].decode()])
         if path == SOURCE:
             check("source location", loc, dict(vault="org", note=SOURCE,
@@ -142,7 +143,6 @@ def search(server, query, wanted, files, observations):
             row = observations[path, n]
             check("search location", loc, row["loc"])
             check("search observation", hit["line"], row)
-    check(query + " hits", sorted(found), sorted(wanted))
     return hits
 
 
