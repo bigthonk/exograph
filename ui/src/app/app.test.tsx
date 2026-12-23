@@ -339,15 +339,17 @@ describe('what is selected', () => {
     ['reads code cited by a note', 'anchor=code%3A%2F%2Fpayments&note=b.md'],
     ['writes a new note', 'compose=new'],
     ['is given an empty note', 'note=&compose=new'],
-    ['has nothing to show yet', 'from=palette'],
+    ['has nothing to show yet', ''],
   ])('waits behind the Inspector while it %s', async (_, params) => {
     const router = renderApp(fakeClient(), `/atlas${NOTE}`);
     await screen.findByRole('heading', { name: 'Atlas', level: 1 });
-    await act(() => router.navigate(`/inspect?${params}&as_of=2026-11-02`));
+    await act(() =>
+      router.navigate(`/inspect?${[params, 'as_of=2026-11-02'].filter(Boolean).join('&')}`),
+    );
     await screen.findByRole('heading', { name: 'Inspector', level: 1 });
     expect(sidebarHref('Atlas')).toBe(`/atlas${NOTE}`);
     // At Now, only the day is gone.
-    await act(() => router.navigate(`/inspect?${params}`));
+    await act(() => router.navigate(params ? `/inspect?${params}` : '/inspect'));
     expect(sidebarHref('Atlas')).toBe(`/atlas${NOTE.replace('&as_of=2026-11-02', '')}`);
   });
 

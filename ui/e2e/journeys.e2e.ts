@@ -207,29 +207,31 @@ test.describe('on a narrow display', () => {
     await expect(tabs.getByText(/to review/)).toHaveCount(1);
     await expect(status).toBeInViewport({ ratio: 0.95 });
 
-    // But not when the keyboard is on another tab: focus is never scrolled away.
-    let again = () => {};
-    const askedAgain = new Promise<void>((resolve) => {
-      again = resolve;
-    });
-    await page.unroute('**/api/review*');
-    await page.route('**/api/review*', async (route) => {
-      await askedAgain;
-      await route.continue();
-    });
-    await page.reload();
-    await expect(status).toBeInViewport({ ratio: 0.95 });
-    const atlas = tabs.getByRole('link', { name: 'Atlas' });
-    await atlas.focus();
-    await expect(atlas).toBeInViewport({ ratio: 0.95 });
-    again();
-    await expect(tabs.getByText(/to review/)).toHaveCount(1);
-    // Two frames: a resize is reported within one.
-    await page.evaluate(
-      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-    );
-    await expect(atlas).toBeFocused();
-    await expect(atlas).toBeInViewport({ ratio: 0.95 });
+    // The tab the keyboard is on stays in sight too, before the count or after it.
+    for (const name of ['Atlas', 'Setup']) {
+      let again = () => {};
+      const askedAgain = new Promise<void>((resolve) => {
+        again = resolve;
+      });
+      await page.unroute('**/api/review*');
+      await page.route('**/api/review*', async (route) => {
+        await askedAgain;
+        await route.continue();
+      });
+      await page.reload();
+      await expect(status).toBeInViewport({ ratio: 0.95 });
+      const tab = tabs.getByRole('link', { name });
+      await tab.focus();
+      await expect(tab).toBeInViewport({ ratio: 0.95 });
+      again();
+      await expect(tabs.getByText(/to review/)).toHaveCount(1);
+      // Two frames: a resize is reported within one.
+      await page.evaluate(
+        () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+      );
+      await expect(tab).toBeFocused();
+      await expect(tab, `${name} is in sight`).toBeInViewport({ ratio: 0.95 });
+    }
   });
 
   test('a window made narrow brings the current tab into sight', async ({ page, world }) => {

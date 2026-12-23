@@ -77,16 +77,16 @@ function TabBar({ hrefOf }: { hrefOf: (path: string) => string }) {
   // The same when the window narrows, the bar appears at all, or a badge that comes in
   // late pushes the tabs after it aside.
   useEffect(() => {
-    const show = () => {
-      bar.current
-        ?.querySelector('[aria-current="page"]')
-        ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const show = (tab: Element | null | undefined) => {
+      tab?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     };
-    show();
+    const current = () => bar.current?.querySelector('[aria-current="page"]');
+    show(current());
     if (!bar.current || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => {
-      // Never away from the tab the keyboard is on.
-      if (!bar.current?.contains(document.activeElement)) show();
+      // The tab the keyboard is on comes first: focus is never left out of sight.
+      const focused = document.activeElement;
+      show(bar.current?.contains(focused) ? focused : current());
     });
     observer.observe(bar.current);
     for (const tab of bar.current.children) observer.observe(tab);
