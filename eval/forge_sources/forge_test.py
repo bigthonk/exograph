@@ -125,7 +125,9 @@ class Fixture(unittest.TestCase):
         config = os.path.join(self.work, "gitconfig")
         with open(config, "w") as f:
             f.write("[diff]\n\tcontext = 0\n\tnoprefix = true\n[color]\n\tui = always\n[log]\n\tshowSignature = true\n")
-        before = {k: os.environ.get(k) for k in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM")}
+        before = {k: os.environ.get(k) for k in (
+            "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0",
+            "GIT_CONFIG_KEY_1", "GIT_CONFIG_VALUE_1", "XDG_CONFIG_HOME", "GIT_EXTERNAL_DIFF", "GIT_DIR")}
         os.environ.update(GIT_CONFIG_GLOBAL=config, GIT_CONFIG_SYSTEM=config)
         try:
             diff = run.git(self.repo, "diff", self.ids["start"], self.ids["first"])
@@ -133,9 +135,22 @@ class Fixture(unittest.TestCase):
             self.assertIn("\n--- a/retry.py\n", diff)
             self.assertEqual(run.in_git(self.repo, "return 30")["diffs"],
                              sorted(self.ids[n] for n in ("first", "head", "merged")))
+            # Configuration given in the environment, and the person's attributes file.
+            attributes = os.path.join(self.work, "config", "git", "attributes")
+            os.makedirs(os.path.dirname(attributes))
+            with open(attributes, "w") as f:
+                f.write("*.py -diff\n")
+            os.environ.update(GIT_CONFIG_COUNT="2", GIT_CONFIG_KEY_0="diff.noprefix", GIT_CONFIG_VALUE_0="true",
+                              GIT_CONFIG_KEY_1="core.attributesFile", GIT_CONFIG_VALUE_1=attributes,
+                              XDG_CONFIG_HOME=os.path.join(self.work, "config"), GIT_EXTERNAL_DIFF="false",
+                              GIT_DIR=os.path.join(self.work, "no-such.git"))
+            self.assertEqual(run.git(self.repo, "diff", self.ids["start"], self.ids["first"]), diff)
+            self.assertEqual(run.in_git(self.repo, "return 30")["diffs"],
+                             sorted(self.ids[n] for n in ("first", "head", "merged")))
+            self.assertTrue(run.has(self.repo, self.ids["first"]))
         finally:
             for k, v in before.items():
-                os.environ.pop(k) if v is None else os.environ.update({k: v})
+                os.environ.pop(k, None) if v is None else os.environ.update({k: v})
 
     def test_a_commit_is_absent_only_when_git_says_so(self):
         self.assertTrue(run.has(self.repo, self.ids["first"]))
@@ -482,6 +497,8 @@ class Key(unittest.TestCase):
 
     def test_the_case_is_fit(self):
         self.assertEqual(expected.check_case(CASE, EXPORTS), [])
+        self.assertEqual([f["id"] for f in CASE["facts"]], ["outcome", "merged-code", "alternative", "rejected-code",
+                                                            "reason", "deadline", "edit", "open"])
 
     def test_an_unfit_case_is_named(self):
         def unfit(change, said, exports=EXPORTS):
@@ -537,9 +554,9 @@ class Key(unittest.TestCase):
         unfit(lambda c: first(c)["lines"][0].update(date="2026-02-28"), "proposal-once is dated 2026-02-28, before")
         unfit(lambda c: second(c)["lines"][1].update(rests_on=["Retry a failed webhook"]), "proposal-fixed: 'Retry a failed webhook' is not both")
         unfit(lambda c: second(c)["lines"][1].update(rests_on="every 30 seconds"), "rests_on is a list of phrases")
-        unfit(lambda c: c["facts"].pop(5), "no fact is only in what was replaced")
-        unfit(lambda c: c["facts"][5].update({"in": ["replaced_source"]}), "is in ['replaced', 'replaced_source'] of the answer")
-        unfit(lambda c: [c["facts"].pop(i) for i in (6, 4, 2)], "no fact is in the line that holds now and its source")
+        unfit(lambda c: c["facts"].pop(6), "no fact is only in what was replaced")
+        unfit(lambda c: c["facts"][6].update({"in": ["replaced_source"]}), "is in ['replaced', 'replaced_source'] of the answer")
+        unfit(lambda c: [c["facts"].pop(i) for i in (7, 4, 2)], "no fact is in the line that holds now and its source")
         unfit(lambda c: first(c).update(in_the_mirror=["start", "first"]), "loses one later")
         # A phrase must be listed with exactly the wordings that hold it.
         unfit(lambda c: second(c)["source_hits"].update({"fifteen minutes": []}), "is in the wordings")
@@ -805,9 +822,9 @@ class Key(unittest.TestCase):
 
     def test_the_score_tells_one_wording_from_the_other(self):
         want = self.answers()
-        right = {"lines": copy.deepcopy(want["rejected"]), "passed_over": 0}
+        right = {"lines": copy.deepcopy(want["rejected"]), "passed_over": 0, "passed_over_lines": []}
         self.assertEqual(run.score(want["rejected"], right), [])
-        stale = {"lines": copy.deepcopy(self.answers(0)["rejected"]), "passed_over": 0}
+        stale = {"lines": copy.deepcopy(self.answers(0)["rejected"]), "passed_over": 0, "passed_over_lines": []}
         self.assertTrue(run.score(want["rejected"], stale))
         wrong = copy.deepcopy(right)
         wrong["lines"][0]["sources"] = copy.deepcopy(stale["lines"][0]["sources"][:1])
@@ -829,7 +846,7 @@ class Key(unittest.TestCase):
             self.assertTrue(run.score(want["rejected"], off))
         # Code that came from a repository and a file that only together spell the pin.
         for field, value in (("repo", "example.test/juniper"), ("path", "webhooks/retry.py"), ("lines", [10, 16])):
-            off = {"lines": copy.deepcopy(want["decision"]), "passed_over": 0}
+            off = {"lines": copy.deepcopy(want["decision"]), "passed_over": 0, "passed_over_lines": []}
             self.assertEqual(run.score(want["decision"], off), [])
             off["lines"][0]["anchors"][0]["place"][field] = value
             self.assertTrue(run.score(want["decision"], off), field)
@@ -847,11 +864,14 @@ class Key(unittest.TestCase):
         misread[0]["replaces"][0]["place"]["text"] = misread[0]["replaces"][0]["place"]["text"].replace("fifteen", "fifty")
         self.assertEqual(run.places(misread, "fifteen minutes"), ["replaced_source"])
         self.assertEqual(run.places(repeats, "seven and a half minutes"), ["source"])
-        both = {"lines": right["lines"] + copy.deepcopy(want["decision"]), "passed_over": 0}
+        both = {"lines": right["lines"] + copy.deepcopy(want["decision"]), "passed_over": 0, "passed_over_lines": []}
         self.assertTrue(run.score(want["rejected"], both))
-        self.assertEqual(run.score([], {"lines": [], "passed_over": 2}), [])
-        self.assertTrue(run.score([], {"lines": [], "passed_over": 0}))
-        self.assertTrue(run.score([], {"lines": right["lines"], "passed_over": 2}))
+        # Unknown is right only when the search gave a line that could have tempted: a source
+        # file among the hits is no such thing.
+        self.assertEqual(run.score([], {"lines": [], "passed_over": 2, "passed_over_lines": ["0" * 12]}), [])
+        self.assertTrue(run.score([], {"lines": [], "passed_over": 0, "passed_over_lines": []}))
+        self.assertTrue(run.score([], {"lines": [], "passed_over": 1, "passed_over_lines": []}))
+        self.assertTrue(run.score([], {"lines": right["lines"], "passed_over": 2, "passed_over_lines": ["0" * 12]}))
 
 
 class Scripted:

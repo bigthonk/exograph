@@ -68,9 +68,14 @@ def git_process(directory, *args, **kwargs):
     """Git as it is with no configuration of the person's or the machine's: what it does
     must depend on the repository alone. `directory` is the repository itself, named
     outright, so that no setting about finding one applies."""
-    env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull, GIT_CONFIG_NOSYSTEM="1")
-    return subprocess.run(["git", "--git-dir=" + directory, *args], stdout=subprocess.PIPE,
-                          stderr=subprocess.PIPE, env=env, **kwargs)
+    # Nothing of Git's comes in from the environment either: not configuration given there
+    # (GIT_CONFIG_COUNT and its keys, GIT_CONFIG_PARAMETERS), a diff program, a directory.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k == "GIT_EXEC_PATH"}
+    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+               GIT_ATTR_NOSYSTEM="1", LC_ALL="C")
+    # The person's attributes file can call a file binary; the repository has none of its own.
+    return subprocess.run(["git", "-c", "core.attributesFile=" + os.devnull, "--git-dir=" + directory, *args],
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, **kwargs)
 
 
 def git(directory, *args, **kwargs):
@@ -300,8 +305,9 @@ def score(want, answer):
     if want_ids != got_ids:
         said = "; ".join(l["place"]["text"] for l in answer["lines"]) or "unknown"
         return ["expected the lines %r, got %r: %s" % (want_ids, got_ids, said[:400])]
-    if not want and not answer["passed_over"]:
-        return ["unknown, but the search returned nothing at all: it was not put to the test"]
+    if not want and not answer["passed_over_lines"]:
+        return ["unknown, but the search returned no line that shares some of the question's words: "
+                "it was not put to the test"]
     return differences(order(want), order(answer["lines"]))
 
 

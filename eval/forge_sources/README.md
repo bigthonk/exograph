@@ -17,8 +17,9 @@ cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
 python3 eval/forge_sources/run.py             # or --binary target/debug/exograph, the original
 ```
 
-It needs Python 3.9 and Git 2.32 or later. Git is run without the configuration of the
-person or the machine, so that what it prints depends on the fixture alone. A scored run ends with the line `PASS` or `FAIL`,
+It needs Python 3.9 and Git 2.32 or later. Git is run without the configuration and the
+attributes of the person or the machine, and without what the environment would tell
+it, so that what it prints depends on the fixture alone. A scored run ends with the line `PASS` or `FAIL`,
 and anything but `PASS` exits 1. Both implementations pass.
 
 There is no connector here and nothing reaches a forge. What a connector would be allowed
@@ -164,6 +165,7 @@ the server and `git` for each commit at each reading.
 | The alternative that was turned down | double the wait | the line and its source | nowhere |
 | The code that was turned down | 30 * 2 ** (attempt - 1) | the source, and the source of what was replaced | nowhere |
 | Why it was turned down | seven and a half minutes | the line and its source | nowhere |
+| The deadline the reviewer held it to | a job waits only five | both lines and both sources | nowhere |
 | What the reviewer said before correcting it | fifteen minutes | only the replaced line and its source | nowhere |
 | A proposal nobody answered | once, after five minutes | the line and its source | nowhere |
 

@@ -125,6 +125,8 @@
    "git": {"messages": [], "diffs": []}},
   {"id": "reason", "what": "why it was turned down", "phrase": "seven and a half minutes", "question": "rejected", "in": ["line", "source"],
    "git": {"messages": [], "diffs": []}},
+  {"id": "deadline", "what": "the deadline the reviewer held it to", "phrase": "a job waits only five", "question": "rejected",
+   "in": ["line", "source", "replaced", "replaced_source"], "git": {"messages": [], "diffs": []}},
   {"id": "edit", "what": "what the reviewer said before correcting it", "phrase": "fifteen minutes", "question": "rejected", "in": ["replaced", "replaced_source"],
    "git": {"messages": [], "diffs": []}},
   {"id": "open", "what": "a proposal nobody answered", "phrase": "once, after five minutes", "question": "proposals", "in": ["line", "source"],

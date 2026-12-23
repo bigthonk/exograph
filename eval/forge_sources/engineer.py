@@ -285,7 +285,11 @@ def main():
             out["answers"] = []
             for q in task["questions"]:
                 lines, held, passed_over = engineer.answer(q)
+                # The lines of notes the search gave that do not hold every word of the question.
+                near = sorted({h["loc"]["line_id"] for c in engineer.calls if c["tool"] == "search" and c["ok"]
+                               for h in c["body"].get("hits", []) if "line_id" in h["loc"]} - set(held))
                 out["answers"].append({"lines": lines, "held": held, "passed_over": passed_over,
+                                       "passed_over_lines": near,
                                        "calls": engineer.calls})
         if "probes" in task:
             probes = task["probes"]
