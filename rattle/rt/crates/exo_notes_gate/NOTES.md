@@ -856,10 +856,11 @@ vaults one of which is not in the index, path globs), with the line filters of
 `search_partial` and `search_groups` by `path`, `kind`, `author` and a bad name give
 the same hits (every field, the score to the bit) or the same error. For a third of
 the asks, `rank_with` with budgets of 0 and 3 without partial matches, 7 with, and
-100,000 with and without gives the same `stopped` and count, `sort` and then `sort_by_share` the same
-scores and order, and `page` the same hits and `more` at five positive-limit cases.
-At offsets 0 and 1 a zero limit returns no hits and leaves `more` true exactly
-when that offset names a row in both crates. For a third of the asks, both crates' `matchers` agree, or fail
+100,000 with and without gives the same `stopped` and count. After `sort` and again
+after `sort_by_share`, the test compares the sequence of score bits, line numbers
+and word counts. It then compares rendered hits and `more` for nine pages, including
+zero and one-row limits at offsets 0 and 1, and checks `more` against the count of
+ranked rows remaining at each offset. For a third of the asks, both crates' `matchers` agree, or fail
 with the same error. A second test compares `Literal` with the twin's on needles and texts past ASCII
 (the long s, the sharp s, the Kelvin sign, accents, a replacement character), in
 both cases, and `partial_floor` from 0 to 6. A third hands `search_with` and
@@ -868,7 +869,7 @@ word index, with `regex`, `literal` and `words` patterns (so that the caller's
 matchers meet the ranking by terms and the partial rescoring). 546 searches have hits: 11,500 hits (242 on titles, 568 on source lines,
 10,690 on observation lines), 11,176 texts, 10,608 lines in full and 10,690 authors;
 12,162 partial hits, 462 errors, 6,366 groups, 412 scans stopped at their budget and
-908 positive-limit pages with more; the caller's matchers give 812 hits and 892 groups. Planted bugs caught: a line's score with half the weight of its words, lines of
+3,632 pages with more. The caller's matchers give 812 hits and 892 groups. Planted bugs caught: a line's score with half the weight of its words, lines of
 equal score ordered backwards, a partial floor rounded down, the raw-text pre-check
 run on a note with carriage returns, or on one that is not UTF-8 (the test root has one
 of each, `misc/crlf.md` and `misc/latin-lf.md`, beside `misc/latin.md`, which is both).
@@ -905,7 +906,7 @@ its codec against the twin's.
 | | Lines |
 |---|---|
 | Code (`src/*.rt` without tests) | 6,361 |
-| Tests (`src/tests.rt`, `src/tests/*.rt`) | 3,786 |
+| Tests (`src/tests.rt`, `src/tests/*.rt`) | 3,783 |
 | Specs (`specs/*.antt`) | 666 |
 | Proofs (`proofs/*.antt`) | 1,323 |
 
