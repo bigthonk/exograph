@@ -127,8 +127,8 @@ class CheckTest(unittest.TestCase):
 
     def test_a_source_title_may_look_like_a_stamp(self):
         # As real servers wrote these: their own stamp is the last outside links.
-        def cited(text, title, name="alex", author=ALEX):
-            return (f"- [fact] {text} #stated (by:{name}@{author} 2026-12-02) src:[[{title}]] "
+        def cited(text, title):
+            return (f"- [fact] {text} #stated (by:alex@{ALEX} 2026-12-02) src:[[{title}]] "
                     "(2026-12-02)")
 
         anchor = "code://h/o/r/a.rs@" + "a" * 40
@@ -138,37 +138,35 @@ class CheckTest(unittest.TestCase):
             self.note(line)
             self.log(self.entry(1, 1, line))
             self.assertEqual(self.found(), ([], []), line)
-        # No server writes these, for a link that touches an anchor is not read as one. They
-        # do not prove that Sam had a record.
-        for line in (cited("Check", f"Recipe {anchor} (by:alex@{ALEX} 2026)", "sam", SAM),
-                     cited("Check", f"Recipe {anchor}", "sam", SAM),
-                     cited("Check code://h/o/r/a.rs@abcdef0", "Recipe", "sam", SAM),
-                     f"- depends_on [[{anchor}]]", f"- {'a' * check.MAX_LINE} [[Oven]]"):
-            self.note(line)
-            self.log(self.entry(1, 1, line, author=SAM))
-            self.assertEqual(self.found(), ([], ["author_record"]), line[:200])
 
-    def test_a_read_line_still_proves_a_write_next_to_an_unclear_entry(self):
-        line = stamped("Check") + " src:[[About code://foo (by:claude 2026)]]"
-        self.note(line)
-        self.log(self.entry(1, 2, line))
+    def test_a_read_line_names_a_write_whatever_the_order_says(self):
+        self.note(stamped("a"))
+        entry = self.entry(1, 2, stamped("a"))
+        del entry["vault"]
+        self.log(entry)
         self.log(self.read(1, 0, session=OTHER), vault="person/alex", session=OTHER)
         self.assertEqual(self.found(), (["write_entry"], ["write_entry"]))
         self.assertEqual((self.report["missing"][0]["writes"], self.report["missing"][0]["orders"]),
                          ([f"{OTHER}.1"], []))
         self.assertEqual(self.report["unexplained"][0]["orders"], [[1, 1]])
 
-    def test_more_lines_than_one_write_takes_prove_nothing(self):
-        for count, found in ((50, (["write_entry"], [])), (51, ([], ["write_entry"]))):
-            lines = [f"- depends_on [[Oven {i}]]" for i in range(count)]
-            self.note(*lines)
-            self.log(self.entry(1, 2, *lines))
-            self.assertEqual(self.found(), found, count)
+    def test_no_read_line_is_kept_in_org(self):
+        # Everyone reads `org`, so a write never leaves out one of its notes.
+        self.log(self.read(1, 0, vault="person/alex"))
+        self.assertEqual(self.found(), ([], ["unfamiliar_log_lines"]))
+
+    def test_a_log_line_in_the_right_form_is_taken_at_its_word(self):
+        # A server would have refused this for its anchor. That is not checked: the log names
+        # Sam's record, and it is not here.
+        line = stamped("Check code://h/o/r/a.rs@abcdef0", SAM)
+        self.note(line)
+        self.log(self.entry(1, 1, line, author=SAM))
+        self.assertEqual(self.found(), (["author_record"], []))
 
     def test_many_anchors_and_links_take_little_time(self):
         # Comparing each link with each anchor would take minutes.
         line = "- [fact] " + "code://h/o/r/a.rs@abcdef0 [[X]] " * 100000
-        self.assertEqual(check.read_line(line), (None, ""))
+        self.assertEqual(check.read_line(line), (None, False))
 
     def test_a_pasted_line_is_unexplained_and_not_missing(self):
         self.note(stamped("pasted", "00000000"))

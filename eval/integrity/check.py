@@ -2,13 +2,15 @@
 """Say which provenance records a local root has lost, as far as its files can tell.
 
 Reads the files of a stopped schema-2 root and changes nothing in it. A finding is
-"missing" when a surviving file proves that a record existed and is not there, and
-"unexplained" when a loss would look like this but so would something harmless. What older
-versions never recorded is counted apart and is not a finding. Nothing here works out who
-wrote a line: a lost record is named by its id and left lost.
+"missing" when a surviving log, or an inventory, names a record or a write that is not
+there, and "unexplained" when a loss would look like this but so would something harmless.
+What older versions never recorded is counted apart and is not a finding. Nothing here
+works out who wrote a line: a lost record is named by its id and left lost.
 
-Records and log lines are taken only in the exact form a server writes (docs/CONTRACT.md
-5.1, 5.2 and 7.5). Anything else is reported as unfamiliar, and proves nothing.
+Records and log lines are taken only in the form and the place in which a server writes
+them (docs/CONTRACT.md 5.1, 5.2 and 7.5). Anything else is reported as unfamiliar, and
+nothing it names is called missing. A log line in the right form is taken at its word:
+whether a server would have accepted its text is not checked.
 """
 
 import argparse
@@ -27,8 +29,6 @@ MAX_NOTE = 8 << 20          # a larger note is not indexed; `status` counts it a
 MAX_LOG_LINE = 2 * MAX_NOTE
 MAX_PIECES = 1 << 18        # of a log line: quotes, commas and opening brackets
 MAX_RECORD = 64 << 10
-MAX_LINE = 64 << 10         # of a line that a server writes to a note
-MAX_LINES = 50              # observations, and as many relations, of one write
 MAX_ENTRIES = 512 << 20     # what the entries of a vault may take (`entry_size`)
 MAX_READS = 128 << 20       # what the read lines of all vaults may take (`read_size`)
 MAX_INVENTORY = 256 << 20
@@ -44,7 +44,6 @@ LINK = re.compile(r"\[\[([^\[\]]+)\]\]")
 RELATION = re.compile(rf"- [a-z][a-z0-9_]* \[\[(?![{SPACE}])(?!.*#\^[0-9a-f]{{12}}\]\])"
                       rf"[^\[\]|\n]{{1,500}}(?<![{SPACE}])\]\]")
 TOKEN = re.compile(f"code://[^{SPACE}]*")
-PINNED = re.compile(r"code://[^@]*@(?:[0-9a-f]{40}|[0-9a-f]{64})(?![0-9A-Fa-f@]).*")
 FENCE = re.compile(rf"[{SPACE}]*(`{{3,}}(?!.*`)|~{{3,}})(.*)")
 AUTHOR = re.compile("[0-9a-f]{8}")
 WRITE = re.compile(r"([0-9a-f]{12})\.([1-9][0-9]{0,18})")
@@ -177,11 +176,10 @@ def stamp_ids(text):
 
 
 def read_line(line):
-    """None when the line is no observation. Else a pair: the author id of its last stamp,
-    "" when that has none, None when there is no stamp; and what a code anchor may touch:
-    "stamp" for a stamp or a link with one, where the anchor's form decides what is read,
-    "link" for another link, "" for neither. In a line that a server wrote its own stamp is
-    the last outside links."""
+    """None when the line is no observation. Else the author id of its last stamp, "" when
+    that has none, None when there is no stamp; and whether that is unclear. It is when a
+    code anchor may touch a stamp or a link with one: the anchor's form then decides what is
+    read. In a line that a server wrote its own stamp is the last outside links."""
     found = OBSERVATION.fullmatch(line)
     if not found:
         return None
@@ -194,24 +192,10 @@ def read_line(line):
         near = next_one < len(tokens) and tokens[next_one][0] < link.end()
         return link[0] if near else blank(link)
 
-    masked, partly = LINK.sub(blank, text), LINK.sub(shown, text)
-    ids = stamp_ids(masked)
-    touched = "link" if masked != partly else ""
-    if ids != stamp_ids(partly) or any("(by:" in text[start:end] for start, end in tokens):
-        touched = "stamp"
-    return ids[-1] if ids else None, touched
-
-
-def is_clear(lines, author):
-    """Whether one write of a server for `author` can hold these lines, whatever is a code
-    anchor in them."""
-    relations = [line for line in lines if RELATION.fullmatch(line)]
-    return (len(relations) <= MAX_LINES and len(lines) - len(relations) <= MAX_LINES
-            and all(len(line.encode()) <= MAX_LINE for line in lines)
-            and not any("code://" in line for line in relations)
-            and all(read_line(line) == (author, "")
-                    and all(map(PINNED.fullmatch, TOKEN.findall(line)))
-                    for line in lines if not RELATION.fullmatch(line)))
+    ids = stamp_ids(LINK.sub(blank, text))
+    unclear = (ids != stamp_ids(LINK.sub(shown, text))
+               or any("(by:" in text[start:end] for start, end in tokens))
+    return ids[-1] if ids else None, unclear
 
 
 def text_lines(lines):
@@ -243,7 +227,7 @@ def read_note(data):
         found = read_line(line)
         if found:
             stamps[number] = found[0]
-            if found[1] == "stamp":
+            if found[1]:
                 unclear.add(number)
     return dict(checksum="sha256:" + hashlib.sha256(data).hexdigest(), places=places,
                 stamps=stamps, unclear=unclear)
@@ -382,7 +366,8 @@ def parse(data, vault, log):
         need(VAULT.fullmatch(line.get("vault", "org")))
         if "write" in line:
             need_fields(line, READ_LINE)
-            need(write_id(line["write"])[0] == log and line["vault"] != vault)
+            # Everyone reads `org`, so its notes are never left out of an entry.
+            need(write_id(line["write"])[0] == log and vault not in ("org", line["vault"]))
             need(line["notes"] and isinstance(line["notes"], list))
             for note in line["notes"]:
                 need_fields(note, ["path", "checksum", "at"])
@@ -423,9 +408,7 @@ def parse(data, vault, log):
         numbers([line.get("order", 1), served.get("redacted", 1), *served["tools"].values()])
         return "entry", dict(
             id=line["id"], n=(session, n), order=line.get("order"), time=line["time"],
-            # Whether it can prove a loss. An entry from before the vault was recorded may be
-            # a copy from another vault.
-            sure="vault" in line and is_clear(line["lines"], line["author"]),
+            placed="vault" in line,
             author=line["author"], note=line["note"], before=line["before"], after=line["after"],
             lines=line["lines"], redacted=redacted,
             served=len(served["notes"]) + redacted, size=entry_size(line, served))
@@ -572,14 +555,15 @@ def check(root):
         stamps = Counter(author for note in vault["notes"].values()
                          for author in note["stamps"].values())
         logged = Counter(entry["author"] for entry in vault["entries"])
-        proved = {entry["author"] for entry in vault["entries"] if entry["sure"]}
+        # An entry from before the vault was recorded may be a copy from another vault.
+        named = {entry["author"] for entry in vault["entries"] if entry["placed"]}
         for author in sorted({*filter(None, stamps), *logged, *vault["records"]}):
             facts = dict(author=author, entries=logged[author], lines=stamps[author],
                          file=f"vaults/{name}/.exograph/authors/{author}.md")
             if author not in vault["records"]:
                 # The server writes the record before the entry that names it. A stamp alone
                 # may have been typed or pasted.
-                (missing if author in proved else unexplained).append(
+                (missing if author in named else unexplained).append(
                     finding("author_record", name, **facts))
             elif not vault["records"][author]:
                 unexplained.append(finding("unfamiliar_record", name, **facts))
@@ -624,7 +608,7 @@ def check(root):
         orphans = sorted(write for vault, write in places if vault == name and write not in ids)
         # A line that is not understood may be the one that seems to be missing.
         whole = name not in held or not held[name]["unfamiliar"]
-        sure = whole and all(entry["sure"] for entry in entries if entry["order"])
+        sure = whole and all(entry["placed"] for entry in entries if entry["order"])
         for level, orders, writes in (
                 (missing, gaps if sure else [], orphans if whole else []),
                 (unexplained, [] if sure else gaps, [] if whole else orphans)):
@@ -720,7 +704,7 @@ def compare(root, before):
 
 def verdict(report):
     if report["missing"]:
-        return "INCOMPLETE  Provenance is missing."
+        return "INCOMPLETE  Records or writes are named that are not here."
     if report["unexplained"]:
         return "REVIEW  Provenance may be missing. The files alone cannot tell."
     if report["compared"]:

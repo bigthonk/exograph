@@ -47,12 +47,12 @@ python3 eval/integrity/run.py --fixture-binary target/release/exograph \
 
 ## What can be detected
 
-**Proved by the files that are left.** The verdict is `INCOMPLETE`.
+**Named by the logs that are left, but not there.** The verdict is `INCOMPLETE`.
 
 | Not there | Evidence | Count given |
 | --- | --- | --- |
 | Author record | A write entry that names this vault has an author id with no record. The server writes the record first | Writes and lines that name it |
-| Write entries | A gap in the vault's `order`, or a read line in another vault for a write that is not logged, in a log with no unfamiliar line where every entry with an `order` names the vault | A lower bound: the larger of the two |
+| Write entries | A read line in another vault names a write that is not logged. Or the vault's `order` has a gap, and every entry with an `order` names the vault. In both cases the vault's log has no unfamiliar line | A lower bound: the larger of the two |
 
 **Seen, but there may be nothing to recover.** The verdict is `REVIEW`.
 
@@ -60,13 +60,14 @@ python3 eval/integrity/run.py --fixture-binary target/release/exograph \
 | --- | --- |
 | An entry with a line in its note counts more left-out notes (`redacted`) than read lines name. The checker gives both numbers | The write was interrupted before the read line, or the note's vault was already gone |
 | A line stamped with an author id that no write entry holds, or whose record is absent when no entry names it | Someone edited or pasted the line |
-| The same two things, when an entry is older and does not name its vault, or has a code anchor in a relation, in a link or without its full commit | The log was copied from another vault, or edited |
+| An absent author record or a gap in the `order`, when the entries are older and do not name their vault | The log was copied from another vault |
 | A line without an entry, in which a code anchor touches a stamp or a link with a stamp. The checker does not decide which stamp counts | Someone edited the line |
 | A number missing from a session. Sessions number their writes across vaults | The server skipped a number after a failed write |
 | A record or log line that is not as a server writes it, a write logged twice, or a log in another vault's folder | An append was cut short and lost no write, or someone reformatted the file |
 | More log than Exograph reads: about 512 MiB of entries in a vault, or 128 MiB of read lines in all, by the size it counts them as | Nothing is lost on disk, but the index leaves out the rest |
 
-One lost write can show up in more than one of these.
+One lost write can show up in more than one of these. When a read line names a lost write
+but a gap is not certain, there is a finding of each kind.
 
 **Only an earlier inventory or a backup shows these.**
 
@@ -84,8 +85,10 @@ which vault a lost read line was in. Even a backup may have been taken too early
 late to hold it.
 
 The checker is stricter than the server, which also reads some forms it never writes.
-Those come up for review and prove nothing. It cannot see through a forged record or
-entry. `status` also rejects a record that has the id of an author configured in
+Those come up for review, and nothing they name is called missing. A log line in the form
+and place in which a server writes it is taken at its word. The checker does not test
+whether a server would have accepted its text, so a log edited by hand with care can name
+a record that never was. `status` also rejects a record that has the id of an author configured in
 `exograph.toml` but other fields. The checker does not read that file, so look at both.
 
 ## Older notes are not damaged notes
