@@ -441,7 +441,7 @@ class Destination(Root):
         # space too); an entry that names `lines` twice; and a file of any name.
         spaced = json.dumps({"v": 1, "lines": [LINE + " \u00a0\t"]})
         twice = '{"lines": ' + json.dumps([LINE]) + ', "lines": []}'
-        for text in (entry, spelled, "not json\n" + spelled + "\n[1]\n{\"lines\": 3}",
+        for text in (entry, spelled, "not json\n" + spelled + "\n12\n{\"lines\": 3}",
                      spaced, "\u00a0 " + entry + "\u2003\r", twice):
             for name in (log, log.with_suffix(".txt")):
                 name.write_text(text + "\n")
@@ -450,7 +450,9 @@ class Destination(Root):
                 self.assertIn("in its write log", shown.blocks[0])
                 name.unlink()
         for text in (entry[:-5], "\ufeff" + entry, json.dumps({"lines": [" " + LINE]}),
-                     json.dumps({"lines": LINE}), json.dumps({"order": (1 << 53) - 1})):
+                     json.dumps({"lines": LINE}), json.dumps({"order": (1 << 53) - 1}),
+                     json.dumps(LINE), "12", "null",
+                     '{"padding": ' + "7" * 5000 + ', "lines": ["- [a] x"]}'):
             # A torn line and a line after a byte-order mark are no JSON, and the
             # server takes neither as a write. Space before a line is another line.
             log.write_text(text + "\n")
@@ -458,9 +460,23 @@ class Destination(Root):
         # What the server would refuse to write after, or read differently: a write
         # order with no number left, bytes that are no text, the log under a name in
         # another case.
+        # An entry with a number past any integer the reader converts is still read.
+        log.write_text('{"padding": ' + "7" * 5000 + ', "lines": ' + json.dumps([LINE]) + "}\n")
+        shown = preview(self.root, DRAFT)
+        self.assertEqual((shown.ok, shown.request), (False, None))
+        self.assertIn("in its write log", shown.blocks[0])
+        positional = [1, "0123456789ab.1", 1, "2026-12-10T10:00:00Z", "0123456789ab", "fe6f4814",
+                      NOTE, "sha256:" + "0" * 64, "sha256:" + "1" * 64, [LINE], {}, None, TEAM, []]
         for make, undo in (
                 (lambda: log.write_text(json.dumps({"v": 1, "order": 1 << 53}) + "\n"), None),
+                (lambda: log.write_text('{"order": ' + "9" * 5000 + "}\n"), None),
+                (lambda: log.write_text('{"order": 1e400}\n'), None),
+                # The server can read an entry written as a list, its fields in order.
+                (lambda: log.write_text(json.dumps(positional) + "\n"), None),
+                (lambda: log.write_text("[]\n"), None),
+                (lambda: log.write_text("[" * 100000 + "\n"), None),
                 (lambda: log.write_bytes(b"\xff\n"), None),
+                (lambda: log.parent.chmod(0o600), lambda: log.parent.chmod(0o700)),
                 (lambda: log.parent.parent.rename(log.parent.parent.with_name("Writes")),
                  lambda: log.parent.parent.with_name("Writes").rename(log.parent.parent))):
             make()
@@ -695,9 +711,20 @@ class Selection(Root):
 
     def test_a_root_of_another_schema_is_not_read(self):
         self.edit("exograph.toml", "schema       = 2", "schema       = 1")
-        shown = preview(self.root, DRAFT)
-        self.assertEqual((shown.blocks, shown.selected, shown.request), ([P.SCHEMA], None, None))
-        self.assertEqual(self.run_listing(), (2, P.SCHEMA + "\n"))
+        read = []
+        real = P.notes_of, P.read_file
+        P.notes_of = lambda *args: read.append(args) or real[0](*args)
+        P.read_file = lambda entry: read.append(entry.path) or real[1](entry)
+        try:
+            shown = preview(self.root, DRAFT)
+            self.assertEqual((shown.blocks, shown.selected, shown.request), ([P.SCHEMA], None, None))
+            self.assertEqual(self.run_listing(), (2, P.SCHEMA + "\n"))
+            self.assertEqual(read, [], "no vault and no file of one is read")
+            self.edit("exograph.toml", "schema       = 1", "schema       = 2")
+            self.assertEqual(self.run_listing()[0], 0)
+            self.assertNotEqual(read, [], "the control: with schema 2 the vault is read")
+        finally:
+            P.notes_of, P.read_file = real
 
     def test_a_symbolic_link_is_not_followed(self):
         # The server's index leaves links out, so a link is no note, here or there.

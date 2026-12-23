@@ -831,7 +831,8 @@ def written_twice(binary, root):
     was written in a working session, edited out by hand and written again in a
     session of its own is served as the FIRST write's: with that write's id, and with
     the private note that session had read as its evidence, for whoever reads that
-    note. A teammate is served the earlier id and no evidence (7.5)."""
+    note. Every other reader of the team vault is served the earlier id, no evidence
+    (7.5) and nothing private."""
     sync(binary, root)
     draft = Draft(sharer="alice", note=NOTE, line=BLUE, text=BLUE_WORDS, category="decision",
                   date="2026-11-30", to_vault=TEAM, to_note=NOTE, where=WHERE, today=today(),
@@ -839,18 +840,18 @@ def written_twice(binary, root):
     shown = preview(root, draft)
     check("blocks", shown.blocks, [])
     note = root / "vaults" / TEAM / NOTE
-    original = note.read_text()
+    original, written = note.read_bytes(), shown.line.encode() + b"\n"
     with session(binary, root, ("alice",)) as server:
         private = call(server, "read", {"vault": "person/alice", "note": NOTE})["loc"]
         first = call(server, "note_append", shown.request)
     served = {entry["id"]: entry["served"] for entry in log_lines(root, TEAM)}
     check("the working session had been served", served[first["write_id"]]["redacted"], 1)
-    check("written once", note.read_text(), original + shown.line + "\n")
+    check("written once", note.read_bytes(), original + written)
 
     # Edited out by hand, with another change: the note holds the line no more.
-    edited = original.replace("# Peregrine\n", "# Peregrine\n\nEdited by hand.\n")
-    check("the edit is another note", shown.line in edited or edited == original, False)
-    note.write_text(edited)
+    edited = original.replace(b"# Peregrine\n", b"# Peregrine\n\nEdited by hand.\n")
+    check("the edit is another note", written in edited or edited == original, False)
+    note.write_bytes(edited)
     sync(binary, root)
     with session(binary, root, ("bob",)) as server:
         check("the line is gone", [line["loc"]["line_id"] for line in read_team(server)["lines"]
@@ -858,14 +859,14 @@ def written_twice(binary, root):
     again = preview(root, draft)
     check("the preview blocks it", (again.ok, again.request, again.blocks),
           (False, None, [block for block in again.blocks if "in its write log" in block]))
-    check("for the log alone", [shown.line in data.decode() for data in (
-        file.read_bytes() for file in (root / "vaults" / TEAM).rglob("*.md"))].count(True), 0)
+    check("for the log alone", [shown.line.encode() in file.read_bytes() for file in (
+        root / "vaults" / TEAM).rglob("*.md")].count(True), 0)
 
     # By hand it is written, once, in a session that had been served nothing.
     with session(binary, root, ("alice",)) as server:
         second = call(server, "note_append", {
-            **shown.request, "expected_checksum": checksum(edited.encode())})
-    check("written again", note.read_text(), edited + shown.line + "\n")
+            **shown.request, "expected_checksum": checksum(edited)})
+    check("written again", note.read_bytes(), edited + written)
     served = {entry["id"]: entry["served"] for entry in log_lines(root, TEAM)}
     check("a session of its own had been served nothing", served[second["write_id"]],
           NOTHING_SERVED)
@@ -874,21 +875,31 @@ def written_twice(binary, root):
                                      first["write_id"] != second["write_id"]),
           (shown.line_id, shown.line_id, True))
     sync(binary, root)
-    # It is read back as the earlier write, by everyone. The evidence of that write,
-    # her private note, is an edge for Alice and for nobody who does not read it.
-    evidence = {}
-    for who in ("alice", "bob"):
-        with session(binary, root, (who,)) as server:
-            lines = [line for line in read_team(server)["lines"]
-                     if line["loc"]["line_id"] == shown.line_id]
-            check(f"{who} reads the one line as the first write's",
-                  [line["write_id"] for line in lines], [first["write_id"]])
+    # It is read back as the earlier write, by every caller who reads the team vault.
+    # The evidence of that write, her private note, is an edge for those who read her
+    # vault and for nobody else, in an answer that is whole; and whoever does not read
+    # her vault is answered nothing private about the note or the line.
+    org = organisation(root)
+    readers = [chain for chain in callers_of(org) if TEAM in reach.reach(org, list(chain))]
+    check("the readers asked", {("alice",), ("bob",), ("cara",)} <= set(readers), True)
+    for chain in readers:
+        with session(binary, root, chain) as server:
+            page = read_team(server)
+            check(f"{chain} reads the one line as the first write's",
+                  [line["write_id"] for line in page["lines"]
+                   if line["loc"]["line_id"] == shown.line_id], [first["write_id"]])
+            check(f"{chain} reads the note whole", (page["text"].encode(), page["truncated"]),
+                  (edited + written, False))
             links = call(server, "links", {"vault": TEAM, "note": NOTE, "direction": "out",
                                            "line_id": shown.line_id, "kind": ["evidence"]})
-            evidence[who] = [(e["kind"], e["from"]["line_id"], e["to"]) for e in links["edges"]]
-            if who == "bob":
-                check_no_private_answer("evidence for a teammate", rest(links, server.reads))
-    check("evidence", evidence, {"alice": [("evidence", shown.line_id, private)], "bob": []})
+            theirs = "person/alice" in server.reads
+            check(f"{chain} evidence, all of it",
+                  (links["more"], "cursor" in links,
+                   [(e["kind"], e["from"]["line_id"], e["to"]) for e in links["edges"]]),
+                  (False, False, [("evidence", shown.line_id, private)] if theirs else []))
+            if not theirs:
+                check_no_private_answer(f"{chain} after the rewrite",
+                                        [rest(page, server.reads), rest(links, server.reads)])
     print("  written twice: a line edited out and written again is served as the first "
           "write's, which the preview blocks")
 

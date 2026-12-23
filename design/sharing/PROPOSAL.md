@@ -30,6 +30,16 @@ The last row is the contract working as designed. It still means that a copy mad
 working session leaves a trace of private evidence in the team's log, and writes in the
 private vault.
 
+The count is the mild case. Whether the team's log counts a private note or names it
+depends on who reads the team vault at the time of the write: a note of another vault
+is named, by vault, path and checksum, "only when everyone who reads the logged vault
+also reads that one" ([5.2](../../docs/CONTRACT.md#52-write-log)). In a team whose only
+reader is Alice, a copy by hand after reading her notes therefore puts the path of her
+private note in the team's log, in so many words, and the log line stays when a second
+member joins. This case is read from the contract and the server's own test of it, not
+played by `run.py`. The previewed share is not exposed to it: its session has been
+served nothing.
+
 ## The proposed share
 
 1. **Select** one observation line of a derived note in your own vault, and type what
@@ -88,20 +98,23 @@ The rules the preview keeps:
   earlier write, with that write's id and whatever that session had been served.
   `run.py` plays one such case on a real server: a line written in a working session
   that had read a private note, edited out, and written again in a session of its own,
-  is served to everyone as the first write's. The private note is then evidence of the
-  team line for the sharer, who reads it; a teammate is served the earlier write's id
-  and no evidence, as [7.5](../../docs/CONTRACT.md#75-author-records) keeps evidence
-  within reach. Which write the server picks depends on what else changed in between
+  is served to every reader of the team vault as the first write's. The private note
+  is then evidence of the team line for those who read the sharer's vault; every other
+  reader is served the earlier write's id, no evidence and nothing private, as
+  [7.5](../../docs/CONTRACT.md#75-author-records) keeps evidence within reach. Which write the server picks depends on what else changed in between
   (an identical retry on identical bytes goes to the later one); the prototype does
   not work that out. It reads the log for more than the server does (every file, every
-  line a JSON value names) and blocks on any match.
+  line a JSON object names), blocks on any match, and blocks when the log is not in
+  the form the server writes.
 - **A decision, a rule, or a correction of one.** The line's only evidence is the
   sharer's word for where it was decided. The tool keeps that marker "for a rule or
   decision the owner states directly"
   ([tools-v2.json](../../docs/contract/tools-v2.json)), though the server writes it
   under any category. The prototype keeps to the description: the category is
   `decision`, `rule` or `supersedes`. A status, or a fact about somebody else, is not
-  shared on the sharer's word alone (decision 2).
+  shared on the sharer's word alone (decision 2). The category is the sharer's
+  declaration, shown in the preview. The prototype checks which category was chosen;
+  nothing can check that the words are a decision.
 - **A correction points at what it corrects.** A line of category `supersedes` must
   point at a line the team vault holds, and that line must itself be a decision, a
   rule or a correction: the sharer's word does not replace a status or a fact. The
@@ -210,7 +223,8 @@ can run. None is decided.
 
 Decision 8 matters most for the word "safely". The preview protects the person who uses
 it. It does not stop an assistant from writing private words into a team vault with one
-ordinary call, as the first table shows.
+ordinary call, as the first table shows, nor, in a team of one, from leaving the path
+of a private note in that team's log.
 
 ## What building it would take
 

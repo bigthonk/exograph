@@ -468,11 +468,14 @@ def logged(root, vault):
     end, which the server leaves out when it gives a line of a note to a write
     (`index_one` in src/vault/index.rs). This reads more than the server does, never
     less: every regular file of every directory under `.exograph/writes`, whatever its
-    name, and every string of every `lines` of every JSON value a line, whatever else
-    the value holds. None when the share must not go on: something there is not what
-    the server keeps (a link, a pipe, a file where it keeps a directory, a name that
-    differs only in case, bytes that are not UTF-8), so that it may read another log
-    than this or refuse the write; or the log's write order has no number left."""
+    name, and every string of every `lines` of every JSON object a line, whatever else
+    the object holds. None when the share must not go on: something there is not what
+    the server keeps (a link, a pipe, a file where it keeps a directory, a directory
+    that cannot be entered, a name that differs only in case, bytes that are not
+    UTF-8), so that it may read another log than this or refuse the write; a line that
+    is a JSON list, which the server can read as an entry with its fields in order; or
+    a write order with no number left. A line that is no JSON is no write to the server
+    either. A number too long to be a write order is read as the largest one."""
     held = directory_of(root, "vaults", *vault.split("/"))
     for name in (".exograph", "writes"):
         if held is None:
@@ -483,7 +486,7 @@ def logged(root, vault):
         if entry is None:
             return set()  # No log yet.
         held = directory_of(held, name)
-    if held is None:
+    if held is None or not os.access(held, os.R_OK | os.X_OK):
         return None
     lines = set()
 
@@ -498,7 +501,8 @@ def logged(root, vault):
     try:
         with os.scandir(held) as months:
             for month in list(months):
-                if month.is_symlink() or not month.is_dir(follow_symlinks=False):
+                if (month.is_symlink() or not month.is_dir(follow_symlinks=False)
+                        or not os.access(month.path, os.R_OK | os.X_OK)):
                     return None
                 with os.scandir(month.path) as files:
                     for file in list(files):
@@ -506,10 +510,15 @@ def logged(root, vault):
                             return None
                         for entry in read_file(file).decode("utf-8").split("\n"):
                             try:
-                                json.loads(entry.strip(SPACE), object_pairs_hook=take)
-                            except ValueError:
-                                pass  # The server takes no such line as a write.
-    except (OSError, UnicodeDecodeError, OverflowError, RecursionError):
+                                value = json.loads(
+                                    entry.strip(SPACE), object_pairs_hook=take,
+                                    parse_int=lambda digits: (
+                                        int(digits) if len(digits) < 18 else MAX_ORDER))
+                            except json.JSONDecodeError:
+                                continue  # The server takes no such line as a write.
+                            if isinstance(value, list):
+                                return None
+    except (OSError, ValueError, OverflowError, RecursionError):
         return None
     return lines
 
@@ -690,8 +699,9 @@ def preview(root, draft):
         result.blocks.append(
             f"what {vault} holds under .exograph/writes is not the write log the server "
             "keeps (a link, something that is no directory or file, a name in another "
-            "case, bytes that are no text), or its write order is used up: the server "
-            "may read another log than this prototype, or refuse the write")
+            "case, bytes that are no text, an entry written as a list), or its write "
+            "order is used up: the server may read another log than this prototype, or "
+            "refuse the write")
     elif any(body in data or pointer in data for data in team_notes.values()) or written in before:
         result.blocks.append(
             f"{vault} already holds this exact line, in a note or in its write log, or a "
@@ -796,11 +806,14 @@ def main():
     args = parser.parse_args()
     if args.line is None:
         org = organisation(args.root)
+        if org["schema"] != 2:
+            print(SCHEMA)  # Before any vault is read.
+            return 2
         data = (notes_of(args.root, "person/" + args.sharer).get(args.note)
                 if args.sharer in org["people"] else None)
         lines = observations(data) if data is not None else None
-        if lines is None or org["schema"] != 2:
-            print(SCHEMA if org["schema"] != 2 else NOT_FOUND if data is None else UNREADABLE)
+        if lines is None:
+            print(NOT_FOUND if data is None else UNREADABLE)
             return 2
         for number, line in lines:
             print(f"{line_id(line)}  line {number}: {line.strip(SPACE)}")
