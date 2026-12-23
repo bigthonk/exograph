@@ -92,7 +92,12 @@ const TAKEN = ['src', 'ui/src', 'ui/public', 'ui/.env*'];
 const isClean = () => {
   const status = ['status', '--porcelain', '--untracked-files=all'];
   const ignored = git([...status, '--ignored=matching', '--', ...TAKEN]);
-  return git([...status, '--', '.', ...APART.map((p) => `:!${p}`)]) === '' && ignored === '';
+  // `status` says nothing of a file marked `assume-unchanged` or `skip-worktree`.
+  const marked = git(['ls-files', '-v'])
+    .split('\n')
+    .some((l) => !l.startsWith('H '));
+  const changed = git([...status, '--', '.', ...APART.map((p) => `:!${p}`)]);
+  return changed === '' && ignored === '' && !marked;
 };
 const harnessClean = isClean();
 const head = git(['rev-parse', 'HEAD']);

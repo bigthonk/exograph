@@ -683,6 +683,15 @@ describe('npm run parity', () => {
     expect(git('status', '--porcelain', '--untracked-files=all').toString()).toBe('');
     const ignored = spawnSync(process.execPath, args, { encoding: 'utf8', env });
     expect(ignored.stderr).toContain('needs a checkout without uncommitted changes');
+    // Git says nothing of a change to a file that is marked so.
+    rmSync(join(repo, 'ui', 'public', 'extra.svg'));
+    const judge = join('ui', 'scripts', 'parity', 'judge.mjs');
+    git('update-index', '--assume-unchanged', judge);
+    writeFileSync(join(repo, judge), `${readFileSync(join(repo, judge), 'utf8')}\n// changed\n`);
+    expect(git('status', '--porcelain', '--untracked-files=all').toString()).toBe('');
+    const marked = spawnSync(process.execPath, args, { encoding: 'utf8', env });
+    expect(marked.stderr).toContain('needs a checkout without uncommitted changes');
+    git('update-index', '--no-assume-unchanged', judge);
     // Nor does it take the state of another repository for its own.
     const other = join(dir, 'other');
     mkdirSync(other);

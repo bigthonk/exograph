@@ -330,6 +330,12 @@ export async function startForAgent(
   return startHosted(root);
 }
 
+/** Whether an MCP tools/call answer is a result, not an error. */
+export function answered(message: unknown): boolean {
+  const m = message as { result?: { isError?: boolean }; error?: unknown } | null;
+  return m?.result !== undefined && m.error === undefined && m.result.isError !== true;
+}
+
 /** One MCP call over streamable HTTP, with a bearer credential; resolves on its answer. */
 export class HttpAgent {
   readonly origin: string;

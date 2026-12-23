@@ -12,7 +12,7 @@
 
 import type { Page } from '@playwright/test';
 
-import { type UiServer, StdioAgent, call } from './support/exograph.ts';
+import { type UiServer, StdioAgent, answered, call } from './support/exograph.ts';
 import { ALICE_SECRETS, AI_LINES } from './support/vaults.ts';
 import { expect, open, recordApi, test } from './support/test.ts';
 
@@ -50,23 +50,52 @@ async function readEvents(
     }
     return controller.signal.aborted ? null : 'the server ended the stream';
   })();
-  await new Promise((r) => setTimeout(r, 300));
-  await during();
-  await new Promise((r) => setTimeout(r, ms));
-  controller.abort();
+  try {
+    await new Promise((r) => setTimeout(r, 300));
+    await during();
+    await new Promise((r) => setTimeout(r, ms));
+  } finally {
+    controller.abort();
+    await reading;
+  }
   // Up to here it was open: what a dead stream does not carry proves nothing.
   expect(await reading, 'the event stream stays open').toBeNull();
   return text;
 }
 
-/** alice's assistant at work in alice's own vaults, over stdio. */
+/** What alice's assistant does in the vaults that bob cannot read. */
+const ALICE_CALLS = [
+  ['search', { query: 'kestrelquill', scope: ['notes'] }],
+  ['read', { vault: 'person/alice', note: 'vendors.md' }],
+  ['read', { vault: 'team/platform', note: 'services/note-0000.md' }],
+  ['links', { vault: 'person/alice', note: 'vendors.md' }],
+] as const;
+
+/** The calls of `agent` that a stream carried and that succeeded: the tool, and the vault or query. */
+function callsOf(agent: string, stream: string) {
+  type Event = {
+    tool: string;
+    ok: boolean;
+    chain: string[];
+    args_summary?: string;
+    subject?: { vault?: string };
+  };
+  return stream
+    .split('\n')
+    .filter((line) => line.startsWith('data:') && line.includes('"tool"'))
+    .map((line) => JSON.parse(line.slice('data:'.length)) as Event)
+    .filter((e) => e.ok && e.chain.includes(agent))
+    .map((e) => [e.tool, e.subject?.vault ?? e.args_summary]);
+}
+
+/** alice's assistant at work in alice's own vaults, over stdio; each call must succeed. */
 async function aliceAgentWorks(root: string) {
   const agent = await StdioAgent.start(root, 'agent:alice-assistant', 'person:alice');
   try {
-    await agent.call('search', { query: 'kestrelquill', scope: ['notes'] });
-    await agent.call('read', { vault: 'person/alice', note: 'vendors.md' });
-    await agent.call('read', { vault: 'team/platform', note: 'services/note-0000.md' });
-    await agent.call('links', { vault: 'person/alice', note: 'vendors.md' });
+    for (const [tool, args] of ALICE_CALLS) {
+      const answer = await agent.call(tool, args);
+      expect(answered(answer), `${tool}: ${JSON.stringify(answer)}`).toBe(true);
+    }
   } finally {
     await agent.stop();
   }
@@ -129,11 +158,14 @@ test.describe('a person who cannot read a vault sees nothing of it', () => {
       aliceText = await readEvents(world.alice, 1500, () => aliceAgentWorks(world.root));
       await bobAgent.call('search', { query: 'ledgerword', scope: ['notes'] });
     }).finally(() => bobAgent.stop());
-    expect(aliceText, 'alice sees her agent search for kestrelquill').toContain('kestrelquill');
-    expect(aliceText).toContain('person/alice');
+    // Every call of her agent reaches alice, in each vault that bob cannot read.
+    expect(callsOf('agent:alice-assistant', aliceText)).toEqual(
+      ALICE_CALLS.map(([tool, args]) => [tool, 'vault' in args ? args.vault : args.query]),
+    );
     expectNoSecret(bobText, "bob's event stream");
     expect(bobText).not.toContain('alice-assistant');
-    expect(bobText, "bob's own assistant does reach him").toContain('bob-assistant');
+    // On the same stream, his own assistant does reach him.
+    expect(callsOf('agent:bob-assistant', bobText)).toEqual([['search', 'ledgerword']]);
   });
 
   test('/api/* answers bob exactly what MCP answers him, and a hidden vault is a missing one', async ({

@@ -18,6 +18,7 @@ import {
   issue,
   makeFixtureRoot,
   removeRoot,
+  answered,
   startForAgent,
   startUi,
 } from './support/exograph.ts';
@@ -78,12 +79,6 @@ async function finishedAt(
     if (Date.now() > until) throw new Error(`no traced call for ${marker}`);
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-}
-
-/** Whether an MCP tools/call answer is a result, not an error. */
-function answered(message: unknown): boolean {
-  const m = message as { result?: { isError?: boolean }; error?: unknown } | null;
-  return m?.result !== undefined && m.error === undefined && m.result.isError !== true;
 }
 
 async function connected(page: Page) {
