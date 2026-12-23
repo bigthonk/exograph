@@ -110,7 +110,8 @@ def search(server, query, mode, *, owner=False):
     errors = mcp.check("search", args, True, body)
     if errors or was_cut(body) or any(body.get(k) for k in ("more", "partial", "unindexed", "skipped")):
         raise RuntimeError(f"invalid or incomplete search for {query}: {errors}")
-    if "org" not in body["vaults"] or (not owner and PRIVATE in body["vaults"]):
+    expected_vaults = ["org", PRIVATE] if owner else ["agent/scout", "org", "person/lee"]
+    if body["vaults"] != expected_vaults:
         raise RuntimeError(f"unexpected vaults for {query}")
     if mode != "words" and "match" in body:
         raise RuntimeError(f"unexpected fallback for {mode}")

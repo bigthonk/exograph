@@ -57,7 +57,7 @@ class Holdout(unittest.TestCase):
 
     def test_search_measures_mcp_text_and_rejects_private_or_incomplete_results(self):
         server = Mock()
-        body = {"hits": [], "vaults": ["org"], "more": False}
+        body = {"hits": [], "vaults": ["agent/scout", "org", "person/lee"], "more": False}
 
         def answer():
             text = json.dumps(body, indent=2)
@@ -66,16 +66,26 @@ class Holdout(unittest.TestCase):
             return run.search(server, "weekly rotation", "words")
 
         self.assertEqual(answer(), run.Response([], len(json.dumps(body, indent=2).encode()), False))
-        body["vaults"].append(run.PRIVATE)
-        with self.assertRaisesRegex(RuntimeError, "unexpected vaults"):
-            answer()
-        body.update(vaults=["org"], more=True, cursor="next")
+        for vaults in (["org"], ["agent/scout", "org", "person/lee", run.PRIVATE]):
+            body["vaults"] = vaults
+            with self.assertRaisesRegex(RuntimeError, "unexpected vaults"):
+                answer()
+        body.update(vaults=["agent/scout", "org", "person/lee"], more=True, cursor="next")
         with self.assertRaisesRegex(RuntimeError, "incomplete search"):
             answer()
         body.pop("cursor")
         body.update(more=False, cut=True)
         with self.assertRaisesRegex(RuntimeError, "incomplete search"):
             answer()
+        del body["cut"]
+        note = "sources/operations.md"
+        loc = {"vault": "org", "note": note, "lines": [2, 2],
+               "checksum": run.FIXTURES["org", note][0], "cut": True}
+        body["hits"] = [{"scope": "notes", "score": 1, "loc": loc}]
+        with self.assertRaisesRegex(RuntimeError, "incomplete search"):
+            answer()
+        del loc["cut"]
+        self.assertEqual(answer().locations, [("org", note, 2)])
 
     def test_private_checksum_cannot_pass_for_a_shared_hit(self):
         note = "sources/operations.md"
