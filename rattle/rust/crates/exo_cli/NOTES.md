@@ -6,8 +6,8 @@ binary `exograph`, is the crate `exograph`. Ported from the reference's `src/mai
 duties `exo_mcp` leaves to the binary (`fit_answer` from `src/mcp/support.rs`,
 `without_root_paths` from `src/mcp/mod.rs`, the serve functions of `src/mcp/server.rs`
 and `src/mcp/http.rs`) and `status` (`src/mcp/tools/status.rs`) for a root that has no
-index. Depends on `exo_access`, `exo_config`, `exo_hash`, `exo_http`, `exo_json`, `exo_mcp` and
-`exo_write`; not on `exo_notes` or `exo_history`. Std only.
+index. Depends on `exo_access`, `exo_config`, `exo_hash`, `exo_http`, `exo_json`,
+`exo_mcp`, `exo_vault` and `exo_write`. Std only.
 
 ## State
 
@@ -20,7 +20,8 @@ library has `const_eval = True` for its `Duration` constant and its test static.
 
 | Command | Today |
 |---|---|
-| `--help`, `--version`, every usage error | the reference's bytes and exit codes |
+| `--help`, `--version`, every usage error | the reference's bytes and exit codes, with the demo help changes in difference 17 |
+| `demo` | The complete program replays a handoff in a private temporary root. The skeleton lacks the tools and reports an error. See difference 17. |
 | `init` | as the reference; `claude` and `codex` are started through the `Runner` it is given (see "Starting a program") |
 | `credential issue`, `revoke`, `list` | as the reference, through `exo_access` |
 | `serve` (stdio) | a full MCP session through `exo_mcp`; `status` answered, seven tools refused as not built |
@@ -201,20 +202,20 @@ available until shutdown unless the opener fails at startup (difference 16).
 
 ## Layout
 
-About 2,900 lines without tests, where the conventions ask for about 1,000. It splits
+About 7,600 lines without tests, where the conventions ask for about 1,000. It splits
 into three crates, the first two without IO:
 
 | Would-be crate | Modules | Lines | IO |
 |---|---|---|---|
-| arguments and clients | `args`, `clients` | 846 | `clients`: the JSON config files, at the edge |
-| answers | `fit`, `status`, `tools` | 958 | `tools::root_texts` resolves one path |
-| program | `init`, `serve`, `run`, `lib`, `main` | 1,131 | everything |
+| arguments and clients | `args`, `clients` | 1,074 | `clients`: the JSON config files, at the edge |
+| answers | `fit`, `status`, `tools` | 1,100 | `tools::root_texts` resolves one path |
+| program | `api`, `demo`, `events`, `init`, `serve`, `run`, `lib`, `main` | about 5,400 | everything |
 
 ## Public API
 
 ```
 parse_args(&[String], default_root) -> Result<Command, String>     USAGE     utf8_args
-Command::{Serve, ServeHttp, Ui, Sync, Call, CredentialIssue, CredentialRevoke, CredentialList, Init, Version, Help}
+Command::{Demo, Serve, ServeHttp, Ui, Sync, Call, CredentialIssue, CredentialRevoke, CredentialList, Init, Version, Help}
 Who { agent, as_, for_ }
 clients::{Client, Launch::{serve, shell_line, json_entry}, shell_quote, Env, find_on_path, stable_exe,
           Outcome, Runner, BrowserOpener, RunOutput, NoRunner, installed, register, command_args, command_outcome,
@@ -318,11 +319,21 @@ which the skeleton never is.
     macOS and `xdg-open` on other Unix systems. The reference also supports Windows.
     With `NoRunner`, the Rattle build and Cargo skeleton print the link and skip
     the browser handoff even when given `--open`.
+17. **The offline demo (#469).** The reference tag predates the command. The
+    demo entry and clarified default root are recorded in `fixtures/compat/usage.json`.
+    The complete program in both builds writes through `note_append`, which
+    initializes the vault with `exo_write::GitSkeleton`. With no Git executable
+    the demo still works, where the later original would fail. The tool-less
+    skeleton reports the missing tool and removes its temporary root.
+    The command itself is checked by `exograph/tests/demo.rs`. A tool panic
+    runs cleanup in Cargo builds that unwind. Rattle aborts on a panic,
+    which can leave the temporary vault behind.
 
 ## std APIs
 
 `env::{args_os, var_os, home_dir, temp_dir, current_dir, current_exe, split_paths, consts::OS}`,
-`fs::{read_to_string, canonicalize, metadata, rename, remove_file, File::create,
+`fs::{read_to_string, canonicalize, metadata, rename, remove_file,
+create_dir_all, remove_dir_all, write, File::create,
 File::set_permissions}`, `path::{Path, PathBuf, absolute}` (through `exo_write`),
 `io::{Read, Write, stdin, stdout, stderr}`, `net::{SocketAddr, ToSocketAddrs for &str}`,
 `thread::spawn` and `JoinHandle::join`, `sync::{Arc, Mutex, Condvar::wait_timeout}`,

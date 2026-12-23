@@ -22,7 +22,8 @@ Then open <http://127.0.0.1:8000/>.
 
 ## Checks
 
-`cargo test --test site` checks the page without a network or a browser:
+From `rattle/rust`, run `cargo test --locked -p exograph --test site` to check
+the page without a network or a browser. The tests verify that
 
 - the lines it prints are the ones the program writes for the demo's story
   (`demo/memory/replay-v1.json`), with Claude Code in place of Scout, Cursor in place of
@@ -44,13 +45,14 @@ Then open <http://127.0.0.1:8000/>.
 
 - **The address.** `https://bigthonk.github.io/exograph/` is assumed, not decided: link
   previews and the canonical link need a full address. If the site goes elsewhere, change
-  it in `index.html` and in `BASE` in `tests/site.rs`.
+  it in `index.html` and in `BASE` in `rattle/rust/crates/exograph/tests/site.rs`
+  and `tests/site.rs` while the original is still present.
 - **Deploying it.** Whether and where the site is served is the owner's decision. When it
   is served, take the two sentences about nothing being deployed out of the first
   paragraph above. In the repository's README, point "Try a handoff without installing"
   at the hosted `demo/`, drop "not hosted anywhere yet", and drop "either" from the
   Larkspur section, which stays a demo for the reader's own machine.
-  `cargo test --test site` fails until the README is done. It does not check what
+  The site test fails until the README is done. It does not check what
   `docs/GUIDE.md` and `demo/README.md` say about the page, so change those by hand; it
   does follow their link to that section of the README, and fails if the section is gone.
 - **The social card.** `social/card.svg` is the source. After an edit, render it with

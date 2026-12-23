@@ -1575,3 +1575,5 @@ fn a_source_ends_the_writes_of_the_sessions_it_opened() {
     let refused = call(&mut tools, &root, "note_append", r#"{"note":"a.md","title":"A","observations":[{"category":"fact","text":"x","provenance":"stated","unsourced":"the test"}]}"#).unwrap_err();
     assert!(refused.message.contains("the server is closing"), "{}", refused.message);
 }
+
+mod demo;

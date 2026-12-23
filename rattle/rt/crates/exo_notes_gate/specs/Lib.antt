@@ -1,6 +1,8 @@
 -- What the gate decides and what it lets out. Each contract in src/ ties a function to
 -- its twin here, as `specs.NAME`. The rows and the string table are exo_notes_rt's.
 
+pub mod Paging
+
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, eqb, false, ltb, length, true,
     ℕ, ⊤, ◌%◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
