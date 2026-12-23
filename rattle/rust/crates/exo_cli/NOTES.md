@@ -296,8 +296,8 @@ the four that differ are differences 1, 3 and 8 below (three `serve` lines and o
     says only `already has a server named exograph`. Such a client does not count as
     registered.
     Claude Code's own `mcp add` refuses the name; its entry is then read from
-    `.claude.json`, in `CLAUDE_CONFIG_DIR` or the home directory. The report ends with
-    the README's first prompt, which names Exograph (`init::FIRST_PROMPT`,
+    `.claude.json`, in `CLAUDE_CONFIG_DIR` or the home directory. When a client has the server, the report
+    gives the README's first prompt, which names Exograph (`init::FIRST_PROMPT`,
     `tests/first_prompt.rs`), where the reference ends with "ask it to remember
     something": Claude Code took that for its own memory.
 

@@ -454,7 +454,7 @@ fn entry_text(entry: Option<&Value>) -> String {
 
 /// What to say of another server: what it is, then how to replace it.
 fn other_server(what: &str, remove: &str) -> String {
-    format!("{what}\n      To replace it, {remove}, then run the same `exograph init` again.")
+    format!("{what}\n      To replace it, {remove}, then run `exograph init` again with the same --root and --name, without --repo or --org.")
 }
 
 /// What a server named `exograph` that is in a client already comes to: the one `init`

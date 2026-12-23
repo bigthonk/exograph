@@ -592,7 +592,7 @@ fn codex_is_asked_before_it_is_told() {
         (outcome, runner.ran.len())
     };
     let other = |what: &str| {
-        let text = format!("{what}\n      To replace it, run `codex mcp remove exograph`, then run the same `exograph init` again.");
+        let text = format!("{what}\n      To replace it, run `codex mcp remove exograph`, then run `exograph init` again with the same --root and --name, without --repo or --org.");
         (Outcome::Different(at(), text), 1)
     };
 
@@ -639,7 +639,7 @@ fn a_server_in_a_json_config_is_compared_and_left() {
     let cursor = home.join(".cursor/mcp.json");
     let shown = cursor.display().to_string();
     let in_file = |what: &str| {
-        let text = format!("{what}\n      To replace it, remove `exograph` from `mcpServers` in that file, then run the same `exograph init` again.");
+        let text = format!("{what}\n      To replace it, remove `exograph` from `mcpServers` in that file, then run `exograph init` again with the same --root and --name, without --repo or --org.");
         Outcome::Different(shown.clone(), text)
     };
     for (text, expected) in [
@@ -658,7 +658,7 @@ fn a_server_in_a_json_config_is_compared_and_left() {
         clients::register(Client::ClaudeCode, &launch, env, &mut runner)
     };
     let at_user = |what: &str| {
-        let text = format!("{what}\n      To replace it, run `claude mcp remove --scope user exograph`, then run the same `exograph init` again.");
+        let text = format!("{what}\n      To replace it, run `claude mcp remove --scope user exograph`, then run `exograph init` again with the same --root and --name, without --repo or --org.");
         Outcome::Different("user scope".to_string(), text)
     };
     assert_eq!(claude(&env), at_user("What it runs could not be read."));

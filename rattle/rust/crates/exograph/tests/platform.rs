@@ -131,11 +131,12 @@ fn init_leaves_another_server_and_knows_its_own() {
     sandbox.install("claude", "echo 'MCP server exograph already exists in user config' >&2; exit 1");
     std::fs::write(sandbox.path("home/.claude.json"), "{\"mcpServers\": {\"exograph\": {\"command\": \"/old\", \"args\": [\"serve\"]}}}").unwrap();
 
-    let ran = sandbox.run(&["init", "--root", "r"]);
+    // A root with a repository, which only the first `init` can be given.
+    let ran = sandbox.run(&["init", "--root", "r", "--repo", "https://example.com/a/b.git"]);
     let report = text(&ran.stdout);
     assert_eq!(ran.status.code(), Some(0), "{report}{}", text(&ran.stderr));
     let other = |label: &str, at: &str, remove: &str| {
-        format!("  {label:<15} already has a server named exograph, left as it is ({at})\n      It runs: /old serve\n      To replace it, run `{remove}`, then run the same `exograph init` again.\n")
+        format!("  {label:<15} already has a server named exograph, left as it is ({at})\n      It runs: /old serve\n      To replace it, run `{remove}`, then run `exograph init` again with the same --root and --name, without --repo or --org.\n")
     };
     assert!(report.contains(&other("Claude Code", "user scope", "claude mcp remove --scope user exograph")), "{report}");
     assert!(report.contains(&other("Codex", "~/.codex/config.toml", "codex mcp remove exograph")), "{report}");

@@ -12,7 +12,7 @@ for the differential tests (see "The tool seam").
 |---|---|---|
 | `args.rt` | usage text, `Who`, `Command`, `parse_args`, `utf8_args`, `quote_debug`, and the message helpers | plain Rattle; every function `#[total]`; `parse_args` ensures `specs.Parses`; `quote_debug` ensures `specs.quote_debug` |
 | `escaped.rt` | the `Debug` escape ranges and `debug_escaped` | plain Rattle; every function `#[total]`; `debug_escaped` ensures `specs.debug_escaped` |
-| `clients.rt` | `Client`, `shell_quote`, `add_server`, `serve_args`, `add_by_command`, `command_args`, `command_outcome`, the failure texts, and the client registration that talks to the file system | `Client::{name,label,parse}`, `shell_quote`, `Launch::{serve,shell_line,json_entry}`, `serve_args`, `add_by_command`, `command_args`, `command_outcome`, `json_config_place`, `command_failed`, `could_not`, `refused_at`, `get_failed`, `other_server`, `codex_outcome`, `server_entry`, `existing_outcome`, `refused_json` and `add_server` and `json_error_text` are `#[total]`; the functions that look at the process, the file system or other programs are `#[unconfined]` |
+| `clients.rt` | `Client`, `shell_quote`, `add_server`, `serve_args`, `add_by_command`, `command_args`, `command_outcome`, the failure texts, and the client registration that talks to the file system | `Client::{name,label,parse}`, `shell_quote`, `Launch::{serve,shell_line,json_entry}`, `serve_args`, `add_by_command`, `command_args`, `words_of`, `command_outcome`, `entry_launch`, `entry_text`, `json_config_place`, `command_failed`, `could_not`, `refused_at`, `get_failed`, `other_server`, `codex_outcome`, `server_entry`, `existing_outcome`, `refused_json` and `add_server` and `json_error_text` are `#[total]`; the functions that look at the process, the file system or other programs are `#[unconfined]` |
 | `serde_text.rt` | the `serde_json` words for text that is not JSON | plain Rattle; every function `#[total]`; the scan only reads its input |
 | `fit.rt` | `fit_answer`, `fit_or_size`, and the 256 KiB cap | plain Rattle; every function `#[total]`; walks stop at depth 128; `fit_or_size` ensures `specs.FitsCap` on `Ok` |
 | `exit.rt` | `EXIT_OK`, `EXIT_FAILED`, `EXIT_USAGE`, `command_exit`, `exit_code`, `after_command` | plain Rattle; every function `#[total]`; `exit_code` ensures 2 exactly when the command line could not be read |
@@ -278,7 +278,7 @@ for the differential tests (see "The tool seam").
    sentences on what another server runs (`entry_text`, `It is turned off. `) have no
    spec, only the comparison. `differential_init_with_clients_matches_the_twin` runs
    both `init`s with scripted answers of `claude` and `codex` and with client files, and
-   compares the report, the exit decision, the commands run and the files left.
+   compares the report, the exit decision, the commands run and Cursor's file.
    `refuses_arguments` ensures its answer.
 
 12. **Every message, the `init` report and the credential JSON equal a spec, and a
@@ -288,8 +288,9 @@ for the differential tests (see "The tool seam").
      lines (`cannot_start`, `agent_identity`, `person_identity`, `usage_error`,
      `error_line`, `skipped_line`, `output_failed_line`, `version_line`, `too_far`,
      `not_json`), `init`'s messages and `people_names`, every text in `seam.rt`,
-     `no_such_repository`, and the client failures (`command_failed`, `could_not`,
-     `refused_at`).
+     `no_such_repository`, and the client texts (`command_failed`, `could_not`,
+     `refused_at`, `get_failed`, `other_server`). The sentences on what another server
+     runs have none (item 11).
    - The counts in `too_big_message`, `removed_line` and the report are
      `Rattle.core.specs.Numbers.Decimal.of_natural`. `push_usize` is proved against it,
      with one hand answer in `proofs/Lib.antt` (`decimal_push`, from core's

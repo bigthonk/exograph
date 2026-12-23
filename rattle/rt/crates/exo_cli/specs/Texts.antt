@@ -248,7 +248,7 @@ get_failed said = bytes "`codex mcp get` failed: " ++ said
 
 abbrev pub other_server : Text → Text → Text
 other_server what remove =
-    what ++ nl ++ bytes "      To replace it, " ++ remove ++ bytes ", then run the same `exograph init` again."
+    what ++ nl ++ bytes "      To replace it, " ++ remove ++ bytes ", then run `exograph init` again with the same --root and --name, without --repo or --org."
 
 abbrev pub refused_at : Text → Text → Text
 refused_at shown why = shown ++ bytes ": " ++ why

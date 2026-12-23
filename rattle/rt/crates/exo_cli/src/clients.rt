@@ -611,7 +611,7 @@ pub fn other_server(what: &str, remove: &str) -> String
     out.push('\n');
     out.push_str("      To replace it, ");
     out.push_str(remove);
-    out.push_str(", then run the same `exograph init` again.");
+    out.push_str(", then run `exograph init` again with the same --root and --name, without --repo or --org.");
     out
 }
 

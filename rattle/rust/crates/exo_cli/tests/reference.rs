@@ -119,7 +119,7 @@ fn with_difference_15(log: String, name: &str, sandbox: &str) -> String {
         return log
             .replace(
                 "mcp.json)\n",
-                "mcp.json)\n      What it runs could not be read.\n      To replace it, remove `exograph` from `mcpServers` in that file, then run the same `exograph init` again.\n",
+                "mcp.json)\n      What it runs could not be read.\n      To replace it, remove `exograph` from `mcpServers` in that file, then run `exograph init` again with the same --root and --name, without --repo or --org.\n",
             )
             .replace(
                 old_end,
