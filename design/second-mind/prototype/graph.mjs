@@ -1,0 +1,290 @@
+// @ts-check
+// Draws a scene: cards that are real buttons, over lines in an SVG that is only
+// decoration, because each card says in words what the lines show. Wide, it is a plane
+// with a camera. Narrow, the same cards stack in reading order and the page scrolls.
+
+import { h, keyed } from './dom.mjs';
+
+/** @import { Node, Scene } from './scene.mjs' */
+
+const SVG = 'http://www.w3.org/2000/svg';
+/** The narrowest surface that has room for three columns of cards and the words between. */
+const WIDE = 690;
+const CARD = 184;
+
+export class GraphView {
+  /**
+   * @param {string} label The name of the list of cards.
+   * @param {(item: string) => void} choose
+   * @param {{ land: boolean }} options `land`: draw the vault as an island behind the notes.
+   */
+  constructor(label, choose, { land }) {
+    this.land = land;
+    this.choose = choose;
+    this.edges = document.createElementNS(SVG, 'svg');
+    this.edges.setAttribute('aria-hidden', 'true');
+    this.edges.classList.add('edges');
+    this.list = h('ul', { class: 'cards', role: 'list', 'aria-label': label });
+    this.words = h('div', { class: 'edge-words', 'aria-hidden': 'true' });
+    this.el = h('div', { class: 'graph' }, this.edges, this.words, this.list);
+    /** @type {{ x: number, y: number, k: number } | null} */
+    this.camera = null;
+    /** @type {Scene} */
+    this.scene = { nodes: [], edges: [], focus: [] };
+    this.moving = 0;
+    this.list.addEventListener('keydown', (event) => this.arrows(event));
+    // The width decides the layout, so it is laid out again when the width changes.
+    let width = 0;
+    new ResizeObserver(() => {
+      if (this.el.clientWidth === width) return;
+      width = this.el.clientWidth;
+      this.layout(false);
+    }).observe(this.el);
+  }
+
+  /** @param {Scene} scene @param {boolean} move Whether the camera may travel. */
+  draw(scene, move) {
+    this.scene = scene;
+    keyed(
+      this.list,
+      scene.nodes,
+      (n) => n.key,
+      () => h('li', { class: 'card-slot' }, h('button', { type: 'button', class: 'card' })),
+      (li, n) => this.fill(li, n),
+    );
+    this.layout(move);
+  }
+
+  /** @param {HTMLElement} li @param {Node} n */
+  fill(li, n) {
+    const card = /** @type {HTMLButtonElement} */ (li.lastElementChild);
+    card.dataset['item'] = n.item;
+    card.dataset['kind'] = n.item.split(':')[0];
+    card.className = `card${n.quiet ? ' quiet' : ''}${n.fresh ? ' fresh' : ''}`;
+    card.setAttribute('aria-pressed', String(n.chosen));
+    const gone = n.item.startsWith('gone:');
+    if (gone) card.setAttribute('aria-disabled', 'true');
+    else card.removeAttribute('aria-disabled');
+    card.onclick = () => {
+      if (!gone) this.choose(n.item);
+    };
+    card.replaceChildren(
+      ...[
+        n.badge && h('span', { class: `badge ${n.badge.state}` }, n.badge.word),
+        n.fresh && h('span', { class: 'badge new' }, 'New'),
+        h('span', { class: 'text' }, n.text),
+        n.was !== null && h('span', { class: 'was' }, 'Was: ', h('s', {}, n.was)),
+        h('span', { class: 'meta' }, n.meta),
+      ].filter((c) => c instanceof HTMLElement),
+    );
+  }
+
+  /** Arrow keys go through the cards in reading order; Tab does too. @param {KeyboardEvent} event */
+  arrows(event) {
+    const by = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[event.key];
+    const cards = /** @type {HTMLElement[]} */ ([
+      ...this.list.querySelectorAll('li:not([hidden]) > .card'),
+    ]);
+    const at = cards.indexOf(/** @type {HTMLElement} */ (document.activeElement));
+    const to =
+      event.key === 'Home' ? 0 : event.key === 'End' ? cards.length - 1 : by ? at + by : -1;
+    if (at < 0 || !cards[to]) return;
+    event.preventDefault();
+    cards[to].focus();
+  }
+
+  /** @param {boolean} move */
+  layout(move) {
+    cancelAnimationFrame(this.moving);
+    const width = this.el.clientWidth;
+    if (width === 0 || this.scene.nodes.length === 0) {
+      this.edges.replaceChildren();
+      this.words.replaceChildren();
+      return;
+    }
+    const wide = width >= WIDE;
+    this.el.classList.toggle('plane', wide);
+    if (!wide) {
+      this.camera = null;
+      this.stack();
+      return;
+    }
+    const to = this.fit(width, this.el.clientHeight);
+    const from = this.camera;
+    const ms = move && from ? duration('--duration-slow') : 0;
+    if (!from || ms === 0) {
+      this.place(to);
+      return;
+    }
+    const start = performance.now();
+    const tick = (/** @type {number} */ now) => {
+      const t = Math.min(1, (now - start) / ms);
+      const e = t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2;
+      this.place({
+        x: from.x + (to.x - from.x) * e,
+        y: from.y + (to.y - from.y) * e,
+        k: from.k + (to.k - from.k) * e,
+      });
+      if (t < 1) this.moving = requestAnimationFrame(tick);
+    };
+    this.moving = requestAnimationFrame(tick);
+  }
+
+  /** The camera that frames the decision and what it touches, or everything. @param {number} width @param {number} height */
+  fit(width, height) {
+    const { nodes, focus } = this.scene;
+    const framed = focus.length > 0 ? nodes.filter((n) => focus.includes(n.key)) : nodes;
+    const xs = framed.map((n) => n.x);
+    const ys = framed.map((n) => n.y);
+    const [left, right] = [Math.min(...xs), Math.max(...xs)];
+    const [top, bottom] = [Math.min(...ys), Math.max(...ys)];
+    const k = Math.min(
+      1.35,
+      (width - CARD - 24) / Math.max(1, right - left),
+      (height - 150) / Math.max(1, bottom - top),
+    );
+    return { x: (left + right) / 2, y: (top + bottom) / 2, k };
+  }
+
+  /** @param {{ x: number, y: number, k: number }} camera */
+  place(camera) {
+    this.camera = camera;
+    const width = this.el.clientWidth;
+    const height = this.el.clientHeight;
+    this.el.style.removeProperty('height');
+    /** @type {Map<string, Box>} */
+    const boxes = new Map();
+    this.scene.nodes.forEach((n, i) => {
+      const li = /** @type {HTMLElement} */ (this.list.children[i]);
+      li.hidden = false;
+      const card = /** @type {HTMLElement} */ (li.lastElementChild);
+      const x = (n.x - camera.x) * camera.k + width / 2;
+      const y = (n.y - camera.y) * camera.k + height / 2;
+      const h2 = card.offsetHeight / 2;
+      li.style.transform = `translate(${x - CARD / 2}px, ${y - h2}px)`;
+      // A card that is not whole inside the surface is out of view, for every reader.
+      li.hidden =
+        !this.scene.focus.includes(n.key) &&
+        (x - CARD / 2 < 0 || x + CARD / 2 > width || y - h2 < 0 || y + h2 > height);
+      if (!li.hidden) boxes.set(n.key, { x, y, w: CARD / 2, h: h2 });
+    });
+    this.lines(boxes, width, height, camera);
+  }
+
+  /** The cards one under another. Of a chosen decision, the change alone: the panel follows. */
+  stack() {
+    let y = 0;
+    const width = this.el.clientWidth;
+    /** @type {Map<string, Box>} */
+    const boxes = new Map();
+    const arrow = this.scene.edges.find((e) => e.kind === 'replaced');
+    this.scene.nodes.forEach((n, i) => {
+      const li = /** @type {HTMLElement} */ (this.list.children[i]);
+      li.hidden = !n.core && this.scene.focus.length > 0;
+      if (li.hidden) return;
+      li.style.transform = `translate(0, ${y}px)`;
+      const card = /** @type {HTMLElement} */ (li.lastElementChild);
+      boxes.set(n.key, {
+        x: width / 2,
+        y: y + card.offsetTop + card.offsetHeight / 2,
+        w: card.offsetWidth / 2,
+        h: card.offsetHeight / 2,
+      });
+      y += li.offsetHeight + (n.key === arrow?.from ? 44 : 12);
+    });
+    this.el.style.height = `${y}px`;
+    this.lines(boxes, width, y, null);
+  }
+
+  /** @param {Map<string, Box>} boxes @param {number} width @param {number} height @param {{ x: number, y: number, k: number } | null} camera */
+  lines(boxes, width, height, camera) {
+    this.edges.setAttribute('viewBox', `0 0 ${width} ${height}`);
+    /** @type {SVGElement[]} */
+    const shapes = [svg('defs', {}, marker('replaced'), marker('depends'))];
+    /** @type {HTMLElement[]} */
+    const words = [];
+    if (camera && this.land) {
+      const xs = this.scene.nodes.map((n) => n.x);
+      const ys = this.scene.nodes.map((n) => n.y);
+      const at = (/** @type {number} */ v, /** @type {'x' | 'y'} */ axis) =>
+        (v - camera[axis]) * camera.k + (axis === 'x' ? width : height) / 2;
+      const [x, y] = [at(Math.min(...xs, -265) - 130, 'x'), at(Math.min(...ys, -150) - 80, 'y')];
+      const [x2, y2] = [at(Math.max(...xs) + 130, 'x'), at(Math.max(...ys, 215) + 80, 'y')];
+      shapes.push(svg('rect', { class: 'land', x, y, width: x2 - x, height: y2 - y, rx: 48 }));
+    }
+    for (const e of this.scene.edges) {
+      const a = boxes.get(e.from);
+      const b = boxes.get(e.to);
+      if (!a || !b || (!camera && e.kind !== 'replaced')) continue;
+      const [p, q] = [border(a, b, 4), border(b, a, 8)];
+      shapes.push(
+        svg('line', {
+          class: `edge ${e.kind}`,
+          x1: p.x,
+          y1: p.y,
+          x2: q.x,
+          y2: q.y,
+          ...(e.kind === 'replaced' || e.kind === 'depends'
+            ? { 'marker-end': `url(#arrow-${e.kind})` }
+            : {}),
+        }),
+      );
+      // Beside the line where there is no room on it.
+      const flat = Math.abs(p.y - q.y) < 12;
+      const tight = !flat && Math.abs(p.x - q.x) > 0 && Math.abs(p.x - q.x) < 110;
+      if (this.scene.focus.length === 0) continue;
+      const word = h('span', { class: `edge-word ${e.kind}` }, e.label);
+      word.style.left = `${(p.x + q.x) / 2 + (flat ? 0 : camera ? 0 : 48)}px`;
+      word.style.top = `${(p.y + q.y) / 2 - (flat ? 12 : tight ? 20 : 0)}px`;
+      words.push(word);
+    }
+    this.edges.replaceChildren(...shapes);
+    this.words.replaceChildren(...words);
+  }
+}
+
+/** @typedef {{ x: number, y: number, w: number, h: number }} Box The centre and half sizes. */
+
+/** Where the line from the middle of `a` to the middle of `b` leaves `a`. @param {Box} a @param {Box} b @param {number} gap */
+function border(a, b, gap) {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const t = Math.min(
+    dx === 0 ? Infinity : (a.w + gap) / Math.abs(dx),
+    dy === 0 ? Infinity : (a.h + gap) / Math.abs(dy),
+  );
+  return { x: a.x + dx * t, y: a.y + dy * t };
+}
+
+/** @param {string} name @param {Record<string, string | number>} attributes @param {...SVGElement} children */
+function svg(name, attributes, ...children) {
+  const el = document.createElementNS(SVG, name);
+  for (const [k, v] of Object.entries(attributes)) el.setAttribute(k, String(v));
+  el.append(...children);
+  return el;
+}
+
+/** @param {string} kind */
+const marker = (kind) =>
+  svg(
+    'marker',
+    {
+      id: `arrow-${kind}`,
+      class: kind,
+      viewBox: '0 0 8 8',
+      refX: 7,
+      refY: 4,
+      markerWidth: 8,
+      markerHeight: 8,
+      markerUnits: 'userSpaceOnUse',
+      orient: 'auto',
+    },
+    svg('path', { d: 'M0 0 8 4 0 8z' }),
+  );
+
+/** A duration token in milliseconds: 0 when motion is reduced. @param {string} token */
+export function duration(token) {
+  const text = getComputedStyle(document.documentElement).getPropertyValue(token).trim();
+  const value = Number.parseFloat(text) || 0;
+  return text.endsWith('ms') ? value : value * 1000;
+}

@@ -1,0 +1,375 @@
+// The acceptance of issue 371, walked in a real browser: the same correction, source and
+// way back in both prototypes, by pointer and by keyboard, with motion and without, wide
+// and on a phone. Run with
+//
+//   node design/second-mind/check/prototype.mjs [directory for stills]
+
+import assert from 'node:assert/strict';
+import { createReadStream, existsSync, readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import { extname, join, normalize } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(new URL('../../../ui/package.json', import.meta.url));
+const { chromium } = require('@playwright/test');
+const { AxeBuilder } = require('@axe-core/playwright');
+
+const REPO = fileURLToPath(new URL('../../../', import.meta.url));
+const TYPES = { '.html': 'text/html', '.css': 'text/css', '.json': 'application/json' };
+const server = createServer((request, response) => {
+  const path = join(REPO, normalize(new URL(request.url, 'http://x').pathname));
+  if (!path.startsWith(REPO) || !existsSync(path)) return void response.writeHead(404).end();
+  response.writeHead(200, { 'content-type': TYPES[extname(path)] ?? 'text/javascript' });
+  createReadStream(path).pipe(response);
+});
+await new Promise((done) => server.listen(0, '127.0.0.1', done));
+const BASE = `http://127.0.0.1:${server.address().port}/design/second-mind/prototype/`;
+const stills = process.argv[2];
+
+const WIDE = { width: 1440, height: 900 };
+const PHONE = { width: 390, height: 844 };
+const FRIDAY = /The launch is Friday/;
+const THURSDAY = /The launch is Thursday/;
+
+const browser = await chromium.launch();
+
+/** Runs `walk` on a fresh page; any error the page reports fails it. */
+async function visit(view, query, options, walk) {
+  const context = await browser.newContext({ viewport: WIDE, ...options });
+  const page = await context.newPage();
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  try {
+    await page.goto(`${BASE}${view}.html${query}`);
+    await page.locator('html[data-ready]').waitFor();
+    await walk(page);
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
+}
+
+const panel = (page) => page.locator('.panel');
+const heading = (page) => panel(page).getByRole('heading', { level: 2 });
+const surface = (page) => page.locator('.surface');
+const level = (page) => page.evaluate(() => document.body.dataset.level);
+const focused = (page) =>
+  page.evaluate(() => document.activeElement.dataset.item ?? document.activeElement.id);
+const until = async (what, probe) => {
+  for (let i = 0; i < 50; i++) {
+    if (await probe()) return;
+    await new Promise((r) => setTimeout(r, 40));
+  }
+  assert.fail(what);
+};
+/** Tabs until the focused element's text matches; the count of presses is the answer. */
+async function tabTo(page, text, most = 40) {
+  for (let i = 1; i <= most; i++) {
+    await page.keyboard.press('Tab');
+    const now = await page.evaluate(() => document.activeElement.innerText ?? '');
+    if (text.test(now)) return i;
+  }
+  assert.fail(`Tab does not reach ${text}`);
+}
+async function axe(page, what) {
+  const { violations } = await new AxeBuilder({ page }).analyze();
+  assert.deepEqual(
+    violations.map((v) => `${what}: ${v.id} ${v.nodes[0].target}`),
+    [],
+  );
+}
+const still = async (page, name) => {
+  if (stills) await page.screenshot({ path: join(stills, `${name}.png`) });
+};
+
+const checks = [];
+const check = (name, run) => checks.push([name, run]);
+
+for (const view of ['map', 'list']) {
+  check(`${view}: the opening page says what holds, who decided it and what it was`, () =>
+    visit(view, '', {}, async (page) => {
+      const card = surface(page).getByRole('button', { name: FRIDAY });
+      const text = await card.innerText();
+      assert.match(text, FRIDAY);
+      assert.match(text, /Alice/);
+      assert.match(text, THURSDAY);
+      await still(page, `${view}-overview`);
+      await axe(page, 'overview');
+    }),
+  );
+
+  check(`${view}: pointer: inspect the source and return, one step at a time and at once`, () =>
+    visit(view, '', {}, async (page) => {
+      const friday = surface(page).getByRole('button', { name: FRIDAY }).last();
+      await friday.click();
+      assert.equal(await level(page), 'decision');
+      await still(page, `${view}-decision`);
+      await axe(page, 'decision');
+      await panel(page).getByRole('button', { name: FRIDAY }).click();
+      assert.equal(await level(page), 'line');
+      await panel(page)
+        .getByRole('button', { name: /Release check/ })
+        .click();
+      assert.match(await heading(page).innerText(), /^Source:\s+Release check$/);
+      await panel(page).getByText('Nobody gave a reason in this meeting.').waitFor();
+      await still(page, `${view}-source`);
+      await axe(page, 'source');
+      const deep = page.url();
+      await panel(page)
+        .getByRole('button', { name: /Back to the line/ })
+        .click();
+      assert.equal(await focused(page), 'source:sources/release-check.md');
+      await page.goBack();
+      assert.equal(page.url(), deep);
+      assert.equal(await level(page), 'source');
+      await page.getByRole('button', { name: 'Overview' }).click();
+      assert.equal(await level(page), 'overview');
+      assert.match(await focused(page), /^decision:/);
+      // The address alone brings the same thing back.
+      await page.goto(deep);
+      await panel(page).getByText('Nobody gave a reason in this meeting.').waitFor();
+    }),
+  );
+
+  for (const motion of ['reduce', 'no-preference']) {
+    check(`${view}: keyboard alone, motion ${motion}: correct Thursday to Friday, and back`, () =>
+      visit(view, '?story=before', { reducedMotion: motion }, async (page) => {
+        const press = (key) => page.keyboard.press(key);
+        await tabTo(page, THURSDAY);
+        const decision = await focused(page);
+        await press('Enter');
+        assert.equal(await level(page), 'decision');
+        // Beside the surface, focus stays; Enter again goes in.
+        const stayed = await page.evaluate(() =>
+          Boolean(document.activeElement.closest('.surface')),
+        );
+        assert.ok(stayed);
+        await press('Enter');
+        if ((await level(page)) === 'decision') {
+          assert.equal(await focused(page), 'panel-heading');
+          await tabTo(page, THURSDAY);
+          await press('Enter');
+        }
+        assert.equal(await level(page), 'line');
+        if (!(await page.evaluate(() => document.activeElement.closest('.panel')))) {
+          await press('Enter');
+        }
+        await tabTo(page, /^Correct$/);
+        await press('Enter');
+        assert.equal(await focused(page), 'draft-text');
+        // Nothing is written without a source; the error takes the person to the field.
+        await page.keyboard.type('The launch is Friday.');
+        await press('Control+Enter');
+        assert.equal(await focused(page), 'draft-source');
+        await page.keyboard.type('Release');
+        await press('Control+Enter');
+        await until('the new line is open', async () =>
+          /Friday/.test(await heading(page).innerText()),
+        );
+        assert.equal(await focused(page), 'panel-heading');
+        assert.equal(await level(page), 'line');
+        await panel(page).getByText('Replaces', { exact: true }).waitFor();
+        await still(page, `${view}-corrected-${motion}`);
+        // The way back: the line, the decision, the overview.
+        await press('Escape');
+        assert.equal(await level(page), 'decision');
+        await press('Escape');
+        assert.equal(await level(page), 'overview');
+        assert.equal(await focused(page), decision);
+        const card = await surface(page).getByRole('button', { name: FRIDAY }).innerText();
+        assert.match(card, /Was: The launch is Thursday/);
+      }),
+    );
+  }
+
+  check(`${view}: phone: the panel covers the page, holds focus and gives it back`, () =>
+    visit(view, '', { viewport: PHONE, reducedMotion: 'reduce' }, async (page) => {
+      await still(page, `${view}-phone-overview`);
+      await surface(page).getByRole('button', { name: FRIDAY }).click();
+      assert.equal(await page.evaluate(() => scrollY), 0);
+      const top = await surface(page).getByRole('button', { name: THURSDAY }).boundingBox();
+      assert.ok(top && top.y < PHONE.height);
+      await still(page, `${view}-phone-decision`);
+      const line = surface(page).getByRole('button', { name: FRIDAY });
+      await line.click();
+      assert.equal(await level(page), 'line');
+      assert.equal(await focused(page), 'panel-heading');
+      assert.equal(await panel(page).getAttribute('aria-modal'), 'true');
+      await still(page, `${view}-phone-line`);
+      await axe(page, 'phone line');
+      for (let i = 0; i < 12; i++) {
+        await page.keyboard.press('Tab');
+        const out = await page.evaluate(() =>
+          Boolean(document.activeElement.closest('main, .bar')),
+        );
+        assert.ok(!out, 'Tab reached the page under the panel');
+      }
+      await page.keyboard.press('Escape');
+      assert.equal(await level(page), 'decision');
+      assert.match(await focused(page), /^line:/);
+      const wide = await page.evaluate(() => document.documentElement.scrollWidth);
+      assert.ok(wide <= PHONE.width, `the page is ${wide}px wide`);
+    }),
+  );
+
+  check(`${view}: an earlier day shows Thursday and writes nothing`, () =>
+    visit(view, '?as_of=2026-12-15', {}, async (page) => {
+      await surface(page).getByRole('button', { name: THURSDAY }).click();
+      await panel(page).getByRole('button', { name: THURSDAY }).click();
+      const correct = panel(page).getByRole('button', { name: 'Correct' });
+      assert.equal(await correct.getAttribute('aria-disabled'), 'true');
+      await correct.click({ force: true });
+      assert.equal(await panel(page).locator('form').count(), 0);
+      await page.getByRole('button', { name: 'Return to now' }).click();
+      await panel(page).getByText('Replaced by').waitFor();
+    }),
+  );
+
+  check(`${view}: a day that does not exist leaves the last good one in place`, () =>
+    visit(view, '?as_of=2026-02-30', {}, async (page) => {
+      await page.locator('.notice').getByText('“2026-02-30” is not a date.').waitFor();
+      await surface(page).getByRole('button', { name: FRIDAY }).waitFor();
+      // Back from an earlier day is Now again, not that day.
+      await page.getByLabel('View as of').selectOption('2026-12-14');
+      await page.getByRole('button', { name: 'Return to now' }).waitFor();
+      assert.equal(await surface(page).getByRole('button', { name: FRIDAY }).count(), 0);
+      await page.goBack();
+      await surface(page).getByRole('button', { name: FRIDAY }).waitFor();
+    }),
+  );
+
+  check(`${view}: empty, missing and unavailable are each said in words`, async () => {
+    await visit(view, '?story=empty', {}, async (page) => {
+      await page.getByRole('heading', { name: 'No decisions yet' }).waitFor();
+      await still(page, `${view}-empty`);
+      await axe(page, 'empty');
+    });
+    const at = 'vault=person%2Falice&note=';
+    await visit(view, `?${at}nowhere.md`, {}, async (page) => {
+      await page.locator('.notice').getByText('That is not in a vault you can read.').waitFor();
+      assert.equal(await level(page), 'overview');
+    });
+    await visit(view, `?${at}business%2Fpricing.md`, {}, async (page) => {
+      await panel(page)
+        .getByRole('button', { name: /starter plan/ })
+        .click();
+      await panel(page).getByText('This source is not available').waitFor();
+    });
+  });
+
+  check(`${view}: an inference is never told as the reason`, () =>
+    visit(view, '', {}, async (page) => {
+      await surface(page).getByRole('button', { name: FRIDAY }).last().click();
+      await panel(page)
+        .getByRole('button', { name: /accessibility review/ })
+        .click();
+      const text = await panel(page).innerText();
+      assert.match(text, /Scout, an AI agent acting for Alice, inferred this/);
+      assert.match(text, /No person has confirmed it/);
+      assert.doesNotMatch(await page.locator('body').innerText(), /because/i);
+    }),
+  );
+}
+
+check('both: the other view opens on the same selection', () =>
+  visit('map', '', {}, async (page) => {
+    await surface(page).getByRole('button', { name: FRIDAY }).click();
+    const query = new URL(page.url()).search;
+    await page.getByRole('link', { name: 'List first' }).click();
+    await page.locator('html[data-ready]').waitFor();
+    assert.equal(new URL(page.url()).search, query);
+    assert.match(await heading(page).innerText(), FRIDAY);
+  }),
+);
+
+check('map: a card moves only with the camera, and not at all with reduced motion', async () => {
+  const frames = async (reducedMotion) => {
+    let count = 0;
+    await visit('map', '', { reducedMotion }, async (page) => {
+      count = await page.evaluate(async () => {
+        const card = [...document.querySelectorAll('.card')].find((c) =>
+          c.innerText.includes('Friday'),
+        );
+        const seen = new Set([card.parentElement.style.transform]);
+        card.click();
+        const end = performance.now() + 600;
+        while (performance.now() < end) {
+          await new Promise(requestAnimationFrame);
+          seen.add(card.parentElement.style.transform);
+        }
+        return seen.size;
+      });
+    });
+    return count;
+  };
+  assert.equal(await frames('reduce'), 2, 'a jump: before and after');
+  assert.ok((await frames('no-preference')) > 3, 'the camera travels');
+});
+
+check('tokens: every state is readable, light and dark', async () => {
+  for (const colorScheme of ['light', 'dark']) {
+    await visit('map', '', { colorScheme }, async (page) => {
+      const low = await page.evaluate(() => {
+        const probe = document.body.appendChild(document.createElement('i'));
+        const rgb = (token) => {
+          probe.style.color = `var(${token})`;
+          return getComputedStyle(probe).color.match(/\d+/g).slice(0, 3).map(Number);
+        };
+        const light = (c) => {
+          const [r, g, b] = c.map((v) =>
+            v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4,
+          );
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        const ratio = (a, b) => {
+          const [x, y] = [light(rgb(a)), light(rgb(b))].sort((p, q) => q - p);
+          return (x + 0.05) / (y + 0.05);
+        };
+        const out = [];
+        for (const s of ['current', 'replaced', 'unconfirmed', 'pending', 'quiet']) {
+          const text = ratio(`--state-${s}`, `--state-${s}-fill`);
+          if (text < 4.5) out.push(`${s} text ${text.toFixed(2)}`);
+        }
+        for (const s of ['current', 'replaced', 'unconfirmed', 'pending', 'chosen']) {
+          const edge = ratio(`--state-${s}-border`, '--surface');
+          if (edge < 3) out.push(`${s} border ${edge.toFixed(2)}`);
+        }
+        return out;
+      });
+      assert.deepEqual(low, [], colorScheme);
+      await axe(page, colorScheme);
+      if (colorScheme === 'dark') await still(page, 'map-dark');
+    });
+  }
+});
+
+check('tokens: the proposal names no colour of its own', () => {
+  const css = readFileSync(new URL('../prototype/state.css', import.meta.url), 'utf8');
+  assert.doesNotMatch(css.replace(/\/\*[\s\S]*?\*\//g, ''), /#[0-9a-f]{3}|rgb|hsl/i);
+});
+
+let failed = 0;
+const queue = [...checks];
+await Promise.all(
+  Array.from({ length: 4 }, async () => {
+    for (let next = queue.shift(); next; next = queue.shift()) {
+      const [name, run] = next;
+      try {
+        await run();
+        console.log(`ok    ${name}`);
+      } catch (error) {
+        failed += 1;
+        console.log(
+          `FAIL  ${name}\n      ${String(error.message).split('\n').slice(0, 8).join('\n      ')}`,
+        );
+      }
+    }
+  }),
+);
+await browser.close();
+server.close();
+console.log(`${checks.length - failed} of ${checks.length} checks pass`);
+process.exitCode = failed ? 1 : 0;
