@@ -48,7 +48,8 @@ run; `--check` fails when `RESULTS.md` is not what `results.json` gives.
 
 The root is synthetic and the same for a given size (`seed-plan.ts`): one organisation,
 one person and their assistant, four vaults holding 10, 10, 20 and 60 percent of the
-notes, nine top folders in each, four sourced and dated lines to a note. The files are
+notes (the page also lists the assistant's own vault, which is empty), nine top folders
+in each, four sourced and dated lines to a note. The files are
 written to disk and indexed by `exograph sync`; the server is the real `exograph ui`,
 the page is the production build it embeds, and the browser is headless Chromium at
 1440 by 900.
@@ -57,16 +58,27 @@ the page is the production build it embeds, and the browser is headless Chromium
   server and profile, reloaded.
 - **p50 and p95** are by nearest rank (`stats.ts`), so each is a sample that was
   measured; with fewer than 20 samples the p95 is the slowest.
-- A timing that ends when the map **settles** ends with the first frame the Atlas drew
-  at or after the last thing the step brought: an answer of `/api/graph`, or a change of
-  the count of notes the page holds. Times are from the navigation, or from the input.
-- A **scope switch** ends with the first frame that drew what the switch handed to the
-  map (the engine's probe counts the updates each frame has drawn) and that came after
-  the last answer. The camera's flight to the vault goes on after that frame.
+- A **frame** counts when the engine planned and painted it. While the camera moves the
+  engine often only moves its last picture; such a frame draws nothing new and ends no
+  timing here. The benchmark's page script (`probe` in `bench.mjs`) tells the two apart
+  by watching the arrays of the engine's own probe (`?perf`) as the engine fills them,
+  and counts the discs a frame painted by counting the disc-sized circles put on a
+  path. It changes nothing the page does, and costs a counter for each disc.
+- A timing that ends when the map **settles** ends with the first such frame at or after
+  the last thing the step brought: an answer of `/api/graph`, or a change of the count of
+  notes the page holds. Times are from the navigation, or from the input.
+- **First notes painted** ends with the first frame that painted a note's disc. Holding
+  notes is not enough: below a zoom of 0.35 the map draws islands only.
+- A **scope switch** ends with the first painted frame that drew what the switch handed
+  to the map (the engine's probe counts the updates each frame has drawn) and that came
+  after the last answer. It is given on two clocks: the start of the browser's next
+  frame, which the spec's "100 ms to the next paint" is held against, and the end of the
+  frame's script. The camera's flight to the vault goes on after that frame.
 - The **revision** in the report is that of the checkout the benchmark ran from. The
   binary names its version, not its revision, so the report also gives its digest and
-  build time, and says whether the page it serves is the checkout's own `ui/dist`. Build
-  both from the commit you mean to measure.
+  build time, and says whether the page it serves is the build in the checkout's
+  `ui/dist`. Neither proves what they were built from: build both from the commit you
+  mean to measure.
 - A page load has `--samples` cold and `--warm` warm samples. A few measures are taken
   once in a run (a first focus, the first page after a write, when an open page shows a
   write); the report says which.
@@ -76,10 +88,10 @@ the page is the production build it embeds, and the browser is headless Chromium
 | `open`       | Opens `/atlas`: the shell, the vaults as text in the tree, the fit view drawn                                                          |
 | `link`       | Opens a link to a note of the largest vault: its panel shown, the map settled, the requests; then a link to a note past the memory cap |
 | `switch`     | Focuses the largest vault's row in the tree, then the second largest's, again and again                                                |
-| `frames`     | Pans and zooms at each level of detail: the engine's own frame clock and the browser's frame intervals                                 |
+| `frames`     | Pans and zooms inside each level of detail: the engine's own frame clock and the browser's frame intervals                             |
 | `profile`    | The read-only rendering profile (below)                                                                                                |
 | `prototype`  | Opens the prototype on the same vault                                                                                                  |
-| `write`      | One new note written by an assistant's persistent MCP session: the write, the listing before and after, the open page, both layouts    |
+| `write`      | New notes written by an assistant's persistent MCP session: the write, the listing before and after, the open page, both layouts       |
 | `concurrent` | Persistent pages reloading at once, without and with an assistant writing a note to another vault every 400 ms                         |
 
 The scenarios that write run last: for some seconds after a write the server answers
@@ -106,8 +118,8 @@ untouched, and changes three things around them:
   shown; a vault that keeps changing keeps what it has and says its notes may be out of
   date. The page looks for changes on a timer, with one request while nothing has
   changed and a vault of more than one page is held, and merges what it finds into what
-  is shown. After a `429` or `503` it leaves the server alone for as long as the answer
-  asked.
+  is shown. After a `429` or `503` every request of the page waits for as long as the
+  answer asked.
 - **Stable layout** (`stable-layout.ts`). A note's place comes from its own path and its
   folder's capacity, not from its rank, so pages arriving and notes being written move
   no note that is drawn. A reload gives one arrangement for one set of notes.
@@ -131,7 +143,8 @@ console.log(served.origin + '/?vault=<a vault>#token=<the token exograph ui prin
 Its limits, which a production change would have to settle:
 
 - A folder that outgrows its capacity (a quarter to three quarters more than its notes)
-  is laid out again, and with it the island; a new top folder does the same.
+  is laid out again, and with it the island; a new top folder does the same. Most notes
+  drawn then move, in an open page too: the report gives the figure for one such write.
 - It keeps the memory cap, so it truncates as production does, and says so.
 - Its way to learn that something changed is the oldest cursor it keeps, asked again,
   which costs the server a page. A vault that fits one page leaves no cursor: it is

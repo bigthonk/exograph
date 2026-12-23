@@ -31,8 +31,10 @@ interface OpenTimes {
 interface LinkTimes {
   text: Stat;
   panel: Stat;
-  drawn: Stat;
-  /** From the vaults named as text to the frame that first drew the vault's notes. */
+  /** The first frame that painted a note's disc, and how many discs it painted. */
+  firstNotes: Stat;
+  firstDiscs: Stat;
+  /** From the vaults named as text to that frame. */
   drawnAfterText: Stat;
   settled: Stat;
   /** Waiting for the answers that had arrived when the panel showed, and how many. */
@@ -61,8 +63,12 @@ interface Phase {
 
 interface PrototypeTimes {
   text: Stat;
+  /** When the page first held notes: its text list names them from then on. */
+  firstHeld: Stat;
+  /** The first frame that painted a note's disc, and how many discs it painted. */
   firstNotes: Stat;
-  /** From the vaults named as text to the frame that first drew notes. */
+  firstDiscs: Stat;
+  /** From the vaults named as text to that frame. */
   drawnAfterText: Stat;
   allNotes: Stat;
   answers: Stat;
@@ -76,7 +82,6 @@ export interface Scenarios {
     held?: number;
     cold?: LinkTimes;
     warm?: LinkTimes;
-    heapMb?: Stat;
     truncation?: Shown;
     beyondCap?: { note: string; shown: boolean; held: number; truncation: Shown };
   };
@@ -84,12 +89,16 @@ export interface Scenarios {
     rounds?: number;
     first?: Array<{
       vault: string;
+      /** To the browser's next frame after the one that drew the switch. */
       ms: number;
+      /** To the end of that frame's script. */
+      engineMs: number;
       requests: number;
       heldByPage: number;
       row: string | null;
     }>;
-    repeat?: { ms: Stat; requests: Stat };
+    repeat?: { ms: Stat; engineMs: Stat; requests: Stat };
+    heldAfter?: number;
     /** What the tree's row says of each vault switched between, at the end. */
     rows?: Record<string, string | null>;
     truncation?: Shown;
@@ -99,6 +108,9 @@ export interface Scenarios {
     levels?: Array<{
       label: string;
       zoom: number;
+      /** The zooms the drive went between, and the most discs one frame painted. */
+      swept: [number, number];
+      discs: number;
       held: number;
       all: Stat;
       crisp: Stat;
@@ -128,6 +140,15 @@ export interface Scenarios {
     };
     moved?: { sortsFirst: Moved; sortsLast: Moved };
     pageByPage?: { production: Arrival; prototype: Arrival };
+    /** A folder written to until it outgrew its capacity; `moved` null when not written. */
+    outgrown?: {
+      folder: string;
+      notesBefore: number;
+      capacityBefore: number;
+      capacityAfter: number;
+      writes: number;
+      moved: Displacement | null;
+    } | null;
     /** The open prototype page: when it showed a write, and how far its notes moved. */
     prototype?: { pollSeconds: number; shownAfterMs: number; moved: Displacement } | null;
   };
@@ -284,8 +305,9 @@ export function measures(scenarios: Scenarios): Map<string, number> {
   );
   put('note link reloaded by persistent pages', scenarios.concurrent?.readersOnly?.panel);
   put('writes while pages reload', scenarios.concurrent?.writer?.ms);
-  put('prototype opened cold: first notes drawn', scenarios.prototype?.cold?.firstNotes);
-  put('prototype opened cold: all notes drawn', scenarios.prototype?.cold?.allNotes);
+  put('note link opened cold: first notes painted', scenarios.link?.cold?.firstNotes);
+  put('prototype opened cold: first notes painted', scenarios.prototype?.cold?.firstNotes);
+  put('prototype opened cold: whole listing held', scenarios.prototype?.cold?.allNotes);
   for (const level of scenarios.frames?.levels ?? []) {
     put(`frame interval while moving, ${level.label}`, level.interval);
   }
@@ -323,12 +345,19 @@ export function regressions(results: Results, baseline?: Results): Regression[] 
     };
     budget('Shell, opened cold', scenarios.open?.cold?.shell, BUDGETS.shell);
     budget('Fit view drawn, opened cold', scenarios.open?.cold?.fit, BUDGETS.fitView);
+    const link = scenarios.link?.cold?.panel;
+    if (link && link.p95 > BUDGETS.fitView) {
+      found.push({
+        notes,
+        kind: 'budget',
+        text: `A note's link, opened cold, until its panel shows: p95 ${ms(link.p95)} ms, over the ${ms(BUDGETS.fitView)} ms the spec gives the fit view. The spec has no budget for a link; this report holds it to that one.`,
+      });
+    }
     budget(
-      "A note's link, opened cold, until its panel shows",
-      scenarios.link?.cold?.panel,
-      BUDGETS.fitView,
+      "A repeated scope switch, to the browser's next frame",
+      scenarios.switch?.repeat?.ms,
+      BUDGETS.interaction,
     );
-    budget('A repeated scope switch', scenarios.switch?.repeat?.ms, BUDGETS.interaction);
     for (const level of scenarios.frames?.levels ?? []) {
       budget(
         `Browser frame interval while moving (${level.label})`,
@@ -464,7 +493,7 @@ export function bottlenecks(results: Results): string[] {
   });
   if (pages) {
     lines.push(
-      `- **Every answer of \`/api/graph\` costs the server time in proportion to the whole root, not to what it returns.** A page of at most 200 notes, and the overview, which returns no notes: ${pages} (p50). The overview checks no cursor and costs as much as a page, so the cost is in what every answer does before it is made, not in paging: \`answer\` in \`rattle/rust/crates/exo_tools/src/graph.rs\` brings the notes up to date with the files, takes a snapshot of the index and builds the reader's gate, whatever is asked. This benchmark does not profile the server, so it cannot say which of those it is; issue 407 is the backend baseline.`,
+      `- **Every answer of \`/api/graph\` costs the server time in proportion to the whole root, not to what it returns.** A page of at most 200 notes, and the overview, which returns no notes: ${pages} (p50). The overview, which checks no cursor, costs as much as a page. Both start alike (\`answer\` in \`rattle/rust/crates/exo_tools/src/graph.rs\` brings the notes up to date with the files, takes a snapshot of the index and builds the reader's gate), and each then walks the whole root in its own way: the overview counts every readable note, a page digests every readable note for its cursor and scans its vault. This benchmark does not profile the server, so it cannot say which of these the time is in; issue 407 is the backend baseline.`,
     );
   }
   const waiting = each((size) => {
@@ -486,7 +515,7 @@ export function bottlenecks(results: Results): string[] {
   });
   if (first) {
     lines.push(
-      `- **The production map draws a vault only when its whole listing has arrived,** because its layout would move every note with each page. The prototype draws the first page's notes when they arrive. From the vaults being named as text to the first frame that drew notes of the vault, on the engine's clock in both pages: ${first} (p50, cold; prototype first). The two pages are not compared from the navigation, because the prototype has no app shell to load.`,
+      `- **The production map draws a vault only when its whole listing has arrived,** because its layout would move every note with each page. The prototype puts the first page's notes on the map when they arrive, and paints them once its camera is close enough to draw discs (it flies to the vault, then zooms in). From the vaults being named as text to the first frame that painted a note's disc, in both pages: ${first} (p50, cold; prototype first). The two pages are not compared from the navigation, because the prototype has no app shell to load.`,
     );
   }
   const slow = each((size) => {
@@ -550,10 +579,10 @@ function header(results: Results): string[] {
   const { machine, options, binary } = results;
   const ui =
     binary?.servesCheckoutUi === true
-      ? "it serves this checkout's build of the UI"
+      ? "the page it serves is the build in this checkout's `ui/dist`"
       : binary?.servesCheckoutUi === false
-        ? "the page it serves is NOT this checkout's build of the UI"
-        : "whether it serves this checkout's build of the UI was not checked";
+        ? "the page it serves is NOT the build in this checkout's `ui/dist`"
+        : "whether the page it serves is the build in this checkout's `ui/dist` was not checked";
   return [
     '# Atlas benchmark results',
     '',
@@ -561,7 +590,7 @@ function header(results: Results): string[] {
     '',
     `- Revision of the checkout the benchmark ran from: \`${results.revision.commit}\`${results.revision.dirty ? ', with uncommitted changes' : ''}`,
     binary
-      ? `- Server: \`${binary.version}\`, the binary the run was given (sha256 \`${binary.sha256.slice(0, 16)}\`, built ${binary.built}); ${ui}. The binary does not name the revision it was built from.`
+      ? `- Server: \`${binary.version}\`, the binary the run was given (sha256 \`${binary.sha256.slice(0, 16)}\`, built ${binary.built}); ${ui}. Neither the binary nor that build names the revision it was made from.`
       : '- Server: not recorded',
     `- Browser: ${results.browser}, ${options.viewport}`,
     `- Machine: ${machine.cpu}, ${String(machine.cores)} cores, ${String(machine.memoryGb)} GB memory, ${machine.os}`,
@@ -577,7 +606,7 @@ function seeds(results: Results): string[] {
   return [
     '## Seeded roots',
     '',
-    'Synthetic, the same for a given size (`seed-plan.ts`): four vaults, nine top folders in the largest, four lines to a note, every line sourced.',
+    "Synthetic, the same for a given size (`seed-plan.ts`): four vaults with notes and the assistant's own empty one, nine top folders in the largest, four lines to a note, every line sourced.",
     '',
     ...table(
       [
@@ -637,7 +666,7 @@ function opening(results: Results): string[] {
     'The fit view: every vault as an island, no notes asked for.',
     '',
     ...table(['Notes', 'State', 'Shell painted', 'Vaults listed as text', 'Map drawn'], rows),
-    "A link to a note (`/atlas?vault=…&note=…`): the vault's notes are listed, the map flies to the note, its panel opens. With the note framed the map then lists the other vaults in view, until it settles; the requests and bytes are those of the whole load, as the median of the samples with their range when they differ.",
+    "A link to a note (`/atlas?vault=…&note=…`): the vault's notes are listed, the map flies to the note, its panel opens. With the note framed the map then lists the other vaults in view, until it settles; the requests and bytes are those of the whole load, as the median of the samples with their range when they differ. “Note panel shown” is a time after the browser's paint; “Map settled” is the end of a frame's script, an earlier clock, so on a root where nothing else is listed it can read lower than the panel.",
     '',
     ...table(
       [
@@ -672,9 +701,10 @@ function switching(results: Results): string[] {
       first(0),
       first(1),
       pair(scenario.repeat.ms),
+      pair(scenario.repeat.engineMs),
       String(scenario.repeat.ms?.n ?? 0),
       int(scenario.repeat.requests?.max ?? 0),
-      int(scenario.first[1]?.heldByPage ?? 0),
+      int(scenario.heldAfter ?? 0),
     ]);
     for (const [vault, row] of Object.entries(scenario.rows ?? {})) {
       if (row !== null) said.push(`- ${int(size.notes)} notes, the row of \`${vault}\`: "${row}"`);
@@ -686,7 +716,7 @@ function switching(results: Results): string[] {
   return [
     '## Repeated scope switches',
     '',
-    "From the fit view, the largest vault's row in the tree is focused, then the second largest's, and so on in turn. A switch is timed from the input to the end of the first frame that drew the new focus and came after the last answer; the camera's flight to the vault goes on after that frame and is not timed. A first focus lists the vault and is measured once. A repeated switch asks for nothing, so it is the cost of one update of the map; where the cap left a vault no room, the switch to it shows its island and no notes.",
+    `From the fit view, the largest vault's row in the tree is focused, then the second largest's, and so on in turn. A switch is timed from the input to the first frame that planned and painted the new focus and came after the last answer. Two clocks are given: the start of the browser's next frame after that one, by when its picture was made, which is what the spec's ${String(BUDGETS.interaction)} ms "to the next paint" is held against; and the end of the frame's script, the engine's own clock. The camera's flight to the vault goes on after that frame and is not timed. A first focus lists the vault and is measured once. A repeated switch asks for nothing, so it is the cost of one update of the map; where the cap left a vault no room, the switch to it shows its island and no notes.`,
     '',
     ...table(
       [
@@ -694,9 +724,10 @@ function switching(results: Results): string[] {
         'First focus, largest vault',
         'First focus, second vault',
         'Repeated switch',
+        "Repeated switch, engine's clock",
         'Switches',
         'Most requests in a repeat',
-        'Notes held by the page',
+        'Notes held by the page at the end',
       ],
       rows,
     ),
@@ -713,8 +744,9 @@ function frames(results: Results): string[] {
       rows.push([
         int(size.notes),
         level.label,
-        level.zoom.toFixed(2),
+        `${level.swept[0].toFixed(2)} to ${level.swept[1].toFixed(2)}`,
         int(level.held),
+        int(level.discs),
         pair(level.all),
         pair(level.interval),
         ms(level.interval?.max),
@@ -724,10 +756,19 @@ function frames(results: Results): string[] {
   return [
     '## Frames while the camera moves',
     '',
-    `Dragging and wheel-zooming at each level of detail. The engine's clock is the production probe (\`?perf\`): the time the frame's script took. The interval is the time between two of the browser's own frames while the camera was driven, which also holds the drawing; the budget is ${String(BUDGETS.frame)} ms. Each level is reached by wheel steps from where the link left the camera, so its zoom is not the same on every root; the column says what it was.`,
+    `Dragging and wheel-zooming at each level of detail. Each level starts from the fit view, wheeled to a zoom that leaves room inside the level; the camera is dragged there and back, then zoomed by a factor of 1.62 and back (outwards at the fit view), and the run fails if it leaves the level. The column gives the zooms it went between, and the most discs one frame painted. The engine's clock is the production probe (\`?perf\`): the time the frame's script took. The interval is the time between two of the browser's own frames while the camera was driven, which also holds the drawing; the budget is ${String(BUDGETS.frame)} ms, and a p95 within ${String(FRAME_SLACK)} ms of it is not listed as over.`,
     '',
     ...table(
-      ['Notes', 'Level', 'Zoom', 'Notes held', "Engine's clock", 'Frame interval', 'Longest'],
+      [
+        'Notes',
+        'Level',
+        'Zoom',
+        'Notes held',
+        'Most discs in a frame',
+        "Engine's clock",
+        'Frame interval',
+        'Longest',
+      ],
       rows,
     ),
   ];
@@ -749,7 +790,7 @@ function writing(results: Results): string[] {
       int(size.notes),
       pair(write.writeMs),
       pair(write.listing.pageMs),
-      `${pair(write.listing.steadyMs)} (${String(write.listing.pages)} pages)`,
+      `${pair(write.listing.steadyMs)} (the overview and ${String(write.listing.pages)} pages)`,
       ms(after.firstPageMs),
       after.recoveredAfterMs === null ? 'not within 60 s' : `${ms(after.recoveredAfterMs)} ms`,
       write.openPage.shownWithoutReload ? 'yes' : 'no',
@@ -784,6 +825,17 @@ function writing(results: Results): string[] {
         arrival.worstStep ? moves(arrival.worstStep) : 'none',
       ]);
     }
+  }
+  const limits: string[] = [];
+  for (const size of results.sizes) {
+    const grown = size.scenarios.write?.outgrown;
+    if (!grown) continue;
+    const what = `- ${int(size.notes)} notes: \`${grown.folder}\` had ${int(grown.notesBefore)} notes and room for ${int(grown.capacityBefore)}; ${grown.writes === 1 ? 'one more note takes' : `${int(grown.writes)} more notes take`} it to room for ${int(grown.capacityAfter)}.`;
+    limits.push(
+      grown.moved
+        ? `${what} Once written, ${moves(grown.moved)} of the notes drawn before were somewhere else.`
+        : `${what} That is more than the benchmark writes, so this root has no figure.`,
+    );
   }
   return [
     '## One new write',
@@ -822,6 +874,10 @@ function writing(results: Results): string[] {
       ['Notes', 'Layout', 'Pages', 'Notes moved at least once', 'The page that moved the most'],
       arrivals,
     ),
+    "The stable layout's limit: a folder that outgrows the room kept for it is laid out again, and its island with it. The benchmark writes to the folder nearest that point until it is past it. Computed from the listings before and after with the prototype's layout code, as a page left open (with its memory of where its notes were).",
+    '',
+    ...(limits.length > 0 ? limits : ['Not measured in this run.']),
+    '',
   ];
 }
 
@@ -895,7 +951,7 @@ function profile(results: Results): string[] {
   const out: string[] = [
     '## Rendering profile',
     '',
-    "Read-only: the production functions, called in a browser on the largest vault's real listing (up to three times the cap, to show what lifting it would cost), with nothing else on the page and the camera on the middle of the island. Each figure is the mean, in milliseconds, of a stage's runs after one unmeasured run; it is run again until its runs have taken 40 ms together. Beside each frame is the number of notes it drew. “Planned and painted” stops the clock when the frame's script ends, as the engine's own clock does, and the browser is then made to finish the drawing off the clock, so no run pays for another's. “Drawn by the browser” reads one pixel back before the clock stops, which makes the browser finish drawing on the clock.",
+    "Read-only: the production functions, called in a browser on the largest vault's real listing (up to three times the cap, to show what lifting it would cost), with nothing else on the page and the camera on the middle of the island. Each figure is the mean, in milliseconds, of a stage's runs after one unmeasured run; it is run at least three times, and again until its runs have taken 40 ms together. Beside each frame is the number of notes it drew. “Planned and painted” stops the clock when the frame's script ends, as the engine's own clock does, and the browser is then made to finish the drawing off the clock, so no run pays for another's. “Drawn by the browser” reads one pixel back before the clock stops, which makes the browser finish drawing on the clock.",
     '',
   ];
   let any = false;
@@ -937,7 +993,8 @@ function prototype(results: Results): string[] {
         int(size.notes),
         state,
         pair(times.text),
-        pair(times.firstNotes),
+        pair(times.firstHeld),
+        `${pair(times.firstNotes)} (${steady(times.firstDiscs)})`,
         pair(times.allNotes),
         pair(times.drawnAfterText),
         pair(size.scenarios.link?.[state]?.drawnAfterText),
@@ -952,17 +1009,18 @@ function prototype(results: Results): string[] {
   return [
     '## The progressive prototype',
     '',
-    "The isolated page of `progressive/`, opened on the largest vault of the same root and the same server. Its times from the navigation are not comparable with the production page's: it has no app shell to load. The two “after the text” columns are comparable: from the vaults being named as text to the first frame that drew notes of the vault, on the engine's clock, in the prototype and in the production page opened on a note's link (which draws a vault only when its listing is whole).",
+    "The isolated page of `progressive/`, opened on the largest vault of the same root and the same server. Its times from the navigation are not comparable with the production page's: it has no app shell to load. “First notes held” is when the page first had notes, which its text list names from then on. “First notes painted” ends with the first frame that painted a note's disc, with the number of discs in that frame: the prototype flies to the vault and then zooms in until discs are drawn, so on a large island this comes well after the notes arrived. The two “after the text” columns are comparable: from the vaults being named as text to the first frame that painted a note's disc, in the prototype and in the production page opened on a note's link (which puts a vault on the map only when its listing is whole).",
     '',
     ...table(
       [
         'Notes',
         'State',
         'Vaults listed as text',
-        'First notes drawn',
-        'All notes drawn',
-        'First notes, after the text',
-        'Production: first notes, after the text',
+        'First notes held',
+        'First notes painted (discs)',
+        'Whole listing held',
+        'First notes painted, after the text',
+        'Production: first notes painted, after the text',
         'Requests',
         'Notes held',
         'Text rows in the document',

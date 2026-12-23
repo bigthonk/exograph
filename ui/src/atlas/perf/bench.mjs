@@ -83,6 +83,7 @@ const { summarize } = await modules.load('/src/atlas/perf/stats.ts');
 const placement = await modules.load('/src/atlas/perf/placement.ts');
 const { displacement } = await modules.load('/src/atlas/perf/displacement.ts');
 const { MEMORY_CAP } = await modules.load('/src/atlas/data.ts');
+const { capacity } = await modules.load('/src/atlas/perf/progressive/stable-layout.ts');
 const { BIG_VAULT: BIG, OTHER_VAULT: OTHER, PERSON, AGENT } = plan;
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -92,13 +93,64 @@ const log = (text) => console.error(`[bench] ${text}`);
 
 /**
  * Runs in every page before its scripts: when the things the benchmark waits for first
- * appear and are painted, every change of the count of notes held, and the time of
- * each input. It only reads.
+ * appear and are painted, every change of the count of notes held, the time of each
+ * input, and what each frame of the map did. It changes nothing the page does; to know
+ * what a frame did it counts in two places:
+ *
+ * - the engine's own probe (`window.__exographAtlasPerf`, on with `?perf`) says when a
+ *   frame's script ended and how many updates it had been handed, but not whether the
+ *   frame planned and painted the scene or only moved its last picture (the engine does
+ *   that while the camera moves). The engine records a cost for a painted frame only,
+ *   so the probe's arrays are watched as the engine fills them;
+ * - a note's disc is a whole circle of radius 8 to 22 put on a `Path2D` (`discRadius`
+ *   in layout.ts, the painter in render.ts; a vault's ground, the only other circle put
+ *   on a path, is wider), so the discs a frame painted are counted there.
  */
 function probe() {
-  const bench = { marks: {}, held: [], states: [], inputs: [] };
+  const bench = { marks: {}, held: [], states: [], inputs: [], frames: [] };
   window.__bench = bench;
   performance.setResourceTimingBufferSize(100_000);
+  let discs = 0;
+  const arc = Path2D.prototype.arc;
+  Path2D.prototype.arc = function (x, y, r, ...rest) {
+    if (r <= 22) discs += 1;
+    return arc.call(this, x, y, r, ...rest);
+  };
+  let perf;
+  Object.defineProperty(window, '__exographAtlasPerf', {
+    configurable: true,
+    get: () => perf,
+    set(value) {
+      perf = value;
+      if (!value) return;
+      let painted = false;
+      const cost = value.crisp.push.bind(value.crisp);
+      value.crisp.push = (...args) => {
+        painted = true;
+        return cost(...args);
+      };
+      const ended = value.ends.push.bind(value.ends);
+      value.ends.push = (...args) => {
+        const frame = {
+          end: args[0],
+          // Planned and painted, not a moved copy of the last picture.
+          painted,
+          discs: painted ? discs : 0,
+          // How many updates the page had handed over when the frame drew.
+          drawn: value.updates.length,
+          // When the browser began its next frame: this one's picture was made by then.
+          next: null,
+        };
+        bench.frames.push(frame);
+        requestAnimationFrame((now) => {
+          frame.next = now;
+        });
+        painted = false;
+        discs = 0;
+        return ended(...args);
+      };
+    },
+  });
   const WATCH = {
     // The page's own frame around the map.
     shell: '#atlas-side-panel, [data-progressive-held]',
@@ -162,10 +214,15 @@ function probe() {
 function gather(page) {
   return page.evaluate(() => {
     const bench = window.__bench;
-    const perf = window.__exographAtlasPerf;
-    // The first frame of the map that finished at or after `at`.
+    // The first frame the map planned and painted that finished at or after `at`. The
+    // canvas hands the page's inputs to the engine in the same commit that changes the
+    // document, so such a frame has them.
     const frame = (at) =>
-      at === null || at === undefined || !perf ? null : (perf.ends.find((e) => e >= at) ?? null);
+      at === null || at === undefined
+        ? null
+        : (bench.frames.find((f) => f.painted && f.end >= at)?.end ?? null);
+    // The first frame that painted a note's disc.
+    const firstDiscs = bench.frames.find((f) => f.discs > 0) ?? null;
     const graph = performance
       .getEntriesByType('resource')
       .filter((e) => e.name.includes('/api/graph'));
@@ -185,7 +242,11 @@ function gather(page) {
       panel: bench.marks.panel?.painted ?? null,
       panelDrawn: frame(bench.marks.panel?.seen),
       panelTitle: document.querySelector('#atlas-note-title')?.textContent ?? null,
-      firstNotes: firstHeld ? frame(firstHeld.at) : null,
+      // When the page first held notes (the text names them from then on), and the
+      // first frame that painted discs, with how many it painted.
+      firstHeld: firstHeld?.at ?? null,
+      firstNotes: firstDiscs?.end ?? null,
+      firstDiscs: firstDiscs?.discs ?? null,
       allNotes: lastHeld && lastHeld.held > 0 ? frame(lastHeld.at) : null,
       ready: ready ? frame(ready.at) : null,
       held: lastHeld?.held ?? 0,
@@ -199,7 +260,6 @@ function gather(page) {
           ? null
           : waited.reduce((sum, e) => sum + (e.responseEnd - e.requestStart), 0),
       lastResponse: graph.length ? Math.max(...graph.map((e) => e.responseEnd)) : null,
-      heap: performance.memory?.usedJSHeapSize ?? null,
       restarts: root ? Number(root.getAttribute('data-progressive-restarts')) : null,
       state: root ? root.getAttribute('data-progressive-state') : null,
     };
@@ -285,6 +345,13 @@ async function openPage(browser) {
   return { context, page, net: trackGraph(page), errors };
 }
 
+/** Waits, for a while, until a frame of the map has painted a note's disc. */
+async function untilDiscs(page, ms = 15_000) {
+  await page
+    .waitForFunction(() => window.__bench?.frames.some((f) => f.discs > 0), null, { timeout: ms })
+    .catch(() => {});
+}
+
 /** Loads `url` (or reloads the page) and waits until `mark` is painted and the page is quiet. */
 async function load(tab, url, mark = 'text') {
   if (url === null) await tab.page.reload({ waitUntil: 'commit' });
@@ -295,6 +362,8 @@ async function load(tab, url, mark = 'text') {
     { timeout: WAIT },
   );
   await quiet(tab.page, tab.net);
+  // A note's link flies to the note: its discs are painted on the way.
+  if (mark === 'panel') await untilDiscs(tab.page);
   // The frame after the last answer.
   await tab.page.waitForTimeout(150);
   return gather(tab.page);
@@ -351,13 +420,16 @@ async function scenarioLink(env) {
     if (sample.panelTitle !== title) {
       throw new Error(`the page showed ${String(sample.panelTitle)}, not ${title}`);
     }
+    if (sample.firstNotes === null) throw new Error('no frame painted a note of the vault');
   }
   const report = (samples) => ({
     text: pick(samples, 'text'),
     panel: pick(samples, 'panel'),
-    drawn: pick(samples, 'panelDrawn'),
-    // From the vaults being named as text to the frame that first drew the vault's notes.
-    drawnAfterText: span(samples, 'text', 'panelDrawn'),
+    // The first frame that painted note discs, and how many it painted; then the same
+    // from the vaults being named as text.
+    firstNotes: pick(samples, 'firstNotes'),
+    firstDiscs: pick(samples, 'firstDiscs'),
+    drawnAfterText: span(samples, 'text', 'firstNotes'),
     // With the note framed, the map also lists the other vaults in view.
     settled: pick(samples, 'allNotes'),
     // What the panel waited for, and everything the load asked for until it settled.
@@ -372,7 +444,6 @@ async function scenarioLink(env) {
     held: warm[warm.length - 1]?.held ?? 0,
     cold: report(cold),
     warm: report(warm),
-    heapMb: summarize(warm.map((s) => s.heap / 2 ** 20).filter(Number.isFinite)),
     truncation: await truncation(tab.page),
   };
   // A note the cap keeps out of memory: the last folder's first note.
@@ -405,9 +476,10 @@ async function scenarioLink(env) {
 
 /**
  * Focuses a vault's row in the tree and times the map settling on it: from the input to
- * the end of the first frame that drew what the switch handed to the map (the engine
- * counts the updates each frame has drawn), and that came after the last answer and the
- * last change of the notes held.
+ * the first frame that planned and painted what the switch handed to the map and that
+ * came after the last answer and the last change of the notes held. Two clocks: the end
+ * of that frame's script (the engine's), and the start of the browser's next frame, by
+ * when the picture was made (the spec's "to the next paint").
  */
 async function focusVault(tab, vault) {
   const row = tab.page.locator(`[role="treeitem"][aria-level="1"][aria-label^="${vault}, "]`);
@@ -418,11 +490,10 @@ async function focusVault(tab, vault) {
   }));
   await row.focus();
   await quiet(tab.page, tab.net, 350);
-  await tab.page.waitForTimeout(100);
+  await tab.page.waitForTimeout(150);
   return tab.page.evaluate(
     ([from, id]) => {
       const bench = window.__bench;
-      const perf = window.__exographAtlasPerf;
       const start = bench.inputs[from.inputs];
       if (start === undefined) return null;
       const graph = performance
@@ -432,23 +503,18 @@ async function focusVault(tab, vault) {
       const held = bench.held.filter((h) => h.at >= start);
       // The last thing the switch brought: an answer, or a change of the notes held.
       const last = Math.max(start, ...graph.map((e) => e.responseEnd), ...held.map((h) => h.at));
-      // The first frame that drew an update made after the input, at or after `last`.
-      let end = null;
-      for (let i = 0; i < perf.ends.length; i++) {
-        if (perf.drawn[i] > from.updates && perf.ends[i] >= last) {
-          end = perf.ends[i];
-          break;
-        }
-      }
+      // The first painted frame that drew an update made after the input, at or after `last`.
+      const drew = bench.frames.find((f) => f.painted && f.drawn > from.updates && f.end >= last);
       // What the tree says of the vault now: its row's name holds its counts.
       const label =
         [...document.querySelectorAll('[role="treeitem"][aria-level="1"]')]
           .map((item) => item.getAttribute('aria-label') ?? '')
           .find((name) => name.startsWith(`${id}, `)) ?? null;
       return {
-        ms: end === null ? null : end - start,
+        ms: drew && drew.next !== null ? drew.next - start : null,
+        engineMs: drew ? drew.end - start : null,
         // Whether the page handed the map anything new at all.
-        updates: perf.updates.length - from.updates,
+        updates: window.__exographAtlasPerf.updates.length - from.updates,
         requests: graph.length,
         heldByPage: bench.held[bench.held.length - 1]?.held ?? 0,
         focused: new URL(location.href).searchParams.get('vault'),
@@ -486,12 +552,15 @@ async function scenarioSwitch(env) {
     first: first.map((s) => ({
       vault: s.vault,
       ms: s.ms,
+      engineMs: s.engineMs,
       requests: s.requests,
       heldByPage: s.heldByPage,
       row: s.row,
     })),
     repeat: {
+      // To the browser's next frame, and to the end of the engine's frame.
       ms: summarize(repeat.map((s) => s.ms)),
+      engineMs: summarize(repeat.map((s) => s.engineMs)),
       requests: summarize(repeat.map((s) => s.requests)),
     },
     // What the tree says of each vault at the end: a vault the cap left no room for
@@ -540,14 +609,31 @@ async function scenarioFrames(env) {
       );
       return text ? Number.parseInt(text.textContent ?? '0', 10) / 100 : 0;
     });
-  // Fit, then zoom in with the toolbar until the readout reaches `target`.
+  // A wheel step of `deltaY` zooms by exp(-deltaY * WHEEL) (engine.ts, onWheel).
+  const WHEEL = 0.0016;
+  const STEP = 30;
+  // Fit, then wheel to `target` (null: stay at the fit) in steps no larger than STEP.
   const zoomTo = async (target) => {
     await page.getByRole('button', { name: 'Fit the atlas' }).click();
-    await page.waitForTimeout(500);
-    for (let i = 0; i < 40; i++) {
-      if ((await zoomNow()) >= target) break;
-      await page.getByRole('button', { name: 'Zoom in' }).click();
-      await page.waitForTimeout(380);
+    await page.waitForTimeout(700);
+    // A small world fits at a zoom that already draws discs: the islands-only level is
+    // then measured further out.
+    if (target === null && (await zoomNow()) > 0.33) target = 0.3;
+    if (target !== null) {
+      // Twice: the readout is in whole percent, so the first aim is rough at a small zoom.
+      for (let pass = 0; pass < 2; pass++) {
+        const now = await zoomNow();
+        if (now <= 0) throw new Error('the page shows no zoom');
+        let left = -Math.log(target / now) / WHEEL;
+        await page.mouse.move(centre.x, centre.y);
+        while (Math.abs(left) > 0.5) {
+          const delta = Math.max(-STEP, Math.min(STEP, left));
+          await page.mouse.wheel(0, delta);
+          await page.waitForTimeout(16);
+          left -= delta;
+        }
+        await page.waitForTimeout(400);
+      }
     }
     await quiet(page, tab.net, 600);
     await page.waitForTimeout(600);
@@ -560,6 +646,7 @@ async function scenarioFrames(env) {
       perf.crisp.length = 0;
       perf.ends.length = 0;
       perf.drawn.length = 0;
+      window.__benchFrom = window.__bench.frames.length;
       // The browser's own frames while the camera moves: the time between two of them
       // holds everything a frame costs, painting and compositing included.
       const gaps = [];
@@ -580,6 +667,8 @@ async function scenarioFrames(env) {
         frames: window.__exographAtlasPerf.frames,
         crisp: window.__exographAtlasPerf.crisp,
         gaps: window.__benchGaps.slice(1),
+        // The most discs one frame of the drive painted: what the level had in view.
+        discs: Math.max(0, ...window.__bench.frames.slice(window.__benchFrom).map((f) => f.discs)),
       };
     });
     await page.waitForTimeout(300);
@@ -587,27 +676,41 @@ async function scenarioFrames(env) {
       label,
       zoom,
       held: (await truncation(page)).held,
+      discs: got.discs,
       all: stats(got.frames),
       crisp: stats(got.crisp),
       interval: stats(got.gaps),
     };
   };
+  // Each level is driven from a zoom that leaves room for ten wheel steps (a factor of
+  // 1.62) inside it: in and back out, or at the fit view out and back in.
+  const SWEEP = Math.exp(10 * STEP * WHEEL);
   const levels = [];
-  for (const [target, label] of [
-    [0, 'fit view, below 0.35: islands'],
-    [0.5, '0.35 to 0.70: discs'],
-    [0.9, '0.70 to 1.20: titles and edges'],
-    [1.5, 'above 1.20: glyphs'],
+  for (const [start, low, high, label] of [
+    [null, 0, 0.35, 'fit view, below 0.35: islands'],
+    [0.4, 0.35, 0.7, '0.35 to 0.70: discs'],
+    [0.72, 0.7, 1.2, '0.70 to 1.20: titles and edges'],
+    [1.3, 1.2, Infinity, 'above 1.20: glyphs'],
   ]) {
-    const zoom = await zoomTo(target);
-    levels.push(
-      await measure(label, zoom, async () => {
-        await drag(400, 200, 90);
-        await drag(-400, -200, 90);
-        await wheel(10, -30);
-        await wheel(10, 30);
-      }),
-    );
+    const zoom = await zoomTo(start);
+    const inward = start !== null;
+    let turned = zoom;
+    const level = await measure(label, zoom, async () => {
+      await drag(400, 200, 90);
+      await drag(-400, -200, 90);
+      await wheel(10, inward ? -STEP : STEP);
+      await page.waitForTimeout(300);
+      turned = await zoomNow();
+      await wheel(10, inward ? STEP : -STEP);
+    });
+    // The readout is in whole percent: half a percent of slack at each end.
+    const swept = [Math.min(zoom, turned), Math.max(zoom, turned)];
+    if (swept[0] < low - 0.005 || swept[1] > high + 0.005) {
+      throw new Error(
+        `${label}: the camera went from ${String(swept[0])} to ${String(swept[1])}, out of its level`,
+      );
+    }
+    levels.push({ ...level, swept, sweep: SWEEP });
   }
   return { budgetMs: 16.7, levels };
 }
@@ -712,6 +815,53 @@ async function recovery(ui, steadyPageMs) {
   };
 }
 
+/** The most notes the benchmark writes to make a folder outgrow its capacity. */
+const MOST_GROWTH = 80;
+
+/**
+ * The stable layout's limit: a folder that outgrows its capacity is laid out again, and
+ * the island with it. Writes notes to the folder nearest its next step until it is over,
+ * and says how far the notes drawn before are from where they were, in a prototype page
+ * left open (computed from the two listings with its layout code and its seat memory).
+ */
+async function outgrow(env, agent, before) {
+  const index = before.pages[0]?.vaults.find((v) => v.id === BIG)?.folder_index ?? [];
+  // How many more notes a folder takes before its capacity changes.
+  const room = (notes) => {
+    let more = 0;
+    while (capacity(notes + more + 1) === capacity(notes)) more += 1;
+    return more;
+  };
+  const tight = index
+    .filter((f) => f.path !== '')
+    .map((f) => ({ ...f, room: room(f.notes) }))
+    .sort((a, b) => a.room - b.room || (a.path < b.path ? -1 : 1))[0];
+  if (!tight) return null;
+  const writes = tight.room + 1;
+  const base = {
+    folder: tight.path,
+    notesBefore: tight.notes,
+    capacityBefore: capacity(tight.notes),
+    capacityAfter: capacity(tight.notes + writes),
+    writes,
+  };
+  if (writes > MOST_GROWTH) return { ...base, moved: null };
+  for (let k = 0; k < writes; k++) {
+    await agent.call(
+      'note_append',
+      plan.newNoteArgs(BIG, k, { tag: 'zz-grow', folder: tight.path }),
+    );
+  }
+  const after = await listVault(env.ui, BIG);
+  const listing = (listed) => placement.mergePages(BIG, listed.pages);
+  const memory = new Map();
+  const was = placement.stablePlaces(before.overview, listing(before), memory);
+  return {
+    ...base,
+    moved: displacement(was, placement.stablePlaces(after.overview, listing(after), memory)),
+  };
+}
+
 async function scenarioWrite(env) {
   // A page open on a note of the vault before anything is written.
   const first = plan.firstNoteOf(BIG, env.size.bigVault.notes, 'decisions');
@@ -752,6 +902,7 @@ async function scenarioWrite(env) {
       plan.newNoteArgs(BIG, 1, { tag: 'zz', folder: 'services' }),
     );
     const afterLast = await listVault(env.ui, BIG);
+    const outgrown = await outgrow(env, agent, afterLast);
     const pageByPage = (layout) =>
       placement.arrival(before.overview, BIG, before.pages, layout, MEMORY_CAP);
     const result = {
@@ -782,6 +933,7 @@ async function scenarioWrite(env) {
         production: pageByPage(placement.productionPlaces),
         prototype: pageByPage(placement.stablePlaces),
       },
+      outgrown,
       prototype: null,
     };
     // The prototype, open on the same vault and looking for changes every two seconds.
@@ -953,6 +1105,7 @@ async function scenarioConcurrent(env) {
             { timeout: WAIT },
           );
           await quiet(tab.page, tab.net, 600);
+          await untilDiscs(tab.page);
           loads.push(await gather(tab.page));
         }
         const outcomes = {};
@@ -1033,6 +1186,8 @@ async function scenarioPrototype(env) {
       { timeout: WAIT },
     );
     await quiet(tab.page, tab.net);
+    // The prototype zooms in for detail once its flight to the vault has landed.
+    await untilDiscs(tab.page);
     await tab.page.waitForTimeout(150);
     return gather(tab.page);
   };
@@ -1054,11 +1209,16 @@ async function scenarioPrototype(env) {
         `the prototype held ${sample.held} notes of ${BIG} (${String(sample.state)}), not ${expected}`,
       );
     }
+    if (sample.firstNotes === null) throw new Error('no frame of the prototype painted a note');
   }
   const report = (samples) => ({
     text: pick(samples, 'text'),
+    // When the page first held notes: its text list names them from then on.
+    firstHeld: pick(samples, 'firstHeld'),
+    // The first frame that painted note discs, and how many it painted; then the same
+    // from the vaults being named as text.
     firstNotes: pick(samples, 'firstNotes'),
-    // From the vaults being named as text to the frame that first drew notes.
+    firstDiscs: pick(samples, 'firstDiscs'),
     drawnAfterText: span(samples, 'text', 'firstNotes'),
     allNotes: pick(samples, 'ready'),
     answers: pick(samples, 'answerMs'),
@@ -1154,12 +1314,19 @@ let failed = false;
 for (const notes of sizes) {
   log(`seeding a root of ${notes} notes`);
   const seeded = seedRoot(binary, plan, notes);
+  let ui;
+  try {
+    ui = await startUi(binary, seeded.root, PERSON);
+  } catch (error) {
+    seeded.remove();
+    throw error;
+  }
   const env = {
     size: plan.seedSize(notes),
     seeded,
     browser,
     proto,
-    ui: await startUi(binary, seeded.root, PERSON),
+    ui,
     linkTab: null,
     async restart() {
       await this.ui.stop();

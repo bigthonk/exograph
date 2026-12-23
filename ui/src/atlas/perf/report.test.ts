@@ -46,7 +46,8 @@ function size(notes: number, scale: number, patch: Partial<Scenarios> = {}): Siz
   const link = {
     text: t(400, 450),
     panel: t(500, 600),
-    drawn: t(490, 590),
+    firstNotes: t(520, 610),
+    firstDiscs: stat(180, 180),
     drawnAfterText: t(90, 140),
     settled: t(700, 800),
     answersBeforePanel: t(110, 130),
@@ -81,6 +82,7 @@ function size(notes: number, scale: number, patch: Partial<Scenarios> = {}): Siz
           {
             vault: 'team/platform',
             ms: 150 * scale,
+            engineMs: 140 * scale,
             requests: 3,
             heldByPage: 600,
             row: 'team/platform, 600 notes',
@@ -88,12 +90,14 @@ function size(notes: number, scale: number, patch: Partial<Scenarios> = {}): Siz
           {
             vault: 'team/payments',
             ms: 60 * scale,
+            engineMs: 50 * scale,
             requests: 1,
             heldByPage: 800,
             row: 'team/payments, 200 notes',
           },
         ],
-        repeat: { ms: stat(2, 3), requests: stat(0, 0) },
+        repeat: { ms: stat(18, 30), engineMs: stat(2, 3), requests: stat(0, 0) },
+        heldAfter: 800,
         rows: {
           'team/platform': 'team/platform, 600 notes',
           'team/payments': 'team/payments, 200 notes',
@@ -105,7 +109,9 @@ function size(notes: number, scale: number, patch: Partial<Scenarios> = {}): Siz
         levels: [
           {
             label: 'discs',
-            zoom: 0.5,
+            zoom: 0.4,
+            swept: [0.4, 0.65],
+            discs: 412,
             held: 1000,
             all: stat(1, 1.5),
             crisp: stat(1, 1.5),
@@ -145,6 +151,14 @@ function size(notes: number, scale: number, patch: Partial<Scenarios> = {}): Siz
             worstStep: { ...still, moved: 396 },
           },
           prototype: { steps: 2, notes: 600, movedAtLeastOnce: 0, worstStep: still },
+        },
+        outgrown: {
+          folder: 'runbooks',
+          notesBefore: 72,
+          capacityBefore: 91,
+          capacityAfter: 128,
+          writes: 1,
+          moved: { ...still, compared: 602, moved: 590, p95: 310, max: 420 },
         },
         prototype: { pollSeconds: 2, shownAfterMs: 1300, moved: still },
       },
@@ -211,7 +225,9 @@ function size(notes: number, scale: number, patch: Partial<Scenarios> = {}): Siz
         held: 600,
         cold: {
           text: t(130, 140),
+          firstHeld: t(170, 180),
           firstNotes: t(200, 210),
+          firstDiscs: stat(150, 160),
           drawnAfterText: t(70, 80),
           allNotes: t(330, 360),
           answers: t(150, 160),
@@ -219,7 +235,9 @@ function size(notes: number, scale: number, patch: Partial<Scenarios> = {}): Siz
         },
         warm: {
           text: t(90, 95),
+          firstHeld: t(110, 115),
           firstNotes: t(120, 130),
+          firstDiscs: stat(150, 150),
           drawnAfterText: t(30, 40),
           allNotes: t(240, 250),
           answers: t(140, 150),
@@ -284,7 +302,7 @@ describe('the report', () => {
     );
     expect(text).not.toContain('uncommitted');
     expect(text).toContain(
-      "- Server: `exograph 0.1.0`, the binary the run was given (sha256 `0123456789abcdef`, built 2026-12-23T07:00:00.000Z); it serves this checkout's build of the UI. The binary does not name the revision it was built from.\n",
+      "- Server: `exograph 0.1.0`, the binary the run was given (sha256 `0123456789abcdef`, built 2026-12-23T07:00:00.000Z); the page it serves is the build in this checkout's `ui/dist`. Neither the binary nor that build names the revision it was made from.\n",
     );
     expect(text).toContain(
       '- Roots: 1,000 notes. The opt-in root of 100,000 notes (`--with-100k`) was not part of this run\n',
@@ -294,7 +312,9 @@ describe('the report', () => {
     );
     const other = results([size(1000, 1)]);
     if (other.binary) other.binary.servesCheckoutUi = false;
-    expect(renderReport(other)).toContain("the page it serves is NOT this checkout's build");
+    expect(renderReport(other)).toContain(
+      "the page it serves is NOT the build in this checkout's `ui/dist`",
+    );
     expect(text).toContain('- Machine: Test CPU, 8 cores, 32 GB memory, linux 6 x64');
     expect(text).toContain('Load average when the run began: 1.3, 1.0, 0.5');
     expect(text).toContain('5 cold samples');
@@ -319,7 +339,14 @@ describe('the report', () => {
       '| 1,000 | 4,000 | team/platform, 600 | 1,048 | 557 KiB | 2.0 MiB | 40 ms | 90 ms |',
     );
     expect(text).toContain(
-      '| 1,000 | 150 (3 requests) | 60 (1 request) | 2.0 / 3.0 | 5 | 0 | 800 |',
+      '| 1,000 | 150 (3 requests) | 60 (1 request) | 18 / 30 | 2.0 / 3.0 | 5 | 0 | 800 |',
+    );
+    expect(text).toContain(
+      '| 1,000 | discs | 0.40 to 0.65 | 1,000 | 412 | 1.0 / 1.5 | 17 / 17 | 17 |',
+    );
+    expect(text).toContain('| 9.0 / 10 | 35 / 43 | 140 / 170 (the overview and 3 pages) |');
+    expect(text).toContain(
+      '- 1,000 notes: `runbooks` had 72 notes and room for 91; one more note takes it to room for 128. Once written, 590 of 602 (p95 310, most 420 px) of the notes drawn before were somewhere else.\n',
     );
     expect(text).toContain(
       '- 1,000 notes, the row of `team/payments`: "team/payments, 200 notes"\n',
@@ -342,7 +369,7 @@ describe('the report', () => {
       '| frame planned, painted and drawn by the browser at 0.7 (titles and edges) | 69 (590 drawn) |',
     );
     expect(text).toContain(
-      '| 1,000 | cold | 130 / 140 | 200 / 210 | 330 / 360 | 70 / 80 | 90 / 140 | 4 | 600 | 41 of 615 |',
+      '| 1,000 | cold | 130 / 140 | 170 / 180 | 200 / 210 (150 (150 to 160)) | 330 / 360 | 70 / 80 | 90 / 140 | 4 | 600 | 41 of 615 |',
     );
     for (const heading of [
       '## Regressions',
@@ -379,16 +406,25 @@ describe('the report', () => {
       [10_000, 'Fit view drawn, opened cold: p95 3,440 ms, over the budget of 3,000 ms.'],
       [
         10_000,
-        "A note's link, opened cold, until its panel shows: p95 4,800 ms, over the budget of 3,000 ms.",
+        "A note's link, opened cold, until its panel shows: p95 4,800 ms, over the 3,000 ms the spec gives the fit view. The spec has no budget for a link; this report holds it to that one.",
       ],
     ]);
     const janky = size(1000, 1, {
-      switch: { repeat: { ms: stat(40, BUDGETS.interaction + 1), requests: stat(0, 0) } },
+      switch: {
+        repeat: {
+          ms: stat(40, BUDGETS.interaction + 1),
+          // Under the budget on the engine's clock, which stops before the browser draws.
+          engineMs: stat(2, 3),
+          requests: stat(0, 0),
+        },
+      },
       frames: {
         levels: [
           {
             label: 'discs',
-            zoom: 0.5,
+            zoom: 0.4,
+            swept: [0.4, 0.65],
+            discs: 412,
             held: 1000,
             all: stat(1, 2),
             crisp: stat(1, 2),
@@ -397,7 +433,9 @@ describe('the report', () => {
           // Within a millisecond of the budget: the display's own rounding, not a missed frame.
           {
             label: 'glyphs',
-            zoom: 1.5,
+            zoom: 1.3,
+            swept: [1.3, 2.1],
+            discs: 60,
             held: 1000,
             all: stat(1, 2),
             crisp: stat(1, 2),
@@ -407,7 +445,7 @@ describe('the report', () => {
       },
     });
     expect(regressions(results([janky])).map((r) => r.text)).toEqual([
-      'A repeated scope switch: p95 101 ms, over the budget of 100 ms.',
+      "A repeated scope switch, to the browser's next frame: p95 101 ms, over the budget of 100 ms.",
       'Browser frame interval while moving (discs): p95 33 ms, over the budget of 17 ms.',
     ]);
   });
@@ -526,8 +564,9 @@ describe('the report', () => {
       '35 ms a page and 25 ms for the overview at 1,000 notes; 210 ms a page and 150 ms for the overview at 10,000 notes',
     );
     // The overview checks no cursor: the cursor's digest is not named as the cost.
-    expect(lines[0]).toContain('The overview checks no cursor and costs as much as a page');
-    expect(lines[0]).not.toContain('index_heads');
+    expect(lines[0]).toContain('The overview, which checks no cursor, costs as much as a page.');
+    expect(lines[0]).toContain('it cannot say which of these the time is in');
+    expect(lines[0]).not.toContain('not in paging');
     // Only what the panel waited for, and both pages from the same moment.
     expect(lines[1]).toContain('110 of 500 ms (22%) over 4 requests at 1,000 notes');
     expect(lines[2]).toContain('70 ms against 90 ms at 1,000 notes');
@@ -567,6 +606,22 @@ describe('the report', () => {
     expect(renderReport(results([capped]))).toContain(
       '| 10,000 | sorts last in the vault | not drawn: the note is past the cap | not drawn: the note is past the cap |',
     );
+    const far = size(10_000, 6, {
+      write: {
+        ...base,
+        outgrown: {
+          folder: 'runbooks',
+          notesBefore: 600,
+          capacityBefore: 1024,
+          capacityAfter: 1448,
+          writes: 220,
+          moved: null,
+        },
+      },
+    });
+    expect(renderReport(results([far]))).toContain(
+      '- 10,000 notes: `runbooks` had 600 notes and room for 1,024; 220 more notes take it to room for 1,448. That is more than the benchmark writes, so this root has no figure.\n',
+    );
   });
 
   it('names the scenarios that did not finish, and leaves their tables out', () => {
@@ -590,7 +645,9 @@ describe('the report', () => {
     expect(found.get('frame interval while moving, discs')).toBe(16.8);
     expect(found.get('first focus of the largest vault (measured once)')).toBe(150);
     expect(found.get('first page of a listing after a write (measured once)')).toBe(72);
-    expect(found.size).toBe(18);
+    expect(found.get('scope switch, repeated')).toBe(30);
+    expect(found.get('note link opened cold: first notes painted')).toBe(610);
+    expect(found.size).toBe(19);
     expect(measures({}).size).toBe(0);
     expect(summarize([1, 2, 3])?.p95).toBe(3);
   });

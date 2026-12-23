@@ -275,9 +275,11 @@ describe('the progressive loader', () => {
     expect(paths(store.getSnapshot().vaults.get(B))).not.toContain('decisions/aaa-new.md');
     let from = source.queries.length;
     await store.refresh();
-    // Nothing changed since the cursor of A, so A stays; B was listed before it.
-    expect(source.queries.slice(from)).toEqual([{ vault: A, cursor: '1:1' }, { vault: B }]);
+    // Nothing changed since the cursor of A, so A stays; B was listed before it, and
+    // the overview is read again for its count.
+    expect(source.queries.slice(from)).toEqual([{ vault: A, cursor: '1:1' }, {}, { vault: B }]);
     expect(paths(await settled(store, B))).toContain('decisions/aaa-new.md');
+    expect(store.getSnapshot().overview?.vaults.find((v) => v.id === B)?.notes).toBe(41);
     // B is now listed after the cursor: the next look asks one question.
     from = source.queries.length;
     await store.refresh();
@@ -305,12 +307,15 @@ describe('the progressive loader', () => {
     source.before = () => {
       throw new ApiError(503, 'internal', 'Busy.', undefined, undefined, 30);
     };
+    let from = source.queries.length;
     await store.refresh();
+    // The one question was refused, and nothing was asked after it.
+    expect(source.queries.slice(from)).toEqual([{ vault: A, cursor: '0:1' }]);
     expect(store.getSnapshot().error?.status).toBe(503);
     // The notes shown stay shown.
     expect(store.getSnapshot().vaults.get(A)?.loaded).toBe(120);
     source.before = () => undefined;
-    const from = source.queries.length;
+    from = source.queries.length;
     // Twenty-nine seconds later the timer's look asks nothing.
     now.mockReturnValue(1_029_000);
     await store.refresh();
@@ -320,6 +325,39 @@ describe('the progressive loader', () => {
     expect(source.queries.slice(from)).toEqual([{ vault: A, cursor: '0:1' }]);
     expect(store.getSnapshot().error).toBeNull();
     expect((await settled(store, A)).status).toBe('ready');
+  });
+
+  it('holds back a vault focused while the server asked to be left alone', async () => {
+    const source = world({ [A]: 120, [B]: 40 });
+    const { store } = await open(source, A);
+    const asked: number[] = [];
+    let busy = true;
+    source.before = () => {
+      asked.push(performance.now());
+      if (!busy) return;
+      busy = false;
+      // A tenth of a second.
+      throw new ApiError(429, 'internal', 'Slow down.', undefined, undefined, 0.1);
+    };
+    await store.refresh();
+    store.focus(B);
+    expect((await settled(store, B)).loaded).toBe(40);
+    // The refused question, then the listing of B, no sooner than the server asked.
+    expect(asked).toHaveLength(2);
+    expect((asked[1] ?? 0) - (asked[0] ?? 0)).toBeGreaterThanOrEqual(95);
+  });
+
+  it('shows a failed look and asks nothing more', async () => {
+    const source = world({ [A]: 120 });
+    const { store } = await open(source, A);
+    source.before = () => {
+      throw new ApiError(500, 'internal', 'Broken.');
+    };
+    const from = source.queries.length;
+    await store.refresh();
+    expect(source.queries.slice(from)).toEqual([{ vault: A, cursor: '0:1' }]);
+    expect(store.getSnapshot().error?.status).toBe(500);
+    expect((await settled(store, A)).loaded).toBe(120);
   });
 
   it('does not look for changes twice at once', async () => {

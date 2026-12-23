@@ -7,6 +7,7 @@ import { displacement } from './displacement';
 import { listingPages, seededPaths } from './listing-fixture';
 import { arrival, mergePages, productionPlaces, stablePlaces } from './placement';
 import type { SeatMemory } from './progressive/scene';
+import { capacity } from './progressive/stable-layout';
 
 const VAULT = 'team/platform';
 const paths = seededPaths(VAULT, 600);
@@ -75,6 +76,36 @@ describe('the two layouts', () => {
     expect(stable.notes).toBe(600);
     expect(stable.movedAtLeastOnce).toBe(0);
     expect(stable.worstStep?.moved).toBe(0);
+  });
+
+  it('moves the notes drawn when a folder outgrows its capacity, even in an open page', () => {
+    // The stable layout's limit: the folder nearest its next step, filled until past it.
+    const room = (notes: number) => {
+      let more = 0;
+      while (capacity(notes + more + 1) === capacity(notes)) more += 1;
+      return more;
+    };
+    const [tight] = [...(before.folderIndex ?? [])]
+      .filter((f) => f.path !== '')
+      .sort((a, b) => room(a.notes) - room(b.notes));
+    if (!tight) throw new Error('the listing names no folder');
+    const more = Array.from(
+      { length: room(tight.notes) + 1 },
+      (_, i) => `${tight.path}/zz-grow-${String(i).padStart(4, '0')}.md`,
+    );
+    const all = [...paths, ...more].sort();
+    const larger = mergePages(VAULT, listingPages(VAULT, all));
+    const memory: SeatMemory = new Map();
+    const open = stablePlaces(overview, before, memory);
+    const moved = displacement(
+      open,
+      stablePlaces({ vaults: [{ id: VAULT, notes: all.length }], reefs: [] }, larger, memory),
+    );
+    expect(moved.compared).toBe(600);
+    expect(moved.added).toBe(more.length);
+    // The folders' sectors shift with the one that grew: most notes are somewhere else.
+    expect(moved.moved).toBeGreaterThan(300);
+    expect(moved.movedOffPlace).toBeGreaterThan(300);
   });
 
   it('stays stable when the listing stops at the cap', () => {

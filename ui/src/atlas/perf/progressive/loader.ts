@@ -82,6 +82,22 @@ function isAbort(error: unknown): boolean {
   return error instanceof DOMException && error.name === 'AbortError';
 }
 
+/** Waits `ms`; rejects as aborted when `signal` is. */
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((done, fail) => {
+    const aborted = () => {
+      clearTimeout(timer);
+      fail(new DOMException('Aborted', 'AbortError'));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', aborted);
+      done();
+    }, ms);
+    if (signal.aborted) aborted();
+    else signal.addEventListener('abort', aborted, { once: true });
+  });
+}
+
 const byPath = <T extends { path: string }>(a: T, b: T) =>
   a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
 
@@ -208,6 +224,11 @@ export class ProgressiveStore {
   /** One GET /api/graph, never more than MAX_IN_FLIGHT at once (design spec 8.1). */
   private async ask(query: GraphQuery): Promise<Graph> {
     const signal = this.signal();
+    // While the server asked to be left alone, every request waits, as in the
+    // production store: a listing under way and a vault just focused alike.
+    for (let wait = this.holdUntil - Date.now(); wait > 0; wait = this.holdUntil - Date.now()) {
+      await pause(wait, signal);
+    }
     if (this.inFlight >= MAX_IN_FLIGHT) {
       // The request that ends hands its place on.
       await new Promise<void>((go) => this.waiting.push(go));
@@ -313,13 +334,15 @@ export class ProgressiveStore {
       [...this.snapshot.vaults]
         .filter(([, state]) => state.status !== 'loading' && !state.refreshing)
         .map(([id]) => id);
-    const since = all ? null : await this.unchangedSince(held());
-    if (since === null) {
+    const looked = all ? 'changed' : await this.unchangedSince(held());
+    // The question itself failed: nothing more is asked, and what is shown stays.
+    if (looked === 'failed') return;
+    if (looked === 'changed') {
       if (!(await this.load())) return;
       await Promise.all(held().map((id) => this.list(id)));
       return;
     }
-    // The server answers again and nothing has changed: a failed look's error is over.
+    // The server answers and nothing has changed: a failed look's error is over.
     if (this.snapshot.error) this.set({ error: null });
     const again = held().filter((id) => {
       const state = this.snapshot.vaults.get(id);
@@ -327,19 +350,28 @@ export class ProgressiveStore {
       // A listing is as old as its cursor, or with no cursor as its question.
       const from = made?.issued ?? made?.asked;
       return (
-        from === undefined || from < since || state?.status === 'error' || state?.stale === true
+        from === undefined ||
+        from < looked.since ||
+        state?.status === 'error' ||
+        state?.stale === true
       );
     });
+    if (again.length === 0) return;
+    // A vault listed again may have a new count: the overview is read with it.
+    if (!(await this.load())) return;
     await Promise.all(again.map((id) => this.list(id)));
   }
 
   /**
-   * The moment since which no readable note has changed, on the store's clock, or null
-   * when something has or it cannot be known. One request: the oldest cursor kept is
-   * asked again, and the server answers it only while nothing has changed since it was
-   * issued. A listing whose first page was asked for after that moment is still good.
+   * Whether a readable note has changed, in one request: the oldest cursor kept is asked
+   * again, and the server answers it only while nothing has changed since it was issued.
+   * `since` is that moment on the store's clock: a listing made after it is still good.
+   * With no cursor kept (every vault held fits a page) it cannot be known, which counts
+   * as changed. A question that fails for another reason says nothing, and is shown.
    */
-  private async unchangedSince(ids: readonly string[]): Promise<number | null> {
+  private async unchangedSince(
+    ids: readonly string[],
+  ): Promise<{ since: number } | 'changed' | 'failed'> {
     let oldest: { id: string; cursor: string; issued: number } | null = null;
     for (const id of ids) {
       const made = this.listed.get(id);
@@ -348,14 +380,15 @@ export class ProgressiveStore {
         oldest = { id, cursor: made.cursor, issued: made.issued };
       }
     }
-    // No cursor: every vault held fits a page (or none is held), and is listed again.
-    if (!oldest) return null;
+    if (!oldest) return 'changed';
     try {
       await this.ask({ vault: oldest.id, cursor: oldest.cursor });
-      return oldest.issued;
+      return { since: oldest.issued };
     } catch (error) {
-      // Refused as expired: something changed. Any other failure: the listings will say.
-      return isAbort(error) ? oldest.issued : null;
+      if (isAbort(error)) return 'failed';
+      if (error instanceof ApiError && error.code === 'cursor_expired') return 'changed';
+      this.set({ error: toApiError(error) });
+      return 'failed';
     }
   }
 

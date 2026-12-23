@@ -46,8 +46,12 @@ export const ZOOMS: ReadonlyArray<readonly [zoom: number, label: string]> = [
   [1.21, 'glyphs'],
 ];
 
-/** A stage is repeated until its runs have taken this long, so a fast one is not lost in the clock's steps. */
+/**
+ * A stage is repeated until its runs have taken this long, so a fast one is not lost in
+ * the clock's steps, and at least this often, so a slow one is not a single sample.
+ */
 const MIN_MS = 40;
+const MIN_RUNS = 3;
 const MAX_RUNS = 500;
 
 /**
@@ -65,7 +69,7 @@ function time(
   after();
   let runs = 0;
   let spent = 0;
-  while (runs < MAX_RUNS && (runs === 0 || spent < MIN_MS)) {
+  while (runs < MAX_RUNS && (runs < MIN_RUNS || spent < MIN_MS)) {
     const from = performance.now();
     out = work();
     spent += performance.now() - from;
