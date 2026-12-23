@@ -1202,6 +1202,8 @@ impl Indexer {
             self.lease = None;
             self.synced = false;
             self.last_poll = None;
+            // What a retry finds now is the new holder's to index.
+            self.given_up.give_up();
         }
         self.follow_config();
         if self.signal.take_damage()
@@ -1388,14 +1390,26 @@ impl Indexer {
         };
         self.retrying = None;
         if self.given_up.given_up() {
-            // The config dropped or replaced its entry: the result counts for nothing,
-            // and [`Indexer::sync_changed`] sees to what is listed now.
-            self.unlisted |= self.root.config.repo(&done.repo_id).is_none();
+            // The config dropped or replaced its entry, or the lease was lost: the
+            // result counts for nothing, and the passes after this see to what is
+            // listed now, a full pass that is owed at once.
+            if self.root.config.repo(&done.repo_id).is_some() {
+                self.changed.insert(done.repo_id);
+            } else {
+                self.unlisted = true;
+            }
+            if !self.synced {
+                self.last_poll = None;
+            }
             return;
         }
         self.note_outcome(&done.repo_id, done.error.is_some());
         if let Err(e) = sync_catalog(&self.root, lease, std::slice::from_ref(&done)) {
             log(format!("could not update the catalog: {e}"));
+            // The poll finds a repository whose shard is current in order, so a full
+            // pass brings the catalog up to date.
+            self.synced = false;
+            self.last_poll = Some(Instant::now());
             if e.is_damaged_index() {
                 self.signal.report_damage();
             }
@@ -2783,6 +2797,15 @@ mod tests {
         let done = retry_of_two(&indexer.given_up);
         assert!(done.error.is_some());
         assert_eq!(refs("x/two"), 0);
+        // One that was past its fetch gets as far as the commit, and not beyond.
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                crate::git::give_up_when(indexer.given_up.clone());
+                let e = sync_repo(&t.root, &lease, &entry, false).unwrap_err();
+                assert!(e.to_string().contains("the sync was given up"), "{e}");
+            });
+        });
+        assert_eq!(refs("x/two"), 0);
 
         // It is listed again, with a URL that does not answer, before the retry's end
         // is seen.
@@ -2808,6 +2831,7 @@ mod tests {
         indexer.tick();
         assert!(!indexer.synced && !indexer.poll_due());
         let (done_tx, done_rx) = std::sync::mpsc::channel();
+        indexer.given_up = Arc::default();
         indexer.retrying = Some(("x/one".into(), done_rx));
         drop(done_tx);
         indexer.tick();
@@ -2817,6 +2841,29 @@ mod tests {
         std::fs::rename(&aside, &catalog).unwrap();
         indexer.tick();
         assert!(!indexer.synced, "waits for the poll");
+        // The end of a retry that was given up does not wait: another entry does.
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        indexer.given_up.give_up();
+        indexer.retrying = Some(("x/one".into(), done_rx));
+        drop(done_tx);
+        indexer.tick();
+        assert!(indexer.synced);
+        // One whose catalog pass fails owes a full pass.
+        std::fs::rename(&catalog, &aside).unwrap();
+        std::fs::create_dir(&catalog).unwrap();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        indexer.given_up = Arc::default();
+        indexer.retrying = Some(("x/one".into(), done_rx));
+        done_tx
+            .send(RepoSync {
+                repo_id: "x/one".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        indexer.tick();
+        assert!(!indexer.synced);
+        std::fs::remove_dir(&catalog).unwrap();
+        std::fs::rename(&aside, &catalog).unwrap();
         write(format!("{head}{more}{second}"));
         indexer.tick();
         write(format!("{head}{more}"));
@@ -2887,6 +2934,7 @@ mod tests {
             .expect("the new file is free");
         indexer.tick();
         assert!(indexer.lease.is_none(), "the first gave its lease up");
+        assert!(indexer.given_up.given_up(), "and a retry with it");
         assert_eq!(lock(&shared).role, Role::Reader);
         assert_eq!(
             run_tool(&shared, "status", &json!({})).unwrap()["server"]["role"],

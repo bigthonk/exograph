@@ -636,10 +636,17 @@ pub struct Head {
 /// Every `head` row, in tracked order: the order of `refs` in the config, with the
 /// repository's default ref first. Rows the config no longer lists come last, by name.
 pub fn heads(conn: &Connection) -> Result<Vec<Head>> {
-    let mut stmt = conn
-        .prepare("SELECT ref_id, ref_name, commit_oid, indexed_at FROM head ORDER BY ref_name")?;
+    // One statement, so that the order is that of these rows and not of a commit that
+    // landed between two reads.
+    let mut stmt = conn.prepare(
+        "SELECT ref_id, ref_name, commit_oid, indexed_at,
+                (SELECT value FROM meta WHERE key = ?1)
+         FROM head ORDER BY ref_name",
+    )?;
+    let mut tracked: Option<String> = None;
     let mut rows: Vec<Head> = stmt
-        .query_map([], |r| {
+        .query_map([META_TRACKED_REFS], |r| {
+            tracked = r.get(4)?;
             Ok(Head {
                 ref_id: r.get(0)?,
                 ref_name: r.get(1)?,
@@ -648,7 +655,7 @@ pub fn heads(conn: &Connection) -> Result<Vec<Head>> {
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
-    let tracked = meta_get(conn, META_TRACKED_REFS)?.unwrap_or_default();
+    let tracked = tracked.unwrap_or_default();
     let order: Vec<&str> = tracked.lines().collect();
     rows.sort_by_key(|h| {
         order
