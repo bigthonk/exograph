@@ -244,6 +244,9 @@ A report is a record that a careful builder makes, not a proof against the build
   of a crate without `io` tests has an empty theorem and an empty executable (Rattle's
   `is_io_harness`), so there it says little. Cite the crate and the test: `cite` gives a
   harness's `role` and says this next to its evidence.
+- An interruption that arrives just as a checker trial or the rules check ends by
+  itself can leave that step as `not run` although it had a result. The run is
+  `interrupted` and `incomplete` either way.
 - A test that its source marks as ignored is skipped by Rattle's test runner, and the
   test target still passes. The report has the target's outcome, not a list of its tests.
 - The rule classes and options the tool knows are lists in `proof_report.py`, made from
@@ -308,7 +311,7 @@ each. `proof_report_test.py` loads both and compares the text.
 - `runs/interrupted.json`, `runs/interrupted.txt`: the same command, interrupted with
   Ctrl-C (SIGINT) while Bazel was building.
 
-Both were made on 2026-12-23 at Exograph `a0de0300c0d4ebe7ca170c0c0bcb2c270434010d` and
+Both were made on 2026-12-23 at Exograph `761ba73b363b55220d579752a530ed6e7d6da878` and
 Rattle `3237c1496bb7566637d2bacf51c67d8c984d4e56`, with Bazel 9.3.1 on x86-64 Linux and the
 compiler `f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0`, by
 
@@ -329,20 +332,20 @@ actions of every kind and does not say which of them were proofs.
 | Verdict | `passed with exceptions` | `incomplete` |
 | Exit code of `run` | 4 | 3 |
 | Bazel's exit code | 0 | 8 |
-| Targets built | 522 of 522 | 342 of 522; 180 `not run` |
-| Tests | 74 `passed` | 9 `passed`, 65 `not run` |
+| Targets built | 522 of 522 | 271 of 522; 251 `not run` |
+| Tests | 74 `passed` | 8 `passed`, 66 `not run` |
 
 The complete run is not all clear for the reasons given above: eight harnesses with proving
 off and four crates that leave test modules unproved. The interrupted run was stopped
-between three and four minutes in, when 9 tests had passed and 180 targets were still
-unbuilt. Every target Bazel had not finished is in it as `not run`, and what had finished
+about half a minute in, when 8 tests had passed and 251 targets were still unbuilt.
+Every target Bazel had not finished is in it as `not run`, and what had finished
 keeps its result:
 
 ```console
-$ python3 toolchain/proof_report.py cite toolchain/runs/interrupted.json //rt/crates/exo_hash:exo_hash_rt //rust/crates/exograph:exograph
-report sha256:35118a3ebb46720ab1ee8e40cbbc691aedcd8cc17bc2bea92cba3951d06df2f8 (interrupted, incomplete)
-exograph a0de0300c0d4ebe7ca170c0c0bcb2c270434010d, rattle 3237c1496bb7566637d2bacf51c67d8c984d4e56
-//rt/crates/exo_hash:exo_hash_rt: proved
+$ python3 toolchain/proof_report.py cite toolchain/runs/interrupted.json //rust/crates/exo_bignum:exo_bignum //rust/crates/exograph:exograph
+report sha256:20cd634fc788840c14d317f7f655a0e756ac6b36f63241d9e59d21507c3019f8 (interrupted, incomplete)
+exograph 761ba73b363b55220d579752a530ed6e7d6da878, rattle 3237c1496bb7566637d2bacf51c67d8c984d4e56
+//rust/crates/exo_bignum:exo_bignum: proved
 //rust/crates/exograph:exograph: not run
 ```
 

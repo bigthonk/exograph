@@ -13,6 +13,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shlex
 import signal
 import subprocess
@@ -2359,12 +2360,18 @@ class ThisRepository(unittest.TestCase):
             self.assertIn(expected, text)
         for report in loaded.values():
             self.assertEqual(report["source"], {**report["source"], "exograph": whole["source"]["exograph"], "rattle": whole["source"]["rattle"]})
-        # The citations that the document shows.
+        # The citations that the document shows are what `cite` gives of the recorded run:
+        # a crate that it proved and one that it did not get to.
         by_label = {t["label"]: t for t in cut["targets"]}
-        self.assertEqual(proof_report.evidence(cut, by_label["//rt/crates/exo_hash:exo_hash_rt"]), "proved")
-        self.assertEqual(proof_report.evidence(cut, by_label["//rust/crates/exograph:exograph"]), "not run")
-        for label, evidence in (("//rt/crates/exo_hash:exo_hash_rt", "proved"), ("//rust/crates/exograph:exograph", "not run")):
-            self.assertIn(f"\n{label}: {evidence}\n", text)
+        shown = re.search(r"\$ python3 toolchain/proof_report\.py cite toolchain/runs/interrupted\.json (.+)\n((?:.+\n)+?)```", text)
+        labels, lines = shown.group(1).split(), shown.group(2).splitlines()
+        self.assertEqual(lines, [
+            f"report {cut['id']} (interrupted, incomplete)",
+            f"exograph {cut['source']['exograph']['revision']}, rattle {cut['source']['rattle']['revision']}",
+            *(f"{label}: {proof_report.evidence(cut, by_label[label])}" for label in labels),
+        ])
+        self.assertEqual([proof_report.evidence(cut, by_label[label]) for label in labels], ["proved", "not run"])
+        self.assertEqual(proof_report.render_citations(proof_report.cite(cut, labels)).splitlines(), lines)
 
 
 if __name__ == "__main__":

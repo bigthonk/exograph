@@ -1,10 +1,10 @@
 {
  "schema": "exograph-rattle-proof-report/1",
- "id": "sha256:536ea4c553d4e46611efff22f9720345bd881ac5bd662d6a52f8cc40439bcacf",
+ "id": "sha256:8cddb3eec9a359e53f49e37308afa12f393b13b8244e132da92df8628d9f60ce",
  "state": "finished",
  "mode": "proved",
- "started": "2026-12-23T12:06:45Z",
- "ended": "2026-12-23T12:15:16Z",
+ "started": "2026-12-23T12:54:48Z",
+ "ended": "2026-12-23T13:05:10Z",
  "scope": {
   "patterns": [
    "//..."
@@ -13,8 +13,8 @@
  },
  "source": {
   "exograph": {
-   "revision": "a0de0300c0d4ebe7ca170c0c0bcb2c270434010d",
-   "describe": "legacy-rust-final-578-ga0de0300c",
+   "revision": "761ba73b363b55220d579752a530ed6e7d6da878",
+   "describe": "legacy-rust-final-580-g761ba73b3",
    "dirty": [],
    "changed_during_run": false,
    "inputs_not_in_git": []
@@ -75,10 +75,10 @@
    "--override_module=rattle=$RATTLE"
   ],
   "actions": {
-   "executed": 486,
-   "disk cache hit": 14,
-   "internal": 179,
-   "processwrapper-sandbox": 367
+   "executed": 1030,
+   "disk cache hit": 476,
+   "internal": 196,
+   "processwrapper-sandbox": 432
   }
  },
  "verdict": {
