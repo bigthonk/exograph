@@ -94,9 +94,16 @@ pub fn remove_repo(root: &Root, id: &str) -> Result<RepoConfig> {
         }
         let Some(at) = found else {
             let known: Vec<String> = config.repos.iter().map(shown_id).collect();
+            // Cut for print, the id could read like one that is listed after it.
+            let missing = if as_typed(id) == id {
+                format!("no such repository: {id}")
+            } else {
+                "no repository has the id that was given in full (its query is not repeated \
+                 here)"
+                    .to_string()
+            };
             return Err(Error::not_found(format!(
-                "no such repository: {}; exograph.toml has {}",
-                as_typed(id),
+                "{missing}; exograph.toml has {}",
                 if known.is_empty() {
                     "none".to_string()
                 } else {
@@ -327,10 +334,14 @@ fn refuse_query(url: &str) -> Result<()> {
 
 /// A configured URL as it is printed: without what may be a secret in it.
 pub fn shown_url(url: &str) -> String {
+    if !is_http(url) {
+        // Kept to the letter but for a password: the name of a directory may end in a space.
+        return without_userinfo(url);
+    }
     let bare = without_userinfo(url.trim());
     match bare.split_once('?') {
-        Some((before, _)) if is_http(url) => format!("{before}?..."),
-        _ => bare,
+        Some((before, _)) => format!("{before}?..."),
+        None => bare,
     }
 }
 
@@ -792,13 +803,37 @@ mod tests {
             assert_eq!(text_of(&root), text);
             // The whole id still names one.
             let whole = "h.test/a?t=blue";
-            let twice = add_repo(&root, "https://127.0.0.1:1/x", &[], Some(whole), root.dir());
-            assert!(!twice.unwrap_err().to_string().contains("blue"));
+            // An id that is taken is refused, also the one written out in the file. No
+            // removal is advised, as the one by the printed id was refused above.
+            let mut taken = vec![whole];
+            if other == literal {
+                taken.push("h.test/a?...");
+            }
+            for id in taken {
+                let twice = add_repo(&root, "https://127.0.0.1:1/x", &[], Some(id), root.dir());
+                let e = twice.unwrap_err();
+                assert_eq!(e.code(), "refused", "{e}");
+                let said = e.to_string();
+                assert!(
+                    said.starts_with("repository h.test/a?... is configured already, from "),
+                    "{said}"
+                );
+                assert!(!said.contains("blue") && !said.contains("remove"), "{said}");
+            }
+            assert_eq!(text_of(&root), text);
             remove_repo(&root, whole).unwrap();
+            // The id that is gone is not printed cut: so it reads like the one that is left.
             let e = remove_repo(&root, whole).unwrap_err();
-            assert!(
-                e.code() == "not_found" && !e.to_string().contains("blue"),
-                "{e}"
+            assert_eq!(e.code(), "not_found", "{e}");
+            assert_eq!(
+                e.to_string(),
+                "no repository has the id that was given in full (its query is not repeated \
+                 here); exograph.toml has h.test/a?..."
+            );
+            let e = remove_repo(&root, "h.test/b").unwrap_err();
+            assert_eq!(
+                e.to_string(),
+                "no such repository: h.test/b; exograph.toml has h.test/a?..."
             );
             assert_eq!(
                 text_of(&root).trim_end(),
@@ -817,6 +852,15 @@ mod tests {
         let entry = Config::parse(&text).unwrap().repos.remove(0);
         assert_eq!(shown_id(&entry), "h.test/a?...");
         assert_eq!(shown_url(&entry.url), "https://h.test/a?...");
+        // Only an http(s) URL is trimmed: a path may end in a space, and is printed whole.
+        let text = format!("{BASE}[[repo]]\nurl = \"/srv/pay \"\nid = \"acme/pay\"\n");
+        let entry = Config::parse(&text).unwrap().repos.remove(0);
+        assert_eq!(shown_url(&entry.url), "/srv/pay ");
+        assert_eq!(
+            shown_url(" ssh://git:s3cret@h.test/a "),
+            " ssh://git@h.test/a "
+        );
+        assert_eq!(shown_url(" HTTPS://t0ken@h.test/a "), "HTTPS://h.test/a");
     }
 
     /// Entries that are not `[[repo]]` tables, and a header inside a string: the file is
