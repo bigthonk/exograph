@@ -61,7 +61,7 @@ pub struct Shard {
     pub conn: Connection,
     pub repo_id: String,
     pub path: PathBuf,
-    /// True when opening it for writing deleted the file that was there and made this
+    /// True when opening it for writing deleted an index with refs in it and made this
     /// one, which is empty, in its place.
     pub replaced: bool,
 }
@@ -165,8 +165,8 @@ fn open_or_create(path: &Path, ddl: &str, expected_meta: &[(&str, String)]) -> R
     Ok(open_or_replace(path, ddl, expected_meta)?.0)
 }
 
-/// Opens the index file at `path` for writing, or makes it. True when a file was there
-/// that had to go for it.
+/// Opens the index file at `path` for writing, or makes it. True when a shard with refs
+/// in it had to go for it.
 fn open_or_replace(
     path: &Path,
     ddl: &str,
@@ -176,13 +176,14 @@ fn open_or_replace(
         crate::util::create_private_dir_all(dir)
             .map_err(|e| Error::io(format!("create {}", dir.display()), e))?;
     }
-    let replaced = path.exists();
-    if replaced {
+    let mut replaced = false;
+    if path.exists() {
         match open_writable(path) {
             Ok(conn) => {
                 if meta_matches(&conn, expected_meta) {
                     return Ok((conn, false));
                 }
+                replaced = has_heads(&conn)?;
             }
             // Damaged, or not a database at all: treated like a missing file.
             Err(e) if e.is_damaged_index() => {}
@@ -314,6 +315,22 @@ fn stale_creation(name: &str) -> bool {
 
 /// The largest write-ahead log SQLite leaves on disk after a checkpoint.
 const JOURNAL_LIMIT_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Whether the index file is a shard that describes a ref. One that is damaged, or has no
+/// such table, does not; when it cannot be told, that is an error.
+fn has_heads(conn: &Connection) -> Result<bool> {
+    let found = conn.query_row("SELECT EXISTS (SELECT 1 FROM head)", [], |r| r.get(0));
+    match found.map_err(Error::from) {
+        Ok(found) => Ok(found),
+        Err(e) if e.is_damaged_index() => Ok(false),
+        Err(Error::Sqlite(rusqlite::Error::SqliteFailure(e, _)))
+            if e.extended_code == rusqlite::ffi::SQLITE_ERROR =>
+        {
+            Ok(false)
+        }
+        Err(e) => Err(e),
+    }
+}
 
 fn open_writable(path: &Path) -> Result<Connection> {
     let conn = Connection::open(path)?;

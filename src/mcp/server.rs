@@ -1195,6 +1195,36 @@ impl Indexer {
         )
     }
 
+    /// The indexer beside `ctx`, the process's own session. The lease that one may have
+    /// is the indexer's alone until its list is confirmed, which it is here already
+    /// unless the config changes or goes bad at this moment.
+    fn start(root: Root, mut ctx: Ctx) -> (Indexer, Shared, Arc<Signal>) {
+        let lease = ctx.shared_lease();
+        ctx.give_up_lease();
+        let shared: Shared = Arc::new(Mutex::new(ctx));
+        let signal = Arc::new(Signal::default());
+        let mut indexer = Indexer {
+            root,
+            shared: shared.clone(),
+            signal: signal.clone(),
+            lease,
+            confirmed: false,
+            synced: false,
+            last_poll: None,
+            at_once: false,
+            failing: HashMap::new(),
+            recovered: BTreeSet::new(),
+            retrying: None,
+            given_up: Arc::default(),
+            changed: BTreeSet::new(),
+            unlisted: false,
+        };
+        if let Some(lease) = indexer.lease.clone() {
+            indexer.confirm_for(&lease);
+        }
+        (indexer, shared, signal)
+    }
+
     fn poll_due(&self) -> bool {
         let every = Duration::from_secs(self.root.config.poll_seconds.max(1));
         self.last_poll.is_none_or(|at| at.elapsed() >= every)
@@ -1261,15 +1291,10 @@ impl Indexer {
         let Some(lease) = self.lease.clone() else {
             return;
         };
-        if !self.confirmed {
-            // Not even a repair or a vault pass before that: each may delete an index
-            // file, which could not be built again yet. Nor do the sessions index what
-            // they write.
-            if !self.confirm(|| std::thread::sleep(CONFIG_SETTLE)) {
-                return;
-            }
-            self.confirmed = true;
-            lock(&self.shared).adopt_lease(lease.clone());
+        // Not even a repair or a vault pass before that: each may delete an index file,
+        // which could not be built again yet.
+        if !self.confirmed && !self.confirm_for(&lease) {
+            return;
         }
         if self.signal.take_damage() {
             self.repair(&lease);
@@ -1294,6 +1319,16 @@ impl Indexer {
         }
         self.start_retry(&lease);
         self.check_vault(&lease);
+    }
+
+    /// Confirms the list under `lease`. Only then do the sessions have the lease too, and
+    /// index what they write.
+    fn confirm_for(&mut self, lease: &Arc<Lease>) -> bool {
+        self.confirmed = self.confirm(|| std::thread::sleep(CONFIG_SETTLE));
+        if self.confirmed {
+            lock(&self.shared).adopt_lease(lease.clone());
+        }
+        self.confirmed
     }
 
     /// Whether the list in force is that of the file, and still is after `pause`: a file
@@ -1823,26 +1858,7 @@ impl Background {
 
 /// Starts the indexer thread for `ctx`, the process's own session.
 pub(crate) fn start_background(root: Root, ctx: Ctx) -> Result<Background> {
-    let lease = ctx.shared_lease();
-    let shared: Shared = Arc::new(Mutex::new(ctx));
-    let signal = Arc::new(Signal::default());
-
-    let indexer = Indexer {
-        root,
-        shared: shared.clone(),
-        signal: signal.clone(),
-        lease,
-        confirmed: false,
-        synced: false,
-        last_poll: None,
-        at_once: false,
-        failing: HashMap::new(),
-        recovered: BTreeSet::new(),
-        retrying: None,
-        given_up: Arc::default(),
-        changed: BTreeSet::new(),
-        unlisted: false,
-    };
+    let (indexer, shared, signal) = Indexer::start(root, ctx);
     let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
     std::thread::Builder::new()
         .name("exograph-indexer".into())
@@ -2540,26 +2556,7 @@ mod tests {
 
     fn indexer_for(root: &Root, take_lease: bool) -> (Indexer, Shared, Arc<Signal>) {
         let ctx = testkit::open(root.clone(), None, take_lease).unwrap();
-        let lease = ctx.shared_lease();
-        let shared: Shared = Arc::new(Mutex::new(ctx));
-        let signal = Arc::new(Signal::default());
-        let indexer = Indexer {
-            root: root.clone(),
-            shared: shared.clone(),
-            signal: signal.clone(),
-            lease,
-            confirmed: false,
-            synced: false,
-            last_poll: None,
-            at_once: false,
-            failing: HashMap::new(),
-            recovered: BTreeSet::new(),
-            retrying: None,
-            given_up: Arc::default(),
-            changed: BTreeSet::new(),
-            unlisted: false,
-        };
-        (indexer, shared, signal)
+        Indexer::start(root.clone(), ctx)
     }
 
     /// The vault summary the last vault pass stored in the catalog.
@@ -3352,29 +3349,26 @@ mod tests {
         for from_the_start in [true, false] {
             std::fs::write(t.root.config_path(), &older).unwrap();
             let old = Root::open(t.root.dir()).unwrap();
-            drop(t.lease());
-            let (mut indexer, _shared, signal) = if from_the_start {
-                leased_indexer(&old)
-            } else {
-                let _held = t.lease();
-                indexer_for(&old, true)
-            };
-            assert_eq!(indexer.lease.is_some(), from_the_start);
             let (path, text) = (t.root.config_path(), newer.clone());
-            let held = indexer.lease.clone();
             let index_by_a_newer_list = move || {
                 std::fs::write(&path, &text).unwrap();
                 let root = Root::open(path.parent().unwrap()).unwrap();
-                let lease = held.unwrap_or_else(|| Arc::new(testkit::wait_for_lease(&root)));
+                let lease = testkit::wait_for_lease(&root);
                 crate::store::sync_all(&root, &lease, &Default::default()).unwrap();
                 std::fs::write(&path, format!("{text}[[repo]]\n")).unwrap();
             };
-            if from_the_start {
+            let (mut indexer, shared, signal) = if from_the_start {
                 index_by_a_newer_list();
+                leased_indexer(&old)
             } else {
+                let held = t.lease();
+                let reader = indexer_for(&old, true);
+                drop(held);
                 // After this process looked at the file, and before it has the lease.
                 testkit::before_next_lease(index_by_a_newer_list);
-            }
+                reader
+            };
+            assert_eq!(indexer.lease.is_some(), from_the_start);
             for _ in 0..500 {
                 indexer.tick();
                 if indexer.lease.is_some() {
@@ -3390,22 +3384,35 @@ mod tests {
             crate::store::db::remove_index_files(&shard).unwrap();
             std::fs::write(&shard, "no database").unwrap();
             signal.report_damage();
-            let catalog = crate::store::Catalog::open_rw(&t.root).unwrap().conn;
-            catalog
+            crate::store::Catalog::open_rw(&t.root)
+                .unwrap()
+                .conn
                 .execute(
                     "UPDATE meta SET value = 'other' WHERE key = 'parser_set'",
                     [],
                 )
                 .unwrap();
+            // Neither the indexer nor a write of a session.
             indexer.tick();
+            let mut ctx = lock(&shared);
+            assert!(ctx.lease().is_none() && ctx.role == Role::Reader);
+            ctx.caller = testkit::caller(&t.root, Some(testkit::AGENT));
+            let line = json!({"category": "fact", "text": "zebrafish", "provenance": "stated", "unsourced": "the test"});
+            let note = format!("{from_the_start}.md");
+            crate::mcp::call_tool(
+                &mut ctx,
+                "note_append",
+                &json!({"note": note, "title": note, "observations": [line]}),
+            )
+            .unwrap();
+            drop(ctx);
             assert!(shard.exists() && signal.damaged.load(Ordering::Relaxed));
-            let rows = || -> u32 {
-                catalog
-                    .query_row("SELECT count(*) FROM repo", [], |r| r.get(0))
-                    .unwrap()
-            };
-            assert_eq!(rows(), 2);
-            drop(catalog);
+            // Opened anew: a connection from before would go on reading a deleted file.
+            let rows: u32 = rusqlite::Connection::open(t.root.catalog_path())
+                .unwrap()
+                .query_row("SELECT count(*) FROM repo", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(rows, 2);
             // An editor saves the file, and what this process knew is all of it so far.
             std::fs::write(t.root.config_path(), &older).unwrap();
             indexer.follow_config();

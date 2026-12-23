@@ -296,8 +296,8 @@ fn sync_repo_once(root: &Root, lease: &Lease, repo: &RepoConfig, fetch: bool) ->
     })
     .ok_or_else(|| Error::internal("the sync was given up"))??;
     if shard.replaced {
-        // What it held is gone. The index of the old entry
-        // is what is to be served until the new one was synced, so it is made whole.
+        // The refs it held are gone. The index of the old entry is what is to be served
+        // until the new one was synced, so it is made whole.
         crate::git::see_it_through();
     }
     let outcome = index_into(root, lease, &mirror, &targets, &mut shard.conn, &mut report);
@@ -1273,31 +1273,55 @@ mod tests {
         }
     }
 
-    /// A shard that is whole and has no ref yet was not replaced by opening it: the sync
-    /// that would bring the first one can be given up.
+    /// Where there was no ref yet, opening the shard loses none, whether the file is whole,
+    /// damaged or of other settings: the sync that would bring the first ref can be given
+    /// up at every step.
     #[test]
     fn a_first_ref_is_given_up_like_any_other() {
-        let (_tmp, repo, t) = fixture();
-        let mut root = t.root.clone();
-        root.config.repos[0].refs = vec!["release".into()];
-        let entry = &root.config.repos[0];
-        let lease = t.lease();
-        sync_repo(&root, &lease, entry, true).unwrap();
-        repo.git(&["branch", "release"]);
-        for nth in 1.. {
-            let (done, reached) = std::thread::scope(|scope| {
-                let pass = scope.spawn(|| {
-                    crate::git::give_up_at(nth);
-                    let done = sync_repo(&root, &lease, entry, true);
-                    (done, crate::git::was_given_up())
+        for before in ["whole", "damaged", "other settings"] {
+            let (_tmp, repo, t) = fixture();
+            let mut root = t.root.clone();
+            root.config.repos[0].refs = vec!["release".into()];
+            let mut other = root.clone();
+            other.config.max_text_bytes += 1;
+            let entry = &root.config.repos[0];
+            let path = root.shard_path(&entry.id);
+            let lease = t.lease();
+            sync_repo(&root, &lease, entry, true).unwrap();
+            let format = Shard::open_ro(&root, &entry.id)
+                .unwrap()
+                .object_format()
+                .unwrap();
+            repo.git(&["branch", "release"]);
+            for nth in 1.. {
+                match before {
+                    "damaged" => {
+                        db::remove_index_files(&path).unwrap();
+                        std::fs::write(&path, "no database").unwrap();
+                    }
+                    "other settings" => {
+                        Shard::open_rw(&other, &entry.id, format).unwrap();
+                    }
+                    _ => {}
+                }
+                let (done, reached) = std::thread::scope(|scope| {
+                    let pass = scope.spawn(|| {
+                        crate::git::give_up_at(nth);
+                        let done = sync_repo(&root, &lease, entry, true);
+                        (done, crate::git::was_given_up())
+                    });
+                    pass.join().unwrap()
                 });
-                pass.join().unwrap()
-            });
-            let shard = Shard::open_ro(&root, &entry.id);
-            let refs = shard.map_or(0, |shard| db::heads(&shard.conn).unwrap().len());
-            assert_eq!((done.is_ok(), refs), (!reached, usize::from(!reached)));
-            if !reached {
-                break;
+                let shard = Shard::open_ro(&root, &entry.id);
+                let refs = shard.map_or(0, |shard| db::heads(&shard.conn).unwrap().len());
+                assert_eq!(
+                    (done.is_ok(), refs),
+                    (!reached, usize::from(!reached)),
+                    "{before}, step {nth}"
+                );
+                if !reached {
+                    break;
+                }
             }
         }
     }
