@@ -174,6 +174,15 @@ fn run<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Write>(
 ) -> Result<u8, Failure> {
     let mut platform = platform;
     match command {
+        Command::Demo { same_client, without_correction, json } => {
+            let replay = crate::demo::replay(&platform.tools, same_client, without_correction)?;
+            if json {
+                print_json(out, &replay)?;
+            } else {
+                print_out(out, &crate::demo::story(&replay)?)?;
+            }
+            Ok(EXIT_OK)
+        }
         Command::Init { root, name, org, repos, clients, no_clients } => {
             let env = InitEnv::from_process()?;
             let options = InitOptions { root, name, org, repos, clients, no_clients };
