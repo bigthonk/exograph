@@ -1136,6 +1136,8 @@ struct Failing {
     times: u32,
     /// When to try again.
     retry_at: Instant,
+    /// When the first of them was, in Unix seconds.
+    since: i64,
     /// What went wrong the last time.
     error: String,
 }
@@ -1305,6 +1307,9 @@ impl Indexer {
             self.given_up.give_up();
         }
         self.unlisted |= !removed.is_empty();
+        for id in &removed {
+            self.changed.remove(id);
+        }
         self.changed.extend(changed);
     }
 
@@ -1419,7 +1424,7 @@ impl Indexer {
             return;
         }
         self.note_outcome(&done.repo_id, done.error.as_deref());
-        if let Err(e) = sync_catalog(&self.root, lease, std::slice::from_ref(&done)) {
+        if let Err(e) = self.write_catalog(lease, vec![done]) {
             log(format!("could not update the catalog: {e}"));
             // The poll finds a repository whose shard is current in order, so a full
             // pass brings the catalog up to date.
@@ -1479,13 +1484,17 @@ impl Indexer {
             return;
         };
         let poll = Duration::from_secs(self.root.config.poll_seconds.max(1));
-        let count = self.failing.get(repo_id).map_or(0, |failing| failing.times);
+        let (count, since) = match self.failing.get(repo_id) {
+            Some(failing) => (failing.times, failing.since),
+            None => (0, crate::util::now_unix()),
+        };
         let wait = poll
             .saturating_mul(1u32 << count.min(10))
             .min(LONGEST_BACKOFF.max(poll));
         let failing = Failing {
             times: count + 1,
             retry_at: Instant::now() + wait,
+            since,
             error: error.to_string(),
         };
         self.failing.insert(repo_id.to_string(), failing);
@@ -1524,7 +1533,7 @@ impl Indexer {
             }
             synced
         });
-        let Some(mut synced) = synced else {
+        let Some(synced) = synced else {
             return false;
         };
         if !lease.still_held() {
@@ -1534,21 +1543,10 @@ impl Indexer {
         for done in &synced {
             self.note_outcome(&done.repo_id, done.error.as_deref());
         }
-        // The catalog is told of every failure that lasts, not only of this pass's: the
-        // pass that met one may have been unable to write it down.
-        for (repo_id, failing) in &self.failing {
-            if synced.iter().all(|done| done.repo_id != *repo_id) {
-                synced.push(RepoSync {
-                    repo_id: repo_id.clone(),
-                    error: Some(failing.error.clone()),
-                    ..Default::default()
-                });
-            }
-        }
         if self.signal.stopped() {
             return false;
         }
-        match sync_catalog(&self.root, lease, &synced) {
+        match self.write_catalog(lease, synced) {
             // The pass stored the vault summary it started from in the catalog, so a
             // file that changed during it is seen as a change on the next tick.
             Ok(_) => true,
@@ -1562,6 +1560,28 @@ impl Indexer {
                 false
             }
         }
+    }
+
+    /// Brings the catalog up to date after repositories were synced. It is told of every
+    /// failure that lasts, not only of these: the pass that met one may have been unable
+    /// to write it down.
+    fn write_catalog(
+        &self,
+        lease: &Lease,
+        mut synced: Vec<RepoSync>,
+    ) -> Result<crate::vault::VaultStats> {
+        for (repo_id, failing) in &self.failing {
+            match synced.iter_mut().find(|done| done.repo_id == *repo_id) {
+                Some(done) => done.failing_since = Some(failing.since),
+                None => synced.push(RepoSync {
+                    repo_id: repo_id.clone(),
+                    error: Some(failing.error.clone()),
+                    failing_since: Some(failing.since),
+                    ..Default::default()
+                }),
+            }
+        }
+        sync_catalog(&self.root, lease, &synced)
     }
 
     /// Deletes every index file SQLite finds damaged and has the next pass build them
@@ -2782,6 +2802,9 @@ mod tests {
         one.write("a.txt", "a\n");
         one.commit("Add a");
         one.git(&["branch", "dev"]);
+        let dev = one.head();
+        one.write("a.txt", "a, and more\n");
+        one.commit("Change a");
         let mut two = TestRepo::init(tmp.path().join("two"));
         two.write("b.txt", "b\n");
         two.commit("Add b");
@@ -2937,6 +2960,7 @@ mod tests {
         let backing_off = Failing {
             times: 3,
             retry_at: Instant::now() + Duration::from_secs(3600),
+            since: 0,
             error: "it stalls".into(),
         };
         indexer.failing.insert("x/one".into(), backing_off);
@@ -2971,7 +2995,8 @@ mod tests {
         let now = Root::open(t.root.dir()).unwrap();
         assert_eq!(now.config.repo("x/one").unwrap().refs, ["HEAD"]);
         let view = crate::store::RepoView::open(&now, "x/one").unwrap();
-        assert_eq!(view.head(Some("dev")).unwrap().commit, one.head());
+        assert_eq!(view.head(Some("dev")).unwrap().commit, dev);
+        assert_eq!(view.default_head().commit, one.head());
 
         // Another repository under the same id: the next tick serves that one.
         write(format!("{head}{}", table("x/one", two.url(), "[\"HEAD\"]")));
@@ -3009,13 +3034,35 @@ mod tests {
         assert!(!indexer.synced);
         std::fs::remove_dir(&catalog).unwrap();
         std::fs::rename(&aside, &catalog).unwrap();
+        // It is written down with the time of the failure, by whichever pass comes first:
+        // the end of another repository's retry, or a full pass.
+        indexer.failing.get_mut(id).unwrap().since = 1000;
+        let lease = indexer.lease.clone().unwrap();
+        let recorded = || {
+            let conn = crate::store::Catalog::open_ro(&t.root).unwrap().conn;
+            let errors = crate::store::db::sync_errors(&conn).unwrap();
+            errors.get(id).map(|(since, _)| *since)
+        };
+        let forget = || {
+            let conn = crate::store::Catalog::open_rw(&t.root).unwrap().conn;
+            crate::store::db::clear_sync_error(&conn, id).unwrap();
+        };
+        assert_eq!(recorded(), None);
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        indexer.retrying = Some(("x/other".into(), done_rx));
+        done_tx
+            .send(RepoSync {
+                repo_id: "x/other".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        indexer.collect_retry(&lease);
+        assert_eq!(recorded(), Some(1000));
+        forget();
         full_pass(&mut indexer);
         assert!(indexer.synced);
         assert_eq!(indexer.failing[id].times, 1, "it was not tried again yet");
-        let conn = crate::store::Catalog::open_ro(&t.root).unwrap().conn;
-        let recorded = crate::store::db::sync_errors(&conn).unwrap();
-        assert!(recorded.contains_key(id), "{recorded:?}");
-        drop(conn);
+        assert_eq!(recorded(), Some(1000));
 
         // Its turn comes while the catalog still, or again, cannot be written.
         std::fs::rename(&gone, &upstream).unwrap();

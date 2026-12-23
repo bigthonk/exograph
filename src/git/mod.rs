@@ -494,8 +494,8 @@ impl GiveUp {
     }
 }
 
-/// From now on, once `work` is given up, this thread starts no git subprocess, except to
-/// read git's own configuration, and [`keep`] keeps nothing. Unlike [`cancel_when`] this kills none that is running: a git
+/// From now on, once `work` is given up, this thread starts no git subprocess, and
+/// [`keep`] keeps nothing. Unlike [`cancel_when`] this kills none that is running: a git
 /// that is killed while it writes a mirror leaves its lock files, and the server that
 /// goes on would find them at every later fetch.
 pub(crate) fn give_up_when(work: Arc<GiveUp>) {
@@ -547,8 +547,10 @@ fn ssh_command_is_free() -> bool {
     // repository the server was started in is not read: only the user's and the system's.
     let configured = git_command(None).and_then(|mut cmd| {
         cmd.args(["config", "--get", "core.sshCommand"])
-            .stderr(Stdio::null())
-            .output()
+            .stderr(Stdio::null());
+        // Work that was given up does not get as far as the ssh command.
+        keep(|| cmd.output())
+            .ok_or_else(|| Error::git("the work was given up"))?
             .map_err(|e| Error::git(format!("could not run system git (config): {e}")))
     });
     // Exit status 1 means the key is not set anywhere.

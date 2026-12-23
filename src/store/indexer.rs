@@ -132,6 +132,8 @@ pub struct RepoSync {
     pub skipped_not_utf8: u64,
     /// The failure that stopped this repository; the others were still synced.
     pub error: Option<String>,
+    /// When it first failed, in Unix seconds, if that was before this run.
+    pub failing_since: Option<i64>,
 }
 
 /// What a whole run did.
@@ -715,7 +717,10 @@ fn sync_catalog_once(root: &Root, lease: &Lease, synced: &[RepoSync]) -> Result<
     }
     for done in synced {
         match &done.error {
-            Some(message) => db::record_sync_error(&tx, &done.repo_id, now, message)?,
+            Some(message) => {
+                let since = done.failing_since.unwrap_or(now);
+                db::record_sync_error(&tx, &done.repo_id, since, message)?;
+            }
             None if done.fetched => db::clear_sync_error(&tx, &done.repo_id)?,
             None => {}
         }
