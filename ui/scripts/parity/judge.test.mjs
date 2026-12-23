@@ -131,10 +131,19 @@ describe('the verdict', () => {
     expect(judge(local, target, outcomes, []).problems).toHaveLength(1);
     outcomes.delete(`hosted ${key}`);
     expect(passes(judge(local, target, outcomes, []), false)).toBe(true);
-    // No value of `mode` takes a journey out of the check.
-    for (const mode of ['', 'locale']) {
-      const odd = { ...matrix, journeys: [{ ...journey, mode }] };
-      expect(passes(judge(odd, target, outcomes, []), true), mode).toBe(false);
+    // No value of `mode` takes a journey out of the check, whatever is omitted.
+    const omissions = /** @type {const} */ (['browser', 'process']).map((journeys) => ({
+      targets: [target],
+      journeys,
+      why: 'x',
+      issues: [1],
+    }));
+    for (const mode of ['', 'locale', 'process']) {
+      const extra = { file: 'b.e2e.ts', title: 'missing', areas: ['search'], mode };
+      const odd = { ...matrix, journeys: [journey, extra], omissions };
+      const verdict = judge(odd, target, allPass(), []);
+      expect(verdict.problems, mode).toContainEqual(expect.stringContaining('its mode is not'));
+      expect(passes(verdict, true), mode).toBe(false);
     }
     outcomes.delete(`local ${key}`);
     expect(passes(judge(local, target, outcomes, []), true)).toBe(false);
@@ -358,7 +367,17 @@ describe('the reports it reads', () => {
       expect(clean(`failed: { token: '${scheme} opaque-1' }`)).toBe(
         "failed: { token: '<redacted>' }",
       );
-      expect(clean(`token=${scheme} opaque-1`)).not.toContain('opaque-1');
+      for (const text of [
+        `token=${scheme} opaque-1`,
+        `Invalid ${scheme} token: 'opaque-1'`,
+        `${scheme} token: opaque-1`,
+        `${scheme} token: ${scheme} opaque-1`,
+        `${scheme} token 'opaque-1'`,
+        `${scheme} opaque-1token==`,
+        `${scheme} "opaque-1"`,
+      ]) {
+        expect(clean(text)).not.toContain('opaque-1');
+      }
     }
     expect(clean('token="it\'s opaque-1" x')).toBe('token="<redacted>" x');
     expect(clean('{"token":"opaque 1","a":2}')).toBe('{"token":"<redacted>","a":2}');
@@ -379,9 +398,12 @@ describe('the reports it reads', () => {
   });
 });
 
-/** The tests a Rust test file holds, whatever stands between `#[test]` and the function. */
+/**
+ * The tests a Rust test file holds, whatever other attributes they have. It reads text, so
+ * that `npm test` needs no build; parity.mjs asks the built program.
+ */
 const testsOf = (/** @type {string} */ source) =>
-  [...source.matchAll(/^\s*#\[test\][\s\S]*?\bfn (\w+)/gm)].map((m) => m[1]);
+  [...source.matchAll(/^(?!\s*\/\/).*#\[test\][\s\S]*?\bfn (\w+)/gm)].map((m) => m[1]);
 
 describe('ui/e2e/parity.json', () => {
   it('lists each journey of the suite once, and only those', { timeout: 60_000 }, () => {
@@ -393,7 +415,9 @@ describe('ui/e2e/parity.json', () => {
     const done = spawnSync(process.execPath, args, { cwd: UI, encoding: 'utf8', env });
     const suite = [...readPlaywright(JSON.parse(done.stdout)).outcomes.keys()];
     const listed = real.journeys.flatMap((j) =>
-      (j.mode ? [j.mode] : MODES).map((mode) => `${mode} ${journeyKey(j.file, j.title)}`),
+      (j.mode === undefined ? MODES : [j.mode]).map(
+        (mode) => `${mode} ${journeyKey(j.file, j.title)}`,
+      ),
     );
     expect(suite.length).toBeGreaterThan(0);
     expect(listed.sort()).toEqual(suite.sort());
@@ -422,7 +446,7 @@ describe('ui/e2e/parity.json', () => {
   it('lists every scenario of tests/ui_acceptance.rs, and no other', () => {
     expect(
       testsOf(
-        '//! Uses #[test].\nfn no() {}\n#[test]\n#[allow(unused)]\nfn a() {}\nfn no() {}\n#[test]\nfn b() {}',
+        '//! Uses #[test].\nfn no() {}\n#[test]\n#[allow(unused)]\nfn a() {}\nfn no() {}\n#[cfg(unix)] #[test]\nfn b() {}',
       ),
     ).toEqual(['a', 'b']);
     // Named here, not taken from the matrix: a matrix without scenarios is wrong too.

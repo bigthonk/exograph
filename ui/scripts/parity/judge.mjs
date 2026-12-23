@@ -189,7 +189,11 @@ export function clean(text) {
   // A line that ends in a colon says what comes next.
   const line = lines.slice(0, lines[0]?.endsWith(':') ? 2 : 1).join(' ');
   const out = line
-    .replace(/\b(bearer|basic)\s+[^\s"']+/gi, '$1 <redacted>')
+    // A credential after its scheme, past any label between them (`Bearer token: '…'`).
+    .replace(
+      /\b(bearer|basic)\s+(?:(?:[\w-]*token["']?\s*[=:]?|bearer\s|basic\s)\s*)*(?:(["'])(?:(?!\2).)*\2?|[^\s"']+)/gi,
+      '$1 <redacted>',
+    )
     // All of a value in quotes, which may hold spaces.
     .replace(/(token["']?\s*[=:]\s*)(?:(["'])(?:(?!\2).)*|[^\s"'&,}]+)/gi, '$1$2<redacted>')
     .replace(/\b(ENOTFOUND|EAI_AGAIN)\s+\S+/g, '$1 <host>')
@@ -249,7 +253,10 @@ export function judge(matrix, target, outcomes, problems) {
     });
   };
   for (const j of matrix.journeys) {
-    for (const mode of j.mode ? [j.mode] : MODES) add(mode, journeyKey(j.file, j.title), j.areas);
+    const key = journeyKey(j.file, j.title);
+    const modes = j.mode === undefined ? MODES : MODES.filter((m) => m === j.mode);
+    if (modes.length === 0) problems.push(`its mode is not ${MODES.join(' or ')}: ${key}`);
+    for (const mode of modes) add(mode, key, j.areas);
   }
   for (const s of matrix.scenarios) add('process', scenarioKey(s.test, s.name), s.areas);
 

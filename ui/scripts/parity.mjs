@@ -224,9 +224,14 @@ if (matrix.scenarios.length > 0) {
     problems.push('the process scenarios do not build');
   }
 }
-for (const { test, name } of matrix.scenarios) {
-  const program = programs.get(test);
-  if (program === undefined) continue;
+const scenarios = [...programs].flatMap(([test, program]) => {
+  const names = matrix.scenarios.filter((s) => s.test === test).map((s) => s.name);
+  // And every other test the program holds: judge() reports one the matrix does not list.
+  const held = execFileSync(program, ['--list'], { encoding: 'utf8' }).matchAll(/^(.+): test$/gm);
+  for (const m of held) names.push(m[1] ?? '');
+  return [...new Set(names)].map((name) => ({ test, program, name }));
+});
+for (const { test, program, name } of scenarios) {
   console.error(`parity: tests/${test}.rs: ${name}`);
   writeFileSync(starts, '');
   const done = spawnSync(program, ['--exact', name], {

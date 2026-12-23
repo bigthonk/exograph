@@ -55,7 +55,8 @@ The runner exits 0 only when every journey passed. It fails, and says why, when:
 - the page is not built in, or an asset the page names is missing;
 - a journey failed, was skipped or did not run;
 - a journey was omitted, unless `--accept-omissions` is given;
-- the matrix is out of date: a journey it does not list, or an omission that is over;
+- the matrix is out of date: a journey or a scenario it does not list, a `mode` that is
+  none, or an omission that is over;
 - the checkout has uncommitted changes, or Playwright ended in a way no journey explains.
 
 ## The matrix
