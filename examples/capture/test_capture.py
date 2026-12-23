@@ -377,6 +377,25 @@ class Cancelled(Case):
     def test_no_leaves_no_record(self):
         self.cancelled(MINE, ["no"])
 
+    def test_the_words_of_a_cancelled_line_are_in_no_file_of_the_root(self):
+        # The index is left out of `record`: the Rust implementation keeps there, for a day,
+        # which tools were called and for which note (contract 7.8, row 100). The words of
+        # the line, its title and where it was said are sent only after yes.
+        words = ["Quince", "Rowan", "Sorrel"]
+        self.cancelled(["--note", "decisions/launch.md", "--title", words[0], "--i-decided", words[1], words[2]], ["no"])
+        self.seed("person:bob", "team/juniper", "launch.md", "The launch is on Thursday")
+        self.cancelled(["--vault", "team/juniper", "--note", "launch.md", "--source", "Launch call 2026-12-21",
+                        "--at", "m2", words[2]], ["no"])
+        files = 0
+        for folder, _, names in os.walk(self.root):
+            for name in names:
+                files += 1
+                with open(os.path.join(folder, name), "rb") as f:
+                    data = f.read()
+                for word in words:
+                    self.assertNotIn(word.encode(), data, os.path.join(folder, name))
+        self.assertGreater(files, len(record(self.root)) - 20)     # the index was looked through too
+
     def test_closing_the_input_leaves_no_record(self):
         self.cancelled(MINE, [])
 
@@ -449,12 +468,10 @@ class Stale(Case):
             between = self.file("team/juniper", "launch.md")
             os.write(keys, b"yes\nyes\n")          # the second one before the second question is there
             run.until_asked()
-            time.sleep(2)
-            self.assertIsNone(run.proc.poll(), "the question was answered by what was typed before it")
+            os.write(keys, b"no\n")                # had the second yes been taken, this would come too late
+            code, receipt, shown = run.end()
+            self.assertEqual((code, receipt["outcome"]), (1, "cancelled"), shown)
             self.assertEqual(self.file("team/juniper", "launch.md"), between)
-            os.write(keys, b"yes\n")
-            receipt = self.written(*run.end())
-            self.assertEqual(self.file("team/juniper", "launch.md"), between + receipt["text"] + "\n")
         finally:
             os.close(keys)
             os.close(terminal)
@@ -473,6 +490,36 @@ class Stale(Case):
         self.assertIn("not as you were shown it", shown)
         self.assertNotIn("Nothing was written", shown)
         self.assertEqual(self.file("team/juniper", "launch.md"), between)
+
+    def test_no_answer_to_the_write_after_the_second_yes_is_settled_against_the_changed_note(self):
+        self.seed("person:bob", "team/juniper", "launch.md", "The launch is on Thursday")
+        env = dict(os.environ, CAPTURE_REAL_BINARY=BINARY, CAPTURE_DROP="after-second", CAPTURE_MARK="")
+        run = Run(self.root, self.SHARED, binary=FLAKY, env=env)
+        run.until_asked()
+        self.seed("person:bob", "team/juniper", "launch.md", "Marketing needs two days of notice")
+        between = self.file("team/juniper", "launch.md")
+        run.answer("yes")
+        run.until_asked()
+        code, receipt, shown = run.end("yes")
+        self.assertEqual((code, receipt["outcome"], receipt["answered"]), (0, "written", False), shown)
+        self.assertEqual(self.file("team/juniper", "launch.md"), between + receipt["text"] + "\n")
+
+    def test_a_change_that_looks_like_a_header_of_the_comparison_is_shown(self):
+        self.seed("person:alice", "person/alice", "decisions/launch.md", "The launch is on Thursday")
+        path = os.path.join(self.root, "vaults", "person", "alice", "decisions", "launch.md")
+        with open(path, "a", encoding="utf-8") as f:
+            f.write("-- a rule\n")
+        run = Run(self.root, ["--note", "decisions/launch.md", "--i-decided", CALL, FRIDAY])
+        run.until_asked()
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text.replace("-- a rule\n", "++ another\n"))
+        run.answer("yes")
+        second = run.until_asked()
+        self.assertIn("  - -- a rule\n", second)
+        self.assertIn("  + ++ another\n", second)
+        run.end("no")
 
     def test_one_yes_does_not_cover_the_changed_note(self):
         run, _ = self.start()
@@ -563,7 +610,7 @@ class Refused(Case):
                          category, code=2)
 
     def test_an_assistant_is_not_a_person_at_the_terminal(self):
-        self.refused(MINE, "person:<name>", who="agent:alice-assistant", code=2)
+        self.refused(MINE, "not for an agent", who="agent:alice-assistant", code=2)
 
     def test_a_person_the_root_does_not_know(self):
         self.refused(MINE, "person:mallory", who="person:mallory")
@@ -578,7 +625,12 @@ class Refused(Case):
 
     def test_a_path_the_server_would_read_another_way(self):
         for path in ("./a.md", "/a.md", "a/../b.md", "a//b.md", "a.txt", "sources/a.md"):
-            self.refused(["--note", path, "--title", "A", "--i-decided", CALL, FRIDAY], "--note", code=2)
+            self.refused(["--note", path, "--title", "A", "--i-decided", CALL, FRIDAY],
+                         "--note takes a path inside the vault", code=2)
+
+    def test_a_day_the_calendar_does_not_have(self):
+        for day in ("2026-13-01", "2026-02-30", "26-12-21", "tomorrow"):
+            self.refused(["--date", day] + MINE, "--date takes a real", code=2)
 
     def test_what_the_server_refuses_after_yes_is_not_written(self):
         shown = self.refused(["--note", "a.md", "--title", "A", "--i-decided", CALL, "Friday #hunch"],
@@ -644,10 +696,23 @@ class NoAnswer(Case):
 
     def test_a_server_stopped_for_being_late_writes_nothing_afterwards(self):
         before = record(self.root)
+        # A process the stand-in started would pass the write on after three seconds. The
+        # client stops the stand-in after one, and that process with it.
         code, receipt, shown = self.flaky("late", timeout="1")
         self.assertEqual((code, receipt["outcome"]), (1, "not_written"), shown)
-        time.sleep(6)       # past the moment the stand-in would have passed the write on
+        time.sleep(4)
         self.assertEqual(record(self.root), before)
+
+    def test_a_reader_that_went_away_does_not_change_the_outcome(self):
+        # Standard output is closed before anything is printed, as `| head -1` would.
+        argv = [sys.executable, "-B", CAPTURE, "--binary", BINARY, "--root", self.root, "--as", "person:alice",
+                "--wait", str(WAIT)] + MINE
+        gone, kept = os.pipe()
+        os.close(gone)
+        proc = subprocess.run(argv, input=b"yes\n", stdout=kept, stderr=subprocess.PIPE, timeout=WAIT)
+        os.close(kept)
+        self.assertEqual((proc.returncode, proc.stderr), (0, b""))
+        self.assertIn(FRIDAY, self.file("person/alice", "decisions/launch.md"))
 
     def test_an_internal_error_is_settled_by_looking(self):
         before = record(self.root)

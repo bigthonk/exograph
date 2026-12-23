@@ -9,8 +9,9 @@ every message on, except where CAPTURE_DROP says otherwise. At `note_append`:
     after              it passes the write on, waits for it to finish, and ends without answering
     after-then-blind   the same, and every later start ends at once (CAPTURE_MARK is the file that says so)
     after-then-gone    the same as after, and the note is removed before it ends
+    after-second       the same as after, at the second `note_append` of the session
     hang               it passes the write on and then answers nothing
-    late               it waits five seconds before it passes the write on
+    late               a process it starts passes the write on three seconds later, and it answers nothing
     internal-before    it answers `internal` without passing the write on
     internal-after     it passes the write on and answers `internal`
     other-id           it answers with another line id than the server gave
@@ -46,6 +47,7 @@ def with_body(answer, body, error=False):
     return answer
 
 
+writes = 0
 for line in sys.stdin.buffer:
     message = json.loads(line)
     if "id" not in message:
@@ -54,10 +56,16 @@ for line in sys.stdin.buffer:
         continue
     tool = message["params"].get("name") if message.get("method") == "tools/call" else None
     write = tool == "note_append"
+    writes += write
+    if write and drop == "after-second":
+        write = writes == 2
     if write and drop == "before":
         break
     if write and drop == "late":
-        time.sleep(5)
+        # The helper outlives this process unless the whole group is stopped.
+        subprocess.Popen([sys.executable, "-c", "import sys, time; time.sleep(3); sys.stdout.buffer.write(sys.argv[1].encode())",
+                                   line.decode()], stdout=real.stdin)
+        time.sleep(3600)
     if write and drop == "internal-before":
         answer = with_body({"jsonrpc": "2.0", "id": message["id"]}, {"error": {"code": "internal", "message": "internal: made up"}}, True)
     else:

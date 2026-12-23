@@ -109,6 +109,8 @@ class Session:
         self.stop()
 
     def _kill(self):
+        if self.proc.returncode is not None:
+            return          # ended and reaped: its process id is no longer its own
         try:
             if hasattr(os, "killpg"):
                 os.killpg(self.proc.pid, signal.SIGKILL)
@@ -304,8 +306,9 @@ def show_change(say, path, before, after):
     if after is None:
         say("It is no longer there.")
         return
-    diff = [l for l in difflib.unified_diff(before["text"] if before else [], after["text"], n=0, lineterm="")
-            if not l.startswith(("---", "+++", "@@"))]
+    # Without the two lines that name the files and the lines that number the changes.
+    diff = [l for l in list(difflib.unified_diff(before["text"] if before else [], after["text"], n=0, lineterm=""))[2:]
+            if not l.startswith("@@")]
     say("It is there now, with these lines:" if before is None else "What changed ('+' added, '-' removed):")
     if not diff:
         say("  (no line reads differently: only line ends or the end of the file changed)")
@@ -484,7 +487,7 @@ def run(args, say, progress):
         say("Read %s in %s before you try again." % (plan["note"], plan["vault"]))
         return 3, {"outcome": "unknown", "reason": str(why) or "interrupted", "answer": answer}
     if line is None:
-        say("The second client finds the note exactly as you were shown it, without the line. Nothing was written.")
+        say("The second client finds the note exactly as you were shown it, without the line. Nothing was written to it.")
         return 1, {"outcome": "not_written", "reason": "no answer to the write, and the line is not in the note"}
     out = receipt(args, plan, me["author"], line, answer)
     author = out["author"]
@@ -550,8 +553,13 @@ def arguments(argv):
         p.error("--i-decided is for a decision or rule of your own; a %s needs a --source" % args.category)
     if args.at and (args.source is None or not re.fullmatch(r"m[0-9]+", args.at)):
         p.error("--at takes m<number>, a message of --source")
-    if args.date and not re.fullmatch(r"[0-9]{4}(-[0-9]{2}(-[0-9]{2})?)?", args.date):
-        p.error("--date takes YYYY, YYYY-MM or YYYY-MM-DD")
+    if args.date:
+        try:
+            if not re.fullmatch(r"[0-9]{4}(-[0-9]{2}(-[0-9]{2})?)?", args.date):
+                raise ValueError
+            datetime.date(*(list(map(int, args.date.split("-"))) + [1, 1])[:3])
+        except ValueError:
+            p.error("--date takes a real YYYY, YYYY-MM or YYYY-MM-DD")
     if args.i_decided is not None and re.search(r"[()\[\]]", args.i_decided):
         p.error("--i-decided takes where you said it, without brackets")
     for name, value in (("the text", args.text), ("--title", args.title), ("--source", args.source), ("--i-decided", args.i_decided)):
@@ -563,17 +571,24 @@ def arguments(argv):
 def main(argv=None):
     args = arguments(argv)
 
+    def put(text, stream, end="\n"):
+        # A reader that went away (`| head`) must not turn a finished write into an error.
+        try:
+            print(text, end=end, file=stream, flush=True)
+        except OSError:
+            os.dup2(os.open(os.devnull, os.O_WRONLY), stream.fileno())
+
     def say(text, end="\n"):
         # Notes, sources and error messages hold what anyone wrote: nothing in them reaches
         # the terminal as a control or an invisible character.
         text = "".join(c if c.isprintable() or c == "\n" else c.encode("unicode_escape").decode() for c in text)
-        print(text, end=end, file=sys.stderr if args.json else sys.stdout, flush=True)
+        put(text, sys.stderr if args.json else sys.stdout, end)
     progress = {"sent": False}      # true from the moment the write is sent until it is refused
     try:
         code, out = run(args, say, progress)
     except (Exception, KeyboardInterrupt) as why:
         if not isinstance(why, (Stop, NoAnswer, KeyboardInterrupt)):
-            why = "an answer of the server is not as the contract says (%r)" % why
+            why = "this client failed, on an answer out of its contract or an error of its own (%r)" % why
         if progress["sent"]:
             say("\nStopped after the write was sent (%s). It is not known whether the line was written: "
                 "read the note before you try again." % (str(why) or "interrupted"))
@@ -585,7 +600,7 @@ def main(argv=None):
             say("\nNot written: %s. Nothing was written." % why)
             code, out = 1, {"outcome": "not_written", "reason": str(why)}
     if args.json:
-        print(json.dumps(out, indent=1))
+        put(json.dumps(out, indent=1), sys.stdout)
     return code
 
 

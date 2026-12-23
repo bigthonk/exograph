@@ -62,8 +62,11 @@ and works for no other category. With neither, the client stops.
 ## When things change under you
 
 - **Cancel.** Anything but `yes`, the end of the input and Ctrl-C at the question write
-  nothing. The vaults are byte for byte as they were. The server may have built its index
-  under `index/`, which is derived and holds no record of you.
+  nothing. The vaults are byte for byte as they were, their logs included. Your words, the
+  title and where you said it are sent only after `yes`, so no file holds them. What the
+  server does keep is under `index/`: its derived index, and in the Rust implementation a
+  file of live activity that says for 24 hours which tools you called and which note you
+  asked about (contract 7.8, row 100). The questions were asked, and that is recorded.
 - **The note changed.** The write carries the checksum of the note you were shown. If someone
   wrote to it meanwhile, the server refuses, the client reads it again, shows what was added
   and asks again. The first `yes` does not count for the changed note, and at a terminal
@@ -72,15 +75,17 @@ and works for no other category. With neither, the client stops.
   a note that went away is not made again without `--title`.
 - **No answer.** If the server ends or hangs at the write (`--timeout`, 60 seconds), the
   client stops it and looks at the note with the second client. It says "written" when the
-  line is there. It says "nothing was written" only when the note is exactly as you were
-  shown it. If the note changed or is gone and the line is not in it, it says it cannot tell.
+  line is there. It says nothing was written to the note only when the note is exactly as
+  you were shown it. If the note changed or is gone and the line is not in it, it says it
+  cannot tell. A server that died in the middle of a write may leave an entry in the
+  vault's log under `.exograph/` with no line in the note; the client does not look there.
 
 ## Exit codes, and `--json`
 
 | Code | Means |
 |---|---|
 | 0 | Written, and read back as you were shown |
-| 1 | Nothing was written: cancelled, refused, or not possible |
+| 1 | The line is not in the note: cancelled, refused, or not possible |
 | 2 | The command line was not understood |
 | 3 | Not settled: the write was sent and could not be confirmed, or what was read back differs from the answer or from what you were shown. Read the note before trying again |
 
@@ -88,8 +93,8 @@ With `--json` the outcome is one JSON object on standard output, and everything 
 shown goes to standard error. `outcome` is `written`, `cancelled`, `not_written` or
 `unknown`. A written line comes with `vault`, `note`, `line`, `line_id`, `write_id`,
 `author` and `text` as the second client read them, `read_back` (who read), `answered`
-(whether the write itself got an answer) and `differs` (empty when all is as shown). The
-others come with a `reason`, and `unknown` with the server's `answer` if there was one.
+(whether the write itself got an answer) and `differs` (empty when all is as shown). `not_written` and `unknown` come with a `reason`, and `unknown` with the server's `answer`
+if there was one.
 
 ## How it works
 
@@ -134,7 +139,7 @@ python3 examples/capture/test_capture.py --binary target/release/exograph       
 python3 examples/capture/test_capture.py --binary rattle/rust/target/release/exograph    # the portable rewrite
 ```
 
-54 tests on copies of `fixture/`. Those that get past the command line run a real server.
+59 tests on copies of `fixture/`. Those that get past the command line run a real server.
 They read the files themselves and use clients of their own, from `eval/mcp.py`: another
 person reads a shared line and cannot read a private one. `flaky_server.py` stands in for
 the program where the server must stop answering, or answer something else than it did.
