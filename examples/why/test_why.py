@@ -53,15 +53,16 @@ class GardenWalk(unittest.TestCase):
                 self.assertIn(value, report)
             if options:
                 self.assertIn("## Explicit citations", report)
-            citations, served = report.split("Served to the writer’s session")
+            before, served = report.split("Served to the writer’s session")
+            citations = before.split("Explicit citations")[1].split("Superseded by")[0]
             self.assertIn("Garden walk", citations)
             self.assertIn("@m1", citations)
             self.assertIn(checksum(demo.SECOND), citations)
             self.assertNotIn(checksum(demo.FIRST), citations)
             self.assertNotIn(checksum(demo.PRIVATE), citations)
             for version in (demo.FIRST, demo.SECOND, demo.PRIVATE):
-                self.assertEqual(served.count(checksum(version)), 1)
-            self.assertEqual(served.count("changed"), 1)
+                row, = [line for line in served.splitlines() if checksum(version) in line]
+                self.assertEqual("changed" in row, version == demo.FIRST)
             self.assertIn("person/alice", served)
 
             bob = self.report("person:bob", *options)
@@ -109,6 +110,8 @@ class Pages(unittest.TestCase):
             [dict(self.read, lines=[dict(self.obs, cut=True)])],
             [dict(self.read, text="different")],
             [self.first, dict(self.read, loc=dict(self.loc, checksum="b"))],
+            [dict(self.first, next=[2, 3]),
+             dict(self.read, loc=dict(self.loc, lines=[2, 2]), lines=[])],
             [self.read, dict(self.links, cut=True)],
             [self.read, dict(self.links, edges=[wrong])],
             [self.read, {"error": {"code": "cursor_expired"}}],
@@ -132,6 +135,25 @@ class Pages(unittest.TestCase):
         self.assertIn("Unknown. No locations returned.", report)
         self.assertIn(r"    - [decision] Check <b>\x1b[31mred", report)
         self.assertNotIn("\x1b", report)
+
+    def test_multiple_titles_and_one_target(self):
+        self.obs["sources"] = [dict(target="Overview", at="p.41", resolved=True),
+                               dict(target="Budget", at="2026-01-01", resolved=True)]
+        edge = {"from": self.at, "kind": "relation", "name": "src",
+                "to": dict(self.loc, note="sources/budget.md")}
+        report = self.inspect(self.read, dict(self.links, edges=[edge]))
+        self.assertIn("Overview p.41", report)
+        self.assertIn("Budget @2026-01-01", report)
+        self.assertIn("Fewer targets than resolved titles", report)
+        self.assertIn("org:sources/budget.md", report)
+
+    def test_anchor_encoding(self):
+        commit = "f" * 40
+        loc = dict(repo="example.test/team/my project", path="src/a#b%\u00a0λ.rs", commit=commit)
+        prefix = "code://example.test/team/my%20project/src/a%23b%25%C2%A0λ.rs#"
+        for name, fragment in [("operator #\t%", "operator%20#%09%25"),
+                               ("L10", "%4C10"), ("L2-L4", "%4C2-L4")]:
+            self.assertEqual(why.location(dict(loc, symbol=name)), prefix + fragment + "@" + commit)
 
     def test_unresolved_and_code(self):
         commit = "a" * 40

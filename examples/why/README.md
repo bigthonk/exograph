@@ -55,7 +55,9 @@ readers who can see the same data.
   unresolved ones, and code anchors with their drift. A stated reason for
   omitting a source appears here too. Resolved source locations come from
   outgoing `src` relations and show current checksums. Their order need
-  not match the titles.
+  not match the titles. If fewer targets than resolved titles come back,
+  the report flags this. Several names can mean one note, and a source
+  can disappear between calls. The tools do not give a snapshot across calls.
 - **Superseded by** gives the replacement locations returned by `read`.
   Use their IDs to inspect them in turn.
 - **Served to the writer’s session** lists outgoing `evidence` locations

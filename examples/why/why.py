@@ -4,6 +4,7 @@ import argparse
 from contextlib import contextmanager
 import hashlib
 from pathlib import Path
+import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "eval"))
@@ -62,10 +63,12 @@ def observation(server, target, line_id):
         if checksum is not None and checksum != loc["checksum"]:
             raise CannotInspect("Incomplete. The note changed between reads.")
         checksum = loc["checksum"]
-        first = loc.get("lines", [1])[0]
-        if first != args.get("lines", [1])[0]:
+        text = body["text"].removesuffix("\n").split("\n")
+        first, last = loc.get("lines", [1, len(text)])
+        start, end = args.get("lines", [1, None])
+        if (first != start or last != first + len(text) - 1
+                or (end is not None and not body["truncated"] and last != end)):
             raise CannotInspect("Incomplete. The returned span skips or repeats lines.")
-        text = body["text"].split("\n")
         for obs in body.get("lines", []):
             at = obs["loc"]
             if at["line_id"] != line_id:
@@ -85,9 +88,11 @@ def observation(server, target, line_id):
             if match is None:
                 raise CannotInspect("Unavailable. No observation has this ID in this note.")
             return match
-        if not body.get("next") or body["next"][0] != loc["lines"][1] + 1:
+        remaining = body.get("next")
+        if (not remaining or remaining[0] != last + 1 or remaining[1] <= last
+                or (end is not None and remaining[1] != end)):
             raise CannotInspect("Incomplete. Missing or inconsistent next span.")
-        args["lines"] = body["next"]
+        args["lines"] = remaining
     raise CannotInspect("Incomplete. Reached the read page limit.")
 
 
@@ -114,6 +119,20 @@ def links(server, loc):
     raise CannotInspect("Incomplete. Reached the links page limit.")
 
 
+def encode(part, symbol=False):
+    """Contract §4.3 and exo_vault/anchor.rs use UTF-8 percent escapes."""
+    out = []
+    for char in part:
+        if char.isspace() or char == "%" or (char == "#" and not symbol):
+            out.extend(f"%{byte:02X}" for byte in char.encode())
+        else:
+            out.append(char)
+    # Disambiguate symbols named like line spans before the parser sees them.
+    if symbol and re.fullmatch(r"L[0-9]+(-L[0-9]+)?", part):
+        out[0] = "%4C"
+    return "".join(out)
+
+
 def location(loc):
     if "note" in loc:
         path = f"{loc['vault']}:{loc['note']}"
@@ -122,11 +141,11 @@ def location(loc):
         return f"{path}  {loc['checksum']}"
     if "commit" not in loc:
         return "Repository  " + loc["repo"]
-    place = "code://" + loc["repo"]
+    place = "code://" + encode(loc["repo"])
     if "path" in loc:
-        place += "/" + loc["path"]
-    if "symbol" in loc:
-        place += "#" + loc["symbol"]
+        place += "/" + encode(loc["path"])
+    if loc.get("symbol"):
+        place += "#" + encode(loc["symbol"], symbol=True)
     elif "lines" in loc:
         first, last = loc["lines"]
         place += f"#L{first}" if first == last else f"#L{first}-L{last}"
@@ -147,13 +166,19 @@ def sections(obs, quote, sources, served):
 
     citations = []
     for source in obs["sources"]:
-        at = " @" + source["at"] if "at" in source else ""
+        at = source.get("at", "")
+        if at:
+            at = (" " if at.startswith("p.") else " @") + at
         state = "" if source["resolved"] else " (unresolved)"
         citations.append(f"src  {source['target']}{at}{state}")
     for anchor in obs["anchors"]:
         citations.append(f"{anchor['anchor']} (drift {anchor['drift']})")
     if "unsourced" in obs:
         citations.append("Marked unsourced  " + obs["unsourced"])
+    resolved = {s["target"] for s in obs["sources"] if s["resolved"]}
+    if len(sources) < len(resolved):
+        citations.append("Fewer targets than resolved titles. Titles may share a target "
+                         "or a target may have become unavailable.")
     citations.extend("Current target  " + location(s) for s in sources)
     yield "Explicit citations", citations or ["None recorded."]
     yield "Superseded by", [location(s) for s in obs.get("superseded_by", [])] or ["None returned."]
