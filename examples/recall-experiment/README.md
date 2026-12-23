@@ -72,44 +72,78 @@ the question. *Bytes* is the mean size of the answer as compact JSON, and *ms* t
 time of a question on a small local root. These are places found by search, with no model
 reading them.
 
+### The held-out set
+
+The 34 questions of [eval/paraphrase](../../eval/paraphrase/), which were written for
+another issue. The client's author had not read them or their notes, except for two
+queries that the set's runner names, "weekly rotation" and "mulberry stipend". Whoever wrote
+[the glossary](holdout/glossary.json) of 60 terms (another session of the same AI model as
+the client's author) was given the notes the caller may read, and neither the questions
+nor the client. The client was finished at `722c2d37d` before the set was run, and nothing
+was changed for the result.
+
+```sh
+python3 examples/recall-experiment/run.py --binary <exograph> --set eval/paraphrase \
+    --caller examples/recall-experiment/holdout \
+    --glossary examples/recall-experiment/holdout/glossary.json --each
+```
+
+| class | way | first | top five | wrong first | false answer | abstained | calls | bytes | ms |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| synonym | words | 2/6 | 2/6 | 1 | 0 | 3 | 1.0 | 276 | 0.27 |
+| synonym | literal | 0/6 | 0/6 | 0 | 0 | 6 | 1.0 | 68 | 0.16 |
+| synonym | aliases | 3/6 | 3/6 | 1 | 0 | 2 | 1.5 | 418 | 0.45 |
+| acronym | words | 3/6 | 4/6 | 2 | 0 | 1 | 1.0 | 380 | 0.32 |
+| acronym | literal | 0/6 | 0/6 | 0 | 0 | 6 | 1.0 | 68 | 0.19 |
+| acronym | aliases | 6/6 | 6/6 | 0 | 0 | 0 | 2.0 | 614 | 0.65 |
+| rename | words | 4/6 | 5/6 | 2 | 0 | 0 | 1.0 | 363 | 0.28 |
+| rename | literal | 0/6 | 0/6 | 2 | 0 | 4 | 1.0 | 128 | 0.18 |
+| rename | aliases | 4/6 | 6/6 | 2 | 0 | 0 | 2.3 | 651 | 0.59 |
+| exact | words | 6/6 | 6/6 | 0 | 0 | 0 | 1.0 | 248 | 0.25 |
+| exact | literal | 6/6 | 6/6 | 0 | 0 | 0 | 1.0 | 248 | 0.20 |
+| exact | aliases | 6/6 | 6/6 | 0 | 0 | 0 | 1.0 | 298 | 0.29 |
+| distractor | words | 4/6 | 5/6 | 2 | 0 | 0 | 1.0 | 462 | 0.27 |
+| distractor | literal | 4/6 | 5/6 | 2 | 0 | 0 | 1.0 | 309 | 0.20 |
+| distractor | aliases | 4/6 | 5/6 | 2 | 0 | 0 | 1.0 | 518 | 0.31 |
+| unavailable | words | - | - | 0 | 2 | 2 | 1.0 | 226 | 0.30 |
+| unavailable | literal | - | - | 0 | 0 | 4 | 1.0 | 68 | 0.19 |
+| unavailable | aliases | - | - | 0 | 2 | 2 | 1.0 | 281 | 0.33 |
+| all | words | 19/30 | 22/30 | 7 | 2 | 6 | 1.0 | 332 | 0.28 |
+| all | literal | 10/30 | 11/30 | 4 | 0 | 20 | 1.0 | 153 | 0.19 |
+| all | aliases | 23/30 | 26/30 | 5 | 2 | 4 | 1.5 | 474 | 0.35 |
+
+The pinned line is among the first five for 26 of 30 questions, and for 22 without the
+glossary. Five questions of 34 have another outcome or rank
+([all of them](holdout/results.tsv)): four go from the wrong line or none to the right
+line first, and one finds the right line second. The four that no search here finds:
+
+- **"weekly rotation" still misses.** The glossary leads to the on-call rota from "on call
+  schedule" and "pager duty". Its author did not think of this one.
+- "expense receipts" and "delete customer records" are close to terms that are there,
+  "expenses", "receipt" and "delete customer data". A term matches as it is written.
+- "current beta seats" has no term in it, and finds other lines.
+
+Both questions that found something for no answer still do, and no others were added. The
+set pins no outdated lines; what its own runner calls `wrong-current` is *wrong first*.
+
 ### The practice set
 
-The 27 questions in [practice/](practice/), with the glossary beside them. The same hand
-wrote the questions, the notes and the glossary, so this shows what the client does and
-**not** how much it would help you. [results.tsv](practice/results.tsv) has every question.
+The 27 questions in [practice/](practice/), with [glossary.json](glossary.json). The same
+hand wrote the questions, the notes and the glossary, so this shows what the client does
+and **not** how much it would help you. [results.tsv](practice/results.tsv) has every
+question.
 
 | class | way | first | top five | outdated first | wrong first | false answer | abstained | calls | bytes | ms |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| exact | words | 5/5 | 5/5 | - | 0 | 0 | 0 | 1.0 | 432 | 0.25 |
-| exact | literal | 3/5 | 3/5 | - | 0 | 0 | 2 | 1.0 | 228 | 0.18 |
-| exact | aliases | 5/5 | 5/5 | - | 0 | 0 | 0 | 1.4 | 649 | 0.27 |
-| renamed | words | 1/5 | 4/5 | 2/3 | 1 | 0 | 1 | 1.0 | 762 | 0.32 |
-| renamed | literal | 0/5 | 0/5 | 0/3 | 0 | 0 | 5 | 1.0 | 81 | 0.19 |
-| renamed | aliases | 2/5 | 5/5 | 2/3 | 1 | 0 | 0 | 1.8 | 956 | 0.64 |
-| synonym | words | 0/3 | 0/3 | - | 1 | 0 | 2 | 1.0 | 163 | 0.28 |
-| synonym | literal | 0/3 | 0/3 | - | 0 | 0 | 3 | 1.0 | 81 | 0.19 |
-| synonym | aliases | 2/3 | 3/3 | - | 1 | 0 | 0 | 2.0 | 619 | 0.63 |
-| acronym | words | 1/3 | 1/3 | - | 0 | 0 | 2 | 1.0 | 176 | 0.28 |
-| acronym | literal | 0/3 | 0/3 | - | 0 | 0 | 3 | 1.0 | 81 | 0.17 |
-| acronym | aliases | 3/3 | 3/3 | - | 0 | 0 | 0 | 2.0 | 542 | 0.62 |
-| ambiguous | words | 1/4 | 1/4 | - | 1 | 0 | 2 | 1.0 | 460 | 0.24 |
-| ambiguous | literal | 0/4 | 0/4 | - | 1 | 0 | 3 | 1.0 | 389 | 0.17 |
-| ambiguous | aliases | 2/4 | 3/4 | - | 2 | 0 | 0 | 2.5 | 1288 | 0.74 |
-| unlisted | words | 0/2 | 0/2 | - | 0 | 0 | 2 | 1.0 | 81 | 0.27 |
-| unlisted | literal | 0/2 | 0/2 | - | 0 | 0 | 2 | 1.0 | 81 | 0.17 |
-| unlisted | aliases | 0/2 | 0/2 | - | 0 | 0 | 2 | 1.0 | 129 | 0.29 |
-| unavailable | words | - | - | - | 0 | 2 | 3 | 1.0 | 477 | 0.28 |
-| unavailable | literal | - | - | - | 0 | 0 | 5 | 1.0 | 81 | 0.18 |
-| unavailable | aliases | - | - | - | 0 | 3 | 2 | 1.6 | 651 | 0.61 |
-| all | words | 8/22 | 11/22 | 2/3 | 3 | 2 | 12 | 1.0 | 421 | 0.28 |
-| all | literal | 3/22 | 3/22 | 0/3 | 1 | 0 | 23 | 1.0 | 154 | 0.18 |
-| all | aliases | 14/22 | 19/22 | 2/3 | 4 | 3 | 4 | 1.8 | 747 | 0.62 |
+| all | words | 8/22 | 11/22 | 2/3 | 3 | 2 | 12 | 1.0 | 421 | 0.31 |
+| all | literal | 3/22 | 3/22 | 0/3 | 1 | 0 | 23 | 1.0 | 154 | 0.20 |
+| all | aliases | 14/22 | 19/22 | 2/3 | 4 | 3 | 4 | 1.8 | 747 | 0.69 |
 
 What the glossary did not mend, or made worse:
 
-- "who owns Kestrel" and "when does Kestrel go live" still find the old line first. More
-  of the words asked are in it. The line that replaced it is second, and `superseded_by` on the
-  old one names it; preferring that is another matter than wording
+- "who owns Kestrel" and "when does Kestrel go live" still find the old line first:
+  the words asked are the old ones. The line that replaced it is second, and
+  `superseded_by` on the old one names it; preferring that is another matter than wording
   ([contract 4.4](../../docs/CONTRACT.md)).
 - `mercury` is a project's old name and also a metal. Five lines about the metal match in
   full and fill the answer; the project is not looked for. `not_searched` says so.
@@ -124,3 +158,19 @@ same call and gives the same answer; the full matches of the words asked keep th
 places; every search looked in exactly the vaults that `caller.json` says the caller may
 read; and the answers are the same after the index is rebuilt, and again after the vaults
 that the caller may not read are deleted.
+
+## What follows from it
+
+Not a new service, and no change to the default search. On the held-out set a glossary
+written in advance found four more answers in thirty, for half again as many searches and
+1.4 times the bytes. It did nothing for a line that is out of date, and it can turn
+"nothing found" into a line that does not answer (one practice question). The names of
+projects and the acronyms are where it helped, and those are pairs a team knows. Everyday
+synonyms mostly are not: the question this began with is still missed.
+
+An assistant can also ask a second time in its own words, with no glossary at all. That
+was not measured here, and would be the thing to compare with before building any of this
+into a client.
+
+The sets are small and invented, and no model read the answers. Times are of roots of
+fewer than ten notes.

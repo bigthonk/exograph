@@ -294,14 +294,21 @@ class Practice(unittest.TestCase):
         if not BINARY:
             self.skipTest("needs --binary")
 
-    def test_every_question_is_found_and_missed_as_written_down(self):
-        """practice/results.tsv, so that no miss goes away or appears unseen."""
-        folder = os.path.join(run.HERE, "practice")
-        rows, _ = run.run(BINARY, folder,
-                          recall.load_glossary(os.path.join(run.HERE, "glossary.json")))
-        written = run.table(folder, "results.tsv")
+    def check_results(self, folder, results, words):
+        rows, _ = run.run(BINARY, folder, recall.load_glossary(words), results)
+        written = run.table(results, "results.tsv")
         self.assertEqual({r["id"]: {way: run.verdict(r[way]) for way in run.WAYS} for r in rows},
                          {i: {way: r[way] for way in run.WAYS} for i, r in written.items()})
+
+    def test_every_question_is_found_and_missed_as_written_down(self):
+        """results.tsv, so that no miss goes away or appears unseen."""
+        practice = os.path.join(run.HERE, "practice")
+        self.check_results(practice, practice, os.path.join(run.HERE, "glossary.json"))
+
+    def test_the_held_out_set(self):
+        holdout = os.path.join(run.HERE, "holdout")
+        self.check_results(os.path.join(run.HERE, "../../eval/paraphrase"), holdout,
+                           os.path.join(holdout, "glossary.json"))
 
     def test_the_command(self):
         def client(root, *more):

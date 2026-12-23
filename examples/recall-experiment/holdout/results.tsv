@@ -1,0 +1,35 @@
+id	words	literal	aliases
+01	wrong first	abstained	wrong first
+02	abstained	abstained	abstained
+03	right	abstained	right
+04	abstained	abstained	right
+05	abstained	abstained	abstained
+06	right	abstained	right
+07	wrong first #3	abstained	right
+08	right	abstained	right
+09	right	abstained	right
+10	wrong first	abstained	right
+11	right	abstained	right
+12	abstained	abstained	right
+13	right	abstained	right
+14	wrong first	wrong first	wrong first #2
+15	right	abstained	right
+16	right	abstained	right
+17	wrong first #2	wrong first	wrong first #2
+18	right	abstained	right
+19	right	right	right
+20	right	right	right
+21	right	right	right
+22	right	right	right
+23	right	right	right
+24	right	right	right
+25	right	right	right
+26	wrong first #2	wrong first #2	wrong first #2
+27	right	right	right
+28	right	right	right
+29	wrong first	wrong first	wrong first
+30	right	right	right
+31	abstained	abstained	abstained
+32	false answer	abstained	false answer
+33	abstained	abstained	abstained
+34	false answer	abstained	false answer
