@@ -493,10 +493,10 @@ class Trust(unittest.TestCase):
                 return False, {"error": {"code": "ambiguous", "message": "", "candidates": [
                     {**loc, "note": "b.md"}, {**loc, "checksum": now}]}}
         now = "old"
-        self.assertEqual(ca.Reader(Ambiguous()).named("A", [loc]), loc)
+        self.assertEqual(ca.Reader(Ambiguous()).named("a.md", [loc]), loc)
         now = "new"
         with self.assertRaises(ca.Moved):
-            ca.Reader(Ambiguous()).named("A", [loc])
+            ca.Reader(Ambiguous()).named("a.md", [loc])
 
     def test_a_place_without_a_marker_is_refused(self):
         def change(tool, args, body):   # the note, its checksum and all that names it agree
@@ -569,7 +569,7 @@ class Trust(unittest.TestCase):
                 (front('title: "a\\x41"'), None), (front("title: 'a"), None), (front("title: 'Sam''s"), None), (front("title:\u00a0a"), None), (front("title: a\u00a0b"), None), (front("title: a\x01b"), None),
                 (front("title: a\r\r"), None), (front("title: ' '"), None),
                 ("\ufeff---\r\ntitle: a\r\n---\r\n", "a"), ("---\ntitle: a\n...\n", "a"),
-                ("---\ntitle: a\n# b\n", "b"), ("text\n   ## Two  words\n# b", "Two words"),
+                ("---\ntitle: a\n# b\n", "b"), ("text\n   ## Two  words\n# b", "Two  words"),
                 ("#tag\n#\n# #\n    # code\n# Real", "Real"), ("```\n# in a fence\n```\n# Real", None),
                 ("# Ports ##", "Ports"), ("# C#", "C#"), ("# ##\n# b", "b"), ("#\u00a0a\n# b", None),
                 ("a\u00a0b\n# c", "c"), ("text", "file"), ("", "file")):
@@ -617,8 +617,35 @@ class Trust(unittest.TestCase):
                         hit["by"] = {"actor": "agent:scout", "kind": "ai"}
         self.assert_refused("owner-fiat", by_another)
 
+    def test_links_that_name_another_author_are_refused(self):
+        def change(tool, args, body):
+            if tool == "links":
+                for edge in body["edges"]:
+                    if edge["name"] == "endorses":
+                        edge["by"] = {"actor": "agent:scout", "kind": "ai"}
+        self.assert_refused("endorsed-inference", change)
+
+    def test_a_later_search_that_tells_otherwise_is_refused(self):
+        def change(tool, args, body):
+            if tool == "search" and "path" in args:
+                hit = Replay(RESPONSES).call("search", {
+                    "query": case["query"], "scope": ["notes"], "limit": ca.PAGE, "verbosity": "detailed"})[1]["hits"]
+                hit = next(x for x in hit if "line" in x)
+                hit["line"]["provenance"] = "hunch"
+                hit.pop("matched", None)
+                body["hits"].append(hit)
+        case = CASES["words-in-the-title"]
+        self.assert_refused("words-in-the-title", change)
+
+    def test_a_source_is_named_only_by_its_exact_path_or_title(self):
+        def other_case(tool, args, body):   # `read` finds it by a title in another case
+            if tool == "read" and args.get("lines") == [1, 100] and args["note"].startswith("sources/"):
+                body["text"] = body["text"].replace("title: House vote", "title: HOUSE vote")
+        answer = ask(CASES["two-sources"], Changed(other_case))
+        self.assertEqual([bool(x["file"]) for x in answer["current"][0]["sources"]], [True, False])
+
     def test_control_characters_separate_words(self):
-        self.assertEqual(ca.words_of(" Ferry\x01leaves\x00\x85at\u2003NINE\x7f"), ["ferry", "leaves", "at", "nine"])
+        self.assertEqual(ca.words_of(" Ferry\x01leaves\x00\x85at\u2003NINE\x7f"), ["Ferry", "leaves", "at", "NINE"])
 
         class Renamed:   # the server is asked as before, and answers for the words
             def call(self, tool, args):

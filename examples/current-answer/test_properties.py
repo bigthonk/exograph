@@ -47,9 +47,20 @@ class Line:
         return "org:%s#^%s" % (self.note, self.id)
 
 
+def plain(text):
+    """`text` without case, for the letters used here."""
+    return text.translate({0x17f: "s", 0x212a: "k", 0xfb05: 0xfb06}).lower()
+
+
 def holds(word, text):
-    """Whether `text` holds `word`, whatever the case. `re` folds case with tables of its own."""
-    return re.search(re.escape(word), text, re.IGNORECASE) is not None
+    return plain(word) in plain(text)
+
+
+def indexed(word, text):
+    """Whether the full-text index, which knows only the starts of whole words, has `word`."""
+    def tokens(text):
+        return re.findall(r"[^\W_]+", text.lower().replace("\u017f", "s"))
+    return all(any(x.startswith(part) for x in tokens(text)) for part in tokens(word))
 
 
 class Model:
@@ -92,10 +103,15 @@ class Model:
         for note, rows in self.notes.items():
             title = self.titles[note]
             everywhere = all(holds(word, title) or any(holds(word, x.text) for x in rows) for word in words)
+            everywhere &= all(indexed(word, "\n".join([title] + [x.text for x in rows])) for word in words)
             if args.get("path", note) != note:
                 continue
-            if "as_of" not in args and all(holds(word, title) for word in words):
-                hits.append({"loc": {"vault": "org", "note": note, "checksum": self.checksums[note]}})
+            itself = {"loc": {"vault": "org", "note": note, "checksum": self.checksums[note]}}
+            named = sum(holds(word, title) for word in words)
+            if "as_of" not in args and everywhere and named == len(words):
+                hits.append(itself)
+            if "as_of" not in args and 2 * named >= len(words):
+                partial.append({**itself, "matched": named})
             for at, line in enumerate(rows, 1):
                 valid, held = self.valid(line), sum(holds(word, line.text) for word in words)
                 if "as_of" in args and not (valid and valid["from"] <= args["as_of"] < valid.get("to", "9")):
@@ -105,7 +121,7 @@ class Model:
                        "superseded_by": [self.loc(x) for x in self.into(line, "supersedes")]}
                 if held and everywhere:
                     hits.append(hit)
-                if 2 * held >= len(words):
+                if 2 * held >= len(words) and any(indexed(word, line.text) for word in words):
                     partial.append({**hit, "matched": held})
         if not hits and partial:
             return {"hits": partial, "more": False, "vaults": ["org"], "match": "partial", "words": len(words)}
@@ -136,8 +152,8 @@ class Model:
         pairs = [(line, t) for t in line.targets] + [
             (x, line) for x in self.lines if line in x.targets]
         return {"more": False, "vaults": ["org"], "edges": [
-            {"name": POINTS[a.category], "from": self.loc(a, at), "to": self.loc(b)}
-            for a, b in pairs for at in self.places(a)]}
+            {"name": POINTS[a.category], "from": self.loc(a, at), "to": self.loc(b),
+             "by": {"actor": a.kind, "kind": a.kind}} for a, b in pairs for at in self.places(a)]}
 
 
 def day(rng):
@@ -518,6 +534,50 @@ class Properties(unittest.TestCase):
             ten = Line("fact", word + " ten", "inferred", "ai", "2026-12-01", None, [])
             for query in ("stop", word):
                 self.assertEqual(ask([nine, ten], query)["state"], "disputed")
+
+    def test_the_server_is_asked_in_the_words_of_the_query(self):
+        """Its index does not know every pair of letters that its own comparison takes as one."""
+        class Named(Model):
+            titles = {"n.md": "\ufb05op", "m.md": "m"}
+        nine = Line("fact", "apple nine", "stated", "ai", "2026-12-01", None, [])
+        ten = Line("fact", "apple \ufb05op ten", "stated", "ai", "2026-12-02", None, [])
+        answer = ca.current_answer(Named([nine, ten]), "apple \ufb05op", ON, waits=())
+        self.assertEqual((answer["state"], len(answer["current"])), ("disputed", 2))
+
+    def test_a_replacement_not_yet_among_the_links_is_not_missed(self):
+        """The server reads files as they are, and links as they were indexed."""
+        nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
+        noon = Line("supersedes", "pear", "stated", "ai", "2026-12-02", None, [nine])
+
+        class Behind(Model):
+            def observation(self, at, line):
+                return {**super().observation(at, line), "superseded_by": []}
+
+            def links(self, args):
+                if args["line_id"] == noon.id:
+                    raise KeyError(args["line_id"])
+                return {**super().links(args), "edges": []}
+        client = Written(Behind([nine, noon]), None, 10 ** 6)
+        with self.assertRaises(ca.Moved):
+            ca.current_answer(client, "apple", ON, waits=())
+
+    def test_a_later_search_must_tell_the_same_of_a_line_read_before(self):
+        old = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
+        noon = Line("supersedes", "noon", "stated", "ai", "2026-12-02", None, [old])
+        beside = Line("reason", "apple", "inferred", "ai", "2026-12-01", None, [], note="m.md")
+
+        class Other(Model):
+            """The search for the title of n.md finds the replacement too, and calls it a guess."""
+            def search(self, args):
+                body = super().search(args)
+                for hit in body["hits"] if args["query"] == "n" else []:
+                    if hit["loc"].get("line_id") == noon.id:
+                        hit["line"]["provenance"] = "inferred"
+                return body
+        lines = [old, noon, beside]
+        self.assertEqual(ask(lines)["state"], "current")
+        with self.assertRaises(ca.Moved):
+            ca.current_answer(Other(lines), "apple", ON, waits=())
 
     def test_the_order_of_a_receipt_does_not_depend_on_copies(self):
         guess = Line("fact", "apple", "inferred", "ai", "2026-12-01", None, [])

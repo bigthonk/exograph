@@ -119,7 +119,7 @@ def title_in(text, whole, name):
         found = re.match(r"\s{0,3}#{1,6}[ \t]+(.*?)[ \t]*$", row)
         heading = found and re.sub(r"(?:^|[ \t]+)#+$", "", found[1])   # hashes may close it
         if heading:
-            return " ".join(heading.split())
+            return heading
     return name if whole else None
 
 
@@ -142,7 +142,7 @@ def fold(text):
 
 def words_of(query):
     """The words of a query, which whitespace and control characters separate (contract 3.1)."""
-    return fold("".join(" " if unicodedata.category(c) == "Cc" else c for c in query)).split()
+    return "".join(" " if unicodedata.category(c) == "Cc" else c for c in query).split()
 
 
 def key_of(loc):
@@ -215,6 +215,7 @@ class Line:
 
     def __init__(self, obs, quote, edges):
         self.obs = obs
+        self.told_by = [(key_of(e["from"]), e["by"]) for e in edges if "by" in e and "line_id" in e["from"]]
         self.quote = quote
         self.key = key_of(obs["loc"])
         self.source_notes = []
@@ -269,6 +270,7 @@ class Reader:
         self.replaced_in_search = {}
         self.told = {}
         self.words_in_titles = {}
+        self.written_titles = {}
         self.full = False
         self.vaults = None
 
@@ -322,6 +324,7 @@ class Reader:
                 key, line = key_of(hit["loc"]), hit["line"]
                 by = {key_of(loc) for loc in hit.get("superseded_by") or []}
                 if (self.replaced_in_search.setdefault(key, by) != by
+                        or key in self.lines and said(self.lines[key].obs) != said(line)
                         or said(self.told.setdefault(key, line)) != said(line)
                         or hit["by"] != {k: line["author"][k] for k in hit["by"]}):
                     raise Moved(key)
@@ -429,9 +432,12 @@ class Reader:
                 for pointer in o["pointers"]:
                     same_id = by_id.get((o["loc"]["vault"], pointer["line_id"]), [])
                     for line in same_id if pointer["resolved"] else []:
-                        if (key_of(o["loc"]) not in map(key_of, line.into[pointer["type"]])
-                                and self.named(pointer["target"], [line.obs["loc"]])):
-                            raise Moved(line.key)
+                        if key_of(o["loc"]) not in map(key_of, line.into[pointer["type"]]):
+                            self.line(o["loc"])   # its own links say whether another note's line is meant
+        for line in self.lines.values():
+            for key, by in line.told_by:
+                if key in self.lines and by != {k: self.lines[key].obs["author"][k] for k in by}:
+                    raise Moved(key)
         for key, line in self.lines.items():
             for ends, back in (("replaces", "replaced_by"), ("contradicts", "contradicted_by"),
                                ("endorses", "endorsed_by")):
@@ -447,16 +453,13 @@ class Reader:
         """The note's title, without case."""
         if note_of(loc) in self.titles:
             return self.titles[note_of(loc)]
-        target = {"vault": loc["vault"], "note": loc["note"], "lines": [1, 100]}
-        body = self.known("read", target)
-        stem = loc["note"].rsplit("/", 1)[-1].removesuffix(".md")
-        title = title_in(body["text"], body["loc"]["lines"][1] < 100, stem)
+        title = self.written_title(loc)
         # The server must know the note by it, and find it in the title: it also knows a note
         # by its path and its file name.
-        if (body.get("cut") or body["truncated"] or not title or len(title.split()) > 64
+        if (not title or len(title.split()) > 64
                 or not self.named(title, [loc]) or not self.in_title(loc, title)):
             self.full = True   # another note could have the same name
-            title = title or stem
+            title = title or loc["note"].rsplit("/", 1)[-1].removesuffix(".md")
         self.titles[note_of(loc)] = fold(title)
         return self.titles[note_of(loc)]
 
@@ -467,7 +470,20 @@ class Reader:
             self.same(loc)
         found = {note_of(x) for x in ([body["loc"]] if ok else body["error"].get("candidates", []))}
         named = [loc for loc in locs if note_of(loc) in found]
-        return named[0] if len(named) == 1 else None
+        # `read` also takes a title in another case, and a citation or a pointer does not
+        exact = len(named) == 1 and (name in (named[0]["note"], named[0]["note"].removesuffix(".md"))
+                                     or name == self.written_title(named[0]))
+        return named[0] if exact else None
+
+    def written_title(self, loc):
+        """The title as the first lines of the note give it, or None if they do not settle it."""
+        if note_of(loc) not in self.written_titles:
+            body = self.known("read", {"vault": loc["vault"], "note": loc["note"], "lines": [1, 100]})
+            stem = loc["note"].rsplit("/", 1)[-1].removesuffix(".md")
+            self.written_titles[note_of(loc)] = (
+                None if body.get("cut") or body["truncated"]
+                else title_in(body["text"], body["loc"]["lines"][1] < 100, stem))
+        return self.written_titles[note_of(loc)]
 
     def matches(self, hit, words):
         """True for an observation line that, with its note's title, holds every word. The
@@ -479,7 +495,7 @@ class Reader:
             line = self.line(hit["loc"])
             text = line.quote if line else ""
         folded = fold(text)
-        missing = [w for w in words if w not in folded]
+        missing = [w for w in words if fold(w) not in folded]
         if missing and any(unicodedata.category(x) == "Cn" for x in text + "".join(missing)):
             self.full = True   # a letter newer than this Python, whose other case it does not know
         return all(self.in_title(hit["loc"], w) for w in missing)
@@ -745,8 +761,8 @@ class Answer:
             line = self.reader.lines[receipt["id"]]
             if self.void(line):
                 receipt["ended"] = {"how": "to be withdrawn", "on": min(self.confirmed_days(line))}
+        self.reader.check_ends()   # which can read more
         self.reader.check_whole()
-        self.reader.check_ends()
         leads = [h["loc"] for h in self.leads]
         state, reason = self.state()   # last: a receipt can read more, and find the reading cut short
         if reason in ("incomplete", "no_vault"):   # nothing is known to hold, so nothing is listed as if it did
