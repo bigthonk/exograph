@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""#377. Which files in an existing folder would become searchable under sources/?
+
+Run after cargo build --bin exograph --example import. Python standard library only.
+"""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+IMPORT = ROOT / "examples/import"
+BINARY = ROOT / "target/debug/exograph"
+
+
+def snapshot(root):
+    """Include directories, link targets and metadata to catch even temporary writes."""
+    result = {}
+    for path in [root, *root.rglob("*")]:
+        stat = path.lstat()
+        if path.is_symlink():
+            data = os.readlink(path)
+        elif path.is_file():
+            data = hashlib.sha256(path.read_bytes()).digest()
+        else:
+            data = None
+        result[path] = (stat.st_ino, stat.st_mode, stat.st_mtime_ns, stat.st_ctime_ns, data)
+    return result
+
+
+class Inventory(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name).resolve()
+        fixture = self.base / "fixture"
+        subprocess.run([sys.executable, IMPORT / "fixture.py", fixture], check=True)
+        self.source = fixture / "collection"
+        self.vault = fixture / "vault"
+
+    def plan(self):
+        cmd = [IMPORT / "plan", self.source, self.vault, "notes"]
+        before = snapshot(self.base)
+        run = subprocess.run(cmd, check=True, capture_output=True)
+        self.assertEqual(run.stderr, b"")
+        self.assertEqual(run.stdout, subprocess.check_output(cmd))
+        self.assertEqual(before, snapshot(self.base))
+        for private in (b"canary", b"Field trip", b"New version", b"Old version"):
+            self.assertNotIn(private, run.stdout)
+        return json.loads(run.stdout)
+
+    def test_inventory(self):
+        plan = self.plan()
+        self.assertEqual(plan["version"], 1)
+        self.assertEqual(plan["subtree"], "sources/notes")
+        self.assertEqual({f["source"]: f["status"] for f in plan["files"]}, {
+            ".visible.md": "copy", "field/東京.md": "copy", "return.md": "copy",
+            "new.md": "changed", "same.md": "identical", "route.md": "case_collision",
+        })
+        self.assertEqual({f["source"]: f["reason"] for f in plan["ignored"]}, {
+            ".cache": "hidden_directory", "alias": "symlink", "shortcut.md": "symlink",
+            "draft.MD": "not_markdown", "map.png": "not_markdown",
+        })
+        self.assertEqual(plan["ambiguous_titles"], [
+            ["local.md", "sources/notes/field/東京.md", "sources/notes/return.md"],
+            ["sources/notes/Route.md", "sources/notes/route.md"],
+        ])
+        self.assertEqual(plan, json.loads((IMPORT / "sample.json").read_bytes()))
+
+    def test_against_loader(self):
+        # Include both sides of the loader's size limit and a lossy UTF-8 note.
+        for size in (8388608, 8388609):
+            (self.source / f"{size}.md").write_bytes(b"x" * size)
+        (self.source / "bytes.md").write_bytes(b"\xff\n")
+        plan = self.plan()
+        # Copy *everything*, independently of the planner, into a disposable root.
+        root = self.base / "root"
+        shutil.copytree(self.source, root / "vaults/person/alex/sources/notes", symlinks=True)
+        (root / "exograph.toml").write_text(
+            'schema = 2\norganisation = "alex"\n[people.alex]\n', encoding="utf-8"
+        )
+        expected = {}
+        for f in plan["files"]:
+            self.assertEqual(f["destination"], "sources/notes/" + f["source"])
+            self.assertEqual(f["size"], (self.source / f["source"]).stat().st_size)
+            expected[f["destination"]] = f["sha256"]
+        for _ in range(2):
+            subprocess.run([BINARY, "sync", "--root", root, "--no-fetch"],
+                           check=True, stdout=subprocess.DEVNULL)
+            db = sqlite3.connect(root / "index/catalog-v1.sqlite")
+            try:
+                rows = db.execute("SELECT path, lower(hex(checksum)) FROM note WHERE layer='source'")
+                self.assertEqual(dict(rows), expected)
+                hits = db.execute("SELECT path FROM note JOIN note_text ON note.id=note_text.rowid "
+                                  "WHERE note_text MATCH 'orchard'")
+                self.assertEqual(list(hits), [("sources/notes/field/東京.md",)])
+            finally:
+                db.close()
+            shutil.rmtree(root / "index")
+
+
+if __name__ == "__main__":
+    unittest.main()
