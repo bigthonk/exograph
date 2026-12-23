@@ -37,6 +37,7 @@ LINE = ("- [decision] Peregrine exports go through the blue queue #stated "
         "2026-12-09) (2026-11-30)")
 PRIVATE_NOTE = FIXTURE / "vaults/person/alice" / NOTE
 TEAM_NOTE = FIXTURE / "vaults" / TEAM / NOTE
+TEAM_LINE = "814d2623c7f0"  # the one line of the team's Peregrine note
 
 
 def crossing(shown):
@@ -86,8 +87,7 @@ class PrivateSource(Root):
             "id": "fe6f4814", "actor": "person:alice", "chain": ["person:alice"],
             "owners": {}, "kind": "human", "identity_trust": "local", "origin": "record",
             "harness": "share-preview 1", "harness_trust": "client-reported"})
-        self.assertEqual(shown.destination, {"vault": TEAM, "note": NOTE, "exists": True,
-                                             "title": "Peregrine"})
+        self.assertEqual(shown.destination, {"vault": TEAM, "note": NOTE})
 
     def test_nothing_else_of_the_private_vault_crosses(self):
         sent = crossing(preview(FIXTURE, DRAFT))
@@ -117,7 +117,7 @@ class PrivateSource(Root):
         self.edit("vaults/person/alice/" + NOTE, "Cara has not agreed", "Bob has agreed")
         (self.root / "vaults/person/alice/sources/calls/planning-2026-11-30.md").unlink()
         changed = preview(self.root, dataclasses.replace(DRAFT, line=P.line_id(new)))
-        self.assertEqual(changed.selected["title"], "Something else")
+        self.assertEqual(changed.selected["line_id"], P.line_id(new))
         self.assertEqual(crossing(changed), crossing(preview(FIXTURE, DRAFT)))
 
 
@@ -142,37 +142,70 @@ class HiddenLink(Root):
         for link in ("[[Vendor renewal|the contract]]", "[[Vendor renewal#Terms]]",
                      "[[people/vendor-renewal]]", "[[people/vendor-renewal.md]]",
                      "[[vendor-renewal]]", "[[Planning call 2026-11-30]]",
-                     f"[[Peregrine#^{BLUE}]]", "[[#^" + BLUE + "]]", "[[ ]]"):
+                     f"[[Peregrine#^{BLUE}]]", f"[[projects/peregrine#^{BLUE}]]",
+                     "[[#^" + BLUE + "]]", "[[ ]]"):
             shown = with_text("See " + link)
             self.assertEqual((shown.ok, shown.request), (False, None), link)
             self.assertEqual(shown.links, [{"link": link, "opens": None}])
 
-    def test_a_link_the_team_can_open_is_shown_with_what_it_opens(self):
+    def test_a_link_the_preview_cannot_be_sure_of_is_blocked(self):
+        # The server would resolve each of these in the team vault: by title, by file
+        # name, past a heading, past `./`. Which note it then means depends on every
+        # other note of the vault, so the preview does not say.
+        for link in ("[[Runbook]]", "[[Peregrine]]", "[[peregrine]]", "[[./runbook.md]]",
+                     "[[/runbook.md]]", "[[runbook#Observations]]", "[[Runbook#Observations]]",
+                     f"[[Peregrine#^{TEAM_LINE}]]", f"[[projects/peregrine#^{TEAM_LINE.upper()}]]",
+                     "[[RUNBOOK.md]]"):
+            shown = with_text("See " + link)
+            self.assertEqual((shown.ok, shown.request), (False, None), link)
+            self.assertEqual(shown.links, [{"link": link, "opens": None}])
         shown = preview(FIXTURE, dataclasses.replace(DRAFT, line=RUNBOOK))
+        self.assertEqual((shown.ok, shown.links), (False, [{"link": "[[Runbook]]", "opens": None}]))
+
+    def test_a_link_the_team_can_open_is_shown_with_what_it_opens(self):
+        shown = preview(FIXTURE, dataclasses.replace(
+            DRAFT, line=RUNBOOK, text="Queue changes follow the steps in [[runbook]]"))
         self.assertEqual(shown.blocks, [])
-        self.assertEqual(shown.links, [{"link": "[[Runbook]]", "opens": "runbook.md"}])
-        self.assertIn("[[Runbook]] opens team/platform · runbook.md", P.render(shown))
-        team_line = P.observations(TEAM_NOTE.read_text())[0][1]
-        for link, opens in ((f"[[Peregrine#^{P.line_id(team_line)}]]", NOTE),
+        self.assertEqual(shown.links, [{"link": "[[runbook]]", "opens": "runbook.md"}])
+        self.assertIn("[[runbook]] opens team/platform · runbook.md", P.render(shown))
+        for link, opens in ((f"[[projects/peregrine#^{TEAM_LINE}]]", NOTE),
+                            (f"[[projects/peregrine.md#^{TEAM_LINE}|that line]]", NOTE),
                             ("[[projects/peregrine]]", NOTE), ("[[runbook.md]]", "runbook.md"),
-                            ("[[runbook|the steps]]", "runbook.md"),
-                            ("[[Runbook#Observations]]", "runbook.md")):
+                            ("[[ runbook |the steps]]", "runbook.md")):
             shown = with_text("See " + link)
             self.assertEqual((shown.blocks, shown.links), ([], [{"link": link, "opens": opens}]))
 
-    def test_a_private_note_of_the_same_title_is_not_what_the_team_opens(self):
-        # Alice's own Peregrine note and the team's share a title. The link opens the
+    def test_a_private_note_at_the_same_path_is_not_what_the_team_opens(self):
+        # Alice's own Peregrine note and the team's share a path. The link opens the
         # team's, and a pointer to a line only her note holds opens nothing.
-        self.assertEqual(with_text("See [[Peregrine]]").links,
-                         [{"link": "[[Peregrine]]", "opens": NOTE}])
-        self.assertFalse(with_text(f"See [[Peregrine#^{GREEN}]]").ok)
+        self.assertEqual(with_text("See [[projects/peregrine]]").links,
+                         [{"link": "[[projects/peregrine]]", "opens": NOTE}])
+        self.assertFalse(with_text(f"See [[projects/peregrine#^{GREEN}]]").ok)
+
+    def test_a_pointer_opens_only_a_line_the_server_reads_as_one(self):
+        # A source note has no observation lines, and this prototype does not read a
+        # note with a fenced block. A plain link to either still opens the note.
+        line = "- [fact] Exports were late twice in November"
+        team = self.root / "vaults" / TEAM
+        (team / "sources").mkdir()
+        (team / "sources/report.md").write_text(f"# Report\n\n{line}\n")
+        (team / "fenced.md").write_text(f"# Fenced\n\n{line}\n\n```\ncode\n```\n")
+        (team / "plain.md").write_text(f"# Plain\n\n{line}\n")
+        for link, opens in ((f"[[sources/report#^{P.line_id(line)}]]", None),
+                            (f"[[fenced#^{P.line_id(line)}]]", None),
+                            (f"[[plain#^{P.line_id(line)}]]", "plain.md"),
+                            ("[[sources/report]]", "sources/report.md"),
+                            ("[[fenced]]", "fenced.md")):
+            shown = preview(self.root, dataclasses.replace(DRAFT, text="See " + link))
+            self.assertEqual((shown.ok, shown.links),
+                             (opens is not None, [{"link": link, "opens": opens}]))
 
 
 class CancelledCopy(Root):
     def test_a_preview_changes_no_file(self):
         before = run.files(FIXTURE)
         for draft in (DRAFT, dataclasses.replace(DRAFT, line=GREEN),
-                      dataclasses.replace(DRAFT, to_note="new.md", title="New")):
+                      dataclasses.replace(DRAFT, to_note="new.md")):
             preview(FIXTURE, draft)
         self.assertEqual(run.files(FIXTURE), before)
         self.assertEqual(sorted(p.name for p in FIXTURE.iterdir()), ["exograph.toml", "vaults"])
@@ -200,15 +233,28 @@ class CancelledCopy(Root):
 class ColleagueWhoLeaves(Root):
     def test_the_preview_lists_who_reads_the_vault_now(self):
         self.assertEqual(preview(FIXTURE, DRAFT).readers, {
-            "people": ["alice", "bob", "cara"], "agents": ["release-bot"],
+            "people": ["alice", "bob", "cara"], "agents": ["build-bot", "release-bot"],
             "acting": {"alice-assistant": ["alice"],
-                       "release-bot": ["alice", "bob", "cara"]}})
+                       "build-bot": ["alice", "bob", "cara", "release-bot"],
+                       "release-bot": ["alice", "bob", "cara", "build-bot"]}})
 
     def test_a_reader_who_left_is_no_longer_listed(self):
         self.edit("exograph.toml", '[people.bob]\nteams = ["platform"]\n', "[people.bob]\n")
         self.assertEqual(preview(self.root, DRAFT).readers, {
-            "people": ["alice", "cara"], "agents": ["release-bot"],
-            "acting": {"alice-assistant": ["alice"], "release-bot": ["alice", "cara"]}})
+            "people": ["alice", "cara"], "agents": ["build-bot", "release-bot"],
+            "acting": {"alice-assistant": ["alice"],
+                       "build-bot": ["alice", "cara", "release-bot"],
+                       "release-bot": ["alice", "cara", "build-bot"]}})
+
+    def test_every_caller_that_reads_the_vault_is_listed(self):
+        # Alone or as a pair, against the reach model of contract 7.3.
+        org = P.organisation(FIXTURE)
+        readers = preview(FIXTURE, DRAFT).readers
+        listed = ({(p,) for p in readers["people"]} | {(a,) for a in readers["agents"]}
+                  | {(first, a) for a, firsts in readers["acting"].items() for first in firsts})
+        self.assertEqual(listed, {chain for chain in run.callers_of(org)
+                                  if TEAM in P.reach.reach(org, list(chain))})
+        self.assertEqual(len(listed), 14)
 
     def test_a_sharer_who_left_shares_nothing(self):
         self.edit("exograph.toml", '[people.alice]\nteams = ["platform"]\n\n', "")
@@ -216,33 +262,53 @@ class ColleagueWhoLeaves(Root):
         self.assertEqual((shown.ok, shown.selected, shown.request), (False, None, None))
 
     def test_the_organisation_vault_is_read_by_everyone(self):
-        shown = preview(FIXTURE, dataclasses.replace(DRAFT, to_vault="org", to_note="new.md",
-                                                     title="Queues"))
+        (self.root / "vaults/org").mkdir()
+        (self.root / "vaults/org/queues.md").write_text("# Queues\n\n## Observations\n\n")
+        shown = preview(self.root, dataclasses.replace(DRAFT, to_vault="org",
+                                                       to_note="queues.md"))
         self.assertEqual(shown.blocks, [])
         self.assertEqual((shown.readers["people"], shown.readers["agents"]),
-                         (["alice", "bob", "cara", "ivy"], ["alice-assistant", "release-bot"]))
+                         (["alice", "bob", "cara", "ivy"],
+                          ["alice-assistant", "build-bot", "release-bot"]))
 
     def test_the_preview_says_what_cannot_be_recalled_and_what_happens_after(self):
         text = P.render(preview(FIXTURE, DRAFT))
         for said in ("Nothing has been written", "Cannot be recalled once written",
-                     "does not reach the team line", "leaves the team", "If you leave"):
+                     "does not reach the team line", "leaves the team", "If you leave",
+                     "already running", "sent with share-preview 1",
+                     "as shown only if that client sends"):
             self.assertIn(said, text)
 
 
 class Destination(Root):
-    def test_a_new_note_needs_its_title(self):
-        new = dataclasses.replace(DRAFT, to_note="decisions/queues.md")
-        self.assertIn("--title", preview(FIXTURE, new).blocks[0])
-        shown = preview(FIXTURE, dataclasses.replace(new, title=" Queue decisions "))
-        self.assertEqual(shown.blocks, [])
-        self.assertEqual(shown.line, LINE)
-        self.assertEqual({k: v for k, v in shown.request.items() if k != "observations"},
-                         {"vault": TEAM, "note": "decisions/queues.md",
-                          "title": "Queue decisions"})
+    def test_the_destination_is_a_note_the_team_already_has(self):
+        # A new note would take a title and a path, and so could change what a link in
+        # the vault opens. The prototype does not create one.
+        shown = preview(FIXTURE, dataclasses.replace(DRAFT, to_note="decisions/queues.md"))
+        self.assertEqual((shown.ok, shown.request, shown.destination), (False, None, None))
+        self.assertIn("already has", shown.blocks[0])
 
-    def test_an_existing_note_takes_no_title(self):
-        shown = preview(FIXTURE, dataclasses.replace(DRAFT, title="Peregrine"))
-        self.assertEqual((shown.ok, shown.request), (False, None))
+    def test_the_checksum_is_of_the_bytes_the_links_were_checked_against(self):
+        # One read of the vault serves both. A note that changes later is not written:
+        # the server refuses the old checksum (run.py).
+        reads = []
+        real = P.notes_of
+        with unittest.mock.patch.object(
+                P, "notes_of", lambda root, vault: reads.append(vault) or real(root, vault)):
+            shown = with_text(f"See [[projects/peregrine#^{TEAM_LINE}]]")
+        self.assertEqual(reads, ["person/alice", TEAM])
+        self.assertEqual(shown.request["expected_checksum"], P.checksum(TEAM_NOTE.read_bytes()))
+
+    def test_a_note_the_server_does_not_index_is_no_destination(self):
+        big = self.root / "vaults" / TEAM / "big.md"
+        big.write_text("# Big\n")
+        os.truncate(big, P.MAX_NOTE_BYTES + 1)
+        (self.root / "vaults" / TEAM / ".hidden").mkdir()
+        (self.root / "vaults" / TEAM / ".hidden/x.md").write_text("# X\n")
+        for note in ("big.md", ".hidden/x.md"):
+            shown = preview(self.root, dataclasses.replace(DRAFT, to_note=note))
+            self.assertEqual((shown.ok, shown.request), (False, None), note)
+        self.assertFalse(preview(self.root, dataclasses.replace(DRAFT, text="See [[big]]")).ok)
 
     def test_a_vault_the_sharer_does_not_write_reads_as_one_that_does_not_exist(self):
         self.edit("exograph.toml", '[people.alice]\nteams = ["platform"]\n', "[people.alice]\n")
@@ -259,9 +325,11 @@ class Destination(Root):
 
     def test_a_path_the_server_would_refuse_is_blocked(self):
         for note in ("sources/x.md", "Sources/x.md", "../x.md", "/x.md", ".hidden/x.md",
-                     "-x.md", "a//x.md", "x.txt", ".md", "a\\x.md"):
-            shown = preview(FIXTURE, dataclasses.replace(DRAFT, to_note=note, title="X"))
+                     "-x.md", "a//x.md", "x.txt", ".md", "a\\x.md", "\u1e61ources/x.md",
+                     "\u017fources/x.md", "caf\u00e9.md", "x" * 1022 + ".md", ""):
+            shown = preview(FIXTURE, dataclasses.replace(DRAFT, to_note=note))
             self.assertEqual((shown.ok, shown.request), (False, None), note)
+            self.assertIn("not a note path", shown.blocks[0])
 
 
 class Selection(Root):
@@ -291,11 +359,14 @@ class Selection(Root):
 
     def test_a_line_written_by_hand_is_shared_only_as_typed_words(self):
         draft = self.add_line("- [rule] Exports stop on Fridays, says [[Vendor renewal]]")
-        shown = preview(self.root, draft)
-        self.assertEqual((shown.ok, shown.request, shown.links), (False, None, []))
-        self.assertIn("--text", shown.blocks[0])
-        shown = preview(self.root, dataclasses.replace(draft, text="Exports stop on Fridays"))
-        self.assertEqual(shown.line, "- [rule] Exports stop on Fridays #stated "
+        for typed in ({}, {"text": "Exports stop on Fridays"}, {"category": "rule"}):
+            shown = preview(self.root, dataclasses.replace(draft, **typed))
+            self.assertEqual((shown.ok, shown.request, shown.links), (False, None, []))
+            self.assertIn("--text, --category", shown.blocks[0])
+        shown = preview(self.root, dataclasses.replace(draft, text="Exports stop on Fridays",
+                                                       category="decision"))
+        self.assertIn("everything on the selected line", shown.stays_private[0])
+        self.assertEqual(shown.line, "- [decision] Exports stop on Fridays #stated "
                          "(by:alice@fe6f4814 2026-12-10) (unsourced - owner fiat, "
                          "platform planning 2026-12-09) (2026-12-10)")
         self.assertNotIn("date", shown.request["observations"][0])
@@ -318,11 +389,74 @@ class Selection(Root):
                                  "queue #stated (by:alice@fe6f4814 2026-12-10) (unsourced - "
                                  "owner fiat, platform planning 2026-12-09) (2026-07-27)")
 
-    def test_an_impossible_date_on_the_line_blocks_it(self):
-        shown = preview(self.root, self.add_line(
-            "- [decision] Exports stop #stated (by:alice 2026-12-02) (unsourced - owner "
-            "fiat, x) (2026-02-30)"))
-        self.assertEqual((shown.ok, shown.request), (False, None))
+    def test_dates_the_server_would_refuse_block_the_line(self):
+        tail = "#stated (by:alice 2026-12-02) (unsourced - owner fiat, x)"
+        for line in (f"- [decision] Exports stop {tail} (2026-02-30)",
+                     f"- [status] @effective[2026-07-27,2026-06-10) Exports ran {tail} (2026-07-27)",
+                     f"- [status] @effective[2026-06,2026-06-01) Exports ran {tail} (2026-07-27)",
+                     f"- [status] @effective[2026-06-10,2026-06-10) Exports ran {tail} (2026-07-27)",
+                     f"- [status] @effective:2026-13 Exports ran {tail} (2026-07-27)"):
+            shown = preview(self.root, self.add_line(line))
+            self.assertEqual((shown.ok, shown.request), (False, None), line)
+
+    def test_evidence_in_the_words_of_the_line_is_not_carried(self):
+        # A code anchor is evidence, and a date in brackets may be read as the line's
+        # own date. Neither crosses unless the sharer says it in plain words.
+        tail = "#stated (by:alice 2026-12-02) (unsourced - owner fiat, x) (2026-12-02)"
+        for words in ("Exports use code://example.test/acme/queue/src/blue.rs@" + "0" * 40,
+                      "Exports stopped (2026) [[runbook]]"):
+            draft = self.add_line(f"- [decision] {words} {tail}")
+            shown = preview(self.root, draft)
+            self.assertEqual((shown.ok, shown.request), (False, None), words)
+            self.assertTrue(preview(self.root, dataclasses.replace(
+                draft, text="Exports use the blue queue")).ok)
+
+    def test_a_symbolic_link_is_not_followed(self):
+        # The server's index leaves links out, so a link is no note, here or there.
+        mine = self.root / "vaults/person/alice"
+        team = self.root / "vaults" / TEAM
+        outside = self.root / "outside"
+        shutil.copytree(mine / "projects", outside)
+        (mine / "linked.md").symlink_to(outside / "peregrine.md")
+        (mine / "linked").symlink_to(outside, target_is_directory=True)
+        (team / "linked.md").symlink_to(team / "runbook.md")
+        for note in ("linked.md", "linked/peregrine.md"):
+            shown = preview(self.root, dataclasses.replace(DRAFT, note=note))
+            self.assertEqual((shown.blocks, shown.request), ([P.NOT_FOUND], None), note)
+        self.assertFalse(preview(self.root, dataclasses.replace(DRAFT, to_note="linked.md")).ok)
+        self.assertFalse(preview(self.root, dataclasses.replace(DRAFT, text="[[linked]]")).ok)
+        # The vault itself, and a directory above it.
+        for path in ("vaults/person/alice", "vaults/person"):
+            moved = self.root / (path.replace("/", "-") + "-moved")
+            (self.root / path).rename(moved)
+            (self.root / path).symlink_to(moved, target_is_directory=True)
+            self.assertEqual(preview(self.root, DRAFT).blocks, [P.NOT_FOUND], path)
+            (self.root / path).unlink()
+            moved.rename(self.root / path)
+        self.assertEqual(preview(self.root, DRAFT).line, LINE)
+
+    def test_a_note_this_prototype_cannot_read_as_the_server_does_is_refused(self):
+        # A fenced block: the server's rules for where one ends are not written again.
+        for fence in ("```\nx\n```\n", "~~~~\nx\n~~~~\n", "  ```rust\n"):
+            with self.subTest(fence):
+                file = self.root / "vaults/person/alice" / NOTE
+                kept = file.read_bytes()
+                file.write_bytes(kept + fence.encode())
+                self.assertEqual(preview(self.root, DRAFT).blocks, [P.UNREADABLE])
+                file.write_bytes(kept)
+        file.write_bytes(kept + b"\xff\n")
+        self.assertEqual(preview(self.root, DRAFT).blocks, [P.UNREADABLE])
+        os.truncate(file, P.MAX_NOTE_BYTES + 1)
+        self.assertEqual(preview(self.root, DRAFT).blocks, [P.NOT_FOUND])
+
+    def test_frontmatter_is_not_read_for_lines(self):
+        # As the server reads it: closed by `---` or `...`, and absent when never closed.
+        line = "- [decision] Hidden in the frontmatter"
+        for head, found in ((f"---\n{line}\n---\n", False), (f"---\n{line}\n...\n", False),
+                            (f"---\n{line}\n", True), (f"\ufeff---\n{line}\n---\n", False),
+                            (f"\n---\n{line}\n---\n", True)):
+            ids = [P.line_id(text) for _, text in P.observations(head.encode())]
+            self.assertEqual(ids == [P.line_id(line)], found, head)
 
 
 class Words(unittest.TestCase):
@@ -330,14 +464,27 @@ class Words(unittest.TestCase):
         for text in ("Exports #stated here", "Exports (by:me 2026-01-01)", "see src:[[A]]",
                      "Exports @effective:2026", "Exports (unsourced - owner fiat, x)",
                      "Exports stopped (2026-12-01)", "two\nlines", "tab\there",
-                     "reversed \u202e text", "zero\u200bwidth", "", "   ", "x" * 2001):
+                     "reversed \u202e text", "zero\u200bwidth", "", "   ", "x" * 2001,
+                     "see code://example.test/a/b@" + "0" * 40, "see code://broken",
+                     "Exports stopped (2026) [[runbook]]", "Exports stopped (2026-12)"):
             shown = with_text(text)
             self.assertEqual((shown.ok, shown.request), (False, None), repr(text))
 
     def test_words_are_trimmed_and_otherwise_sent_as_typed(self):
-        shown = with_text("  Exports use the blue queue; see code://example.test/a/b@" + "0" * 40)
+        shown = with_text(" \u00a0 Exports use the blue  queue; ask Bob (he knows) \u2003")
         self.assertEqual(shown.request["observations"][0]["text"],
-                         "Exports use the blue queue; see code://example.test/a/b@" + "0" * 40)
+                         "Exports use the blue  queue; ask Bob (he knows)")
+        self.assertIn("] Exports use the blue  queue; ask Bob (he knows) #stated", shown.line)
+
+    def test_the_author_is_that_of_the_client_named(self):
+        # The harness is part of the author id (7.5): another client, another id.
+        ids = {client: preview(FIXTURE, dataclasses.replace(DRAFT, client=client)).author["id"]
+               for client in ("share-preview 1", "share-preview 2", None)}
+        self.assertEqual(len(set(ids.values())), 3)
+        self.assertEqual(ids["share-preview 1"], "fe6f4814")
+        unnamed = preview(FIXTURE, dataclasses.replace(DRAFT, client=None))
+        self.assertIn("a client that reports no name", P.render(unnamed))
+        self.assertNotIn("harness", unnamed.author)
 
     def test_where_is_one_plain_line(self):
         for where in ("", "  ", "in (private)", "in [[Runbook]]", "x" * 501, "a\nb",
@@ -372,7 +519,7 @@ class Fixture(unittest.TestCase):
             self.assertEqual(fields["id"], file.stem)
 
     def test_the_lines_have_the_ids_the_tests_name(self):
-        ids = [P.line_id(line) for _, line in P.observations(PRIVATE_NOTE.read_text())]
+        ids = [P.line_id(line) for _, line in P.observations(PRIVATE_NOTE.read_bytes())]
         self.assertEqual(ids, [BLUE, GREEN, RUNBOOK, CONCERN])
 
     def test_the_private_words_are_private(self):
@@ -453,15 +600,16 @@ class Documents(unittest.TestCase):
 
     def test_the_preview_quoted_in_the_proposal_is_the_preview(self):
         quoted = self.FILES[0].read_text().split("```")[1].strip().splitlines()
-        shown = P.render(preview(FIXTURE, DRAFT)).splitlines()
-        self.assertGreater(len(quoted), 8)
+        shown = P.render(preview(FIXTURE, DRAFT), DRAFT.today).splitlines()
+        self.assertGreater(len(quoted), 16)
         for line in quoted:
             if line:
                 self.assertIn(line, shown)
 
     def test_the_commands_of_the_readme_name_real_lines(self):
         text = self.FILES[1].read_text()
-        for word in (BLUE, GREEN, NOTE, TEAM, "preview_test.py", "run.py", "--where"):
+        for word in (BLUE, GREEN, NOTE, TEAM, "preview_test.py", "run.py", "--where",
+                     '--client "share-preview 1"'):
             self.assertIn(word, text)
 
 

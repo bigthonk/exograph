@@ -17,6 +17,11 @@ teams = ["platform"]
 kind  = "ai"
 owner = "person:alice"
 
+[agents.build-bot]
+kind  = "ai"
+owner = "team:platform"
+teams = ["platform"]
+
 [agents.release-bot]
 kind  = "ai"
 owner = "team:platform"

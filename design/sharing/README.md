@@ -5,7 +5,7 @@ safely? Nothing here is built into the product, and no tool, route or policy cha
 
 | File | Holds |
 |---|---|
-| [`PROPOSAL.md`](PROPOSAL.md) | The proposed share, what cannot be recalled, what a reader sees afterwards, and the eight decisions it needs from the owner |
+| [`PROPOSAL.md`](PROPOSAL.md) | The proposed share, what cannot be recalled, what a reader sees afterwards, and the nine decisions it needs from the owner |
 | [`preview.py`](preview.py) | The offline preview: one line of a private note, as the team would read it, and the one request that would share it |
 | [`fixture/`](fixture/) | An invented organisation: Alice's private notes, with a private source and a link to a private note, and the Platform team's vault |
 | [`preview_test.py`](preview_test.py) | The preview checked on files alone |
@@ -19,7 +19,7 @@ Python 3.11 or later, standard library only. From the root of the repository:
 python3 design/sharing/preview.py --as alice --note projects/peregrine.md
 python3 design/sharing/preview.py --as alice --note projects/peregrine.md \
     --line ab17905c6c29 --to team/platform --into projects/peregrine.md \
-    --where "platform planning 2026-12-09"
+    --where "platform planning 2026-12-09" --client "share-preview 1"
 ```
 
 The first command lists the lines of Alice's note with their ids. The second previews
@@ -28,7 +28,8 @@ what stays private and what cannot be recalled, and ends with the `note_append` 
 that would make the share. It writes nothing and sends nothing. Try line `1bf1d4d38ea5`,
 which links to a private note: the preview is blocked and holds no request, and the exit
 status is 2. `--text` replaces the words, `--json` prints the whole preview, and `--root`
-names another root.
+names another root. `--client` names the client that will send the request, as it names
+itself to the server: the author id on the line depends on it.
 
 ## Run the checks
 
@@ -41,7 +42,8 @@ python3 design/sharing/run.py --binary rattle/rust/target/debug/exograph
 `preview_test.py` needs no binary. `run.py` needs git and an Exograph binary, and uses
 `target/release/exograph` when none is named. It copies the fixture to a temporary
 directory, talks to the server over MCP stdio as each person and agent in turn, and ends
-with `PASS`. No model, key or network. It takes a few seconds.
+with `PASS`. No model, key or network. It takes a few seconds. It compares dates with
+today's, so a run that crosses midnight can fail.
 
 CI does not run these.
 
@@ -50,9 +52,18 @@ CI does not run these.
 | Case | Without a binary (`preview_test.py`) | Through a server (`run.py`) |
 |---|---|---|
 | A private source | The request cites nothing, and no word that only the private vault holds is in it. Whatever else the private note says, the same request is made | Citing the source by hand is refused today. After the share, no file of a vault that others read holds a private word, and no other caller finds one by search |
-| A hidden link | A link or pointer to a note or line the team vault does not hold blocks the share, in every spelling. One the team holds is shown with what it opens | By hand, the private title reaches the team today. Previewed, a link the team can open resolves for a teammate, and a pointer to the team's own line supersedes it |
+| A hidden link | A link or pointer to a note or line the team vault does not hold blocks the share, in every spelling, and so does a link the preview cannot be sure of. A link by the path of a team note is shown with what it opens | By hand, the private title reaches the team today. Previewed, a link by path opens the team's note for a teammate, and a pointer to the team's own line supersedes it |
 | A cancelled copy | A preview changes no file and needs no right to write. A blocked preview holds no request | After the previews, every file under `vaults/` is as it was and a teammate finds nothing. A note that changed after the preview is not written |
-| A colleague who leaves | The readers listed follow `exograph.toml`. A sharer who left shares nothing | The reader who leaves loses the vault in new sessions, and keeps a note of their own. The sharer who leaves stays the author of the line. A later member reads it |
+| A colleague who leaves | The readers listed follow `exograph.toml`, alone and as pairs. A sharer who left shares nothing | The reader who leaves loses the vault in new sessions, and keeps a note of their own. The sharer who leaves stays the author of the line. A later member reads it. A server that was running before either left still reads and writes |
+
+After a confirmed share `run.py` compares bytes, not words: the note is the old note
+with the previewed line added, the author record and the one new log line are exactly
+those expected, and no other file under `vaults/` changed. It then asks all 25 callers
+of the fixture (each person and agent alone, and each agent acting for each other
+identity): those the preview listed read the line as previewed, the others cannot tell
+the note exists or get no server, and every search covers exactly the vaults the caller
+reads. The same is asked after the departures, and both times again with the index
+deleted and rebuilt.
 
 `run.py` also proves its own checks: the copy by hand fails the check for private
 words, and the previewed request sent from a session that has read a private note
@@ -63,12 +74,14 @@ fails the check on what was served.
 - It does not share anything. `run.py` sends the request, to a temporary copy only.
 - It previews for a person on a local root, over stdio. A hosted server gives the
   author another id (`identity_trust: credential`).
-- It takes apart only a line in the form `note_append` writes. Any other line is shared
-  as words the sharer types.
-- Its checks on the words are wider than the server's, so that words it lets through
-  are written as shown. It blocks some words the server would accept.
+- It takes apart only a line in the form `note_append` writes. Of any other line
+  nothing is carried: the sharer types the words and the category.
+- It is narrower than the server, so that what it lets through is written as shown. It
+  blocks a link that is not the path of a team note, a code anchor, a date in brackets,
+  a destination that does not exist yet, and a note with a fenced code block.
+- It follows no symbolic link, as the server's index does not.
 - `PROPOSAL.md` lists the rest under Limits.
 
 The names follow the team handoff of #402 (`eval/team_turnover/`) and the team example
 of #401: Alice, Bob and Cara in Platform, Ivy outside it, `alice-assistant` owned by
-Alice and `release-bot` owned by the team.
+Alice, `release-bot` and `build-bot` owned by the team.

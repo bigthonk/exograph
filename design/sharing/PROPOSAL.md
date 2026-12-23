@@ -41,15 +41,25 @@ private vault.
 
 ```
 What the team will see
-  team/platform · projects/peregrine.md · 'Peregrine' (existing note)
+  team/platform · projects/peregrine.md
   - [decision] Peregrine exports go through the blue queue #stated (by:alice@fe6f4814 2026-12-10) (unsourced - owner fiat, platform planning 2026-12-09) (2026-11-30)
-  written by person:alice (human), acting directly
+  written by person:alice (human), acting directly, local identity, sent with share-preview 1
+  line id 3f866298dc1e, author id fe6f4814
+  The server sets both ids and the day. They are as shown only if that client sends
+  the request on 2026-12-10, over stdio, and no other record of the vault holds the author id.
+
+Who can read it once written
+  people                 alice, bob, cara
+  agents, as themselves  build-bot, release-bot
+  agents, for another    alice-assistant (for alice), build-bot (for alice, bob, cara, release-bot), release-bot (for alice, bob, cara, build-bot)
+  and whoever is given access to this vault later.
 
 Stays in your private notes (not sent)
   - who wrote the line and when: (by:alice-assistant@5d7befe7 2026-12-01)
   - its provenance tag #inferred: the team line is stated by you
   - its source src:[[Planning call 2026-11-30]] @m4: the team cannot open it, so the team line does not cite it
-  - the rest of the note (3 other observation lines), its path projects/peregrine.md and its title 'Peregrine'
+  - the rest of the note (3 other observation lines), its title and its path projects/peregrine.md
+  - what your sessions were served before: the request goes in a session of its own, which has been served nothing
 ```
 
 The rules the preview keeps:
@@ -58,17 +68,29 @@ The rules the preview keeps:
   (the category, the validity dates, the words and the observation date of the
   selected line) and from what you add. Nothing else of the private note is read into
   the request. Changing the private line's writer, tag, sources or neighbours changes
-  nothing that is sent (`preview_test.py`).
+  nothing that is sent (`preview_test.py`). Of a line that is not in the form
+  `note_append` writes, nothing is carried: you type the words and the category.
 - **A clear author.** The team line is written by a person, acting directly, and is
   `#stated` by them. Who wrote the private line, with what model, is not carried. The
   author is the record of [7.5](../../docs/CONTRACT.md#75-author-records): actor,
   chain, and for an agent its owner at the time of writing.
 - **Evidence in your words.** The team line carries where it was decided, as you type
-  it. It never carries the private line's source or its "where".
+  it. It never carries the private line's source or its "where". A code anchor in the
+  words is evidence too, and blocks the share (decision 9), as does a date in brackets,
+  which the server may read as the line's own date.
 - **No hidden link.** Every `[[link]]` in the words must open for the team: a note, or
   a line, that the team vault holds. One that does not blocks the share until it is said
   in plain words or left out. A link that does open is shown with the team note it
-  opens, which may not be the note it opens in your own vault.
+  opens, which may not be the note it opens in your own vault. The prototype is sure of
+  one spelling only, the note's path in the vault (`[[projects/peregrine]]`), and blocks
+  the others: what a title or a file name opens depends on every other note of the
+  vault, which the server knows and a second reader of the files should not guess.
+- **Into a note the team already has.** A new note takes a title and a path, and so can
+  change what links already in the vault open. The prototype does not create one.
+- **Only what the server reads.** A symbolic link is not followed, a directory whose
+  name starts with a dot is not entered, and a note over 8 MiB is no note, as in the
+  server's index. A note with a fenced code block is refused: the prototype does not
+  write the server's rules for fences again.
 - **Shown as written.** The preview shows the line's own characters, not a rendering
   of them, so Markdown that a viewer would hide is in plain sight. Invisible and
   text-direction characters block the share, as they do in the server.
@@ -88,7 +110,7 @@ The preview says this before the confirmation, not after.
 |---|---|
 | The team note | It stays. Exograph changes no existing byte of a note ([4.1](../../docs/CONTRACT.md#41-notes)) |
 | The team vault's write log | Holds the line, its author and its time, and is never rewritten ([5.2](../../docs/CONTRACT.md#52-write-log)) |
-| The vault's git history | The contract has a hosted server commit each write, at most `commit_seconds` later, and erases no line from history ([7.7](../../docs/CONTRACT.md#77-git-in-vaults), row 69). In local mode the line is there once someone commits the vault |
+| The vault's git history | The line is in it once the vault is committed, and version 2 erases no line from history ([7.7](../../docs/CONTRACT.md#77-git-in-vaults), row 69). A hosted server commits the writes it has made, by the contract at most every `commit_seconds`. A local server never commits, so there the line enters history when a person commits the vault |
 | The index | Derived. Deleting it and rebuilding brings the line back |
 | Its readers | Whatever they were served is theirs: an answer, a transcript, a note of their own, a clone, a backup |
 
@@ -100,14 +122,15 @@ suppression and deletion, and this proposal adds nothing to it.
 
 ## Afterwards
 
-`run.py` plays each of these after the share, deletes the index, rebuilds and compares.
+`run.py` plays each of these after the share. At the end it asks every caller of the
+fixture again, with the index deleted and rebuilt, and compares the answers.
 
 | Event | What the team sees |
 |---|---|
 | You correct your private note | Nothing changes for the team. The team line is not marked, and no reader can tell there was a private original. Pointers resolve inside one vault (row 39) |
 | You share the correction | Sharing your correcting line as it stands is blocked: it points at your private line. Pointing it at the team line instead, the team sees both lines, the first with `superseded_by` |
-| A reader leaves the team | Their new sessions answer `not_found` for the team note, as for a vault that never existed, and search finds nothing there. A note of their own that repeats the decision is still theirs. A local server they left running reads on until it is closed. A hosted server checks the config on every request (row 52), which is not tested here |
-| You leave the organisation | The line stays, with the same author record: `person:alice`, by id. Your server no longer starts. Nobody reaches your private note, which stays on disk. You can no longer correct the team line. Any member of the team can supersede it |
+| A reader leaves the team | Their new sessions answer `not_found` for the team note, as for a vault that never existed, and search finds nothing there. A note of their own that repeats the decision is still theirs. A local server they left running still reads the team note, and writes in the team vault, until it is closed. A hosted server checks the config on every request (row 52), which is not tested here |
+| You leave the organisation | The line stays, with the same author record: `person:alice`, by id. A new server of yours no longer starts, nor does your assistant's, so a new session of yours cannot correct the line. A local server of yours that was already running still reads and writes until it is closed. Nobody reaches your private note, which stays on disk. Any member of the team can supersede the line |
 | Someone joins the team later | They read every line shared before they joined |
 
 ## Decisions for the owner
@@ -123,8 +146,9 @@ can run. None is decided.
 | 4 | May the team line say where it came from? | No. It holds no pointer to the private line, and the private note gains no "shared" line | A private receipt, appended to the private note. It tells the sharer what to correct later, and it is a write in the private vault |
 | 5 | Does a correction travel? | No, in either direction. The sharer corrects the team line with a second share | Tell the sharer when a shared original is superseded. That needs the receipt of decision 4 |
 | 6 | Can a share be undone? | No. The preview says so before the write | Suppression from normal recall, which is the open question of the forgetting proposal |
-| 7 | Where is the preview made? | Offline, by a second formatter that is given the client and the date | In the server, by the code that writes, so that the author id, the date and the note are exact, and a confirmation that would write another line is refused. A new route or argument changes the frozen contract and needs a decision note |
+| 7 | Where is the preview made? | Offline, by a second formatter that is given the client and the date, and that blocks what it cannot be sure of: a link by title, a new note, a note with fenced code | In the server, by the code that writes, so that the author id, the date and the note are exact, and a confirmation that would write another line is refused. A new route or argument changes the frozen contract and needs a decision note |
 | 8 | Does a copy by hand stay possible? | Yes. `note_append` with a `vault` is unchanged | Warn in the tool's description, or refuse a write into a wider vault from a session that was served narrower notes. Both change the contract |
+| 9 | May the words carry a code anchor? | No. An anchor is evidence: it names a repository, a path and a commit, and the server reads it as such. The share is blocked until the sharer says it in plain words | Show each anchor in the preview as evidence, with its repository and commit, and carry it when the sharer confirms it. The team may not read that repository, and the preview would have to say so |
 
 Decision 8 matters most for the word "safely". The preview protects the person who uses
 it. It does not stop an assistant from writing private words into a team vault with one
@@ -144,6 +168,19 @@ Not part of this proposal, and nothing is started.
 
 ## Limits
 
+- **The prototype is narrower than the server, on purpose.** Whatever it lets through is
+  written as shown, for the cases `run.py` plays. It blocks things the server accepts: a
+  link by title, file name, heading or `./`; a code anchor; a date in brackets; a new
+  note; a note path with other than plain ASCII names; a private or linked note with a
+  fenced code block. A preview made in the server (decision 7) would not need these.
+- **Only the destination note is pinned.** The request names its checksum, so a note
+  that changed is not written. Nothing pins the rest: between the preview and the
+  confirmation a linked note can be changed or removed, and people can join or leave the
+  team. The readers listed are those of the moment of the preview.
+- **The readers listed are single callers and pairs.** A longer chain reads the vault
+  only if its first identity does, and each further agent can only narrow it (7.3).
+- **A local server reads the config when it starts.** A person who has left keeps a
+  server that was already running, reads and writes, until it is closed (`run.py`).
 - **A local root has no private vaults between people.** Over stdio the caller can read
   every file, and identity is `local`: "enforced for answers but proves nothing"
   ([7.4](../../docs/CONTRACT.md#74-credentials-and-transports)). What is said here
@@ -155,6 +192,7 @@ Not part of this proposal, and nothing is started.
   evaluation's ([`eval/compare/reach.py`](../../eval/compare/reach.py), used by the
   team handoff of #402), and of links its own; `run.py` checks both against the server
   for the cases of the fixture.
-- An author id that another record of the vault already holds gets a salt
+- The author id is that of one client, by name and version, over stdio: another client
+  gives another id. An id that another record of the vault already holds gets a salt
   ([7.5](../../docs/CONTRACT.md#75-author-records)), which no preview outside the
-  server can know. The date on the line is the server's.
+  server can know. The date on the line is the server's. The preview says so.
