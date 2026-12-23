@@ -426,7 +426,9 @@ Measurements:
 
 - Sidebar width 240px from 768px viewport width up. Below that the sidebar
   hides and a tab bar of the seven views sits under the top bar. The bar scrolls
-  sideways, and the current view's tab is brought into sight.
+  sideways, and the current view's tab is brought into sight. A side past which
+  tabs are out of sight fades over its last 24px; the current tab stops 32px
+  short of that side, clear of the fade.
 - Top bar height 56px. Sidebar brand row 56px, aligned with it.
 - View padding 24px, 16px below 768px.
 - Right inspector drawer 400px, overlay below 1100px.
@@ -633,7 +635,13 @@ after a vault the caller can read changes size.
 At 1,000 notes the fit view names every island that has clear sea beside
 it. If two vault names would overlap, the later one in vault-id order is
 hidden until zoom or hover, and its accessible tree item still carries
-the name. Folder names hide before vault names.
+the name. The hovered vault's name comes before every other, and then the
+focused vault's (the one under the middle of the canvas when none is
+chosen): a name that would overlap either of them is hidden. A name is
+moved in from the side of the canvas so that it is not cut there, as far
+as it can go and still lie over the centre of its island; a name too wide
+to keep 4px of sea on both sides stays centred on its island. Folder names
+hide before vault names.
 
 Pan and zoom:
 

@@ -18,6 +18,7 @@ rattle_library(
         "//rust/crates/exo_http",
         "//rust/crates/exo_json",
         "//rust/crates/exo_mcp",
+        "//rust/crates/exo_vault",
         "//rust/crates/exo_write",
     ],
     visibility = ["//visibility:public"],

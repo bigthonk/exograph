@@ -8,7 +8,8 @@ pub mod Facts
 
 use Rattle.exo_notes_gate_rt.crate.needs as needs
 from Rattle.core.specs.Sequences.Slice use HasAt
-from native.List use get_elem?
+from native.List use get_elem?, length-take
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_take
 from std.Path use ◌∙◌, subst, sym
 from Rattle.std.contracts use string-String-read-Hidden
 from Rattle.exo_notes_gate_rt.specs use admits, opens, string, parts, sha256, AuthorOf, AuthorCols, Visible, Shown, AuthorKey, all, In, SearchKey, utf8_from, texts, span_text, frag_span
@@ -16,9 +17,10 @@ from Rattle.exo_vault_rt.specs.Format use fragment_from
 from Rattle.core.specs.Text.Str use is_utf8
 from Rattle.core.specs.Text.Utf8 use IsUtf8
 from Rattle.core.specs.Lemmas.Text.Str use test_in
-from std.Path use ap
+from std.Path use ap, refl
+from Rattle.exo_notes_gate_rt.specs.Paging use Projects, window
 from Rattle.exo_notes_gate_rt.crate.proofs.Facts use notes-member, all-snoc, all-at, within-slice, within-drop, within-take, within-nil, within-trans, all-in, eq-len, map-at, drop-elem, drop-end, none-snoc, none-bound, bound-set, key-step, all-take, all-drop, all-append, all-insert, all-in-at, gets-some, texts-snoc, utf8-no
-from RattleGenerated.Prelude use None, Some, inl, inr, [], drop, length, true, false, cond, Ok, Err, ◌++◌, ◌≤◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌
+from RattleGenerated.Prelude use take, None, Some, inl, inr, [], drop, length, true, false, cond, Ok, Err, ◌++◌, ◌≤◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌
 
 pub ruleset default_tactic = (auto, append_assoc, append-nil, drop-elem, drop-end, all-snoc, all-at, within-slice, within-drop, within-take, within-nil, within-trans, all-in, eq-len, none-snoc, none-bound, all-take, all-insert)
 
@@ -208,3 +210,36 @@ citing-fragment_lines-returns known =
     | inl way ↦ way.value-is ∙ sym (span ∙ ap (λ f. frag_span (Some f)) way.in-Lines.is)
     | inr way ↦ way.value-is ∙ sym (span ∙ ap (λ f. frag_span (Some f)) way.in-Symbol.is)
   ]
+
+-- A failed observation lookup rules out the last way a non-title,
+-- non-source row can be eligible.
+pub search-hit_parts-returns-in-None-3-clause-skipped {𝓁} : needs.search-hit_parts-returns-in-None-3-clause-skipped-goal {𝓁}
+search-hit_parts-returns-in-None-3-clause-skipped known _ eligible =
+    let ready = eligible.1 in
+    elim ready.2 [
+    | inl title ↦ known.if-line-eq0.is title.0
+    | inr line ↦ elim line [
+      | inl source ↦ known.prove ready.0 source.0 source.1 source.2
+      | inr obs ↦ known.obs_at.ensures.paging known.in-None-obs_at.is ready.0 obs.0 obs.1 obs.2 obs.3
+      ]
+    ]
+
+-- The current row is the head of the unconsumed slice.
+pub search-impl-Ranking-page-prove {𝓁} : needs.search-impl-Ranking-page-prove-goal {𝓁}
+search-impl-Ranking-page-prove known =
+    let rows = known.args.self.now.hits in
+    let i = known.loop-i.i in
+    let stop = known.if-limit-n.to in
+    drop-elem (take stop rows) i known.element-value.value
+        (at_take rows stop i known.loop-i-test.is ∙ grind only (known.element-value.is, known.deref-ranked.ensures.value))
+
+-- On exhaustion, the projection of the remaining rows is empty.
+pub search-impl-Ranking-page-returns-clause-projection {𝓁} : needs.search-impl-Ranking-page-returns-clause-projection-goal {𝓁}
+search-impl-Ranking-page-returns-clause-projection known p is =
+    let g = known.args.gate.now in
+    let r = known.args.self.now in
+    let empty : drop known.loop-i.i (take known.if-limit-n.to r.hits) ≡ [] =
+        drop-end known.loop-i.i (take known.if-limit-n.to r.hits) (omega (length-take known.if-limit-n.to r.hits)) in
+    let done = known.loop-i.invariant.3 [] (subst (λ rows. Projects g r rows []) (sym empty) refl) in
+    let out : known.loop-i.out ++ [] ≡ p.0 = grind only (append-nil known.loop-i.out, is) in
+    subst (Projects g r (window r known.args.offset known.args.limit)) out done

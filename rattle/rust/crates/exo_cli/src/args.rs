@@ -11,6 +11,9 @@ pub const USAGE: &str = "\
 exograph: an MCP-first, code-aware memory engine
 
 Usage:
+  exograph demo [--same-client] [--without-correction] [--json]
+      Replay a launch decision offline with simulated clients in a temporary root.
+      Use a new session of the same client, omit the correction or print the JSON replay.
   exograph init [--root <dir>] [--name <name>] [--org <name>] [--repo <url or path>]...
                 [--client <name>]... [--no-clients]
       Make a root, then register it with the MCP clients on this machine. The root
@@ -57,7 +60,7 @@ Usage:
   exograph --help
 
 <dir> is a root: a directory with an exograph.toml (docs/CONTRACT.md, sections 1 and 7).
-Without --root a command uses $EXOGRAPH_ROOT, or ~/exograph when that is unset.
+Commands with --root default to $EXOGRAPH_ROOT, or ~/exograph when that is unset.
 --as names who is calling: person:<name> or agent:<name>. --for names who the work is
 for, and is given once for each earlier identity of the chain, in order:
   --as agent:review-bot --for person:alice --for agent:alice-assistant
@@ -88,6 +91,11 @@ impl Who {
 /// A parsed command line.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
+    Demo {
+        same_client: bool,
+        without_correction: bool,
+        json: bool,
+    },
     Serve {
         root: PathBuf,
         who: Who,
@@ -200,6 +208,22 @@ pub fn parse_args(args: &[String], default_root: Option<PathBuf>) -> Result<Comm
     let command: String = match first {
         "--version" | "-V" => return Ok(Command::Version),
         "--help" | "-h" | "help" => return Ok(Command::Help),
+        "demo" => {
+            // A demo never uses the caller's root, credentials or client settings.
+            let mut same_client = false;
+            let mut without_correction = false;
+            let mut json = false;
+            for arg in args.iter().skip(1) {
+                match arg.as_str() {
+                    "--same-client" => same_client = true,
+                    "--without-correction" => without_correction = true,
+                    "--json" => json = true,
+                    "--help" | "-h" => return Ok(Command::Help),
+                    _ => return Err(format!("unexpected demo argument {arg:?}")),
+                }
+            }
+            return Ok(Command::Demo { same_client, without_correction, json });
+        }
         "init" | "serve" | "sync" | "call" | "ui" => first.to_string(),
         "credential" => match args.get(1) {
             Some(sub) => match sub.as_str() {

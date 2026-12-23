@@ -82,6 +82,46 @@ describe('the app shell', () => {
     scroll.mockRestore();
   });
 
+  it('marks each side of the tab bar that has tabs out of sight', async () => {
+    renderApp(fakeClient({ status: STATUS }));
+    await screen.findByRole('heading', { name: 'Atlas', level: 1 });
+    const bar = screen.getAllByRole('navigation', { name: 'Views' })[1];
+    if (!bar) throw new Error('no tab bar');
+    // jsdom does not lay out: a bar 390 wide, its tabs from 8 to 712, scrolled as said.
+    let scrolled = 0;
+    let tabs = 712;
+    const rect = (left: number, right: number) => () => new DOMRect(left, 0, right - left, 32);
+    bar.getBoundingClientRect = rect(0, 390);
+    const first = bar.firstElementChild;
+    const last = bar.lastElementChild;
+    if (!first || !last) throw new Error('no tabs');
+    first.getBoundingClientRect = () => rect(8 - scrolled, 90 - scrolled)();
+    last.getBoundingClientRect = () => rect(tabs - 80 - scrolled, tabs - scrolled)();
+    const scrollTo = (left: number) => {
+      scrolled = left;
+      act(() => {
+        bar.dispatchEvent(new Event('scroll'));
+      });
+    };
+    expect(bar).not.toHaveAttribute('data-more');
+    scrollTo(0);
+    expect(bar).toHaveAttribute('data-more', 'right');
+    scrollTo(120);
+    expect(bar).toHaveAttribute('data-more', 'left right');
+    scrollTo(330);
+    expect(bar).toHaveAttribute('data-more', 'left');
+    // Only the bar's own padding is out of sight, and half a pixel of a tab: a scroll
+    // position is that far off at some zoom levels.
+    scrollTo(8.5);
+    expect(bar).toHaveAttribute('data-more', 'right');
+    scrollTo(321.5);
+    expect(bar).toHaveAttribute('data-more', 'left');
+    // A bar that shows every tab has no side to mark.
+    tabs = 382;
+    scrollTo(0);
+    expect(bar).not.toHaveAttribute('data-more');
+  });
+
   it('switches theme from the sidebar and remembers it', async () => {
     const user = userEvent.setup();
     renderApp(fakeClient());

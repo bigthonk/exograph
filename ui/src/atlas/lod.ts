@@ -55,7 +55,7 @@ export interface Label {
 
 export interface IslandPlan {
   island: Island;
-  /** Null when the name gives way to an earlier vault's (spec 8.1). */
+  /** Null when the name gives way to one placed before it (spec 8.1). */
   label: Label | null;
   /** Hidden by the vault filter: drawn faint, no discs. */
   muted: boolean;
@@ -93,6 +93,21 @@ function free(label: Label, taken: readonly Label[]): boolean {
   return true;
 }
 
+/** The sea kept between a name and the side of the canvas. */
+const EDGE = 4;
+
+/**
+ * Where a name centred on `anchor` goes so that the side of the canvas does not cut it:
+ * moved inwards, but never off the point it names, so it leaves the canvas with its
+ * island. A name too wide to keep the sea on both sides stays where it is.
+ */
+export function keptInside(anchor: number, width: number, viewportWidth: number): number {
+  const half = width / 2;
+  if (width + EDGE * 2 > viewportWidth) return anchor;
+  const inside = Math.min(Math.max(anchor, half + EDGE), viewportWidth - half - EDGE);
+  return Math.min(Math.max(inside, anchor - half), anchor + half);
+}
+
 export function planFrame(
   scene: Scene,
   camera: Camera,
@@ -108,16 +123,18 @@ export function planFrame(
     y + r >= view.minY - pad &&
     y - r <= view.maxY + pad;
 
-  // Islands and their names, in vault-id order: a later name that would overlap an
-  // earlier one is hidden, unless its vault is focused or hovered.
+  // Islands and their names. The hovered vault's name is placed first, then the focused
+  // vault's, then the others in vault-id order, and a name that would overlap one placed
+  // before it is hidden: no two names are drawn over each other. A name near the side of
+  // the canvas moves inwards.
   const taken: Label[] = [];
   const islands: IslandPlan[] = [];
   const visibleVaults: string[] = [];
   const hoveredVault = state.hovered ? (scene.notes.get(state.hovered)?.note.vault ?? null) : null;
+  const rank = (id: string) => (id === hoveredVault ? 0 : id === state.focusedVault ? 1 : 2);
   for (const island of scene.world.islands) {
     if (!inView(island.cx, island.cy, island.r)) continue;
     visibleVaults.push(island.id);
-    const muted = state.filters.hiddenVaults.has(island.id);
     const atTop = lod > 0;
     const anchor = worldToScreen(
       camera,
@@ -125,17 +142,20 @@ export function planFrame(
       island.cx,
       atTop ? island.cy - island.r * 0.9 : island.cy,
     );
+    const width = island.id.length * CHAR.vault + 8;
     const label: Label = {
       text: island.id,
-      x: anchor.x,
+      x: keptInside(anchor.x, width, viewport.width),
       y: atTop ? anchor.y + 14 : anchor.y - 10,
-      width: island.id.length * CHAR.vault + 8,
+      width,
       height: 20,
     };
-    const priority = island.id === state.focusedVault || island.id === hoveredVault;
-    const shown = priority || free(label, taken);
-    if (shown) taken.push(label);
-    islands.push({ island, label: shown ? label : null, muted });
+    islands.push({ island, label, muted: state.filters.hiddenVaults.has(island.id) });
+  }
+  // A stable sort: within a rank the order stays the vault-id order of the islands.
+  for (const planned of [...islands].sort((a, b) => rank(a.island.id) - rank(b.island.id))) {
+    if (planned.label && free(planned.label, taken)) taken.push(planned.label);
+    else planned.label = null;
   }
 
   const visible = (n: PlacedNote) => passes(state.filters, n, state.focusedVault);
