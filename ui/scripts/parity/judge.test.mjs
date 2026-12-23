@@ -20,6 +20,7 @@ import {
   clean,
   journeyKey,
   judge,
+  listedTests,
   markdown,
   passes,
   playwrightEnd,
@@ -319,6 +320,13 @@ describe('the reports it reads', () => {
     expect(ran(0, 'running 0 tests\n')).toBe('failed');
   });
 
+  it('takes the tests of a program from a listing that succeeded', () => {
+    const stdout = 'a: test\nin::b: test\nc: benchmark\n\n2 tests, 1 benchmark\n';
+    expect(listedTests({ status: 0, stdout })).toEqual(['a', 'in::b']);
+    expect(listedTests({ status: 127, stdout: '' })).toBeNull();
+    expect(listedTests({ status: null, stdout })).toBeNull();
+  });
+
   it('reports an end of Playwright that no journey explains', () => {
     const item = { key: 'k', name: 'k', areas: [] };
     /** @type {import('./judge.mjs').Item[]} */
@@ -346,41 +354,25 @@ describe('the reports it reads', () => {
       'Authorization: Bearer <redacted>',
     );
     expect(clean('goto http://127.0.0.1:1/atlas#token=abc failed')).toBe(
-      'goto http://127.0.0.1:1/atlas#token=<redacted> failed',
+      'goto http://127.0.0.1:1/atlas#token=<redacted>',
     );
     expect(clean('exgui_12ab at file:///x/y and ~/z')).toBe('<redacted> at <url> and <path>');
     expect(clean('error:/Users/example/private/file.rs')).toBe('error:<path>');
     expect(clean("open '/Users/example/My Files/a b.rs' failed")).toBe('open <path> failed');
     expect(clean('linker failed: -L/Users/example/private/lib')).toBe('linker failed: -L<path>');
     expect(clean('failed: -isystem/Users/example/include')).toBe('failed: -isystem<path>');
-    expect(clean('sign-in: {"token":"opaque-1"}')).toBe('sign-in: {"token":"<redacted>"}');
     expect(clean('getaddrinfo ENOTFOUND box.example.test')).toBe('getaddrinfo ENOTFOUND <host>');
     expect(clean('ECONNREFUSED 192.0.2.10:8080')).toBe('ECONNREFUSED <host>:8080');
-    expect(clean('goto http://127.0.0.1:1/atlas?access_token=opaque-1&x=1')).toBe(
-      'goto http://127.0.0.1:1/atlas?access_token=<redacted>&x=1',
-    );
-    expect(clean("sign-in failed: { token: 'opaque-1' }")).toBe(
-      "sign-in failed: { token: '<redacted>' }",
-    );
-    expect(clean("{ 'refresh_token': 'opaque-1' }")).toBe("{ 'refresh_token': '<redacted>' }");
-    for (const scheme of ['Bearer', 'Basic']) {
-      expect(clean(`failed: { token: '${scheme} opaque-1' }`)).toBe(
-        "failed: { token: '<redacted>' }",
-      );
-      for (const text of [
-        `token=${scheme} opaque-1`,
-        `Invalid ${scheme} token: 'opaque-1'`,
-        `${scheme} token: opaque-1`,
-        `${scheme} token: ${scheme} opaque-1`,
-        `${scheme} token 'opaque-1'`,
-        `${scheme} opaque-1token==`,
-        `${scheme} "opaque-1"`,
-      ]) {
-        expect(clean(text)).not.toContain('opaque-1');
+    // Whatever form a credential takes after its label, none of it stays.
+    for (const label of ['Bearer', 'Basic', 'token=', 'access_token: ', '"token":', "'token': "]) {
+      for (const value of ['opaque-1', '"opaque-1"', "'an opaque-1' x", 'Bearer opaque-1']) {
+        const text = clean(`sign-in ${label} ${value}`);
+        expect(text).toMatch(/^sign-in .*<redacted>$/);
+        expect(text).not.toContain('opaque');
       }
     }
-    expect(clean('token="it\'s opaque-1" x')).toBe('token="<redacted>" x');
-    expect(clean('{"token":"opaque 1","a":2}')).toBe('{"token":"<redacted>","a":2}');
+    expect(clean('Invalid Bearer "token": "opaque-1"')).toBe('Invalid Bearer <redacted>');
+    expect(clean("Invalid Basic access_token: 'opaque-1'")).toBe('Invalid Basic <redacted>');
     expect(clean('ECONNREFUSED [2001:db8::10]:8080')).toBe('ECONNREFUSED <host>:8080');
     for (const host of ['2001:db8::10:8080', 'fe80::1%eth0', '::ffff:192.0.2.1']) {
       expect(clean(`connect ECONNREFUSED ${host} - Local`)).toBe(
@@ -403,7 +395,7 @@ describe('the reports it reads', () => {
  * that `npm test` needs no build; parity.mjs asks the built program.
  */
 const testsOf = (/** @type {string} */ source) =>
-  [...source.matchAll(/^(?!\s*\/\/).*#\[test\][\s\S]*?\bfn (\w+)/gm)].map((m) => m[1]);
+  [...source.matchAll(/^\s*(?:#\[.*?\]\s*)*#\[test\][\s\S]*?\bfn (\w+)/gm)].map((m) => m[1]);
 
 describe('ui/e2e/parity.json', () => {
   it('lists each journey of the suite once, and only those', { timeout: 60_000 }, () => {
@@ -446,7 +438,7 @@ describe('ui/e2e/parity.json', () => {
   it('lists every scenario of tests/ui_acceptance.rs, and no other', () => {
     expect(
       testsOf(
-        '//! Uses #[test].\nfn no() {}\n#[test]\n#[allow(unused)]\nfn a() {}\nfn no() {}\n#[cfg(unix)] #[test]\nfn b() {}',
+        '//! Uses #[test].\nfn no() {}\n/* As #[test] */\nfn no() {} // #[test]\nfn no() {}\n#[test]\n#[allow(unused)]\nfn a() {}\nfn no() {}\n#[cfg(unix)] #[test]\nfn b() {}',
       ),
     ).toEqual(['a', 'b']);
     // Named here, not taken from the matrix: a matrix without scenarios is wrong too.

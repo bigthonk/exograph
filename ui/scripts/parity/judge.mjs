@@ -154,6 +154,15 @@ export function scenarioOutcome(name, done, starts) {
 }
 
 /**
+ * The tests a test program says it holds (`--list`), or null when it does not say.
+ * @param {{ status: number | null, stdout: string }} done
+ */
+export function listedTests(done) {
+  if (done.status !== 0) return null;
+  return Array.from(done.stdout.matchAll(/^(.+): test$/gm), (m) => m[1] ?? '');
+}
+
+/**
  * What is wrong with how Playwright ended, if no journey that failed and no error it
  * reported explains it.
  * @param {{ status: number | null, signal: string | null }} end
@@ -189,13 +198,8 @@ export function clean(text) {
   // A line that ends in a colon says what comes next.
   const line = lines.slice(0, lines[0]?.endsWith(':') ? 2 : 1).join(' ');
   const out = line
-    // A credential after its scheme, past any label between them (`Bearer token: '…'`).
-    .replace(
-      /\b(bearer|basic)\s+(?:(?:[\w-]*token["']?\s*[=:]?|bearer\s|basic\s)\s*)*(?:(["'])(?:(?!\2).)*\2?|[^\s"']+)/gi,
-      '$1 <redacted>',
-    )
-    // All of a value in quotes, which may hold spaces.
-    .replace(/(token["']?\s*[=:]\s*)(?:(["'])(?:(?!\2).)*|[^\s"'&,}]+)/gi, '$1$2<redacted>')
+    // Nothing after a credential's label stays: what follows can take any form.
+    .replace(/(\b(?:bearer|basic)\b\s*|token["']?\s*[=:]\s*).+/i, '$1<redacted>')
     .replace(/\b(ENOTFOUND|EAI_AGAIN)\s+\S+/g, '$1 <host>')
     // An IPv6 address: `::` somewhere, or all eight groups.
     .replace(

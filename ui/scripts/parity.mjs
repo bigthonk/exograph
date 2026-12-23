@@ -31,6 +31,7 @@ import { parseArgs } from 'node:util';
 import {
   clean,
   judge,
+  listedTests,
   markdown,
   passes,
   playwrightEnd,
@@ -227,9 +228,9 @@ if (matrix.scenarios.length > 0) {
 const scenarios = [...programs].flatMap(([test, program]) => {
   const names = matrix.scenarios.filter((s) => s.test === test).map((s) => s.name);
   // And every other test the program holds: judge() reports one the matrix does not list.
-  const held = execFileSync(program, ['--list'], { encoding: 'utf8' }).matchAll(/^(.+): test$/gm);
-  for (const m of held) names.push(m[1] ?? '');
-  return [...new Set(names)].map((name) => ({ test, program, name }));
+  const held = listedTests(spawnSync(program, ['--list'], { encoding: 'utf8' }));
+  if (held === null) problems.push(`tests/${test}.rs does not say which tests it holds`);
+  return [...new Set([...names, ...(held ?? [])])].map((name) => ({ test, program, name }));
 });
 for (const { test, program, name } of scenarios) {
   console.error(`parity: tests/${test}.rs: ${name}`);
