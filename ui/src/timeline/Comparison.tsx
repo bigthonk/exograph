@@ -16,7 +16,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { Link, NavigationType, useNavigationType } from 'react-router';
+import { Link, NavigationType, useLocation, useNavigationType } from 'react-router';
 
 import type { ApiError } from '../api/client';
 import type { NoteLoc, ReadResult } from '../api/generated';
@@ -410,18 +410,25 @@ function useElsewhere(vault: string, scope: string, locs: readonly NoteLoc[]) {
   const api = useApi();
   const [held, setHeld] = useState({ scope, got: NONE_FETCHED });
   const [round, setRound] = useState(0);
-  const asked = useRef({ scope, keys: new Set<string>(), stop: new AbortController() });
+  // What was asked for one reading of the note, what is still to ask, and how many
+  // requests are out: shared by every run of the effect, so asking again adds no lane.
+  const asked = useRef({
+    scope,
+    keys: new Set<string>(),
+    stop: new AbortController(),
+    queue: [] as (() => Promise<void>)[],
+    out: 0,
+  });
   const wanted = JSON.stringify(locs.map((l) => [l.note, l.line_id ?? '', l.lines ?? null]));
   useEffect(() => {
     if (asked.current.scope !== scope || asked.current.stop.signal.aborted) {
       // What was asked for another reading of the note is asked no further.
       asked.current.stop.abort();
-      asked.current = { scope, keys: new Set(), stop: new AbortController() };
+      asked.current = { scope, keys: new Set(), stop: new AbortController(), queue: [], out: 0 };
       setHeld((was) => (was.scope === scope ? was : { scope, got: NONE_FETCHED }));
     }
     const mine = asked.current;
     const { signal } = mine.stop;
-    const jobs: (() => Promise<void>)[] = [];
     for (const [note, id, span] of JSON.parse(wanted) as [
       string,
       string,
@@ -438,7 +445,7 @@ function useElsewhere(vault: string, scope: string, locs: readonly NoteLoc[]) {
             : { scope, got: new Map(was.got).set(key, fetched) },
         );
       };
-      jobs.push(() =>
+      mine.queue.push(() =>
         api
           .call(
             'read',
@@ -459,11 +466,18 @@ function useElsewhere(vault: string, scope: string, locs: readonly NoteLoc[]) {
       );
     }
     // A few at a time: a note may name many, and the Atlas has reads of its own to make.
-    const next = (): void => {
-      const job = signal.aborted ? undefined : jobs.shift();
-      if (job) void job().then(next);
+    const pump = (): void => {
+      while (!signal.aborted && mine.out < ELSEWHERE_AT_ONCE) {
+        const job = mine.queue.shift();
+        if (!job) return;
+        mine.out += 1;
+        void job().then(() => {
+          mine.out -= 1;
+          pump();
+        });
+      }
     };
-    for (let i = 0; i < ELSEWHERE_AT_ONCE; i += 1) next();
+    pump();
   }, [api, vault, scope, wanted, round]);
   // Closing the comparison stops what is still on its way.
   useEffect(
@@ -969,25 +983,49 @@ function OpenComparison({
     };
   }, [overlayOpen, openSource, set, openCitation]);
 
-  // When the browser's Back closes the open source, or the source goes and takes the
-  // focus with it, the focus returns to its citation
+  // When the browser's Back closes the open source or puts another in its place, or the
+  // source goes and takes the focus with it, the focus returns to its citation
   // (design/second-mind/SELECTION.md, section 3). An action of the sheet itself places
   // the focus where it belongs, and is left alone.
-  const back = useNavigationType() === NavigationType.Pop;
+  //
+  // `back` is a step through the history that the focus has not followed yet. It is set
+  // by the step itself, not by the kind of the last navigation, which stays what it was
+  // long after (and is a step back on a page just loaded). It is kept while the server
+  // is still asked which citation holds the source, and let go by the reader's next
+  // action.
+  const entry = useLocation().key;
+  const kind = useNavigationType();
+  const seen = useRef(entry);
+  const back = useRef(false);
   const lastOpen = useRef<HTMLElement | null>(null);
   useEffect(() => {
+    if (seen.current !== entry) {
+      seen.current = entry;
+      if (kind === NavigationType.Pop) back.current = true;
+      else if (kind === NavigationType.Push) back.current = false;
+    }
+    const move = back.current || focusLost();
     if (openSource) {
       const now = openCitation();
-      // Another source took its place, as on Back between two.
-      if (now && lastOpen.current && now !== lastOpen.current && (back || focusLost())) {
-        now.focus();
+      if (now === null) {
+        // Not known yet which citation holds it: what is owed stays owed. Known not to
+        // be found: there is no citation to go to, and a lost focus goes to the heading.
+        if (finding) return;
+        if (lastOpen.current && focusLost()) top.current?.focus();
+        lastOpen.current = null;
+        back.current = false;
+        return;
       }
+      // Another source took its place, as on Back between two.
+      if (lastOpen.current && now !== lastOpen.current && move) now.focus();
       lastOpen.current = now;
+      back.current = false;
       return;
     }
     const to = lastOpen.current;
     lastOpen.current = null;
-    if (to && (back || focusLost())) (to.isConnected ? to : top.current)?.focus();
+    back.current = false;
+    if (to && move) (to.isConnected ? to : top.current)?.focus();
   });
 
   // The note as the server names it: the address may name it another way.

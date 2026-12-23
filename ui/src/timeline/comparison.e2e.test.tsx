@@ -1064,9 +1064,92 @@ it('gives the focus back to the citation when Back closes a source from a contro
     expect(address(router)['as_of']).toBeUndefined();
   });
   expect(citation).toHaveAttribute('aria-expanded', 'true');
+  // The source is still open: the focus has not moved yet.
+  expect(day).toHaveFocus();
   await router.navigate(-1);
   await waitFor(() => {
     expect(address(router)['source']).toBeUndefined();
+  });
+  await waitFor(() => {
+    expect(citation).toHaveFocus();
+  });
+});
+
+it('leaves the focus where the reader put it when a late answer opens a citation further up', async () => {
+  // Both sides cite the call: the replacement by its path, the earlier line by its
+  // title, which the server is slow to resolve. The page is opened at this address.
+  const both = withFirst((line) => ({
+    sources: [...line.sources, { target: 'Harbor call 2026-02-13', at: 'm3', resolved: true }],
+  }));
+  both.lines = (both.lines ?? []).map((line) =>
+    line.loc.line_id === HARBOR_LINES.late
+      ? { ...line, sources: line.sources.map((source) => ({ ...source, target: CALL })) }
+      : line,
+  );
+  let release: (answer: ReadResult) => void = () => undefined;
+  const slow = new Promise<ReadResult>((resolve) => {
+    release = resolve;
+  });
+  const client = harborClient(both);
+  const call = client.call.bind(client);
+  client.call = ((tool: string, args: { note?: string; max_lines?: number }, ...rest: unknown[]) =>
+    tool === 'read' && args.note === 'Harbor call 2026-02-13' && args.max_lines === 1
+      ? slow
+      : (call as (...all: unknown[]) => unknown)(tool, args, ...rest)) as typeof client.call;
+  renderApp(client, `/atlas?${NOTE}&compare=${PAIR}&source=${encodeURIComponent(CALL)}`);
+  const after = (await side(/^After/)).getByRole('button', { name: CALL });
+  await waitFor(() => {
+    expect(after).toHaveAttribute('aria-expanded', 'true');
+  });
+  const slider = screen.getByRole('slider', { name: 'View the brain as of' });
+  slider.focus();
+  const answer = await call('read', { vault: 'team/harbor', note: CALL });
+  release(answer);
+  const before = (await side(/^Before/)).getByRole('button', { name: 'Harbor call 2026-02-13' });
+  await waitFor(() => {
+    expect(before).toHaveAttribute('aria-expanded', 'true');
+  });
+  await new Promise((done) => setTimeout(done, 20));
+  expect(slider).toHaveFocus();
+});
+
+it('gives the focus to the citation Back reopened once the server says which one it is', async () => {
+  // The page is opened with the call's source in the address, and the lookup of the
+  // call's name is slow: the sync is opened meanwhile, then Back returns to the call.
+  let release: (answer: ReadResult) => void = () => undefined;
+  const slow = new Promise<ReadResult>((resolve) => {
+    release = resolve;
+  });
+  const client = harborClient();
+  const call = client.call.bind(client);
+  client.call = ((tool: string, args: { note?: string; max_lines?: number }, ...rest: unknown[]) =>
+    tool === 'read' && args.note === 'Harbor call 2026-02-13' && args.max_lines === 1
+      ? slow
+      : (call as (...all: unknown[]) => unknown)(tool, args, ...rest)) as typeof client.call;
+  const SYNC = 'sources/meetings/harbor-sync-2026-02-02.md';
+  const router = renderApp(
+    client,
+    `/atlas?${NOTE}&compare=${PAIR}&source=${encodeURIComponent(CALL)}`,
+  );
+  const panel = await comparison();
+  expect(await panel.findByText(/Finding which citation names the open source/)).toBeVisible();
+  await router.navigate(`/atlas?${NOTE}&compare=${PAIR}&source=${encodeURIComponent(SYNC)}`);
+  const inside = await (
+    await side(/^Before/)
+  ).findByRole('link', {
+    name: 'Open the full source in the Inspector',
+  });
+  inside.focus();
+  await router.navigate(-1);
+  await waitFor(() => {
+    expect(address(router)['source']).toBe(CALL);
+  });
+  expect(await panel.findByText(/Finding which citation names the open source/)).toBeVisible();
+  const answer = await call('read', { vault: 'team/harbor', note: CALL });
+  release(answer);
+  const citation = (await side(/^After/)).getByRole('button', { name: 'Harbor call 2026-02-13' });
+  await waitFor(() => {
+    expect(citation).toHaveAttribute('aria-expanded', 'true');
   });
   await waitFor(() => {
     expect(citation).toHaveFocus();
