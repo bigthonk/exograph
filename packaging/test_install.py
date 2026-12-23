@@ -10,7 +10,7 @@ original made and indexed.
 archive is downloaded from its GitHub release and compared with the checksum below;
 `--original` names a directory that already has it. Homes, roots and repositories are
 made in a temporary directory, and nothing outside it is written. Needs git, sh, tar and
-curl or wget. Python standard library only, 3.9 or later.
+curl (wget reads no file:// URL). Python standard library only, 3.9 or later.
 """
 import argparse
 import hashlib
@@ -19,6 +19,8 @@ import os
 import pathlib
 import shutil
 import subprocess
+import sys
+import tarfile
 import tempfile
 import urllib.request
 
@@ -34,118 +36,152 @@ ORIGINAL_SUMS = {
 }
 
 
+def check(ok, *said):
+    """Not `assert`, which PYTHONOPTIMIZE switches off."""
+    if not ok:
+        sys.exit("test_install: " + " ".join(str(s) for s in said))
+
+
 def this_target():
     """The build that install.sh must choose here."""
     system, machine = os.uname().sysname, os.uname().machine
+    if system == "Darwin" and machine == "x86_64":
+        # Under Rosetta, on Apple silicon, install.sh takes the native build.
+        r = subprocess.run(["sysctl", "-n", "sysctl.proc_translated"], capture_output=True, text=True)
+        machine = "arm64" if r.stdout.strip() == "1" else machine
     arch = {"arm64": "aarch64", "amd64": "x86_64"}.get(machine, machine)
     return arch + {"Darwin": "-apple-darwin", "Linux": "-unknown-linux-musl"}[system]
+
+
+class Release:
+    """One release, laid out as GitHub serves it: <base>/download/<name>/<file>."""
+
+    def __init__(self, base, name, version):
+        self.base, self.name, self.version = base, name, version
+        self.files = base / "download" / name
+        self.archive = "exograph-%s-%s.tar.gz" % (name, this_target())
+
+    def binary(self):
+        """The SHA-256 of the executable in this machine's archive."""
+        with tarfile.open(self.files / self.archive) as t:
+            member = "%s/exograph" % self.archive[:-len(".tar.gz")]
+            return hashlib.sha256(t.extractfile(member).read()).hexdigest()
 
 
 class Machine:
     """A home directory of its own, in which exograph is installed and run."""
 
-    def __init__(self, base, releases):
+    def __init__(self, base):
         self.home = base / "home"
         self.home.mkdir(parents=True)
-        self.releases = releases
         self.bin = self.home / ".local/bin/exograph"
         self.root = self.home / "exograph"
-        # Nothing of the caller's environment but PATH, so no EXOGRAPH_ setting gets in.
+        # Nothing of the caller's environment but PATH, so no EXOGRAPH_ or GIT_ setting
+        # gets in, and git reads no configuration but the repository's.
         self.env = {
             "HOME": str(self.home),
             "PATH": "%s:%s" % (self.bin.parent, os.environ["PATH"]),
             "USER": "alice",
-            "EXOGRAPH_DOWNLOAD_URL": releases.as_uri(),
+            "GIT_CONFIG_NOSYSTEM": "1",
         }
 
-    def run(self, *args):
-        r = subprocess.run([str(a) for a in args], env=self.env, cwd=self.home, capture_output=True, text=True)
-        assert r.returncode == 0, "%s: exit %d\n%s%s" % (args, r.returncode, r.stdout, r.stderr)
+    def run(self, *args, **env):
+        r = subprocess.run([str(a) for a in args], env={**self.env, **env}, cwd=self.home,
+                           capture_output=True, text=True)
+        check(r.returncode == 0, args, "exit", r.returncode, "\n" + r.stdout + r.stderr)
         return r.stdout
 
-    def install(self, name, version):
-        """Runs the install.sh of release `name`; the binary must then report `version`."""
-        out = self.run("sh", self.releases / "download" / name / "install.sh")
-        assert "Installing exograph %s (%s)" % (name, this_target()) in out, out
-        assert "Installed exograph %s at %s" % (version, self.bin) in out, out
-        assert [p.name for p in self.bin.parent.iterdir()] == ["exograph"], "files left beside the binary"
-        assert self.run("exograph", "--version") == "exograph %s\n" % version
+    def git(self, repo, *args):
+        self.run("git", "-C", repo, "-c", "user.name=Alice", "-c", "user.email=alice@example.com", *args)
+
+    def install(self, release):
+        """Runs the release's install.sh, which must leave the archive's own executable."""
+        out = self.run("sh", release.files / "install.sh", EXOGRAPH_DOWNLOAD_URL=release.base.as_uri())
+        check("Installing exograph %s (%s)" % (release.name, this_target()) in out, out)
+        check("Installed exograph %s at %s" % (release.version, self.bin) in out, out)
+        check([p.name for p in self.bin.parent.iterdir()] == ["exograph"], "files left beside the binary")
+        # Two releases can report one version, so the bytes say which is installed.
+        check(self.digest() == release.binary(), self.bin, "is not the executable of", release.archive)
+        check(self.run("exograph", "--version") == "exograph %s\n" % release.version, "another version is reported")
+
+    def digest(self):
+        return hashlib.sha256(self.bin.read_bytes()).hexdigest()
 
     def call(self, tool, **arguments):
         return json.loads(self.run("exograph", "call", "--as", "person:alice", tool, json.dumps(arguments)))
 
     def write(self, note, title, text):
         self.call("note_append", note=note, title=title,
-                  observations=[{"category": "fact", "text": text, "provenance": "stated", "unsourced": "Alice said so"}])
+                  observations=[{"category": "fact", "text": text, "provenance": "stated",
+                                 "unsourced": "Alice said so"}])
 
-    def finds(self, query, scope):
-        return [h for h in self.call("search", query=query)["hits"] if h["scope"] == scope]
+    def sync(self, *flags):
+        check(json.loads(self.run("exograph", "sync", *flags))["ok"], "sync is not ok")
+
+    def must_find(self, query, scope):
+        hits = self.call("search", query=query)["hits"]
+        check(any(h["scope"] == scope for h in hits), "no", scope, "hit for", query, "in", hits)
 
 
-def git(repo, *args):
-    subprocess.run(["git", "-C", str(repo), "-c", "user.name=Alice", "-c", "user.email=alice@example.com", *args],
-                   check=True, stdout=subprocess.DEVNULL)
-
-
-def clean_install(base, releases, name, version):
-    m = Machine(base, releases)
-    m.install(name, version)
+def clean_install(base, new):
+    m = Machine(base)
+    m.install(new)
     m.run("exograph", "init", "--name", "alice", "--no-clients")
-    assert m.call("status")["server"]["version"] == version
+    check(m.call("status")["server"]["version"] == new.version, "status reports another version")
     m.write("harbour.md", "Harbour", "The harbour crane is painted teal.")
-    m.run("exograph", "sync")
-    assert m.finds("teal", "notes"), "the note is not found"
+    m.sync()
+    m.must_find("teal", "notes")
 
 
-def upgrade(base, releases, name, version):
-    m = Machine(base, releases)
-    m.install(ORIGINAL, ORIGINAL[1:])
+def upgrade(base, old, new):
+    m = Machine(base)
+    m.install(old)
+    original = m.digest()
     code = m.home / "code"
     code.mkdir()
-    git(code, "init", "--quiet", "--initial-branch=main")
+    m.git(code, "init", "--quiet", "--initial-branch=main")
     (code / "lib.rs").write_text("pub fn larkspur_total() -> u32 {\n    7\n}\n")
-    git(code, "add", "lib.rs")
-    git(code, "commit", "--quiet", "--message=Add larkspur_total")
+    m.git(code, "add", "lib.rs")
+    m.git(code, "commit", "--quiet", "--message=Add larkspur_total")
     m.run("exograph", "init", "--name", "alice", "--no-clients", "--repo", code)
     m.write("harbour.md", "Harbour", "The harbour crane is painted teal.")
-    assert json.loads(m.run("exograph", "sync"))["ok"]
-    assert m.finds("teal", "notes") and m.finds("larkspur_total", "code"), "the original does not find its own root"
-    kept = [m.root / "exograph.toml", *(p for p in (m.root / "vaults").rglob("harbour.md"))]
-    assert len(kept) == 2, kept
+    m.sync()
+    m.must_find("teal", "notes")
+    m.must_find("larkspur_total", "code")
+    kept = [m.root / "exograph.toml", *(m.root / "vaults").rglob("harbour.md")]
+    check(len(kept) == 2, "one note should be on disk:", kept)
     before = [p.read_bytes() for p in kept]
 
-    m.install(name, version)
-    assert [p.read_bytes() for p in kept] == before, "installing changed the root"
+    m.install(new)
+    check(m.digest() != original, "the original's executable is still installed")
+    check([p.read_bytes() for p in kept] == before, "installing changed the root")
     # The root is used as it is: no init, and no step between the two versions.
-    assert m.call("status")["server"]["version"] == version
-    assert json.loads(m.run("exograph", "sync", "--no-fetch"))["ok"]
-    assert m.finds("teal", "notes"), "the original's note is not found"
-    assert m.finds("larkspur_total", "code"), "the original's mirror is not indexed"
-    assert "teal" in json.dumps(m.call("read", note="harbour.md"))
+    check(m.call("status")["server"]["version"] == new.version, "status reports another version")
+    m.sync("--no-fetch")
+    m.must_find("teal", "notes")
+    m.must_find("larkspur_total", "code")
+    check("teal" in json.dumps(m.call("read", note="harbour.md")), "the original's note is not read")
     m.write("quay.md", "Quay", "The quay is closed on Mondays.")
-    m.run("exograph", "sync", "--no-fetch")
-    assert m.finds("Mondays", "notes"), "a new note is not found"
-    assert [p.read_bytes() for p in kept] == before, "the new version changed the original's files"
+    m.sync("--no-fetch")
+    m.must_find("Mondays", "notes")
+    check([p.read_bytes() for p in kept] == before, "the new version changed the original's files")
 
 
-def lay_out(releases, name, source, original):
-    """`<releases>/download/<tag>/` for both releases, as GitHub serves them."""
-    new = releases / "download" / name
-    shutil.copytree(source, new)
-    old = releases / "download" / ORIGINAL
-    old.mkdir()
-    archive = "exograph-%s-%s.tar.gz" % (ORIGINAL, this_target())
-    if original:
-        shutil.copy(original / archive, old / archive)
+def original_release(base, directory):
+    old = Release(base, ORIGINAL, ORIGINAL[1:])
+    old.files.mkdir(parents=True)
+    archive = old.files / old.archive
+    if directory:
+        shutil.copy(directory / old.archive, archive)
     else:
-        with urllib.request.urlopen("%s/%s" % (ORIGINAL_URL, archive), timeout=120) as r:
-            (old / archive).write_bytes(r.read())
-    expected = ORIGINAL_SUMS[this_target()]
-    actual = hashlib.sha256((old / archive).read_bytes()).hexdigest()
-    assert actual == expected, "%s has SHA-256 %s, not %s" % (archive, actual, expected)
-    (old / "SHA256SUMS").write_text("%s  %s\n" % (expected, archive))
+        with urllib.request.urlopen("%s/%s" % (ORIGINAL_URL, old.archive), timeout=120) as r:
+            archive.write_bytes(r.read())
+    expected, actual = ORIGINAL_SUMS[this_target()], hashlib.sha256(archive.read_bytes()).hexdigest()
+    check(actual == expected, old.archive, "has SHA-256", actual, "not", expected)
+    (old.files / "SHA256SUMS").write_text("%s  %s\n" % (expected, old.archive))
     script = (HERE.parent / "install.sh").read_text()
-    (old / "install.sh").write_text(script.replace("__EXOGRAPH_VERSION__", ORIGINAL))
+    (old.files / "install.sh").write_text(script.replace("__EXOGRAPH_VERSION__", ORIGINAL))
+    return old
 
 
 def main():
@@ -157,11 +193,12 @@ def main():
     version = subprocess.run([str(HERE / "version.sh")], check=True, capture_output=True, text=True).stdout.strip()
     with tempfile.TemporaryDirectory(prefix="exograph-install-") as tmp:
         base = pathlib.Path(tmp).resolve()
-        releases = base / "releases"
-        lay_out(releases, a.name, a.release, a.original)
-        clean_install(base / "clean", releases, a.name, version)
+        new = Release(base / "new", a.name, version)
+        shutil.copytree(a.release, new.files)
+        clean_install(base / "clean", new)
         print("clean install of %s (%s): ok" % (a.name, this_target()))
-        upgrade(base / "upgrade", releases, a.name, version)
+        old = original_release(base / "old", a.original)
+        upgrade(base / "upgrade", old, new)
         print("upgrade from the original %s to %s (%s): ok" % (ORIGINAL, a.name, this_target()))
 
 

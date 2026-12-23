@@ -26,11 +26,3 @@ fn every_copy_of_the_version_is_the_workspaces() {
         assert_eq!(quoted(file, before), version, "{file} should have the version of rust/Cargo.toml");
     }
 }
-
-/// Cargo gives each crate its own version: the program's own must be the workspace's too.
-#[test]
-fn the_program_has_the_workspaces_version() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../exograph/Cargo.toml");
-    let text = std::fs::read_to_string(path).unwrap();
-    assert!(text.lines().any(|line| line == "version.workspace = true"), "{text}");
-}

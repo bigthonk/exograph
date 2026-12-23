@@ -25,8 +25,11 @@ fail() {
 }
 
 manifest="$root/rattle/rust/Cargo.toml"
-cargo build --release --locked --manifest-path "$manifest" --package exograph --bin exograph --target "$target"
-bin="${CARGO_TARGET_DIR:-$root/rattle/rust/target}/$target/release/exograph"
+# Named here, so that no setting of cargo's puts the binary somewhere else than $bin.
+build="$root/rattle/rust/target"
+cargo build --release --locked --manifest-path "$manifest" --package exograph --bin exograph \
+    --target "$target" --target-dir "$build"
+bin="$build/$target/release/exograph"
 
 file "$bin"
 case "$target" in

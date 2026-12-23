@@ -2,7 +2,8 @@
 """Writes the licence texts of every crate linked into the exograph binary, for the
 archives packaging/build.sh makes. The same as .github/workflows/third_party_licenses.py,
 which release.yml uses for the original implementation, but for crates of exograph's own
-workspace, which it leaves out.
+workspace, which it leaves out, and a declared licence file in a subfolder, which it
+never misses for another of the same name.
 
     python3 packaging/third_party_licenses.py --target <triple> \\
         --manifest-path rattle/rust/crates/exograph/Cargo.toml --out THIRD-PARTY-LICENSES.txt
@@ -72,7 +73,7 @@ def main():
         d = os.path.dirname(p["manifest_path"])
         files = sorted(f for f in os.listdir(d) if NAMES.match(f) and os.path.isfile(os.path.join(d, f)))
         lf = p.get("license_file")
-        if lf and os.path.isfile(os.path.join(d, lf)) and os.path.basename(lf) not in files:
+        if lf and os.path.isfile(os.path.join(d, lf)) and os.path.normpath(lf) not in files:
             files.append(lf)
         out.append("=" * 78)
         out.append("%s %s" % (p["name"], p["version"]))

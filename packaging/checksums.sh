@@ -4,6 +4,8 @@
 #
 #   packaging/checksums.sh <name> <dir>
 #
+# Every archive in <dir> must be of release <name>, and there must be one.
+#
 # SHA256SUMS can be checked with `sha256sum -c SHA256SUMS`, or on macOS with
 # `shasum -a 256 -c SHA256SUMS`.
 
@@ -29,6 +31,12 @@ sed "s/__EXOGRAPH_VERSION__/$name/" "$script" > "$dir/install.sh"
 grep -n '^SCRIPT_VERSION=' "$dir/install.sh"
 
 cd "$dir"
-sha256 ./*.tar.gz install.sh | sed 's|  \./|  |' > SHA256SUMS
+for archive in *.tar.gz; do
+    case "$archive" in
+        "exograph-$name-"*) ;;
+        *) echo "$0: $dir should have only archives exograph-$name-<target>.tar.gz, not $archive" >&2; exit 1 ;;
+    esac
+done
+sha256 "exograph-$name-"*.tar.gz install.sh > SHA256SUMS
 sha256 -c SHA256SUMS
 cat SHA256SUMS

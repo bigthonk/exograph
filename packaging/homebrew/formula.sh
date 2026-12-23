@@ -19,9 +19,9 @@ case "$tag" in
     v[0-9]*) ;;
     *) echo "$0: the tag must look like v0.1.0, not $tag" >&2; exit 2 ;;
 esac
-# A build that is not of a tag is named v<version>-dev.<commit> (packaging/version.sh).
-version=${tag#v}
-version=${version%%-dev.*}
+# A build that is not of a tag is named v<version>-dev.<12 digits of the commit>
+# (packaging/version.sh). A tag such as v0.2.0-dev.1 is a version of its own.
+version=$(printf '%s\n' "${tag#v}" | sed 's/-dev\.[0-9a-f]\{12\}$//')
 base="${EXOGRAPH_DOWNLOAD_URL:-https://github.com/bigthonk/exograph/releases}/download/$tag"
 
 # sha <target>: the checksum of that target's archive.

@@ -5,9 +5,9 @@
 #
 #   packaging/homebrew/test.sh <name> <dir>
 #
-# <dir> has the four archives and SHA256SUMS. The formula goes in a tap of its own,
-# exograph-test/local, and downloads from <dir>. Meant for a CI runner: it refuses to run
-# where Homebrew already has an exograph.
+# <dir> has the four archives and SHA256SUMS. The formula goes in a new tap of its own,
+# exograph-test/run-<process id>, and downloads from <dir>. Only what this run made is
+# taken off again. It refuses to run where Homebrew already has an exograph.
 
 set -eu
 
@@ -15,7 +15,7 @@ set -eu
 name=$1
 dir=$(cd "$2" && pwd)
 here=$(cd "$(dirname "$0")" && pwd)
-tap=exograph-test/local
+tap="exograph-test/run-$$"
 version=$("$here/../version.sh")
 
 export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_ANALYTICS=1
@@ -24,10 +24,18 @@ if brew list --formula 2>/dev/null | grep -qx exograph; then
     exit 1
 fi
 
+if [ -e "$(brew --repository "$tap")" ]; then
+    echo "$0: there is already a tap $tap" >&2
+    exit 1
+fi
+
 tmp=$(mktemp -d)
+tapped=
 cleanup() {
-    brew uninstall --force "$tap/exograph" >/dev/null 2>&1 || true
-    brew untap --force "$tap" >/dev/null 2>&1 || true
+    if [ -n "$tapped" ]; then
+        brew uninstall --force "$tap/exograph" >/dev/null 2>&1 || true
+        brew untap --force "$tap" >/dev/null 2>&1 || true
+    fi
     rm -rf "$tmp"
 }
 trap cleanup EXIT
@@ -38,6 +46,7 @@ mkdir -p "$tmp/download"
 ln -s "$dir" "$tmp/download/$name"
 
 brew tap-new --no-git "$tap"
+tapped=yes
 formula="$(brew --repository "$tap")/Formula/exograph.rb"
 EXOGRAPH_DOWNLOAD_URL="file://$tmp" "$here/formula.sh" "$name" "$dir/SHA256SUMS" > "$formula"
 brew install --formula "$tap/exograph"
