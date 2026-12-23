@@ -4,9 +4,10 @@
 
 Sign in to GitHub and
 [report a vulnerability privately](https://github.com/bigthonk/exograph/security/advisories/new).
-You can also reach the same form from the repository's **Security** tab by choosing
-**Report a vulnerability**. Please keep the details out of public issues, pull requests
-and discussions.
+You can also choose **Report a vulnerability** on the repository's
+[security page](https://github.com/bigthonk/exograph/security).
+GitHub sends the report privately to the maintainers. Please keep the details out
+of public issues, pull requests and discussions.
 
 Include what you can of:
 

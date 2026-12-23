@@ -62,9 +62,11 @@ Keep security reports private. See the [security policy](../../../SECURITY.md).
       before uploading any artwork.
 - [ ] Before enabling forms or publishing notes, run
       `gh api repos/bigthonk/exograph/private-vulnerability-reporting --jq .enabled`
-      and confirm it returns `true`. Check that the
-      [Security tab](https://github.com/bigthonk/exograph/security) offers
-      **Report a vulnerability**.
+      and confirm it returns `true`. While signed out, check that the
+      [security page](https://github.com/bigthonk/exograph/security) offers
+      **Report a vulnerability**. With a non-collaborator account, follow the
+      [security policy](../../../SECURITY.md) link to the private report form.
+      Verify the form loads without submitting it.
 - [ ] Approve the [draft release notes](release-notes.md) before updating the
       v0.1.0 release description. Keep the installation and checksum instructions.
 - [ ] Review the [bug report](ISSUE_TEMPLATE/bug.yml) and
