@@ -24,7 +24,7 @@ only after the owner approves a public URL and checks its demo and install links
 
 | Status | What you get |
 | --- | --- |
-| Stable contract | The [v2 tool contract](../../CONTRACT.md) is frozen. No release has stable support yet. |
+| Stable contract | The [v2 tool contract](https://github.com/bigthonk/exograph/blob/v0.1.0/docs/CONTRACT.md) is frozen. No release has stable support yet. |
 | Shipped in v0.1.0 | Use MCP over stdio to append attributed notes and search notes, code and Git history. Local mode trusts the identity supplied at startup. |
 | Preview in v0.1.0 | Hosted MCP over HTTP uses credentials. It has no built-in TLS. |
 | Source only | The [Brain Inspector](../../../ui/README.md) preview needs a frontend build and the `ui` Cargo feature for its pages. Both `exograph ui` and `exograph serve --http <addr> --ui` are absent from v0.1.0. |
@@ -37,7 +37,7 @@ A successful registration still needs a restart and a check in the client.
 
 ## Social preview
 
-[![Exograph demo placeholder. Dario stated June 2 for the Heron launch. The triage bot inferred February 3, but the calendar still says June 2.](social-preview.png)](social-preview.png)
+[![Exograph demo placeholder. Who moved Heron’s launch? Dario stated 2 June 2027. The triage bot inferred 3 February 2027, but the release calendar still says 2 June 2027.](social-preview.png)](social-preview.png)
 
 **Placeholder, 1280 × 640.** This illustration uses the invented
 [Larkspur demo](../../../demo/scenario/larkspur.json). The bot cites a calendar that

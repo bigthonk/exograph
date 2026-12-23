@@ -9,7 +9,10 @@ to commit local changes.
 for macOS or Linux on x86_64 or arm64. The release includes four archives,
 `install.sh` and `SHA256SUMS`. You’ll also need Git.
 
-1. Follow the [v0.1.0 install guide](https://github.com/bigthonk/exograph/blob/v0.1.0/README.md#install).
+1. For exactly v0.1.0, verify your archive against `SHA256SUMS`, unpack it and
+   put the `exograph` executable on your `PATH`. The script command in the
+   [install guide](https://github.com/bigthonk/exograph/blob/v0.1.0/README.md#install)
+   always fetches the latest release.
 2. Run `exograph init` to create a local root and register detected clients.
    To connect just Cursor, for example, run `exograph init --client cursor`
    instead. Restart the client.
