@@ -12,7 +12,7 @@ const NOTE = `vault=${HANDBOOK.vault}&note=${encodeURIComponent(HANDBOOK.path)}`
 /** Its second line: the Inspector never comes to it without being told which line. */
 const LINE = /A deploy needs one approving review/;
 /** The source that line cites, at the page only it names. */
-const SOURCE = /Release notes\s*p\.2/;
+const SOURCE = /Release notes\s*page 2/;
 
 /** The line's address in the Inspector, with the line named. */
 const INSPECTED = new RegExp(`/inspect\\?${NOTE.replace(/[.]/g, '\\.')}&line=[^&]+$`);

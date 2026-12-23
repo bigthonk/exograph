@@ -295,6 +295,21 @@
       "areas": ["assets", "performance"]
     },
     {
+      "file": "welcome.e2e.ts",
+      "title": "a clean install opens the welcome screen through the usual sign-in link",
+      "areas": ["sign-in", "keyboard"]
+    },
+    {
+      "file": "welcome.e2e.ts",
+      "title": "first run by keyboard, reset leaves real vaults alone, existing memory opens as usual",
+      "areas": ["keyboard", "access", "accessibility"]
+    },
+    {
+      "file": "welcome.e2e.ts",
+      "title": "a single Markdown source keeps the existing Atlas and is searchable",
+      "areas": ["graph", "search"]
+    },
+    {
       "file": "why-panel.e2e.ts",
       "title": "the Why panel › a person’s decision reads as theirs, and its source opens and leads back",
       "areas": ["attribution"]
