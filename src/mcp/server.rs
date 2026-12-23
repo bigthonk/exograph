@@ -1164,6 +1164,8 @@ fn sync_one(root: &Root, lease: &Lease, repo: &RepoConfig) -> RepoSync {
             RepoSync {
                 repo_id: repo.id.clone(),
                 error: Some(e.to_string()),
+                // Now, not when the pass it is part of ends.
+                failing_since: Some(crate::util::now_unix()),
                 ..Default::default()
             }
         }
@@ -1423,7 +1425,7 @@ impl Indexer {
             }
             return;
         }
-        self.note_outcome(&done.repo_id, done.error.as_deref());
+        self.note_outcome(&done);
         if let Err(e) = self.write_catalog(lease, vec![done]) {
             log(format!("could not update the catalog: {e}"));
             // The poll finds a repository whose shard is current in order, so a full
@@ -1478,15 +1480,16 @@ impl Indexer {
     /// Notes which repositories failed and which recovered. A repository that keeps
     /// failing is tried less and less often, so that one remote which stalls every
     /// time does not take a share of every pass.
-    fn note_outcome(&mut self, repo_id: &str, error: Option<&str>) {
-        let Some(error) = error else {
+    fn note_outcome(&mut self, done: &RepoSync) {
+        let repo_id = &done.repo_id;
+        let Some(error) = &done.error else {
             self.failing.remove(repo_id);
             return;
         };
         let poll = Duration::from_secs(self.root.config.poll_seconds.max(1));
         let (count, since) = match self.failing.get(repo_id) {
             Some(failing) => (failing.times, failing.since),
-            None => (0, crate::util::now_unix()),
+            None => (0, done.failing_since.unwrap_or_else(crate::util::now_unix)),
         };
         let wait = poll
             .saturating_mul(1u32 << count.min(10))
@@ -1495,9 +1498,9 @@ impl Indexer {
             times: count + 1,
             retry_at: Instant::now() + wait,
             since,
-            error: error.to_string(),
+            error: error.clone(),
         };
-        self.failing.insert(repo_id.to_string(), failing);
+        self.failing.insert(repo_id.clone(), failing);
     }
 
     /// Repositories that failed lately and are not due for another try yet.
@@ -1541,7 +1544,7 @@ impl Indexer {
             return false;
         }
         for done in &synced {
-            self.note_outcome(&done.repo_id, done.error.as_deref());
+            self.note_outcome(done);
         }
         if self.signal.stopped() {
             return false;
@@ -1651,7 +1654,11 @@ impl Indexer {
         };
         for (repo_id, message) in &failed {
             log(format!("could not ask the remote of {repo_id}: {message}"));
-            self.note_outcome(repo_id, Some(message));
+            self.note_outcome(&RepoSync {
+                repo_id: repo_id.clone(),
+                error: Some(message.clone()),
+                ..Default::default()
+            });
         }
         if behind.is_empty() {
             return;
@@ -2825,7 +2832,7 @@ mod tests {
         assert_eq!((refs("x/one"), refs("x/two")), (1, 0));
 
         // A repository is added, and the other one tracks one more ref.
-        let more = table("x/one", one.url(), "[\"HEAD\", \"dev\"]");
+        let more = table("x/one", one.url(), "[\"dev\", \"HEAD\"]");
         let second = table("x/two", two.url(), "[\"HEAD\"]");
         write(format!("{head}{more}{second}"));
         indexer.tick();
@@ -2991,12 +2998,11 @@ mod tests {
             "only the new entry failed"
         );
         // Until the new entry has been synced, the index of the old one is served, with
-        // the refs that one had.
+        // the refs that one had and their default.
         let now = Root::open(t.root.dir()).unwrap();
         assert_eq!(now.config.repo("x/one").unwrap().refs, ["HEAD"]);
         let view = crate::store::RepoView::open(&now, "x/one").unwrap();
-        assert_eq!(view.head(Some("dev")).unwrap().commit, dev);
-        assert_eq!(view.default_head().commit, one.head());
+        assert_eq!(view.default_head().commit, dev);
 
         // Another repository under the same id: the next tick serves that one.
         write(format!("{head}{}", table("x/one", two.url(), "[\"HEAD\"]")));
@@ -3096,7 +3102,13 @@ mod tests {
         assert!(!indexer.sync(&lease, &[entry]));
         assert!(indexer.failing.is_empty());
         // Nor does one that failed before.
-        indexer.note_outcome(id, Some("it stalls"));
+        indexer.note_outcome(&RepoSync {
+            repo_id: id.into(),
+            error: Some("it stalls".into()),
+            failing_since: Some(1000),
+            ..Default::default()
+        });
+        assert_eq!(indexer.failing[id].since, 1000, "the time it failed at");
         indexer.tick();
         assert!(indexer.synced && indexer.failing.is_empty());
         assert_eq!(indexed_head(&t.root, id), Some(repo.head()));

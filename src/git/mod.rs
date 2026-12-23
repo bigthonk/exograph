@@ -547,10 +547,13 @@ fn ssh_command_is_free() -> bool {
     // repository the server was started in is not read: only the user's and the system's.
     let configured = git_command(None).and_then(|mut cmd| {
         cmd.args(["config", "--get", "core.sshCommand"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        // Work that was given up does not get as far as the ssh command.
-        keep(|| cmd.output())
+        // Only the start is guarded: giving up does not wait for this git to end.
+        keep(|| cmd.spawn())
             .ok_or_else(|| Error::git("the work was given up"))?
+            .and_then(|child| child.wait_with_output())
             .map_err(|e| Error::git(format!("could not run system git (config): {e}")))
     });
     // Exit status 1 means the key is not set anywhere.
