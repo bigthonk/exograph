@@ -10,7 +10,7 @@
 //   has none (audit P0-10).
 
 import { createHash } from 'node:crypto';
-import { lstatSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { constants, gzipSync } from 'node:zlib';
@@ -92,6 +92,11 @@ for (const path of [...files(dist)]) {
   entries.push(
     `    File {\n        path: ${JSON.stringify(url)},\n        etag: "\\"${etag}\\"",\n        body: ${bytes(url)},\n        gzip: ${gzip},\n    },`,
   );
+}
+// Without the index the binary would say that no UI is built in.
+if (!existsSync(join(dist, 'index.html'))) {
+  console.error('refusing to list dist: it has no index.html (run `npm run build`)');
+  process.exit(1);
 }
 if (embedded > MAX_BYTES) {
   console.error(
