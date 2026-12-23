@@ -21,7 +21,7 @@ def search(server, query, **filters):
     hits = []
     for _ in range(100):
         ok, page, _ = server.call("search", args)
-        if (not ok or "org" not in page.get("vaults", [])
+        if (not ok or "org" not in page.get("vaults", []) or len(page["hits"]) > args["limit"]
                 or any(page.get(k) for k in ("cut", "partial", "unindexed", "skipped", "match"))
                 or any(hit.get("cut") for hit in page["hits"])):
             raise RuntimeError(f"incomplete search for {query}: {page}")
@@ -84,10 +84,8 @@ def check(label, got, want):
 
 def check_observations(case, observations):
     """Check reads against the original fixture, independently of search and sync."""
-    expected = set(case["history"])
-    for targets in case["superseded_by"].values():
-        expected.update(targets)
-    check(case["query"] + " visited", set(observations), expected)
+    check(case["query"] + " visited", set(observations), set(case["valid"]))
+    outgoing = {key: [] for key in observations}
     for key, (line, text) in observations.items():
         path, number = key.rsplit(":", 1)
         raw = (HERE / "root" / "vaults" / path).read_bytes()
@@ -96,8 +94,18 @@ def check_observations(case, observations):
         check(key + " checksum", line["loc"]["checksum"], "sha256:" + sha256(raw).hexdigest())
         line_id = sha256(source.strip().removeprefix(b"- ")).hexdigest()[:12]
         check(key + " line ID", line["loc"]["line_id"], line_id)
+        check(key + " validity", line["valid"], case["valid"][key])
         pointers = [cite(loc) for loc in line.get("superseded_by", [])]
         check(key + " pointers", pointers, case["superseded_by"].get(key, []))
+        # Each replacement points back to the original note title and line ID.
+        for replacement in case["superseded_by"].get(key, []):
+            title = next(s.removeprefix("title: ") for s in raw.decode().splitlines()
+                         if s.startswith("title: "))
+            outgoing[replacement].append({
+                "type": "supersedes", "target": title, "line_id": line_id, "resolved": True,
+            })
+    for key, (line, _) in observations.items():
+        check(key + " outgoing pointers", line["pointers"], outgoing[key])
 
 
 def check_hits(hits, observations):
