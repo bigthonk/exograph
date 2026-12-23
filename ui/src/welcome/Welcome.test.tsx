@@ -1,0 +1,122 @@
+import { screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, expect, it, vi } from 'vitest';
+
+import { ApiError } from '../api/client';
+import { graphClient, quietCanvas, renderApp } from '../atlas/test-helpers';
+import { SESSION, STATUS, fakeClient } from '../test/fixtures';
+
+const fresh = {
+  ...STATUS,
+  vault: { ...STATUS.vault, notes: 0, lines: 0 },
+  totals: { ...STATUS.totals, repos: 0 },
+  repos: [],
+};
+
+const empty = {
+  vaults: [{ id: 'eng', notes: 0 }],
+  reefs: [],
+  edges: [],
+  ticks: [],
+  more: false,
+};
+
+beforeEach(quietCanvas);
+
+it('welcome-1: offers three ways to start and a keyboard path back to the Atlas', async () => {
+  const user = userEvent.setup();
+  const client = graphClient({ answer: () => empty, tools: { status: fresh } });
+  const router = renderApp(client, '/');
+  const sample = await screen.findByRole('button', { name: 'Try the sample' });
+  expect(screen.getByRole('button', { name: 'Connect a client' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Bring notes' })).toBeVisible();
+  sample.focus();
+  await user.keyboard('{Enter}');
+  expect(screen.getByRole('heading', { name: 'Sample memory' })).toBeVisible();
+  const calls = client.calls.slice();
+  await user.keyboard('{Enter}');
+  expect(screen.getByText('Superseded')).toBeVisible();
+  await user.tab();
+  await user.keyboard('{Enter}');
+  expect(screen.queryByText('Superseded')).toBeNull();
+  expect(client.calls).toEqual(calls);
+  await user.keyboard('{Escape}');
+  expect(sample).toHaveFocus();
+  await user.click(screen.getByRole('button', { name: 'Open Atlas' }));
+  expect(screen.getByRole('heading', { name: 'Atlas', level: 1 })).toBeVisible();
+  expect(router.state.location.pathname).toBe('/atlas');
+  expect(screen.queryByRole('button', { name: 'Try the sample' })).toBeNull();
+});
+
+it.each([
+  ['source notes', { ...fresh, vault: STATUS.vault }],
+  ['a repository', { ...fresh, totals: STATUS.totals }],
+  [
+    'unreadable files',
+    { ...fresh, vault: { ...fresh.vault, skipped: { unreadable: 1, oversize: 0 } } },
+  ],
+] as const)('keeps the existing Atlas for a root with %s', async (_, status) => {
+  const client = graphClient({ answer: () => empty, tools: { status } });
+  renderApp(client);
+  expect(await screen.findByText('No notes you can read yet.')).toBeVisible();
+  expect(client.calls).toContainEqual({ tool: 'status', args: {} });
+  expect(screen.queryByText('Try the sample')).toBeNull();
+});
+
+it('waits for a new local catalog before deciding whether the root is empty', async () => {
+  let ready = false;
+  const client = graphClient({
+    answer: () => {
+      if (!ready) {
+        ready = true;
+        throw new ApiError(409, 'not_indexed', 'Creating the catalog');
+      }
+      return empty;
+    },
+    tools: { status: fresh },
+  });
+  renderApp(client);
+  expect(await screen.findByText('Try the sample')).toBeVisible();
+  expect(client.graphCalls.length).toBeGreaterThan(1);
+});
+
+it('leaves a deep link alone even with no derived notes', async () => {
+  const client = graphClient({ answer: () => empty, tools: { status: fresh } });
+  renderApp(client, '/atlas?as_of=2026-01-01');
+  expect(await screen.findByText('No notes you can read yet.')).toBeVisible();
+  expect(client.calls.some((call) => call.tool === 'status')).toBe(false);
+  expect(screen.queryByText('Try the sample')).toBeNull();
+});
+
+it('keeps session failures in the existing sign-in flow', async () => {
+  renderApp(fakeClient({}, new ApiError(401, 'refused', 'rejected')));
+  expect(await screen.findByLabelText('Token')).toBeVisible();
+  expect(screen.queryByText('Try the sample')).toBeNull();
+});
+
+it('offers retry, never a sample, while the root is unreachable', async () => {
+  const client = graphClient({ answer: () => empty, tools: { status: fresh } });
+  vi.spyOn(client, 'call').mockRejectedValueOnce(new ApiError(0, 'network', 'Offline'));
+  renderApp(client);
+  const alert = await screen.findByRole('alert');
+  expect(alert).toHaveTextContent('Offline');
+  expect(screen.queryByText('Try the sample')).toBeNull();
+  await userEvent.click(within(alert).getByRole('button', { name: 'Try again' }));
+  expect(await screen.findByText('Try the sample')).toBeVisible();
+});
+
+it('offers hosted guidance without local commands or a write action for a reader', async () => {
+  const client = graphClient({
+    answer: () => empty,
+    tools: { status: fresh },
+    session: { ...SESSION, mode: 'hosted', vaults: { read: ['eng'], write: [] } },
+  });
+  renderApp(client);
+  const connect = await screen.findByRole('button', { name: 'Connect a client' });
+  expect(screen.queryByRole('button', { name: 'New note' })).toBeNull();
+  await userEvent.click(connect);
+  expect(screen.getByRole('dialog')).toHaveTextContent('separate credential');
+  await userEvent.keyboard('{Escape}');
+  await userEvent.click(screen.getByRole('button', { name: 'Bring notes' }));
+  expect(screen.getByRole('dialog')).toHaveTextContent('Ask the root owner');
+});

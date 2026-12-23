@@ -1,0 +1,97 @@
+// welcome-1 (#374, #364). A real caller with no visible notes shares the root
+// with a second person whose private memory must survive the whole sample.
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { vaultDigest } from './support/disk.ts';
+import { removeRoot, run, startUi, sync, tempRoot, type UiServer } from './support/exograph.ts';
+import { expect, expectAccessible, open, test } from './support/test.ts';
+import { CONFIG } from './support/vaults.ts';
+
+test('a clean install opens the welcome screen through the usual sign-in link', async ({
+  page,
+}) => {
+  const root = tempRoot('fresh');
+  let server: UiServer | undefined;
+  try {
+    run(['init', '--root', root, '--name', 'alice', '--no-clients']);
+    server = await startUi(root, 'person:alice');
+    await open(page, server, '/');
+    await expect(page.getByRole('heading', { name: 'Welcome to Exograph' })).toBeVisible();
+    await expect(page).toHaveURL(/\/atlas$/);
+    await expect(page.getByRole('button', { name: 'New note' })).toBeVisible();
+  } finally {
+    await server?.stop();
+    removeRoot(root);
+  }
+});
+
+test('first run by keyboard, reset leaves real vaults alone, existing memory opens as usual', async ({
+  page,
+}) => {
+  const root = tempRoot('welcome');
+  const servers: UiServer[] = [];
+  try {
+    const vault = join(root, 'vaults', 'person', 'bob');
+    mkdirSync(vault, { recursive: true });
+    writeFileSync(join(root, 'exograph.toml'), CONFIG);
+    writeFileSync(
+      join(vault, 'budget.md'),
+      '# Private budget\n\n## Observations\n\n- [fact] Budget approved #stated\n',
+    );
+    sync(root);
+    const before = vaultDigest(root);
+    expect(before).toHaveProperty(['person/bob/budget.md']);
+    const alice = await startUi(root, 'person:alice');
+    servers.push(alice);
+    await open(page, alice, '/');
+    const sample = page.getByRole('button', { name: 'Try the sample' });
+    await expect(sample).toBeVisible();
+    await expect(page.getByText('Private budget')).toHaveCount(0);
+    await expectAccessible(page, 'First run');
+
+    await page.keyboard.press('Tab');
+    await expect(sample).toBeFocused();
+    await page.keyboard.press('Enter');
+    const dialog = page.getByRole('dialog', { name: 'Sample memory' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Change to Wednesday' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(dialog.getByText('Superseded')).toBeVisible();
+    await expect(dialog.getByText('We ship on Thursdays.')).toBeVisible();
+    await expectAccessible(page, 'Sample correction');
+    await page.keyboard.press('Tab');
+    await expect(dialog.getByRole('button', { name: 'Reset sample' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(dialog.getByText(/We ship on Wednesdays/)).toHaveCount(0);
+    await expect(dialog.getByText('We ship on Thursdays.')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(sample).toBeFocused();
+    expect(vaultDigest(root)).toEqual(before);
+
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('dialog', { name: 'Connect a client' })).toContainText(
+      '--client cursor',
+    );
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('dialog', { name: 'Bring notes' })).toContainText(
+      'vaults/person/alice/sources/',
+    );
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Open Atlas' }).press('Enter');
+    await expect(page.getByRole('heading', { level: 1, name: 'Atlas' })).toBeFocused();
+    expect(vaultDigest(root)).toEqual(before);
+
+    const bob = await startUi(root, 'person:bob');
+    servers.push(bob);
+    await open(page, bob, '/');
+    await expect(page.getByRole('treeitem', { name: /^person\/bob, 1 note/ })).toBeVisible();
+    await expect(sample).toHaveCount(0);
+  } finally {
+    await Promise.all(servers.map((server) => server.stop()));
+    removeRoot(root);
+  }
+});

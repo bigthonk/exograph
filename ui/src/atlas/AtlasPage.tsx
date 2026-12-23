@@ -17,6 +17,8 @@ import { EmptyState, LoadingState } from '../components/states';
 import { useKeyboard } from '../keyboard/context';
 import { useCharacterKeys } from '../keyboard/useCharacterKeys';
 import { holdsOn, rawLine, replacedCount } from '../provenance';
+import { useFirstRun } from '../welcome/useFirstRun';
+import { Welcome } from '../welcome/Welcome';
 import type { NoteLoc } from '../api/generated';
 import { AtlasCanvas, type AtlasCanvasHandle, type ViewInfo } from './AtlasCanvas';
 import { AtlasFilters, FilterSummary } from './AtlasFilters';
@@ -682,6 +684,8 @@ function LiveAtlas() {
   const canWriteVault = selected ? session.vaults.write.includes(selected.note.vault) : false;
   const empty =
     snapshot.status === 'ready' && overview !== null && overview.vaults.every((v) => v.notes === 0);
+  const firstRun = useFirstRun(store, snapshot, !location.search);
+  if (firstRun.show) return <Welcome onOpenAtlas={firstRun.openAtlas} />;
   const listing = [...snapshot.vaults.values()].some((v) => v.status === 'loading');
   const vaultErrors = [...snapshot.vaults.entries()].filter(([, v]) => v.status === 'error');
   // A refusal that asks for time is shown before any other failure, the longest wait
@@ -877,7 +881,8 @@ function LiveAtlas() {
         className="flex min-h-[420px] flex-col overflow-hidden rounded-lg border border-line bg-surface shadow-sm"
       >
         <AsOfBanner asOf={asOf} resolved={resolved} />
-        {snapshot.error ? (
+        {firstRun.error ? <ServerError error={firstRun.error} onRetry={firstRun.reload} /> : null}
+        {snapshot.error && !firstRun.preparing ? (
           <div className="border-b border-line p-3">
             <ServerError
               error={snapshot.error}
@@ -932,7 +937,9 @@ function LiveAtlas() {
               onOpenNote={open}
               onView={onView}
             />
-            {snapshot.status === 'loading' && !overview ? (
+            {(snapshot.status === 'loading' && !overview) ||
+            firstRun.preparing ||
+            firstRun.loading ? (
               <div className="absolute inset-0 grid place-items-center bg-sea">
                 <div className="w-72 rounded-lg border border-line bg-surface p-4 shadow-md">
                   <p className="mb-3 text-md font-medium text-fg">Loading the atlas</p>
@@ -940,7 +947,7 @@ function LiveAtlas() {
                 </div>
               </div>
             ) : null}
-            {empty ? (
+            {empty && !firstRun.loading ? (
               <div className="absolute inset-0 grid place-items-center bg-sea">
                 <div className="rounded-lg border border-line bg-surface shadow-md">
                   <EmptyState
