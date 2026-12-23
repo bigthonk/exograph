@@ -1,0 +1,113 @@
+{
+  "decision": {
+    "at": "retries.md:13",
+    "line_id": "36cd3fcafaac",
+    "author": "person:mara",
+    "from": "2026-03-02",
+    "evidence": ["sources/gateway-limits.md"],
+    "alternative": {
+      "at": "retries.md:12",
+      "anchor": "code://example.test/juniper/webhooks/retry.py#L6-L7@d4766c6a894fea84c36f78a5288e369542cdf78d",
+      "pinned_text": "def retry_delay(attempt):\n    return 30\n"
+    },
+    "anchor": "code://example.test/juniper/webhooks/retry.py#retry_delay@d4766c6a894fea84c36f78a5288e369542cdf78d",
+    "pinned_at": "retry.py#retry_delay:6-7",
+    "pinned_text": "def retry_delay(attempt):\n    return 30\n"
+  },
+  "correction": {
+    "at": "retries.md:14",
+    "category": "supersedes",
+    "author": "person:theo",
+    "from": "2026-06-09",
+    "evidence": ["sources/gateway-restart.md"],
+    "anchor": "code://example.test/juniper/webhooks/retry.py#retry_delay@f70b2196e42f9d4929242d6da20b4a80449b0650",
+    "pinned_at": "retry.py#retry_delay:12-14",
+    "pinned_text": "def retry_delay(attempt):\n    \"\"\"Seconds to wait after a failed attempt.\"\"\"\n    return 30 * 2 ** (attempt - 1)\n"
+  },
+  "revisions": [
+    {
+      "name": "pinned",
+      "commit": "d4766c6a894fea84c36f78a5288e369542cdf78d",
+      "author": "Mara",
+      "subject": "Retry failed webhooks",
+      "drift": {"decision": "none", "alternative": "none"},
+      "edits": [],
+      "code": "retry.py#retry_delay:6-7"
+    },
+    {
+      "name": "shifted",
+      "commit": "6f89009901b85f5427984e87c777d182aecc08ba",
+      "author": "Theo",
+      "subject": "Sign each webhook",
+      "drift": {"decision": "none", "alternative": "changed"},
+      "edits": [],
+      "code": "retry.py#retry_delay:12-13"
+    },
+    {
+      "name": "documented",
+      "commit": "8b7e3d974742cffea0701861441deb5a5e63d445",
+      "author": "Theo",
+      "subject": "Say what the retry wait means",
+      "drift": {"decision": "changed", "alternative": "changed"},
+      "edits": ["documented by Theo"],
+      "code": "retry.py#retry_delay:12-14"
+    },
+    {
+      "name": "doubled",
+      "commit": "f70b2196e42f9d4929242d6da20b4a80449b0650",
+      "author": "Theo",
+      "subject": "Double the wait between retries",
+      "drift": {"decision": "changed", "alternative": "changed", "correction": "none"},
+      "edits": ["documented by Theo", "doubled by Theo"],
+      "code": "retry.py#retry_delay:12-14"
+    },
+    {
+      "name": "renamed",
+      "commit": "af5a8bf90afbefdfc1cf6b3a474aa19bf38b4305",
+      "author": "Nadia",
+      "subject": "Tidy names in the webhook client",
+      "drift": {"decision": "gone", "alternative": "changed", "correction": "gone"},
+      "edits": ["documented by Theo", "doubled by Theo"],
+      "code": {"lost": "retry.py#retry_delay", "in": "renamed by Nadia", "leads": [
+        "retry.py#send:17-23",
+        "retry.py#wait_before:12-14"
+      ]}
+    },
+    {
+      "name": "moved",
+      "commit": "bc16b387ec261d5632aa38c6ddee3078ed1b903b",
+      "author": "Nadia",
+      "subject": "Lay out the client by task",
+      "drift": {"decision": "gone", "alternative": "gone", "correction": "gone"},
+      "edits": ["documented by Theo", "doubled by Theo"],
+      "code": {"lost": "retry.py#retry_delay", "in": "renamed by Nadia", "leads": [
+        {"lost": "retry.py#send", "in": "moved by Nadia", "leads": ["delivery.py#send:17-23"]},
+        {"lost": "retry.py#wait_before", "in": "moved by Nadia", "leads": ["delivery.py#wait_before:12-14"]}
+      ]}
+    },
+    {
+      "name": "removed",
+      "commit": "9ab3ca92ae79229c25d34a9ccc05ab6a218003a8",
+      "author": "Theo",
+      "subject": "Leave retries to the queue",
+      "drift": {"decision": "gone", "alternative": "gone", "correction": "gone"},
+      "edits": ["documented by Theo", "doubled by Theo"],
+      "code": {"lost": "retry.py#retry_delay", "in": "renamed by Nadia", "leads": [
+        {"lost": "retry.py#send", "in": "moved by Nadia", "leads": ["delivery.py#send:10-11"]},
+        {"lost": "retry.py#wait_before", "in": "moved by Nadia", "leads": [
+          {"lost": "delivery.py#wait_before", "in": "removed by Theo", "leads": []}
+        ]}
+      ]}
+    }
+  ],
+  "unresolved": [
+    {
+      "anchor": "code://example.test/juniper/queue/worker.py#backoff@5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+      "has_head": false
+    },
+    {
+      "anchor": "code://example.test/juniper/webhooks/retry.py#retry_delay@0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+      "has_head": true
+    }
+  ]
+}
