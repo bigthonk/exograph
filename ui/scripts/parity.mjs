@@ -87,8 +87,14 @@ function options() {
 }
 
 const opts = options();
-/** What a build takes in although git ignores it: a file here is of no commit. */
-const TAKEN = ['src', 'ui/src', 'ui/public', 'ui/.env*'];
+/**
+ * Where a build may take in a file although git ignores it, which is then of no commit: a
+ * source, an asset, a setting. Not what the tools themselves leave there.
+ */
+const TAKEN = [
+  ...['.cargo', 'src', 'tests', 'ui'],
+  ...['node_modules', 'dist', 'coverage', '**/*.tsbuildinfo'].map((p) => `:!ui/${p}`),
+];
 const isClean = () => {
   const status = ['status', '--porcelain', '--untracked-files=all'];
   const ignored = git([...status, '--ignored=matching', '--', ...TAKEN]);

@@ -45,8 +45,9 @@ versions of the form `1.2.3`. A check that did not pass has one of these codes:
 | `not-in-suite` | is in the matrix, but the suite holds no such test |
 | `list-unreadable` | is of a suite that does not say which tests it holds |
 
-What the programs and the browser said is in `raw.log` in the same folder; the runner
-prints its path. It, the traces and the HTML report may hold sign-in tokens
+What the runner's commands and the suites printed is in `raw.log` in the same folder; the
+runner prints its path. Of a server that a journey starts it holds what the journey's error
+quotes. It, the traces and the HTML report may hold sign-in tokens
 (`ui/e2e/README.md`): do not share or commit those.
 
 ## The binary has to say what it is

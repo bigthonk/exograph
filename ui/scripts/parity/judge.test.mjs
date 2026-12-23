@@ -677,14 +677,18 @@ describe('npm run parity', () => {
     const done = spawnSync(process.execPath, args, { encoding: 'utf8', env });
     expect(done.status).toBe(1);
     expect(done.stderr).toContain('needs a checkout without uncommitted changes');
-    // The build takes it in although git ignores it. Only that file is left to find: the
+    // The build takes these in although git ignores them. Nothing else is left to find: the
     // runner's own folder is ignored here as in this repository.
-    writeFileSync(join(repo, '.git', 'info', 'exclude'), 'extra.svg\n/target\n');
-    expect(git('status', '--porcelain', '--untracked-files=all').toString()).toBe('');
-    const ignored = spawnSync(process.execPath, args, { encoding: 'utf8', env });
-    expect(ignored.stderr).toContain('needs a checkout without uncommitted changes');
-    // Git says nothing of a change to a file that is marked so.
     rmSync(join(repo, 'ui', 'public', 'extra.svg'));
+    writeFileSync(join(repo, '.git', 'info', 'exclude'), 'extra.svg\nvite.config.js\n/target\n');
+    for (const name of [join('public', 'extra.svg'), 'vite.config.js']) {
+      writeFileSync(join(repo, 'ui', name), 'x');
+      expect(git('status', '--porcelain', '--untracked-files=all').toString()).toBe('');
+      const ignored = spawnSync(process.execPath, args, { encoding: 'utf8', env });
+      expect(ignored.stderr, name).toContain('needs a checkout without uncommitted changes');
+      rmSync(join(repo, 'ui', name));
+    }
+    // Git says nothing of a change to a file that is marked so.
     const judge = join('ui', 'scripts', 'parity', 'judge.mjs');
     git('update-index', '--assume-unchanged', judge);
     writeFileSync(join(repo, judge), `${readFileSync(join(repo, judge), 'utf8')}\n// changed\n`);

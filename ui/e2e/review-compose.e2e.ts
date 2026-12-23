@@ -116,8 +116,12 @@ function expectHumanLine(
   const after = noteLines(root, vault, path);
   const added = after.filter((line) => !before.includes(line));
   expect(added, 'exactly one new line, and no line edited').toHaveLength(1);
-  for (const line of before.filter((l) => l.startsWith('- ['))) expect(after).toContain(line);
   const line = added[0] ?? '';
+  // Without its one occurrence, the note holds the observations it held, in their order.
+  const observations = (lines: string[]) => lines.filter((l) => l.startsWith('- ['));
+  const rest = observations(after);
+  rest.splice(rest.indexOf(line), 1);
+  expect(rest, 'the other observations as they were').toEqual(observations(before));
   expect(line).toMatch(new RegExp(`^- \\[${category}\\] `));
   expect(line).toContain(' #stated ');
   expect(line).not.toMatch(/#inferred|#hunch/);
