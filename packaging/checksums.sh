@@ -40,7 +40,7 @@ for archive in *.tar.gz; do
         *) echo "$0: $dir should have only archives exograph-$name-<target>.tar.gz, not $archive" >&2; exit 1 ;;
     esac
     # A pipe hides tar's exit status, so a damaged archive is found first.
-    gzip -t "$archive" || { echo "$0: $archive is damaged" >&2; exit 1; }
+    { gzip -t "$archive" && tar -tzf "$archive" >/dev/null; } || { echo "$0: $archive is damaged" >&2; exit 1; }
     # What install.sh and the formula take from it, each a file with something in it.
     for file in exograph THIRD-PARTY-LICENSES.txt LICENSE; do
         size=$(tar -xzOf "$archive" "${archive%.tar.gz}/$file" | wc -c)

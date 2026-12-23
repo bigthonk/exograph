@@ -56,8 +56,10 @@ tapped=yes
 formula="$(brew --repository "$tap")/Formula/exograph.rb"
 url=$(python3 -c 'import pathlib, sys; print(pathlib.Path(sys.argv[1]).resolve().as_uri())' "$tmp")
 EXOGRAPH_DOWNLOAD_URL="$url" "$here/formula.sh" "$name" "$dir/SHA256SUMS" "$version" > "$formula"
-installed=yes
+# Marked only once it is done: an install that fails, because another run was first, has
+# nothing of this run's to take off.
 brew install --formula "$tap/exograph"
+installed=yes
 brew test --verbose "$tap/exograph"
 
 bin="$(brew --prefix "$tap/exograph")/bin/exograph"

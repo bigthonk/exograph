@@ -71,5 +71,6 @@ part=$(mktemp "$out/.part.XXXXXX")
 trap 'rm -rf "$tmp"; rm -f "$part"' EXIT
 COPYFILE_DISABLE=1 tar -C "$tmp" -czf "$part" "$stem"
 chmod 644 "$part"
+[ ! -d "$out/$stem.tar.gz" ] || fail "$out/$stem.tar.gz is a directory"
 mv -f "$part" "$out/$stem.tar.gz"
 tar -tzvf "$out/$stem.tar.gz"

@@ -188,6 +188,8 @@ def upgrade(base, old, new):
     check(QUAY in json.dumps(m.call("read", note="quay.md")), "the original does not read the new note")
     m.sync("--no-fetch")
     m.must_find("Mondays", "notes", "quay.md")
+    m.must_find("teal", "notes", "harbour.md")
+    m.must_find("larkspur_total", "code", "lib.rs")
 
 
 def original_release(base, directory):
