@@ -1,0 +1,83 @@
+# Copy a Markdown collection into a vault
+
+A prototype for one question: can this feel useful with my own material today? It takes
+the plan of `examples/import/plan`, says what a copy would do, and copies when you ask.
+It is an example, not an `exograph` command.
+
+```sh
+cargo build --example import --example import-apply
+
+# 1. Plan: which files, and where they would go. `notebook` is a name you choose.
+examples/import/plan ~/notebook ~/exograph/vaults/person/alex notebook > plan.json
+
+# 2. Preview: a report, and nothing written.
+target/debug/examples/import-apply plan.json ~/notebook ~/exograph/vaults/person/alex
+
+# 3. Copy.
+target/debug/examples/import-apply plan.json ~/notebook ~/exograph/vaults/person/alex --copy
+```
+
+Then ask your assistant, in a new session, about something your notes say. Whoever can
+read the vault can read the copies, so choose the vault with that in mind.
+
+## What it does
+
+- **It copies; it never syncs.** Notes land in `sources/<name>/`, byte for byte, where
+  Exograph treats them as immutable. The originals are only read. Nothing flows back,
+  and a later edit of an original does not reach the vault.
+- **It replaces nothing.** A file with other content at the place, or a name that differs
+  from a neighbour's only in letter case or accents, is refused.
+- **It copies what was planned.** Every file is compared with its checksum in the plan
+  when it is checked, and again when it is copied. A file that changed or went away since
+  is refused. A file added since is not in the plan and not in the report: plan again.
+- **One refusal stops the whole copy**, before anything is written. With `--skip-refused`
+  the other files are copied and the report lists the refused ones.
+- **Running it again is safe.** Files already there with the same content are left alone,
+  so a second run changes nothing, and a run that was stopped is finished by the same
+  command. There are never duplicates.
+- **It keeps a manifest**, `sources/<name>/import-manifest.json`: each imported file with
+  its size and checksum, and no time or path of your machine. A file the manifest lists
+  is refused when the plan has another version of it, even if the copy was deleted.
+- **It does not commit.** The copies are new files in the vault's git repository.
+
+To bring in a new version of a note you already imported, plan under another name, such
+as `notebook-2027-01`. Both versions are then in the vault.
+
+The exit status is 0 when every file was acceptable, 1 when some were refused, and 2 when
+the input could not be used or a copy stopped part way.
+
+## What the report covers
+
+Refused files; files the plan left out, by reason; links that lead to no note; notes that
+share a title; and what only Obsidian does. All of a note's text is kept. What changes is
+what the text does:
+
+| In Obsidian | In Exograph |
+|---|---|
+| `[[note]]`, `[text](note.md)` | Searchable text. Links inside sources are not in the graph of links; the report lists the targets no note answers to |
+| `[[folder/note]]` | The note's path now starts with `sources/<name>/`; the report gives it |
+| `![[note]]`, `![[picture.png]]` | Not shown in place. Pictures and other attachments are not copied |
+| `[[note#heading]]`, `[[note#^block]]` | Only the note is found |
+| `aliases:` | A note is not found by its aliases |
+| `%%comment%%` | **Not hidden**: search finds it, and so does whoever can read the vault |
+| Dataview, Tasks, Bases and search blocks, Templater | Not run. Their results are not in the note, so they are not in the copy |
+| `key:: value`, callouts | Plain text |
+| `.canvas`, `.base`, `.obsidian/` | Not copied |
+
+The report names files, line numbers and link targets, and quotes no other text. It scans
+line by line and is not a Markdown parser: a link over two lines is missed.
+
+## Limits
+
+Linux and macOS, on a file system with hard links. The vault must exist.
+
+## Tests
+
+```sh
+cargo build --example import --example import-apply
+cargo test --test import_apply
+```
+
+They use invented notes in temporary directories. The question the example answers is
+`a_new_session_finds_an_imported_paragraph`: a new MCP session finds nothing about the
+herons before the import, and the paragraph after it.

@@ -70,6 +70,11 @@ path = "src/lib.rs"
 name = "exograph"
 path = "src/main.rs"
 
+# The planner beside it, examples/import/main.rs, is found by Cargo's own rule.
+[[example]]
+name = "import-apply"
+path = "examples/import/apply/main.rs"
+
 # Every crate below is recorded in docs/DEPENDENCIES.md with its licence. Edit this list
 # by hand and update that file in the same commit.
 [dependencies]
