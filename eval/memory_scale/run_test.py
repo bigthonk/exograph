@@ -46,12 +46,17 @@ class Scale(unittest.TestCase):
         data = b"receipt000000 issued\n"
         loc = dict(vault=run.VAULT, note=run.note(0), checksum=run.checksum(data), lines=[1, 1])
         source = dict(target="Dispatch 0", at="m2", resolved=True)
-        hit = dict(loc=loc, text=data.decode().splitlines(), scope="notes", line=dict(sources=[source]))
+        hit = dict(loc=loc, text=data.decode().splitlines(), scope="notes",
+                   line=dict(loc=loc, sources=[source]))
         body = dict(hits=[hit], more=False)
         args = run.note(0), "receipt000000", data, "Dispatch 0", "m2"
         run.check_hit(body, *args)
         with self.assertRaisesRegex(ValueError, "complete hit"):
             run.check_hit(dict(body, match="partial"), *args)
+        hit["line"]["loc"] = dict(loc, checksum="old")
+        with self.assertRaisesRegex(ValueError, "conflicting locations"):
+            run.check_hit(body, *args)
+        hit["line"]["loc"] = loc
         for wrong in (dict(source, at="m1"), dict(source, target="Dispatch 1")):
             hit["line"]["sources"] = [wrong]
             with self.assertRaisesRegex(ValueError, "evidence"):
@@ -62,30 +67,36 @@ class Scale(unittest.TestCase):
                 "src:[[Dispatch 0]] @m2 (2026-12-01)")
         before = b"Original\n"
 
-        def check(text, number):
+        def check(text, number, actor="person:alice"):
             after = before + text.encode() + b"\n"
             body = dict(vault=run.VAULT, note=run.note(0), text=[text],
+                        author=dict(actor=actor, id="12345678"),
                         checksum=run.checksum(after), written=[dict(line=number)])
             run.check_append(body, run.note(0), before, after, "receipt000000", "Dispatch 0")
 
         check(line, 2)
+        with self.assertRaisesRegex(ValueError, "wrong append author"):
+            check(line, 2, "person:bob")
         for wrong, number in [(line, 1), (line.replace("issued", "cancelled"), 2),
+                              (line.replace("12345678", "deadbeef"), 2),
                               (line.replace("Dispatch 0", "Dispatch 1"), 2),
                               (line.replace("m2", "m1"), 2)]:
             with self.assertRaisesRegex(ValueError, "wrong append"):
                 check(wrong, number)
 
-    def test_fallback_after_damaged_rebuild_fails(self):
+    def test_fallback_after_damaged_initial_index_or_rebuild_fails(self):
         sync = run.sync
 
         def damage(binary, root, count, lines):
             sample = sync(binary, root, count, lines)
-            if lines == 17:  # The rebuild after the first append.
+            if lines == damage_at:
                 (root / "index/rattle-v1/vault/index").write_bytes(b"truncated")
             return sample
 
-        with patch.object(run, "sync", damage), self.assertRaisesRegex(ValueError, "stored index"):
-            run.measure(BINARY.resolve(), 20, 20, 1)
+        for damage_at in (16, 17):  # Initial sync, then the first rebuild.
+            with self.subTest(lines=damage_at), patch.object(run, "sync", damage):
+                with self.assertRaisesRegex(ValueError, "stored index"):
+                    run.measure(BINARY.resolve(), 20, 20, 1)
 
     def test_smoke(self):
         result = subprocess.check_output([sys.executable, str(Path(run.__file__)),

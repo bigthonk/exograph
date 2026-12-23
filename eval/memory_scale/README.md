@@ -50,28 +50,34 @@ query has exactly one expected version.
 
 1. **first** starts from a synced index. Both readers must find the one parcel
    token in the right note, with its on-disk checksum, exact line, source and
-   message number. Partial responses and partial matches fail.
+   message number. Check both locations in detailed hits and the search
+   response shape. Partial responses and partial matches fail.
 2. **repeat** asks the identical question and requires identical answers.
 3. **append** calls `note_append` with the old checksum and one new receipt.
    Check that the old bytes survive, the receipt occurs once and the returned
    line number and checksum match disk. Check the requested text, provenance,
-   author stamp, date and citation against the actual appended bytes.
+   author stamp, date and citation against the actual appended bytes. Verify
+   the caller and author ID against the response and the write ID against the
+   session log.
 4. **changed** searches for the new receipt. Both readers must find that line ID
    and new checksum with the source resolved. **repeat_changed** must give
    identical answers again. An untimed search checks that both readers still
    find the original observation with the updated checksum.
 5. **rebuild** closes the processes, releases the lock, removes only the temporary
    root's `index/` and times `sync --no-fetch`. Verify exact note and observation
-   counts, no skips or defects, then compare the entire changed search answer
-   with a fresh call. Verification and deletion are outside the sync timing.
+   counts, no skips or defects, then compare the complete answers for both
+   observations with fresh calls. Verification and deletion are outside the
+   sync timing.
 
-One more untimed fresh call checks that the rebuilt index is usable. A broken
-index could otherwise pass replay because the rewrite silently rebuilds in
-memory. In the temporary fixture only, move the latest write log aside, put a
+An untimed fresh call after every sync, including the initial one, checks that
+the stored index is usable. A broken index could otherwise pass replay because
+the rewrite silently rebuilds in memory. In the temporary fixture only, move
+the first dispatch log aside, put a
 blank file with the same path, length and modification time in its place, and
 restore the original after the call. This preserves the current `rattle-v1`
-stamp. Only the stored index can now supply the write ID in the expected hit.
-The smoke suite also truncates a rebuilt index and requires this check to fail.
+stamp. Only the stored index can now resolve the citation to the missing title
+`Dispatch 0`. The smoke suite truncates the initial and rebuilt indexes in
+separate runs and requires both controls to fail.
 
 Each trial edits a different note. Prior edits and write logs remain. There must
 be at least twice as many authored notes as trial pairs. Any failed check stops
