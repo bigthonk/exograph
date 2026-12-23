@@ -75,6 +75,7 @@ describe('the briefing of the Harbor decisions', () => {
         category: 'decision',
         words: 'The Harbor refund limit is 50 euros',
         applies: 'from 2026-02-02 until 2026-02-16',
+        still: false,
       },
     ]);
     expect(late?.standing).toMatchObject({ state: 'current' });
@@ -117,6 +118,7 @@ describe('the briefing of the Harbor decisions', () => {
         category: 'decision',
         words: 'The Harbor courier is Swift',
         applies: 'from 2026-02-02',
+        still: false,
       },
     ]);
   });
@@ -340,7 +342,83 @@ describe('a decision replaced from outside the project', () => {
     expect(desk?.replacedBy).toEqual([{ vault: VAULT, note: SHIPPING, line: LINE.scheduled }]);
     const later = digest.groups.change.find((i) => i.line === LINE.scheduled);
     expect(later?.change?.kind).toBe('scheduled');
-    expect(later?.replaces.map((o) => o.line)).toEqual([LINE.desk]);
+    expect(later?.replaces.map((o) => [o.line, o.still])).toEqual([[LINE.desk, true]]);
+  });
+
+  it('ends a line at the start of its replacement, when its own end is later', async () => {
+    // The server keeps a line's own end: `@effective[2026-03-10, 2026-04-01)`, replaced
+    // by the Saturdays line from the 11th, is answered as applying until 1 April. It
+    // stopped applying on the 11th, so it has no card saying "new": the line that
+    // replaced it names it, struck out.
+    const saturdays = { vault: VAULT, note: SHIPPING, checksum: 'sha256:0', line_id: LINE.today };
+    const digest = await digestOf(WHOLE, EMPTY, (loaded) =>
+      withLine(loaded, DESK, LINE.desk, (l) => ({
+        ...l,
+        valid: { from: '2026-03-10', to: '2026-04-01' },
+        superseded_by: [saturdays],
+      })),
+    );
+    expect(ids(digest, 'change')).not.toContain(LINE.desk);
+    const told = digest.groups.change.find((i) => i.line === LINE.today);
+    expect(told?.replaces.map((o) => [o.line, o.still])).toEqual([[LINE.desk, false]]);
+    // The same line, with a replacement that was not read: its own end is all there is.
+    const outside = await digestOf(WHOLE, EMPTY, (loaded) =>
+      withLine(loaded, DESK, LINE.desk, (l) => ({
+        ...l,
+        valid: { from: '2026-03-10', to: '2026-04-01' },
+        superseded_by: [by],
+      })),
+    );
+    const kept = outside.groups.change.find((i) => i.line === LINE.desk);
+    expect(kept?.change).toMatchObject({ kind: 'new', phase: 'current' });
+    expect(kept?.replacedBy).toHaveLength(1);
+  });
+
+  it('does not go back through a line that still applies: its own card names what it replaced', async () => {
+    // Labels decision -> desk decision (from the 10th, until the Quay line replaces it on
+    // 1 April) -> Quay line. The desk decision keeps its card and names the labels
+    // decision; the Quay card names the desk decision only.
+    const desk = { vault: VAULT, note: DESK, checksum: 'sha256:0', line_id: LINE.desk };
+    const quay = { vault: VAULT, note: SHIPPING, checksum: 'sha256:0', line_id: LINE.scheduled };
+    const digest = await digestOf(WHOLE, EMPTY, (loaded) =>
+      withLine(
+        withLine(loaded, DESK, LINE.desk, (l) => ({
+          ...l,
+          valid: { from: '2026-03-10', to: '2026-04-01' },
+          superseded_by: [quay],
+        })),
+        SHIPPING,
+        LINE.missingSource,
+        (l) => ({
+          ...l,
+          valid: { from: l.valid?.from ?? '2026-02-20', to: '2026-03-10' },
+          superseded_by: [desk],
+        }),
+      ),
+    );
+    expect(ids(digest, 'change')).not.toContain(LINE.missingSource);
+    const middle = digest.groups.change.find((i) => i.line === LINE.desk);
+    expect(middle?.replaces.map((o) => [o.line, o.still])).toEqual([[LINE.missingSource, false]]);
+    const last = digest.groups.change.find((i) => i.line === LINE.scheduled);
+    expect(last?.replaces.map((o) => [o.line, o.still])).toEqual([[LINE.desk, true]]);
+  });
+
+  it('tells a replaced line with no end under its replacement, as before', async () => {
+    // No date says when the desk decision ended, and none when the line that replaces it
+    // starts: nothing says it still applies, so the replacement tells it.
+    const quay = { vault: VAULT, note: SHIPPING, checksum: 'sha256:0', line_id: LINE.scheduled };
+    const digest = await digestOf(WHOLE, EMPTY, (loaded) =>
+      withLine(
+        withLine(loaded, DESK, LINE.desk, (l) => ({ ...l, superseded_by: [quay] })),
+        SHIPPING,
+        LINE.scheduled,
+        (l) => Object.fromEntries(Object.entries(l).filter(([k]) => k !== 'valid')) as ObsLine,
+      ),
+    );
+    expect(ids(digest, 'change')).not.toContain(LINE.desk);
+    const by = digest.groups.change.find((i) => i.line === LINE.scheduled);
+    expect(by?.change?.kind).toBe('recorded');
+    expect(by?.replaces.map((o) => [o.line, o.still])).toEqual([[LINE.desk, false]]);
   });
 
   it('tells it under its replacement instead, when that is listed', async () => {

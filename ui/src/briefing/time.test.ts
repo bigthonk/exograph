@@ -183,6 +183,17 @@ describe('why a line is in the window', () => {
     expect(floor?.valid).toEqual({ from: '2026-02-01' });
   });
 
+  it("rests on the server keeping a line's own end when a replacement starts before it", () => {
+    // `@effective[2026-02-02, 2026-03-01)` in the desk note, replaced by a line in effect
+    // from 10 February: the answer still says "until 1 March". So the end of a replaced
+    // line is not `valid.to` alone, and digest.ts takes the replacement's start with it.
+    const desk = HARBOR.reads[`${VAULT}\n${DESK}`]?.lines ?? [];
+    const old = desk.find((l) => l.valid?.to === '2026-03-01');
+    const by = desk.find((l) => l.loc.line_id === old?.superseded_by?.[0]?.line_id);
+    expect(old?.valid).toEqual({ from: '2026-02-02', to: '2026-03-01' });
+    expect(by?.valid).toEqual({ from: '2026-02-10' });
+  });
+
   it('says that a line no longer applies, whichever date put it in the window', () => {
     const by = [{ vault: VAULT, note: 'ops/labels.md', checksum: 'sha256:0', line_id: 'abc' }];
     // Written down and in effect yesterday, replaced today: not "new".

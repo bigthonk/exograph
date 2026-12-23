@@ -1180,7 +1180,9 @@ Write time decides first. A line with no stamp whose effective range does not
 touch the window is not placed: it is counted under "cannot be placed in
 time", neither listed as new nor passed over as old. So is a line whose stamp
 names only a month or a year around the window's edge. A replaced line is told
-under its replacement where that is listed. The window starts on the
+under its replacement where that is listed. A line whose replacement starts on
+a later day still applies: it keeps its own card, and the replacement's card
+says "Will replace". The window starts on the
 day of the last visit, that day included, because write time is a day. On a
 hosted server, whose day may be behind the browser's, it starts a day earlier;
 a server started with `exograph ui` is taken to share the browser's day.

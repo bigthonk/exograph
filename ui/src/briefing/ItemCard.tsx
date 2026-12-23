@@ -56,13 +56,17 @@ function badgeOf(item: Item, plain: boolean): { words: string; tone: string } {
 }
 
 function OtherLine({ label, vault, other }: { label: string; vault: string; other: Other }) {
+  // A line that still applies, because its replacement starts later, is not struck out.
+  const replaced = label === 'Replaces' && !other.still;
   return (
     <p className="min-w-0 text-sm text-fg-muted">
-      {label}{' '}
+      {other.still ? 'Will replace' : label}{' '}
       <Link to={inspectHref({ vault, note: other.note, line: other.line })} className={LINK}>
-        <LineText text={other.words} struck={label === 'Replaces'} />
+        <LineText text={other.words} struck={replaced} />
       </Link>{' '}
-      <span className="tabular-nums">(applied {other.applies})</span>
+      <span className="tabular-nums">
+        ({other.still ? 'applies' : 'applied'} {other.applies})
+      </span>
     </p>
   );
 }

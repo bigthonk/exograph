@@ -13,3 +13,5 @@ created: 2026-03-10
 - [fact] The desk is busiest on Mondays #hunch (by:scout@501c49ae 2026-03-10) src:[[Harbor sync 2026-03-02]] @m4 (2026-03-10)
 - [fact] @effective:2026-02 The desk has had two phones since February #stated (by:alice@8f5c015b 2026-02-20) src:[[Harbor sync 2026-02-02]] (2026-01)
 - [fact] The desk moved to the ground floor #stated (by:alice@8f5c015b 2026-02-20) src:[[Harbor sync 2026-02-02]] (2026-02)
+- [fact] @effective[2026-02-02,2026-03-01) The desk phone is answered until five #stated (by:alice@8f5c015b 2026-02-05) src:[[Harbor sync 2026-02-02]] (2026-02-02)
+- [supersedes] @effective:2026-02-10 The desk phone is answered until six; replaces [[Harbor desk#^2c7660839c36]] #stated (by:alice@8f5c015b 2026-02-13) src:[[Harbor call 2026-02-13]] (2026-02-13)

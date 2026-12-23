@@ -59,11 +59,14 @@ range needs no such care: the server answers it in days (`@effective:2026-03` as
 A line that no longer applies today says that, whichever date put it in the window:
 "ended" when nothing replaces it, "replaced" when a line does. A replaced line is told
 under the line that replaces it ("Replaces", and further back while the lines of the
-chain are changes of the window themselves), where that line is among the changes. Where
+chain are changes of the window with no end still to come), where that line is among the changes. Where
 it is not (it sits in another folder or vault, in a note that was not read, or is old news
 itself), the replaced line is listed itself, with a link to the line the server names:
 otherwise a project would lose a decision without a word. A line whose end is still to
-come applies today: it keeps its own card, with a link to the line that will replace it.
+come applies today, or will: it keeps its own card, with a link to the line that will
+replace it, and that line's card says "Will replace". The end of a replaced line is its
+own end or the start of a replacement that was read, whichever comes first: the server
+keeps a line's own end when a replacement starts before it.
 
 ## What it reads, and what it leaves out
 

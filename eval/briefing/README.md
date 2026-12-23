@@ -41,6 +41,9 @@ personal vault, and a decision that cites a source note that does not exist. Two
 lines of the `ops` folder are dated to a month, one by `@effective:2026-02` and one by its
 observation date alone. They are in no group, and pin that the server answers the start of
 an effective range as a day either way, which the placing of a line in a window rests on.
+A third has its own end (`@effective[2026-02-02,2026-03-01)`) and is replaced from
+10 February: it pins that the server keeps the line's own end, so the briefing ends a
+replaced line at the start of its replacement when that comes first.
 
 ## Before: the Atlas home
 
