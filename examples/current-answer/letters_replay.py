@@ -28,6 +28,7 @@ from tool_client import Session
 
 TOGETHER, DAY, SESSIONS = 12, "2026-12-10", 4
 OTHER = "\u2603"   # in no group
+AROUND = ("q%sq", "Q%sQ")   # a letter between two others, in both cases: a search for it must not go by theirs
 # Signs, marks of several scripts, and the letters that were marks: as the Rust build has them
 LETTERS_BUT_IN_THE_INDEX = "\U0001f130\U0001f150\U0001f170\u0345\u05b0\u064b\u0903\u093e\u0e4d\u102b" + "".join(
     map(chr, [*range(0x19b0, 0x19c1), 0x19c8, 0x19c9, 0x1cf2, 0x1cf3]))
@@ -92,7 +93,7 @@ def words():
         out += [[word] for c in same if not c.isalpha() for word in (c, "q%sq" % c)]   # a sign, with no other to find
         for pair in itertools.combinations(same, 2):
             if any(map(kept_apart, same)):
-                out += [pair, ["q%sq" % c for c in pair]]
+                out += [pair, [around % c for around in AROUND for c in pair]]
             else:
                 together.append(pair)
     out += [[word] for word in NOT_IN_THE_INDEX]
@@ -190,38 +191,42 @@ def by_index(live, word, where):
 
 def find(live, word, where, files):
     """Asks the client for a word in the notes `where`, which are `files`, each with the word that it
-    holds. Checks what find() got, what the server was sent for it, and that every row is found."""
+    holds. Checks what the server was sent for it, and that every row is found. Returns the word that
+    Reader.find() got, for the caller to compare with the one it meant."""
     reader = Asked(live)
     ever, that_day = reader.find(word, {"path": where}, DAY)
-    last = reader.sent[-2:]
+    (got,), last = reader.words, reader.sent[-2:]
     # A search of the index is for the word as it is, and one of every note for an expression that the word fits.
-    if reader.words != [word] or [args.get("as_of") for args in last] != [None, DAY] or not all(
-            re.fullmatch(args["query"], word) if args.get("mode") == "regex" else args["query"] == word for args in last):
-        sys.exit("letters_replay: %s: find() got %s, and sent %s" % (ascii(word), ascii(reader.words), ascii(last)))
+    if [args.get("as_of") for args in last] != [None, DAY] or not all(
+            re.fullmatch(args["query"], got) if args.get("mode") == "regex" else args["query"] == got for args in last):
+        sys.exit("letters_replay: %s: sent %s" % (ascii(got), ascii(last)))
     for hits, ats in ((ever, [1, 2, 3]), (that_day, [1, 3])):   # one of them is over by then
         found = sorted((hit["loc"]["note"], *hit["loc"]["lines"], *hit["text"], *re.findall(r"\] (.*?)(?:, over| #stated)", *hit["text"]))
                        for hit in hits if "matched" not in hit)
         want = sorted((note, row, row, rows(other)[row - 1], other) for note, other in files for row in ats)
-        if found != want or reader.full or not all(reader.matches(hit, [word]) for hit in hits):
-            sys.exit("letters_replay: %s in %s: found %s" % (ascii(word), where, ascii(found)))
+        if found != want or reader.full or not all(reader.matches(hit, [got]) for hit in hits):
+            sys.exit("letters_replay: %s in %s: found %s" % (ascii(got), where, ascii(found)))
+    return got
 
 
 def check_words(live, some):
     """The words asked for, the pairs of letters of which one was asked for and the other found, and
-    how often a word was asked for where only another spelling of it is written."""
-    asked, pairs, alone = [], set(), 0
+    for each question about a single note the word asked for with the word written there."""
+    asked, pairs, alone = [], set(), []
     for n, same in some:
         files = [("words/%d/%d-%d.md" % (n, n, at), other) for at, other in enumerate(same)]
         for word in same:
-            find(live, word, "words/%d" % n, files)
             # Where the index does not find another spelling for this one, the client has to look beyond
-            # it, also if no note has the spelling asked for. So the word is asked for in the file of each
-            # such spelling by itself: in the directory, a probe for the wrong letters still finds the word.
+            # it, also if no note has the spelling asked for. So the word is asked for in the whole
+            # directory, and then in the note of each such spelling by itself: in the directory, a probe
+            # for the wrong letters still finds the word.
             direct = by_index(live, word, "words/%d" % n)
-            for note, other in files:
-                if note not in direct:
-                    find(live, word, note, [(note, other)])
-                    alone += 1
+            lone = [(note, [(note, other)]) for note, other in files if other != word and note not in direct]
+            for where, held in [("words/%d" % n, files), *lone]:
+                got = find(live, word, where, held)
+                if got != word:   # then nothing is known of the word that was meant
+                    sys.exit("letters_replay: %s was meant, and find() got %s" % (ascii(word), ascii(got)))
+            alone += [(word, other) for _, [(_, other)] in lone]
             asked.append(word)
             pairs.update(pair for other in same for pair in zip(word, other))
     return asked, pairs, alone
@@ -231,7 +236,7 @@ def check_answers(live):
     """For some groups of letters, the state and every line of the answer: all with any of them are
     in dispute, and all that are over are listed so."""
     for letter in "\u00b5\u017f\u03c2\u10d0\u13a0":
-        same = {"q%sq" % c for c in next(same for same in spelled() if letter in same)}
+        same = {around % c for around in AROUND for c in next(same for same in spelled() if letter in same)}
         found = [("words/%d/%d-%d.md" % (n, n, at), word) for n, some in words() for at, word in enumerate(some) if word in same]
         want = {name: sorted((note, at, rows(word)[at - 1]) for note, word in found)
                 for name, at in (("current", 1), ("previous", 2))}
@@ -269,9 +274,10 @@ def main():
                 missing += [word for word in NOT_IN_THE_INDEX if word not in asked]
                 if missing:
                     sys.exit("letters_replay: not asked for: %.300s" % ascii(missing))
-                if not sum(alone):
+                others = sum(got != written for part in alone for got, written in part)   # counted from what was asked and found
+                if not others:
                     sys.exit("letters_replay: no word was asked for where only another spelling is written")
-                print("%d words found in every spelling, %d times where only one that the index does not find is written" % (len(asked), sum(alone)))
+                print("%d words found in every spelling, %d times where only one that the index does not find is written" % (len(asked), others))
 
 
 if __name__ == "__main__":
