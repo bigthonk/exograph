@@ -14,7 +14,10 @@ cargo test --locked -p exo_cli -p exograph --test reference
 The tests need `git` on `PATH` and a umask that lets others read, such as 022, and fail
 without them. A missing
 fixture, a missing expectation and a fixture no test plays are failures too, never skips.
-The answers were recorded on Linux.
+The answers were recorded on Linux. The original UI fixtures use an API-only build.
+When the rewrite is built with `--features ui`, the same tests require the exact
+`ui/dist/index.html`, its entity tag and the embedded page policy at each fallback
+route, and the local startup message without the build warning.
 
 ## Files
 
