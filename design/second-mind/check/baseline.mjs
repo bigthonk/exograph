@@ -43,12 +43,16 @@ const blocks = () => {
     const rects = [...range.getClientRects()];
     const whole = (rect) => {
       let { left, top, right, bottom } = rect;
-      const middle = [(left + right) / 2, (top + bottom) / 2];
+      // Points over the word: its ends and middle, a quarter in from above and below.
+      const over = [left + 1, (left + right) / 2, right - 1].flatMap((x) =>
+        [1, 2, 3].map((n) => [x, top + ((bottom - top) * n) / 4]),
+      );
       for (let el = parent; el && el !== document.body; el = el.parentElement) {
         const style = getComputedStyle(el);
         // A shape is the browser's to work out: is the text there to be pointed at?
         const shaped = style.clipPath !== 'none' || style.clip !== 'auto';
-        if (shaped && !document.elementsFromPoint(...middle).includes(parent)) return false;
+        if (shaped && !over.every((at) => document.elementsFromPoint(...at).includes(parent)))
+          return false;
         const box = el.getBoundingClientRect();
         if (/auto|scroll/.test(style.overflow)) ({ left, top, right, bottom } = box);
         else if (style.overflow !== 'visible') {
@@ -100,13 +104,14 @@ async function checkBlocks(browser) {
         '<div style="height:20px;overflow:hidden"><div style="transform:translateY(40px)">Alice</div></div>',
       ) +
       '<li style="white-space:pre;line-height:20px;height:20px;overflow:hidden">Friday\nAlice</li>' +
+      item('<span style="display:inline-block;clip-path:inset(0 40% 0 0)">Alice</span>') +
       '<li style="font:16px monospace;width:10ch;white-space:nowrap;overflow:hidden">Friday Alice</li>' +
       seen.map(item).join(''),
   );
   const read = (await page.evaluate(blocks)).map((text) => text.trim()).filter(Boolean);
   assert.deepEqual(
     read.map((text) => /Alice/.test(text)),
-    [true, false, ...hidden.map(() => false), false, false, false, ...seen.map(() => true)],
+    [true, false, ...hidden.map(() => false), false, false, false, false, ...seen.map(() => true)],
   );
   await page.close();
 }

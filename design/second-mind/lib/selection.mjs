@@ -130,6 +130,46 @@ export function levelOf(s) {
 }
 
 /**
+ * The decisions with a line in a note: a correction can be in another than the first line.
+ *
+ * @param {{ vault: string, note: string }} at
+ * @param {readonly Decision[]} decisions
+ */
+const decisionsIn = (at, decisions) =>
+  decisions.filter((d) => d.lines.some((l) => l.loc.vault === at.vault && l.loc.note === at.note));
+
+/**
+ * What an id means in a note: the decision with that first line there, else those in the
+ * note that began elsewhere from a line with that id.
+ *
+ * @param {string} id @param {string} note @param {readonly Decision[]} inNote
+ */
+function namedBy(id, note, inNote) {
+  const here = inNote.filter((d) => d.firsts.some((f) => f.id === id && f.note === note));
+  return here.length ? here : inNote.filter((d) => d.firsts.some((f) => f.id === id));
+}
+
+/**
+ * The id that names `decision` in an address whose note is `at`, beside a line there. It is
+ * the decision's own id, unless that leads to another decision from this note. A view that
+ * offers a line beside a decision passes this id with the choice.
+ *
+ * @param {Decision} decision
+ * @param {{ vault: string, note: string }} at
+ * @param {readonly Decision[]} decisions
+ * @returns {string}
+ */
+export function nameIn(decision, at, decisions) {
+  const inNote = decisionsIn(at, decisions);
+  const ids = [decision.id, ...decision.firsts.map((f) => f.id)];
+  const only = ids.find((id) => {
+    const [first, second] = namedBy(id, at.note, inNote);
+    return first === decision && !second;
+  });
+  return only ?? decision.id;
+}
+
+/**
  * The part of an address the loaded data can show. The page draws this, and every action
  * starts from it. The address itself is left as it is until the next action.
  *
@@ -146,16 +186,8 @@ export function show(s, data) {
   const at = data.findNote(s.vault, s.note);
   if (!at) return { selection: top, level: 'overview', missing: true, decision: null, line: null };
 
-  // A decision is found from the note of any of its lines: a correction can be in another.
-  const inNote = data.decisions.filter((d) =>
-    d.lines.some((l) => l.loc.vault === at.vault && l.loc.note === at.note),
-  );
-  // The same id in two notes: the decision with that line in the note of the address.
-  /** @param {string | null} id */
-  const find = (id) =>
-    inNote.find((d) => d.firsts.some((f) => f.id === id && f.note === at.note)) ??
-    inNote.find((d) => d.firsts.some((f) => f.id === id));
-  const named = find(s.decision);
+  const inNote = decisionsIn(at, data.decisions);
+  const [named] = s.decision === null ? [] : namedBy(s.decision, at.note, inNote);
   const line =
     data.lines.find(
       (l) => l.loc.vault === at.vault && l.loc.note === at.note && idOf(l) === s.line,
@@ -170,10 +202,7 @@ export function show(s, data) {
   const cited = line?.sources.some(
     (c) => c.resolved && data.sourcePath(at.vault, c.target) === s.source,
   );
-  // A line keeps its own note, where the decision's id can lead to another decision. Then
-  // the first of its ids that leads to it is used.
-  const ids = decision ? [decision.id, ...decision.firsts.map((f) => f.id)] : [];
-  const id = (line && ids.find((i) => find(i) === decision)) || (decision?.id ?? null);
+  const id = line && decision ? nameIn(decision, at, data.decisions) : (decision?.id ?? null);
   /** @type {Selection} */
   const selection = {
     vault: at.vault,

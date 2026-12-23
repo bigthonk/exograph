@@ -12,6 +12,7 @@ import {
   NOTHING,
   focusFor,
   levelOf,
+  nameIn,
   readSelection,
   selectionSearch,
   show,
@@ -232,6 +233,18 @@ test('a decision opened from another of its notes is named by the note it began 
     decision: null,
   });
   assert.deepEqual(show(next, three).decision, opened.decision);
+  // And from the decision, shown under the note it began in: the view names it for b.md.
+  const d = opened.decision;
+  assert.ok(d);
+  const named = nameIn(d, { vault: VAULT, note: 'b.md' }, three.decisions);
+  const across = step(opened.selection, {
+    type: 'line',
+    vault: VAULT,
+    note: 'b.md',
+    line: idOf(r),
+    decision: named,
+  });
+  assert.deepEqual(show(across, three).decision, d);
   // From the correction to the overview: this decision, not its twin beside the correction.
   const line = show({ ...NOTHING, vault: VAULT, note: 'b.md', line: idOf(joint) }, two);
   const top = step(line.selection, { type: 'overview' });
@@ -259,6 +272,31 @@ test('beside a line the decision keeps an id that leads to it, wherever it began
   const seen = show(address, loaded);
   assert.equal(seen.decision?.lines.length, 3);
   assert.deepEqual(show(seen.selection, loaded).decision, seen.decision);
+});
+
+test('an id that two decisions share is not used while another tells them apart', () => {
+  /** @param {string} note @param {string} id @param {ObsLine[]} by */
+  const at = (note, id, by) =>
+    like(thursday, { loc: { ...thursday.loc, note }, superseded_by: by.map((l) => l.loc) }, id);
+  const [x, y, z] = ['a', 'b', 'e'].map((c) => c.repeat(12));
+  assert.ok(x && y && z);
+  const one = at('c.md', 'c'.repeat(12), []);
+  const two = at('c.md', 'd'.repeat(12), []);
+  const r = like(reason, { loc: { ...reason.loc, note: 'c.md' } });
+  const rest = [at('c.md', y, [one]), at('c.md', z, [two]), one, two, r];
+  /** @param {ObsLine[]} all @returns {Loaded} */
+  const loaded = (all) => ({
+    ...data,
+    lines: all,
+    decisions: decisionsOf(all),
+    findNote: (_, note) => ({ vault: VAULT, note }),
+  });
+  const a = loaded([at('a.md', x, [one]), at('b.md', x, [two]), ...rest]);
+  const b = loaded([at('b.md', x, [two]), at('a.md', x, [one]), ...rest]);
+  const address = { ...NOTHING, vault: VAULT, note: 'c.md', decision: y, line: idOf(r) };
+  const seen = show(address, a);
+  assert.equal(seen.selection.decision, y);
+  assert.deepEqual(show(seen.selection, b).decision, seen.decision);
 });
 
 test('a decision is found by its line in the note, before one that only shares the id', () => {

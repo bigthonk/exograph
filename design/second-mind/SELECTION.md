@@ -61,7 +61,8 @@ meant: two decisions are the same only when vault, first note and id are. So a d
 opened from another of its notes is shown, and linked to from then on, under the note it
 began in, and an action that chooses one names that note. A line keeps its own note in the
 address. If the decision's id would lead to another decision from there, the address holds
-the id of another line it began from.
+the id of another line it began from. `nameIn` gives that id. A view that offers a line
+beside a decision passes it with the choice, since only the view knows both.
 
 If an address names a line and a decision that is not the line's, the line's own decision
 is shown.
