@@ -6,11 +6,12 @@
 Every test copies fixture/ to a temporary root, runs capture.py as a person would (its
 own process, answers typed on standard input), and then looks for itself: at the files,
 and through clients of its own, which share no code with capture.py. Python 3.9 or
-later, standard library only; no network.
+later and eval/mcp.py of this repository; nothing else, and no network. POSIX only.
 """
 import datetime
 import json
 import os
+import pty
 import select
 import shutil
 import subprocess
@@ -95,17 +96,18 @@ class Run:
     """capture.py as its own process: what it shows is read up to each question, and the
     answers are typed one at a time."""
 
-    def __init__(self, root, args, who="person:alice", binary=None, env=None):
+    def __init__(self, root, args, who="person:alice", binary=None, env=None, json=True, stdin=subprocess.PIPE):
         argv = [sys.executable, "-B", CAPTURE, "--binary", binary or BINARY, "--root", root,
-                "--as", who, "--json", "--wait", str(WAIT)] + list(args)
-        self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=subprocess.PIPE, env=env)
+                "--as", who, "--wait", str(WAIT)] + (["--json"] if json else []) + list(args)
+        self.proc = subprocess.Popen(argv, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+        # What the person is shown: standard error with --json, else standard output.
+        self.screen = self.proc.stderr if json else self.proc.stdout
         self.shown = ""
 
     def until_asked(self):
         """What was shown since the last answer, up to the next question."""
         start, deadline = len(self.shown), time.monotonic() + WAIT
-        fd = self.proc.stderr.fileno()
+        fd = self.screen.fileno()
         while not self.shown[start:].endswith(PROMPT):
             if not select.select([fd], [], [], max(0, deadline - time.monotonic()))[0]:
                 raise AssertionError("no question within %d s; shown: %s" % (WAIT, self.shown[start:]))
@@ -122,7 +124,11 @@ class Run:
     def end(self, *answers):
         """Types the remaining answers, closes the input, and returns the exit code, the
         JSON printed and everything shown."""
-        out, err = self.proc.communicate("".join(a + "\n" for a in answers).encode(), timeout=WAIT * 2)
+        typed = "".join(a + "\n" for a in answers).encode() if self.proc.stdin else None
+        out, err = self.proc.communicate(typed, timeout=WAIT * 2)
+        if self.screen is self.proc.stdout:
+            self.shown += out.decode()
+            return self.proc.returncode, err.decode(), self.shown
         self.shown += err.decode()
         return self.proc.returncode, (json.loads(out) if out.strip() else None), self.shown
 
@@ -171,16 +177,52 @@ class Preview(Case):
         run = Run(self.root, MINE)
         shown = run.until_asked()
         self.assertFalse(os.path.exists(os.path.join(self.root, "vaults", "person", "alice", "decisions")))
-        with Reader(self.root, "person:alice") as c:
-            author = c.call("status", verbosity="detailed")[1]["author"]
-        self.assertEqual(author["harness"].split()[0], "capture-test")
         code, receipt, _ = run.end("yes")
         receipt = self.written(code, receipt, shown)
-        for part in ("person:alice", "human", receipt["author"]["id"], "person/alice", "private",
-                     "decisions/launch.md", "new note", '"Juniper launch"', "decision", CALL,
-                     "your own decision", own_line(receipt["author"]["id"])):
+        author = receipt["author"]["id"]
+        self.assertIn("(by:alice@%s " % author, self.file("person/alice", "decisions/launch.md"))
+        for part in ("Acting as    person:alice (human), author id %s\n" % author, "identity local, no login",
+                     "Destination  person/alice, your private vault\n",
+                     'Note         decisions/launch.md, a new note titled "Juniper launch"\n',
+                     "Category     decision\n",
+                     "Source       none: your own decision, on your word. Said at: %s\n" % CALL,
+                     "Line         %s\n" % own_line(author)):
             self.assertIn(part, shown)
         self.assertNotIn("SHARED", shown)
+
+    def test_without_json_everything_is_on_standard_output(self):
+        run = Run(self.root, MINE, json=False)
+        shown = run.until_asked()
+        self.assertIn("Line         - [decision] %s #stated (by:alice@" % FRIDAY, shown)
+        code, errors, shown = run.end("yes")
+        self.assertEqual((code, errors), (0, ""), shown)
+        text = self.file("person/alice", "decisions/launch.md").splitlines()
+        self.assertIn("Written, and read back by a second client.", shown)
+        self.assertIn("  Note         decisions/launch.md, line %d\n" % len(text), shown)
+        self.assertIn("  Line         %s\n" % text[-1], shown)
+        code, errors, shown = Run(self.root, MINE, json=False).end("no")
+        self.assertEqual((code, errors), (1, ""), shown)
+        self.assertIn("Cancelled. Nothing was written.", shown)
+        self.assertEqual(self.file("person/alice", "decisions/launch.md").splitlines(), text)
+
+    def test_a_source_cited_whole_is_shown_by_how_it_starts(self):
+        run = Run(self.root, ["--note", "a.md", "--title", "A", "--category", "fact",
+                              "--source", "sources/notebook.md", "Thursday was still open on the 20th"])
+        shown = run.until_asked()
+        self.assertIn("sources/notebook.md in person/alice, all 3 lines of it: no message cited. It starts:\n"
+                      "               # Notebook 2026-12-20\n", shown)
+        receipt = self.written(*run.end("yes"))
+        self.assertTrue(receipt["text"].endswith(" src:[[sources/notebook.md]] (%s)" % today()), receipt["text"])
+        with Reader(self.root, "person:alice") as c:
+            line = c.line("person/alice", "a.md", receipt["line"])
+        self.assertEqual(line["sources"], [{"target": "sources/notebook.md", "resolved": True}])
+
+    def test_a_day_other_than_today(self):
+        run = Run(self.root, MINE[:4] + ["--date", "2026-12-21"] + MINE[4:])
+        shown = run.until_asked()
+        receipt = self.written(*run.end("yes"))
+        self.assertTrue(receipt["text"].endswith("(unsourced - owner fiat, %s) (2026-12-21)" % CALL), receipt["text"])
+        self.assertIn("Line         %s\n" % receipt["text"], shown)
 
     def test_shows_the_message_a_source_is_cited_for(self):
         run = Run(self.root, ["--vault", "team/juniper", "--note", "launch.md", "--title", "Juniper launch",
@@ -294,7 +336,7 @@ class Written(Case):
         receipt = self.written(*capture(self.root, ["--note", "odd name's $(x).md", "--title", "Odd; `title`",
                                                     "--category", "rule", "--i-decided", where, text]))
         self.assertEqual(receipt["text"], own_line(receipt["author"]["id"], text, where, "rule"))
-        self.assertIn("title: ", self.file("person/alice", "odd name's $(x).md"))
+        self.assertIn("\ntitle: Odd; `title`\n", self.file("person/alice", "odd name's $(x).md"))
         self.assertEqual(sorted(os.listdir(self.tmp)), ["a root"])       # nothing ran `$(x)` or `rm`
 
     def test_the_root_that_init_makes(self):
@@ -396,6 +438,41 @@ class Stale(Case):
         self.assertNotIn("\x1b", second)
         self.assertNotIn("\u202e", second)
         run.end("no")
+
+    def test_a_yes_typed_ahead_at_a_terminal_does_not_answer_the_second_question(self):
+        self.seed("person:bob", "team/juniper", "launch.md", "The launch is on Thursday")
+        keys, terminal = pty.openpty()
+        try:
+            run = Run(self.root, self.SHARED, stdin=terminal)
+            run.until_asked()
+            self.seed("person:bob", "team/juniper", "launch.md", "Marketing needs two days of notice")
+            between = self.file("team/juniper", "launch.md")
+            os.write(keys, b"yes\nyes\n")          # the second one before the second question is there
+            run.until_asked()
+            time.sleep(2)
+            self.assertIsNone(run.proc.poll(), "the question was answered by what was typed before it")
+            self.assertEqual(self.file("team/juniper", "launch.md"), between)
+            os.write(keys, b"yes\n")
+            receipt = self.written(*run.end())
+            self.assertEqual(self.file("team/juniper", "launch.md"), between + receipt["text"] + "\n")
+        finally:
+            os.close(keys)
+            os.close(terminal)
+
+    def test_no_answer_to_a_write_the_server_refused_as_stale_is_not_called_unwritten(self):
+        # The note changed, the write was refused for it, and that answer never came. The
+        # client cannot know the write was refused: the note is not as it was shown.
+        self.seed("person:bob", "team/juniper", "launch.md", "The launch is on Thursday")
+        env = dict(os.environ, CAPTURE_REAL_BINARY=BINARY, CAPTURE_DROP="after", CAPTURE_MARK="")
+        run = Run(self.root, self.SHARED, binary=FLAKY, env=env)
+        run.until_asked()
+        self.seed("person:bob", "team/juniper", "launch.md", "Marketing needs two days of notice")
+        between = self.file("team/juniper", "launch.md")
+        code, receipt, shown = run.end("yes")
+        self.assertEqual((code, receipt["outcome"]), (3, "unknown"), shown)
+        self.assertIn("not as you were shown it", shown)
+        self.assertNotIn("Nothing was written", shown)
+        self.assertEqual(self.file("team/juniper", "launch.md"), between)
 
     def test_one_yes_does_not_cover_the_changed_note(self):
         run, _ = self.start()
@@ -556,6 +633,32 @@ class NoAnswer(Case):
         self.assertEqual((code, receipt["outcome"]), (0, "written"), shown)
         self.assertFalse(receipt["answered"])
 
+    def test_a_note_that_is_gone_when_looked_for_leaves_it_unknown(self):
+        self.seed("person:alice", "person/alice", "decisions/launch.md", "The launch is on Thursday")
+        code, receipt, shown = self.flaky("after-then-gone", MINE[:2] + MINE[4:])
+        self.assertEqual((code, receipt["outcome"]), (3, "unknown"), shown)
+        self.assertIn("not known whether the line was written", shown)
+        self.assertNotIn("Nothing was written", shown)
+        logs = [p for p in record(self.root) if "/.exograph/writes/" in p and p.endswith(".jsonl")]
+        self.assertEqual(len(logs), 2, logs)        # the write happened: the seed's log and this one's
+
+    def test_a_server_stopped_for_being_late_writes_nothing_afterwards(self):
+        before = record(self.root)
+        code, receipt, shown = self.flaky("late", timeout="1")
+        self.assertEqual((code, receipt["outcome"]), (1, "not_written"), shown)
+        time.sleep(6)       # past the moment the stand-in would have passed the write on
+        self.assertEqual(record(self.root), before)
+
+    def test_an_internal_error_is_settled_by_looking(self):
+        before = record(self.root)
+        code, receipt, shown = self.flaky("internal-before")
+        self.assertEqual((code, receipt["outcome"]), (1, "not_written"), shown)
+        self.assertIn("The server failed during the write", shown)
+        self.assertEqual(record(self.root), before)
+        code, receipt, shown = self.flaky("internal-after")
+        self.assertEqual((code, receipt["outcome"], receipt["answered"]), (0, "written", False), shown)
+        self.assertEqual(self.file("person/alice", "decisions/launch.md").splitlines()[-1], receipt["text"])
+
     def test_a_second_client_that_cannot_read_leaves_it_unknown(self):
         code, receipt, shown = self.flaky("after-then-blind")
         self.assertEqual((code, receipt["outcome"]), (3, "unknown"), shown)
@@ -583,6 +686,14 @@ class Disagreement(Case):
         self.assertEqual(receipt["vault"], "person/alice")      # where the second client read it
         self.assertIn("DIFFERENT", shown)
         self.assertIn("vault", receipt["differs"][0])
+
+    def test_an_author_other_than_the_one_shown(self):
+        code, receipt, shown = self.flaky("other-author")
+        self.assertEqual((code, receipt["outcome"]), (3, "written"), shown)
+        self.assertIn("author id 00000000\n", shown)           # what the person was shown
+        self.assertNotEqual(receipt["author"]["id"], "00000000")
+        self.assertEqual(receipt["differs"], ["its author is person:alice (%s), not the one you were shown"
+                                              % receipt["author"]["id"]])
 
 
 if __name__ == "__main__":

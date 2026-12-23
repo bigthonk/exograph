@@ -4,12 +4,13 @@ Can you record a decision without writing a JSON object, and without it landing 
 vault by accident? This client shows you who is writing, where the line goes and the line
 itself. It writes only after you type `yes`, and then a second client reads the line back.
 
-Try it on an invented team. It needs Python 3.9 or later and the `exograph` program:
+Try it on an invented team. It needs Python 3.9 or later and the `exograph` program. Copy
+the fixture to a folder that does not exist yet:
 
 ```sh
 cp -r examples/capture/fixture /tmp/juniper
 python3 examples/capture/capture.py --root /tmp/juniper --as person:alice \
-    --note decisions/launch.md --title "Juniper launch" \
+    --note decisions/launch.md --title "Juniper launch" --date 2026-12-21 \
     --i-decided "planning call, 21 December" The Juniper launch moves to Friday
 ```
 
@@ -22,7 +23,7 @@ Nothing is written until you type yes.
   Note         decisions/launch.md, a new note titled "Juniper launch"
   Category     decision
   Source       none: your own decision, on your word. Said at: planning call, 21 December
-  Line         - [decision] The Juniper launch moves to Friday #stated (by:alice@dcc87177 2026-12-23) (unsourced - owner fiat, planning call, 21 December) (2026-12-23)
+  Line         - [decision] The Juniper launch moves to Friday #stated (by:alice@dcc87177 2026-12-23) (unsourced - owner fiat, planning call, 21 December) (2026-12-21)
 
 Write this line? Type yes to write it, anything else to cancel:
 ```
@@ -39,11 +40,13 @@ name; `--binary` if `exograph` is not on `PATH`.
 | **Where it goes** | nothing, or `--vault team/juniper` | Without `--vault` it is your private vault, `person/<name>`, never another. A shared vault is marked `SHARED` |
 | **Which note** | `--note <path>`, and `--title` for a new one | Reads the note. An existing one gets the line added; nothing in it changes |
 | **What it rests on** | `--source <title>` with `--at m2`, or `--i-decided <where>` | Reads the source in that vault and shows you the message cited. A missing source or message stops it |
+| **When** | nothing, or `--date 2026-12-21` | Without `--date` the line is dated today. The stamp's day is always today |
 | **The line** | the remaining words | Shows the line as the server will write it |
 
 A line needs one of two things behind it. A **source** is a file under `sources/` of the
-vault the line goes to, and you see the message you cite before you confirm. **Your own
-word** is for a decision or rule you made yourself: `--i-decided` takes where you said it,
+vault the line goes to. With `--at` you see the message you cite before you confirm.
+Without it the whole source is cited, and you see only its path, its length and its first
+line. **Your own word** is for a decision or rule you made yourself: `--i-decided` takes where you said it,
 and works for no other category. With neither, the client stops.
 
 ## What it does not do
@@ -58,16 +61,19 @@ and works for no other category. With neither, the client stops.
 
 ## When things change under you
 
-- **Cancel.** Anything but `yes`, the end of the input or Ctrl-C at the question writes
+- **Cancel.** Anything but `yes`, the end of the input and Ctrl-C at the question write
   nothing. The vaults are byte for byte as they were. The server may have built its index
   under `index/`, which is derived and holds no record of you.
 - **The note changed.** The write carries the checksum of the note you were shown. If someone
   wrote to it meanwhile, the server refuses, the client reads it again, shows what was added
-  and asks again. The first `yes` does not count for the changed note. The same happens when
-  someone made the note first, and a note that went away is not made again without `--title`.
+  and asks again. The first `yes` does not count for the changed note, and at a terminal
+  neither does anything typed before the question appeared. Piped input is read line by
+  line, one line for each question. The same happens when someone made the note first, and
+  a note that went away is not made again without `--title`.
 - **No answer.** If the server ends or hangs at the write (`--timeout`, 60 seconds), the
-  client stops it and looks at the note with the second client. It then says the line was
-  written, was not written, or that it could not tell.
+  client stops it and looks at the note with the second client. It says "written" when the
+  line is there. It says "nothing was written" only when the note is exactly as you were
+  shown it. If the note changed or is gone and the line is not in it, it says it cannot tell.
 
 ## Exit codes, and `--json`
 
@@ -78,9 +84,12 @@ and works for no other category. With neither, the client stops.
 | 2 | The command line was not understood |
 | 3 | Not settled: the write was sent and could not be confirmed, or what was read back differs from the answer or from what you were shown. Read the note before trying again |
 
-With `--json` the outcome is one JSON object on standard output (`outcome`, `vault`, `note`,
-`line`, `line_id`, `write_id`, `author`, `text`, `differs`), and everything you are shown
-goes to standard error.
+With `--json` the outcome is one JSON object on standard output, and everything you are
+shown goes to standard error. `outcome` is `written`, `cancelled`, `not_written` or
+`unknown`. A written line comes with `vault`, `note`, `line`, `line_id`, `write_id`,
+`author` and `text` as the second client read them, `read_back` (who read), `answered`
+(whether the write itself got an answer) and `differs` (empty when all is as shown). The
+others come with a `reason`, and `unknown` with the server's `answer` if there was one.
 
 ## How it works
 
@@ -94,7 +103,8 @@ answers. The calls are `status`, `read` and `note_append`, unchanged.
 4. `note_append`, with `vault` always given, `title` for a new note or `expected_checksum`
    for an existing one, and one `stated` observation.
 5. End that server. Start another as the same person and `read` the line by its number.
-   Compare its id, author, vault and text with the answer and with what you were shown.
+   Compare its id, author, vault, text, category and sources with the answer and with what
+   you were shown. A cited source must resolve.
 
 The second client is another process, not another person: a private vault has one reader.
 The server records what a session read in the log of its write, so that log names the
@@ -114,6 +124,8 @@ These are the rules issue #375 sets for quick capture in the web UI: a person al
   path (`sources/launch-call.md`) is answered at once.
 - If the answer was lost and the same line was already in the note, the client counts: one
   more than before means written.
+- Stopping the server means stopping `--binary` and what it started. A wrapper that hands
+  the work to a process outside its own group is not stopped with it.
 
 ## Checks
 
@@ -122,6 +134,8 @@ python3 examples/capture/test_capture.py --binary target/release/exograph       
 python3 examples/capture/test_capture.py --binary rattle/rust/target/release/exograph    # the portable rewrite
 ```
 
-45 tests, each on a copy of `fixture/` and a real server. They read the files themselves
-and use clients of their own: another person reads a shared line and cannot read a private
-one. `flaky_server.py` stands in for the program where the server must stop answering.
+54 tests on copies of `fixture/`. Those that get past the command line run a real server.
+They read the files themselves and use clients of their own, from `eval/mcp.py`: another
+person reads a shared line and cannot read a private one. `flaky_server.py` stands in for
+the program where the server must stop answering, or answer something else than it did.
+POSIX only.

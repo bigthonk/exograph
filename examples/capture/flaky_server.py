@@ -1,16 +1,24 @@
 #!/usr/bin/env python3
-"""A stand-in for the exograph program, for test_capture.py: the server stops answering
-at the write.
+"""A stand-in for the exograph program, for test_capture.py: a server that stops
+answering at the write, or answers something else than it did.
 
 It starts the real program (CAPTURE_REAL_BINARY) with its own arguments and passes
-every message on, except at `note_append`, where CAPTURE_DROP says what happens:
+every message on, except where CAPTURE_DROP says otherwise. At `note_append`:
 
     before             it ends without passing the write on
     after              it passes the write on, waits for it to finish, and ends without answering
     after-then-blind   the same, and every later start ends at once (CAPTURE_MARK is the file that says so)
+    after-then-gone    the same as after, and the note is removed before it ends
     hang               it passes the write on and then answers nothing
+    late               it waits five seconds before it passes the write on
+    internal-before    it answers `internal` without passing the write on
+    internal-after     it passes the write on and answers `internal`
     other-id           it answers with another line id than the server gave
     other-vault        it answers with another vault than the server wrote to
+
+and at `status`:
+
+    other-author       it answers with another author id than the server's
 """
 import json
 import os
@@ -18,38 +26,64 @@ import subprocess
 import sys
 import time
 
-drop, mark = os.environ.get("CAPTURE_DROP"), os.environ.get("CAPTURE_MARK")
+drop, mark = os.environ.get("CAPTURE_DROP", ""), os.environ.get("CAPTURE_MARK")
 if mark and os.path.exists(mark):
     sys.exit(1)
 real = subprocess.Popen([os.environ["CAPTURE_REAL_BINARY"]] + sys.argv[1:], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-for line in sys.stdin.buffer:
-    message = json.loads(line)
-    write = message.get("method") == "tools/call" and message["params"]["name"] == "note_append"
-    if write and drop == "before":
-        break
+
+
+def answer_to(line, message):
     real.stdin.write(line)
     real.stdin.flush()
+    answer = json.loads(real.stdout.readline())
+    while answer.get("id") != message["id"]:
+        answer = json.loads(real.stdout.readline())
+    return answer
+
+
+def with_body(answer, body, error=False):
+    answer["result"] = {"structuredContent": body, "content": [{"type": "text", "text": json.dumps(body)}], "isError": error}
+    return answer
+
+
+for line in sys.stdin.buffer:
+    message = json.loads(line)
     if "id" not in message:
+        real.stdin.write(line)
+        real.stdin.flush()
         continue
-    answer = real.stdout.readline()
-    while json.loads(answer).get("id") != message["id"]:
-        answer = real.stdout.readline()
+    tool = message["params"].get("name") if message.get("method") == "tools/call" else None
+    write = tool == "note_append"
+    if write and drop == "before":
+        break
+    if write and drop == "late":
+        time.sleep(5)
+    if write and drop == "internal-before":
+        answer = with_body({"jsonrpc": "2.0", "id": message["id"]}, {"error": {"code": "internal", "message": "internal: made up"}}, True)
+    else:
+        answer = answer_to(line, message)
     if write and drop == "hang":
         time.sleep(3600)
-    if write and drop in ("after", "after-then-blind"):
-        if mark:
+    if write and drop.startswith("after"):
+        if drop == "after-then-blind":
             open(mark, "w").close()
+        if drop == "after-then-gone":
+            args = message["params"]["arguments"]
+            os.remove(os.path.join(sys.argv[sys.argv.index("--root") + 1], "vaults", args["vault"], args["note"]))
         break
-    if write and drop in ("other-id", "other-vault"):
-        answer = json.loads(answer)
-        body = answer["result"]["structuredContent"]
-        if drop == "other-id":
-            body["written"][0]["line_id"] = "0" * 12
-        else:
-            body["vault"] = "org"
-        answer["result"]["content"][0]["text"] = json.dumps(body)
-        answer = json.dumps(answer).encode() + b"\n"
-    sys.stdout.buffer.write(answer)
+    body = answer.get("result", {}).get("structuredContent")
+    if write and drop == "internal-after":
+        answer = with_body(answer, {"error": {"code": "internal", "message": "internal: made up"}}, True)
+    if write and drop == "other-id":
+        body["written"][0]["line_id"] = "0" * 12
+        answer = with_body(answer, body)
+    if write and drop == "other-vault":
+        body["vault"] = "org"
+        answer = with_body(answer, body)
+    if tool == "status" and drop == "other-author":
+        body["author"]["id"] = "0" * 8
+        answer = with_body(answer, body)
+    sys.stdout.buffer.write(json.dumps(answer).encode() + b"\n")
     sys.stdout.buffer.flush()
 real.stdin.close()
 real.wait()
