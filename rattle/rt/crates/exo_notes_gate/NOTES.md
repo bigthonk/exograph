@@ -31,7 +31,7 @@ gate now shows only indexes that passed every rule of `Index::seal`.
 | `lines.rt` | `obs_line`, `superseded_by`, `author_out`, `line_by`, the line filters (`LineFilter`, `AuthorFilter`), `observations` (`LinePage`), `supersession_chain` (`Chain`, `ChainStep`) | every line answered is `LineOf`: its place, the places that supersede it, its anchors, author, sources, pointers and write are of rows the gate shows; every place of a chain is `Shown` |
 | `read.rt` | `read` (a note, or a span of it, with its anchors, superseded lines and, at `detailed`, its lines) | the place is admitted and is the note's, the text a run of the note's bound bytes (when they are UTF-8), every anchor a link row of that note (`AnchorIn`), every superseding place `Shown`, every line `LineOf` and in that note |
 | `links.rt` | `links` (`LinkSubject`), `links_walk` (`MAX_DEPTH`), `link_groups`, `link_groups_by_drift`, `line_texts`, `abbreviated_anchor`, `pin_anchor` | every link is `LinkOf`: it starts at a line of a note, from that line's rows its kind names (`RowOf`: a link row, a relation row, or an observation row and a read-set row of its write), and a code end is the one its row names (`end_at`: repository, path, lines and symbol exactly; an anchor link's commit exactly, an evidence end's the parsed anchor's when it has one); keys by author are `AuthorKey`; every line text is a `NoteSeen` note's |
-| `search.rt` | `search`, `search_partial`, `search_groups`, and with the caller's matchers `search_with`, `search_groups_with` (`Matcher`, `Literal`, `matchers`, `NoteQuery`); `rank_with` and `Ranking` (`sort`, `sort_by_share`, `truncate`, `page`, `Ranked`), `partial_floor`, `MAX_RANKED_HITS` | every hit is `HitOf`; every group key is `SearchKey` |
+| `search.rt` | `search`, `search_partial`, `search_groups`, and with the caller's matchers `search_with`, `search_groups_with` (`Matcher`, `Literal`, `matchers`, `NoteQuery`); `rank_with` and `Ranking` (`sort`, `sort_by_share`, `truncate`, `page`, `Ranked`), `partial_floor`, `MAX_RANKED_HITS` | every hit is `HitOf` and every group key is `SearchKey`. `page` preserves the eligible rows in order (`Projects`) |
 | `msg.rt` | the messages' Rust `Debug` quoting and decimals, `str::trim`, place equality | none |
 | `tests.rt`, `tests/word_index.rt`, `tests/queries.rt`, `tests/lines.rt`, `tests/read.rt`, `tests/links.rt`, `tests/search.rt` | differential tests (Rust dialect) | proved safe and run by `rattle_test` |
 
@@ -307,6 +307,17 @@ module, no axiom.
      its place (the same note `id` as the `NoteAt`), when they are UTF-8 (`TextOf`);
    - its line in full is `LineOf`, and the lines that supersede it are `Shown`.
 
+   Given a fixed ranking, a successful `page` returns one hit per eligible row in
+   its clamped slice, in order and with repeats (`Projects` in `specs/Paging.antt`).
+   A position must name a visible note with bound bytes. A title or source line
+   qualifies directly. A derived line must also have an observation at that line.
+   The hit carries the ranked note's place, line range and score, and its word count
+   when `any` is set. Skips consume slots. Even an empty page has `more` when
+   ranked rows remain beyond the slice. The proof covers successful pages only.
+   For a derived line, the line ID must come from a matching observation.
+   The seal check in `exo_notes_rt` rejects duplicate (note, line) pairs, so at
+   most one can match. The paging proof does not itself establish uniqueness.
+
    Every key `search_groups` and `search_groups_with` give is a `SearchKey`: an
    `AuthorKey` (empty, or a run of a visible author row's actor, `@` and its id), a
    `PathKey` (the vault name, `:` and the path of a note of a `Visible` vault), or a
@@ -399,9 +410,12 @@ spec `vis_at` / `note_vis`, and true gives `Visible` / `NoteSeen`.
   `text`, `line`, `superseded`), and `hit_of` puts them together as one `HitOf`. A
   scan's sink keeps `SearchKey`s: `Sink::met` requires that a hit's category is a
   `KindKey` and its author an `AuthorKey`, and `scan` carries "the keys are
-  `SearchKey`s if they were" through its loops. One hand answer: `search_groups_with`'s
-  clause (the groups' keys are among the sink's, `all-in-at`). The floats are
-  computed with `MaybeNan` in the twin's order, as `exo_notes_rt`'s `text.rt` does.
+  `SearchKey`s if they were" through its loops. The proof of `search_groups_with`
+  uses `all-in-at` for the groups' keys. For `page`, the gate lookups' `paging`
+  clauses justify misses. The loop proves that any projection of the unvisited
+  rows completes the result. Omitting the first row's hit leaves a proof goal.
+  The floats are computed with `MaybeNan` in the twin's order, as `exo_notes_rt`'s
+  `text.rt` does.
 - `read`'s text clause is proved by the tactic through two helpers with contracts:
   `text_of` (the bytes themselves when `from_utf8` takes them) and `piece` (a cut of
   the text is `Within` it). Its four clauses are named (`place`, `anchors`,
@@ -485,26 +499,16 @@ No goal is open. What the contracts leave unsaid:
   counts, and their keys by `kind`, `repo` and `tier` (which are of the links handed
   in); that `line_texts`' text is of the place asked for (only of a `NoteSeen` note).
   The differential tests compare all of it.
-- **The search beyond its rows.** Not claimed: a hit's score, `matched` and order,
-  and the ranking's `stopped`; anything of `rank_with`'s ranking (its length, and
-  each `Ranked`'s line, words and score: that it holds only hits of the notes looked
-  in rests on reading `scan`); that a hit is a match of the query, or that the search
-  finds every match; that the scores count only notes the caller may read (the
-  notes looked in are the gate's, so they do, but no clause says what a score is);
-  that a hit's place is that of the note whose text it gives beyond `NoteAt` (the
-  place and the text are of one note `id`, which is not tied to the ranking's note);
-  the groups' counts (that the counts, like the scores, a ranking's length, `stopped`
-  and `more`, count only notes of vaults the reach reads rests on reading
-  `notes_of`, `holders` and `scan`); that a key is of the kind `group_by` names (only that it is one
-  of the three); what `Literal` matches; which line a hit's place names (its lines
-  and line id: the code gives the note's place for a title hit, else the line's, with
-  the observation row's line id); that a hit's author is the line's own (`HitOf` has
-  only the actor and kind of one author row of a visible vault; `hit_by`, which gives
-  it, also states that the row is the one at the line's `author`, of the note's
-  vault). As for
-  `read`, `TextOf` says nothing of the text of a note that is not UTF-8, so for such
-  a note no clause rules out a hit's text from elsewhere; that it is the note's own
-  rests on reading `text_of` and on the tests. The differential tests compare all of it.
+- **The search beyond its rows.** The paging proof starts with the supplied
+  ranking. How `rank_with` chooses and orders rows, computes scores and word
+  counts or sets `stopped` remains open. It does not establish that the search
+  finds exactly the matches, what `Literal` matches, or that only readable notes
+  affect scores, ranking length, `stopped`, `more` and group counts. Those depend
+  on `notes_of`, `holders` and `scan`. Group counts and the choice of key by
+  `group_by` are also open. `HitOf` only requires an actor and kind from some
+  visible author row (`hit_by` itself also ties that row to the line's `author`
+  and the note's vault). For a note whose text is invalid UTF-8, `TextOf` leaves
+  the hit's text unconstrained. The differential tests compare these fields.
 - **How the index came by an author's kind.** An author's kind (as its trusts and
   origin) is the code the index stores, read as the twin reads it. That the code
   is the kind `exo_write_rt`'s `implicit_author`, `Config::legacy_kind` and the
@@ -633,10 +637,10 @@ No goal is open. What the contracts leave unsaid:
   slots, not a `BTreeMap`; the place of each note id is a vector as long as the
   largest id. The counts per group are a list of keys grouped by `group_keys` (count
   descending, then key), where the twin counts in a `BTreeMap`.
-- A `Ranking` holds bare note ids (`VNote`), where the twin's notes carry their gate:
-  `page` takes a gate, and must be handed the one that ranked. Paged with another,
-  every hit is still `HitOf` that gate (each is built through it), but which hits
-  there are, and their scores, come from the first.
+- A `Ranking` holds bare note ids (`VNote`). The twin's notes carry their gate.
+  Pass `page` the gate that built the ranking. The ranking supplies the candidate
+  positions and scores. The supplied gate determines eligibility and builds the
+  hits, so using a different gate can change which candidates produce hits.
 - The scan reads a note's observation rows with `gate.obs` (a scan of the table, see
   above) and each hit's superseding lines with `superseded_by` (the note's incoming
   relations, once per hit), where the twin reads spans and builds the superseders
@@ -852,9 +856,12 @@ vaults one of which is not in the index, path globs), with the line filters of
 `search_partial` and `search_groups` by `path`, `kind`, `author` and a bad name give
 the same hits (every field, the score to the bit) or the same error. For a third of
 the asks, `rank_with` with budgets of 0 and 3 without partial matches, 7 with, and
-100,000 with and without gives the same `stopped` and count, `sort` and then `sort_by_share` the same
-scores and order, and `page` at five
-offsets and limits the same hits and `more`. For a third of the asks, both crates' `matchers` agree, or fail
+100,000 with and without gives the same `stopped` and count. After `sort` and again
+after `sort_by_share`, the test compares the sequence of score bits, line numbers
+and word counts. It then compares rendered hits and `more` for nine pages with
+and without detail, including zero and one-row limits at offsets 0 and 1.
+It also checks `more` against the count of
+ranked rows remaining at each offset. For a third of the asks, both crates' `matchers` agree, or fail
 with the same error. A second test compares `Literal` with the twin's on needles and texts past ASCII
 (the long s, the sharp s, the Kelvin sign, accents, a replacement character), in
 both cases, and `partial_floor` from 0 to 6. A third hands `search_with` and
@@ -863,12 +870,18 @@ word index, with `regex`, `literal` and `words` patterns (so that the caller's
 matchers meet the ranking by terms and the partial rescoring). 546 searches have hits: 11,500 hits (242 on titles, 568 on source lines,
 10,690 on observation lines), 11,176 texts, 10,608 lines in full and 10,690 authors;
 12,162 partial hits, 462 errors, 6,366 groups, 412 scans stopped at their budget and
-908 pages with more; the caller's matchers give 812 hits and 892 groups. Planted bugs caught: a line's score with half the weight of its words, lines of
+7,264 pages with more. The caller's matchers give 812 hits and 892 groups. Planted bugs caught: a line's score with half the weight of its words, lines of
 equal score ordered backwards, a partial floor rounded down, the raw-text pre-check
 run on a note with carriage returns, or on one that is not UTF-8 (the test root has one
 of each, `misc/crlf.md` and `misc/latin-lf.md`, beside `misc/latin.md`, which is both).
 
-There are 29 tests. The codec tests of PR #56 left with the codec; `exo_notes_rt` tests
+A separate paging test supplies a ranking with ties, a repeated note, a missing note
+position and an unbound note. It checks empty, short and last pages, zero and maximal
+limits, offsets at and beyond the end, and `more` with only an ineligible row left.
+Two observations in reverse line order surround a derived note's heading, which
+has no observation and must be skipped.
+
+There are 30 tests. The codec tests of PR #56 left with the codec; `exo_notes_rt` tests
 its codec against the twin's.
 
 ## Library gaps met
@@ -893,17 +906,17 @@ its codec against the twin's.
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without tests) | 6,322 |
-| Tests (`src/tests.rt`, `src/tests/*.rt`) | 3,719 |
-| Specs (`specs/*.antt`) | 619 |
-| Proofs (`proofs/*.antt`) | 1,282 |
+| Code (`src/*.rt` without tests) | 6,361 |
+| Tests (`src/tests.rt`, `src/tests/*.rt`) | 3,785 |
+| Specs (`specs/*.antt`) | 666 |
+| Proofs (`proofs/*.antt`) | 1,323 |
 
 The proved `bazel build` of the crate took 5 to 25 s after an edit, with `exo_notes_rt`,
 `exo_access_rt` and `exo_hash_rt` in the shared disk cache; `bazel test
 //rt/crates/exo_notes_gate:exo_notes_gate_rt_test` about 20 s; `.dev` checks about 20 s.
 
 The code is past the conventions' thousand lines, in sixteen modules; `links.rt` is
-1,349, `search.rt` 1,050, `gate.rt` 1,029 and `lines.rt` 894. If it grows, the clean split is a crate for `snapshot.rt` and `gate.rt` (the
+1,349, `search.rt` 1,077, `gate.rt` 1,041 and `lines.rt` 894. If it grows, the clean split is a crate for `snapshot.rt` and `gate.rt` (the
 views) and one for the rest: `lookups.rt`, `words.rt` and the query modules (`read.rt`, `links.rt` and `search.rt` among them). That split needs the gate's `pub(crate)` items that `lookups.rt` uses made
 public to it: the fields `snap` and `read`, `VNote`'s `id`, and `note`, `row`, `obs_at`,
 `write`, `admit_v`, `admit_note`, `admits`, `copy_bytes`, `put_bytes` and the `READ_*` kinds,
