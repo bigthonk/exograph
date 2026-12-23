@@ -314,9 +314,12 @@ class Answer:
     @once
     def void(self, line):
         """True for a change that a confirmed line replaces before its first day."""
-        return line.start is not None and any(
-            other.start and other.start < line.start and self.confirmed(other) and not self.void(other)
-            for other in self.reader.read_all(line.replaced_by))
+        return line.start is not None and any(day < line.start for day in self.confirmed_days(line))
+
+    def confirmed_days(self, line):
+        """The first day of each confirmed replacement, those to come included."""
+        return [other.start for other in self.reader.read_all(line.replaced_by)
+                if other.start and self.confirmed(other) and not self.void(other)]
 
     @once
     def replacements(self, line):
@@ -341,9 +344,7 @@ class Answer:
         None for a change withdrawn before its first day: it never holds."""
         if self.void(line):
             return None
-        days = [other.start for other in self.reader.read_all(line.replaced_by)
-                if other.start and self.confirmed(other) and not self.void(other)]
-        return min(days + ([self.end(line)] if self.end(line) else []), default=None)
+        return min(self.confirmed_days(line) + ([self.end(line)] if self.end(line) else []), default=None)
 
     def ended(self, line):
         end = self.end(line)
@@ -516,8 +517,7 @@ class Answer:
         for receipt in lists["upcoming"]:
             line = self.reader.lines[receipt["id"]]
             if self.void(line):
-                receipt["ended"] = {"how": "to be withdrawn", "on": min(
-                    x.start for x in self.reader.read_all(line.replaced_by) if x.start and self.confirmed(x))}
+                receipt["ended"] = {"how": "to be withdrawn", "on": min(self.confirmed_days(line))}
         leads = [h["loc"] for h in self.leads]
         state, reason = self.state()   # last: a receipt can read more, and find the reading cut short
         if reason in ("incomplete", "no_vault"):   # nothing is known to hold, so nothing is listed as if it did

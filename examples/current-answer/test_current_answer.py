@@ -55,7 +55,7 @@ class Answers(unittest.TestCase):
     def test_the_first_hit_alone_does_not_do(self):
         scores = baseline.score(Replay(RESPONSES), DOCUMENT).values()
         self.assertEqual((sum(p for p, _ in scores), sum(d for _, d in scores), len(scores)),
-                         (15, 30, 81))
+                         (16, 31, 82))
 
     def test_receipts_match_the_files(self):
         seen = set()
@@ -104,6 +104,11 @@ class Answers(unittest.TestCase):
         plan = next(x for x in before["upcoming"] if x["id"] == DOCUMENT["lines"]["bridge-plan"])
         self.assertEqual((plan["to"], plan["ended"]), (None, {"how": "to be withdrawn", "on": "2026-12-15"}))
         self.assertIn("from 2027-01-01; to be withdrawn 2026-12-15", "\n".join(ca.show(before)))
+
+    def test_a_withdrawal_that_was_itself_withdrawn_gives_no_date(self):
+        ended = {x["id"]: x.get("ended") for x in ask(CASES["plan-withdrawn-twice-once-in-vain"])["upcoming"]}
+        for name, want in (("hose-red", "2026-12-20"), ("hose-off-early", "2026-12-12"), ("hose-wait", None)):
+            self.assertEqual(ended[DOCUMENT["lines"][name]], want and {"how": "to be withdrawn", "on": want})
 
     def test_no_receipt_ends_before_it_starts(self):
         for case in CASES.values():

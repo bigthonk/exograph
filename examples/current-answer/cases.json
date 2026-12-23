@@ -135,7 +135,12 @@
   "both-seen": "org:policies/yard.md#^6bb8409b41c2",
   "hinge-squeak": "org:policies/yard.md#^6e054f46d964",
   "tank-leak": "org:policies/yard.md#^bc515b9ca231",
-  "both-confirmed": "org:policies/yard.md#^a52599d275bf"
+  "both-confirmed": "org:policies/yard.md#^a52599d275bf",
+  "hose-green": "org:policies/yard.md#^f54e3664a89d",
+  "hose-red": "org:policies/yard.md#^a093a390805e",
+  "hose-off-early": "org:policies/yard.md#^0cc8b1a7143f",
+  "hose-wait": "org:policies/yard.md#^ee7345ee4283",
+  "hose-off-late": "org:policies/yard.md#^360a84a3b385"
  },
  "cites": {
   "rota-tuesday": [{"target": "Weekly 2026-11-03", "at": "m2", "file": "org:sources/weekly-2026-11-03.md"}],
@@ -230,6 +235,7 @@
   {"id": "found-by-an-endorsement-of-an-ended-line-and-another", "query": "hinge squeaks", "on": "2026-12-10", "expect": {"state": "unknown", "reason": "indirect", "current": ["tank-leak"], "previous": ["hinge-squeak"]}},
   {"id": "planned-change-with-a-withdrawal-planned-before-it", "query": "sand shed", "on": "2026-12-10", "expect": {"state": "current", "current": ["sand-shed"], "upcoming": ["bridge-off", "bridge-plan"]}},
   {"id": "planned-change-after-its-withdrawal", "query": "sand shed", "on": "2027-01-02", "expect": {"state": "current", "current": ["sand-shed"], "previous": ["bridge-open", "bridge-off", "bridge-plan"]}},
+  {"id": "plan-withdrawn-twice-once-in-vain", "query": "garden hose", "on": "2026-12-10", "expect": {"state": "current", "current": ["hose-green"], "upcoming": ["hose-red", "hose-off-early", "hose-wait", "hose-off-late"]}},
   {"id": "same-line-in-two-notes", "query": "guests paper", "on": "2026-12-10", "expect": {"state": "current", "current": ["book-tablet"], "previous": ["book-north", "book-south"]}},
   {"id": "two-sources", "query": "parking costs", "on": "2026-12-10", "expect": {"state": "current", "current": ["parking-four"]}},
   {"id": "undated", "query": "visitors reception", "on": "2026-12-10", "expect": {"state": "unknown", "reason": "undated", "undated": ["visitors-undated"]}},

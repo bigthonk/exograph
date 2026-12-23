@@ -35,7 +35,7 @@ with its exact text, vault, file, line number, note checksum, author and dates. 
 is the line's own or that of a confirmed replacement; one nobody confirmed is named as such.
 The evidence is a cited source with its file, code, or a plain `NO SOURCE` or
 `SOURCE NOT FOUND`. Lines that start later are listed as upcoming, and inferences that nobody
-endorsed as unconfirmed.
+endorsed as unconfirmed, unless one opens a dispute.
 
 ## How it works
 
@@ -75,7 +75,7 @@ that line carries its own later `@effective` end date.
 
 ## Fixture and checks
 
-`fixture/` is an invented organisation with hand-dated notes. `cases.json` holds 81
+`fixture/` is an invented organisation with hand-dated notes. `cases.json` holds 82
 questions with the expected lines and citations, and `responses.json` what a real server
 answered.
 
@@ -87,7 +87,7 @@ python3 examples/current-answer/launch_replay.py --binary target/release/exograp
 python3 examples/current-answer/baseline.py                                                 # the first observation hit alone
 ```
 
-Taking the first observation hit as the answer is right on 15 of the 81, and on 30 with a
+Taking the first observation hit as the answer is right on 16 of the 82, and on 31 with a
 dated search. The cases were chosen to be hard for it, so these are not rates to expect in
 general.
 
