@@ -30,7 +30,7 @@ export const idOf = (line) => line.loc.line_id ?? '';
  *
  * @param {ObsLine} line
  */
-const startOf = (line) => line.valid?.from ?? '';
+export const startOf = (line) => line.valid?.from ?? '';
 
 /** @param {Pick<NoteLoc, 'vault' | 'note' | 'line_id'>} loc */
 const keyOf = (loc) => JSON.stringify([loc.vault, loc.note, loc.line_id]);
@@ -114,7 +114,7 @@ export function decisionsOf(lines) {
  * past its end, or current.
  *
  * @param {ObsLine} line
- * @param {string} day YYYY-MM-DD; today's date for a view of now.
+ * @param {string} day YYYY-MM-DD, as the server resolved it; today's date for a view of now.
  * @param {readonly ObsLine[]} lines The loaded lines, to date the replacements.
  * @returns {Standing}
  */
