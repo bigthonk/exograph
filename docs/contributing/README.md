@@ -42,7 +42,9 @@ cargo fetch --locked
 ```
 
 Now you can work offline. Use the repository root build for this demo.
-The published 0.1.0 binary predates the command.
+The published 0.1.0 binary predates the command. If you configured a
+different Cargo target or output directory, use the executable path from
+Cargo's `Running` line for `--binary` below.
 
 ```sh
 cargo run --locked --offline -- demo
@@ -86,7 +88,8 @@ bootstrapped compiler. You can start with the client or docs without it.
 1. Pick a [starter draft](starters.md) and agree on scope and ownership with a
    maintainer. Branch from current `main`. Keep the example synthetic or public.
 2. Follow the [freeze](../decisions/2026-12-23-freeze-the-original.md).
-   Leave root `src/` and `tests/` for approved compatibility work. New features
+   Leave the [original implementation](https://github.com/bigthonk/exograph/issues/347)
+   (root `src/` and `tests/`) for approved compatibility work. New features
    start with a [failing evaluation question](../../CONTRIBUTING.md#the-evaluation-rule)
    and belong in `rattle/rust/` and its [native twin](../RATTLE.md) where applicable.
    A fix needs a failing test. A contract change needs a recorded decision.
