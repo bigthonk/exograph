@@ -1,0 +1,738 @@
+// The one form quick capture writes with: a new memory (words, kind, topic, who can see
+// it, how it is known) or a correction (the words it should have). It is `useComposer`
+// with plainer controls, so the draft, its checks, the write session, the checksum and
+// the single `note_append` are the composer's own. Nothing is sent before Save.
+
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react';
+
+import type { AppendResult } from '../api/generated';
+import { useReadySession } from '../app/session-context';
+import { Button } from '../components/Button';
+import { Kbd } from '../components/Kbd';
+import { modKeyLabel } from '../components/keys';
+import {
+  AuthorChip,
+  ProvenanceChip,
+  identityName,
+  parseLine,
+  type ComposeRequest,
+} from '../provenance';
+import { Choice } from './Choice';
+import {
+  MAX_TEXT,
+  anchorsIn,
+  blankSource,
+  checkDraft,
+  chosenSources,
+  previewLine,
+  targetOf,
+  textLength,
+  type Draft,
+  type DraftField,
+  type EvidenceMode,
+} from './draft';
+import {
+  KINDS,
+  basisOf,
+  draftText,
+  placeText,
+  plainProblem,
+  plainText,
+  scopeOf,
+  topicProblem,
+  topicTitle,
+} from './plain';
+import type { LinePlace } from './request';
+import { StaleComparison } from './StaleComparison';
+import { useComposer } from './useComposer';
+import { useTopic } from './useTopic';
+import { useVaultListing } from './useVaultSources';
+
+const INPUT =
+  'mt-1 h-9 w-full min-w-0 rounded-md border border-line-control bg-surface-2 px-3 text-md text-fg placeholder:text-fg-subtle aria-invalid:border-danger';
+const LABEL = 'text-sm font-medium text-fg-muted';
+
+/** The controls a problem is shown at. */
+type Control = 'text' | 'topic' | 'scope' | 'basis';
+
+const CONTROL: Record<DraftField, Control> = {
+  vault: 'scope',
+  note: 'topic',
+  title: 'topic',
+  type: 'topic',
+  category: 'text',
+  text: 'text',
+  evidence: 'basis',
+  sources: 'basis',
+  unsourced: 'basis',
+  date: 'text',
+  effectiveFrom: 'text',
+  effectiveTo: 'text',
+};
+
+interface Problem {
+  control: Control;
+  message: string;
+}
+
+/** The composer's draft, as quick capture opens it: the person's words, plainly known. */
+function startWith(request: ComposeRequest, words: string) {
+  return (draft: Draft): Draft => ({
+    ...draft,
+    category: request.kind === 'new' ? 'decision' : draft.category,
+    text: draftText(words, targetOf(request)),
+    // An original line's sources are offered first; without any, the person's own word.
+    evidence:
+      draft.evidence === 'sources' && !draft.sources.some((s) => s.original)
+        ? 'unsourced'
+        : draft.evidence,
+  });
+}
+
+export function CaptureForm({
+  request,
+  words: carried,
+  onWords,
+  first,
+  onSent,
+  onSaved,
+  onCorrect,
+  onCancel,
+}: {
+  request: ComposeRequest;
+  /** Words typed in an earlier step; else a correction starts from the line's own. */
+  words: string;
+  onWords: (words: string) => void;
+  first: RefObject<HTMLElement | null>;
+  /** The line was sent, or its answer came. */
+  onSent: (sent: boolean) => void;
+  onSaved: (result: AppendResult, from: ComposeRequest, title: string) => void;
+  /** Corrects another line instead: the one that replaced this one. */
+  onCorrect?: (line: LinePlace) => void;
+  onCancel: () => void;
+}) {
+  const session = useReadySession();
+  const base = useId();
+  const id = (part: string) => `${base}-${part}`;
+  const isNew = request.kind === 'new';
+  const target = useMemo(() => targetOf(request), [request]);
+  const original = request.raw === undefined ? '' : plainText(request.raw);
+  const effective = request.raw === undefined ? undefined : parseLine(request.raw).effective;
+  const [words, setWords] = useState(() => (carried.trim() === '' ? original : carried));
+  const composer = useComposer(request, startWith(request, words));
+  const { draft, setDraft, phase, note, openProblem, writeProblem, change, sent, checkNote } =
+    composer;
+  const [topic, setTopic] = useState('');
+  const found = useTopic(draft.vault, topic, isNew);
+  const [picked, setPicked] = useState<{ topic: string; vault: string; note: string } | null>(null);
+  const listing = useVaultListing(draft.vault);
+  const [attempted, setAttempted] = useState(false);
+  const [focusSummary, setFocusSummary] = useState(0);
+  const summaryRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    first.current?.focus();
+  }, [first]);
+  useEffect(() => {
+    if (focusSummary > 0) summaryRef.current?.focus();
+  }, [focusSummary]);
+  useEffect(() => {
+    onSent(sent);
+    return () => {
+      onSent(false);
+    };
+  }, [onSent, sent]);
+
+  // The note the topic names goes into the draft, and the composer reads it in its
+  // write session. While the topic is looked up the draft names no note, so nothing can
+  // be written to the note of an earlier topic.
+  const named = topic.trim();
+  const path =
+    found.state === 'found'
+      ? found.note
+      : found.state === 'several' && picked?.topic === named && picked.vault === draft.vault
+        ? picked.note
+        : '';
+  useEffect(() => {
+    if (!isNew) return;
+    setDraft((d) =>
+      d.note === path && d.title === topicTitle(named)
+        ? d
+        : { ...d, note: path, title: topicTitle(named) },
+    );
+  }, [isNew, path, named, setDraft]);
+  const looked = useRef(JSON.stringify([draft.vault, draft.note]));
+  useEffect(() => {
+    const now = JSON.stringify([draft.vault, draft.note]);
+    if (!isNew || looked.current === now) return;
+    looked.current = now;
+    checkNote();
+  }, [isNew, draft.vault, draft.note, checkNote]);
+
+  const problems = useMemo<Problem[]>(() => {
+    const list = checkDraft(draft, target).flatMap<Problem>((p) =>
+      p.field === 'note' || p.field === 'title'
+        ? []
+        : [{ control: CONTROL[p.field], message: plainProblem(p, draft) }],
+    );
+    if (isNew) {
+      const at = checkDraft(draft, target).find((p) => p.field === 'note' || p.field === 'title');
+      const message =
+        topicProblem(named) ??
+        (found.state === 'several' && path === ''
+          ? 'Several notes have this title: pick one.'
+          : found.state === 'failed' || draft.noteMode === 'failed'
+            ? 'The topic could not be looked up: try again.'
+            : path === '' || draft.noteMode === 'unknown'
+              ? 'The topic is still being looked up: try again in a moment.'
+              : path.startsWith('sources/')
+                ? 'This is a source document, which cannot be changed. Choose another topic.'
+                : at?.message);
+      if (message !== undefined) list.splice(1, 0, { control: 'topic', message });
+    }
+    return list;
+  }, [draft, target, isNew, named, found.state, path]);
+
+  // Said beside Save while it is held back: what is still needed, once there are words.
+  const waiting =
+    phase === 'opening'
+      ? 'Getting ready…'
+      : openProblem
+        ? 'Nothing can be saved yet. Try again above.'
+        : problems.find((p) => p.control === 'basis')?.message;
+  const shown = attempted ? problems : [];
+  const serverControl = writeProblem?.field ? CONTROL[writeProblem.field] : undefined;
+  const of = (control: Control) => [
+    ...shown.filter((p) => p.control === control).map((p) => p.message),
+    ...(serverControl === control && writeProblem ? [writeProblem.message] : []),
+  ];
+  const described = (control: Control, ...more: string[]) =>
+    [of(control).length > 0 ? id(`${control}-error`) : '', ...more].filter(Boolean).join(' ') ||
+    undefined;
+  const errors = (control: Control) =>
+    of(control).length > 0 ? (
+      <ul id={id(`${control}-error`)} className="mt-1 text-sm text-danger">
+        {of(control).map((message, i) => (
+          <li key={i}>{message}</li>
+        ))}
+      </ul>
+    ) : null;
+
+  const type = (next: string) => {
+    setWords(next);
+    onWords(next);
+    setDraft((d) => ({ ...d, text: draftText(next, target) }));
+  };
+  const cancel = () => {
+    if (composer.cancel()) onCancel();
+  };
+  // Set before the first await, so a double click or a second Cmd+Enter sends nothing.
+  const sending = useRef(false);
+  const submit = async () => {
+    if (phase !== 'ready' || sending.current) return;
+    setAttempted(true);
+    if (openProblem || problems.length > 0) {
+      setFocusSummary((n) => n + 1);
+      return;
+    }
+    sending.current = true;
+    try {
+      const title = note.state === 'existing' ? note.title : isNew ? draft.title : request.title;
+      const result = await composer.submit();
+      if (result) onSaved(result, request, title);
+      else setFocusSummary((n) => n + 1);
+    } finally {
+      sending.current = false;
+    }
+  };
+
+  const chosen = chosenSources(draft);
+  const anchors = anchorsIn(draft.text).length;
+  const replacedBy = request.line?.superseded_by?.find((l) => l.line_id !== undefined);
+  const basis: Array<readonly [EvidenceMode, string]> = [
+    ['unsourced', 'I am stating it myself'],
+    ['sources', 'It is written in a source'],
+    ...(anchors > 0 ? [['anchors', 'The code linked in the text shows it'] as const] : []),
+  ];
+  const summary = openProblem
+    ? openProblem.summary
+    : change
+      ? 'The note changed since you opened it, so this was not saved. Your draft is kept: compare, then save again.'
+      : writeProblem
+        ? writeProblem.summary
+        : shown.length > 0
+          ? 'Nothing was saved yet:'
+          : undefined;
+  const technical = openProblem ?? (change ? undefined : writeProblem);
+  const busy = phase === 'appending';
+  const scope = scopeOf(draft.vault);
+  const kept = !isNew
+    ? request.title
+    : draft.noteMode === 'create'
+      ? `New topic: ${draft.title}`
+      : note.state === 'existing' && draft.noteMode === 'existing'
+        ? `Added to: ${note.title}`
+        : named === ''
+          ? 'No topic yet'
+          : '…';
+
+  return (
+    <form
+      noValidate
+      aria-label={isNew ? 'Add a memory' : 'Correct a memory'}
+      className="flex min-h-0 flex-1 flex-col"
+      onKeyDown={(event: KeyboardEvent<HTMLFormElement>) => {
+        if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+          event.preventDefault();
+          void submit();
+        }
+      }}
+      onSubmit={(event) => {
+        event.preventDefault();
+        void submit();
+      }}
+    >
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 pt-4 pb-4">
+        {summary !== undefined ? (
+          <div
+            ref={summaryRef}
+            role="alert"
+            tabIndex={-1}
+            className="rounded-lg border border-danger bg-danger-soft p-4 text-md"
+          >
+            <p className="font-medium text-fg">{summary}</p>
+            {!openProblem && !writeProblem && shown.length > 0 ? (
+              <ul className="mt-2 flex list-disc flex-col gap-1 ps-5">
+                {shown.map((p, i) => (
+                  <li key={i}>
+                    <a
+                      href={`#${id(p.control)}`}
+                      className="text-danger underline underline-offset-2"
+                      onClick={(event) => {
+                        event.preventDefault();
+                        document.getElementById(id(p.control))?.focus();
+                      }}
+                    >
+                      {p.message}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {technical ? (
+              <p className="mt-2 break-words text-fg-muted">
+                {technical.message}
+                <code className="ml-2 rounded-sm bg-surface px-1 text-mono">{technical.code}</code>
+              </p>
+            ) : null}
+            {openProblem ? (
+              <Button className="mt-3" onClick={composer.retry}>
+                Try again
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+        {change ? (
+          <StaleComparison
+            change={change}
+            category={draft.category}
+            text={draft.text}
+            lineId={target?.lineId}
+            plain
+          />
+        ) : null}
+
+        {request.line ? (
+          <section
+            aria-label="Saved now"
+            className="flex flex-col gap-2 rounded-lg border border-line bg-surface-2 p-3"
+          >
+            <p className="text-sm font-medium text-fg-muted">Saved now, and kept as history</p>
+            <p className="text-md break-words text-fg">{original}</p>
+            <p className="flex flex-wrap items-center gap-2">
+              <AuthorChip author={request.line.author} />
+              <ProvenanceChip provenance={request.line.provenance} />
+            </p>
+            {effective ? (
+              <p className="text-sm text-fg-muted">
+                It applied from {effective.from}
+                {effective.to ? ` until ${effective.to}` : ''}. The new version carries no such
+                dates.
+              </p>
+            ) : null}
+            {replacedBy?.line_id && onCorrect ? (
+              <div className="flex flex-col items-start gap-2 border-t border-line pt-2">
+                <p className="text-md text-fg">This one was already replaced by a later line.</p>
+                <Button
+                  onClick={() => {
+                    if (!composer.cancel()) return;
+                    onCorrect({
+                      vault: replacedBy.vault,
+                      note: replacedBy.note,
+                      line_id: replacedBy.line_id ?? '',
+                    });
+                  }}
+                >
+                  Correct the current version
+                </Button>
+              </div>
+            ) : null}
+          </section>
+        ) : null}
+
+        <div>
+          <label htmlFor={id('text')} className={LABEL}>
+            {isNew ? 'What should be remembered?' : 'What should it say instead?'}
+          </label>
+          <textarea
+            ref={first as RefObject<HTMLTextAreaElement | null>}
+            id={id('text')}
+            rows={2}
+            spellCheck
+            value={words}
+            placeholder={isNew ? 'The launch is on Friday' : ''}
+            className={`${INPUT} h-auto max-h-60 min-h-16 py-2 field-sizing-content`}
+            aria-invalid={of('text').length > 0 || undefined}
+            aria-describedby={described('text')}
+            onChange={(e) => {
+              type(e.target.value);
+            }}
+          />
+          {textLength(draft.text) > MAX_TEXT * 0.8 ? (
+            <p className="text-sm text-fg-muted tabular-nums">
+              {textLength(draft.text)} / {MAX_TEXT} characters
+            </p>
+          ) : null}
+          {errors('text')}
+        </div>
+
+        {isNew ? (
+          <>
+            <Choice
+              label="Kind"
+              name={id('kind')}
+              options={KINDS}
+              value={draft.category as (typeof KINDS)[number][0]}
+              onChange={(category) => {
+                setDraft((d) => ({ ...d, category }));
+              }}
+            />
+            <div>
+              <label htmlFor={id('topic')} className={LABEL}>
+                Topic
+              </label>
+              <input
+                id={id('topic')}
+                className={INPUT}
+                value={topic}
+                list={id('topics')}
+                placeholder="Launch date"
+                autoComplete="off"
+                aria-invalid={of('topic').length > 0 || undefined}
+                aria-describedby={described('topic', id('topic-hint'))}
+                onChange={(e) => {
+                  setTopic(e.target.value);
+                }}
+              />
+              <datalist id={id('topics')}>
+                {[...new Set(listing.titles)].map((title) => (
+                  <option key={title} value={title} />
+                ))}
+              </datalist>
+              <p id={id('topic-hint')} className="mt-1 text-sm text-fg-muted">
+                The note it is kept in. One that exists is added to.
+              </p>
+              {found.state === 'several' ? (
+                <select
+                  aria-label="Which note"
+                  className={INPUT}
+                  value={path}
+                  onChange={(e) => {
+                    setPicked({ topic: named, vault: draft.vault, note: e.target.value });
+                  }}
+                >
+                  <option value="" disabled>
+                    Several notes have this title: pick one
+                  </option>
+                  {found.notes.map((n) => (
+                    <option key={n} value={n}>
+                      {n}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
+              {(found.state === 'failed' || draft.noteMode === 'failed') && !openProblem ? (
+                <p className="mt-1 text-sm text-danger">
+                  {found.state === 'failed'
+                    ? found.message
+                    : note.state === 'failed'
+                      ? note.problem.message
+                      : ''}{' '}
+                  <button
+                    type="button"
+                    className="min-h-8 font-medium underline underline-offset-2"
+                    onClick={() => {
+                      // The button goes while the lookup runs: focus waits in the field.
+                      document.getElementById(id('topic'))?.focus();
+                      if (found.state === 'failed') found.retry();
+                      else checkNote();
+                    }}
+                  >
+                    Look it up again
+                  </button>
+                </p>
+              ) : null}
+              {errors('topic')}
+            </div>
+            {session.vaults.write.length > 1 ? (
+              <div>
+                <label htmlFor={id('scope')} className={LABEL}>
+                  Who can see it
+                </label>
+                <select
+                  id={id('scope')}
+                  className={INPUT}
+                  value={draft.vault}
+                  aria-invalid={of('scope').length > 0 || undefined}
+                  aria-describedby={described('scope')}
+                  onChange={(e) => {
+                    const vault = e.target.value;
+                    // Sources belong to a vault: another vault's are not offered there.
+                    setDraft((d) => ({ ...d, vault, note: '', sources: [blankSource()] }));
+                  }}
+                >
+                  {session.vaults.write.map((v) => (
+                    <option key={v} value={v}>
+                      {scopeOf(v)}
+                    </option>
+                  ))}
+                </select>
+                {errors('scope')}
+              </div>
+            ) : (
+              errors('scope')
+            )}
+          </>
+        ) : null}
+
+        <div
+          id={id('basis')}
+          tabIndex={-1}
+          role="group"
+          aria-labelledby={id('basis-label')}
+          className="flex flex-col gap-2"
+        >
+          <p id={id('basis-label')} className={LABEL}>
+            How do you know it?
+          </p>
+          <Choice
+            label="How do you know it?"
+            name={id('evidence')}
+            options={basis}
+            value={draft.evidence}
+            onChange={(evidence) => {
+              setDraft((d) => ({ ...d, evidence }));
+            }}
+          />
+          {draft.evidence === 'unsourced' ? (
+            <div>
+              <label htmlFor={id('where')} className={LABEL}>
+                Where or when was this said?
+              </label>
+              <input
+                id={id('where')}
+                className={INPUT}
+                value={draft.unsourced}
+                placeholder="planning call, 17 December"
+                autoComplete="off"
+                aria-invalid={of('basis').length > 0 || undefined}
+                aria-describedby={described('basis')}
+                onChange={(e) => {
+                  const unsourced = e.target.value;
+                  setDraft((d) => ({ ...d, unsourced }));
+                }}
+              />
+            </div>
+          ) : null}
+          {draft.evidence === 'sources' ? (
+            <Sources
+              draft={draft}
+              known={listing.sources}
+              id={id('source')}
+              invalid={of('basis').length > 0}
+              describedBy={described('basis')}
+              onChange={setDraft}
+            />
+          ) : null}
+          {errors('basis')}
+        </div>
+
+        <section
+          aria-labelledby={id('preview')}
+          className="flex flex-col gap-2 rounded-lg border border-line p-3"
+        >
+          <h3 id={id('preview')} className={LABEL}>
+            Preview
+          </h3>
+          <p className="text-md break-words text-fg">
+            {plainText(`- [${draft.category || 'note'}] ${draft.text.trim() || '…'}`)}
+          </p>
+          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
+            <Fact label="Written by">
+              {identityName(session.caller.actor)}, today
+              {session.caller.identity_trust === 'local'
+                ? ' (the name this server was started with, not proven)'
+                : ''}
+            </Fact>
+            <Fact label="Who can see it">{scope}</Fact>
+            <Fact label="How it is known">{basisOf(draft, chosen, anchors)}</Fact>
+            <Fact label="Kept in">{kept}</Fact>
+          </dl>
+          <details className="text-sm text-fg-muted">
+            <summary className="inline-flex min-h-8 cursor-pointer items-center">
+              The exact line
+            </summary>
+            <p className="font-mono text-mono break-words text-fg">{previewLine(draft)}</p>
+          </details>
+        </section>
+      </div>
+
+      {/* Always in sight, however long the form: who writes, and who will see it. */}
+      <p className="border-t border-line px-6 pt-3 text-sm text-fg-muted">
+        Saving as <span className="font-medium text-fg">{identityName(session.caller.actor)}</span>.{' '}
+        <span className="font-medium text-fg">{scope}</span>.
+      </p>
+      <div className="flex flex-wrap items-center justify-between gap-3 px-6 pt-2 pb-4">
+        <p className="flex items-center gap-1 text-sm text-fg-muted">
+          <Kbd>{modKeyLabel()}</Kbd>
+          <Kbd>Enter</Kbd>
+          <span className="ml-1">to save</span>
+        </p>
+        <div className="flex items-center gap-2">
+          <p id={id('waiting')} className="max-w-72 text-end text-sm text-fg-muted">
+            {busy ? (sent ? 'Sent: it can no longer be cancelled.' : '') : waiting}
+          </p>
+          <Button onClick={cancel} disabled={sent}>
+            Cancel
+          </Button>
+          {/* Never `disabled`: it keeps the focus, and Escape, while the write runs. */}
+          <Button
+            type="submit"
+            variant="primary"
+            aria-disabled={busy || waiting !== undefined || undefined}
+            aria-describedby={busy || waiting !== undefined ? id('waiting') : undefined}
+            aria-keyshortcuts="Meta+Enter Control+Enter"
+            className="aria-disabled:cursor-not-allowed aria-disabled:border-line-control aria-disabled:bg-surface-2 aria-disabled:text-fg-subtle aria-disabled:hover:bg-surface-2"
+          >
+            {busy ? 'Saving' : 'Save'}
+          </Button>
+        </div>
+      </div>
+    </form>
+  );
+}
+
+function Fact({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <>
+      <dt className="text-fg-muted">{label}</dt>
+      <dd className="min-w-0 break-words text-fg">{children}</dd>
+    </>
+  );
+}
+
+/** The original line's sources to confirm one by one, and one of the vault's to pick. */
+function Sources({
+  draft,
+  known,
+  id,
+  invalid,
+  describedBy,
+  onChange,
+}: {
+  draft: Draft;
+  known: readonly { path: string; title: string }[];
+  id: string;
+  invalid: boolean;
+  describedBy: string | undefined;
+  onChange: (update: (draft: Draft) => Draft) => void;
+}) {
+  const originals = draft.sources.filter((s) => s.original);
+  const extra = draft.sources.find((s) => !s.original);
+  // A title two sources share would not say which: those are cited by their path.
+  const shared = new Set(
+    known.map((k) => k.title).filter((title, i, all) => all.indexOf(title) !== i),
+  );
+  return (
+    <div className="flex flex-col gap-2">
+      {originals.length > 0 ? (
+        <ul aria-label="Sources of the earlier version" className="flex flex-col gap-1">
+          {originals.map((s) => (
+            <li key={s.key}>
+              <label className="flex min-h-9 cursor-pointer items-center gap-2 text-md text-fg">
+                <input
+                  type="checkbox"
+                  className="size-4 accent-(--accent)"
+                  checked={s.checked}
+                  onChange={(e) => {
+                    const { checked } = e.target;
+                    onChange((d) => ({
+                      ...d,
+                      sources: d.sources.map((o) => (o.key === s.key ? { ...o, checked } : o)),
+                    }));
+                  }}
+                />
+                <span className="min-w-0 break-words">
+                  {s.title}
+                  {s.at ? `, ${placeText(s.at)}` : ''} says this too
+                </span>
+              </label>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {known.length > 0 ? (
+        <div>
+          <label htmlFor={id} className={LABEL}>
+            {originals.length > 0 ? 'Another source' : 'Source'}
+          </label>
+          <select
+            id={id}
+            className={INPUT}
+            value={extra?.title ?? ''}
+            aria-invalid={invalid || undefined}
+            aria-describedby={describedBy}
+            onChange={(e) => {
+              const title = e.target.value;
+              onChange((d) => ({
+                ...d,
+                sources: [
+                  ...d.sources.filter((s) => s.original),
+                  { ...(d.sources.find((s) => !s.original) ?? blankSource()), title },
+                ],
+              }));
+            }}
+          >
+            <option value="">{originals.length > 0 ? 'None' : 'Choose a source'}</option>
+            {known.map((k) => (
+              <option key={k.path} value={shared.has(k.title) ? k.path : k.title}>
+                {shared.has(k.title) ? `${k.title} (${k.path})` : k.title}
+              </option>
+            ))}
+          </select>
+        </div>
+      ) : originals.length === 0 ? (
+        <p className="text-sm text-fg-muted">No source documents are listed for this vault.</p>
+      ) : null}
+    </div>
+  );
+}

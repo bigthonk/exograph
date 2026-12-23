@@ -47,6 +47,7 @@ import {
   type DraftSource,
   type EvidenceMode,
 } from './draft';
+import { StaleComparison } from './StaleComparison';
 import { useComposer, type NoteState, type ServerProblem } from './useComposer';
 import { useVaultSources } from './useVaultSources';
 
@@ -179,8 +180,7 @@ export function Composer({ request, onDone, onCancel }: ComposerProps) {
         : missing;
 
   const cancel = () => {
-    composer.cancel();
-    onCancel();
+    if (composer.cancel()) onCancel();
   };
 
   // Set before the first await, so a double click or a second Cmd+Enter sends nothing.
@@ -315,6 +315,15 @@ export function Composer({ request, onDone, onCancel }: ComposerProps) {
                 </Button>
               ) : null}
             </div>
+          ) : null}
+
+          {composer.change ? (
+            <StaleComparison
+              change={composer.change}
+              category={draft.category}
+              text={draft.text}
+              lineId={request.kind === 'replace' ? line?.loc.line_id : undefined}
+            />
           ) : null}
 
           {line && original ? (
@@ -685,7 +694,7 @@ export function Composer({ request, onDone, onCancel }: ComposerProps) {
                 {blocked}
               </p>
             ) : null}
-            <Button variant="secondary" onClick={cancel}>
+            <Button variant="secondary" onClick={cancel} disabled={composer.sent}>
               Cancel
             </Button>
             <Button

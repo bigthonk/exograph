@@ -5,10 +5,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { ApiError } from '../api/client';
-import type { AppendResult, ReadResult } from '../api/generated';
+import type { AppendResult, Lines, ReadResult } from '../api/generated';
 import type { ComposeRequest } from '../provenance';
 import { noteTitle, textByLine } from '../provenance';
 import { appendArgs, initialDraft, withNoteChange, type Draft, type DraftField } from './draft';
+import { noteChange, type NoteChange, type NoteText } from './note-change';
 import { useWriteTransport } from './transport';
 
 /** A session idle this long is opened again before a write: the server ends it at five minutes. */
@@ -107,6 +108,36 @@ function loc(read: ReadResult): { checksum: string } | undefined {
   return 'note' in read.loc ? { checksum: read.loc.checksum } : undefined;
 }
 
+/** The most further parts of a long note read for a comparison (400 lines each). */
+const MAX_PARTS = 50;
+
+/**
+ * The whole text of a note from the first part read, following `next`. A part that
+ * fails, or is of a note that changed in between, leaves the text incomplete: the
+ * comparison says so, and the checksum still guards the write.
+ */
+async function wholeText(
+  first: ReadResult,
+  readPart: (lines: Lines) => Promise<ReadResult>,
+): Promise<NoteText> {
+  const checksum = loc(first)?.checksum;
+  let text = first.text;
+  let last = first;
+  for (let parts = 0; last.truncated; parts += 1) {
+    if (!last.next || parts === MAX_PARTS) return { text, complete: false };
+    try {
+      last = await readPart(last.next);
+    } catch {
+      return { text, complete: false };
+    }
+    if (loc(last)?.checksum !== checksum) return { text, complete: false };
+    text += (text.endsWith('\n') ? '' : '\n') + last.text;
+  }
+  return { text, complete: true };
+}
+
+const STALE = new ApiError(409, 'stale_checksum', 'The note changed since it was read.');
+
 export interface Composer {
   draft: Draft;
   setDraft: (update: (draft: Draft) => Draft) => void;
@@ -116,23 +147,36 @@ export interface Composer {
   openProblem: ServerProblem | undefined;
   /** The last refused write. */
   writeProblem: ServerProblem | undefined;
+  /** After a stale write: what changed in the note since the person's draft was based on it. */
+  change: NoteChange | undefined;
+  /** The line is on its way to the server: it can no longer be cancelled. */
+  sent: boolean;
   /** Opens the session and reads the note again, after `openProblem`. */
   retry: () => void;
   /** Looks the note of a new observation up again, after its vault or path changed. */
   checkNote: () => void;
   /** Sends the draft; resolves to the answer, or undefined when the write failed. */
   submit: () => Promise<AppendResult | undefined>;
-  /** Ends the session the person gave up on. */
-  cancel: () => void;
+  /**
+   * Ends the session the person gave up on, with nothing written. False once the line
+   * was sent: then the answer decides, and the composer stays open for it.
+   */
+  cancel: () => boolean;
 }
 
-export function useComposer(request: ComposeRequest): Composer {
+/** `start` adapts the draft the composer opens with, once. */
+export function useComposer(
+  request: ComposeRequest,
+  start: (draft: Draft) => Draft = (draft) => draft,
+): Composer {
   const transport = useWriteTransport();
-  const [draft, setDraftState] = useState<Draft>(() => initialDraft(request));
+  const [draft, setDraftState] = useState<Draft>(() => start(initialDraft(request)));
   const [phase, setPhase] = useState<Phase>('opening');
   const [note, setNote] = useState<NoteState>({ state: 'idle' });
   const [openProblem, setOpenProblem] = useState<ServerProblem>();
   const [writeProblem, setWriteProblem] = useState<ServerProblem>();
+  const [change, setChange] = useState<NoteChange>();
+  const [sent, setSent] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const session = useRef<Session | null>(null);
   // A session being opened, so two callers never open two; and a count that goes up
@@ -141,6 +185,9 @@ export function useComposer(request: ComposeRequest): Composer {
   const epoch = useRef(0);
   const draftRef = useRef(draft);
   const finished = useRef(false);
+  const sending = useRef(false);
+  // The note as last read, by vault and path: what the draft is based on.
+  const seen = useRef<(NoteText & { of: string }) | null>(null);
   const lookup = useRef<AbortController | null>(null);
 
   const setDraft = useCallback((update: (draft: Draft) => Draft) => {
@@ -194,6 +241,7 @@ export function useComposer(request: ComposeRequest): Composer {
     async (id: string, signal?: AbortSignal): Promise<string | null | undefined> => {
       const d = draftRef.current;
       const path = d.note.trim();
+      const of = JSON.stringify([d.vault, path]);
       const stale = () =>
         signal?.aborted === true ||
         draftRef.current.vault !== d.vault ||
@@ -220,12 +268,18 @@ export function useComposer(request: ComposeRequest): Composer {
             'The server answered with something other than a note.',
           );
         }
+        const whole = await wholeText(read, (lines) =>
+          transport.read({ vault: d.vault, note: path, verbosity: 'concise', lines }, id, signal),
+        );
+        if (stale()) return undefined;
+        seen.current = { ...whole, of };
         setNote({ state: 'existing', title: noteTitle(textByLine(read), path) });
         setDraft((x) => ({ ...x, noteMode: 'existing', checksum: found.checksum }));
         return found.checksum;
       } catch (error) {
         if (stale()) return undefined;
         if (error instanceof ApiError && error.code === 'not_found' && d.kind === 'new') {
+          seen.current = { text: '', complete: true, of };
           setNote({ state: 'create' });
           setDraft((x) => ({ ...x, noteMode: 'create', checksum: '' }));
           return null;
@@ -289,9 +343,16 @@ export function useComposer(request: ComposeRequest): Composer {
 
   const submit = useCallback(async (): Promise<AppendResult | undefined> => {
     const before = draftRef.current;
+    const base = seen.current;
     setPhase('appending');
     setWriteProblem(undefined);
+    setChange(undefined);
     let sent = false;
+    // The note was read again and is not what the draft was based on.
+    const showChange = () => {
+      const now = seen.current;
+      if (base && now && base.of === now.of) setChange(noteChange(base, now));
+    };
     try {
       // A session the server may have ended is opened again, and the note read again in
       // it; a note that changed meanwhile is handled as stale_checksum.
@@ -301,19 +362,22 @@ export function useComposer(request: ComposeRequest): Composer {
         dropSession(true);
         id = await ensureSession();
         const checksum = await readNote(id);
-        if (before.noteMode === 'existing' && checksum !== before.checksum) {
-          setWriteProblem(
-            describeWriteError(
-              new ApiError(409, 'stale_checksum', 'The note changed since it was read.'),
-              before.vault,
-            ),
-          );
+        if (finished.current) return undefined;
+        const moved =
+          before.noteMode === 'existing'
+            ? checksum !== before.checksum
+            : before.noteMode === 'create' && typeof checksum === 'string';
+        if (moved) {
+          setWriteProblem(describeWriteError(STALE, before.vault));
+          showChange();
           setPhase('ready');
           return undefined;
         }
       }
       const args = appendArgs(draftRef.current);
       sent = true;
+      sending.current = true;
+      setSent(true);
       const result = await transport.append(args, id);
       // The server ends the session once note_append returns.
       dropSession(false);
@@ -329,12 +393,32 @@ export function useComposer(request: ComposeRequest): Composer {
         setPhase('ready');
         return undefined;
       }
+      // Neither the answer nor the line is known: a next try reads the note first.
+      const lost = sent && !answered;
       let problem = describeWriteError(error, before.vault);
-      if (error instanceof ApiError && error.code === 'stale_checksum') {
+      if (lost) {
+        problem = {
+          ...problem,
+          summary:
+            'No answer came back, so it is not known whether the line was written. Your draft is kept: when you try again, the note is read first.',
+        };
+      }
+      // Somebody made the note first: the server refuses the title of a note that exists.
+      const made =
+        error instanceof ApiError &&
+        error.code === 'invalid_argument' &&
+        error.field === 'title' &&
+        before.noteMode === 'create';
+      if (made || (error instanceof ApiError && error.code === 'stale_checksum')) {
         // Reload the note and keep the draft (spec 8.4).
         try {
           const id = await ensureSession();
-          await readNote(id);
+          const checksum = await readNote(id);
+          if (!made) showChange();
+          else if (typeof checksum === 'string') {
+            problem = describeWriteError(STALE, before.vault);
+            showChange();
+          }
         } catch (reload) {
           dropSession(true);
           problem = {
@@ -349,13 +433,18 @@ export function useComposer(request: ComposeRequest): Composer {
       setWriteProblem(problem);
       setPhase('ready');
       return undefined;
+    } finally {
+      sending.current = false;
+      setSent(false);
     }
   }, [dropSession, ensureSession, readNote, transport]);
 
   const cancel = useCallback(() => {
+    if (sending.current) return false;
     finished.current = true;
     lookup.current?.abort();
     dropSession(true);
+    return true;
   }, [dropSession]);
 
   return {
@@ -365,6 +454,8 @@ export function useComposer(request: ComposeRequest): Composer {
     note,
     openProblem,
     writeProblem,
+    change,
+    sent,
     retry,
     checkNote,
     submit,

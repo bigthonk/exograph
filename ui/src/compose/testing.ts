@@ -8,14 +8,18 @@ import { ApiError, type ApiClient } from '../api/client';
 import type {
   AppendResult,
   GetRouteName,
+  Hit,
   NoteAppendArgs,
+  ObsLine,
   ReadArgs,
   ReadResult,
+  SearchArgs,
   Session,
   ToolName,
 } from '../api/generated';
 import { SessionContext } from '../app/session-context';
 import { KeyboardContext, type KeyboardValue } from '../keyboard/context';
+import { parseLine } from '../provenance';
 import { ADA, CHECKSUM, NOTE, VAULT } from '../provenance/testing';
 import { SESSION } from '../test/fixtures';
 import { WriteTransportContext, type WriteTransport } from './transport';
@@ -201,4 +205,195 @@ export function signedIn(
     },
     written,
   );
+}
+
+/** A signed-in person with a private vault and a team's, as the launch-date story has it. */
+export const ALICE: Session = {
+  ...SESSION,
+  caller: { actor: 'person:alice', chain: ['person:alice'], identity_trust: 'local' },
+  vaults: {
+    read: ['org', 'person/alice', 'team/launch'],
+    write: ['person/alice', 'team/launch'],
+  },
+};
+
+interface MemoryNote {
+  title: string;
+  lines: Array<{ id: string; raw: string }>;
+}
+
+/**
+ * A memory that answers as the server does, for whole journeys: notes by path or title,
+ * a checksum that moves with every write, appends that never edit a line, and a search
+ * for lines holding every word. `rival` is somebody else's write, behind the page's back.
+ */
+export function fakeMemory(seed: Record<string, { title: string; lines: string[] }> = {}) {
+  const notes = new Map<string, MemoryNote>();
+  let ids = 0;
+  const add = (vault: string, path: string, title: string, raw: string) => {
+    const key = `${vault}\n${path}`;
+    const note = notes.get(key) ?? { title, lines: [] };
+    ids += 1;
+    const id = ids.toString(16).padStart(12, '0');
+    note.lines.push({ id, raw });
+    notes.set(key, note);
+    return id;
+  };
+  for (const [place, note] of Object.entries(seed)) {
+    const [vault = '', path = ''] = place.split('\n');
+    for (const raw of note.lines) add(vault, path, note.title, raw);
+  }
+  const HEAD = 6;
+  const text = (note: MemoryNote) =>
+    [
+      '---',
+      `title: ${note.title}`,
+      '---',
+      `# ${note.title}`,
+      '',
+      '## Observations',
+      ...note.lines.map((l) => l.raw),
+      '',
+    ].join('\n');
+  const checksum = (key: string) =>
+    `sha256:${String(notes.get(key)?.lines.length ?? 0).padStart(64, '0')}`;
+  const find = (vault: string, named: string): [string, MemoryNote] | undefined =>
+    [...notes].find(
+      ([key, note]) =>
+        key === `${vault}\n${named}` || (key.startsWith(`${vault}\n`) && note.title === named),
+    );
+  const obs = (key: string, index: number): ObsLine => {
+    const [vault = '', path = ''] = key.split('\n');
+    const note = notes.get(key);
+    const { id = '', raw = '' } = note?.lines[index] ?? {};
+    const parsed = parseLine(raw);
+    const loc = (at: number) => ({
+      vault,
+      note: path,
+      checksum: checksum(key),
+      lines: [HEAD + 1 + at, HEAD + 1 + at] as [number, number],
+      line_id: note?.lines[at]?.id ?? '',
+    });
+    const by = (note?.lines ?? []).flatMap((l, at) =>
+      parseLine(l.raw).category === 'supersedes' && l.raw.includes(`#^${id}]]`) ? [loc(at)] : [],
+    );
+    const actor = `person:${parsed.stamp?.name ?? 'alice'}`;
+    return {
+      loc: loc(index),
+      category: parsed.category ?? '',
+      provenance: parsed.provenance ?? null,
+      author: { ...ADA, actor, chain: [actor] },
+      sources: parsed.sources.map((s) => ({ ...s, resolved: true })),
+      ...(parsed.unsourced === undefined ? {} : { unsourced: parsed.unsourced }),
+      pointers: [],
+      anchors: [],
+      ...(by.length > 0 ? { superseded_by: by } : {}),
+    };
+  };
+  const read = (args: ReadArgs): ReadResult | Error => {
+    const found = find(args.vault ?? '', args.note ?? '');
+    if (!found) return new ApiError(404, 'not_found', `no note ${args.note ?? ''}`);
+    const [key, note] = found;
+    const [vault = '', path = ''] = key.split('\n');
+    return {
+      loc: { vault, note: path, checksum: checksum(key) },
+      text: text(note),
+      truncated: false,
+      ...(args.verbosity === 'detailed' ? { lines: note.lines.map((_, i) => obs(key, i)) } : {}),
+    };
+  };
+  const append = (args: NoteAppendArgs): AppendResult | Error => {
+    const vault = args.vault ?? '';
+    const key = `${vault}\n${args.note}`;
+    if (notes.has(key)) {
+      if (args.title !== undefined) {
+        const message = 'title: the note exists';
+        return new ApiError(
+          400,
+          'invalid_argument',
+          message,
+          { error: { code: 'invalid_argument', message, field: 'title' } },
+          'title',
+        );
+      }
+      if (args.expected_checksum !== checksum(key)) {
+        return new ApiError(409, 'stale_checksum', 'the note changed');
+      }
+    } else if (args.title === undefined) return new ApiError(404, 'not_found', 'no note');
+    const written = (args.observations ?? []).map((o) => {
+      const cited = (o.sources ?? []).map((s) => ` src:[[${s.title}]]${s.at ? ` @${s.at}` : ''}`);
+      const unsourced = o.unsourced ? ` (unsourced - owner fiat, ${o.unsourced})` : '';
+      const raw = `- [${o.category}] ${o.text} #${o.provenance} (by:alice@1a2b3c4d 2026-12-18)${cited.join('')}${unsourced} (2026-12-18)`;
+      return { line: 0, line_id: add(vault, args.note, args.title ?? '', raw), raw };
+    });
+    return {
+      vault,
+      note: args.note,
+      checksum: checksum(key),
+      write_id: 'w-1',
+      author: { ...ADA, actor: 'person:alice', chain: ['person:alice'] },
+      written: written.map(({ line, line_id }) => ({ line, line_id })),
+      text: written.map((w) => w.raw),
+    };
+  };
+  const search = (args: SearchArgs) => {
+    const words = args.query.toLowerCase().split(/\s+/);
+    const hits = [...notes].flatMap(([key, note]) =>
+      args.vault && !args.vault.includes(key.split('\n')[0] ?? '')
+        ? []
+        : note.lines.flatMap<Hit>((l, i) =>
+            words.every((w) => l.raw.toLowerCase().includes(w))
+              ? [
+                  {
+                    loc: obs(key, i).loc,
+                    scope: 'notes',
+                    score: 1,
+                    text: [l.raw],
+                    line: obs(key, i),
+                  },
+                ]
+              : [],
+          ),
+    );
+    return { more: false, hits };
+  };
+  const transport = fakeTransport({ read, append });
+  const api = fakeApi((route, args) => {
+    if (route === 'read') return read(args as ReadArgs);
+    if (route === 'search') return search(args as SearchArgs);
+    if (route === 'graph') {
+      const { vault } = args as { vault: string };
+      const titled = [...notes].flatMap(([key, note]) =>
+        key.startsWith(`${vault}\n`) ? [{ path: key.split('\n')[1] ?? '', title: note.title }] : [],
+      );
+      return {
+        vaults: [
+          {
+            id: vault,
+            notes: titled.length,
+            folders: [{ path: 'notes', notes: titled }],
+            sources: [{ path: 'sources/launch-call.md', title: 'Launch call 2026-12-17' }],
+          },
+        ],
+        reefs: [],
+        edges: [],
+        ticks: [],
+        more: false,
+      };
+    }
+    return new Error(`unexpected ${route}`);
+  });
+  return {
+    api,
+    transport,
+    /** The observation lines of a note, as its file holds them. */
+    lines: (vault: string, path: string) =>
+      (notes.get(`${vault}\n${path}`)?.lines ?? []).map((l) => l.raw),
+    /** The id of the line whose text holds `part`. */
+    idOf: (part: string) =>
+      [...notes.values()].flatMap((n) => n.lines).find((l) => l.raw.includes(part))?.id ?? '',
+    /** A line somebody else writes, making the note when it is not there. */
+    rival: (vault: string, path: string, raw: string, title = 'Launch date') =>
+      add(vault, path, title, raw),
+  };
 }

@@ -8,7 +8,14 @@ import type { AppendResult, NoteAppendArgs, ReadResult, Session } from '../api/g
 import type { ComposeRequest } from '../provenance';
 import { CHECKSUM, LINES, NOTE, NOTE_READ, NOTE_TEXT, VAULT } from '../provenance/testing';
 import { Composer } from './Composer';
-import { fakeApi, fakeTransport, signedIn, WRITER, type FakeTransport } from './testing';
+import {
+  appendResult,
+  fakeApi,
+  fakeTransport,
+  signedIn,
+  WRITER,
+  type FakeTransport,
+} from './testing';
 import { SESSION_REFRESH_MS } from './useComposer';
 import { forgetVaultSources } from './useVaultSources';
 
@@ -725,6 +732,75 @@ describe('write errors', () => {
     expect(appended[1]?.expected_checksum).toBe(NEW_CHECKSUM);
     expect(transport.appends()[1]?.session).toBe('s2');
     expectHumanWrites(transport);
+  });
+
+  it('on stale_checksum shows what changed in the note beside the draft, over every page of it', async () => {
+    let raced = false;
+    const line = '- [fact] Refunds are logged #stated (by:bob@5e6f7a8b 2026-12-18) (2026-12-18)';
+    const transport = fakeTransport({
+      read: (args) => {
+        const checksum = raced ? NEW_CHECKSUM : CHECKSUM;
+        const loc = { vault: VAULT, note: NOTE, checksum };
+        return args.lines
+          ? { loc, text: raced ? `- [note] Tail\n${line}\n` : '- [note] Tail\n', truncated: false }
+          : { ...NOTE_READ, loc, truncated: true, next: [401, 402] };
+      },
+      append: () => {
+        raced = true;
+        return new ApiError(409, 'stale_checksum', 'the note changed');
+      },
+    });
+    const { user } = setup(request('replace', 1), { transport });
+    await opened(transport);
+    await user.click(screen.getByRole('button', { name: 'Append' }));
+    const comparison = await screen.findByRole('region', { name: 'What changed' });
+    const added = within(comparison).getByRole('list', { name: 'Added to the note' });
+    expect(within(added).getAllByRole('listitem')).toHaveLength(1);
+    expect(added).toHaveTextContent('Refunds are logged');
+    expect(added).toHaveTextContent('bob');
+  });
+
+  it('does not close on Cancel or Escape once the line was sent', async () => {
+    let finish: (value: AppendResult) => void = () => undefined;
+    const transport = fakeTransport({ read: () => NOTE_READ });
+    transport.append = () =>
+      new Promise<AppendResult>((resolve) => {
+        finish = resolve;
+      });
+    const { user, onDone, onCancel } = setup(request('replace', 1), { transport });
+    await opened(transport);
+    await user.click(screen.getByRole('button', { name: 'Append' }));
+    await screen.findByRole('button', { name: 'Appending' });
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    expect(onCancel).not.toHaveBeenCalled();
+    finish(appendResult({ note: NOTE }));
+    await waitFor(() => {
+      expect(onDone).toHaveBeenCalled();
+    });
+  });
+
+  it('sends nothing when cancelled while the note is read again before a late write', async () => {
+    const now = vi.spyOn(Date, 'now');
+    now.mockReturnValue(1_000_000);
+    let answer: (read: ReadResult) => void = () => undefined;
+    const transport = fakeTransport({ read: () => NOTE_READ });
+    const { user, onCancel } = setup(request('replace', 1), { transport });
+    await opened(transport);
+    transport.read = () =>
+      new Promise((resolve) => {
+        answer = resolve;
+      });
+    now.mockReturnValue(1_000_000 + SESSION_REFRESH_MS + 1);
+    await user.click(screen.getByRole('button', { name: 'Append' }));
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      answer(NOTE_READ);
+      await Promise.resolve();
+    });
+    expect(transport.appends()).toEqual([]);
+    now.mockRestore();
   });
 
   it('shows an invalid_line reason next to the field it names', async () => {

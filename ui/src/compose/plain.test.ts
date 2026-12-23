@@ -1,0 +1,94 @@
+import { describe, expect, it } from 'vitest';
+
+import { alreadyWritten, noteChange, replacedMeanwhile } from './note-change';
+import {
+  draftText,
+  oneLine,
+  placeText,
+  plainText,
+  scopeOf,
+  topicPath,
+  topicProblem,
+} from './plain';
+
+const ID = 'd7e2abc9b87a';
+const TARGET = { title: 'Launch date', lineId: ID };
+const line = (text: string, category = 'decision') =>
+  `- [${category}] ${text} #stated (by:alice@1a2b3c4d 2026-12-18) (2026-12-18)`;
+
+describe('a person’s words and the line that holds them', () => {
+  it.each(['The launch is on Friday', 'The launch is on Friday.', 'Is it Friday?'])(
+    'a correction of “%s” reads back as it was typed',
+    (words) => {
+      const text = draftText(words, TARGET);
+      expect(text).toContain(`[[Launch date#^${ID}]]`);
+      expect(plainText(line(text, 'supersedes'))).toBe(words);
+    },
+  );
+
+  it('reads the server’s own form of a correction, and leaves other lines’ links alone', () => {
+    expect(plainText(line(`It is Friday, replaces [[Launch date#^${ID}]]`, 'supersedes'))).toBe(
+      'It is Friday',
+    );
+    const said = `This replaces [[Launch date#^${ID}]]`;
+    expect(plainText(line(said, 'fact'))).toBe(said);
+    expect(plainText(line(`[[Launch date#^${ID}]]`, 'supersedes'))).toBe(`[[Launch date#^${ID}]]`);
+  });
+
+  it('is one line, without characters nobody can see', () => {
+    expect(oneLine(' The launch\r\n\tis\u200b on\u00a0Friday\n')).toBe('The launch is on Friday');
+    expect(draftText('  ', TARGET)).toBe('');
+  });
+});
+
+describe('topics', () => {
+  it('make a path the server takes, or say why not', () => {
+    expect(topicPath('Launch date')).toBe('notes/launch-date.md');
+    expect(topicPath('../ -- Zürich: Q1/2 ')).toBe('notes/zürich-q1-2.md');
+    expect(topicPath('発売日')).toBe('notes/発売日.md');
+    expect(topicPath('plans/launch.md')).toBe('plans/launch.md');
+    expect(topicPath('x'.repeat(300))).toBe(`notes/${'x'.repeat(80)}.md`);
+    expect(topicProblem('?!')).toMatch(/letter or a digit/);
+    expect(topicProblem('Launch [draft]')).toMatch(/Leave/);
+    expect(topicProblem('')).toMatch(/Give it a topic/);
+  });
+});
+
+describe('plain words for ids', () => {
+  it('says who reads a vault and where in a source', () => {
+    expect(scopeOf('org')).toBe('Shared with the whole organisation');
+    expect(scopeOf('team/launch')).toBe('Shared with team launch');
+    expect(scopeOf('person/alice')).toBe('Private to alice and assistants acting for them');
+    expect([placeText('m4'), placeText('p.41'), placeText('2026-12-18')]).toEqual([
+      'message 4',
+      'page 41',
+      '2026-12-18',
+    ]);
+  });
+});
+
+describe('what changed in a note', () => {
+  const read = (...lines: string[]) => ({ text: lines.join('\n'), complete: true });
+
+  it('counts lines, so a moved line is no change and a repeated one is', () => {
+    expect(noteChange(read('a', 'b'), read('b', 'a\r', ''))).toEqual({
+      added: [],
+      removed: [],
+      complete: true,
+    });
+    expect(noteChange(read('a', 'b'), read('a', 'a'))).toMatchObject({
+      added: ['a'],
+      removed: ['b'],
+    });
+    expect(noteChange({ text: 'a', complete: false }, read('a')).complete).toBe(false);
+  });
+
+  it('knows the draft’s own line, and a rival replacement', () => {
+    const text = draftText('The launch is on Friday', TARGET);
+    const mine = noteChange(read('a'), read('a', line(text, 'supersedes')));
+    expect(alreadyWritten(mine, 'supersedes', text)).toBe(true);
+    expect(alreadyWritten(mine, 'decision', text)).toBe(false);
+    expect(replacedMeanwhile(mine, ID)).toBe(true);
+    expect(replacedMeanwhile(mine, '000000000000')).toBe(false);
+  });
+});
