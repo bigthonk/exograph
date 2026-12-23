@@ -1,0 +1,26 @@
+id	class	query
+exact-1	exact	on-call rota
+exact-2	exact	HARRIER_QUEUE_URL
+exact-3	exact	kestrel-api port
+exact-4	exact	change freeze
+renamed-1	renamed	Kestrel owner
+renamed-2	renamed	when does Kestrel go live
+renamed-3	renamed	Kestrel jobs storage
+renamed-4	renamed	Mercury parcel labels
+synonym-1	synonym	weekly rotation
+synonym-2	synonym	postmortem deadline
+synonym-3	synonym	booking time off
+acronym-1	acronym	DR exercise
+acronym-2	acronym	PTO notice
+acronym-3	acronym	SLO for checkout
+ambiguous-1	ambiguous	bridge
+ambiguous-2	ambiguous	bridge
+ambiguous-3	ambiguous	bridge retries
+ambiguous-4	ambiguous	mercury
+unlisted-1	unlisted	undo a release
+unlisted-2	unlisted	money back
+unavailable-1	unavailable	weekly rotation swap
+unavailable-2	unavailable	Kestrel overspend
+unavailable-3	unavailable	shift with Lee
+unavailable-4	unavailable	PTO carryover
+unavailable-5	unavailable	parental allowance
