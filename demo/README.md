@@ -1,4 +1,40 @@
-# The Exograph demo: Larkspur, one week
+# Exograph demos
+
+## Try a handoff offline
+
+With Git and an installed build that lists `demo` in `exograph --help`, run
+either command from any directory.
+
+```sh
+exograph demo                 # Switch from Scout to Relay
+exograph demo --same-client   # Start a fresh Scout session
+```
+
+Alice sets Thursday as the launch day. Scout reads a checklist and guesses
+that the launch depends on an accessibility review. Alice moves the launch
+to Friday. The next session has no transcript. It finds **Friday**, cites
+Alice, and shows Thursday as history. The review is pending, but Alice
+never said it explained the date.
+
+Scout and Relay are simulated clients. They act for Alice and use the real
+local tools in the same temporary demo root. The command makes no
+network requests, registers no clients and removes the root before printing.
+It ignores `EXOGRAPH_ROOT` and rejects `--root`. No model, account, checkout
+or existing Exograph setup is needed. To install from this checkout, use
+`cargo install --locked --path .`.
+
+```sh
+exograph demo --without-correction   # Leave Thursday current
+exograph demo --json                 # Print the replay and observed answer
+```
+
+The flags combine. In the [versioned sample](memory/replay-v1.json),
+`expected` holds both answer keys. The command outputs only the events it
+recovered and one `answer` in place of `expected`. Match the IDs in that
+answer to `events` to inspect each claim and its evidence. See the
+[evaluation](../eval/memory.md) for the replay steps and checks.
+
+## Larkspur, one week
 
 Larkspur is an invented company: three people (Dario, Amara, Elif), two personal
 assistants and a triage bot, working on a project called Heron, built on the public
@@ -8,19 +44,20 @@ Heron's launch date, from what source, and what had it read first? Which lines d
 person state, and which did an assistant only infer? Has the code under a note changed
 since? The answers depend on who is asking, and each is checked against a real server.
 
-## Watch it
+### Watch it
 
 - [`media/tour.gif`](media/tour.gif): the tour in two columns, grep and git on the left,
   Exograph on the right. 66 s.
 - [`media/viz.gif`](media/viz.gif): the atlas playing the tour's four beats, two readers
   side by side; in beat 3 Amara's assistant reads and then writes a line. 55 s.
 
-## Run the tour
+### Run the tour
 
-You need Rust 1.100 or later, `git` and Python 3.9 or later. From the repository root:
+You need `git`, Python 3.9 or later and Exograph: installed and on your `PATH`, or built
+here with Rust 1.100 or later. From the repository root:
 
 ```sh
-cargo build --release
+cargo build --release  # skip this if exograph is installed
 demo/setup --fresh     # seeds demo/.root, its plain-folder twin and demo/as-*/.mcp.json
 demo/tour              # the beats in two columns; add --pace 3 to read along
 ```
@@ -35,7 +72,7 @@ The tour prints about 250 lines in half a second. The sharpest beat, 2b (triage-
 been shown the platform team's internal Osprey target), starts about a third of the way
 in. Add `--pace 3` to read it as it runs.
 
-## See the brain
+### See the brain
 
 ```sh
 demo/viz/run --open    # http://127.0.0.1:7787/, seen as person:amara
@@ -67,7 +104,7 @@ The page has no authentication. It binds 127.0.0.1 only and checks Host and Orig
 not put it on a network, a tunnel or a shared machine. [`viz/README.md`](viz/README.md)
 covers what each mark means, the URL modes and the self-test.
 
-## Use it in Claude Code
+### Use it in Claude Code
 
 ```sh
 cd demo/as-amara
@@ -87,7 +124,7 @@ The prompts and their expected answers are in [`as-amara/PROMPTS.md`](as-amara/P
 [`scenario/prompt-results.md`](scenario/prompt-results.md): on 2026-12-06 each prompt
 passed 3 of 3 runs on `claude-opus-5-5` and on `claude-sonnet-5-5`.
 
-## At scale: `--full`
+### At scale: `--full`
 
 `demo/setup --fresh --full` also seeds eval set 2: 12 people, 6 agents, 529 writes over
 eight public repositories (`docs/EVAL.md`). The root is `demo/.root-full/exo-root-v2`
@@ -98,13 +135,15 @@ To see it:
 
 ```sh
 demo/viz/run --root demo/.root-full/exo-root-v2 --open
-target/release/exograph call --root demo/.root-full/exo-root-v2 --as person:amara status '{}'
+exograph call --root demo/.root-full/exo-root-v2 --as person:amara status '{}'
 ```
+
+If you built it here instead of installing it, use `target/release/exograph`.
 
 As `person:amara` the page draws 441 of the 529 lines. The Claude Code folders
 `demo/as-*` point at `demo/.root`, not at this root.
 
-## How it is kept true
+### How it is kept true
 
 - [`scenario/larkspur.json`](scenario/larkspur.json) is the data, and
   [`scenario/beats.json`](scenario/beats.json) holds each beat's calls and assertions.
@@ -116,7 +155,7 @@ As `person:amara` the page draws 441 of the 529 lines. The Claude Code folders
 - The GIF is rendered from [`tour.tape`](tour.tape) by `demo/media/render` (needs vhs),
   which refuses to render if a check fails.
 
-## Timings
+### Timings
 
 Measured on an Apple M4 Max, binary already built, on 2026-12-06. Other work was running
 on the machine during some runs, and cloning over https varies most.

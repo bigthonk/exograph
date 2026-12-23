@@ -1358,7 +1358,15 @@ fn differential_client_registration_matches_the_twin() {
                 assert!(ours.command == theirs.command && ours.args == theirs.args);
                 assert!(ours.shell_line() == theirs.shell_line());
                 for words in [&["mcp", "add", "--scope", "user", "exograph", "--"][..], &["mcp", "add", "exograph", "--"][..], &[][..]] {
-                    assert!(clients::command_args(words, &ours) == exo_cli::clients::command_args(words, &theirs));
+                    // The twin's are `OsString`s; none of these is anything but UTF-8.
+                    let mut said: Vec<String> = Vec::new();
+                    for arg in exo_cli::clients::command_args(words, &theirs) {
+                        match arg.into_string() {
+                            Ok(arg) => said.push(arg),
+                            Err(_) => panic!("not UTF-8"),
+                        }
+                    }
+                    assert!(clients::command_args(words, &ours) == said);
                 }
                 compared += 1;
             }

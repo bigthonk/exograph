@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 640" fill="none">
+  <!-- Each contour steps towards the same summit, at (352, 283). -->
+  <defs>
+    <path id="coast" d="M-103-290C93-434 132-246 240-231S521-220 447-36 225 65 173 215 51 475-89 401-282 343-286 224-149 125-209 8-224-201-103-290Z"/>
+    <g id="shelf">
+      <use href="#coast"/>
+      <use href="#coast" transform="scale(.94)"/>
+      <use href="#coast" transform="scale(.88)"/>
+      <use href="#coast" transform="scale(.82)"/>
+      <use href="#coast" transform="scale(.76)"/>
+    </g>
+    <pattern id="grid" width="80" height="80" patternUnits="userSpaceOnUse">
+      <path d="M36 40h8m-4-4v8" stroke="#9aa3b2"/>
+    </pattern>
+  </defs>
+  <g transform="translate(352 283)" stroke="#a5a7ff">
+    <use href="#shelf" transform="scale(1.2)" opacity=".28"/>
+    <use href="#shelf" transform="scale(.84)" opacity=".5" stroke-width="1.7"/>
+    <use href="#shelf" transform="scale(.59)" opacity=".7" stroke-width="2.8"/>
+    <use href="#shelf" transform="scale(.41)" stroke-width="4.5"/>
+    <use href="#shelf" transform="scale(.285)" stroke-width="7"/>
+    <use href="#shelf" transform="scale(.198)" stroke-width="11"/>
+    <use href="#shelf" transform="scale(.138)" stroke-width="17"/>
+  </g>
+  <path fill="url(#grid)" opacity=".52" d="M0 0h640v640H0z"/>
+  <path stroke="#0b0d11" stroke-width="12" d="m-34 670 217-217v-86l84-84h85L685-50"/>
+  <path stroke="#4fd0dc" stroke-width="4" d="m-34 670 217-217v-86l84-84h85L685-50"/>
+  <g fill="#4fd0dc" stroke="#0b0d11" stroke-width="5">
+    <circle cx="183" cy="453" r="12"/>
+    <circle cx="267" cy="283" r="12"/>
+    <circle cx="352" cy="283" r="22"/>
+    <circle cx="515" cy="120" r="12"/>
+  </g>
+  <circle cx="352" cy="283" r="8" fill="#0b0d11"/>
+</svg>

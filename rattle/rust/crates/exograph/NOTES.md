@@ -7,7 +7,8 @@ server over stdio; `serve --http`, `call`, `status`, `init`, `credential ...` ar
 
 ## What is wired to what
 
-`src/main.rs` is the whole crate: `exo_cli::run_process(exo_tools::Source::new())`.
+The whole crate is a `main`: `exo_cli::run_process(exo_tools::Source::new())`, and for
+cargo the same with the platform's seams filled in (below).
 `Source` is an `exo_cli::ToolSource`; it opens one `exo_tools::Tools` per session and
 answers `sync` through the seam's `ToolSource::sync` (`exo_cli/src/tools.rs`), which
 `exo_cli`'s `Command::Sync` arm calls after opening the root. The report is printed as
@@ -15,6 +16,22 @@ the reference prints it (sorted keys, indented; exit 0 when `ok`, else 1). Check
 against the reference binary for a missing root, a directory without `exograph.toml`,
 an unknown `--repo`, an unfetched repository, a bad flag and a real run: standard
 output, standard error and exit code are the same (`gaps_work/harness/cli_sync.sh`).
+
+## The two mains
+
+| | Built by | `Runner` | `Shutdown` |
+|---|---|---|---|
+| `src/main.rs` | Rattle (`BUILD.bazel`) | `NoRunner` | `NoSignals` |
+| `cargo/main.rs` | cargo: the product | `exo_platform::Programs` | `exo_platform::StopSignals` |
+
+Rattle's std can start no process, and has a `Signals` that Rust's std lacks, so no one
+file can do both. `exo_platform` (`rattle/rust/platform/`, cargo only) holds the parts
+that need more than the dialect, and the second `main` is all that names it. With it
+`init` registers Claude Code and Codex with their own commands, and SIGTERM and SIGINT
+stop an HTTP server as they stop the reference's: `SIGTERM: stopping`, no new requests,
+up to 35 seconds for the calls in flight, exit code 0. What still differs in that stop is
+difference 13 of `../exo_cli/NOTES.md`. cargo compiles `src/main.rs` as
+the test target `rattle_main`, so a change that breaks it fails `cargo test` too.
 
 ## The binaries
 
@@ -56,7 +73,10 @@ their files change. `status` fills `lag_seconds` from what the checks and fetche
 `cargo test -p exograph`: that `exo_tools::Source` satisfies the seam's trait, and
 (`tests/reference.rs`, cargo only, skipped without `<repository>/target/release/exograph`)
 that one stdio session gives the reference's answers line for line, `server.role`
-`indexer` included, with the same first line on standard error. The
+`indexer` included, with the same first line on standard error. `tests/platform.rs`
+(cargo only) runs the program with a `claude` and a `codex` of its own on `PATH` (added,
+there already, failing, not startable), and stops HTTP servers with SIGTERM and SIGINT,
+idle and with a write in flight. The
 seam itself is tested in `exo_cli` (`sync_goes_through_the_seam`), `sync` in
 `exo_tools`.
 

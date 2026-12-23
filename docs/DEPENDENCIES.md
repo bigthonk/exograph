@@ -268,6 +268,27 @@ still holds the shipped packages to the allowlist. The browser itself is downloa
 `npx playwright install chromium-headless-shell` on the machine that runs the suite, and
 is not part of the repository.
 
+### Added on 2026-12-23: signals for the Rattle-dialect rewrite (issue #349)
+
+The rewrite's workspace, `rattle/rust/`, had no dependency until now. The program cargo
+builds from it must stop on SIGTERM and SIGINT as the original does (contract 7.4), and
+Rust's standard library cannot wait for a signal. Its cargo-only crate `exo_platform`
+uses `signal-hook`, the crate on top of the `signal-hook-registry` that tokio already
+brings into the original. `rattle/rust/Cargo.lock` gained six packages: the four below,
+and `windows-sys` and `windows-link` (both MIT OR Apache-2.0 by their manifests), which
+`errno` names for Windows only. The Rattle build uses none of them.
+
+| Crate | Release | Licence | Checked against | Why it is here |
+|---|---|---|---|---|
+| `signal-hook` (no defaults; `iterator`) | 0.4.6 | MIT OR Apache-2.0 | `vorner/signal-hook@0a1de6b932a2` (from the package's `.cargo_vcs_info.json`): `Cargo.toml` `license = "MIT OR Apache-2.0"`, version 0.4.6; `LICENSE-MIT` and `LICENSE-APACHE` | catches SIGTERM and SIGINT behind a safe interface |
+| `signal-hook-registry` | 1.4.9 | MIT OR Apache-2.0 | `vorner/signal-hook@f618adf1da0b` (path `signal-hook-registry`), read the same way | through `signal-hook` |
+| `errno` | 0.3.15 | MIT OR Apache-2.0 | the package's manifest and licence files | through `signal-hook-registry` |
+| `libc` | 0.2.192 | MIT OR Apache-2.0 | the package's manifest and licence files | through the three above |
+
+Installing a signal handler needs `unsafe` inside the dependency; the workspace's
+`forbid(unsafe_code)` is not affected. `cargo deny` was not run on this workspace: CI runs
+it on the root one only.
+
 ## Transitive licences
 
 ### This repository's own lock file, again (measured 2026-12-03, hosted mode)

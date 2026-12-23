@@ -3,7 +3,7 @@
 // and the selected note beside the map. State that is part of the view (vault, note,
 // as_of) lives in the address, so Back restores it.
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { NavigationType, useLocation, useNavigate, useNavigationType } from 'react-router';
 
 import type { ApiError } from '../api/client';
@@ -25,6 +25,7 @@ import { AtlasTree } from './AtlasTree';
 import { ZOOM_STEP } from './camera';
 import { MEMORY_CAP, sourceFor, useAtlasStore } from './data';
 import { asOfDay } from './day';
+import { DecisionFocus } from './DecisionFocus';
 import { noteKey } from './layout';
 import { evidenceOf, supersedesAt } from './links';
 import { NotePanel } from './NotePanel';
@@ -34,6 +35,7 @@ import {
   activeFilterCount,
   buildScene,
   buildWorld,
+  edgeValidOn,
   folderSiblings,
   neighbourhood as neighbourhoodOf,
   NO_FILTERS,
@@ -75,7 +77,17 @@ function useFillHeight() {
   return { ref, height };
 }
 
+const DecisionFixture = lazy(() => import('./DecisionFixture'));
+
 export default function AtlasPage() {
+  const pathname = useLocation().pathname.replace(/\/+$/, '');
+  if (pathname === '/atlas/fixture/map' || pathname === '/atlas/fixture/list') {
+    return <DecisionFixture entry={pathname.endsWith('/map') ? 'map' : 'list'} />;
+  }
+  return <LiveAtlas />;
+}
+
+function LiveAtlas() {
   const session = useReadySession();
   const api = useApi();
   const navigate = useNavigate();
@@ -230,6 +242,7 @@ export default function AtlasPage() {
   const [focusRequest, setFocusRequest] = useState(0);
   const [treeHasFocus, setTreeHasFocus] = useState(false);
   const canvas = useRef<AtlasCanvasHandle>(null);
+  const vaultButton = useRef<HTMLButtonElement>(null);
   const { ref: frameRef, height } = useFillHeight();
 
   // What making room never drops: the vaults on screen and the focused one.
@@ -421,8 +434,11 @@ export default function AtlasPage() {
   const escape = useRef<() => boolean>(() => false);
   useEffect(() => {
     escape.current = () => {
-      if (selectedKey && loc.line !== null) update({ line: null });
-      else if (selectedKey) deselect();
+      if (selectedKey && loc.line !== null) {
+        const panel = document.activeElement?.closest('aside[aria-labelledby="atlas-note-title"]');
+        panel?.querySelector<HTMLElement>('[role="listbox"]')?.focus();
+        update({ line: null });
+      } else if (selectedKey) deselect();
       else if (hood) setHood(null);
       else return false;
       return true;
@@ -516,10 +532,8 @@ export default function AtlasPage() {
     [readData, readLines],
   );
   // The line the address names, once the note's lines show it is one of them.
-  const selectedLine =
-    loc.line !== null && (readLines ?? []).some((l) => l.loc.line_id === loc.line)
-      ? loc.line
-      : null;
+  const decision = shownLines.find(({ line }) => line.loc.line_id === loc.line);
+  const selectedLine = decision?.line.loc.line_id ?? null;
   const selectLine = useCallback(
     (line: string | null, how: 'push' | 'replace') => {
       update({ line }, how);
@@ -557,8 +571,9 @@ export default function AtlasPage() {
   const replacedData = replacedLinks.loading ? undefined : replacedLinks.data;
   const evidenceData = evidenceLinks.loading ? undefined : evidenceLinks.data;
   const supersedes = useMemo(
-    () => (selected ? supersedesAt(scene, selected.key, replacedData?.edges ?? []) : null),
-    [scene, selected, replacedData],
+    () =>
+      selected ? supersedesAt(scene, selected.key, replacedData?.edges ?? [], selectedLine) : null,
+    [scene, selected, replacedData, selectedLine],
   );
   const evidence = useMemo(
     () =>
@@ -571,6 +586,30 @@ export default function AtlasPage() {
     () => [...(supersedes?.edges ?? []), ...(evidence?.edges ?? [])],
     [supersedes, evidence],
   );
+  // A line narrows the spotlight without fitting or laying out the map again.
+  // Keep the explicit neighbourhood (f) intact when the line is cleared.
+  const context = useMemo(() => {
+    if (!decision || !selected) return null;
+    const relations = (scene.edgesByNote.get(selected.key) ?? []).filter(
+      (e) =>
+        e.kind === 'relation' && e.toNote && e.from.key !== e.toNote.key && edgeValidOn(e, asOf),
+    );
+    const keys = new Set([selected.key]);
+    for (const edge of [...relations, ...extraEdges]) {
+      if (
+        !passes(filters, edge.from, focusedVault) ||
+        (edge.toNote && !passes(filters, edge.toNote, focusedVault))
+      )
+        continue;
+      keys.add(edge.from.key);
+      if (edge.toNote) keys.add(edge.toNote.key);
+    }
+    const replaced = replacedCount(decision.line, lineDay ?? undefined, {
+      raw: decision.raw,
+      startOf,
+    });
+    return { relations, keys, replaced };
+  }, [decision, selected, scene, asOf, filters, focusedVault, extraEdges, lineDay, startOf]);
   const lineMarks = useMemo(() => {
     if (!selected || view.lod !== 3) return null;
     if (!readLines || !readData) return null;
@@ -801,6 +840,7 @@ export default function AtlasPage() {
       actions={
         <div className="flex items-center gap-2">
           <button
+            ref={vaultButton}
             type="button"
             aria-expanded={panelOpen}
             aria-controls="atlas-side-panel"
@@ -866,7 +906,7 @@ export default function AtlasPage() {
               selected={selected ? selected.key : null}
               focusedVault={focusedVault}
               completeVaults={completeVaults}
-              neighbourhood={hood}
+              neighbourhood={hood ?? context?.keys ?? null}
               filters={filters}
               asOf={asOf}
               treeFocus={treeFocus}
@@ -955,6 +995,7 @@ export default function AtlasPage() {
           {selected ? (
             <NotePanel
               note={selected}
+              lineFocused={decision !== undefined}
               asOf={asOf}
               canWrite={canWriteVault}
               relations={relationsOf(scene, selected.key)}
@@ -976,17 +1017,6 @@ export default function AtlasPage() {
                 deselect();
               }}
             >
-              <Replacements
-                items={supersedes?.items ?? []}
-                more={replacedData?.more ?? false}
-                error={replacedLinks.error}
-                onSelectNote={(key) => {
-                  select(key);
-                  canvas.current?.revealNote(key);
-                }}
-                onOpenNote={openNote}
-                onRetry={replacedLinks.reload}
-              />
               <LineList
                 title={selected.note.title}
                 lines={shownLines}
@@ -999,6 +1029,54 @@ export default function AtlasPage() {
                 onSelect={selectLine}
                 onRetry={read.reload}
               />
+              <p role="status" aria-label="Line selection" aria-live="polite" className="sr-only">
+                {context &&
+                  (context.replaced > 0
+                    ? `Decision details below. ${context.replaced} ${context.replaced === 1 ? 'replacement' : 'replacements'}.`
+                    : 'Decision details below.')}
+              </p>
+              {decision && context ? (
+                <DecisionFocus
+                  key={`${selected.key}:${selectedLine ?? ''}`}
+                  selection={decision}
+                  startOf={startOf}
+                  lineDay={lineDay}
+                  lines={shownLines}
+                  asOf={asOf}
+                  relations={context.relations}
+                  onSelectNote={(key) => {
+                    select(key);
+                    canvas.current?.revealNote(key);
+                  }}
+                  // Graph relations can span vaults (src/mcp/api/graph.rs). Distinguish
+                  // incomplete coverage here from other vaults still off screen.
+                  partial={
+                    !completeVaults.has(selected.note.vault)
+                      ? 'vault'
+                      : overview?.vaults.some((v) => v.notes > 0 && !completeVaults.has(v.id))
+                        ? 'other-vaults'
+                        : undefined
+                  }
+                  onOverview={() => {
+                    setHood(null);
+                    update({ note: null, line: null });
+                    if (!panelOpen && vaultButton.current?.offsetWidth) vaultButton.current.focus();
+                    else {
+                      const branch = [
+                        ...pathTo(selected.note.vault, selected.folder),
+                        noteRowId(selected.key),
+                      ];
+                      const target = branch
+                        .reverse()
+                        .find((id) => rows.some((row) => row.id === id));
+                      if (target) {
+                        setFocusId(target);
+                        setFocusRequest((n) => n + 1);
+                      } else vaultButton.current?.focus();
+                    }
+                  }}
+                />
+              ) : null}
               {evidence ? (
                 <HadRead
                   items={evidence.items}
@@ -1014,6 +1092,17 @@ export default function AtlasPage() {
                   onRetry={evidenceLinks.reload}
                 />
               ) : null}
+              <Replacements
+                items={supersedes?.items ?? []}
+                more={replacedData?.more ?? false}
+                error={replacedLinks.error}
+                onSelectNote={(key) => {
+                  select(key);
+                  canvas.current?.revealNote(key);
+                }}
+                onOpenNote={openNote}
+                onRetry={replacedLinks.reload}
+              />
             </NotePanel>
           ) : null}
         </div>

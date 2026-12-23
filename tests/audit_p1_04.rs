@@ -301,7 +301,7 @@ fn stdio_sigterm_and_sigint_when_idle_end_the_process_and_free_the_locks() {
 /// to a request received before EOF is written whole before the process exits, or the
 /// process does not report success.
 #[test]
-#[ignore = "audit P1 finding P1-04-3, documented and not fixed: rmcp writes answers for a fixed 5 s after stdin EOF; contract 7.4 and the README tell clients to keep reading"]
+#[ignore = "audit P1 finding P1-04-3, documented and not fixed: rmcp writes answers for a fixed 5 s after stdin EOF; contract 7.4 and docs/GUIDE.md tell clients to keep reading"]
 fn stdio_eof_with_a_slow_reader_still_gets_whole_answers() {
     let (_tmp, root) = new_root("");
     let vault = root.join("vaults/person/alex");
