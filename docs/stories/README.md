@@ -35,7 +35,8 @@ words in Alice’s mouth.
 From the repository root with Git, Python 3.9+ and the pinned Rust toolchain,
 build the original Rust program. The replay command is in this source
 checkout and absent from the v0.1.0 release. The demo uses a temporary
-root and needs no model or account.
+root and needs no model or account. Both examples below use the same
+binary built under `target/cargo`.
 
 ```sh
 cargo build --locked --target-dir target/cargo

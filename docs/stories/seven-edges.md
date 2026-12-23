@@ -3,26 +3,28 @@
 *Builder notes for [the Rattle article](rattle.md) · Draft for owner review*
 
 Use a full Exograph clone containing the
-[graph example](https://github.com/bigthonk/exograph/tree/6bcee0ffe04b2d771a7d8c995c89e587a8c49ba7/rattle/examples/graph-proof)
+[graph example as tested](https://github.com/bigthonk/exograph/tree/283dd4c9a873cd6c1f512c0ab0315f929b54f5a9/rattle/examples/graph-proof)
 and its pinned base, [`503fe14b3`](https://github.com/bigthonk/exograph/tree/503fe14b301b7fe91df2e027bd8007d42bdcda8f).
 The native build needs x86-64 Linux with AVX2, Bazelisk (Bazel 9.3.1)
 and a [bootstrapped compiler](../../rattle/TOOLCHAIN.md) from
 [Rattle `3237c1496`](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56).
-From the Exograph root, set `RATTLE_CHECKOUT` to the checkout containing
-both `antt/` and `rattle/`. Stay on the revision with the script.
+Allow 16 GiB of memory for proofs and 32 GiB for a fresh bootstrap.
+From the Exograph root, set `RATTLE_CHECKOUT` to the clean compiler checkout
+containing both `antt/` and `rattle/`. Stay on the revision with the script.
 
 ```sh
 bash rattle/examples/graph-proof/reproduce.sh "$RATTLE_CHECKOUT"
 ```
 
-The script checks the compiler checkout revision, creates a temporary
+The script checks the checkout revision and tracked changes, creates a temporary
 worktree and builds `//rt/crates/exo_graph:exo_graph_rt` three times.
 It removes the worktree and its private Bazel output on exit.
+The run below used a shared disk cache and two Bazel jobs.
 
 | Decoder | Observed on the builder |
 | --- | --- |
 | Clean | Build passed. |
-| With the three-line rejection | Build failed at `goal returns-then-n_edges-eq7-clause-complete, line 395`. |
+| With the three-line rejection | Bazel exited 1 at `goal returns-then-n_edges-eq7-clause-complete, line 395`. |
 | Patch reversed | Build passed again. |
 
 A missing compiler, a failed download or a syntax error does **not**
@@ -49,9 +51,10 @@ establishes that equal defining arrays determine the rest of the graph.
 ## Owner review
 
 Before publishing in the first person, rerun the example and confirm
-the wording against the [memory guarantees](https://github.com/bigthonk/exograph/pull/528).
+the wording against the [table of memory guarantees](https://github.com/bigthonk/exograph/blob/3ae795bfe6be4694cd0e89d692dff12ed1e2fbc5/rattle/assurance/README.md).
 The graph source at the script’s base matches the article’s
 [`49129306a` snapshot](https://github.com/bigthonk/exograph/tree/49129306ac77f2f51ff7157567289a31d88d95c6).
-The proof relies on the [compiler, proof assistant and specifications](../../rattle/COMPARISON.md#the-three-at-a-glance).
-It cannot say whether the linker chose the right edges. The
+The [comparison table](../../rattle/COMPARISON.md#the-three-at-a-glance)
+lists the compiler, proof assistant and specifications under “What stays trusted”.
+The codec proof cannot say whether the linker chose the right edges. The
 [fictional handoff](README.md) exercises a separate Cargo build.

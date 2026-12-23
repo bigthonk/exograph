@@ -60,11 +60,13 @@ Suppose I ask for Alice’s notes. “Every note I got was mine to read”
 and “I got every note I was allowed to read” sound almost the same until
 I get an empty list.
 
-At the [revision I checked](seven-edges.md), the native
+At [Exograph `49129306a`](https://github.com/bigthonk/exograph/tree/49129306ac77f2f51ff7157567289a31d88d95c6), the native
 [visibility gate](https://github.com/bigthonk/exograph/blob/49129306ac77f2f51ff7157567289a31d88d95c6/rattle/rt/crates/exo_notes_gate/src/gate.rt#L461-L478)
 promises that each note returned by `Gate::notes` belongs to the requested
 vault and [the caller may read that vault](https://github.com/bigthonk/exograph/blob/49129306ac77f2f51ff7157567289a31d88d95c6/rattle/rt/crates/exo_notes_gate/specs/Lib.antt#L86-L103).
-The gate relies on the caller’s read list and a sealed index.
+The gate reads a sealed index and checks visibility against the caller’s
+read list. It [rechecks each row reference it follows](https://github.com/bigthonk/exograph/blob/49129306ac77f2f51ff7157567289a31d88d95c6/rattle/rt/crates/exo_notes_gate/NOTES.md#open-goals-and-what-is-not-claimed)
+for bounds and vault membership.
 **That clause leaves room for omissions.**
 [Tests compare the listing with the Rust twin](https://github.com/bigthonk/exograph/blob/49129306ac77f2f51ff7157567289a31d88d95c6/rattle/rt/crates/exo_notes_gate/src/tests.rt#L547),
 while [the contract makes no claim of completeness](https://github.com/bigthonk/exograph/blob/49129306ac77f2f51ff7157567289a31d88d95c6/rattle/rt/crates/exo_notes_gate/NOTES.md#open-goals-and-what-is-not-claimed).
