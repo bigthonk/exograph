@@ -22,6 +22,10 @@
 //! - [`poll`], the server's check of the remotes every `[fetch] poll_seconds`: it lists
 //!   each remote's tracked refs (`ls-refs`, the reference's `git ls-remote`), records
 //!   what it saw, and says which repositories are behind and should be synced.
+//!
+//! Neither writes where the root is: a failure's message goes into the record with
+//! `<root>` for the root's directory ([`forget_place`]), because `status` shows it
+//! later, when the root may be somewhere else.
 
 use std::path::Path;
 
@@ -350,9 +354,31 @@ pub fn record_sync(root_dir: &Path, url: &str, done: &RepoSync, asked_at: Option
         }
     }
     state.keep_heads(&heads);
+    forget_place(root_dir, &mut state);
     if state != before {
         let _ = write(root_dir, &done.repo_id, &state);
     }
+}
+
+/// Takes the root's place on this machine out of the failure `state` holds: its
+/// message says `<root>` for each text the directory is known by now
+/// (`exo_cli::tools::root_texts`), as a tool's error does. Both writers call it on
+/// the record they are about to write, so a record that an earlier build wrote with
+/// such a text loses it at the next sync or failed poll.
+///
+/// `status` shows the message to callers who are not told where the root is, and it
+/// takes the same texts out again ([`shown_message`]). That alone is not enough: the
+/// record outlives a move of the root, and the texts of the day it is shown are then
+/// not the ones in it.
+pub fn forget_place(root_dir: &Path, state: &mut RemoteState) {
+    let said = match &state.error {
+        Some((since, message)) => {
+            let roots = exo_cli::tools::root_texts(root_dir);
+            Some((*since, exo_cli::tools::without_root(message, &roots)))
+        }
+        None => None,
+    };
+    state.error = said;
 }
 
 /// `lag_seconds` of an indexed ref (the reference's `status::lag_seconds`): `None`
@@ -384,7 +410,10 @@ pub const SYNC_ERROR_MAX_CHARS: usize = 500;
 /// place on this machine (`roots`, `exo_cli::tools::root_texts`) it says `<root>`, as a
 /// tool's error does; then at most [`SYNC_ERROR_MAX_CHARS`] characters of it, with a
 /// space for each control character and line separator. The record holds one line
-/// ([`RemoteState::fail`]), but a file can be written by anything.
+/// ([`RemoteState::fail`]) without the root's place ([`forget_place`]), but a file can
+/// be written by anything, and by a build that kept the place. Of such a record only
+/// the texts the root is known by now are taken out: one written before the root was
+/// moved still names the old place, until the next sync or failed poll rewrites it.
 pub fn shown_message(message: &str, roots: &[String]) -> String {
     let said = exo_cli::tools::without_root(message, roots);
     let mut out = String::new();
@@ -600,6 +629,7 @@ pub fn poll<L: Lister>(root_dir: &Path, config: &Config, _lease: &Lease, skip: &
                 // the same record still.
                 let mut state = read(root_dir, &repo.id).of_url(&repo.url);
                 state.fail(now, &message);
+                forget_place(root_dir, &mut state);
                 let _ = write(root_dir, &repo.id, &state);
                 polled.failed.push((repo.id.clone(), message));
             }

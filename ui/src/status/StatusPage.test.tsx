@@ -12,7 +12,11 @@ const WHY =
   'git: git ls-remote failed (exit status: 128): authentication failed (check Git credentials)';
 const SINCE = '2026-12-23T19:04:11Z';
 
-/** The rows of the Repositories table for a `status` that lists `repos`, by ref. */
+/**
+ * The rows of the Repositories table for a `status` that lists `repos`, each under its
+ * repository and ref (`acme/pay main`): two repositories may track a ref of one name.
+ * The page keeps the order the server sent.
+ */
 async function rows(repos: RepoStatus[]): Promise<Map<string, HTMLElement>> {
   const status = { ...STATUS, totals: { ...STATUS.totals, repos: repos.length }, repos };
   const router = createMemoryRouter(ROUTES, { initialEntries: ['/status'] });
@@ -24,11 +28,18 @@ async function rows(repos: RepoStatus[]): Promise<Map<string, HTMLElement>> {
     </ThemeProvider>,
   );
   const table = await screen.findByRole('table');
+  const shown = within(table).getAllByRole('row').slice(1);
+  expect(shown).toHaveLength(repos.length);
   const found = new Map<string, HTMLElement>();
-  for (const row of within(table).getAllByRole('row').slice(1)) {
+  repos.forEach((repo, at) => {
+    const row = shown[at];
+    if (!row) throw new Error('no row');
     const cells = within(row).getAllByRole('cell');
-    found.set(cells[1]?.textContent ?? '', row);
-  }
+    expect(within(row).getByText(repo.repo)).toBeInTheDocument();
+    expect(cells[1]).toHaveTextContent(repo.ref);
+    expect(cells[1]?.textContent).toBe(repo.ref);
+    found.set(`${repo.repo} ${repo.ref}`, row);
+  });
   expect(found.size).toBe(repos.length);
   return found;
 }
@@ -47,9 +58,9 @@ describe('the Repositories table of the Status page', () => {
       { repo: 'acme/pay', ref: 'main', indexed: 'a'.repeat(40), lag_seconds: 0 },
       { repo: 'acme/web', ref: 'trunk', indexed: 'b'.repeat(40), lag_seconds: 1500 },
     ]);
-    expect(freshness(found.get('HEAD'))).toHaveTextContent(/^not checked yet$/);
-    expect(freshness(found.get('main'))).toHaveTextContent(/^up to date$/);
-    expect(freshness(found.get('trunk'))).toHaveTextContent(/^25 min behind$/);
+    expect(freshness(found.get('acme/new HEAD'))).toHaveTextContent(/^not checked yet$/);
+    expect(freshness(found.get('acme/pay main'))).toHaveTextContent(/^up to date$/);
+    expect(freshness(found.get('acme/web trunk'))).toHaveTextContent(/^25 min behind$/);
     for (const row of found.values()) {
       expect(freshness(row)).toHaveClass('text-fg-muted');
       expect(freshness(row)).not.toHaveClass('text-warning');
@@ -65,9 +76,10 @@ describe('the Repositories table of the Status page', () => {
         lag_seconds: null,
         sync_error: { message: WHY, since: SINCE },
       },
-      { repo: 'acme/pay', ref: 'main', indexed: 'a'.repeat(40), lag_seconds: 0 },
+      // Another repository that tracks a ref of the same name, and works.
+      { repo: 'acme/pay', ref: 'HEAD', indexed: 'a'.repeat(40), lag_seconds: 0 },
     ]);
-    const failing = found.get('HEAD');
+    const failing = found.get('github.com/acme/no-such-repo HEAD');
     if (!failing) throw new Error('no row');
     // In words, and in the warning colour; never "not checked yet".
     expect(freshness(failing)).toHaveTextContent(/^sync failing$/);
@@ -81,8 +93,10 @@ describe('the Repositories table of the Status page', () => {
     expect(since).toHaveAttribute('datetime', SINCE);
     expect(since.parentElement).toHaveTextContent(/^Failing since /);
     // The row under it is as it was.
-    expect(freshness(found.get('main'))).toHaveTextContent(/^up to date$/);
-    expect(freshness(found.get('main'))).toHaveClass('text-fg-muted');
+    const working = found.get('acme/pay HEAD');
+    expect(freshness(working)).toHaveTextContent(/^up to date$/);
+    expect(freshness(working)).toHaveClass('text-fg-muted');
+    expect(working).not.toHaveTextContent('Failing since');
     expect(screen.getAllByText(/Failing since/)).toHaveLength(1);
   });
 
@@ -111,17 +125,17 @@ describe('the Repositories table of the Status page', () => {
         sync_error: { ...error, message: 'other' },
       },
     ]);
-    for (const ref of ['main', 'dev', 'later', 'trunk']) {
-      // Not "25 min behind": the lag only counts the time since the failure.
-      expect(freshness(found.get(ref))).toHaveTextContent(/^sync failing$/);
-      expect(freshness(found.get(ref))).toHaveClass('text-warning');
+    for (const row of ['acme/pay main', 'acme/pay dev', 'acme/pay later', 'acme/web trunk']) {
+      // Not "25 min behind": a repository that fails says so, whatever its lag is.
+      expect(freshness(found.get(row))).toHaveTextContent(/^sync failing$/);
+      expect(freshness(found.get(row))).toHaveClass('text-warning');
     }
     expect(screen.getAllByText('git: HTTP 503: unavailable')).toHaveLength(1);
-    const first = found.get('main');
+    const first = found.get('acme/pay main');
     if (!first) throw new Error('no row');
     expect(within(first).getByText('git: HTTP 503: unavailable')).toBeInTheDocument();
     // The next repository says its own.
-    const other = found.get('trunk');
+    const other = found.get('acme/web trunk');
     if (!other) throw new Error('no row');
     expect(within(other).getByText('other')).toBeInTheDocument();
     expect(screen.getAllByText(/Failing since/)).toHaveLength(2);
@@ -136,7 +150,7 @@ describe('the Repositories table of the Status page', () => {
         sync_error: { message: '', since: 'soon' },
       },
     ]);
-    const row = found.get('main');
+    const row = found.get('acme/pay main');
     if (!row) throw new Error('no row');
     expect(freshness(row)).toHaveTextContent(/^sync failing$/);
     const since = within(row).getByText('soon');

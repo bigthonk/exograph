@@ -64,8 +64,9 @@ function VaultChips({ vaults, empty }: { vaults: readonly string[]; empty: strin
 
 /**
  * How current a ref is. A repository whose last sync failed says so whatever its lag
- * is: the lag of such a ref only counts the time since the failure, and a ref that was
- * never indexed has none. "Not checked yet" is a remote nobody has asked.
+ * is: the lag of an indexed ref is then at least the time since the failure (longer
+ * if the ref was behind before), and a ref that was never indexed has none. "Not
+ * checked yet" is a ref with no lag and no failure on record.
  */
 function lag(repo: RepoStatus): string {
   if (repo.sync_error) return 'sync failing';

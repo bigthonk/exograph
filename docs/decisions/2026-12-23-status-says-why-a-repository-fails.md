@@ -31,15 +31,25 @@ decision note).
    is left out when the config is in force.
 2. **At either verbosity.** A repository that fails is behind, so `concise` lists it, and
    the reason is what the reader of that list needs.
-3. **`lag_seconds` keeps its values.** An indexed ref of a failing repository has a lag of
-   at least the time since the failure, as before. A ref that was never indexed has
-   `null`, as before: with `sync_error` beside it, it is a ref whose remote was asked and
-   did not answer, and without, one that was not asked yet.
+3. **`lag_seconds` keeps its values and its meaning.** An indexed ref of a failing
+   repository has a lag of at least the time since the failure, as before. A ref that was
+   never indexed has `null`, as before. The member is the repository's and says nothing
+   of one ref: `null` beside it is still a ref whose freshness is not known, and `null`
+   without it can be a ref of a remote that answered (one the remote does not have, or
+   one indexed from a mirror nobody asked). The Status page reads the pair the same
+   way: "sync failing" when the repository has a failure on record, and "not checked
+   yet" for a ref with no lag and no failure.
 4. **`message` is the record's line, cut for a reader.** At most 500 characters, as
    `server.config_error`; `<root>` where it named the root's directory, as a tool's error
-   says; a space for a control character. Nothing else is done to it, and nothing needs
-   to be: the writers keep secrets out of that line already, because `exograph sync`
-   prints it and the server logs it. The program cargo builds gives a fixed reason for a
+   says; a space for a control character. The directory is taken out twice. The writers
+   of the record (`record_sync`, `poll`) put `<root>` for it before they write, because
+   the record outlives a move of the root; what they return and log is the message as it
+   was. `status` takes out the texts the root is known by when it answers, for a record
+   that something else wrote. One case is left: a record that a build before this one
+   wrote with the place in it, in a root that was moved before the next sync or failed
+   poll rewrote the record, names the old place until then. Nothing else is done to the
+   line, and nothing needs to be: the writers keep secrets out of it already, because
+   `exograph sync` prints it and the server logs it. The program cargo builds gives a fixed reason for a
    failed git command and none of git's or a credential helper's own output; the built-in
    transport writes a URL without its user and password. A message of the built-in
    transport can quote what a remote answered (an HTTP status line, a protocol error).
@@ -65,12 +75,22 @@ decision note).
    it answers, and every `status` answer that lists the fixture's repository without a
    mirror is marked with the difference `exo_tools/13`.
 
+10. **The cap of an answer applies as to any other** (contract 3.2). A message is up to
+    500 characters, so up to 2000 bytes an entry, and the member is on every entry: a few
+    hundred failing refs with long messages fill the 256 KiB an answer holds, where the
+    same list without the member did not. The `repos` list then loses entries from its
+    end and the answer says `cut`; the entries that stay keep the member whole, the
+    totals still count every repository, and `repo` narrows the list. The member is not
+    given once per repository instead, because each entry is read on its own (1), and
+    the messages of real failures are a line of a hundred bytes or so.
+
 The tool file `docs/contract/tools-v2.json`, which describes arguments, does not change.
 
 ## Where to change it
 
 `remote::sync_error` and `remote::shown_message` in
-`rattle/rust/crates/exo_tools/src/remote.rs` make the member, and `status.rs` beside it
-puts it on the entries; the native twin is
-`rattle/rt/crates/exo_tools/src/tools/status/remote.rt` and `tools/status.rt`. The page is
+`rattle/rust/crates/exo_tools/src/remote.rs` make the member, `remote::forget_place`
+keeps the root's place out of the record, and `status.rs` beside it puts the member on
+the entries; the native twin is `rattle/rt/crates/exo_tools/src/tools/status/remote.rt`,
+`tools/status.rt` and, for the record, `indexing/remote.rt`. The page is
 `ui/src/status/StatusPage.tsx`.

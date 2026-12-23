@@ -694,6 +694,14 @@ paths aside):
   **`a_sync_is_recorded_as_the_twin_records_it`**,
   **`names_and_listings_are_the_twins`**, **`the_state_file_is_written_as_the_twin_writes_it`**:
   the remote file, what a remote is asked, and the texts.
+- **`a_failure_is_recorded_without_the_roots_place_as_the_twin_records_it`**: a sync
+  and a poll that fail with a message naming the root, by the text it was given and
+  by the one the file system resolves it to, record `<root>` there in both builds
+  (`forget_place`, issue #555), while the poll's caller is told the message as it
+  was; and a record that has the place in it loses it at the next sync, whose own
+  outcome leaves the failure where it was. The `error` lines of the two roots are
+  the same. Planted one at a time, each failed it: `record_sync`, and then `poll`,
+  taking another directory's place out.
 - **`a_sync_of_another_url_is_recorded_as_the_twin_records_it`** and
   **`a_poll_of_a_record_of_another_url_or_of_none_is_the_twins`**: the `source` line.
   Nine syncs from two URLs in turn: the record says the digest of the URL (never the
@@ -1246,7 +1254,9 @@ The twin's clock and remote file came first, as their own modules:
   `encode`, and what it says of a failure the record holds: `shown_message` (the
   message without the root's place, cut at `SYNC_ERROR_MAX_CHARS`, a space for a
   control character) and `sync_error` (the member). Only `read` is IO. The writers (`record_sync`, `poll`) belong to the
-  indexer and are in `indexing/remote.rt`. The path is the twin's
+  indexer and are in `indexing/remote.rt`; they write a failure's message with
+  `<root>` for the root's directory (`forget_place`), since the record outlives a
+  move of the root and `shown_message` knows only the texts of its own day. The path is the twin's
   `store::repo_dir(root, id).join("remote")`, written out here.
 
 Differential tests (`src/tools/note_append/differential.rt`,
@@ -1301,7 +1311,16 @@ The tools themselves are compared end to end, through the native seam
   compared with the twin's text by text. Planted one at a time, each failed it: the
   member under another name on the entry of a ref that is not indexed (which
   `a_stdio_session_follows_the_config_as_the_twins_does` caught as well), and a
-  message cut one character late. Its vault has two notes with lines that are
+  message cut one character late.
+  `status_of_a_failing_repository_is_the_twins_on_every_entry_and_at_the_cap`, on a
+  root of its own, gives the repository with two indexed heads a failure and a third
+  ref that is not indexed: all three entries have the member in every answer that
+  lists the repository, at both verbosities. Then 400 refs that are not indexed, of a
+  repository whose record holds a message as long as is shown, fill the answer past
+  the cap: as a session serves it (`exo_cli_rt::tools::served`; the twin's
+  `Tools::run` cuts by itself) both give the same text, in which the `repos` list
+  lost entries from its end, every entry that stays has the member whole, and one
+  entry more would not have fit. Its vault has two notes with lines that are
   defects and five `code://` anchors, of which one is unchanged at the head of a mirror
   the test writes object by object; an oversize note, unreadable ones, and author
   records that are not records. Each count of the vault block is thus a number no other

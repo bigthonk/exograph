@@ -868,7 +868,7 @@ export type RepoStatus = {
   indexed?: Oid;
   /** 0 when up to date; null before the first remote check. */
   lag_seconds: number | null;
-  /** Why the repository's last clone, fetch, remote check or index pass failed, and when the first failure of that run was seen (contract 7.8 row 106). Left out when the last try worked. */
+  /** Why the repository's last clone, fetch, remote check or index pass failed, and when the first failure of that run was seen (contract 7.8 row 106). Left out when no failure is on record. */
   sync_error?: {
     message: string;
     since: string;

@@ -1436,6 +1436,145 @@ fn status_says_why_a_repository_fails_and_since_when() {
     assert_eq!(failure(entries(r#"{}"#).iter().find(|entry| entry.get("repo").and_then(Value::as_str) == Some(TINY)).unwrap()), said(8_000, ""));
 }
 
+/// The record of a failure does not say where the root is: both writers put `<root>`
+/// for the directory, so `status` of a root that was moved since does not name the place
+/// it was at. A record that still has the place, as a build before this wrote it, loses
+/// it at the next sync, and until then names it.
+#[test]
+fn a_recorded_failure_does_not_say_where_the_root_is() {
+    const TINY_URL: &str = "https://example.test/acme/tiny.git";
+    let (mut root, config) = synced("sync-error-place");
+    let lease = store::Lease::try_acquire(&root.dir).unwrap().unwrap();
+    let given = root.dir.display().to_string();
+    let resolved = std::fs::canonicalize(&root.dir).unwrap().display().to_string();
+    let recorded = |dir: &std::path::Path| crate::remote::read(dir, TINY).error;
+    let file = |dir: &std::path::Path| std::fs::read_to_string(store::repo_dir(dir, TINY).join("remote")).unwrap();
+    let synced = |error: Option<String>, now: i64| {
+        let done = crate::sync::RepoSync { repo_id: TINY.to_string(), error, ..Default::default() };
+        crate::remote::record_sync(&root.dir, TINY_URL, &done, None, now);
+    };
+
+    // A sync that failed, by either text the root is known by.
+    for (now, place) in [(2_000, given.as_str()), (3_000, resolved.as_str())] {
+        synced(Some(format!("write {place}/mirrors/x: no space\nmore")), now);
+        assert_eq!(recorded(&root.dir), Some((2_000, "write <root>/mirrors/x: no space".to_string())));
+        assert!(!file(&root.dir).contains(place), "{}", file(&root.dir));
+    }
+    // A poll that failed. Its caller, who logs it, is told the message as it was.
+    let asked = format!("read {given}/mirrors/example.test/acme/tiny.git: denied");
+    let mut remote = FakeRemote { answer: Err(asked.clone()), asked: Vec::new() };
+    let polled = crate::remote::poll(&root.dir, &config, &lease, &[], &mut remote);
+    assert_eq!(polled.failed, vec![(TINY.to_string(), asked)]);
+    assert_eq!(recorded(&root.dir), Some((2_000, "read <root>/mirrors/example.test/acme/tiny.git: denied".to_string())));
+    assert!(!file(&root.dir).contains(&given), "{}", file(&root.dir));
+    drop(lease);
+
+    // The root is moved: `status` there says the failure and not the old place.
+    let old = root.dir.clone();
+    let moved = old.with_file_name(format!("{}-moved", old.file_name().unwrap().to_string_lossy()));
+    let _ = std::fs::remove_dir_all(&moved);
+    std::fs::rename(&old, &moved).unwrap();
+    root.dir = moved.clone();
+    let shown = |root: &TestRoot| {
+        let answer = status_of(root, r#"{"repo":["example.test/acme/tiny"]}"#);
+        exo_json::to_string(&answer)
+    };
+    let text = shown(&root);
+    assert!(text.contains(r#""sync_error":{"message":"read <root>/mirrors/example.test/acme/tiny.git: denied","since":"1970-01-01T00:33:20Z"}"#), "{text}");
+    assert!(!text.contains(&given) && !text.contains(&resolved), "{text}");
+
+    // A record that has a place in it, written when the root was there: `status` takes
+    // out the place the root is at now and no other, so the old one shows until the
+    // next sync, which takes the place of its own day out of whatever it writes.
+    let now_at = moved.display().to_string();
+    for (place, since, says) in [(now_at.as_str(), 2_400, "open <root>/index/x: denied"), (given.as_str(), 2_500, "")] {
+        let mut state = crate::remote::read(&moved, TINY);
+        state.error = Some((since, format!("open {place}/index/x: denied")));
+        crate::remote::write(&moved, TINY, &state).unwrap();
+        assert!(file(&moved).contains(place));
+        let text = shown(&root);
+        if says.is_empty() {
+            assert!(text.contains(&format!("open {place}/index/x: denied")), "{text}");
+        } else {
+            assert!(text.contains(&format!(r#""message":"{says}""#)) && !text.contains(place), "{text}");
+        }
+        // Neither fetched nor failed: the sync says nothing of the remote, and the
+        // failure stays, without the place of the day.
+        let done = crate::sync::RepoSync { repo_id: TINY.to_string(), ..Default::default() };
+        crate::remote::record_sync(&moved, TINY_URL, &done, None, 4_000);
+        let kept = recorded(&moved).unwrap();
+        assert_eq!(kept.0, since);
+        assert_eq!(kept.1.contains(now_at.as_str()), false, "{kept:?}");
+        if !says.is_empty() {
+            assert_eq!(kept.1, says);
+        }
+    }
+    let _ = std::fs::remove_dir_all(&moved);
+}
+
+/// A `status` answer that the failures fill past the cap of an answer is cut as any
+/// other (contract 3.2): the `repos` list loses entries from its end and the answer
+/// says `cut`. An entry that stays has its `sync_error` whole, and the totals still
+/// count every repository.
+#[test]
+fn a_status_answer_over_the_cap_loses_entries_and_keeps_each_failure_whole() {
+    const ABSENT: &str = "example.test/acme/absent";
+    const REFS: usize = 400;
+    let (root, _) = synced("sync-error-cap");
+    // Many refs that are configured and not indexed, of a repository whose clone failed
+    // with as long a message as `status` shows: about a kilobyte an entry.
+    let mut refs = String::new();
+    for i in 0..REFS {
+        refs.push_str(&format!("\"r{i:03}\", "));
+    }
+    let table = "id  = \"example.test/acme/absent\"\n";
+    let wide = testkit::CONFIG.replace(table, &format!("{table}refs = [{refs}]\n"));
+    assert_ne!(wide, testkit::CONFIG);
+    std::fs::write(root.dir.join("exograph.toml"), &wide).unwrap();
+    let failing = crate::remote::RemoteState { refs: Vec::new(), error: Some((2_000, "é".repeat(600))), source: None };
+    crate::remote::write(&root.dir, ABSENT, &failing).unwrap();
+    let whole = format!(r#""sync_error":{{"message":"{}","since":"1970-01-01T00:33:20Z"}}"#, "é".repeat(500));
+    let of_absent = r#""repo":"example.test/acme/absent""#;
+
+    // As the tools answer and as a session serves it (each cuts; a cut answer fits and
+    // is not cut again), at either verbosity and narrowed to the repository.
+    let mut sizes = Vec::new();
+    for args in [r#"{}"#, r#"{"verbosity":"detailed"}"#, r#"{"repo":["example.test/acme/absent"]}"#] {
+        let served = ask(&root, "status", args).unwrap();
+        assert_eq!(exo_json::to_string(&served), exo_json::to_string(&status_of(&root, args)), "{args}");
+        let text = exo_json::to_string(&served);
+        assert!(text.len() <= exo_cli::fit::ANSWER_MAX_BYTES, "{args}: {}", text.len());
+        // The answer itself says that it was cut.
+        assert!(served.get("cut").is_some() && text.contains(r#""cut":true,"#), "{args}: {}", &text[..120]);
+        let entries = served.get("repos").and_then(Value::as_array).unwrap();
+        let kept = entries.len();
+        assert!(kept > 150 && kept < REFS, "{args}: {kept}");
+        // The first entries, in the order of the config, each with the whole member.
+        for (at, entry) in entries.iter().enumerate() {
+            assert_eq!(entry.get("ref").and_then(Value::as_str), Some(format!("r{at:03}").as_str()), "{args}");
+            assert_eq!(entry.get("repo").and_then(Value::as_str), Some(ABSENT), "{args}");
+        }
+        assert_eq!((text.matches(&whole).count(), text.matches("\"sync_error\"").count()), (kept, kept), "{args}");
+        // No string was shortened to make room: only the list was.
+        assert_eq!(text.matches("\"cut\"").count(), 1, "{args}");
+        assert_eq!(served.pointer("/totals/repos").and_then(Value::as_u64), Some(2), "{args}");
+        assert_eq!(served.pointer("/totals/behind").and_then(Value::as_u64), Some(1), "{args}");
+        sizes.push(text.len());
+    }
+    // What was cut was a list about to pass the cap: one entry more would not fit.
+    let entry = whole.len() + r#"{"lag_seconds":null,"ref":"r000","repo":"example.test/acme/absent",},"#.len();
+    for size in sizes {
+        assert!(size + entry > exo_cli::fit::ANSWER_MAX_BYTES, "{size} {entry}");
+    }
+
+    // Without the failure the same list is served whole: it is the member that fills
+    // the cap.
+    std::fs::remove_file(store::repo_dir(&root.dir, ABSENT).join("remote")).unwrap();
+    let served = exo_json::to_string(&ask(&root, "status", r#"{}"#).unwrap());
+    assert_eq!(served.matches(of_absent).count(), REFS);
+    assert!(!served.contains("\"cut\"") && !served.contains("sync_error"), "{}", &served[..200]);
+}
+
 #[test]
 fn sync_is_refused_while_another_process_holds_the_lease() {
     let root = testkit::root("leased");

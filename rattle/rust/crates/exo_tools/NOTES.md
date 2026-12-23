@@ -505,6 +505,18 @@ passes in, `Source::new().with_vault_git(git)`; cargo's `exograph` passes
    machine and a space for a control character (`remote::shown_message`). The
    writers already keep URLs' passwords and a git helper's output out of that line
    (1, `exo_smart::redact`), since the sync report and the log show it too.
+   - The record itself no longer says where the root is: `record_sync` and `poll`
+     write the message with `<root>` for the directory (`remote::forget_place`),
+     and what they return and log is the message as it was. The record outlives a
+     move of the root, and `status` can only take out the texts the root is known by
+     on the day it answers. A record that has a place in it (a build before this
+     wrote it) is rewritten without it at the next sync or failed poll; until then,
+     if the root was moved in between, `status` names the old place.
+   - The member can fill an answer: 500 characters are up to 2000 bytes an entry. An
+     answer over the cap is cut as any other (contract 3.2): the `repos` list loses
+     entries from its end and the answer says `cut`, the entries that stay keep the
+     member whole, and the totals still count every repository
+     (`a_status_answer_over_the_cap_loses_entries_and_keeps_each_failure_whole`).
 
 ## The differential harness
 

@@ -163,7 +163,14 @@ fn seen(name: &str, byte: u8, checked_at: i64, behind_since: Option<i64>) -> exo
 #[unconfined]
 #[partial]
 fn root() -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("exo_tools_rt-{}-status", std::process::id()));
+    root_named("status")
+}
+
+/// [`root`] in a directory of its own, for a test that changes its files.
+#[unconfined]
+#[partial]
+fn root_named(what: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("exo_tools_rt-{}-{what}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("vaults/person/alex/decisions")).unwrap();
     std::fs::write(dir.join("exograph.toml"), CONFIG).unwrap();
@@ -600,5 +607,163 @@ fn status_answers_as_the_twin_on_an_indexed_root() {
     assert!(!failed.contains("not in force"), "{failed}");
     assert_eq!(noted.matches(&format!("; {note}")).count(), internal, "{noted}");
     assert_eq!(noted.lines().count(), failed.lines().count());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A check that says what failed on stderr before it panics: the test harness shows no
+/// panic text.
+#[unconfined]
+#[partial]
+fn must(holds: bool, what: &str) {
+    if !holds {
+        eprintln!("status: {what}");
+    }
+    assert!(holds, "{what}");
+}
+
+/// One `status` call of `person:alex` on each side, as a session serves it: the native
+/// answer through `exo_cli_rt::tools::served` (keys sorted, cut to the cap), the twin's
+/// as its `Tools::run` gives it, which sorts and cuts the same way. Returns the text,
+/// which is the same for both.
+#[unconfined]
+#[partial]
+fn served_by_both(dir: &std::path::Path, config: &exo_config::Config, native_config: &exo_config_rt::Config, text: &str) -> String {
+    let catalog = exo_mcp::Catalog::contract().unwrap();
+    let source = crate::Source::new();
+    let mut ours = exo_cli_rt::ToolSource::open(&source, dir, native_config);
+    let mut twin_tools = exo_tools::Tools::new();
+    let twin_caller = exo_access::Caller::local(exo_access::Chain::parse("person:alex").unwrap());
+    let native_caller = exo_access_rt::Caller::local(exo_access_rt::Chain::parse("person:alex").ok().unwrap());
+    let session = exo_cli_rt::SessionInfo { root_dir: dir, config: native_config, config_error: None };
+    let id = exo_mcp_rt::RequestId::Number(1);
+    let Value::Object(args) = exo_json::parse(text).unwrap() else { panic!("{text}") };
+    let validated = match catalog.validate_arguments("status", &Value::Object(args.clone())) {
+        Ok(Value::Object(validated)) => validated,
+        _ => panic!("{text}"),
+    };
+    let given = rt_map(&args);
+    let context = exo_mcp_rt::CallContext { given: &given, client: None, protocol_version: None, request_id: &id };
+    // The twin before and after ours, as in [`round_refused`]: a second may turn.
+    let (mut before, mut native, mut after) = (String::new(), String::new(), String::new());
+    for _ in 0..5 {
+        before = outcome_text(&twin_tools.run("status", &validated, &args, Some(&twin_caller), None, dir, config));
+        let answer = match exo_cli_rt::ToolSet::call(&mut ours, "status", &rt_map(&validated), Some(&native_caller), &context, &session) {
+            Some(Ok(value)) => value,
+            _ => {
+                eprintln!("status: {text}: the native status did not answer");
+                panic!("{text}: the native status did not answer")
+            }
+        };
+        native = match exo_cli_rt::tools::served(answer) {
+            Ok(value) => exo_json_rt::to_string(&value),
+            Err(e) => {
+                eprintln!("status: {text}: not served: {}", e.message);
+                panic!("{text}: {}", e.message)
+            }
+        };
+        after = outcome_text(&twin_tools.run("status", &validated, &args, Some(&twin_caller), None, dir, config));
+        if native == before || native == after || before == after {
+            break;
+        }
+    }
+    if native != before && native != after {
+        eprintln!("{text}\nnative {} bytes\ntwin   {} bytes", native.len(), before.len());
+    }
+    assert!(native == before || native == after, "{text}: the two serve different answers");
+    native
+}
+
+/// A repository that fails says so on every one of its entries, as the twin's does: two
+/// indexed heads and a ref that is configured and not indexed, at either verbosity. And
+/// an answer that the failures fill past the cap of an answer is cut by both in the
+/// same way: the `repos` list loses entries from its end, each entry that stays has its
+/// `sync_error` whole, and the totals still count every repository (issue #555).
+#[test]
+#[unconfined]
+#[partial]
+fn status_of_a_failing_repository_is_the_twins_on_every_entry_and_at_the_cap() {
+    let dir = root_named("status-failing");
+    // `even` has two indexed heads; a third ref is configured and not indexed.
+    let three = CONFIG.replace(r#"refs = ["HEAD", "dev"]"#, r#"refs = ["HEAD", "dev", "later"]"#);
+    must(three != CONFIG, "the config gained no ref");
+    std::fs::write(dir.join("exograph.toml"), &three).unwrap();
+    let config = exo_config::Config::parse(&three).unwrap();
+    let native_config = exo_config_rt::Config::load(&dir).ok().unwrap();
+    let mut even = exo_tools::remote::read(&dir, "example.test/acme/even");
+    must(even.refs.len() == 1, "the record of even");
+    even.error = Some((1_200, "git: HTTP 500: later".to_string()));
+    exo_tools::remote::write(&dir, "example.test/acme/even", &even).unwrap();
+    let (reached, _, answers) = round_refused(&dir, &config, &native_config, None);
+    must(reached == [true; 6], &format!("reached {reached:?}"));
+    let of_even = r#""repo":"example.test/acme/even""#;
+    let why_even = r#""sync_error":{"message":"git: HTTP 500: later","since":"1970-01-01T00:20:00Z"}"#;
+    let (mut concise, mut detailed) = (0, 0);
+    for line in answers.lines() {
+        if !line.contains(of_even) {
+            continue;
+        }
+        // Its three entries, each with the member: a repository that fails is behind,
+        // so every answer that lists it lists all of it.
+        must(line.matches(of_even).count() == 3, &format!("three entries of even: {line}"));
+        must(line.matches(why_even).count() == 3, &format!("each says why: {line}"));
+        let unindexed = format!("{{\"lag_seconds\":null,\"ref\":\"later\",{of_even},{why_even}}}");
+        must(line.contains(&unindexed), &format!("the ref that is not indexed: {line}"));
+        if line.contains("\"indexed_at\"") {
+            detailed += 1;
+            // The head the counts are given with has the member between them; the
+            // other head has it last, as at concise.
+            let between = format!("\"symbols\":78,{why_even},\"text_bytes\"");
+            must(line.matches(&between).count() == 1, &format!("the head with the counts: {line}"));
+            let other = format!("\"ref\":\"refs/heads/dev\",{of_even},{why_even}}}");
+            must(line.contains(&other), &format!("the other head at detailed: {line}"));
+        } else {
+            concise += 1;
+            for name in ["refs/heads/main", "refs/heads/dev"] {
+                must(line.contains(&format!("\"ref\":\"{name}\",{of_even},{why_even}}}")), &format!("{name} at concise: {line}"));
+            }
+        }
+    }
+    must(concise >= 6 && detailed >= 4, &format!("answers that list even: {concise} {detailed}"));
+    even.error = None;
+    exo_tools::remote::write(&dir, "example.test/acme/even", &even).unwrap();
+
+    // Past the cap: many refs that are configured and not indexed, of a repository whose
+    // clone failed with as long a message as `status` shows, about a kilobyte an entry.
+    const REFS: usize = 400;
+    let mut refs = String::new();
+    for i in 0..REFS {
+        refs.push_str(&format!("\"r{i:03}\", "));
+    }
+    let table = "id  = \"example.test/acme/absent\"\n";
+    let wide = CONFIG.replace(table, &format!("{table}refs = [{refs}]\n"));
+    must(wide != CONFIG, "the config gained no refs");
+    std::fs::write(dir.join("exograph.toml"), &wide).unwrap();
+    let config = exo_config::Config::parse(&wide).unwrap();
+    let native_config = exo_config_rt::Config::load(&dir).ok().unwrap();
+    let failing = exo_tools::remote::RemoteState { refs: Vec::new(), error: Some((2_000, "é".repeat(600))), source: None };
+    exo_tools::remote::write(&dir, "example.test/acme/absent", &failing).unwrap();
+    let whole = format!("\"sync_error\":{{\"message\":\"{}\",\"since\":\"1970-01-01T00:33:20Z\"}}", "é".repeat(500));
+    let of_absent = r#""repo":"example.test/acme/absent""#;
+    let entry = whole.len() + r#"{"lag_seconds":null,"ref":"r000","repo":"example.test/acme/absent",},"#.len();
+    for text in [r#"{}"#, r#"{"verbosity":"detailed"}"#, r#"{"repo":["example.test/acme/absent"]}"#] {
+        let served = served_by_both(&dir, &config, &native_config, text);
+        must(served.len() <= 256 * 1024, &format!("{text}: over the cap, {}", served.len()));
+        must(served.len() + entry > 256 * 1024, &format!("{text}: room for an entry more, {}", served.len()));
+        // The answer itself says that it was cut, and no string in it was shortened.
+        must(served.matches("\"cut\":true").count() == 1, &format!("{text}: cut {}", served.matches("\"cut\"").count()));
+        let kept = served.matches(of_absent).count();
+        must(kept > 150 && kept < REFS, &format!("{text}: kept {kept}"));
+        let (wholes, members) = (served.matches(&whole).count(), served.matches("\"sync_error\"").count());
+        must(wholes == kept && members == kept, &format!("{text}: {kept} entries, {wholes} whole of {members}"));
+        // The first entries, in the order of the config.
+        must(served.contains(&format!("\"ref\":\"r{:03}\"", kept - 1)), &format!("{text}: the last of {kept}"));
+        must(!served.contains(&format!("\"ref\":\"r{kept:03}\"")), &format!("{text}: one past {kept}"));
+        must(served.contains("\"repos\":5}"), &format!("{text}: the totals"));
+    }
+    // Without the failure the same list is served whole by both.
+    std::fs::remove_file(crate::shared::store::repo_dir(&dir, "example.test/acme/absent").join("remote")).unwrap();
+    let served = served_by_both(&dir, &config, &native_config, r#"{"repo":["example.test/acme/absent"]}"#);
+    must(served.matches(of_absent).count() == REFS, &format!("whole: {}", served.matches(of_absent).count()));
+    must(!served.contains("\"cut\"") && !served.contains("sync_error"), "whole: cut, or a failure");
     let _ = std::fs::remove_dir_all(&dir);
 }

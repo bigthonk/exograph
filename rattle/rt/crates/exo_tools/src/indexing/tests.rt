@@ -1089,6 +1089,85 @@ fn a_poll_asks_records_and_decides_as_the_twin() {
     }
 }
 
+/// A failure that names the root by its place on this machine is recorded with `<root>`
+/// there, by a sync and by a poll, as the twin records it (issue #555): `status` shows
+/// the record later, when the root may be somewhere else. A record that has the place,
+/// as a build before this wrote it, loses it at the next sync.
+#[unconfined]
+#[partial]
+#[test]
+fn a_failure_is_recorded_without_the_roots_place_as_the_twin_records_it() {
+    const URL: &str = "https://example.test/acme/tiny.git";
+    let roots = pair("record-place");
+    let mut records: Vec<Vec<String>> = Vec::new();
+    for (at, f) in roots.iter().enumerate() {
+        twin_sync(f, false, None);
+        let native = at == 0;
+        let given = f.dir.display().to_string();
+        let resolved = std::fs::canonicalize(&f.dir).unwrap().display().to_string();
+        let record = || std::fs::read_to_string(tiny_dir(f).join("remote")).unwrap();
+        let synced = |error: Option<String>, now: i64| {
+            if native {
+                let mut ours = RepoSync::new(TINY);
+                ours.error = error;
+                remote::record_sync(&f.dir, URL, &ours, None, now);
+            } else {
+                let theirs = exo_tools::sync::RepoSync { repo_id: TINY.to_string(), error, ..Default::default() };
+                exo_tools::remote::record_sync(&f.dir, URL, &theirs, None, now);
+            }
+        };
+        let mut said: Vec<String> = Vec::new();
+        let mut note = |text: &str| {
+            for line in text.lines() {
+                if line.starts_with("error ") {
+                    said.push(line.to_string());
+                }
+            }
+        };
+        // A sync that failed, by either text the root is known by.
+        for (now, place) in [(2000i64, given.as_str()), (3000, resolved.as_str())] {
+            synced(Some(format!("write {place}/mirrors/x: no space\nmore")), now);
+            let text = record();
+            assert!(text.contains("error 2000 write <root>/mirrors/x: no space\n"), "{at}: {text}");
+            assert!(!text.contains(place), "{at}: {text}");
+            note(&text);
+        }
+        // A poll that failed. Its caller, who logs it, is told the message as it was.
+        let asked = format!("read {given}/mirrors/example.test/acme/tiny.git: denied");
+        let answer: Result<Option<(Vec<(String, String)>, Option<String>)>, String> = Err(asked.clone());
+        let mut fake = FakeRemote { answer, asked: Vec::new() };
+        let failed = if native {
+            let lease = rt_lease(&f.dir).unwrap();
+            remote::poll(&f.dir, &f.rt_config, &lease, &[], &mut fake, None).failed
+        } else {
+            let lease = twin_lease(&f.dir).unwrap();
+            exo_tools::remote::poll(&f.dir, &f.config, &lease, &[], &mut fake).failed
+        };
+        assert!(failed.contains(&(TINY.to_string(), asked.clone())), "{at}: {failed:?}");
+        let text = record();
+        assert!(text.contains("error 2000 read <root>/mirrors/example.test/acme/tiny.git: denied\n"), "{at}: {text}");
+        assert!(!text.contains(given.as_str()), "{at}: {text}");
+        note(&text);
+        // A record that has the place loses it at the next sync, whatever that sync
+        // says: here nothing of the remote, so the failure stays.
+        let mut old = exo_tools::remote::read(&f.dir, TINY);
+        old.error = Some((2500, format!("open {given}/index/x: denied")));
+        exo_tools::remote::write(&f.dir, TINY, &old).unwrap();
+        assert!(record().contains(given.as_str()), "{at}");
+        synced(None, 4000);
+        let text = record();
+        assert!(text.contains("error 2500 open <root>/index/x: denied\n"), "{at}: {text}");
+        assert!(!text.contains(given.as_str()), "{at}: {text}");
+        note(&text);
+        records.push(said);
+    }
+    assert_eq!(records[0].len(), 4);
+    assert_eq!(records[0], records[1]);
+    for f in roots.iter() {
+        let _ = std::fs::remove_dir_all(&f.dir);
+    }
+}
+
 /// What a sync records of its remote: fetched, failed, failed again, neither fetched
 /// nor failed, and not fetchable.
 #[unconfined]
@@ -4586,27 +4665,32 @@ fn without_times(text: &str) -> String {
     without_since(&out)
 }
 
-/// `text` with `<when>` in the place of the time after each key `since`, as an object
-/// has it (`"since":"`) and as the text of an answer has it (`\"since\":\"`). The word
-/// elsewhere, in a message, is left as it is.
+/// `text` with `<when>` in the place of the time of each member `since` that follows
+/// another member, as an object has it (`,"since":"`) and as the text of an answer has
+/// it (`,\"since\":\"`): `sync_error` is the only object of an answer with such a
+/// member, after its `message`. A key that only ends in the word is left alone, and so
+/// is the word in a message, unless the message itself holds such a member, quotes and
+/// all; what follows is then no time and the helper fails, so no difference between
+/// the builds can hide behind it.
 #[unconfined]
 #[partial]
 fn without_since(text: &str) -> String {
     let mut out = String::new();
     let mut rest = text;
-    while let Some(at) = rest.find("since") {
-        let after = at + "since".len();
-        let mut value = after;
-        for opening in ["\":\"", "\\\":\\\""] {
-            if rest[after..].starts_with(opening) {
-                value = after + opening.len();
+    loop {
+        let mut next: Option<(usize, usize)> = None;
+        for opening in [",\"since\":\"", ",\\\"since\\\":\\\""] {
+            if let Some(at) = rest.find(opening) {
+                let nearer = match next {
+                    Some((found, _)) => at < found,
+                    None => true,
+                };
+                if nearer {
+                    next = Some((at, at + opening.len()));
+                }
             }
         }
-        if value == after {
-            out.push_str(&rest[..after]);
-            rest = &rest[after..];
-            continue;
-        }
+        let Some((_, value)) = next else { break };
         let when = &rest[value..value + 20];
         assert!(when.ends_with('Z') && when.as_bytes()[10] == b'T', "{when}");
         out.push_str(&rest[..value]);
