@@ -103,6 +103,10 @@ def indexed(word, text):
                                for at in range(len(has) - len(parts) + 1))
 
 
+class NoSuchLine(Exception):
+    """The note has no line with this id, as the server has it indexed."""
+
+
 class Model:
     """The tools over the notes of `titles`, n.md and m.md, in the vault org. `again` are lines that are
     written a second time, at the end of their note."""
@@ -159,7 +163,10 @@ class Model:
                 {"vault": "org", "note": note, "checksum": self.checksums[note]} for note in found]}}
         if tool == "read" and "lines" in args and not 1 <= args["lines"][0] <= min(args["lines"][1], len(self.rows(found[0]))):
             return False, {"error": {"code": "invalid_argument", "field": "lines", "message": "past its end, or not a span"}}
-        return True, getattr(self, tool)(args)
+        try:
+            return True, getattr(self, tool)(args)
+        except NoSuchLine:
+            return False, {"error": {"code": "not_found", "message": "no observation line with this id"}}
 
     def search(self, args):
         """Every line that holds a word, of the notes that hold them all; if there is none, the
@@ -217,12 +224,12 @@ class Model:
 
     def named(self, name):
         """The note with this path, or with `.md` after it. If there is neither, the notes with this
-        title, with case ignored if none has it. The server trims the name first (Env::named() in
-        src/vault/query.rs)."""
+        title, with case ignored if none has it, in the order of their paths. The server trims the name
+        first, and takes none with a backslash for a path (Env::named() in src/vault/query.rs)."""
         name = name.strip(WHITE)
-        return ([x for x in (name, name + ".md") if x in self.notes][:1]
-                or [x for x, title in self.titles.items() if title == name]
-                or [x for x, title in self.titles.items() if title.lower() == name.lower()])
+        return ([x for x in (name, name + ".md") if x in self.notes and "\\" not in x][:1]
+                or [x for x, title in sorted(self.titles.items()) if title == name]
+                or [x for x, title in sorted(self.titles.items()) if title.lower() == name.lower()])
 
     def read(self, args):
         """At most `max_lines` of the `lines` asked for."""
@@ -256,7 +263,9 @@ class Model:
         return {"superseded_by": by} if by else {}   # left out if there is none
 
     def links(self, args):
-        line = next(x for x in self.lines if (x.note, x.id) == (self.named(args["note"])[0], args["line_id"]))
+        line = next((x for x in self.lines if (x.note, x.id) == (self.named(args["note"])[0], args["line_id"])), None)
+        if not line:
+            raise NoSuchLine(args["line_id"])
         pairs = [(line, t) for t in line.targets] + [
             (x, line) for x in self.lines if line in x.targets]
         return {"more": False, "vaults": ["org"], "edges": [
@@ -354,10 +363,7 @@ class Written:
     def call(self, tool, args):
         self.calls += 1
         model = self.before if self.calls <= self.at else self.after
-        try:
-            return model.call(tool, args)
-        except (StopIteration, KeyError):
-            return False, {"error": {"code": "not_found", "message": ""}}
+        return model.call(tool, args)
 
 
 class Properties(unittest.TestCase):
@@ -537,6 +543,8 @@ class Properties(unittest.TestCase):
         pear, plum = (Line("fact", word, "stated", "ai", "2026-12-01", None, []) for word in ("pear", "plum"))
         odd = Line("fact", "apple nine", "stated", "ai", "2026-12-01", None, [], note="\x1cn.md")
         two, one = these({"n.md": "n", "m.md": "m", "o.md": "n.md", "p.md": "n.md"}), these({"n.md": "n", "m.md": "m", "o.md": "n.md"})
+        spaced = Line("fact", "apple nine", "stated", "ai", "2026-12-01", None, [], note=" n.md")
+        titled = these({" n.md": "n.md", "m.md": "m"})   # the server finds it by its title
         path = these({"n.md": "n", "m.md": "m", "n.md.md": "n.md"})   # the other path has no heading, and is empty
         space = these({"\x1cn.md": "\x1cn", "m.md": "m", "o.md": "\x1cn.md", "p.md": "\x1cn.md"})   # no space to the server
         for before, after in ((Model([nine, ten]), Model([ten])),         # emptied
@@ -544,6 +552,7 @@ class Properties(unittest.TestCase):
                               (one[0]([pear, plum, nine, ten]), one[1]([ten])),   # one has, and it is shorter
                               (one[0]([nine, ten]), one[1]([ten])),               # or as long
                               (path[0]([nine, ten]), path[1]([ten])),
+                              (titled[0]([spaced, ten]), titled[1]([ten])),
                               (space[0]([odd, ten]), space[1]([ten]))):
             answers = [ca.current_answer(model, "apple", ON, waits=(), settle=0) for model in (before, after)]
             self.assertEqual([x["state"] for x in answers], ["disputed", "current"])
@@ -554,7 +563,8 @@ class Properties(unittest.TestCase):
                 written = Written(before, after, at)
                 try:
                     self.assertIn(ca.current_answer(written, "apple", ON, waits=(), settle=0), answers)
-                except ca.Moved:
+                except (ca.Moved, ca.ToolError) as error:   # the tool's own error only for a name that it trims
+                    self.assertTrue(isinstance(error, ca.Moved) or any(" n.md" == x.note for x in before.lines), error)
                     moved += 1
                 written.calls = 0   # and asked again, the answer is there
                 self.assertIn(ca.current_answer(written, "apple", ON, waits=(0,), settle=0), answers)
@@ -562,13 +572,20 @@ class Properties(unittest.TestCase):
 
     def test_the_model_reads_a_name_as_the_server_does(self):
         class Both(Model):
-            titles = {"n.md": "Launch", "n.md.md": "n.md", "m.md": "n.md", "\x1cn.md": "o", "o.md": "\x1cn.md"}
+            titles = {"n.md": "Launch", "n.md.md": "n.md", "m.md": "n.md", "\x1cn.md": "o", "o.md": "\x1cn.md",
+                      "a\\b.md": "Dispatch"}
         nine = Line("fact", "apple nine", "stated", "ai", "2026-12-01", None, [])
-        model = Both([nine])
-        self.assertEqual([model.named(name) for name in ("n.md", " n ", "n.md.md", "\x1cn", "\x1cn.md", "launch", "N.MD", "x")],
-                         [["n.md"], ["n.md"], ["n.md.md"], ["\x1cn.md"], ["\x1cn.md"], ["n.md"], ["n.md.md", "m.md"], []])
-        edges = model.call("links", {"note": "Launch", "line_id": nine.id})
-        self.assertEqual(edges, model.call("links", {"note": "n.md", "line_id": nine.id}))
+        model = Both([nine, Line("supersedes", "apple ten", "stated", "ai", "2026-12-02", None, [nine], note="m.md")])
+        for name, notes in (("n.md", ["n.md"]), (" n ", ["n.md"]), ("n.md.md", ["n.md.md"]), ("\x1cn", ["\x1cn.md"]),
+                            ("\x1cn.md", ["\x1cn.md"]), ("launch", ["n.md"]), ("N.MD", ["m.md", "n.md.md"]), ("x", []),
+                            ("a\\b.md", []), ("a\\b", []), ("Dispatch", ["a\\b.md"])):
+            with self.subTest(name=name):
+                self.assertEqual(model.named(name), notes)
+        for name in ("Launch", "n.md"):
+            ok, body = model.call("links", {"note": name, "line_id": nine.id})
+            self.assertEqual([(e["name"], e["from"]["note"], e["to"]["note"]) for e in body["edges"]], [("supersedes", "m.md", "n.md")])
+        ok, body = model.call("links", {"note": "n.md", "line_id": "0" * 12})
+        self.assertEqual((ok, body["error"]["code"]), (False, "not_found"))
         self.assertNotIn("lines", model.call("read", {"note": "n.md.md", "max_lines": 1})[1]["loc"])   # an empty note
 
     def test_a_read_refused_with_nothing_changed_is_no_move(self):
@@ -586,8 +603,21 @@ class Properties(unittest.TestCase):
                     ca.current_answer(model(first + [nine]), "apple", ON, waits=(0,), settle=0)
                 self.assertEqual(error.exception.code, code)
             rows = [Line("fact", word, "stated", "ai", "2026-12-02", None, [], note="a.md") for word in ("plum", "apple ten")]
-            with self.assertRaisesRegex(LookupError, "reads the name ' a.md' as the note a.md"):   # the other note has the row
+            with self.assertRaisesRegex(LookupError, "reads the name ' a.md' as the note 'a.md'"):   # the other note has the row
                 ca.current_answer(Spaced(first + [nine] + rows), "apple", ON, waits=(0,), settle=0)
+
+    def test_a_project_with_space_around_its_name_is_refused(self):
+        """The server would trim it, and read a.md for ` a.md`. Another control character is no space to it."""
+        class Spaced(Model):
+            titles = {" a.md": " a", "a.md": "a", "\x1cn.md": "Dispatch"}
+        lines = nine, ten, odd = [Line("fact", "apple " + word, "stated", "ai", "2026-12-01", None, [], note=note)
+                                  for word, note in (("nine", " a.md"), ("ten", "a.md"), ("noon", "\x1cn.md"))]
+        for name in (" a.md", " a", "a.md ", "\u3000a.md", " "):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "space around its name"):
+                ca.current_answer(Spaced(lines), "apple", ON, project=name, waits=(), settle=0)
+        for name, line in (("a.md", ten), ("\x1cn.md", odd), ("\x1cn", odd), ("dispatch", odd)):
+            answer = ca.current_answer(Spaced(lines), "apple", ON, project=name, waits=(), settle=0)
+            self.assertEqual([x["quote"] for x in answer["current"]], [line.text])
 
     def test_the_same_line_in_two_notes_is_two_lines(self):
         def line(category, words, day, *targets, **more):
@@ -751,7 +781,7 @@ class Properties(unittest.TestCase):
             def links(self, args):
                 if args["line_id"] == noon.id:
                     self.asked += 1
-                    raise KeyError(args["line_id"])
+                    raise NoSuchLine(args["line_id"])
                 return {**super().links(args), "edges": []}
         for note, words, query in (("n.md", "pear", "apple"), ("m.md", "apple", "apple ferry")):
             nine = Line("fact", "apple ferry", "stated", "ai", "2026-12-01", None, [])
@@ -773,7 +803,7 @@ class Properties(unittest.TestCase):
             def links(self, args):
                 if args["line_id"] == noon.id:
                     self.asked += 1
-                    raise KeyError(args["line_id"])
+                    raise NoSuchLine(args["line_id"])
                 return {**super().links(args), "edges": []}
         nine = Line("fact", "apple ferry", "stated", "ai", "2026-12-01", None, [])
         ten = Line("fact", "apple ferry ten", "stated", "ai", "2026-12-01", None, [], note="m.md")
@@ -796,7 +826,7 @@ class Properties(unittest.TestCase):
 
             def links(self, args):
                 if args["line_id"] == noon.id:
-                    raise KeyError(args["line_id"])
+                    raise NoSuchLine(args["line_id"])
                 return {**super().links(args), "edges": []}
         nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
         ten = Line("fact", "apple ten", "stated", "ai", "2026-12-01", None, [], note="m.md")

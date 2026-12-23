@@ -96,8 +96,10 @@ that line carries its own later `@effective` end date.
   such as notes that are too large, and a line in one of them is not seen. Nor is a line in a note
   with a backslash in its file name: the Rust build indexes such a note and passes over it in a
   search without saying so, and with the other build the question ends with an error if the
-  client has to read that note. So it does with either build for a note whose path starts with
-  a space: the server trims a name, so the client cannot ask for that note.
+  client has to read that note. A project's name with a backslash is taken for a title. The server
+  also trims a name. So a question ends with an error if the client has to read a note whose path
+  starts with a space and the server finds none, or another, by the trimmed path. And `--project`
+  takes no name with space around it.
 - **An edit that is indexed late can be missed.** The tools do not say whether an edit is
   indexed yet, so the client cannot check that. It works each answer out twice, 7 seconds
   apart, and answers only if both agree. An edit that takes longer than that to index can

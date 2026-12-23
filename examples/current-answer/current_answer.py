@@ -60,7 +60,9 @@ DATE = r"[0-9]{4}(?:-[0-9]{2}(?:-[0-9]{2})?)?"
 
 
 class Moved(Exception):
-    """The notes or the index changed between two calls."""
+    """The notes or the index changed between two calls. Or perhaps not: then `why` is the error to
+    end with, if it is still so when the question was asked again."""
+    why = None
 
 
 class ToolError(Exception):
@@ -472,18 +474,10 @@ class Reader:
         return body
 
     def known(self, tool, args):
-        """A call that follows from an earlier answer: what that named must still be there. If its
-        note is gone, the notes moved. A name that the server does not take as it is written, such as
-        one with a space before it, can be refused with nothing changed: then the tool's error stands."""
-        # The server trims a name, and reads none with a backslash as a path. Any other it looks for as
-        # a path first: the name, or else the name with `.md` after it. Only then as a title.
+        """A call that follows from an earlier answer: what that named must still be there."""
         name = args.get("note", "")
-        written = name == name.strip(SPACE) and "\\" not in name
         try:
-            body = self.call(tool, args)
-            if "lines" in args and body["loc"]["note"] != name and not written:   # if written, the caller finds it moved
-                raise LookupError("the server reads the name %r as the note %s" % (name, body["loc"]["note"]))
-            return body
+            return self.call(tool, args)
         except ToolError as error:
             gone = error.code in ("not_found", "ambiguous")
             if error.code == "invalid_argument" and "lines" in args:
@@ -492,9 +486,29 @@ class Reader:
                 # server may read another by its name, which does not have the lines.
                 start = self.known("read", {"vault": args["vault"], "note": name, "max_lines": 1})
                 gone = start["loc"]["note"] != name
-            if gone and written or error.code in ("not_indexed", "cursor_expired"):
+            if gone:
+                raise self.gone(name or tool, error) from error
+            if error.code in ("not_indexed", "cursor_expired"):
                 raise Moved(name or tool) from error
             raise
+
+    def gone(self, name, error):
+        """What to raise if the server does not read the note `name` by its path. It looks for a path
+        first: the name, or else the name with `.md` after it. Only then for a title. So the note is
+        gone. But it trims a name, and reads none with a backslash as a path: such a name can fail
+        with nothing changed, and then `error` says what is wrong."""
+        moved = Moved(name)
+        if name != name.strip(SPACE) or "\\" in name:
+            moved.why = error
+        return moved
+
+    def read_of(self, loc, **args):
+        """A read of the note at `loc`, and of no other that the server finds by its path."""
+        body = self.known("read", {"vault": loc["vault"], "note": loc["note"], "verbosity": "detailed", **args})
+        if body["loc"]["note"] != loc["note"]:
+            raise self.gone(loc["note"], LookupError(
+                "the server reads the name %r as the note %r" % (loc["note"], body["loc"]["note"])))
+        return body
 
     def same(self, loc):
         if "line_id" in loc and "lines" in loc:
@@ -568,7 +582,7 @@ class Reader:
             self.full = True
             return None
         target = {"vault": loc["vault"], "note": loc["note"]}
-        body = self.known("read", {**target, "lines": loc["lines"], "verbosity": "detailed"})
+        body = self.read_of(loc, lines=loc["lines"])
         edges, whole = self.pages("links", {
             **target, "line_id": loc["line_id"], "kind": ["relation"], "limit": PAGE}, "edges")
         self.full |= not whole
@@ -611,11 +625,10 @@ class Reader:
         if note_of(loc) in self.notes:
             self.full |= self.notes[note_of(loc)] is None
             return self.notes[note_of(loc)]
-        text, found, size = "", {}, NOTE_LINES
-        args = {"vault": loc["vault"], "note": loc["note"], "verbosity": "detailed"}
+        text, found, size, args = "", {}, NOTE_LINES, {}
         self.notes[note_of(loc)] = None
         for _ in range(MAX_PAGES):
-            body = self.known("read", {**args, "max_lines": size})
+            body = self.read_of(loc, **args, max_lines=size)
             if cut(body) and size > 1:   # too much for one answer
                 size //= 2
                 continue
@@ -1163,11 +1176,11 @@ def _answer(client, query, on, project, vault):
         """Whether `project` is surely the path or title of each: the server knows titles as
         they were indexed."""
         for loc in locs:
-            if project.strip() not in (loc["note"], loc["note"].removesuffix(".md")):
+            if project not in (loc["note"], loc["note"].removesuffix(".md")):
                 title = reader.written_title(loc)
                 if title is None or uncased(title + project):
                     return False
-                if title.lower() != project.strip().lower():
+                if title.lower() != project.lower():
                     raise Moved(note_of(loc))
         return True
 
@@ -1221,10 +1234,13 @@ def _answer(client, query, on, project, vault):
 def current_answer(client, query, on, project=None, vault=None, waits=RETRY_WAITS, settle=SETTLE):
     """The answer to `query` on the day `on` (YYYY-MM-DD), as a dict (README.md).
 
-    `project` is a note's title or path. One answer takes many calls, and another writer can
-    change a note between any two of them. So the answer is worked out twice from the start,
-    and given only if both times agree. If not, or if two calls do not fit together, all is
-    asked again after each of `waits` seconds; then `Moved` is raised.
+    `project` is a note's title or path, without space around it: the server would trim that, and
+    could read another note than the one whose path has it.
+
+    One answer takes many calls, and another writer can change a note between any two of them. So
+    the answer is worked out twice from the start, and given only if both times agree. If not, or if
+    two calls do not fit together, all is asked again after each of `waits` seconds; then `Moved` is
+    raised, or the error that it has as `why`.
 
     The server reads the notes as they are, and knows titles, words and links as it last
     indexed them. Right after an edit the two can differ, both times alike. So `settle` seconds
@@ -1234,6 +1250,8 @@ def current_answer(client, query, on, project=None, vault=None, waits=RETRY_WAIT
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", on):
         raise ValueError("on must be a day, YYYY-MM-DD: %r" % on)
     datetime.date.fromisoformat(on)
+    if project and project != project.strip(SPACE):
+        raise ValueError("the server cannot be asked for a project with space around its name: %r" % project)
     for wait in (*waits, None):
         try:
             answer = _answer(client, query, on, project, vault)
@@ -1241,9 +1259,9 @@ def current_answer(client, query, on, project=None, vault=None, waits=RETRY_WAIT
             if _answer(client, query, on, project, vault) == answer:
                 return answer
             raise Moved("the answer")
-        except Moved:
+        except Moved as moved:
             if wait is None:
-                raise
+                raise moved.why or moved
             time.sleep(wait)
 
 
