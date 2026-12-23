@@ -1,0 +1,420 @@
+#!/usr/bin/env python3
+"""Tests of the current-answer example, offline, on responses recorded from a real server.
+
+    python3 examples/current-answer/test_current_answer.py
+
+record.py --check compares the recording with a binary.
+"""
+
+import os
+import re
+import unittest
+
+import baseline
+import current_answer as ca
+from cases import LISTS, RESPONSES, load_cases, receipts, wrong
+from fixture_root import FIXTURE
+from tool_client import Recorder, Replay, Session
+
+DOCUMENT = load_cases()
+CASES = {case["id"]: case for case in DOCUMENT["cases"]}
+# Reviews of a line, which no list shows, and a decision that must not turn up at all.
+NOT_LISTED = {"latency-endorsed", "battery-self-endorsed", "printer-endorsed", "hum-endorsed", "both-seen",
+              "both-confirmed", "bottles-upstairs"}
+
+
+def ask(case, client=None, **more):
+    return ca.current_answer(client or Replay(RESPONSES), case["query"], case["on"],
+                             case.get("project"), case.get("vault"), **more)
+
+
+class Changed:
+    """The recorded responses, each passed through `change(tool, args, body)`. With
+    `lenient`, a call that was not recorded finds nothing."""
+
+    def __init__(self, change, lenient=False):
+        self.replay, self.change, self.lenient = Replay(RESPONSES), change, lenient
+
+    def call(self, tool, args):
+        try:
+            ok, body = self.replay.call(tool, args)
+        except LookupError:
+            if not self.lenient:
+                raise
+            return False, {"error": {"code": "not_found", "message": "not recorded"}}
+        self.change(tool, args, body)
+        return ok, body
+
+
+class Answers(unittest.TestCase):
+    def test_every_case(self):
+        for name, case in CASES.items():
+            with self.subTest(name):
+                self.assertEqual(wrong(ask(case), case, DOCUMENT), [])
+
+    def test_the_first_hit_alone_does_not_do(self):
+        scores = baseline.score(Replay(RESPONSES), DOCUMENT).values()
+        self.assertEqual((sum(p for p, _ in scores), sum(d for _, d in scores), len(scores)),
+                         (16, 31, 82))
+
+    def test_receipts_match_the_files(self):
+        seen = set()
+        for case in CASES.values():
+            for receipt in receipts(ask(case)):
+                with self.subTest(case["id"], line=receipt["id"]):
+                    path = os.path.join(FIXTURE, "vaults", receipt["vault"], receipt["note"])
+                    with open(path, encoding="utf-8") as f:
+                        quote = f.read().split("\n")[receipt["line"] - 1]
+                    self.assertEqual(receipt["quote"], quote)
+                    stamp = re.search(r"^- \[(\w+)\].* #(\w+)(?: \(by:(\w+) .*)?$", quote)
+                    self.assertEqual((receipt["category"], receipt["provenance"]), stamp.group(1, 2))
+                    who = stamp.group(3) or "alice"   # unstamped lines are the note author's
+                    by = ("agent:scout", "ai") if who == "scout" else ("person:" + who, "human")
+                    self.assertEqual((receipt["by"]["actor"], receipt["by"]["kind"]), by)
+                    for source in receipt["sources"]:
+                        if source["file"]:
+                            path = os.path.join(FIXTURE, "vaults", source["file"]["vault"], source["file"]["note"])
+                            with open(path, encoding="utf-8") as f:
+                                text = f.read()
+                            self.assertIn("\ntitle: %s\n" % source["target"], text)
+                            self.assertIn("\n%s " % source["at"], text)
+                    self.assertEqual(receipt["has_source"], any(x["file"] for x in receipt["sources"]))
+                    seen.add(receipt["id"])
+        self.assertEqual(seen, {x for name, x in DOCUMENT["lines"].items() if name not in NOT_LISTED})
+
+    def test_only_a_person_can_endorse(self):
+        endorsed = ask(CASES["endorsed-inference"])["current"][0]
+        self.assertEqual(endorsed["provenance"], "inferred")
+        self.assertEqual(endorsed["endorsed_by"], [
+            {"id": DOCUMENT["lines"]["latency-endorsed"], "actor": "person:alice"}])
+        by_agent = ask(CASES["endorsed-by-an-agent"])["unconfirmed"][0]
+        self.assertEqual(by_agent["endorsed_by"], [])
+
+    def test_a_receipt_ends_on_the_day_the_line_stopped(self):
+        for name, to in (("replaced-inside-its-range", "2026-11-20"), ("ended", "2026-11-15"),
+                         ("changed-wording", "2026-12-01")):
+            receipt = ask(CASES[name])["previous"][0]
+            self.assertEqual((receipt["to"], receipt["ended"]["on"]), (to, to))
+        self.assertEqual(ask(CASES["future-replacement"])["current"][0]["to"], "2027-01-01")
+
+    def test_a_change_to_be_withdrawn_before_its_first_day_ends_nothing(self):
+        for name in ("planned-change-with-a-withdrawal-planned-before-it", "planned-change-after-its-withdrawal"):
+            self.assertIsNone(ask(CASES[name])["current"][0]["to"])
+        before = ask(CASES["planned-change-with-a-withdrawal-planned-before-it"])
+        plan = next(x for x in before["upcoming"] if x["id"] == DOCUMENT["lines"]["bridge-plan"])
+        self.assertEqual((plan["to"], plan["ended"]), (None, {"how": "to be withdrawn", "on": "2026-12-15"}))
+        self.assertIn("from 2027-01-01; to be withdrawn 2026-12-15", "\n".join(ca.show(before)))
+
+    def test_a_withdrawal_that_was_itself_withdrawn_gives_no_date(self):
+        ended = {x["id"]: x.get("ended") for x in ask(CASES["plan-withdrawn-twice-once-in-vain"])["upcoming"]}
+        for name, want in (("hose-red", "2026-12-20"), ("hose-off-early", "2026-12-12"), ("hose-wait", None)):
+            self.assertEqual(ended[DOCUMENT["lines"][name]], want and {"how": "to be withdrawn", "on": want})
+
+    def test_no_receipt_ends_before_it_starts(self):
+        for case in CASES.values():
+            for receipt in receipts(ask(case)):
+                if receipt["from"] and receipt["to"]:
+                    self.assertLessEqual(receipt["from"], receipt["to"], case["id"])
+
+    def test_an_inference_is_not_reported_as_having_ended_a_line(self):
+        lines = DOCUMENT["lines"]
+
+        def dates(case, on, name):
+            """The confirmed end of a line, and how it stopped if it did."""
+            answer = ask({**CASES[case], "on": on})
+            receipt = next(x for x in receipts(answer) if x["id"] == lines[name])
+            return receipt["to"], tuple(receipt.get("ended", {}).values())
+        plan, parcels = "inferred-withdrawal-of-an-old-plan", "inference-cannot-withdraw-a-replacement"
+        for case, on, name, want in (
+                (plan, "2027-04-02", "shuttle-hourly", ("2027-02-01", ("replaced", "2027-02-01"))),
+                (plan, "2027-04-02", "shuttle-half", ("2027-03-01", ("replaced", "2027-03-01"))),
+                (plan, "2027-02-10", "shuttle-half", ("2027-03-01", ("unconfirmed replacement", "2026-12-04"))),
+                (parcels, "2026-11-25", "parcels-desk", (None, ())),
+                (parcels, "2026-12-10", "parcels-desk", (None, ("unconfirmed replacement", "2026-12-06")))):
+            with self.subTest(name, on=on):
+                self.assertEqual(dates(case, on, name), want)
+
+    def test_a_line_that_goes_on_after_a_withdrawn_change_shows_no_end(self):
+        answer = ask(CASES["withdrawn-change-on-its-day"])
+        self.assertEqual([x["to"] for x in answer["current"]], [None, None])
+
+    def test_raw_history_search_still_leads_with_the_old_wording(self):
+        ok, body = Replay(RESPONSES).call("search", {
+            "query": "support rota", "scope": ["notes"], "limit": 200})
+        ids = [h["loc"]["line_id"] for h in body["hits"] if "line_id" in h["loc"]]
+        self.assertTrue(ok)
+        self.assertEqual(ids, [DOCUMENT["lines"]["rota-tuesday"].split("^")[1]])
+
+
+class Text(unittest.TestCase):
+    def text(self, name):
+        return "\n".join(ca.show(ask(CASES[name])))
+
+    def test_a_dispute_shows_both_quotes(self):
+        text = self.text("conflicting-lines")
+        self.assertTrue(text.startswith("DISPUTED"))
+        self.assertIn("kept for 90 days", text)
+        self.assertIn("kept for 30 days", text)
+
+    def test_sources_and_their_absence(self):
+        self.assertIn("source: [[Weekly 2026-12-01]] at m5", self.text("changed-wording"))
+        self.assertIn("file org:sources/weekly-2026-12-01.md", self.text("changed-wording"))
+        self.assertRegex(self.text("no-source"), r"(?m)^ +NO SOURCE$")
+        self.assertIn("NO SOURCE; the writer noted: retention call 2026-11-21", self.text("owner-fiat"))
+        self.assertIn("SOURCE NOT FOUND: [[Badge handbook]] at p.4", self.text("missing-source"))
+
+    def test_how_a_previous_line_ended(self):
+        self.assertIn("; replaced 2026-12-01", self.text("changed-wording"))
+        self.assertIn("; withdrawn 2026-12-04", self.text("withdrawn-change"))
+        self.assertIn("; ended 2026-11-15", self.text("ended"))
+        self.assertIn("; withdrawn 2026-12-01", self.text("corrected-the-same-day"))
+
+    def test_terminal_escapes_are_shown_not_sent(self):
+        self.assertEqual(ca.printable("a\x1b[2Jb\u202ec\u00e9"), "a\\u001b[2Jb\\u202ec\u00e9")
+
+
+class Trust(unittest.TestCase):
+    """When the calls do not fit together there is no confident answer."""
+
+    case = CASES["changed-wording"]
+
+    def assert_incomplete(self, answer):
+        self.assertEqual((answer["state"], answer["reason"]), ("unknown", "incomplete"))
+        for name in LISTS:
+            self.assertEqual(answer[name], [])
+
+    def assert_refused(self, name, change):
+        with self.assertRaises(ca.Moved):
+            ask(CASES[name], Changed(change), waits=())
+
+    def test_an_answer_cut_short_is_not_current(self):
+        def cut(tool, args, body):
+            if tool == "search" and "as_of" not in args:
+                body["partial"] = [{"vault": "org", "note": "policies/on-call.md"}]
+        answer = ask(self.case, Changed(cut))
+        self.assert_incomplete(answer)
+
+    def test_more_lines_than_the_limit_is_not_current(self):
+        limit, ca.MAX_LINES = ca.MAX_LINES, 1
+        try:
+            answer = ask(self.case)
+        finally:
+            ca.MAX_LINES = limit
+        self.assert_incomplete(answer)
+
+    def test_a_replaced_line_whose_replacement_was_not_read_is_not_shown_as_holding(self):
+        limit, ca.MAX_LINES = ca.MAX_LINES, 1
+        try:
+            answer = ask(CASES["replaced-inside-its-range"])
+        finally:
+            ca.MAX_LINES = limit
+        self.assert_incomplete(answer)
+        self.assertTrue(answer["leads"])
+
+    def test_a_read_cut_short_while_writing_the_receipt(self):
+        reader = DOCUMENT["lines"]["latency-endorsed"].split("^")[1]
+
+        def change(tool, args, body):
+            if tool == "links" and args["line_id"] == reader:
+                body["partial"] = True
+        self.assert_incomplete(ask(CASES["endorsed-inference"], Changed(change)))
+
+    def test_every_page_is_read(self):
+        class Paged:
+            """One hit per page."""
+            replay = Replay(RESPONSES)
+
+            def call(self, tool, args):
+                args = dict(args)
+                at = int(args.pop("cursor", 0))
+                ok, body = self.replay.call(tool, args)
+                if tool == "search" and len(body["hits"]) > 1:
+                    more = at + 1 < len(body["hits"])
+                    body.update(hits=body["hits"][at:at + 1], more=more)
+                    if more:
+                        body["cursor"] = str(at + 1)
+                return ok, body
+
+        for name in ("conflicting-lines", "same-name-projects"):
+            self.assertEqual(ask(CASES[name], Paged()), ask(CASES[name]))
+
+    def test_a_note_that_changes_once_is_asked_again(self):
+        state = {"changed": False}
+
+        def change(tool, args, body):
+            if tool == "read" and not state["changed"]:
+                state["changed"] = True
+                body["loc"]["checksum"] = "sha256:" + "0" * 64
+        self.assertEqual(ask(self.case, Changed(change), waits=(0,)), ask(self.case))
+        self.assertTrue(state["changed"])
+
+    def test_a_note_that_keeps_changing_is_an_error(self):
+        def change(tool, args, body):
+            if tool == "read":
+                body["loc"]["checksum"] = "sha256:" + "0" * 64
+        with self.assertRaises(ca.Moved):
+            ask(self.case, Changed(change), waits=(0, 0))
+
+    def test_a_quote_that_is_not_the_line_is_refused(self):
+        def change(tool, args, body):
+            if tool == "read":
+                body["text"] = body["text"].replace("Thursday", "Friday")
+        with self.assertRaises(ca.Moved):
+            ask(self.case, Changed(change), waits=())
+
+    def test_a_read_that_is_not_the_whole_line_is_refused(self):
+        def truncated(tool, args, body):
+            if tool == "read":
+                body["truncated"] = True
+
+        def without_its_marker(tool, args, body):
+            if tool == "read":
+                body["text"] = body["text"].removeprefix("- ")
+        self.assert_refused("changed-wording", truncated)
+        self.assert_refused("changed-wording", without_its_marker)
+
+    def test_replacement_metadata_that_disagrees_is_refused(self):
+        def change(tool, args, body):
+            if tool == "read":
+                for line in body.get("lines", []):
+                    line.pop("superseded_by", None)
+        self.assert_refused("replaced-inside-its-range", change)
+
+    def test_a_replacement_seen_only_by_the_search_is_refused(self):
+        def change(tool, args, body):   # the other note was edited after the search
+            if tool == "read":
+                for line in body.get("lines", []):
+                    line.pop("superseded_by", None)
+            elif tool == "links":
+                body["edges"] = [e for e in body["edges"] if e["name"] != "supersedes"]
+        self.assert_refused("replaced-inside-its-range", change)
+
+    def test_a_source_the_links_do_not_confirm_is_marked(self):
+        def change(tool, args, body):
+            if tool == "links":
+                body["edges"] = [e for e in body["edges"] if e["to"]["note"] != "sources/house-vote-2026-12-03.md"]
+        answer = ask(CASES["two-sources"], Changed(change))
+        self.assertEqual([bool(x["file"]) for x in answer["current"][0]["sources"]], [True, False])
+        self.assertIn("SOURCE FILE NOT IDENTIFIED: [[House vote 2026-12-03]] at m2", "\n".join(ca.show(answer)))
+
+    def test_one_missing_edge_of_two_equal_lines(self):
+        def change(tool, args, body):
+            if tool == "links":
+                body["edges"] = [e for e in body["edges"] if e["to"]["note"] != "policies/south-desk.md"
+                                 or args["note"] == "policies/south-desk.md"]
+        self.assert_incomplete(ask(CASES["same-line-in-two-notes"], Changed(change, lenient=True)))
+
+    def test_a_note_that_changed_before_its_name_was_checked_is_refused(self):
+        def change(tool, args, body):
+            if tool == "read" and args["note"] == "House vote 2026-12-03":
+                body["loc"]["checksum"] = "sha256:" + "0" * 64
+        self.assert_refused("two-sources", change)
+
+    def test_a_candidate_that_changed_before_its_name_was_checked_is_refused(self):
+        loc = {"vault": "org", "note": "a.md", "checksum": "old"}
+
+        class Ambiguous:
+            def call(self, tool, args):
+                return False, {"error": {"code": "ambiguous", "message": "", "candidates": [
+                    {**loc, "note": "b.md"}, {**loc, "checksum": now}]}}
+        now = "old"
+        self.assertEqual(ca.Reader(Ambiguous()).named("A", [loc]), loc)
+        now = "new"
+        with self.assertRaises(ca.Moved):
+            ca.Reader(Ambiguous()).named("A", [loc])
+
+    def test_a_missing_edge_is_refused(self):
+        def without(name):
+            def change(tool, args, body):
+                if tool == "links":
+                    body["edges"] = [e for e in body["edges"] if e["name"] != name]
+            return change
+        self.assert_refused("two-replacements", without("supersedes"))
+        self.assert_refused("contradiction-found-first", without("contradicts"))
+        self.assert_refused("found-by-its-endorsement", without("endorses"))
+        self.assert_refused("changed-wording", without("src"))
+
+    def test_a_title_that_was_not_read_whole_is_not_trusted(self):
+        def cut(tool, args, body):
+            if tool == "read" and args.get("lines") == [1, 100]:
+                body.update(text="---\n", truncated=True)
+
+        def mistaken(tool, args, body):
+            if tool == "read" and args.get("lines") == [1, 100]:
+                body["text"] = body["text"].replace("title: Office", "title: Offices")
+        self.assert_incomplete(ask(CASES["words-in-the-title"], Changed(cut)))
+        self.assert_incomplete(ask(CASES["words-in-the-title"], Changed(mistaken, lenient=True)))
+
+    def test_links_that_name_no_vault_and_are_cut_short(self):
+        def change(tool, args, body):
+            if tool == "links":
+                body.update(partial=True, vaults=[])
+        self.assert_incomplete(ask(CASES["explicit-contradiction"], Changed(change)))
+
+        def no_vaults(tool, args, body):
+            if tool == "links":
+                body["vaults"] = []
+        self.assertEqual(ask(self.case, Changed(no_vaults)), ask(self.case))
+
+    def test_a_shortened_hit_is_read_before_it_is_judged(self):
+        def change(tool, args, body):
+            if tool == "search":
+                for hit in body["hits"]:
+                    if "line_id" in hit["loc"]:
+                        hit["text"] = ["- [decision] The"]
+        for name in ("same-name-projects", "changed-wording"):
+            self.assertEqual(ask(CASES[name], Changed(change)), ask(CASES[name]))
+
+    def test_a_project_that_changes_after_it_was_found_is_refused(self):
+        def change(tool, args, body):
+            if tool == "read" and args["note"] == "Launch":
+                body["loc"]["checksum"] = "sha256:" + "0" * 64
+        self.assert_refused("same-name-chosen", change)
+
+    def test_a_recording_refuses_two_responses_to_one_call(self):
+        answers = iter(({"n": 1}, {"n": 2}))
+
+        class Shifting:
+            def call(self, tool, args):
+                return True, next(answers)
+        recorder = Recorder(Shifting())
+        recorder.call("read", {})
+        with self.assertRaises(RuntimeError):
+            recorder.call("read", {})
+
+    def test_a_dated_search_that_disagrees_is_refused(self):
+        def change(tool, args, body):
+            if tool == "search" and "as_of" in args:
+                body["hits"] = []
+        with self.assertRaises(ca.Moved):
+            ask(CASES["conflicting-lines"], Changed(change), waits=())
+
+    def test_a_named_project_takes_no_line_of_another_note(self):
+        case = CASES["same-name-chosen"]
+        ok, other = Replay(RESPONSES).call("search", {
+            "query": "audit logs", "scope": ["notes"], "limit": ca.PAGE, "verbosity": "detailed"})
+        self.assertTrue(ok)
+
+        def change(tool, args, body):   # as a path holding `*` could match two notes
+            if tool == "search":
+                body["hits"] += [{**hit, "text": ["launch date"]} for hit in other["hits"]]
+        self.assertEqual(ask(case, Changed(change)), ask(case))
+
+    def test_a_caller_without_a_vault_is_told_so(self):
+        def change(tool, args, body):
+            body.update(hits=[], vaults=[])
+        answer = ask(CASES["no-evidence"], Changed(change))
+        self.assertEqual((answer["state"], answer["reason"]), ("unknown", "no_vault"))
+
+    def test_a_day_is_needed(self):
+        for on in ("2026-12", "2026-02-30", "main"):
+            with self.assertRaises(ValueError):
+                ask({**self.case, "on": on})
+
+    def test_the_session_cannot_write(self):
+        with self.assertRaises(ValueError):
+            Session.call(object(), "note_append", {})
+
+
+if __name__ == "__main__":
+    unittest.main()

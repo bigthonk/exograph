@@ -1,0 +1,4 @@
+# Bytes that tests compare: no line-ending conversion.
+* -text
+inputs/repos/*.fi -diff
+tools-*.json linguist-generated

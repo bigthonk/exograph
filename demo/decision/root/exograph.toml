@@ -1,0 +1,11 @@
+schema = 2
+organisation = "juniper"
+
+[people.mara]
+[people.theo]
+[people.ines]
+
+[[repo]]
+id = "example.test/juniper/webhooks"
+url = "https://example.test/juniper/webhooks"
+refs = ["HEAD"]
