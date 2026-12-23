@@ -178,6 +178,16 @@ class Collection:
         lists = ("comments", "events") + more
         where = "%s %r" % (kind, thread.get("number") if isinstance(thread, dict) else None)
         take(thread, where, DESCRIPTION + state + lists)
+        # What is read and not written down is of a known form all the same.
+        line(thread["state"], where + ": state")
+        if kind == "pull":
+            for side in ("base", "head"):
+                take(thread[side], "%s: %s" % (where, side), ("ref", "sha"))
+                line(thread[side]["ref"], "%s: %s.ref" % (where, side))
+                sha(thread[side]["sha"], "%s: %s.sha" % (where, side))
+            need(isinstance(thread["merged"], bool), "%s: merged is not true or false" % where)
+            if thread["merge_commit_sha"] is not None:
+                sha(thread["merge_commit_sha"], where + ": merge_commit_sha")
         n = number(thread["number"], where + ": number")
         name, url = "%s-%d" % (kind, n), "%s/%s/%d" % (self.url, url_part, n)
         label = "%s %d of %s" % (kind, n, self.repository)

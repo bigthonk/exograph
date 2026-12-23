@@ -127,7 +127,8 @@ class Fixture(unittest.TestCase):
             f.write("[diff]\n\tcontext = 0\n\tnoprefix = true\n[color]\n\tui = always\n[log]\n\tshowSignature = true\n")
         before = {k: os.environ.get(k) for k in (
             "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0",
-            "GIT_CONFIG_KEY_1", "GIT_CONFIG_VALUE_1", "XDG_CONFIG_HOME", "GIT_EXTERNAL_DIFF", "GIT_DIR")}
+            "GIT_CONFIG_KEY_1", "GIT_CONFIG_VALUE_1", "XDG_CONFIG_HOME", "GIT_EXTERNAL_DIFF", "GIT_DIR",
+            "GIT_CONFIG_PARAMETERS")}
         os.environ.update(GIT_CONFIG_GLOBAL=config, GIT_CONFIG_SYSTEM=config)
         try:
             diff = run.git(self.repo, "diff", self.ids["start"], self.ids["first"])
@@ -140,7 +141,8 @@ class Fixture(unittest.TestCase):
             os.makedirs(os.path.dirname(attributes))
             with open(attributes, "w") as f:
                 f.write("*.py -diff\n")
-            os.environ.update(GIT_CONFIG_COUNT="2", GIT_CONFIG_KEY_0="diff.noprefix", GIT_CONFIG_VALUE_0="true",
+            os.environ.update(GIT_CONFIG_PARAMETERS="'diff.context=0' 'diff.noprefix=true'",
+                              GIT_CONFIG_COUNT="2", GIT_CONFIG_KEY_0="diff.noprefix", GIT_CONFIG_VALUE_0="true",
                               GIT_CONFIG_KEY_1="core.attributesFile", GIT_CONFIG_VALUE_1=attributes,
                               XDG_CONFIG_HOME=os.path.join(self.work, "config"), GIT_EXTERNAL_DIFF="false",
                               GIT_DIR=os.path.join(self.work, "no-such.git"))
@@ -282,6 +284,16 @@ class Render(unittest.TestCase):
 
         broken(lambda e: e.update(reactions=[]))
         broken(lambda e: e["issues"][0].update(labels=["bug"]))
+        # Also in what is read and not written down: where a pull request's branches point.
+        broken(lambda e: e["pulls"][0]["head"].update(unrecognised=1))
+        broken(lambda e: e["pulls"][0]["base"].pop("sha"))
+        broken(lambda e: e["pulls"][0]["head"].update(sha="203ca16"))
+        broken(lambda e: e["pulls"][0].update(head="retry-wait"))
+        broken(lambda e: e["pulls"][0]["base"].update(ref="main\n"))
+        broken(lambda e: e["pulls"][0].update(merged="no"))
+        broken(lambda e: e["pulls"][0].update(merge_commit_sha="b23fa38"))
+        broken(lambda e: e["pulls"][0].update(state=None))
+        broken(lambda e: e["issues"][0].update(state=["open"]))
         broken(lambda e: e["issues"][0]["comments"][0].pop("body"))
         broken(lambda e: e["issues"][0]["comments"].append(e["issues"][0]["comments"][0]))
         broken(lambda e: e.update(repository="../outside"))
