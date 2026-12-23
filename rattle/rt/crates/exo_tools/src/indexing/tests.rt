@@ -372,7 +372,8 @@ fn steps(from: usize, to: usize) {
         let files = same_tree(&mut report, &file, what, "index", &roots[n].dir, &roots[t].dir, started);
         assert!(files > 10);
         if step == 10 {
-            // The report counts only new contents; the state counts them all.
+            // The index was made anew: the state counts every content, and below so does
+            // the report.
             let counts = store::read_state(&roots[n].dir, TINY).unwrap().counts;
             assert!(counts.skipped_oversize > 0, "no content is past max_text_bytes");
         }
@@ -389,6 +390,7 @@ fn steps(from: usize, to: usize) {
         (2, "\"old_head\":\""),
         (3, "\"missing_refs\":[\"feature\"]"),
         (10, "\"old_head\":null"),
+        (10, "\"new_blobs\":5,"),
         (14, "\"skipped\":{\"oversize\":1"),
         (15, "\"missing_refs\":[\"nope\"]"),
         (18, "has no mirror yet; sync it with fetching enabled"),

@@ -7,7 +7,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../api/client';
-import { SESSION } from '../test/fixtures';
+import { SESSION, STATUS } from '../test/fixtures';
 import { useAtlasFiring } from '.';
 import { publishLiveEvent } from '../live/bus';
 import { finishedCall } from '../live/fixture';
@@ -202,6 +202,14 @@ describe('the atlas', () => {
 
   it('says when there is nothing to read yet, offering New note to a writer', async () => {
     const empty = graphClient({
+      tools: {
+        status: {
+          ...STATUS,
+          vault: { ...STATUS.vault, notes: 0, lines: 0 },
+          totals: { ...STATUS.totals, repos: 0 },
+          repos: [],
+        },
+      },
       answer: () => ({
         vaults: [
           { id: 'eng', notes: 0 },

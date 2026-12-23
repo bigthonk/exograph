@@ -1,0 +1,59 @@
+{
+  "answer": {
+    "current": "launch-3",
+    "history": [
+      "launch-1"
+    ],
+    "unconfirmed": [
+      "launch-2"
+    ]
+  },
+  "client_label": "Simulated clients",
+  "events": [
+    {
+      "actor": "person:alice",
+      "category": "decision",
+      "id": "launch-1",
+      "kind": "human",
+      "provenance": "stated",
+      "text": "The launch is Thursday.",
+      "unsourced": "planning meeting"
+    },
+    {
+      "actor": "agent:scout",
+      "category": "reason",
+      "id": "launch-2",
+      "kind": "ai",
+      "provenance": "inferred",
+      "sources": [
+        {
+          "title": "Review checklist"
+        }
+      ],
+      "text": "The launch may depend on the accessibility review."
+    },
+    {
+      "actor": "person:alice",
+      "category": "supersedes",
+      "id": "launch-3",
+      "kind": "human",
+      "provenance": "stated",
+      "supersedes": "launch-1",
+      "text": "The launch is Friday.",
+      "unsourced": "planning update"
+    }
+  ],
+  "note": "projects/launch.md",
+  "owner": "person:alice",
+  "question": "Which launch date is current, who decided it and why?",
+  "reader": "agent:relay",
+  "source": {
+    "note": "sources/checklist.md",
+    "text": "# Review checklist\n\nThe accessibility review is still pending.\n",
+    "title": "Review checklist"
+  },
+  "title": "Launch",
+  "vault": "person/alice",
+  "version": 1,
+  "writer": "agent:scout"
+}

@@ -1,0 +1,3011 @@
+{
+ "about": "Calls of note_append made by `compat generate`, by an agent for a person, a person, an agent as itself and nobody.",
+ "scenarios": [
+  {
+   "name": "note_append",
+   "root": "org",
+   "steps": [
+    {
+     "run": ["sync","--root","r","--no-fetch"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "ok": false,
+       "repos": [
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 23,
+         "refs": [
+          {
+           "files": 20,
+           "moved": true,
+           "new_head": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          },
+          {
+           "files": 21,
+           "moved": true,
+           "new_head": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+           "old_head": null,
+           "ref": "refs/heads/dev"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/ledger",
+         "skipped": {"binary":1,"not_utf8":1,"oversize":1}
+        },
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 8,
+         "refs": [
+          {
+           "files": 8,
+           "moved": true,
+           "new_head": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/web",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        },
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 13,
+         "refs": [
+          {
+           "files": 13,
+           "moved": true,
+           "new_head": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/services",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        },
+        {
+         "cloned": false,
+         "error": "repository example.test/acme/unfetched has no mirror yet; sync it with fetching enabled",
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 0,
+         "refs": [],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/unfetched",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        }
+       ],
+       "vault": {"defects":10,"drifted":12,"lines":55,"notes":21,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     }
+    },
+    {"hold":true},
+    {
+     "stdio": ["--root","r","--as","agent:alex-assistant","--for","person:alex"],
+     "send": [
+      {
+       "call": "note_append",
+       "args": {
+        "vault": "team/platform",
+        "note": "projects/ledger.md",
+        "expected_checksum": "sha256:{hash of work/r/vaults/team/platform/projects/ledger.md}",
+        "observations": [
+         {
+          "category": "Not One",
+          "text": "The limit is set in code://example.test/acme/ledger/src/lib.rs#MAX_CENTS@e36744bc59d6568198065664ecba391524eb0cc4",
+          "provenance": "hunch",
+          "sources": [{"title":"nosuch","at":"2026-10-30"}],
+          "date": "2026-10-30"
+         },
+         {
+          "category": "rule",
+          "text": "Ends with a date (2026-11-30)",
+          "provenance": "stated",
+          "sources": [{"title":"sources/docs/refund-policy.md"}]
+         }
+        ],
+        "model": "example/model-1"
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "observations[0].category",
+         "message": "observations[0].category: must match the pattern ^[a-z][a-z0-9_-]*$"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "vault": "team/platform",
+        "note": "projects/ledger.md",
+        "expected_checksum": "sha256:{hash of work/r/vaults/team/platform/projects/ledger.md}",
+        "observations": [
+         {
+          "category": "rule",
+          "text": "The limit is set in code://example.test/acme/ledger/src/lib.rs#MAX_CENTS@e36744bc59d6568198065664ecba391524eb0cc4",
+          "provenance": "hunch",
+          "sources": [{"title":"sources/docs/refund-policy.md"}],
+          "date": "2026-11-02"
+         }
+        ],
+        "relations": [{"type":"depends_on","target":"journal.md"}]
+       },
+       "expect": {
+        "answer": {
+         "author": {
+          "actor": "agent:alex-assistant",
+          "chain": ["person:alex","agent:alex-assistant"],
+          "harness": "compat 1",
+          "harness_trust": "client-reported",
+          "id": "4d94c45d",
+          "identity_trust": "local",
+          "kind": "ai",
+          "origin": "record",
+          "owners": {"agent:alex-assistant":"person:alex"}
+         },
+         "checksum": "sha256:{hash of team/platform/projects/ledger.md}",
+         "note": "projects/ledger.md",
+         "vault": "team/platform",
+         "write_id": "{session1}.1",
+         "written": [
+          {"line":26,"line_id":"{line id of team/platform/projects/ledger.md:26}"},
+          {"line":32,"line_id":"429c5e1b14bd"}
+         ]
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "projects/n946.md",
+        "title": "Note 946",
+        "observations": [
+         {
+          "category": "decision",
+          "text": "Quotes round half a cent up",
+          "provenance": "stated",
+          "sources": [{"title":"Ledger design review 2026-10-30","at":"m2"}],
+          "date": "2026-10-30"
+         }
+        ],
+        "model": "example/model-1",
+        "verbosity": "detailed"
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_line",
+         "index": 0,
+         "message": "line 0: source \"Ledger design review 2026-10-30\" does not name a note under sources/",
+         "reason": "source \"Ledger design review 2026-10-30\" does not name a note under sources/"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "projects/n461.md",
+        "title": "Note 461",
+        "vault": "org",
+        "observations": [
+         {
+          "category": "Not One",
+          "text": "The café rate is flat ☕",
+          "provenance": "stated",
+          "date": "2026-10-30",
+          "effective_from": "2026-10-01"
+         },
+         {
+          "category": "rule",
+          "text": "The café rate is flat ☕",
+          "provenance": "hunch",
+          "sources": [{"title":"Ledger design review 2026-10-30"}],
+          "date": "2026-10-30"
+         }
+        ],
+        "verbosity": "detailed"
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "observations[0].category",
+         "message": "observations[0].category: must match the pattern ^[a-z][a-z0-9_-]*$"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "a/b/n412.md",
+        "title": "Note 412",
+        "observations": [
+         {
+          "category": "decision",
+          "text": "Two\nlines",
+          "provenance": "stated",
+          "sources": [{"title":"sources/docs/refund-policy.md"}]
+         },
+         {
+          "category": "supersedes",
+          "text": "The limit is set in code://example.test/acme/ledger/src/lib.rs#MAX_CENTS@e36744bc59d6568198065664ecba391524eb0cc4 [[Ledger#^3aab0d578b83]]",
+          "provenance": "stated",
+          "unsourced": "owner fiat, chat"
+         }
+        ]
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_line",
+         "index": 0,
+         "message": "line 0: the text holds a line break, a control character or an invisible or text-direction character",
+         "reason": "the text holds a line break, a control character or an invisible or text-direction character"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "projects/n377.md",
+        "title": "Note 377",
+        "observations": [
+         {
+          "category": "supersedes",
+          "text": "The café rate is flat ☕ [[Ledger#^3aab0d578b83]]",
+          "provenance": "stated",
+          "unsourced": "owner fiat, chat"
+         },
+         {"category":"rule","text":"Entries are never edited","provenance":"hunch","unsourced":"owner fiat, chat"}
+        ]
+       },
+       "expect": {
+        "answer": {
+         "author": {
+          "actor": "agent:alex-assistant",
+          "chain": ["person:alex","agent:alex-assistant"],
+          "harness": "compat 1",
+          "harness_trust": "client-reported",
+          "id": "4d94c45d",
+          "identity_trust": "local",
+          "kind": "ai",
+          "origin": "record",
+          "owners": {"agent:alex-assistant":"person:alex"}
+         },
+         "checksum": "sha256:{hash of person/alex/projects/n377.md}",
+         "note": "projects/n377.md",
+         "vault": "person/alex",
+         "write_id": "{session1}.2",
+         "written": [
+          {"line":12,"line_id":"{line id of person/alex/projects/n377.md:12}"},
+          {"line":13,"line_id":"{line id of person/alex/projects/n377.md:13}"}
+         ]
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "n77.txt",
+        "title": "Note 77",
+        "type": "decision",
+        "observations": [
+         {
+          "category": "endorsed",
+          "text": "Refunds are entries [[Ledger#^3aab0d578b83]]",
+          "provenance": "stated",
+          "unsourced": "owner fiat, chat"
+         },
+         {
+          "category": "rule",
+          "text": "Entries are never edited",
+          "provenance": "stated",
+          "sources": [{"title":"Ledger design review 2026-10-30","at":"line 4"}]
+         }
+        ]
+       },
+       "expect": {"error":{"code":"invalid_argument","field":"note","message":"note: must match the pattern \\.md$"}}
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "projects/n130.md",
+        "title": "Note 130",
+        "observations": [
+         {
+          "category": "endorsed",
+          "text": "Quotes round half a cent up [[Ledger#^3aab0d578b83]]",
+          "provenance": "stated",
+          "sources": [{"title":"Ledger design review 2026-10-30"}]
+         },
+         {
+          "category": "supersedes",
+          "text": "Two\nlines [[Ledger#^3aab0d578b83]]",
+          "provenance": "guess",
+          "unsourced": "owner fiat, chat"
+         }
+        ]
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "observations[1].provenance",
+         "message": "observations[1].provenance: must be one of \"stated\", \"inferred\", \"hunch\""
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "a/b/n152.md",
+        "vault": "team/platform",
+        "observations": [
+         {
+          "category": "endorsed",
+          "text": "Entries are never edited [[Ledger#^3aab0d578b83]]",
+          "provenance": "stated",
+          "sources": [{"title":"Ledger design review 2026-10-30"}]
+         },
+         {
+          "category": "rule",
+          "text": "Entries are never edited",
+          "provenance": "inferred",
+          "sources": [{"title":"Ledger design review 2026-10-30"}],
+          "date": "2026-11-02"
+         }
+        ]
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "title",
+         "message": "title: note \"a/b/n152.md\" does not exist; give a title to create it"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "a/b/n838.md",
+        "title": "Note 838",
+        "observations": [
+         {
+          "category": "supersedes",
+          "text": "Quotes round half a cent up [[Ledger#^3aab0d578b83]]",
+          "provenance": "guess",
+          "sources": [{"title":"sources/docs/refund-policy.md"}],
+          "date": "2026-11-02"
+         }
+        ],
+        "model": "example/model-1"
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "observations[0].provenance",
+         "message": "observations[0].provenance: must be one of \"stated\", \"inferred\", \"hunch\""
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "vault": "team/platform",
+        "note": "projects/ledger.md",
+        "expected_checksum": "sha256:{hash of work/r/vaults/team/platform/projects/ledger.md}"
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "observations|relations",
+         "message": "observations|relations: give at least one observation or relation"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "projects/n365.md",
+        "title": "Note 365",
+        "observations": [
+         {
+          "category": "supersedes",
+          "text": "The limit is set in code://example.test/acme/ledger/src/lib.rs#MAX_CENTS@e36744bc59d6568198065664ecba391524eb0cc4 [[Ledger#^3aab0d578b83]]",
+          "provenance": "inferred",
+          "sources": [{"title":"Ledger design review 2026-10-30"}]
+         }
+        ]
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_line",
+         "index": 0,
+         "message": "line 0: source \"Ledger design review 2026-10-30\" does not name a note under sources/",
+         "reason": "source \"Ledger design review 2026-10-30\" does not name a note under sources/"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "vault": "team/platform",
+        "note": "projects/ledger.md",
+        "expected_checksum": "sha256:{hash of work/r/vaults/team/platform/projects/ledger.md}",
+        "observations": [
+         {
+          "category": "rule",
+          "text": "Quotes round half a cent up",
+          "provenance": "stated",
+          "sources": [{"title":"sources/docs/refund-policy.md","at":"2026-10-30"}]
+         }
+        ]
+       },
+       "expect": {
+        "answer": {
+         "author": {
+          "actor": "agent:alex-assistant",
+          "chain": ["person:alex","agent:alex-assistant"],
+          "harness": "compat 1",
+          "harness_trust": "client-reported",
+          "id": "4d94c45d",
+          "identity_trust": "local",
+          "kind": "ai",
+          "origin": "record",
+          "owners": {"agent:alex-assistant":"person:alex"}
+         },
+         "checksum": "sha256:{hash 2 of team/platform/projects/ledger.md}",
+         "note": "projects/ledger.md",
+         "vault": "team/platform",
+         "write_id": "{session1}.3",
+         "written": [{"line":27,"line_id":"{line id of team/platform/projects/ledger.md:27}"}]
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "projects/n93.md",
+        "title": "Note 93",
+        "type": "decision",
+        "observations": [
+         {
+          "category": "supersedes",
+          "text": "The limit is set in code://example.test/acme/ledger/src/lib.rs#MAX_CENTS@e36744bc59d6568198065664ecba391524eb0cc4 [[Ledger#^3aab0d578b83]]",
+          "provenance": "stated",
+          "unsourced": "owner fiat, chat",
+          "date": "2026-10-30",
+          "effective_from": "soon"
+         }
+        ],
+        "relations": [{"type":"refines","target":"projects/payments-platform.md"}],
+        "model": "example/model-1"
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "observations[0].effective_from",
+         "message": "observations[0].effective_from: must match the pattern ^[0-9]{4}(-[0-9]{2}(-[0-9]{2})?)?$"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "projects/n714.md",
+        "title": "Note 714",
+        "type": "decision",
+        "observations": [
+         {
+          "category": "decision",
+          "text": "Entries are never edited",
+          "provenance": "guess",
+          "sources": [{"title":"sources/docs/refund-policy.md","at":"2026-10-30"}],
+          "date": "2026-11-02",
+          "effective_from": "2099-01-01"
+         }
+        ],
+        "relations": [{"type":"refines","target":"Rounding"}],
+        "model": "anthropic/claude-fable-5-2"
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "observations[0].provenance",
+         "message": "observations[0].provenance: must be one of \"stated\", \"inferred\", \"hunch\""
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "vault": "team/platform",
+        "note": "projects/ledger.md",
+        "expected_checksum": "sha256:{hash of work/r/vaults/team/platform/projects/ledger.md}",
+        "observations": [
+         {
+          "category": "endorsed",
+          "text": "The café rate is flat ☕ [[Ledger#^3aab0d578b83]]",
+          "provenance": "hunch",
+          "sources": [{"title":"Ledger design review 2026-10-30"}]
+         },
+         {
+          "category": "Not One",
+          "text": "Refunds are entries",
+          "provenance": "hunch",
+          "sources": [{"title":"sources/docs/refund-policy.md","at":"line 4"}],
+          "date": "2026-11-02"
+         }
+        ]
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "observations[1].category",
+         "message": "observations[1].category: must match the pattern ^[a-z][a-z0-9_-]*$"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "vault": "team/platform",
+        "note": "projects/ledger.md",
+        "expected_checksum": "sha256:{hash of work/r/vaults/team/platform/projects/ledger.md}",
+        "observations": [
+         {
+          "category": "rule",
+          "text": "The limit is set in code://example.test/acme/ledger/src/lib.rs#MAX_CENTS@e36744bc59d6568198065664ecba391524eb0cc4",
+          "provenance": "stated",
+          "unsourced": "owner fiat, chat"
+         }
+        ]
+       },
+       "expect": {
+        "answer": {
+         "author": {
+          "actor": "agent:alex-assistant",
+          "chain": ["person:alex","agent:alex-assistant"],
+          "harness": "compat 1",
+          "harness_trust": "client-reported",
+          "id": "4d94c45d",
+          "identity_trust": "local",
+          "kind": "ai",
+          "origin": "record",
+          "owners": {"agent:alex-assistant":"person:alex"}
+         },
+         "checksum": "sha256:{hash 3 of team/platform/projects/ledger.md}",
+         "note": "projects/ledger.md",
+         "vault": "team/platform",
+         "write_id": "{session1}.4",
+         "written": [{"line":28,"line_id":"{line id of team/platform/projects/ledger.md:28}"}]
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "sources/n863.md",
+        "title": "Note 863",
+        "observations": [
+         {
+          "category": "endorsed",
+          "text": "The limit is set in code://example.test/acme/ledger/src/lib.rs#MAX_CENTS@e36744bc59d6568198065664ecba391524eb0cc4 [[Ledger#^3aab0d578b83]]",
+          "provenance": "stated",
+          "sources": [{"title":"sources/docs/refund-policy.md"}]
+         }
+        ],
+        "repo": 7
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "repo",
+         "message": "repo: is not a known parameter; the parameters are: expected_checksum, model, note, observations, relations, title, type, vault, verbosity"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "vault": "team/platform",
+        "note": "projects/ledger.md",
+        "observations": [
+         {
+          "category": "supersedes",
+          "text": "Quotes round half a cent up [[Ledger#^3aab0d578b83]]",
+          "provenance": "guess",
+          "unsourced": "owner fiat, chat",
+          "date": "2026-10-30"
+         },
+         {"category":"fact","text":"The café rate is flat ☕","provenance":"stated","date":"2026-10-30"}
+        ],
+        "relations": [{"type":"depends_on","target":"projects/payments-platform.md"}],
+        "model": "example/model-1"
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "observations[0].provenance",
+         "message": "observations[0].provenance: must be one of \"stated\", \"inferred\", \"hunch\""
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "projects/n766.md",
+        "title": "Note 766",
+        "observations": [
+         {
+          "category": "Not One",
+          "text": "The café rate is flat ☕",
+          "provenance": "hunch",
+          "unsourced": "owner fiat, chat",
+          "date": "2026-11-02",
+          "effective_from": "2026-10-01"
+         }
+        ],
+        "relations": [{"type":"refines","target":"projects/payments-platform.md"}],
+        "verbosity": "detailed"
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "observations[0].category",
+         "message": "observations[0].category: must match the pattern ^[a-z][a-z0-9_-]*$"
+        }
+       }
+      }
+     ],
+     "expect": {
+      "exit": 0,
+      "stderr": ["exograph: serving {S}/work/r as reader",""],
+      "opened": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}"
+     }
+    },
+    {
+     "stdio": ["--root","r","--as","person:priya"],
+     "send": [
+      {
+       "call": "note_append",
+       "args": {
+        "vault": "team/platform",
+        "note": "projects/ledger.md",
+        "expected_checksum": "sha256:{hash of work/r/vaults/team/platform/projects/ledger.md}",
+        "observations": [
+         {
+          "category": "supersedes",
+          "text": "Points nowhere [[Ledger#^000000000000]] [[Ledger#^3aab0d578b83]]",
+          "provenance": "hunch",
+          "date": "2026-11"
+         },
+         {
+          "category": "endorsed",
+          "text": "Refunds are entries [[Ledger#^3aab0d578b83]]",
+          "provenance": "stated",
+          "unsourced": "owner fiat, chat",
+          "effective_from": "soon",
+          "effective_to": "2099-02-15"
+         }
+        ]
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "observations[1].effective_from",
+         "message": "observations[1].effective_from: must match the pattern ^[0-9]{4}(-[0-9]{2}(-[0-9]{2})?)?$"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "vault": "team/platform",
+        "note": "projects/ledger.md",
+        "expected_checksum": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "observations": [
+         {
+          "category": "rule",
+          "text": "Quotes round half a cent up",
+          "provenance": "hunch",
+          "sources": [{"title":"sources/docs/refund-policy.md","at":"line 4"}]
+         },
+         {
+          "category": "rule",
+          "text": "The café rate is flat ☕",
+          "provenance": "inferred",
+          "sources": [{"title":"Ledger design review 2026-10-30","at":"2026-10-30"}]
+         }
+        ],
+        "verbosity": "detailed"
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "observations[0].sources[0].at",
+         "message": "observations[0].sources[0].at: must match the pattern ^(m[0-9]+|[0-9]{4}-[0-9]{2}-[0-9]{2}|p\\.[0-9]+)$"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "projects/n649.md",
+        "title": "Note 649",
+        "observations": [
+         {
+          "category": "supersedes",
+          "text": "Entries are never edited [[Ledger#^3aab0d578b83]]",
+          "provenance": "hunch",
+          "unsourced": "owner fiat, chat"
+         },
+         {
+          "category": "Not One",
+          "text": "Entries are never edited",
+          "provenance": "stated",
+          "effective_from": "2099-01-01",
+          "effective_to": "2099-02-15"
+         }
+        ]
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "observations[1].category",
+         "message": "observations[1].category: must match the pattern ^[a-z][a-z0-9_-]*$"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "a/b/n687.md",
+        "title": "Note 687",
+        "type": "decision",
+        "observations": [
+         {
+          "category": "endorsed",
+          "text": "The limit is set in code://example.test/acme/ledger/src/lib.rs#MAX_CENTS@e36744bc59d6568198065664ecba391524eb0cc4 [[Ledger#^3aab0d578b83]]",
+          "provenance": "inferred",
+          "sources": [{"title":"sources/docs/refund-policy.md","at":"p.3"}]
+         },
+         {"category":"decision","text":"Entries are never edited","provenance":"stated","unsourced":"owner fiat, chat"}
+        ]
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_line",
+         "index": 0,
+         "message": "line 0: source \"sources/docs/refund-policy.md\" does not name a note under sources/",
+         "reason": "source \"sources/docs/refund-policy.md\" does not name a note under sources/"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "vault": "team/platform",
+        "note": "projects/ledger.md",
+        "expected_checksum": "sha256:{hash of work/r/vaults/team/platform/projects/ledger.md}",
+        "observations": [
+         {
+          "category": "endorsed",
+          "text": "The café rate is flat ☕",
+          "provenance": "stated",
+          "sources": [{"title":"nosuch","at":"2026-10-30"}]
+         }
+        ],
+        "relations": [{"type":"refines","target":"decisions/rounding.md"}]
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_line",
+         "index": 0,
+         "message": "line 0: source \"nosuch\" does not name a note under sources/",
+         "reason": "source \"nosuch\" does not name a note under sources/"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "projects/n707.md",
+        "title": "Note 707",
+        "vault": "agent/juno",
+        "observations": [
+         {
+          "category": "endorsed",
+          "text": "Points nowhere [[Ledger#^000000000000]] [[Ledger#^3aab0d578b83]]",
+          "provenance": "stated",
+          "unsourced": "owner fiat, chat",
+          "date": "2026-10-30"
+         },
+         {
+          "category": "decision",
+          "text": "The café rate is flat ☕",
+          "provenance": "hunch",
+          "sources": [{"title":"Ledger design review 2026-10-30"}]
+         }
+        ],
+        "relations": [{"type":"depends_on","target":"Rounding"}],
+        "model": "anthropic/claude-fable-5-2",
+        "nosuch": 1
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "nosuch",
+         "message": "nosuch: is not a known parameter; the parameters are: expected_checksum, model, note, observations, relations, title, type, vault, verbosity"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "n51.txt",
+        "title": "Note 51",
+        "observations": [
+         {"category":"rule","text":"Quotes round half a cent up","provenance":"stated","unsourced":"owner fiat, chat"}
+        ],
+        "model": "example/model-1",
+        "verbosity": "detailed"
+       },
+       "expect": {"error":{"code":"invalid_argument","field":"note","message":"note: must match the pattern \\.md$"}}
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "vault": "team/platform",
+        "note": "projects/ledger.md",
+        "expected_checksum": "sha256:{hash of work/r/vaults/team/platform/projects/ledger.md}",
+        "observations": [
+         {
+          "category": "supersedes",
+          "text": "The café rate is flat ☕ [[Ledger#^3aab0d578b83]]",
+          "provenance": "stated",
+          "unsourced": "owner fiat, chat"
+         }
+        ]
+       },
+       "expect": {
+        "answer": {
+         "author": {
+          "actor": "person:priya",
+          "chain": ["person:priya"],
+          "harness": "compat 1",
+          "harness_trust": "client-reported",
+          "id": "6ee340f8",
+          "identity_trust": "local",
+          "kind": "human",
+          "origin": "record",
+          "owners": {}
+         },
+         "checksum": "sha256:{hash 4 of team/platform/projects/ledger.md}",
+         "note": "projects/ledger.md",
+         "vault": "team/platform",
+         "write_id": "{session2}.1",
+         "written": [{"line":29,"line_id":"{line id of team/platform/projects/ledger.md:29}"}]
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "vault": "team/platform",
+        "note": "projects/ledger.md",
+        "expected_checksum": "sha256:{hash of work/r/vaults/team/platform/projects/ledger.md}",
+        "observations": [
+         {
+          "category": "decision",
+          "text": "Quotes round half a cent up",
+          "provenance": "inferred",
+          "sources": [{"title":"Ledger","at":"2026-10-30"}],
+          "effective_from": "2026-10-01"
+         }
+        ]
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_line",
+         "index": 0,
+         "message": "line 0: source \"Ledger\" is a derived note; a source must be a note under sources/",
+         "reason": "source \"Ledger\" is a derived note; a source must be a note under sources/"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "vault": "team/platform",
+        "note": "projects/ledger.md",
+        "expected_checksum": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "observations": [
+         {"category":"decision","text":"The café rate is flat ☕","provenance":"stated","unsourced":"owner fiat, chat"}
+        ],
+        "relations": [{"type":"depends_on","target":"decisions/retry-policy.md"}]
+       },
+       "expect": {
+        "error": {
+         "checksum": "sha256:{hash 4 of team/platform/projects/ledger.md}",
+         "code": "stale_checksum",
+         "message": "note \"projects/ledger.md\" changed since it was read; read it again and retry"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "a/b/n379.md",
+        "title": "Note 379",
+        "observations": [
+         {"category":"supersedes","text":"Refunds are entries [[Ledger#^3aab0d578b83]]","provenance":"inferred"},
+         {
+          "category": "supersedes",
+          "text": "Quotes round half a cent up [[Ledger#^3aab0d578b83]]",
+          "provenance": "stated",
+          "unsourced": "owner fiat, chat"
+         }
+        ],
+        "verbosity": "detailed",
+        "cursor": "bm90IGEgY3Vyc29y"
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "cursor",
+         "message": "cursor: is not a known parameter; the parameters are: expected_checksum, model, note, observations, relations, title, type, vault, verbosity"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "projects/n140.md",
+        "title": "Note 140",
+        "observations": [
+         {
+          "category": "endorsed",
+          "text": "The café rate is flat ☕ [[Ledger#^3aab0d578b83]]",
+          "provenance": "stated",
+          "unsourced": "owner fiat, chat"
+         }
+        ],
+        "model": "anthropic/claude-fable-5-2"
+       },
+       "expect": {
+        "answer": {
+         "author": {
+          "actor": "person:priya",
+          "chain": ["person:priya"],
+          "harness": "compat 1",
+          "harness_trust": "client-reported",
+          "id": "782e9df9",
+          "identity_trust": "local",
+          "kind": "human",
+          "model": "anthropic/claude-fable-5-2",
+          "model_trust": "client-reported",
+          "origin": "record",
+          "owners": {}
+         },
+         "checksum": "sha256:{hash of person/priya/projects/n140.md}",
+         "note": "projects/n140.md",
+         "vault": "person/priya",
+         "write_id": "{session2}.2",
+         "written": [{"line":12,"line_id":"{line id of person/priya/projects/n140.md:12}"}]
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "vault": "team/platform",
+        "note": "projects/ledger.md",
+        "expected_checksum": "sha256:{hash of work/r/vaults/team/platform/projects/ledger.md}",
+        "observations": [
+         {
+          "category": "supersedes",
+          "text": "Entries are never edited [[Ledger#^3aab0d578b83]]",
+          "provenance": "guess",
+          "unsourced": "owner fiat, chat"
+         }
+        ]
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "observations[0].provenance",
+         "message": "observations[0].provenance: must be one of \"stated\", \"inferred\", \"hunch\""
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "vault": "team/platform",
+        "note": "projects/ledger.md",
+        "observations": [
+         {
+          "category": "endorsed",
+          "text": "The café rate is flat ☕ [[Ledger#^3aab0d578b83]]",
+          "provenance": "stated",
+          "sources": [{"title":"nosuch","at":"p.3"}],
+          "date": "2026-10-30"
+         },
+         {
+          "category": "Not One",
+          "text": "The café rate is flat ☕",
+          "provenance": "stated",
+          "sources": [{"title":"Ledger design review 2026-10-30"}]
+         }
+        ],
+        "verbosity": "detailed",
+        "path": ""
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "observations[1].category",
+         "message": "observations[1].category: must match the pattern ^[a-z][a-z0-9_-]*$"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "projects/n256.md",
+        "title": "Note 256",
+        "observations": [
+         {
+          "category": "Not One",
+          "text": "Refunds are entries",
+          "provenance": "hunch",
+          "sources": [{"title":"sources/docs/refund-policy.md","at":"p.3"}]
+         },
+         {
+          "category": "fact",
+          "text": "Refunds are entries",
+          "provenance": "hunch",
+          "sources": [{"title":"sources/docs/refund-policy.md"}],
+          "date": "2026-02-30"
+         }
+        ],
+        "relations": [{"type":"refines","target":"decisions/retry-policy.md"}],
+        "model": "anthropic/claude-fable-5-2",
+        "verbosity": "detailed"
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "observations[0].category",
+         "message": "observations[0].category: must match the pattern ^[a-z][a-z0-9_-]*$"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "projects/n71.md",
+        "title": "Note 71",
+        "observations": [
+         {
+          "category": "fact",
+          "text": "The limit is set in code://example.test/acme/ledger/src/lib.rs#MAX_CENTS@e36744bc59d6568198065664ecba391524eb0cc4",
+          "provenance": "inferred",
+          "unsourced": "owner fiat, chat",
+          "date": "2026-10-30"
+         }
+        ],
+        "limit": 2.5
+       },
+       "pages": 4,
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "limit",
+         "message": "limit: is not a known parameter; the parameters are: expected_checksum, model, note, observations, relations, title, type, vault, verbosity"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "a/b/n577.md",
+        "title": "Note 577",
+        "type": "project",
+        "observations": [
+         {
+          "category": "Not One",
+          "text": "The limit is set in code://example.test/acme/ledger/src/lib.rs#MAX_CENTS@e36744bc59d6568198065664ecba391524eb0cc4",
+          "provenance": "hunch",
+          "sources": [{"title":"Ledger design review 2026-10-30"}]
+         }
+        ],
+        "relations": [{"type":"refines","target":"projects/ledger.md"}],
+        "model": "no-provider",
+        "verbosity": "detailed"
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "model",
+         "message": "model: must match the pattern ^[a-z0-9._-]+/[A-Za-z0-9._:-]+$"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "projects/n906.md",
+        "title": "Note 906",
+        "type": "project",
+        "relations": [{"type":"refines","target":"Month end"}]
+       },
+       "expect": {
+        "answer": {
+         "author": {
+          "actor": "person:priya",
+          "chain": ["person:priya"],
+          "harness": "compat 1",
+          "harness_trust": "client-reported",
+          "id": "6ee340f8",
+          "identity_trust": "local",
+          "kind": "human",
+          "origin": "record",
+          "owners": {}
+         },
+         "checksum": "sha256:{hash of person/priya/projects/n906.md}",
+         "note": "projects/n906.md",
+         "vault": "person/priya",
+         "write_id": "{session2}.3",
+         "written": [{"line":12,"line_id":"6d20d56cb598"}]
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "projects/n768.md",
+        "title": "Note 768",
+        "observations": [
+         {
+          "category": "supersedes",
+          "text": "Entries are never edited [[Ledger#^3aab0d578b83]]",
+          "provenance": "stated",
+          "unsourced": "owner fiat, chat",
+          "date": "2026-11-02"
+         }
+        ],
+        "model": "anthropic/claude-fable-5-2"
+       },
+       "expect": {
+        "answer": {
+         "author": {
+          "actor": "person:priya",
+          "chain": ["person:priya"],
+          "harness": "compat 1",
+          "harness_trust": "client-reported",
+          "id": "782e9df9",
+          "identity_trust": "local",
+          "kind": "human",
+          "model": "anthropic/claude-fable-5-2",
+          "model_trust": "client-reported",
+          "origin": "record",
+          "owners": {}
+         },
+         "checksum": "sha256:{hash of person/priya/projects/n768.md}",
+         "note": "projects/n768.md",
+         "vault": "person/priya",
+         "write_id": "{session2}.4",
+         "written": [{"line":12,"line_id":"{line id of person/priya/projects/n768.md:12}"}]
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "a/b/n553.md",
+        "title": "Note 553",
+        "observations": [
+         {
+          "category": "decision",
+          "text": "Refunds are entries",
+          "provenance": "inferred",
+          "sources": [{"title":"sources/docs/refund-policy.md"}],
+          "effective_from": "2026-10-01",
+          "effective_to": "2099-02-15"
+         },
+         {
+          "category": "decision",
+          "text": "Refunds are entries",
+          "provenance": "inferred",
+          "effective_from": "2026-10-01",
+          "effective_to": "2099-02-15"
+         }
+        ],
+        "verbosity": "detailed"
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_line",
+         "index": 0,
+         "message": "line 0: source \"sources/docs/refund-policy.md\" does not name a note under sources/",
+         "reason": "source \"sources/docs/refund-policy.md\" does not name a note under sources/"
+        }
+       }
+      }
+     ],
+     "expect": {
+      "exit": 0,
+      "stderr": ["exograph: serving {S}/work/r as reader",""],
+      "opened": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}"
+     }
+    },
+    {
+     "stdio": ["--root","r","--as","agent:juno"],
+     "send": [
+      {
+       "call": "note_append",
+       "args": {
+        "vault": "team/platform",
+        "note": "projects/ledger.md",
+        "expected_checksum": "sha256:{hash of work/r/vaults/team/platform/projects/ledger.md}",
+        "observations": [
+         {"category":"fact","text":"Refunds are entries","provenance":"stated","date":"2026-11-02"},
+         {
+          "category": "rule",
+          "text": "Quotes round half a cent up",
+          "provenance": "stated",
+          "unsourced": "owner fiat, chat",
+          "date": "2026-11-02"
+         }
+        ],
+        "relations": [{"type":"refines","target":"handbook.md"}]
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_line",
+         "index": 0,
+         "message": "line 0: no evidence: give a source under sources/, a code:// anchor in the text, or unsourced",
+         "reason": "no evidence: give a source under sources/, a code:// anchor in the text, or unsourced"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "-n14.md",
+        "title": "Note 14",
+        "observations": [
+         {
+          "category": "fact",
+          "text": "The limit is set in code://example.test/acme/ledger/src/lib.rs#MAX_CENTS@e36744bc59d6568198065664ecba391524eb0cc4",
+          "provenance": "inferred",
+          "unsourced": "owner fiat, chat",
+          "effective_from": "2099-01-01",
+          "effective_to": "2026-01-01"
+         }
+        ],
+        "verbosity": "detailed"
+       },
+       "expect": {
+        "error": {"code":"refused","message":"note \"-n14.md\": a file or directory name of the path starts with '-'"}
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "vault": "team/platform",
+        "note": "projects/ledger.md",
+        "expected_checksum": "sha256:{hash of work/r/vaults/team/platform/projects/ledger.md}",
+        "observations": [
+         {"category":"decision","text":"Quotes round half a cent up","provenance":"stated","date":"2026-10-30"}
+        ],
+        "verbosity": "detailed"
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_line",
+         "index": 0,
+         "message": "line 0: no evidence: give a source under sources/, a code:// anchor in the text, or unsourced",
+         "reason": "no evidence: give a source under sources/, a code:// anchor in the text, or unsourced"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "projects/n839.md",
+        "title": "Note 839",
+        "observations": [
+         {
+          "category": "supersedes",
+          "text": "Refunds are entries [[Ledger#^3aab0d578b83]]",
+          "provenance": "stated",
+          "sources": [{"title":"sources/docs/refund-policy.md"}],
+          "date": "2026-11-02"
+         }
+        ]
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_line",
+         "index": 0,
+         "message": "line 0: source \"sources/docs/refund-policy.md\" does not name a note under sources/",
+         "reason": "source \"sources/docs/refund-policy.md\" does not name a note under sources/"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "projects/n581.md",
+        "title": "Note 581",
+        "vault": "org",
+        "type": "project",
+        "observations": [
+         {
+          "category": "supersedes",
+          "text": "Refunds are entries [[Ledger#^3aab0d578b83]]",
+          "provenance": "stated",
+          "date": "2026-10-30"
+         }
+        ]
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_line",
+         "index": 0,
+         "message": "line 0: no evidence: give a source under sources/, a code:// anchor in the text, or unsourced",
+         "reason": "no evidence: give a source under sources/, a code:// anchor in the text, or unsourced"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "vault": "team/platform",
+        "note": "projects/ledger.md",
+        "expected_checksum": "sha256:{hash of work/r/vaults/team/platform/projects/ledger.md}",
+        "observations": [
+         {
+          "category": "Not One",
+          "text": "The limit is set in code://example.test/acme/ledger/src/lib.rs#MAX_CENTS@e36744bc59d6568198065664ecba391524eb0cc4",
+          "provenance": "stated",
+          "unsourced": "owner fiat, chat"
+         }
+        ]
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "observations[0].category",
+         "message": "observations[0].category: must match the pattern ^[a-z][a-z0-9_-]*$"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "sources/n616.md",
+        "title": "Note 616",
+        "vault": "agent/juno",
+        "type": "two words",
+        "observations": [
+         {
+          "category": "endorsed",
+          "text": "Refunds are entries [[Ledger#^3aab0d578b83]]",
+          "provenance": "stated",
+          "date": "2026-11-02"
+         },
+         {
+          "category": "endorsed",
+          "text": "  [[Ledger#^3aab0d578b83]]",
+          "provenance": "stated",
+          "sources": [{"title":"sources/docs/refund-policy.md"}],
+          "date": "2026-11-02"
+         }
+        ],
+        "cursor": "bm90IGEgY3Vyc29y"
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "cursor",
+         "message": "cursor: is not a known parameter; the parameters are: expected_checksum, model, note, observations, relations, title, type, vault, verbosity"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": null,
+        "title": "Note 429",
+        "observations": [
+         {
+          "category": "endorsed",
+          "text": "Refunds are entries [[Ledger#^3aab0d578b83]]",
+          "provenance": "stated",
+          "sources": [{"title":"Ledger design review 2026-10-30","at":"line 4"}],
+          "effective_from": "2026-10-01"
+         },
+         {
+          "category": "endorsed",
+          "text": "The café rate is flat ☕ [[Ledger#^3aab0d578b83]]",
+          "provenance": "hunch",
+          "sources": [{"title":"sources/docs/refund-policy.md"}]
+         }
+        ]
+       },
+       "expect": {"error":{"code":"invalid_argument","field":"note","message":"note: must be a string"}}
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "vault": "team/platform",
+        "note": "projects/ledger.md",
+        "expected_checksum": "sha256:{hash of work/r/vaults/team/platform/projects/ledger.md}",
+        "observations": [
+         {
+          "category": "endorsed",
+          "text": "Entries are never edited [[Ledger#^3aab0d578b83]]",
+          "provenance": "stated",
+          "date": "2026-11-02"
+         }
+        ],
+        "model": "anthropic/claude-fable-5-2"
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_line",
+         "index": 0,
+         "message": "line 0: no evidence: give a source under sources/, a code:// anchor in the text, or unsourced",
+         "reason": "no evidence: give a source under sources/, a code:// anchor in the text, or unsourced"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "vault": "team/platform",
+        "note": "projects/ledger.md",
+        "expected_checksum": "sha256:{hash of work/r/vaults/team/platform/projects/ledger.md}",
+        "observations": [
+         {
+          "category": "Not One",
+          "text": "Quotes round half a cent up",
+          "provenance": "stated",
+          "sources": [{"title":"Ledger design review 2026-10-30","at":"2026-10-30"}]
+         }
+        ],
+        "verbosity": "detailed"
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "observations[0].category",
+         "message": "observations[0].category: must match the pattern ^[a-z][a-z0-9_-]*$"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "projects/n202.md",
+        "title": "Note 202",
+        "observations": [
+         {
+          "category": "supersedes",
+          "text": "Points nowhere [[Ledger#^000000000000]] [[Ledger#^3aab0d578b83]]",
+          "provenance": "stated",
+          "sources": [{"title":"Ledger design review 2026-10-30","at":"p.3"}]
+         }
+        ]
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_line",
+         "index": 0,
+         "message": "line 0: source \"Ledger design review 2026-10-30\" does not name a note under sources/",
+         "reason": "source \"Ledger design review 2026-10-30\" does not name a note under sources/"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "a/b/n304.md",
+        "title": "Note 304",
+        "type": "decision",
+        "observations": [
+         {
+          "category": "rule",
+          "text": "The limit is set in code://example.test/acme/ledger/src/lib.rs#MAX_CENTS@e36744bc59d6568198065664ecba391524eb0cc4",
+          "provenance": "inferred",
+          "unsourced": "owner fiat, chat",
+          "effective_from": "soon"
+         },
+         {
+          "category": "supersedes",
+          "text": "Refunds are entries [[Ledger#^3aab0d578b83]]",
+          "provenance": "inferred",
+          "sources": [{"title":"Ledger design review 2026-10-30"}],
+          "date": "2026-10-30"
+         }
+        ],
+        "verbosity": "detailed"
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "observations[0].effective_from",
+         "message": "observations[0].effective_from: must match the pattern ^[0-9]{4}(-[0-9]{2}(-[0-9]{2})?)?$"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "a/b/n622.md",
+        "title": "Note 622",
+        "type": "decision",
+        "observations": [
+         {
+          "category": "Not One",
+          "text": "Refunds are entries",
+          "provenance": "inferred",
+          "unsourced": "owner fiat, chat",
+          "date": "2026-11-02"
+         }
+        ],
+        "verbosity": "detailed"
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "observations[0].category",
+         "message": "observations[0].category: must match the pattern ^[a-z][a-z0-9_-]*$"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "vault": "team/platform",
+        "note": "projects/ledger.md",
+        "expected_checksum": "sha256:{hash of work/r/vaults/team/platform/projects/ledger.md}",
+        "observations": [
+         {
+          "category": "fact",
+          "text": "Quotes round half a cent up",
+          "provenance": "hunch",
+          "sources": [{"title":"Ledger design review 2026-10-30"}],
+          "date": "2026-11-02"
+         },
+         {"category":"Not One","text":"Entries are never edited","provenance":"inferred","unsourced":"owner fiat, chat"}
+        ],
+        "model": "anthropic/claude-fable-5-2"
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "observations[1].category",
+         "message": "observations[1].category: must match the pattern ^[a-z][a-z0-9_-]*$"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "a/b/n901.md",
+        "title": "Note 901",
+        "observations": [
+         {
+          "category": "decision",
+          "text": "Refunds are entries",
+          "provenance": "stated",
+          "sources": [{"title":"Ledger design review 2026-10-30"}]
+         },
+         {
+          "category": "fact",
+          "text": "Entries are never edited",
+          "provenance": "stated",
+          "unsourced": "owner fiat, chat",
+          "date": "2026-11-02"
+         }
+        ],
+        "model": "anthropic/claude-fable-5-2"
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_line",
+         "index": 0,
+         "message": "line 0: source \"Ledger design review 2026-10-30\" does not name a note under sources/",
+         "reason": "source \"Ledger design review 2026-10-30\" does not name a note under sources/"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "vault": "team/platform",
+        "note": "projects/ledger.md",
+        "expected_checksum": "sha256:{hash of work/r/vaults/team/platform/projects/ledger.md}",
+        "observations": [
+         {
+          "category": "decision",
+          "text": "Refunds are entries",
+          "provenance": "inferred",
+          "sources": [{"title":"sources/docs/refund-policy.md"}]
+         },
+         {"category":"decision","text":"Entries are never edited","provenance":"stated","unsourced":"owner fiat, chat"}
+        ],
+        "verbosity": "detailed"
+       },
+       "expect": {
+        "answer": {
+         "author": {
+          "actor": "agent:juno",
+          "chain": ["agent:juno"],
+          "harness": "compat 1",
+          "harness_trust": "client-reported",
+          "id": "76dd1a32",
+          "identity_trust": "local",
+          "kind": "ai",
+          "origin": "record",
+          "owners": {"agent:juno":"team:platform"}
+         },
+         "checksum": "sha256:{hash 5 of team/platform/projects/ledger.md}",
+         "note": "projects/ledger.md",
+         "served": {"code":[],"commits":[],"notes":[],"tools":{}},
+         "text": [
+          "- [decision] Refunds are entries #inferred (by:juno@76dd1a32 {today}) src:[[sources/docs/refund-policy.md]] ({today})",
+          "- [decision] Entries are never edited #stated (by:juno@76dd1a32 {today}) (unsourced - owner fiat, owner fiat, chat) ({today})"
+         ],
+         "vault": "team/platform",
+         "write_id": "{session3}.1",
+         "written": [
+          {"line":30,"line_id":"{line id of team/platform/projects/ledger.md:30}"},
+          {"line":31,"line_id":"{line id of team/platform/projects/ledger.md:31}"}
+         ]
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "a/b/n318.md",
+        "title": "Note 318",
+        "observations": [
+         {
+          "category": "decision",
+          "text": "Quotes round half a cent up",
+          "provenance": "inferred",
+          "unsourced": "owner fiat, chat",
+          "date": "2026-10-30"
+         }
+        ],
+        "relations": [{"type":"refines","target":"plan.md"}],
+        "model": "no-provider"
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "model",
+         "message": "model: must match the pattern ^[a-z0-9._-]+/[A-Za-z0-9._:-]+$"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "vault": "team/platform",
+        "note": "projects/ledger.md",
+        "observations": [
+         {
+          "category": "fact",
+          "text": "Refunds are entries",
+          "provenance": "stated",
+          "sources": [{"title":"sources/docs/refund-policy.md","at":"2026-10-30"}],
+          "effective_from": "2099-01-01"
+         },
+         {
+          "category": "endorsed",
+          "text": "Quotes round half a cent up [[Ledger#^3aab0d578b83]]",
+          "provenance": "stated",
+          "sources": [{"title":"Ledger design review 2026-10-30"}]
+         }
+        ],
+        "verbosity": "detailed"
+       },
+       "expect": {
+        "error": {
+         "checksum": "sha256:{hash 5 of team/platform/projects/ledger.md}",
+         "code": "stale_checksum",
+         "message": "note \"projects/ledger.md\" exists; pass its checksum as expected_checksum"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "a/b/n56.md",
+        "title": "Note 56",
+        "observations": [
+         {
+          "category": "fact",
+          "text": "The limit is set in code://example.test/acme/ledger/src/lib.rs#MAX_CENTS@e36744bc59d6568198065664ecba391524eb0cc4",
+          "provenance": "stated",
+          "sources": [{"title":"sources/docs/refund-policy.md","at":"m2"}]
+         }
+        ]
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_line",
+         "index": 0,
+         "message": "line 0: source \"sources/docs/refund-policy.md\" does not name a note under sources/",
+         "reason": "source \"sources/docs/refund-policy.md\" does not name a note under sources/"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "a/b/n750.md",
+        "title": "Note 750",
+        "vault": "team/platform",
+        "observations": [
+         {
+          "category": "fact",
+          "text": "Ends with a date (2026-11-30)",
+          "provenance": "inferred",
+          "sources": [{"title":"sources/docs/refund-policy.md"}]
+         },
+         {
+          "category": "decision",
+          "text": "Quotes round half a cent up",
+          "provenance": "stated",
+          "sources": [{"title":"Ledger design review 2026-10-30","at":"m2"}],
+          "effective_from": "2099-01-01"
+         }
+        ],
+        "relations": [{"type":"depends_on","target":"sources/meetings/ledger-design-2026-10-30.md"}]
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_line",
+         "index": 0,
+         "message": "line 0: the text holds a closing (date); the server writes that from the call's own fields",
+         "reason": "the text holds a closing (date); the server writes that from the call's own fields"
+        }
+       }
+      }
+     ],
+     "expect": {
+      "exit": 0,
+      "stderr": ["exograph: serving {S}/work/r as reader",""],
+      "opened": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}"
+     }
+    },
+    {
+     "stdio": ["--root","r"],
+     "send": [
+      {
+       "call": "note_append",
+       "args": {
+        "note": "projects/n445.md",
+        "title": "Note 445",
+        "observations": [
+         {
+          "category": "supersedes",
+          "text": "Entries are never edited [[Ledger#^3aab0d578b83]]",
+          "provenance": "stated",
+          "sources": [{"title":"sources/docs/refund-policy.md","at":"line 4"}],
+          "effective_from": "2099-01-01"
+         }
+        ],
+        "relations": [{"type":"Bad Type","target":"projects/ledger-migration.md"}],
+        "model": "no-provider"
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "model",
+         "message": "model: must match the pattern ^[a-z0-9._-]+/[A-Za-z0-9._:-]+$"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "vault": "team/platform",
+        "note": "projects/ledger.md",
+        "expected_checksum": "sha256:{hash of work/r/vaults/team/platform/projects/ledger.md}",
+        "observations": [
+         {
+          "category": "rule",
+          "text": "The café rate is flat ☕",
+          "provenance": "hunch",
+          "date": "2026-10-30",
+          "effective_from": "2099-01-01",
+          "effective_to": "2099-02-15"
+         },
+         {
+          "category": "rule",
+          "text": "The café rate is flat ☕",
+          "provenance": "stated",
+          "sources": [{"title":"sources/docs/refund-policy.md","at":"p.3"}],
+          "date": "2026-10-30"
+         }
+        ],
+        "relations": [{"type":"refines","target":"Rounding"}]
+       },
+       "expect": {
+        "error": {
+         "code": "refused",
+         "message": "this server was started without an agent or an identity (--agent, or --as), so it cannot write"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "projects/n881.md",
+        "title": "Note 881",
+        "observations": [
+         {
+          "category": "fact",
+          "text": "The limit is set in code://example.test/acme/ledger/src/lib.rs#MAX_CENTS@e36744bc59d6568198065664ecba391524eb0cc4",
+          "provenance": "stated",
+          "effective_from": "soon"
+         }
+        ],
+        "verbosity": "detailed"
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "observations[0].effective_from",
+         "message": "observations[0].effective_from: must match the pattern ^[0-9]{4}(-[0-9]{2}(-[0-9]{2})?)?$"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "a/b/n179.md",
+        "title": "Note 179",
+        "vault": "agent/orphan",
+        "observations": [
+         {
+          "category": "rule",
+          "text": "The limit is set in code://example.test/acme/ledger/src/lib.rs#MAX_CENTS@e36744bc59d6568198065664ecba391524eb0cc4",
+          "provenance": "stated",
+          "sources": [{"title":"Ledger design review 2026-10-30","at":"p.3"}]
+         },
+         {
+          "category": "rule",
+          "text": "Ends with a date (2026-11-30)",
+          "provenance": "stated",
+          "sources": [{"title":"sources/docs/refund-policy.md","at":"m2"}],
+          "date": "2026-10-30",
+          "effective_from": "soon",
+          "effective_to": "2099-02-15"
+         }
+        ]
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "observations[1].effective_from",
+         "message": "observations[1].effective_from: must match the pattern ^[0-9]{4}(-[0-9]{2}(-[0-9]{2})?)?$"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "vault": "team/platform",
+        "note": "projects/ledger.md",
+        "expected_checksum": "sha256:{hash of work/r/vaults/team/platform/projects/ledger.md}",
+        "observations": [
+         {
+          "category": "decision",
+          "text": "Entries are never edited",
+          "provenance": "guess",
+          "sources": [{"title":"nosuch"}],
+          "date": "2026-10-30"
+         },
+         {
+          "category": "rule",
+          "text": "Entries are never edited",
+          "provenance": "hunch",
+          "sources": [{"title":"Ledger design review 2026-10-30","at":"p.3"}]
+         }
+        ]
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "observations[0].provenance",
+         "message": "observations[0].provenance: must be one of \"stated\", \"inferred\", \"hunch\""
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "a/b/n462.md",
+        "title": "Note 462",
+        "observations": [
+         {
+          "category": "supersedes",
+          "text": "Quotes round half a cent up",
+          "provenance": "stated",
+          "effective_from": "2026-10-01"
+         },
+         {
+          "category": "rule",
+          "text": "The café rate is flat ☕",
+          "provenance": "stated",
+          "unsourced": "owner fiat, chat",
+          "date": "2026-10-30"
+         }
+        ]
+       },
+       "expect": {
+        "error": {
+         "code": "refused",
+         "message": "this server was started without an agent or an identity (--agent, or --as), so it cannot write"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "vault": "team/platform",
+        "note": "projects/ledger.md",
+        "expected_checksum": "sha256:{hash of work/r/vaults/team/platform/projects/ledger.md}",
+        "observations": [
+         {
+          "category": "decision",
+          "text": "The limit is set in code://example.test/acme/ledger/src/lib.rs#MAX_CENTS@e36744bc59d6568198065664ecba391524eb0cc4",
+          "provenance": "stated",
+          "unsourced": "owner fiat, chat",
+          "date": "2026-10-30"
+         },
+         {
+          "category": "decision",
+          "text": "Quotes round half a cent up",
+          "provenance": "stated",
+          "unsourced": "owner fiat, chat",
+          "date": "2026-11-02"
+         }
+        ],
+        "model": "anthropic/claude-fable-5-2"
+       },
+       "expect": {
+        "error": {
+         "code": "refused",
+         "message": "this server was started without an agent or an identity (--agent, or --as), so it cannot write"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "projects/n713.md",
+        "title": "Note 713",
+        "observations": [
+         {
+          "category": "rule",
+          "text": "Entries are never edited",
+          "provenance": "hunch",
+          "unsourced": "owner fiat, chat",
+          "date": "2026-11-02"
+         }
+        ],
+        "relations": [{"type":"refines","target":"Ledger design review 2026-10-30"}],
+        "verbosity": "detailed",
+        "limit": 2.5
+       },
+       "pages": 4,
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "limit",
+         "message": "limit: is not a known parameter; the parameters are: expected_checksum, model, note, observations, relations, title, type, vault, verbosity"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "a/b/n308.md",
+        "title": "Note 308",
+        "observations": [
+         {
+          "category": "endorsed",
+          "text": "Refunds are entries [[Ledger#^3aab0d578b83]]",
+          "provenance": "hunch",
+          "unsourced": "owner fiat, chat",
+          "date": "2026-10-30"
+         },
+         {"category":"decision","text":"Refunds are entries","provenance":"hunch"}
+        ]
+       },
+       "expect": {
+        "error": {
+         "code": "refused",
+         "message": "this server was started without an agent or an identity (--agent, or --as), so it cannot write"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "a/b/n532.md",
+        "title": "Note 532",
+        "type": "decision",
+        "observations": [
+         {
+          "category": "decision",
+          "text": "Refunds are entries",
+          "provenance": "stated",
+          "sources": [{"title":"Ledger design review 2026-10-30","at":"m2"}],
+          "effective_from": "2099-01-01"
+         },
+         {
+          "category": "endorsed",
+          "text": "The café rate is flat ☕ [[Ledger#^3aab0d578b83]]",
+          "provenance": "inferred",
+          "unsourced": "owner fiat, chat"
+         }
+        ]
+       },
+       "expect": {
+        "error": {
+         "code": "refused",
+         "message": "this server was started without an agent or an identity (--agent, or --as), so it cannot write"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "vault": "team/platform",
+        "note": "projects/ledger.md",
+        "expected_checksum": "sha256:{hash of work/r/vaults/team/platform/projects/ledger.md}",
+        "observations": [
+         {
+          "category": "Not One",
+          "text": "Entries are never edited",
+          "provenance": "stated",
+          "sources": [{"title":"Ledger design review 2026-10-30","at":"p.3"}]
+         }
+        ],
+        "relations": [{"type":"depends_on","target":"decisions/retry-policy.md"}]
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "observations[0].category",
+         "message": "observations[0].category: must match the pattern ^[a-z][a-z0-9_-]*$"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "vault": "team/platform",
+        "note": "projects/ledger.md",
+        "expected_checksum": "sha256:{hash of work/r/vaults/team/platform/projects/ledger.md}",
+        "observations": [
+         {
+          "category": "decision",
+          "text": "Entries are never edited",
+          "provenance": "stated",
+          "sources": [{"title":"sources/docs/refund-policy.md"}]
+         }
+        ]
+       },
+       "expect": {
+        "error": {
+         "code": "refused",
+         "message": "this server was started without an agent or an identity (--agent, or --as), so it cannot write"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "projects/n106.md",
+        "title": "Note 106",
+        "observations": [
+         {
+          "category": "decision",
+          "text": "Entries are never edited",
+          "provenance": "inferred",
+          "sources": [{"title":"Ledger design review 2026-10-30"}]
+         },
+         {"category":"rule","text":"Refunds are entries","provenance":"hunch","unsourced":"owner fiat, chat"}
+        ],
+        "verbosity": "detailed"
+       },
+       "expect": {
+        "error": {
+         "code": "refused",
+         "message": "this server was started without an agent or an identity (--agent, or --as), so it cannot write"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "../n129.md",
+        "title": "Note 129",
+        "observations": [
+         {
+          "category": "rule",
+          "text": "Has a tag #stated",
+          "provenance": "inferred",
+          "sources": [{"title":"Ledger design review 2026-10-30"}],
+          "effective_from": "2099-01-01",
+          "effective_to": "2099-02-15"
+         }
+        ],
+        "verbosity": "detailed"
+       },
+       "expect": {
+        "error": {
+         "code": "refused",
+         "message": "this server was started without an agent or an identity (--agent, or --as), so it cannot write"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "vault": "team/platform",
+        "note": "projects/ledger.md",
+        "expected_checksum": "sha256:{hash of work/r/vaults/team/platform/projects/ledger.md}",
+        "observations": [
+         {
+          "category": "decision",
+          "text": "The limit is set in code://example.test/acme/ledger/src/lib.rs#MAX_CENTS@e36744bc59d6568198065664ecba391524eb0cc4",
+          "provenance": "stated",
+          "sources": [{"title":"Ledger design review 2026-10-30"}]
+         },
+         {
+          "category": "Not One",
+          "text": "The café rate is flat ☕",
+          "provenance": "stated",
+          "sources": [{"title":"Ledger design review 2026-10-30","at":"2026-10-30"}],
+          "date": "2026-10-30",
+          "effective_from": "2099-01-01",
+          "effective_to": "2099-02-15"
+         }
+        ],
+        "verbosity": "detailed"
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "observations[1].category",
+         "message": "observations[1].category: must match the pattern ^[a-z][a-z0-9_-]*$"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "n616.txt",
+        "title": "Note 616",
+        "observations": [
+         {"category":"Not One","text":"Quotes round half a cent up","provenance":"stated","date":"2026-10-30"},
+         {
+          "category": "rule",
+          "text": "The limit is set in code://example.test/acme/ledger/src/lib.rs#MAX_CENTS@e36744bc59d6568198065664ecba391524eb0cc4",
+          "provenance": "hunch",
+          "sources": [{"title":"sources/docs/refund-policy.md"}],
+          "date": "2026-11-02"
+         }
+        ]
+       },
+       "expect": {"error":{"code":"invalid_argument","field":"note","message":"note: must match the pattern \\.md$"}}
+      },
+      {
+       "call": "note_append",
+       "args": {"note":"projects/n16.md"},
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "observations|relations",
+         "message": "observations|relations: give at least one observation or relation"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "-n28.md",
+        "title": "Note 28",
+        "observations": [
+         {
+          "category": "Not One",
+          "text": "Refunds are entries",
+          "provenance": "stated",
+          "sources": [{"title":"Ledger design review 2026-10-30"}],
+          "date": "2026-10-30"
+         },
+         {
+          "category": "fact",
+          "text": "Quotes round half a cent up",
+          "provenance": "stated",
+          "unsourced": "owner fiat, chat",
+          "date": "2026-11-02"
+         }
+        ]
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "observations[0].category",
+         "message": "observations[0].category: must match the pattern ^[a-z][a-z0-9_-]*$"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "projects/n65.md",
+        "title": "Note 65",
+        "type": "project",
+        "relations": [{"type":"refines","target":"No Such Note"}],
+        "model": "example/model-1",
+        "verbosity": "detailed"
+       },
+       "expect": {
+        "error": {
+         "code": "refused",
+         "message": "this server was started without an agent or an identity (--agent, or --as), so it cannot write"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "vault": "team/platform",
+        "note": "projects/ledger.md",
+        "expected_checksum": "sha256:{hash of work/r/vaults/team/platform/projects/ledger.md}",
+        "observations": [
+         {
+          "category": "decision",
+          "text": "The limit is set in code://example.test/acme/ledger/src/lib.rs#MAX_CENTS@e36744bc59d6568198065664ecba391524eb0cc4",
+          "provenance": "hunch",
+          "sources": [{"title":"sources/docs/refund-policy.md","at":"2026-10-30"}]
+         },
+         {
+          "category": "supersedes",
+          "text": "The café rate is flat ☕",
+          "provenance": "stated",
+          "sources": [{"title":"Ledger design review 2026-10-30","at":"2026-10-30"}],
+          "effective_from": "2026-10-01"
+         }
+        ]
+       },
+       "expect": {
+        "error": {
+         "code": "refused",
+         "message": "this server was started without an agent or an identity (--agent, or --as), so it cannot write"
+        }
+       }
+      }
+     ],
+     "expect": {
+      "exit": 0,
+      "stderr": ["exograph: serving {S}/work/r as reader",""],
+      "opened": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}"
+     }
+    },
+    {
+     "files": "work/r/vaults",
+     "expect": {
+      "agent/": "",
+      "agent/juno/": "",
+      "agent/juno/plan.md": [
+       "---",
+       "title: Plan",
+       "author: juno",
+       "---",
+       "# Plan",
+       "",
+       "- [fact] Juno watches the build and says petrichor when it breaks #stated (by:juno 2026-11-22) (unsourced - owner fiat, setup) (2026-11-22)",
+       ""
+      ],
+      "agent/orphan/": "",
+      "agent/orphan/sealed.md": ["# Sealed","","- [fact] Nobody reads this wolfram line #stated (2026-11-01)",""],
+      "org/": "",
+      "org/handbook.md": [
+       "---",
+       "title: Handbook",
+       "type: handbook",
+       "---",
+       "# Handbook",
+       "",
+       "- [rule] Every amount is kept in cents #stated (by:alex 2026-10-01) (unsourced - owner fiat, handbook) (2026-10-01)",
+       "- [rule] The seed of the checksum is fixed in code://example.test/acme/services/c/checksum.h#L4@d51aefa93e71f5c23c84b7951e3ad5ff352f590b #stated (by:priya 2026-10-02) (2026-10-02)",
+       "- [fact] The checksum step was read at code://example.test/acme/services/c/checksum.c#step@d51aefa93e71f5c23c84b7951e3ad5ff352f590b #inferred (by:priya 2026-10-02) (2026-10-02)",
+       "- owned_by [[Priya Nair]]",
+       ""
+      ],
+      "person/": "",
+      "person/alex/": "",
+      "person/alex/.exograph/ (private)": "",
+      "person/alex/.exograph/authors/ (private)": "",
+      "person/alex/.exograph/authors/4d94c45d.md (private)": [
+       "---",
+       "type: author",
+       "id: 4d94c45d",
+       "kind: ai",
+       "actor: agent:alex-assistant",
+       "chain: person:alex > agent:alex-assistant",
+       "owners: agent:alex-assistant=person:alex",
+       "identity_trust: local",
+       "harness: compat 1",
+       "harness_trust: client-reported",
+       "created: {today}",
+       "---",
+       ""
+      ],
+      "person/alex/.exograph/writes/ (private)": "",
+      "person/alex/.exograph/writes/{month}/ (private)": "",
+      "person/alex/.exograph/writes/{month}/{session1}.jsonl (private)": [
+       "{\"v\":1,\"id\":\"{session1}.2\",\"order\":1,\"time\":\"{now}\",\"session\":\"{session1}\",\"author\":\"4d94c45d\",\"vault\":\"person/alex\",\"note\":\"projects/n377.md\",\"before\":null,\"after\":\"sha256:{hash of person/alex/projects/n377.md}\",\"lines\":[\"- [supersedes] The café rate is flat ☕ [[Ledger#^3aab0d578b83]] #stated (by:alex-assistant@4d94c45d {today}) (unsourced - owner fiat, owner fiat, chat) ({today})\",\"- [rule] Entries are never edited #hunch (by:alex-assistant@4d94c45d {today}) (unsourced - owner fiat, owner fiat, chat) ({today})\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[],\"tools\":{\"note_append\":1}}}",
+       ""
+      ],
+      "person/alex/journal.md": [
+       "---",
+       "title: Journal",
+       "author: alex",
+       "---",
+       "# Journal",
+       "",
+       "- [idea] Teach the report to read refunds #hunch (by:alex 2026-11-20) (2026-11-20)",
+       "- [todo] Ask Priya about [[Month end]] (by:alex 2026-11-20)",
+       ""
+      ],
+      "person/alex/projects/ (private)": "",
+      "person/alex/projects/n377.md (private)": [
+       "---",
+       "title: Note 377",
+       "type: note",
+       "derived: true",
+       "author: alex-assistant",
+       "created: {today}",
+       "---",
+       "# Note 377",
+       "",
+       "## Observations",
+       "",
+       "- [supersedes] The café rate is flat ☕ [[Ledger#^3aab0d578b83]] #stated (by:alex-assistant@4d94c45d {today}) (unsourced - owner fiat, owner fiat, chat) ({today})",
+       "- [rule] Entries are never edited #hunch (by:alex-assistant@4d94c45d {today}) (unsourced - owner fiat, owner fiat, chat) ({today})",
+       ""
+      ],
+      "person/priya/": "",
+      "person/priya/.exograph/ (private)": "",
+      "person/priya/.exograph/authors/ (private)": "",
+      "person/priya/.exograph/authors/6ee340f8.md (private)": [
+       "---",
+       "type: author",
+       "id: 6ee340f8",
+       "kind: human",
+       "actor: person:priya",
+       "chain: person:priya",
+       "identity_trust: local",
+       "harness: compat 1",
+       "harness_trust: client-reported",
+       "created: {today}",
+       "---",
+       ""
+      ],
+      "person/priya/.exograph/authors/782e9df9.md (private)": [
+       "---",
+       "type: author",
+       "id: 782e9df9",
+       "kind: human",
+       "actor: person:priya",
+       "chain: person:priya",
+       "identity_trust: local",
+       "model: anthropic/claude-fable-5-2",
+       "model_trust: client-reported",
+       "harness: compat 1",
+       "harness_trust: client-reported",
+       "created: {today}",
+       "---",
+       ""
+      ],
+      "person/priya/.exograph/writes/ (private)": "",
+      "person/priya/.exograph/writes/{month}/ (private)": "",
+      "person/priya/.exograph/writes/{month}/{session2}.jsonl (private)": [
+       "{\"v\":1,\"id\":\"{session2}.2\",\"order\":1,\"time\":\"{now}\",\"session\":\"{session2}\",\"author\":\"782e9df9\",\"vault\":\"person/priya\",\"note\":\"projects/n140.md\",\"before\":null,\"after\":\"sha256:{hash of person/priya/projects/n140.md}\",\"lines\":[\"- [endorsed] The café rate is flat ☕ [[Ledger#^3aab0d578b83]] #stated (by:priya@782e9df9 {today}) (unsourced - owner fiat, owner fiat, chat) ({today})\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[],\"tools\":{\"note_append\":1}}}",
+       "{\"v\":1,\"id\":\"{session2}.3\",\"order\":2,\"time\":\"{now}\",\"session\":\"{session2}\",\"author\":\"6ee340f8\",\"vault\":\"person/priya\",\"note\":\"projects/n906.md\",\"before\":null,\"after\":\"sha256:{hash of person/priya/projects/n906.md}\",\"lines\":[\"- refines [[Month end]]\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[],\"tools\":{\"note_append\":2}}}",
+       "{\"v\":1,\"id\":\"{session2}.4\",\"order\":3,\"time\":\"{now}\",\"session\":\"{session2}\",\"author\":\"782e9df9\",\"vault\":\"person/priya\",\"note\":\"projects/n768.md\",\"before\":null,\"after\":\"sha256:{hash of person/priya/projects/n768.md}\",\"lines\":[\"- [supersedes] Entries are never edited [[Ledger#^3aab0d578b83]] #stated (by:priya@782e9df9 {today}) (unsourced - owner fiat, owner fiat, chat) (2026-11-02)\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[],\"tools\":{\"note_append\":3}}}",
+       ""
+      ],
+      "person/priya/notes.md": ["# Notes","","- [fact] Priya keeps a private word, tamarind #stated (2026-11-21)",""],
+      "person/priya/projects/ (private)": "",
+      "person/priya/projects/n140.md (private)": [
+       "---",
+       "title: Note 140",
+       "type: note",
+       "derived: true",
+       "author: priya",
+       "created: {today}",
+       "---",
+       "# Note 140",
+       "",
+       "## Observations",
+       "",
+       "- [endorsed] The café rate is flat ☕ [[Ledger#^3aab0d578b83]] #stated (by:priya@782e9df9 {today}) (unsourced - owner fiat, owner fiat, chat) ({today})",
+       ""
+      ],
+      "person/priya/projects/n768.md (private)": [
+       "---",
+       "title: Note 768",
+       "type: note",
+       "derived: true",
+       "author: priya",
+       "created: {today}",
+       "---",
+       "# Note 768",
+       "",
+       "## Observations",
+       "",
+       "- [supersedes] Entries are never edited [[Ledger#^3aab0d578b83]] #stated (by:priya@782e9df9 {today}) (unsourced - owner fiat, owner fiat, chat) (2026-11-02)",
+       ""
+      ],
+      "person/priya/projects/n906.md (private)": [
+       "---",
+       "title: Note 906",
+       "type: project",
+       "derived: true",
+       "author: priya",
+       "created: {today}",
+       "---",
+       "# Note 906",
+       "",
+       "## Relations",
+       "",
+       "- refines [[Month end]]",
+       ""
+      ],
+      "team/": "",
+      "team/finance/": "",
+      "team/finance/decisions/": "",
+      "team/finance/decisions/month-end.md": [
+       "---",
+       "title: Month end",
+       "type: decision",
+       "author: sam",
+       "---",
+       "# Month end",
+       "",
+       "## Observations",
+       "",
+       "- [decision] The books close on the third #stated (by:sam 2026-11-10) (unsourced - owner fiat, finance sync) (2026-11-10)",
+       "- [fact] The report script is code://example.test/acme/ledger/tools/monthly_report.py#Report@e36744bc59d6568198065664ecba391524eb0cc4 #inferred (by:sam 2026-11-10) (2026-11-10)",
+       "- [secret] The auditors' word is marigold #stated (by:sam 2026-11-10) (unsourced - owner fiat, finance sync) (2026-11-10)",
+       ""
+      ],
+      "team/platform/": "",
+      "team/platform/.exograph/": "",
+      "team/platform/.exograph/authors/": "",
+      "team/platform/.exograph/authors/21087dc5.md": [
+       "---",
+       "type: author",
+       "id: 21087dc5",
+       "kind: human",
+       "actor: person:alex",
+       "chain: person:alex",
+       "identity_trust: local",
+       "created: 2026-12-02",
+       "---",
+       ""
+      ],
+      "team/platform/.exograph/authors/4d94c45d.md (private)": [
+       "---",
+       "type: author",
+       "id: 4d94c45d",
+       "kind: ai",
+       "actor: agent:alex-assistant",
+       "chain: person:alex > agent:alex-assistant",
+       "owners: agent:alex-assistant=person:alex",
+       "identity_trust: local",
+       "harness: compat 1",
+       "harness_trust: client-reported",
+       "created: {today}",
+       "---",
+       ""
+      ],
+      "team/platform/.exograph/authors/565b99a4.md": [
+       "---",
+       "type: author",
+       "id: 565b99a4",
+       "kind: ai",
+       "actor: agent:research-bot",
+       "chain: person:alex > agent:research-bot",
+       "owners: agent:research-bot=person:alex",
+       "identity_trust: local",
+       "model: example/research-1",
+       "model_trust: configured",
+       "harness: research-harness",
+       "harness_trust: configured",
+       "created: 2026-10-03",
+       "---",
+       ""
+      ],
+      "team/platform/.exograph/authors/5d4553b9.md": [
+       "---",
+       "type: author",
+       "id: 5d4553b9",
+       "kind: ai",
+       "actor: agent:claude-code",
+       "chain: person:alex > agent:claude-code",
+       "owners: agent:claude-code=person:alex",
+       "identity_trust: local",
+       "model: anthropic/claude-fable-5-2",
+       "model_trust: client-reported",
+       "harness: claude-code 2.1.332",
+       "harness_trust: client-reported",
+       "created: 2026-09-15",
+       "---",
+       ""
+      ],
+      "team/platform/.exograph/authors/6ee340f8.md (private)": [
+       "---",
+       "type: author",
+       "id: 6ee340f8",
+       "kind: human",
+       "actor: person:priya",
+       "chain: person:priya",
+       "identity_trust: local",
+       "harness: compat 1",
+       "harness_trust: client-reported",
+       "created: {today}",
+       "---",
+       ""
+      ],
+      "team/platform/.exograph/authors/76dd1a32.md (private)": [
+       "---",
+       "type: author",
+       "id: 76dd1a32",
+       "kind: ai",
+       "actor: agent:juno",
+       "chain: agent:juno",
+       "owners: agent:juno=team:platform",
+       "identity_trust: local",
+       "harness: compat 1",
+       "harness_trust: client-reported",
+       "created: {today}",
+       "---",
+       ""
+      ],
+      "team/platform/.exograph/authors/c67c1cea.md": [
+       "---",
+       "type: author",
+       "id: c67c1cea",
+       "kind: ai",
+       "actor: agent:alex-assistant",
+       "chain: person:alex > agent:alex-assistant",
+       "owners: agent:alex-assistant=person:alex",
+       "identity_trust: local",
+       "model: example/model-1",
+       "model_trust: client-reported",
+       "harness: recorder 1.0",
+       "harness_trust: client-reported",
+       "created: 2026-11-12",
+       "---",
+       ""
+      ],
+      "team/platform/.exograph/authors/d27ebabf.md": [
+       "---",
+       "type: author",
+       "id: d27ebabf",
+       "kind: ai",
+       "actor: agent:claude-code",
+       "chain: person:alex > agent:claude-code",
+       "owners: agent:claude-code=person:alex",
+       "identity_trust: local",
+       "model: anthropic/claude-fable-5-2",
+       "model_trust: client-reported",
+       "harness: claude-code 2.2.0",
+       "harness_trust: client-reported",
+       "created: 2026-11-29",
+       "---",
+       ""
+      ],
+      "team/platform/.exograph/authors/deadbeef.md": [
+       "---",
+       "type: author",
+       "id: deadbeef",
+       "kind: human",
+       "principal: alex",
+       "agent: claude-code",
+       "created: 2026-10-10",
+       "---",
+       ""
+      ],
+      "team/platform/.exograph/writes/": "",
+      "team/platform/.exograph/writes/2026-09/": "",
+      "team/platform/.exograph/writes/2026-09/a1a1a1a1a1a1.jsonl": [
+       "{\"v\":1,\"id\":\"a1a1a1a1a1a1.1\",\"order\":1,\"time\":\"2026-09-15T09:30:00Z\",\"session\":\"a1a1a1a1a1a1\",\"author\":\"5d4553b9\",\"vault\":\"person/alex\",\"note\":\"decisions/refund-window.md\",\"before\":null,\"after\":\"sha256:80a0d30168661095fabc3d4925bc3062baaa7d101d82705391125af54fc3496a\",\"lines\":[\"- [decision] @effective:2026-09-14 The refund window is 30 days #stated (by:claude-code@5d4553b9 2026-09-15) src:[[Payments sync 2026-09-14]] @m1 (2026-09-14)\",\"- [rule] A refund request older than the window is declined automatically, in code://example.test/acme/payments/src/refund.rs#RefundService.check_window@3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d #inferred (by:claude-code@5d4553b9 2026-09-15) src:[[Refund policy handbook]] p.7 (2026-09-15)\",\"- applies_to [[Payments Platform]]\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[{\"path\":\"sources/meetings/payments-sync-2026-09-14.md\",\"checksum\":\"sha256:a7eaa93f1ddca5b6e8aa598ea9d59d94dbcf3e18526199ee0990f587e21939b1\"},{\"path\":\"sources/docs/refund-policy.md\",\"checksum\":\"sha256:982cff79a63c9d0f0543f9b3e3cc3cf5a4f455700523a27eeb0d425e2b9ebe60\"}],\"tools\":{\"read\":2,\"search\":2}}}",
+       ""
+      ],
+      "team/platform/.exograph/writes/2026-10/": "",
+      "team/platform/.exograph/writes/2026-10/b2b2b2b2b2b2.jsonl": [
+       "{\"v\":1,\"id\":\"b2b2b2b2b2b2.1\",\"order\":2,\"time\":\"2026-10-03T14:20:00Z\",\"session\":\"b2b2b2b2b2b2\",\"author\":\"565b99a4\",\"vault\":\"person/alex\",\"note\":\"projects/ledger-migration.md\",\"before\":null,\"after\":\"sha256:dde3680f1639bec1578b39b835c225239e1eb818ba8db03b4d11e0ebc77808a0\",\"lines\":[\"- [fact] Refunds will be computed from ledger entries after the migration #inferred (by:research-bot@565b99a4 2026-10-03) src:[[Payments sync 2026-09-14]] @m4 (2026-09-14)\",\"- [status] Card payments are dual-written to the new ledger #stated (by:research-bot@565b99a4 2026-10-03) src:[[Ledger thread 2026-10-02]] @m1 (2026-10-02)\",\"- [risk] The 30 day window in [[Refund window]] is checked against order data that the migration removes #hunch (by:research-bot@565b99a4 2026-10-03) src:[[sources/meetings/payments-sync-2026-09-14.md]] @m4 (2026-10-03)\",\"- depends_on [[Refund window]]\",\"- part_of [[Payments Platform]]\"],\"served\":{\"code\":[\"code://example.test/acme/payments/src/refund.rs#RefundService.issue@3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d\"],\"commits\":[\"code://example.test/acme/payments@3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d\"],\"notes\":[{\"path\":\"decisions/refund-window.md\",\"checksum\":\"sha256:80a0d30168661095fabc3d4925bc3062baaa7d101d82705391125af54fc3496a\"}],\"tools\":{\"links\":1,\"read\":3}}}",
+       ""
+      ],
+      "team/platform/.exograph/writes/2026-11/": "",
+      "team/platform/.exograph/writes/2026-11/5e55100a0001.jsonl": [
+       "{\"v\":1,\"id\":\"5e55100a0001.1\",\"order\":1,\"time\":\"2026-11-12T09:30:00Z\",\"session\":\"5e55100a0001\",\"author\":\"c67c1cea\",\"vault\":\"team/platform\",\"note\":\"decisions/rounding.md\",\"before\":null,\"after\":\"sha256:4354e7f4b67134421b1774e04a61dee53ffeafd9a213dec622adef77708df1fd\",\"lines\":[\"- [decision] Quotes round to the nearest cent in code://example.test/acme/ledger/src/quote.rs#Quote.total@e36744bc59d6568198065664ecba391524eb0cc4 #stated (by:alex-assistant@c67c1cea 2026-11-12) src:[[Ledger design review 2026-10-30]] @m2 (2026-10-30)\",\"- [supersedes] The half cent is no longer cut off [[Ledger#^3aab0d578b83]] #stated (by:alex-assistant@c67c1cea 2026-11-12) (unsourced - owner fiat, review 2026-11-12) (2026-11-12)\",\"- refines [[Ledger]]\"],\"served\":{\"code\":[\"code://example.test/acme/ledger/src/quote.rs#Quote.total@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/web/src/api.ts@9108db4c160e407fe4195da14b4ac187904b628d\"],\"commits\":[\"code://example.test/acme/ledger@3bea39860b06f80c1c47f5379a34e3d262fe867e\"],\"notes\":[{\"vault\":\"team/platform\",\"path\":\"sources/meetings/ledger-design-2026-10-30.md\",\"checksum\":\"sha256:de026a284c28bc3f22d8ac9b4f74fbd8c80862a6c1262ca5d4dc36a3dda1bf15\"}],\"tools\":{\"read\":2,\"search\":1}}}",
+       "{\"v\":1,\"id\":\"5e55100a0001.2\",\"order\":2,\"time\":\"2026-11-13T10:00:00Z\",\"session\":\"5e55100a0001\",\"author\":\"c67c1cea\",\"vault\":\"team/platform\",\"note\":\"decisions/rounding.md\",\"before\":\"sha256:4354e7f4b67134421b1774e04a61dee53ffeafd9a213dec622adef77708df1fd\",\"after\":\"sha256:bf03e21ff9a89eda110a0e8d2b93e76732027587714038c60dfa9558fdd82d3a\",\"lines\":[\"- [endorsed] Checked against the statement [[Rounding#^34c4915b48dc]] #stated (by:alex-assistant@c67c1cea 2026-11-13) (unsourced - owner fiat, review 2026-11-13) (2026-11-13)\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[{\"vault\":\"team/platform\",\"path\":\"decisions/rounding.md\",\"checksum\":\"sha256:4354e7f4b67134421b1774e04a61dee53ffeafd9a213dec622adef77708df1fd\"}],\"tools\":{\"read\":1}}}",
+       ""
+      ],
+      "team/platform/.exograph/writes/2026-11/c3c3c3c3c3c3.jsonl": [
+       "{\"v\":1,\"id\":\"c3c3c3c3c3c3.1\",\"order\":3,\"time\":\"2026-11-29T08:10:00Z\",\"session\":\"c3c3c3c3c3c3\",\"author\":\"d27ebabf\",\"vault\":\"person/alex\",\"note\":\"projects/q1-plan.md\",\"before\":null,\"after\":\"sha256:acac75c32d47fa06875dc170f13e2b830c0f28e39cb12602f02f0089f0ec16b3\",\"lines\":[\"- [plan] Finish the migration in [[Ledger Migration]] before the refund window changes #inferred (by:claude-code@d27ebabf 2026-11-29) src:[[Pricing review 2026-11-28]] @m4 (2026-11-28)\",\"- follows [[Ledger Migration]]\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[{\"path\":\"projects/ledger-migration.md\",\"checksum\":\"sha256:dde3680f1639bec1578b39b835c225239e1eb818ba8db03b4d11e0ebc77808a0\"}],\"tools\":{\"read\":1,\"search\":4}}}",
+       "{\"v\":1,\"id\":\"c3c3c3c3c3c3.2\",\"order\":4,\"time\":\"2026-11-29T08:15:00Z\",\"session\":\"c3c3c3c3c3c3\",\"author\":\"d27ebabf\",\"vault\":\"person/alex\",\"note\":\"decisions/refund-window.md\",\"before\":\"sha256:80a0d30168661095fabc3d4925bc3062baaa7d101d82705391125af54fc3496a\",\"after\":\"sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371\",\"lines\":[\"- [supersedes] @effective:2099-01-01 The window becomes 45 days, replacing [[Refund window#^d7e2abc9b87a]] #stated (by:claude-code@d27ebabf 2026-11-29) src:[[Pricing review 2026-11-28]] @m4 (2026-11-28)\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[{\"path\":\"projects/ledger-migration.md\",\"checksum\":\"sha256:dde3680f1639bec1578b39b835c225239e1eb818ba8db03b4d11e0ebc77808a0\"},{\"path\":\"decisions/refund-window.md\",\"checksum\":\"sha256:80a0d30168661095fabc3d4925bc3062baaa7d101d82705391125af54fc3496a\"}],\"tools\":{\"read\":2,\"search\":4}}}",
+       ""
+      ],
+      "team/platform/.exograph/writes/2026-12/": "",
+      "team/platform/.exograph/writes/2026-12/d4d4d4d4d4d4.jsonl": [
+       "{\"v\":1,\"id\":\"d4d4d4d4d4d4.1\",\"order\":5,\"time\":\"2026-12-02T17:05:00Z\",\"session\":\"d4d4d4d4d4d4\",\"author\":\"21087dc5\",\"vault\":\"person/alex\",\"note\":\"reviews/2026-12-review.md\",\"before\":null,\"after\":\"sha256:1afa74ba7941247e2d029ebaf616cf248e8089f10c659c708ca0893f0a25f24a\",\"lines\":[\"- [endorsed] Checked against the refund handler [[Refund window#^3db758c219f4]] #stated (by:alex@21087dc5 2026-12-02) (unsourced - owner fiat, review 2026-12-02) (2026-12-02)\",\"- [contradiction] Bank transfers are not dual-written, so [[Ledger Migration#^caad44fd638d]] holds for cards only #stated (by:alex@21087dc5 2026-12-02) src:[[Ledger thread 2026-10-02]] @m2 (2026-12-02)\",\"- [endorsed] The order of work in [[projects/q1-plan.md#^26d1f3b6c03b]] is right #stated (by:alex@21087dc5 2026-12-02) (unsourced - owner fiat, review 2026-12-02) (2026-12-02)\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[{\"path\":\"decisions/refund-window.md\",\"checksum\":\"sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371\"},{\"path\":\"projects/ledger-migration.md\",\"checksum\":\"sha256:dde3680f1639bec1578b39b835c225239e1eb818ba8db03b4d11e0ebc77808a0\"},{\"path\":\"projects/q1-plan.md\",\"checksum\":\"sha256:acac75c32d47fa06875dc170f13e2b830c0f28e39cb12602f02f0089f0ec16b3\"}],\"tools\":{\"read\":3}}}",
+       ""
+      ],
+      "team/platform/.exograph/writes/2026-12/e5e5e5e5e5e5.jsonl": [
+       "{\"after\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"author\":\"d27ebabf\",\"before\":\"sha256:acac75c32d47fa06875dc170f13e2b830c0f28e39cb12602f02f0089f0ec16b3\",\"id\":\"e5e5e5e5e5e5.1\",\"lines\":[\"- [plan] A line that never reached the note #hunch (by:claude-code@00000000 2026-12-03) (unsourced - owner fiat, nowhere) (2026-12-03)\"],\"note\":\"projects/q1-plan.md\",\"served\":{\"code\":[],\"commits\":[],\"notes\":[],\"tools\":{}},\"session\":\"e5e5e5e5e5e5\",\"time\":\"2026-12-03T10:00:00Z\",\"v\":1}",
+       ""
+      ],
+      "team/platform/.exograph/writes/{month}/{session1}.jsonl (private)": [
+       "{\"v\":1,\"id\":\"{session1}.1\",\"order\":6,\"time\":\"{now}\",\"session\":\"{session1}\",\"author\":\"4d94c45d\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"before\":\"sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc\",\"after\":\"sha256:{hash of team/platform/projects/ledger.md}\",\"lines\":[\"- [rule] The limit is set in code://example.test/acme/ledger/src/lib.rs#MAX_CENTS@e36744bc59d6568198065664ecba391524eb0cc4 #hunch (by:alex-assistant@4d94c45d {today}) src:[[sources/docs/refund-policy.md]] (2026-11-02)\",\"- depends_on [[journal.md]]\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[],\"tools\":{}}}",
+       "{\"v\":1,\"id\":\"{session1}.3\",\"order\":7,\"time\":\"{now}\",\"session\":\"{session1}\",\"author\":\"4d94c45d\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"before\":\"sha256:{hash of team/platform/projects/ledger.md}\",\"after\":\"sha256:{hash 2 of team/platform/projects/ledger.md}\",\"lines\":[\"- [rule] Quotes round half a cent up #stated (by:alex-assistant@4d94c45d {today}) src:[[sources/docs/refund-policy.md]] @2026-10-30 ({today})\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[],\"tools\":{\"note_append\":2}}}",
+       "{\"v\":1,\"id\":\"{session1}.4\",\"order\":8,\"time\":\"{now}\",\"session\":\"{session1}\",\"author\":\"4d94c45d\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"before\":\"sha256:{hash 2 of team/platform/projects/ledger.md}\",\"after\":\"sha256:{hash 3 of team/platform/projects/ledger.md}\",\"lines\":[\"- [rule] The limit is set in code://example.test/acme/ledger/src/lib.rs#MAX_CENTS@e36744bc59d6568198065664ecba391524eb0cc4 #stated (by:alex-assistant@4d94c45d {today}) (unsourced - owner fiat, owner fiat, chat) ({today})\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[],\"tools\":{\"note_append\":3}}}",
+       ""
+      ],
+      "team/platform/.exograph/writes/{month}/{session2}.jsonl (private)": [
+       "{\"v\":1,\"id\":\"{session2}.1\",\"order\":9,\"time\":\"{now}\",\"session\":\"{session2}\",\"author\":\"6ee340f8\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"before\":\"sha256:{hash 3 of team/platform/projects/ledger.md}\",\"after\":\"sha256:{hash 4 of team/platform/projects/ledger.md}\",\"lines\":[\"- [supersedes] The café rate is flat ☕ [[Ledger#^3aab0d578b83]] #stated (by:priya@6ee340f8 {today}) (unsourced - owner fiat, owner fiat, chat) ({today})\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[],\"tools\":{}}}",
+       ""
+      ],
+      "team/platform/.exograph/writes/{month}/{session3}.jsonl (private)": [
+       "{\"v\":1,\"id\":\"{session3}.1\",\"order\":10,\"time\":\"{now}\",\"session\":\"{session3}\",\"author\":\"76dd1a32\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"before\":\"sha256:{hash 4 of team/platform/projects/ledger.md}\",\"after\":\"sha256:{hash 5 of team/platform/projects/ledger.md}\",\"lines\":[\"- [decision] Refunds are entries #inferred (by:juno@76dd1a32 {today}) src:[[sources/docs/refund-policy.md]] ({today})\",\"- [decision] Entries are never edited #stated (by:juno@76dd1a32 {today}) (unsourced - owner fiat, owner fiat, chat) ({today})\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[],\"tools\":{}}}",
+       ""
+      ],
+      "team/platform/decisions/": "",
+      "team/platform/decisions/refund-window.md": [
+       "---",
+       "title: Refund window",
+       "type: decision",
+       "derived: true",
+       "author: claude-code",
+       "created: 2026-09-15",
+       "---",
+       "# Refund window",
+       "",
+       "## Observations",
+       "",
+       "- [decision] @effective:2026-09-14 The refund window is 30 days #stated (by:claude-code@5d4553b9 2026-09-15) src:[[Payments sync 2026-09-14]] @m1 (2026-09-14)",
+       "- [rule] A refund request older than the window is declined automatically, in code://example.test/acme/payments/src/refund.rs#RefundService.check_window@3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d #inferred (by:claude-code@5d4553b9 2026-09-15) src:[[Refund policy handbook]] p.7 (2026-09-15)",
+       "- [supersedes] @effective:2099-01-01 The window becomes 45 days, replacing [[Refund window#^d7e2abc9b87a]] #stated (by:claude-code@d27ebabf 2026-11-29) src:[[Pricing review 2026-11-28]] @m4 (2026-11-28)",
+       "",
+       "## Relations",
+       "",
+       "- applies_to [[Payments Platform]]",
+       ""
+      ],
+      "team/platform/decisions/retry-policy.md": [
+       "---",
+       "title: Retry policy",
+       "type: decision",
+       "author: alex",
+       "---",
+       "# Retry policy",
+       "",
+       "## Observations",
+       "",
+       "- [decision] Card declines are retried five times #stated (by:alex 2026-03-02) (unsourced - owner fiat, planning 2026-03-02) (2026-03-02)",
+       "- [superseded] Retries are capped at three, replacing [[Retry policy#^55963dbb9766]] #stated (by:alex 2026-09-14) src:[[Payments sync 2026-09-14]] @m2 (2026-09-14)",
+       "",
+       "## Relations",
+       "",
+       "- applies_to [[Payments Platform]]",
+       ""
+      ],
+      "team/platform/decisions/rounding.md": [
+       "---",
+       "title: Rounding",
+       "type: decision",
+       "derived: true",
+       "author: alex-assistant",
+       "created: 2026-11-12",
+       "---",
+       "# Rounding",
+       "",
+       "## Observations",
+       "",
+       "- [decision] Quotes round to the nearest cent in code://example.test/acme/ledger/src/quote.rs#Quote.total@e36744bc59d6568198065664ecba391524eb0cc4 #stated (by:alex-assistant@c67c1cea 2026-11-12) src:[[Ledger design review 2026-10-30]] @m2 (2026-10-30)",
+       "- [supersedes] The half cent is no longer cut off [[Ledger#^3aab0d578b83]] #stated (by:alex-assistant@c67c1cea 2026-11-12) (unsourced - owner fiat, review 2026-11-12) (2026-11-12)",
+       "- [endorsed] Checked against the statement [[Rounding#^34c4915b48dc]] #stated (by:alex-assistant@c67c1cea 2026-11-13) (unsourced - owner fiat, review 2026-11-13) (2026-11-13)",
+       "",
+       "## Relations",
+       "",
+       "- refines [[Ledger]]",
+       ""
+      ],
+      "team/platform/people/": "",
+      "team/platform/people/priya-nair.md": [
+       "# Priya Nair",
+       "",
+       "- [role] Runs the ledger migration",
+       "- [fact] Asked not to ship in the last week of a quarter #stated (by:alex 2026-09-14) src:[[Payments sync 2026-09-14]] @m6 (2026-09-14)",
+       "- [contact] Usually reachable in the payments channel (unsourced - owner fiat, hallway 2026-09)",
+       "",
+       "- works_on [[Ledger Migration]]",
+       "- reports_to [[Alex Moreau]]",
+       ""
+      ],
+      "team/platform/people/sam-field.md": [
+       "---",
+       "title: Sam Field",
+       "type: person",
+       "author: claude",
+       "tags:",
+       "  - people",
+       "  - payments",
+       "---",
+       "# Sam Field",
+       "",
+       "Engineer on the payments team. Works with [[Priya Nair]].",
+       "",
+       "## Observations",
+       "",
+       "- [role] Owns the retry logic for card declines #stated (by:claude 2026-09-15) src:[[Payments sync 2026-09-14]] @m2 (2026-09-14)",
+       "- [preference] Prefers design notes before code review #hunch (2026-09)",
+       "- [fact] Wrote the idempotency key scheme #inferred src:[[Payments sync 2026-09-14]] @m5",
+       "- [ ] ask Sam about the bank transfer path",
+       "- [x] introduce Sam to the ledger thread",
+       "",
+       "## Relations",
+       "",
+       "- works_on [[Payments Platform]]",
+       "- works_with [[Priya Nair]]",
+       ""
+      ],
+      "team/platform/projects/": "",
+      "team/platform/projects/ledger-migration.md": [
+       "---",
+       "title: Ledger Migration",
+       "type: project",
+       "derived: true",
+       "author: research-bot",
+       "created: 2026-10-03",
+       "---",
+       "# Ledger Migration",
+       "",
+       "## Observations",
+       "",
+       "- [fact] Refunds will be computed from ledger entries after the migration #inferred (by:research-bot@565b99a4 2026-10-03) src:[[Payments sync 2026-09-14]] @m4 (2026-09-14)",
+       "- [status] Card payments are dual-written to the new ledger #stated (by:research-bot@565b99a4 2026-10-03) src:[[Ledger thread 2026-10-02]] @m1 (2026-10-02)",
+       "- [risk] The 30 day window in [[Refund window]] is checked against order data that the migration removes #hunch (by:research-bot@565b99a4 2026-10-03) src:[[sources/meetings/payments-sync-2026-09-14.md]] @m4 (2026-10-03)",
+       "",
+       "## Relations",
+       "",
+       "- depends_on [[Refund window]]",
+       "- part_of [[Payments Platform]]",
+       ""
+      ],
+      "team/platform/projects/ledger.md (private)": [
+       "---",
+       "title: Ledger",
+       "type: project",
+       "author: claude",
+       "tags: [ledger, money]",
+       "---",
+       "# Ledger",
+       "",
+       "How the invented shop keeps its books. See [[Refund window]] and [[Payments Platform]].",
+       "",
+       "## Observations",
+       "",
+       "- [fact] An entry is posted through code://example.test/acme/ledger/src/account.rs#Account.post@2c30babd47645f7bf81fa48408782bb7a799ef1e #inferred (by:claude 2026-11-02) src:[[Ledger design review 2026-10-30]] @m1 (2026-10-30)",
+       "- [fact] The balance is read at code://example.test/acme/ledger/src/account/mod.rs#Account.balance@e36744bc59d6568198065664ecba391524eb0cc4 #inferred (by:claude 2026-11-02) (2026-11-02)",
+       "- [fact] A refund turns the sign in code://example.test/acme/ledger/src/refund.rs#refund@eabb4495ee8fb1ccd1cec3a27faf8ad903b542f7 #stated (by:claude 2026-11-02) src:[[Ledger design review 2026-10-30]] @m3 (2026-10-30)",
+       "- [fact] The refund code is unchanged since code://example.test/acme/ledger/src/refund.rs@e36744bc59d6568198065664ecba391524eb0cc4 #inferred (by:claude 2026-11-02) (2026-11-02)",
+       "- [rule] A quote cuts the half cent off #stated (by:claude 2026-11-02) src:[[Ledger design review 2026-10-30]] @m2 (2026-10-30)",
+       "- [fact] The limit is one line code://example.test/acme/ledger/src/lib.rs#L10-L12@e36744bc59d6568198065664ecba391524eb0cc4 #inferred (by:claude 2026-11-03) (2026-11-03)",
+       "- [fact] The limit was once here code://example.test/acme/ledger/src/lib.rs#L8@2c30babd47645f7bf81fa48408782bb7a799ef1e #inferred (by:claude 2026-11-03) (2026-11-03)",
+       "- [note] The whole ledger was read at code://example.test/acme/ledger@e36744bc59d6568198065664ecba391524eb0cc4 (by:claude 2026-11-03)",
+       "- [fact] The report was a script of its own code://example.test/acme/ledger/tools/report.py#Report.add@8c0b417fe2123e2e64df989a4626ceccf8a65002 #inferred (by:claude 2026-11-03) (2026-11-03)",
+       "- [fact] The web front asks code://example.test/acme/web/src/api.ts#LedgerApi.balance@9108db4c16 #inferred (by:claude 2026-11-04) (2026-11-04)",
+       "- [fact] An unknown commit pins code://example.test/acme/ledger/README.md@0123456789abcdef0123456789abcdef01234567 #hunch (by:claude 2026-11-04) (2026-11-04)",
+       "- [status] @effective[2026-10-01,2026-11-15) Entries are exported by hand #stated (by:alex 2026-11-05) (unsourced - owner fiat, chat 2026-11-05) (2026-11-05)",
+       "- [question] Who owns the café ☕ rate? (by:sam 2026-11-05)",
+       "- [rule] The limit is set in code://example.test/acme/ledger/src/lib.rs#MAX_CENTS@e36744bc59d6568198065664ecba391524eb0cc4 #hunch (by:alex-assistant@4d94c45d {today}) src:[[sources/docs/refund-policy.md]] (2026-11-02)",
+       "- [rule] Quotes round half a cent up #stated (by:alex-assistant@4d94c45d {today}) src:[[sources/docs/refund-policy.md]] @2026-10-30 ({today})",
+       "- [rule] The limit is set in code://example.test/acme/ledger/src/lib.rs#MAX_CENTS@e36744bc59d6568198065664ecba391524eb0cc4 #stated (by:alex-assistant@4d94c45d {today}) (unsourced - owner fiat, owner fiat, chat) ({today})",
+       "- [supersedes] The café rate is flat ☕ [[Ledger#^3aab0d578b83]] #stated (by:priya@6ee340f8 {today}) (unsourced - owner fiat, owner fiat, chat) ({today})",
+       "- [decision] Refunds are entries #inferred (by:juno@76dd1a32 {today}) src:[[sources/docs/refund-policy.md]] ({today})",
+       "- [decision] Entries are never edited #stated (by:juno@76dd1a32 {today}) (unsourced - owner fiat, owner fiat, chat) ({today})",
+       "",
+       "## Relations",
+       "",
+       "- depends_on [[Payments Platform]]",
+       "- decided_in [[Rounding]]",
+       "- depends_on [[journal.md]]",
+       ""
+      ],
+      "team/platform/projects/payments-platform.md": [
+       "---",
+       "title: \"Payments",
+       "  Platform\"",
+       "type: 'project'",
+       "author: claude",
+       "tags: [payments, \"core systems\"]",
+       "aliases:",
+       "  - Payments",
+       "status: active",
+       "---",
+       "# Payments Platform",
+       "",
+       "The service that charges, refunds and settles. See [[Ledger Migration]] and the",
+       "[[Refund policy handbook|handbook]].",
+       "",
+       "## Observations",
+       "",
+       "- [fact] Refunds go through code://example.test/acme/payments/src/refund.rs#RefundService.issue@3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d #inferred (by:claude 2026-09-15) src:[[Payments sync 2026-09-14]] @m4 (2026-09-14)",
+       "- [fact] Retries are capped in code://example.test/acme/payments/src/retry.rs#L12-L40@3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d #stated (by:claude 2026-09-15) src:[[Payments sync 2026-09-14]] @m2 (2026-09-14)",
+       "- [fact] The settlement job is configured in code://example.test/acme/payments/config/settlement%20jobs.toml@3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d #stated (by:claude 2026-09-15) (unsourced - owner fiat, walkthrough 2026-09-15) (2026-09-15)",
+       "- [note] The whole service was read at code://example.test/acme/payments@3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d (by:claude 2026-09-15)",
+       "- [status] @effective[2026-06-10,2026-07-27) Quotes were served from the legacy cache #stated (by:claude 2026-11-29) src:[[Pricing review 2026-11-28]] @m2 (2026-07-27)",
+       "- [status] @effective:2026-07-27 The legacy cache is off #stated (by:claude 2026-11-29) src:[[Pricing review 2026-11-28]] @2026-11-28 (2026-11-28)",
+       "- [rule] Refunds return to the original payment method #stated (by:alex 2026-10-01) src:[[Refund policy handbook]] p.3 (2026-10-01)",
+       "- [rule] No deploys in the last week of a quarter #stated (by:alex 2026-09-14) (unsourced - owner fiat, payments sync 2026-09-14) (2026-09-14)",
+       "- [idea] The fraud service may share the retry code code://example.test/acme/fraud/src/retry.rs@0123456789abcdef0123456789abcdef01234567 #hunch (by:claude 2026-10-02) (2026-10-02)",
+       "- [fact] An older reading pinned a short commit code://example.test/acme/payments/README.md@3c9d0e1 #inferred (by:claude 2026-09-15) (2026-09-15)",
+       "",
+       "```rust",
+       "// - [fact] A line inside a fenced block is not an observation #stated",
+       "fn issue() {}",
+       "- [fact] Nor is this one #stated (2026-01-01)",
+       "```",
+       "",
+       "## Relations",
+       "",
+       "- depends_on [[Ledger Migration]]",
+       "- documented_in [[Refund policy handbook]]",
+       "- owned_by [[Sam Field]]",
+       ""
+      ],
+      "team/platform/projects/q1-plan.md": [
+       "---",
+       "title: Q1 plan",
+       "type: note",
+       "derived: true",
+       "author: claude-code",
+       "created: 2026-11-29",
+       "---",
+       "# Q1 plan",
+       "",
+       "## Observations",
+       "",
+       "- [plan] Finish the migration in [[Ledger Migration]] before the refund window changes #inferred (by:claude-code@d27ebabf 2026-11-29) src:[[Pricing review 2026-11-28]] @m4 (2026-11-28)",
+       "",
+       "## Relations",
+       "",
+       "- follows [[Ledger Migration]]",
+       ""
+      ],
+      "team/platform/reviews/": "",
+      "team/platform/reviews/2026-12-review.md": [
+       "---",
+       "title: Review 2026-12",
+       "type: review",
+       "derived: true",
+       "author: alex",
+       "created: 2026-12-02",
+       "---",
+       "# Review 2026-12",
+       "",
+       "## Observations",
+       "",
+       "- [endorsed] Checked against the refund handler [[Refund window#^3db758c219f4]] #stated (by:alex@21087dc5 2026-12-02) (unsourced - owner fiat, review 2026-12-02) (2026-12-02)",
+       "- [contradiction] Bank transfers are not dual-written, so [[Ledger Migration#^caad44fd638d]] holds for cards only #stated (by:alex@21087dc5 2026-12-02) src:[[Ledger thread 2026-10-02]] @m2 (2026-12-02)",
+       "- [endorsed] The order of work in [[projects/q1-plan.md#^26d1f3b6c03b]] is right #stated (by:alex@21087dc5 2026-12-02) (unsourced - owner fiat, review 2026-12-02) (2026-12-02)",
+       ""
+      ],
+      "team/platform/sources/": "",
+      "team/platform/sources/chats/": "",
+      "team/platform/sources/chats/ledger-thread-2026-10-02.md": [
+       "# Ledger thread 2026-10-02",
+       "",
+       "m1 Priya: the dual-write to the new ledger is on for card payments.",
+       "m2 Sam: bank transfers are not dual-written yet.",
+       "m3 Priya: the backfill covers entries since 2025-01-01.",
+       "",
+       "- [note] a line in a source is text, not an observation #stated",
+       "- depends_on [[Payments Platform]]",
+       ""
+      ],
+      "team/platform/sources/docs/": "",
+      "team/platform/sources/docs/refund-policy.md": [
+       "---",
+       "title: Refund policy handbook",
+       "type: document",
+       "---",
+       "# Refund policy handbook",
+       "",
+       "p.3 Refunds are issued to the original payment method.",
+       "p.7 A refund request older than the refund window is declined automatically.",
+       "p.12 Partial refunds are allowed once per order.",
+       ""
+      ],
+      "team/platform/sources/meetings/": "",
+      "team/platform/sources/meetings/ledger-design-2026-10-30.md": [
+       "---",
+       "title: Ledger design review 2026-10-30",
+       "type: meeting",
+       "---",
+       "# Ledger design review 2026-10-30",
+       "",
+       "m1 Alex: the ledger keeps one balance per account.",
+       "m2 Priya: a quote cuts the half cent off, as the old system did.",
+       "m3 Cleo: refunds are entries with the sign turned.",
+       "m4 Sam: the auditors want the monthly report by the third.",
+       ""
+      ],
+      "team/platform/sources/meetings/payments-sync-2026-09-14.md": [
+       "---",
+       "title: Payments sync 2026-09-14",
+       "type: meeting",
+       "attendees: [Alex Moreau, Sam Field, Priya Nair]",
+       "---",
+       "# Payments sync 2026-09-14",
+       "",
+       "m1 Alex: the refund window stays at 30 days until the ledger migration is done.",
+       "m2 Sam: retries on card declines are capped at three, with backoff.",
+       "m3 Priya: the settlement job still reads the legacy ledger table.",
+       "m4 Alex: after the migration, refunds are computed from ledger entries, not from orders.",
+       "m5 Sam: the idempotency key is the order id plus the attempt number.",
+       "m6 Priya: we should not ship the migration in the last week of the quarter.",
+       ""
+      ],
+      "team/platform/sources/meetings/pricing-review-2026-11-28.md": [
+       "---",
+       "title: \"Pricing review 2026-11-28\"",
+       "type: meeting",
+       "---",
+       "# Pricing review 2026-11-28",
+       "",
+       "m1 Alex: every price lookup goes through the pricing client.",
+       "m2 Priya: quotes were served from the legacy cache from June 10 until July 27.",
+       "m3 Sam: the cache was switched off on July 27.",
+       "m4 Alex: the refund window becomes 45 days on January 1.",
+       ""
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}

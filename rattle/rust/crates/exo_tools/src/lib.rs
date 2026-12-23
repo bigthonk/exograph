@@ -134,6 +134,8 @@ pub struct Source {
     git: Option<&'static dyn exo_fetch::Git>,
     /// With it, when this process started, as far as the source knows.
     vault_git: Option<(commits::VaultGit, SystemTime)>,
+    /// Every session it opens writes through this one gate.
+    root_state: Arc<exo_write::store::RootState>,
     hosting: Arc<Mutex<Option<Arc<commits::Hosting>>>>,
     serving: Arc<Mutex<Option<Arc<indexer::Background>>>>,
 }
@@ -353,12 +355,17 @@ impl exo_cli::ToolSource for Source {
     type Set = Tools;
 
     fn open(&self, _root_dir: &Path, _config: &Config) -> Tools {
-        let tools = Tools::serving(self.running());
+        let mut tools = Tools::serving(self.running());
+        tools.root_state = self.root_state.clone();
         let hosting = self.hosting().clone();
         match hosting {
             Some(hosting) => tools.hosted(&hosting),
             None => tools,
         }
+    }
+
+    fn end_writes(&self, root_dir: &Path, config: &Config) {
+        commits::end_writes(root_dir, &config.write_config(), &self.root_state, commits::WRITE_GRACE, indexer::log_stderr);
     }
 
     /// Starts committing hosted writes ([`commits::start`]).

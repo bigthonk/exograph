@@ -18,7 +18,7 @@ import { Button } from '../components/Button';
 import { useOverlay } from '../keyboard/useOverlay';
 
 const FOCUSABLE =
-  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+  'a[href], summary, button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 export function LineageDrawer({
   onClose,
@@ -92,7 +92,7 @@ export function LineageDrawer({
         ref={panel}
         role="dialog"
         aria-modal="true"
-        aria-label="Lineage"
+        aria-label="Why this line"
         tabIndex={-1}
         onKeyDown={keyDown}
         className="absolute inset-y-0 right-0 flex w-[400px] max-w-full flex-col overflow-y-auto border-l border-line bg-surface p-4 shadow-lg"

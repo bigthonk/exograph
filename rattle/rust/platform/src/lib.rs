@@ -45,9 +45,9 @@ impl Runner for Programs {
 
 /// SIGTERM and SIGINT, as what stops a server.
 ///
-/// Nothing changes until [`Shutdown::listen`], which only an HTTP server calls: any other
-/// command is still ended by either signal on the spot. From then on both are caught for the rest of the
-/// process, so a second signal does not cut the first one's stop short.
+/// Nothing changes until [`Shutdown::listen`], which only a server calls: any other
+/// command is still ended by either signal on the spot. From then on both are caught for
+/// the rest of the process, so a second signal does not cut the first one's stop short.
 #[derive(Debug, Default)]
 pub struct StopSignals {
     signals: Option<Signals>,
@@ -85,6 +85,10 @@ impl Shutdown for StopSignals {
                 return arrived;
             }
         }
+    }
+
+    fn exit(&self) {
+        std::process::exit(0);
     }
 }
 
