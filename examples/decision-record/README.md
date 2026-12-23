@@ -45,9 +45,9 @@ treats `supersedes` as it always has, and the others as words.
 
 1. **Alice's assistant previews its draft.** The preview lists the eight lines and the
    message each one cites, and says that no reason is recorded for the decision, or for
-   turning down Wednesday. Nothing is written: the session that previews cannot send
-   `note_append`, and the files are compared before and after.
-2. **Twenty-four spoiled drafts are refused**, each for one thing, with what to do instead.
+   turning down Wednesday. Nothing is added to the vault: the session that previews
+   cannot send `note_append`, and the files are compared before and after.
+2. **Twenty-five spoiled drafts are refused**, each for one thing, with what to do instead.
 3. **Alice gives the reason for the decision**, as input of her own, and the assistant
    writes nine lines. She says nothing about Wednesday, so that stays unknown. The
    assistant's own idea about Wednesday goes in as a hunch.
@@ -88,7 +88,7 @@ from the scenario and not from a run.
 | A decision goes through a second agent and a later correction | Steps 4 to 6. The note's file is compared line by line, each pointer with the id that `run.py` works out from the file by the hash of contract 4.4. The draft the second assistant gets back must say what the first one put in |
 | Unstated motives stay unknown | The reason for Wednesday is never written, and reads as not recorded. The hunch about it reads as a guess. After the correction the new decision has no reason, and Thursday's is not offered as its reason. A reason made up and hung on a true quote, a summary in the assistant's words, and the old reason put under the new decision are refused |
 | Source evidence stays apart from session context | The first assistant's session also read a note about another project, and the calendar its hunch cites. Each line reports what it cites, with the words at that place, and separately what else the session had been served. The draft handed on cites only the former |
-| Unsupported references are refused, with a correction | Forty-three spoiled drafts: a misspelt source, a message the source does not have, words that are at another message or nowhere, a source of another vault, a derived note offered as a source, a line that is not in the note or was replaced since, a pin to a commit the mirror does not have or to part of a commit id, and so on. Each is refused for that alone, and the correction names what is there |
+| Unsupported references are refused, with a correction | Forty-four spoiled drafts: a misspelt source, a message the source does not have, words that are at another message or nowhere, a source of another vault, a derived note offered as a source, a line that is not in the note or was replaced since, a pin to a commit the mirror does not have or to part of a commit id, and so on. Each is refused for that alone, and the correction names what is there |
 | No new required category or indexing model | Nothing in `src/`, `rattle/` or `docs/contract/` changes. The two earlier memories read without being rewritten |
 
 The text a person is shown is checked as well as what the code holds. The three previews,
@@ -123,7 +123,9 @@ python3 examples/decision-record/decision_record.py draft --root ~/exograph --as
 `show` prints each record of a note: every part, who wrote it and how it is labelled, the
 message it cites, what replaced what, and the lines and pointers tied to nothing.
 `--draft` prints one record as JSON to edit. `draft` checks a draft against the memory and
-prints the lines it would add, or what it refuses and why. Neither writes.
+prints the lines it would add, or what it refuses and why. Neither adds to a vault. The
+server keeps its own log of the tools called on a root, in the root's index, and what
+these two read is in it like anything else.
 
 `--json` prints one JSON document, whatever was found.
 
@@ -200,6 +202,7 @@ for a period of its own (`@effective`) has `effective_from` and, if the period e
 |---|---|
 | A source that does not exist, or is a derived note; a line with no evidence at all | the server (`invalid_line`), and the preview before it, with a correction |
 | A note under `sources/`, or a name that starts with a dot or a hyphen | the server (`refused`), and the preview before it for the plain spellings. The server also knows look-alikes of `sources` |
+| A date, a period or a day cited that is no day of the calendar (`2026-02-29`) | the server (`invalid_line`), and the preview before it, so that no earlier call of the same draft is written first |
 | A place the source does not have; words the place does not say | the preview only. The server does not open the source |
 | A pointer to a line that is not in the note | the preview only. The server writes the pointer and serves no link for it; `show` lists it as naming no line |
 | A line that was replaced since the draft was made | the preview only |
@@ -243,8 +246,12 @@ reason needs another home: the user's words filed under `sources/`, and cited.
   part: the line nothing has replaced. A line is in effect from its date. When that day
   is still ahead, or a line ended and nothing replaced it, the reader says so, by this
   computer's date. A draft is always an edit of the latest version.
-- **A draft holds the lines of one note.** A record with a part in another note, or with
-  an earlier version of a part there, is read and shown, and is not offered as a draft.
+- **A draft holds the lines of one note.** A record with a line in another note, be it a
+  part, an earlier version of one, or a reason given for either, is read and shown, and
+  is not offered as a draft.
+- **A name in a line's text is a mention.** The check looks at a line's sources, at the
+  lines it names by id and at its `code://` pins. A plain `[[Title]]` written into the
+  text is not looked up by the check or by the server, and is no evidence.
 - **The same line twice.** Identical lines share an id, and a pointer names each of them.
   A record shows the first and says where the others are, each with what its own
   writer's session was served.
@@ -253,7 +260,9 @@ reason needs another home: the user's words filed under `sources/`, and cited.
   the source no longer has the numbered message cited, or a pin cannot be compared
   here, the preview says so under the lines it plans, and the reader marks the citation
   (`NO SUCH SOURCE`, `A DERIVED NOTE, NOT A SOURCE`, `NO SUCH MESSAGE`). Neither refuses
-  the rest of the draft.
+  the rest of the draft. A stated reason is the exception, by the next point: when what
+  it cites is gone it is no longer borne out, so a draft that still lists it is refused,
+  and the refusal says what is gone. Exported again, the record does not offer it.
 - **A stated reason is read as the reason only when it is borne out.** That is what the
   check asks of a new one: the mark of what its owner said directly, or, at every place
   it cites, a message that holds its words, in a note under `sources/` that the

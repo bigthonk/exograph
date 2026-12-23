@@ -18,6 +18,7 @@ changed becomes a `[supersedes]` line that points at the line it replaces.
 
 Python 3.9 or later, standard library only.
 """
+import datetime
 import difflib
 import json
 import re
@@ -62,6 +63,18 @@ def a_place(text):
 def first_day(date):
     """A date of the contract's three forms as its first day, to put two in order."""
     return date + "-01-01"[len(date) - 4:]
+
+
+def a_day(date):
+    """Whether a date is of the contract's three forms and a day of the calendar, which is
+    what the server asks of a date, of a period and of a day cited."""
+    if not (isinstance(date, str) and DATE.fullmatch(date)):
+        return False
+    try:
+        datetime.date.fromisoformat(first_day(date))
+    except ValueError:
+        return False
+    return True
 
 
 def plain(text):
@@ -158,7 +171,8 @@ def same(item, line):
 
 
 def span(places):
-    if any(len(p) > 19 for p in places):    # numbers too long to count with: named as they are
+    if any(len(p) > 19 or p[1:] != str(int(p[1:])) for p in places):
+        # Numbers too long to count with, or spelt with a zero in front (m01 is not m1): named as they are.
         return ", ".join(sorted(places, key=record.by_number)[:12]) + (" and others" if len(places) > 12 else "")
     numbers = sorted({int(p[1:]) for p in places})
     if not numbers:
@@ -232,7 +246,28 @@ class Check:
                 "new_note": note is None, "checksum": note["checksum"] if note else None,
                 "items": self.items, "steps": [steps[n] for n in sorted(steps)],
                 "problems": self.problems, "missing": self.missing(), "unchecked": self.unchecked,
-                "stale": self.stale}
+                "stale": self.stale, "guessed": self.guessed()}
+
+    def guessed(self):
+        """The guesses that stand beside each line once this draft is written: a new one
+        beside the line it is written for, and one that is in the note beside the very
+        line it points at. A guess about a line stays with that line when another
+        replaces it, whether this draft replaces it or it was replaced before."""
+        out = {}
+        for item in self.items:
+            target = self.by_key.get(item["about"] or "decision") if item["role"] == "guess" else None
+            if target is None:
+                continue
+            if item["state"] == "new":
+                beside = True
+            elif item["there"] is None or target["there"] is None or target["state"] == "replace":
+                beside = False
+            else:
+                mine = self.memory.chain(self.memory.start(item["there"]))
+                beside = any(self.memory.points_at(line, target["there"]) for line in mine)
+            if beside:
+                out.setdefault(target["key"], []).append(item["key"])
+        return out
 
     def title(self, note):
         given = self.draft.get("title")
@@ -529,12 +564,15 @@ class Check:
         if item["label"] not in record.LABELS:
             self.problem(key, "the label %r is none of stated, inferred, hunch" % (item["label"],), "Use one of the three.")
         start, end = item["effective"] or (None, None)
-        if item["effective"] and not (start and DATE.fullmatch(start) and (end is None or DATE.fullmatch(end) and first_day(end) > first_day(start))):
+        if item["effective"] and not (a_day(start) and (end is None or a_day(end) and first_day(end) > first_day(start))):
             self.problem(key, "the period %r to %r is not one a line can hold for" % (start, end),
                          "Give \"effective_from\" as YYYY, YYYY-MM or YYYY-MM-DD and, if the period ends, a later "
-                         "\"effective_to\", which is the first day it no longer holds.")
+                         "\"effective_to\", which is the first day it no longer holds. Each is a day of the calendar.")
         if item["date"] is not None and not (isinstance(item["date"], str) and DATE.fullmatch(item["date"])):
             self.problem(key, "the date %r is not YYYY, YYYY-MM or YYYY-MM-DD" % (item["date"],), "Write it that way.")
+        elif item["date"] is not None and not a_day(item["date"]):
+            self.problem(key, "the date %r is no day of the calendar" % (item["date"],),
+                         "Give the day it was said. The server refuses a day that does not exist.")
 
     def quoted(self, item):
         """A part that is in the note as it is, and still gives a quote: the quote must be
@@ -638,7 +676,7 @@ class Check:
                                     "Its lines cite no source either."))
         holders = [place for place, said in sorted(found["places"].items(), key=lambda p: record.by_number(p[0]))
                    if quote and says(said, quote)]
-        if at is not None and not (isinstance(at, str) and AT.fullmatch(at)):
+        if at is not None and not (isinstance(at, str) and AT.fullmatch(at) and (at[0] in "mp" or a_day(at))):
             return self.problem(key, "the place %r is not a message (m4), a day (2026-12-01) or a page (p.12)" % (at,),
                                 "Cite a message of %s: it has %s." % (title, span(found["places"])))
         if at is not None and not at.startswith("m"):
@@ -755,12 +793,15 @@ def render(checked, memory=None):
     was refused."""
     who, by_key = " > ".join(checked["who"]), {i["key"]: i for i in checked["items"]}
     ids = {i["key"]: i["there"]["line_id"] for i in checked["items"] if i["state"] == "there" and i["there"]}
-    out = ["Preview for %s. Nothing is written." % who]
+    out = ["Preview for %s. Nothing is added to the vault." % who]
     if checked["problems"]:
         out += ["", "Refused: %d thing%s in this draft cannot be supported." % (
             len(checked["problems"]), "" if len(checked["problems"]) == 1 else "s")]
         for p in checked["problems"]:
             out += ["  %s: %s" % (p["part"], p["problem"]), "      %s" % p["fix"]]
+        if checked["stale"]:
+            out += ["", "In the note already, resting on what is no longer there:"]
+            out += ["  " + line for line in checked["stale"]]
         return "\n".join(out)
     out.append("%s %s, %s" % (checked["vault"], checked["note"], "a new note titled %r" % checked["title"]
                               if checked["new_note"] else "titled %r" % checked["title"]))
@@ -790,9 +831,7 @@ def render(checked, memory=None):
         out += ["", "No reason is recorded, as a line of its own, for:"]
         for key in checked["missing"]:
             item = by_key[key]
-            # A guess that is there points at the line as it was. Beside a line that replaces it, only a new one counts.
-            guessed = [i["key"] for i in checked["items"] if i["role"] == "guess" and (i["about"] or "decision") == key
-                       and (item["state"] != "replace" or i["state"] == "new")]
+            guessed = checked["guessed"].get(key, [])
             what = "the decision" if key == "decision" else "turning down %r" % (item["text"] or item["there"]["words"])
             if item["state"] == "replace":
                 what += " (a reason given for the line it replaces stays with that line)"

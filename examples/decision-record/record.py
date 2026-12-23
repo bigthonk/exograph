@@ -143,6 +143,15 @@ def citation(cite):
     return "%s%s%s" % (cite["target"], place, what)
 
 
+def lines_of(text):
+    """A text by line, as the server counts lines: a line ends at a line feed and at
+    nothing else, and a carriage return before it is not part of the line. Python's
+    `splitlines` also breaks at a form feed, at U+0085 and at U+2028, which would put
+    the words of one line under the number of another."""
+    lines = text.split("\n")
+    return [l[:-1] if l.endswith("\r") else l for l in (lines[:-1] if lines[-1] == "" else lines)]
+
+
 def key_of(loc):
     return loc["vault"], loc["note"], loc["line_id"]
 
@@ -295,7 +304,10 @@ class Memory:
                 middle = (first + last) // 2
                 todo[:0] = [[first, middle], [middle + 1, last]] + later
                 continue
-            text, typed = text + body["text"].splitlines(), typed + list(body.get("lines") or [])
+            page, served = lines_of(body["text"]), body["loc"].get("lines")
+            if served and len(page) != served[1] - served[0] + 1:
+                raise Stop("%s: lines %d to %d came as %d lines of text" % (loc["note"], served[0], served[1], len(page)))
+            text, typed = text + page, typed + list(body.get("lines") or [])
             todo[:0] = later
         return loc, text, typed
 
@@ -334,9 +346,14 @@ class Memory:
         for t in typed:
             number = t["loc"]["lines"][0]
             author = t["author"]
+            # What the server says of a line is joined to the text by the line's number: the text there must be a line.
+            if not (0 < number <= len(text) and text[number - 1].lstrip().startswith("- [")):
+                raise Stop("%s: line %d, as it was served, is not the observation the server lists there"
+                           % (loc["note"], number))
             line = {"vault": loc["vault"], "note": loc["note"], "line": number, "line_id": t["loc"]["line_id"],
                     "text": text[number - 1].strip(), "category": t["category"], "label": t["provenance"],
                     "by": author.get("chain") or [author["actor"]], "kind": author["kind"],
+                    "model": author.get("model"), "harness": author.get("harness"),
                     "written": t.get("written"), "date": t.get("date"), "valid": t.get("valid") or {},
                     "cites": [{k: s[k] for k in ("target", "at", "resolved") if k in s} for s in t["sources"]],
                     "unsourced": t.get("unsourced"),
@@ -682,11 +699,6 @@ def as_draft(found, number=1):
         raise Stop("%s holds %d decision records" % (found["note"], len(found["records"])))
     record = found["records"][number - 1]
     draft = {"vault": found["vault"], "note": found["note"], "title": found["title"]}
-    for entry in entries_of(record):    # the latest lines, checked below with their names, and the earlier ones
-        if entry["replaced_by"] and (entry["vault"], entry["note"]) != (found["vault"], found["note"]):
-            raise Stop("an earlier line of this record is in another note (%s line %d): a draft holds the lines of "
-                       "one note, so this record cannot be edited as one" % (entry["note"], entry["line"]))
-
     def one(part, what):
         if part.get("latest", len(part["now"])) != 1:
             raise Stop("%s: %d lines hold at once. Settle that first, with one line that replaces them all"
@@ -738,6 +750,13 @@ def as_draft(found, number=1):
         motives(entry, key)
     for part in record["next"]:
         draft.setdefault("next", []).append(item(one(part, "a follow-up")))
+    # The latest lines were looked at above, each by its name. The rest of the record is
+    # looked at too: an earlier line, and a reason or a guess given for one.
+    for entry in entries_of(record):
+        if (entry["vault"], entry["note"]) != (found["vault"], found["note"]):
+            raise Stop("an earlier line of this record, or a reason given for one, is in another note (%s line %d): "
+                       "a draft holds the lines of one note, so this record cannot be edited as one"
+                       % (entry["note"], entry["line"]))
     return draft
 
 

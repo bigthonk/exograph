@@ -31,7 +31,6 @@ Python 3.9 or later and git 2.29 or later; standard library only.
 """
 import argparse
 import copy
-import datetime
 import difflib
 import hashlib
 import json
@@ -78,7 +77,7 @@ def on_disk(root):
         dirs[:] = [d for d in dirs if not d.startswith(".")]
         for name in files:
             path = os.path.join(folder, name)
-            with open(path) as f:
+            with open(path, newline="") as f:      # as it is, line ends too
                 out[os.path.relpath(path, vaults)] = f.read()
     return out
 
@@ -106,12 +105,23 @@ def entries(found):
     yield from found["untied"]
 
 
+def authors(found):
+    """The model and the client the server recorded for each line, by the line's place."""
+    return sorted({(e["note"], e["line"], e["model"], e["harness"]) for e in entries(found)})
+
+
+def written_by(want, numbers):
+    """expected.json says which lines each assistant wrote, and with what: [[first, last], model, client]."""
+    return sorted((want["authors"]["note"], n, model, client)
+                  for (first, last), model, client in numbers for n in range(first, last + 1))
+
+
 def against_files(label, root, found):
     """Each line reported must be the file's line at that place, and its id the hash of it."""
     out = []
     for entry in entries(found):
-        with open(os.path.join(root, "vaults", entry["vault"], entry["note"])) as f:
-            there = dict(enumerate(f.read().splitlines(), 1)).get(entry["line"])
+        with open(os.path.join(root, "vaults", entry["vault"], entry["note"]), newline="") as f:   # as it is, line ends too
+            there = dict(enumerate(record.lines_of(f.read()), 1)).get(entry["line"])
         if there != entry["text"] or line_id(there) != entry["line_id"]:
             out.append("%s: line %d of %s was reported as ^%s %r" % (label, entry["line"], entry["note"],
                                                                  entry["line_id"], entry["text"]))
@@ -168,13 +178,9 @@ def not_the_scenario(root, a_draft=None, scenario=None, seen=None):
     names = "|".join(map(re.escape, re.findall(r"^\[(?:people|agents)\.([^\]]+)\]", scenario["config"], re.M)))
     head = "---\ntitle: %s\ntype: decision\nderived: true\nauthor: (?:%s)\ncreated: (%s)\n---\n# %s\n\n## Observations\n\n" % (
         re.escape(target["title"]), names, DAY, re.escape(target["title"]))
-    pin = re.compile(r"code://\S+@(?:[0-9a-f]{40}|[0-9a-f]{64})(?![0-9a-f])")
 
-    def a_day(day):
-        try:
-            return bool(datetime.date.fromisoformat(day + "-01-01"[len(day) - 4:]))
-        except ValueError:
-            return False
+    def pinned(text):       # an anchor as 4.3 reads it, with its whole commit: the check's own reading
+        return any(len(commit or "") in (40, 64) for _, commit in map(draft.pin_of, draft.CODE.findall(text)))
 
     # A line as contract 4.2 writes it: text, label, stamp, then sources or the unsourced marker, then the day.
     proof = r"((?: src:\[\[[^\]\[|\n]+\]\](?: @m[0-9]+| @%s| p\.[0-9]+)?)+| \(unsourced - owner fiat, [^()\[\]\n]+\))?" % DAY
@@ -185,16 +191,16 @@ def not_the_scenario(root, a_draft=None, scenario=None, seen=None):
         """Whether a line is one `note_append` writes: the form of 4.2 with one stamp, days
         that are days, and a source, the unsourced marker or a pin behind it."""
         found = line.fullmatch(text)
-        if not found or text.count("(by:") != 1 or not (found.group(3) or pin.search(found.group(1))):
+        if not found or text.count("(by:") != 1 or not (found.group(3) or pinned(found.group(1))):
             return False
-        return a_day(found.group(2)) and a_day(found.group(4))
+        return draft.a_day(found.group(2)) and draft.a_day(found.group(4))
     try:
         with open(os.path.join(root, note), "rb") as f:
             data = f.read()
         text = data.decode("utf-8")
         found = re.match(head, text)
         body = text[found.end():] if found else None
-        if body is None or not a_day(found.group(1)) or body and not body.endswith("\n") \
+        if body is None or not draft.a_day(found.group(1)) or body and not body.endswith("\n") \
                 or not all(map(written, body.split("\n")[:-1])):
             return "%s is not the scenario's note as its assistants write it" % note
         if seen is not None:
@@ -285,7 +291,7 @@ def whole(label, text, want, root):
     and is a difference; so is the id of another note's line at the same number."""
     ids = {}
     for path, content in on_disk(root).items():
-        for number, line in enumerate(content.splitlines(), 1):
+        for number, line in enumerate(record.lines_of(content), 1):
             if line.startswith("- ["):
                 ids.setdefault(line_id(line), "%s:%d" % (path, number))
     got = [re.sub(r"\^([0-9a-f]{12})\b", lambda m: "^" + ids.get(m.group(1), m.group(1)), line.rstrip())
@@ -411,6 +417,7 @@ def juniper(binary, root, scenario, expected, show, found_out, problems):
         found_out["written"] = record.outline(found)
         problems += differ("the record as the second assistant reads it", found_out["written"], want["written"])
         problems += against_files("second assistant", root, found)
+        problems += differ("the model and client behind each line", authors(found), written_by(want, want["authors"]["written"]))
         exported = record.as_draft(found)
         problems += differ("the record as a draft", exported, json.loads(filled(json.dumps(want["exported"]), ids)))
         # The round trip: what the second assistant gets back says what the first one put in.
@@ -450,6 +457,8 @@ def juniper(binary, root, scenario, expected, show, found_out, problems):
         show(record.render(before))
         problems += whole("the record after the correction", record.render(before), want["shown"]["corrected"], root)
         # The corrected record as a draft: Friday with no reason of its own, and nothing left to write.
+        problems += differ("the model and client behind each line, after the correction", authors(before),
+                           written_by(want, want["authors"]["corrected"]))
         try:
             again = record.as_draft(before)
             problems += differ("the corrected record as a draft", again,

@@ -22,7 +22,7 @@
   "shown": {
    "about": "What a person is shown, whole: the three previews, and the record as it is read back before and after the correction. ^team/juniper/decisions/juniper-launch.md:12 stands for the id of line 12 of the note in that file, which the run works out from the file.",
    "first preview": [
-    "Preview for person:alice > agent:codex. Nothing is written.",
+    "Preview for person:alice > agent:codex. Nothing is added to the vault.",
     "team/juniper decisions/juniper-launch.md, a new note titled 'Juniper launch'",
     "",
     "The lines, as they will be in the file but for the author's id and the day in the stamp. <id of ...> is the id of a line an earlier write of these adds.",
@@ -57,7 +57,7 @@
     "If not, leave it: it reads as not recorded, and nobody's guess becomes the reason."
    ],
    "preview with the reason": [
-    "Preview for person:alice > agent:codex. Nothing is written.",
+    "Preview for person:alice > agent:codex. Nothing is added to the vault.",
     "team/juniper decisions/juniper-launch.md, a new note titled 'Juniper launch'",
     "",
     "The lines, as they will be in the file but for the author's id and the day in the stamp. <id of ...> is the id of a line an earlier write of these adds.",
@@ -93,7 +93,7 @@
     "If not, leave it: it reads as not recorded, and nobody's guess becomes the reason."
    ],
    "second preview": [
-    "Preview for person:bob > agent:claude-code. Nothing is written.",
+    "Preview for person:bob > agent:claude-code. Nothing is added to the vault.",
     "team/juniper decisions/juniper-launch.md, titled 'Juniper launch'",
     "",
     "The lines, as they will be in the file but for the author's id and the day in the stamp. <id of ...> is the id of a line an earlier write of these adds.",
@@ -288,6 +288,12 @@
      "sources": [{"title": "Juniper sync 2026-12-01", "at": "m5"}], "date": "2026-12-01"}
    ]
   },
+  "authors": {
+   "about": "The model and the client the server recorded for each line, by the lines each assistant wrote: [[first line, last line], model, client and its version].",
+   "note": "decisions/juniper-launch.md",
+   "written": [[[12, 20], "example/first-model", "first-vendor-cli 1"]],
+   "corrected": [[[12, 20], "example/first-model", "first-vendor-cli 1"], [[21, 21], "example/second-model", "second-vendor-cli 7"]]
+  },
   "corrected_exported": {
    "vault": "team/juniper", "note": "decisions/juniper-launch.md", "title": "Juniper launch",
    "question": {"line": "^{question}", "text": "Which day does Juniper go out?", "sources": [{"title": "Juniper sync 2026-12-01", "at": "m1"}], "date": "2026-12-01"},
@@ -450,6 +456,10 @@
    "change": [{"at": ["options"], "append": {"key": "option-4", "rejected": true, "text": "Juniper goes out on Wednesday", "sources": [{"title": "Juniper sync 2026-12-01", "at": "m3"}], "date": "2026-12-01"}}],
    "problem": "option-1 and option-4 would be one and the same line",
    "fix": "Lines that are the same to the letter share an id, and are one line to whatever points at them. Say the second in words of its own, or leave it out."},
+  {"id": "a day that is no day of the calendar", "stage": "first", "base": "first", "part": "decision",
+   "change": [{"at": ["decision", "date"], "to": "2026-02-29"}],
+   "problem": "the date '2026-02-29' is no day of the calendar",
+   "fix": "Give the day it was said. The server refuses a day that does not exist."},
   {"id": "a day written into the text", "stage": "first", "base": "first", "part": "decision",
    "change": [{"at": ["decision", "text"], "to": "Juniper goes out on Thursday (2026-12-01)"}],
    "problem": "the text must be one line, without pointers, labels, stamps, citations or a closing date",

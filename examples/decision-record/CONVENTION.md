@@ -73,7 +73,8 @@ it always did.
    write to, has the place you cite, and says the words you take from it there. Each line
    you name is in the note and is its latest version. Each anchor resolves with `read`.
    The server refuses a source that does not exist. It does not look at the place, and it
-   writes a pointer to a line that is not there.
+   writes a pointer to a line that is not there. A plain `[[Title]]` in a line's text is
+   a mention, which nobody checks: it is not evidence, so cite what the line rests on.
 3. **The reason comes from whoever decided, in their words.** Write the words of the
    message that gives it, and cite that place. If no source gives it, ask. Write what the
    user answers as `stated`, with the unsourced marker and where they said it. If nobody
