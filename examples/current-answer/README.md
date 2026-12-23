@@ -85,9 +85,12 @@ that line carries its own later `@effective` end date.
   such as notes that are too large, and a line in one of them is not seen.
 - The tools give no snapshot of a vault. If a note that the answer never names changes back
   and forth in step with the calls, both times can agree on an answer that never held.
-- When the server's end date for a line is also the first day of its replacement, the client
-  has to know whether the line gives that date itself. If its text can be read both ways, as
-  with several `@effective` tokens, the answer is `unknown`.
+- When the server's end date for a line is also the first day of a replacement that does not
+  count, the client has to know whether the line gives that date itself. It can tell if the
+  line has no `@effective[...)` or has its only one directly after the category, where
+  `note_append` puts it. Otherwise the answer is `unknown`.
+- The checks are for notes that change between two calls. They also catch some answers that
+  contradict each other, but the client relies on a server that keeps its contract.
 - When your words are partly in a note's title, or several notes match, the client reads the
   titles: a `title:` of plain or quoted text, else the first heading, else the file name.
   Other YAML, a code fence above that heading, or a title that the first 100 lines do not

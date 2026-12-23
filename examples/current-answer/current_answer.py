@@ -70,37 +70,40 @@ def first_day(date):
     return (date + "-01-01")[:10] if len(date) == 4 else (date + "-01")[:10]
 
 
-def is_date(date):
+def writes_end(quote):
+    """Whether a line gives its own end date: True or False, or None where only the server can
+    tell. It looks for @effective tokens outside links and anchors, and the last one counts
+    (contract 4.2). So only two cases are plain: no token with a range at all, and just one
+    token, where `note_append` puts it, directly after the category."""
+    if "@effective[" not in quote:
+        return False
+    token = re.match(r"\s*- \[[\w-]+\] @effective\[(%s),[ \t]*(%s)?\)" % (DATE, DATE), quote)
+    if not token or quote.count("@effective") > 1:
+        return None
     try:
-        return bool(datetime.date.fromisoformat(first_day(date)))
+        for date in filter(None, token.groups()):
+            datetime.date.fromisoformat(first_day(date))
     except ValueError:
-        return False
+        return None
+    return bool(token[2])
 
 
-def writes_end(quote, end, anchors):
-    """Whether the end the server gives a line is written in it: True, False, or None if the
-    text can be read both ways. Which @effective token counts is the server's to say (contract
-    4.2), so a line that holds several, or one in an anchor, is not read a second time here.
-    One with an end is never in a link: it holds a `[`, and to the server no link does."""
-    ends = re.findall(r"@effective\[%s,.*?(%s)\)" % (DATE, DATE), quote)
-    if not end or end not in map(first_day, ends):
-        return False
-    alone = quote.count("@effective") == 1 and not any("@effective" in a["anchor"] for a in anchors)
-    token = re.search(r"@effective\[(%s),[ \t]*%s\)" % (DATE, DATE), quote)
-    return True if alone and token and is_date(token[1]) else None
+def odd(row):
+    """True for a line with a space or control character that programs do not agree on."""
+    return any(c not in " \t" and (c.isspace() or unicodedata.category(c) == "Cc") for c in row)
 
 
 def title_in(text, whole, name):
     """A note's title as the server reads it (contract 4.1): `title` in the frontmatter, else
     the first heading, else the file `name`. None if `text`, its first lines, does not settle
     it, or holds YAML or Markdown that this does not read."""
-    rows = [row.rstrip("\r") for row in text.split("\n")]
+    rows = [row.removesuffix("\r") for row in text.removeprefix("\ufeff").split("\n")]
     end = -1
-    if rows[0].lstrip("\ufeff").rstrip() == "---":
+    if rows[0].rstrip() == "---":
         end = next((n for n, row in enumerate(rows) if n and row.rstrip() in ("---", "...")), -1)
-        if end < 0 and not whole:
+        if end < 0 and not whole or any(map(odd, rows[:end + 1])):
             return None
-    keys = [n for n in range(1, end) if re.match(r"(?![ \t])[\"']?\s*title\s*[\"']?\s*:", rows[n])]
+    keys = [n for n in range(1, end) if re.match(r"(?! )[\"']?\s*title\s*[\"']?\s*:", rows[n])]
     if keys:
         after = keys[0] + 1   # a value goes on over blank and indented lines
         while after < end and (not rows[after].strip() or rows[after][0] in " \t"):
@@ -111,11 +114,12 @@ def title_in(text, whole, name):
             return None
         return next(g for g in found.groups() if g).replace("''", "'" if found[2] else "''").strip() or None
     for row in rows[end + 1:]:
-        if re.match(r"\s*(?:```|~~~)", row):
+        if row.strip()[:1] in ("#", "`", "~") and odd(row) or re.match(r"\s*(?:```|~~~)", row):
             return None
-        found = re.match(r"(\s*)#{1,6}[ \t](.*)$", row)
-        if found and len(found[1].encode()) <= 3 and found[2].strip(" \t#"):
-            return " ".join(found[2].split())
+        found = re.match(r"\s{0,3}#{1,6}[ \t]+(.*?)[ \t]*$", row)
+        heading = found and re.sub(r"(?:^|[ \t]+)#+$", "", found[1])   # hashes may close it
+        if heading:
+            return " ".join(heading.split())
     return name if whole else None
 
 
@@ -126,9 +130,19 @@ def said(obs):
             obs.get("valid"), obs.get("superseded_by"), obs["pointers"], obs["sources"], [(a["anchor"], a["drift"]) for a in obs["anchors"]])
 
 
+FOLDED = {"\u1fd3": "\u0390", "\u1fe3": "\u03b0", "\ufb05": "\ufb06"}
+
+
+def fold(text):
+    """`text` without case, one character for one as the server compares it: `ß` is not `ss`."""
+    if text.isascii():
+        return text.lower()
+    return "".join(FOLDED.get(c) or next((x for x in (c.casefold(), c.lower()) if len(x) == 1), c) for c in text)
+
+
 def words_of(query):
     """The words of a query, which whitespace and control characters separate (contract 3.1)."""
-    return "".join(" " if unicodedata.category(c) == "Cc" else c for c in query).casefold().split()
+    return fold("".join(" " if unicodedata.category(c) == "Cc" else c for c in query)).split()
 
 
 def key_of(loc):
@@ -166,12 +180,15 @@ def once(rule):
 
     @functools.wraps(rule)
     def remembered(self, line):
-        todo = [line]
+        todo, begun = [line], set()
         while todo:
             at = todo[-1]
             newer = [] if (known, at.key) in self.known else [
                 x for x in self.reader.read_all(at.replaced_by + at.endorsed_by)
                 if (known, x.key) not in self.known]
+            begun.add(at.key)
+            if any(x.key in begun for x in newer):   # no line can come after itself
+                raise Moved(at.key)
             todo += newer
             if not newer:
                 todo.pop()
@@ -204,6 +221,7 @@ class Line:
         self.replaces, self.contradicts = each_once(out["supersedes"]), each_once(out["contradicts"])
         self.endorses = each_once(out["endorses"])
         self.replaced_by = each_once(obs.get("superseded_by") or [])
+        self.into = into
         self.contradicted_by, self.endorsed_by = each_once(into["contradicts"]), each_once(into["endorses"])
         valid = obs.get("valid") or {}
         self.start = valid.get("from")
@@ -212,7 +230,7 @@ class Line:
         if self.start is None and obs["pointers"] and obs.get("written"):
             self.start = first_day(obs["written"])
         self.end = valid.get("to")
-        self.end_written = writes_end(quote, self.end, obs["anchors"])
+        self.end_written = writes_end(quote)
         # The line and its links tell the same story twice; both must be whole. (Links name
         # each target once, however often the line does.)
         self.edges_agree = (
@@ -236,6 +254,7 @@ class Reader:
         self.notes = {}
         self.seen = {}
         self.replaced_in_search = {}
+        self.told = {}
         self.full = False
         self.vaults = None
 
@@ -289,6 +308,7 @@ class Reader:
                 by = {key_of(loc) for loc in hit.get("superseded_by") or []}
                 if self.replaced_in_search.setdefault(key_of(hit["loc"]), by) != by:
                     raise Moved(key_of(hit["loc"]))
+                self.told.setdefault(key_of(hit["loc"]), hit["line"])
         return hits
 
     def line(self, loc):
@@ -304,11 +324,13 @@ class Reader:
         edges, whole = self.pages("links", {
             **target, "line_id": loc["line_id"], "kind": ["relation"], "limit": PAGE}, "edges")
         self.full |= not whole
-        quote = body["text"].rstrip("\r\n")
+        quote = body["text"].removesuffix("\n").removesuffix("\r")
         found = [o for o in body.get("lines") or [] if key_of(o["loc"]) == key]
         if (body.get("cut") or body["truncated"] or len(found) != 1
                 or not body["loc"]["lines"] == found[0]["loc"]["lines"] == loc["lines"]
                 or not re.match(r"\s*- ", quote) or line_id(quote) != loc["line_id"]):
+            raise Moved(key)
+        if key in self.told and said(self.told[key]) != said(found[0]):
             raise Moved(key)
         line = Line(found[0], quote, edges)
         if whole and not line.edges_agree:
@@ -346,7 +368,7 @@ class Reader:
                     if "\ufffd" in text:   # stands for bytes that are not UTF-8, so the text cannot be checked
                         break
                     raise Moved(note_of(loc))
-                rows = {at: row.rstrip("\r") for at, row in enumerate(text.split("\n"), 1)}
+                rows = {at: row.removesuffix("\r") for at, row in enumerate(text.split("\n"), 1)}
                 self.notes[note_of(loc)] = rows, found
                 return self.notes[note_of(loc)]
             args["lines"] = body["next"]
@@ -379,9 +401,20 @@ class Reader:
                 raise Moved(key)
 
     def check_ends(self):
-        """What one line is said to point at must say the same of that line."""
+        """What one line is said to point at must say the same of that line, and what points
+        at it in a note read whole must be among what its links name."""
         if self.full:   # some links may be missing
             return
+        by_id = {}
+        for line in self.lines.values():
+            by_id.setdefault(line.obs["loc"]["line_id"], []).append(line)
+        for _, found in filter(None, self.notes.values()):
+            for o in found.values():
+                for pointer in o["pointers"]:
+                    for line in by_id.get(pointer["line_id"], []) if pointer["resolved"] else []:
+                        if (key_of(o["loc"]) not in map(key_of, line.into[pointer["type"]])
+                                and self.named(pointer["target"], [line.obs["loc"]])):
+                            raise Moved(line.key)
         for key, line in self.lines.items():
             for ends, back in (("replaces", "replaced_by"), ("contradicts", "contradicted_by"),
                                ("endorses", "endorsed_by")):
@@ -394,7 +427,7 @@ class Reader:
         return [line for line in map(self.line, locs) if line]
 
     def title(self, loc):
-        """The note's title, case folded: frontmatter, else first heading, else file name."""
+        """The note's title, without case."""
         if note_of(loc) in self.titles:
             return self.titles[note_of(loc)]
         target = {"vault": loc["vault"], "note": loc["note"], "lines": [1, 100]}
@@ -406,7 +439,7 @@ class Reader:
         if body.get("cut") or body["truncated"] or not title or not self.named(title, [loc]):
             self.full = True   # words of the real title could match more lines
             title = title or stem
-        self.titles[note_of(loc)] = title.casefold()
+        self.titles[note_of(loc)] = fold(title)
         return self.titles[note_of(loc)]
 
     def named(self, name, locs):
@@ -421,13 +454,13 @@ class Reader:
     def matches(self, hit, words):
         """True for an observation line that, with its note's title, holds every word. The
         search is looser: it also gives lines that hold one word of a note that holds all."""
-        if "line_id" not in hit["loc"]:
+        if "line_id" not in hit["loc"] or "matched" in hit:   # the server says it holds only some
             return False
         text = " ".join(hit["text"])
         if line_id(text) != hit["loc"]["line_id"]:   # shortened to fit the answer
             line = self.line(hit["loc"])
             text = line.quote if line else ""
-        text = text.casefold()
+        text = fold(text)
         missing = [w for w in words if w not in text]
         return not missing or all(w in self.title(hit["loc"]) for w in missing)
 
@@ -485,9 +518,9 @@ class Answer:
         the first day of any replacement; which of those count is for `replaced` to say."""
         if line.end not in [other.start for other in self.reader.read_all(line.replaced_by)]:
             return line.end
-        if line.end_written is None:
-            self.reader.full = True
-        return None if line.end_written is False else line.end
+        if line.end_written is None and line.end not in self.confirmed_days(line):
+            self.reader.full = True   # it matters which: that replacement does not count
+        return line.end if line.end_written else None
 
     def last(self, line):
         """The day the line stops or is to stop, by its own end or a confirmed replacement.

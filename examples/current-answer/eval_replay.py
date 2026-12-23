@@ -46,14 +46,16 @@ def why(state, claims):
     """The reason for a dispute: whether one of the lines that hold objects to another."""
     if state != "disputed":
         return None
-    return "contradiction" if any("[contradiction]" in quote for quote in claims) else "no_replacement"
+    objects = any(x[4].startswith("- [contradiction] ") and "#%s]]" % y[2].split("#")[1] in x[4]
+                  for x in claims for y in claims)
+    return "contradiction" if objects else "no_replacement"
 
 
 def check_lists(label, answer, on, state, want):
     check(label + " day", answer["on"], on)
     check(label + " state", answer["state"], state)
     want = {name: list(rows) for name, rows in want.items()}
-    check(label + " reason", answer["reason"], why(state, [row[4] for row in want["current"]]))
+    check(label + " reason", answer["reason"], why(state, want["current"]))
     for name in LISTS:
         check("%s %s" % (label, name), cited(answer, name), sorted(want.get(name, [])))
     check(label + " not ended", [x["id"] for name in LISTS for x in answer[name]

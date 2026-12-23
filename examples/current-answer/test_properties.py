@@ -48,11 +48,12 @@ class Line:
 class Model:
     """The tools over two notes, n.md and m.md, in the vault org. `again` are lines that are
     written a second time, at the end of their note."""
+    ending = "\n"
 
     def __init__(self, lines, again=()):
         self.lines = list({line.key: line for line in lines}.values())
         self.notes = {note: [x for x in self.lines + list(again) if x.note == note] for note in ("m.md", "n.md")}
-        self.checksums = {note: "sha256:" + hashlib.sha256("".join(x.text + "\n" for x in rows).encode()).hexdigest()
+        self.checksums = {note: "sha256:" + hashlib.sha256("".join(x.text + self.ending for x in rows).encode()).hexdigest()
                           for note, rows in self.notes.items()}
 
     def places(self, line):
@@ -78,13 +79,23 @@ class Model:
         return True, getattr(self, tool)(args)
 
     def search(self, args):
-        hits = []
-        for at, line in [x for rows in self.notes.values() for x in enumerate(rows, 1)]:
-            valid = self.valid(line)
-            if args["query"] in line.text and ("as_of" not in args or valid and (
-                    valid["from"] <= args["as_of"] and args["as_of"] < valid.get("to", "9"))):
-                hits.append({"loc": self.loc(line, at), "text": [line.text],
-                             "superseded_by": [self.loc(x) for x in self.into(line, "supersedes")]})
+        """Every line that holds a word, of the notes that hold them all; if there is none, the
+        lines that hold at least half the words, as partial matches."""
+        words, hits, partial = args["query"].split(), [], []
+        for rows in self.notes.values():
+            everywhere = all(any(word in x.text for x in rows) for word in words)
+            for at, line in enumerate(rows, 1):
+                valid, held = self.valid(line), sum(word in line.text for word in words)
+                if "as_of" in args and not (valid and valid["from"] <= args["as_of"] < valid.get("to", "9")):
+                    continue
+                hit = {"loc": self.loc(line, at), "text": [line.text], "line": self.observation(at, line),
+                       "superseded_by": [self.loc(x) for x in self.into(line, "supersedes")]}
+                if held and everywhere:
+                    hits.append(hit)
+                if 2 * held >= len(words):
+                    partial.append({**hit, "matched": held})
+        if not hits and partial:
+            return {"hits": partial, "more": False, "vaults": ["org"], "match": "partial", "words": len(words)}
         return {"hits": hits, "more": False, "vaults": ["org"]}
 
     def read(self, args):
@@ -93,7 +104,7 @@ class Model:
         rows = list(enumerate(self.notes[note], 1))[first - 1:last]
         return {"loc": {"vault": "org", "note": note, "checksum": self.checksums[note],
                         "lines": [first, first + len(rows) - 1]}, "truncated": False,
-                "text": "".join(line.text + "\n" for _, line in rows),
+                "text": "".join(line.text + self.ending for _, line in rows),
                 "lines": [self.observation(at, line) for at, line in rows]}
 
     def observation(self, at, line):
@@ -175,7 +186,7 @@ class Truth:
     def may_answer(self, words):
         """What the words match, what that endorsed or replaced if it names one line only,
         and what replaced any of it."""
-        out, todo = [], [x for x in self.lines if words in x.text]
+        out, todo = [], [x for x in self.lines if all(word in x.text for word in words.split())]
         for line in list(todo):
             if (line.category == "endorsed" and len(line.targets) == 1
                     and self.confirmed(line) and self.holds(line)):
@@ -297,7 +308,7 @@ class Properties(unittest.TestCase):
         for lines, answer, alone in self.answers():
             if alone and self.only(alone, lines):
                 seen += 1
-                again = ask(lines, alone.words)
+                again = ask(lines, " ".join(reversed(alone.words.split())))
                 self.assertEqual((again["state"], again["current"]), ("current", answer["current"]),
                                  self.vault + "\nasked for\n" + alone.text)
         self.assertGreater(seen, VAULTS // 10)
@@ -417,7 +428,7 @@ class Properties(unittest.TestCase):
     def test_what_is_a_rival(self):
         def line(category, words, provenance, day, *targets, **more):
             return Line(category, words, provenance, "ai", "2026-12-0%d" % day, None, list(targets), **more)
-        first = line("fact", "apple", "inferred", 1, stale=True)
+        first = line("fact", "apple", "inferred", 1)
         planned = line("supersedes", "pear", "inferred", 7, first)
         withdrawn = line("supersedes", "fig", "stated", 5, planned)
         for words in ("apple", "pear", "fig"):   # the first line holds again, whatever the words
@@ -437,38 +448,70 @@ class Properties(unittest.TestCase):
 
     def test_an_end_that_can_be_read_both_ways_gives_no_answer(self):
         """The server ends a line on its own last day or the first of its replacement. Which it
-        was matters when that replacement never came to be."""
-        def state(ends):
+        was matters when that replacement never came to be, and only then."""
+        def states(ends):
             planned = Line("supersedes", "apple", "stated", "human", "2026-12-07", None, [ends])
             withdrawal = Line("supersedes", "apple", "stated", "human", "2026-12-05", "2026-12-06", [planned])
-            answer = ask([ends, planned, withdrawal])
-            return answer["state"], answer["reason"]
+            answers = ask([ends, planned, withdrawal]), ask([ends, planned])
+            return [(x["state"], x["reason"]) for x in answers]
 
         def line(end, stale=False):
             return Line("fact", "apple", "stated", "human", "2026-12-01", end, [], stale=stale)
-        self.assertEqual(state(line("2026-12-07")), ("previous", None))
-        self.assertEqual(state(line(None)), ("current", None))
-        self.assertEqual(state(line(None, stale=True)), ("current", None))   # no token has that end
-        self.assertEqual(state(line("2026-12-07", stale=True)), ("unknown", "incomplete"))
+        replaced = ("current", None)   # by the planned line
+        self.assertEqual(states(line("2026-12-07")), [("previous", None), replaced])
+        self.assertEqual(states(line(None)), [("current", None), replaced])
+        self.assertEqual(states(line(None, stale=True)), [("unknown", "incomplete"), replaced])
+        self.assertEqual(states(line("2026-12-07", stale=True)), [("unknown", "incomplete"), replaced])
 
     def test_whether_an_end_is_written(self):
-        end, anchor = "2026-12-07", [{"anchor": "code://x/y/@effective[2026-12-01,2026-12-07)"}]
-        for text, anchors, want in (
-                ("apple", [], False), ("@effective:2026-12-07 apple", [], False),
-                ("@effective[2026-12-01,) apple (2026-12-06)", [], False),
-                ("@effective[2026-12-01,2026-12-08) apple", [], False),
-                ("@effective[2026-12-01,2026-12-07) apple", [], True),
-                ("@effective[2026-12, \t2026-12-07) apple", [], True),
-                ("apple [[Plan @effective[2026-12-01,2026-12-07)]]", [], True),   # no link: it holds a [
-                ("@effective[2026-12-01,) apple (2026-12-07)", [], None),
-                ("@effective[2026-13,2026-12-07) apple", [], None),
-                ("@effective[2026-12-01,2026-12-07) apple @effective:2026\u0301", [], None),
-                ("@effective[2026-12-01,2026-12-07) apple @effective:2026\u00b2", [], None),
-                ("@effective[2026-12-01,2026-12-07) apple [[Plan @effective:2026]]", [], None),
-                ("apple " + anchor[0]["anchor"], anchor, None)):
-            self.assertIs(ca.writes_end(text, end, anchors), want, text)
-        self.assertIs(ca.writes_end("@effective[2026,2027) apple", "2027-01-01", []), True)
-        self.assertIs(ca.writes_end("@effective[2026,2027) apple", None, []), False)
+        for text, want in (
+                ("- [fact] apple", False), ("- [fact] @effective:2026-12-07 apple", False),
+                ("- [fact] @effective[2026-12-01,) apple (2026-12-07)", False),
+                ("- [fact] @effective[2026-12-01,2026-12-07) apple", True),
+                ("  - [open-item] @effective[2026-12, \t2027) apple", True),
+                ("- [fact] @effective[2026-13,2026-12-07) apple", None),
+                ("- [fact] @effective[2026-12-01,2026-13) apple", None),
+                ("- [fact] @effective[2026-12-01,2026-12-07] apple", None),
+                ("- [fact] @effective[2026-12-01,2026-12-07) apple @effective:2026\u0301", None),
+                ("- [fact] @effective[2026-12-01,2026-12-07) apple [[Plan @effective:2026]]", None),
+                ("- [fact] @effective[2026-12-01,[[Plan 2026-12-02)]]2026-12-07) apple", None),
+                ("- [@effective[2026-12-01,2026-12-07)] apple", None),
+                ("- [fact] apple @effective[2026-12-01,2026-12-07)", None),
+                ("- [fact] apple code://x/y/@effective[2026-12-01,2026-12-07)", None)):
+            self.assertIs(ca.writes_end(text), want, text)
+
+    def test_a_quote_is_the_exact_line(self):
+        """Of two CRs before a line feed one belongs to the line, as the server counts."""
+        for ending, rest in (("\n", ""), ("\r\n", ""), ("\r\r\n", "\r"), (" \n", " ")):
+            fact = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
+            model = Model([])
+            model.ending = ending
+            model.__init__([fact], again=[fact])
+            receipt = ca.current_answer(model, "apple", ON, waits=())["current"][0]
+            self.assertEqual([receipt["quote"], receipt["copies"][0]["quote"]], [fact.text + rest] * 2)
+
+    def test_links_in_a_circle_are_refused(self):
+        guess = Line("fact", "apple", "inferred", "ai", "2026-12-01", None, [])
+        seen = Line("endorsed", "fig", "stated", "human", "2026-12-02", None, [guess])
+
+        class Circle(Model):
+            def links(self, args):
+                body = super().links(args)
+                if args["line_id"] == seen.id:
+                    body["edges"].append({"name": "endorses", "from": self.loc(guess), "to": self.loc(seen)})
+                return body
+        with self.assertRaises(ca.Moved):
+            ca.current_answer(Circle([guess, seen]), "apple", ON, waits=())
+
+    def test_an_objection_only_the_whole_note_shows_is_not_missed(self):
+        fact = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
+        doubt = Line("contradiction", "pear", "stated", "ai", "2026-12-02", None, [fact])
+
+        class Silent(Model):
+            def links(self, args):
+                return {**super().links(args), "edges": []}
+        with self.assertRaises(ca.Moved):
+            ca.current_answer(Silent([fact, doubt]), "apple", ON, waits=())
 
     def test_a_long_history_is_answered(self):
         """Quickly, and without deep recursion: older Pythons stop at 1,000 calls."""

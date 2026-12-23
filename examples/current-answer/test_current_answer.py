@@ -327,6 +327,9 @@ class Trust(unittest.TestCase):
     def test_code_that_changed_between_two_places_is_refused(self):
         def change(drift):
             def anchored(tool, args, body):   # a repository moves apart from the note
+                for hit in body["hits"] if tool == "search" else []:
+                    if "line" in hit:
+                        hit["line"]["anchors"] = [{"anchor": "code://a", "drift": "none"}]
                 for line in body.get("lines", []) if tool == "read" else []:
                     last = "max_lines" in args and line["loc"]["lines"][0] == 23
                     line["anchors"] = [{"anchor": "code://a", "drift": drift if last else "none"}]
@@ -549,16 +552,42 @@ class Trust(unittest.TestCase):
                 (front("title: ports # ferry"), None), (front("title: ports\n  # why"), None),
                 (front("title: ~"), None), (front("title: null"), None), (front("title: [a, b]"), None),
                 (front("title: a\ntitle: b"), None), (front('"title": a'), None), (front("title : a"), None),
-                (front('title: "a\\x41"'), None), (front("title: 'a"), None), (front("title: 'Sam''s"), None), (front("title: ' '"), None),
+                (front('title: "a\\x41"'), None), (front("title: 'a"), None), (front("title: 'Sam''s"), None), (front("title:\u00a0a"), None), (front("title: a\u00a0b"), None), (front("title: a\x01b"), None),
+                (front("title: a\r\r"), None), (front("title: ' '"), None),
                 ("\ufeff---\r\ntitle: a\r\n---\r\n", "a"), ("---\ntitle: a\n...\n", "a"),
                 ("---\ntitle: a\n# b\n", "b"), ("text\n   ## Two  words\n# b", "Two words"),
                 ("#tag\n#\n# #\n    # code\n# Real", "Real"), ("```\n# in a fence\n```\n# Real", None),
-                ("text", "file"), ("", "file")):
+                ("# Ports ##", "Ports"), ("# C#", "C#"), ("# ##\n# b", "b"), ("#\u00a0a\n# b", None),
+                ("a\u00a0b\n# c", "c"), ("text", "file"), ("", "file")):
             self.assertEqual(ca.title_in(text, True, "file"), want, text)
         self.assertIsNone(ca.title_in("text", False, "file"))   # a heading may come later
         for text, first in (("---\n# a\ntitle: b", None), ("---\n# a\n---\n# b", "b"), ("# a", "a")):
             self.assertEqual(ca.title_in(text, False, "file"), first)   # as may the end of the frontmatter
         self.assertEqual(ca.title_in("---\n# a\ntitle: b", True, "file"), "a")   # which never ends
+
+    def test_case_is_compared_as_the_server_does(self):
+        for one, other in (("\u00c9A", "\u00e9a"), ("\u1e9e", "\u00df"), ("\u03a3\u03c2", "\u03c3\u03c3"), ("\u017f", "S"),
+                           ("\u212a", "k"), ("\u1f88", "\u1f80"), ("\u1fd3", "\u0390"), ("\ufb05", "\ufb06")):
+            self.assertEqual(ca.fold(one), ca.fold(other))
+        for one, other in (("\u00df", "ss"), ("\u0131", "i"), ("\ufb01", "fi")):
+            self.assertNotEqual(ca.fold(one), ca.fold(other))
+
+    def test_a_partial_match_is_never_an_answer(self):
+        def change(tool, args, body):
+            if tool == "search":
+                body.update(match="partial", words=2)
+                for hit in body["hits"]:
+                    hit["matched"] = 1
+        answer = ask(self.case, Changed(change))
+        self.assertEqual((answer["state"], answer["reason"]), ("unknown", "leads_only"))
+
+    def test_a_search_that_tells_otherwise_of_a_line_is_refused(self):
+        def change(tool, args, body):
+            if tool == "read":
+                for line in body.get("lines") or []:
+                    if line["provenance"] == "inferred":
+                        line["provenance"] = "stated"
+        self.assert_refused("inference-only", change)
 
     def test_control_characters_separate_words(self):
         self.assertEqual(ca.words_of(" Ferry\x01leaves\x00\x85at\u2003NINE\x7f"), ["ferry", "leaves", "at", "nine"])
