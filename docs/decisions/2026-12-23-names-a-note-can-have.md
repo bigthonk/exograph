@@ -8,9 +8,10 @@
 ## Why
 
 A vault held `n.md` and a file named `m\copy.md`, which is one name on Linux and macOS.
-`search` gave a hit in both. `read` and `links` answered `not_found` for `m\copy.md`,
-because the lookup refuses a path with a backslash, while the walk that builds the index
-took every file whose name ends in `.md`. The caller got a hit that nothing opens.
+In the rewrite and its native twin, `search` gave a hit in both. `read` and `links`
+answered `not_found` for `m\copy.md`, because the lookup refuses a path with a backslash,
+while the walk that builds the index took every file whose name ends in `.md`. The caller
+got a hit that nothing opens.
 
 Holding the walk against the lookup over a table of names found a second case. A call's
 note name lost the white space around it before it was looked for. So ` pair.md`, a file
@@ -25,21 +26,24 @@ backslash or of white space.
 
 1. **A vault path has no backslash.** A file or folder with one in its name is not
    indexed or served. The write path and the lookup refused such a path already, in the
-   original too. A backslash separates names on Windows and in tools that come from
-   there, so one note path would mean two different files on two machines that share a
-   vault through git.
-2. **It is counted, not dropped silently:** in `vault.skipped.unreadable` of `status`,
-   and in the report of `exograph sync`, with the other notes and folders that the server
-   leaves out. A folder is counted once, whatever it holds, as one that cannot be listed
-   is. A file that would not be a note under any name is not counted. `status` gives a
-   number for `oversize` and `unreadable` and no names, and that stays so. As for a note
-   over the size limit, the answer to `read` and `links` says why: `not_found` for a name
-   with a backslash says that such files are not served and where they are counted. It
-   says so for every such name, whether there is a file or not.
+   original too. A line cannot cite such a file under `sources/` either, and the title
+   of one is free for another note. A backslash separates names on Windows and in tools
+   that come from there, so one note path would mean two different files on two machines
+   that share a vault through git.
+2. **It is counted, not dropped silently** (outside dot-directories, where nothing is a
+   note): in `vault.skipped.unreadable` of `status`, and in the report of `exograph
+   sync`, with the other notes and folders that the server leaves out. A folder is
+   counted once, whatever it holds, as one that cannot be listed is. A file that would
+   not be a note under any name is not counted. `status` gives a number for `oversize`
+   and `unreadable` and no names, and that stays so. As for a note over the size limit,
+   the answer to `read` and `links` says why: `not_found` for a name with a backslash
+   says that such files are not served and where they are counted. It says so for every
+   such name, whether there is a file or not.
 3. **White space is part of a name.** `read` and `links` look for the name as it was
    given, first, and without the white space around it when that finds nothing. A name
    that `search` answered with means that file. A name typed with a space too many still
-   finds its note, unless there is a file of exactly that name.
+   finds its note, unless a file or a title is exactly what was typed. "Finds" includes a
+   note over the size limit: the answer is then that it is too large, not another note.
 4. **Every other name stays as it was:** control characters, invisible characters, a
    leading `-` or dot, names that Windows reserves, and long names are found, opened and
    counted as notes. The write path refuses more names than the lookup does, as before:
@@ -62,7 +66,9 @@ No tool's arguments change and no member is new.
 
 A file or folder whose name is not UTF-8, and a symbolic link, are left out as before and
 are counted inside the index only (`docs/ASSUMPTIONS.md`, "Counts the contract has no
-field for"). No tool gives a hit in them.
+field for"). No tool gives a hit in them. Section 0 of the contract says that a path that
+is not UTF-8 is counted in `status`; that holds for the files of a repository, and for a
+vault it is still open.
 
 ## Where to change it
 

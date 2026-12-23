@@ -206,6 +206,10 @@ fn a_name_with_white_space_is_the_file_of_that_name_first() {
     for (i, path) in paths.iter().enumerate() {
         world.set_note("person/alex", path, format!("# T{i}\n").into_bytes()).unwrap();
     }
+    // Without a heading a note's title is its file's name, white space included.
+    for path in ["lone.md", "e/ lone.md"] {
+        world.set_note("person/alex", path, b"Text\n".to_vec()).unwrap();
+    }
     world.set_oversize("person/alex", " big.md").unwrap();
     world.set_note("org", "odd.md", b"# Shared".to_vec()).unwrap();
     let index = world.index().unwrap();
@@ -223,6 +227,9 @@ fn a_name_with_white_space_is_the_file_of_that_name_first() {
     asked.push((" only.md ".to_string(), Some("only.md")));
     asked.push(("\tonly".to_string(), Some("only.md")));
     asked.push((" T7 ".to_string(), Some("only.md")));
+    asked.push((" lone".to_string(), Some("e/ lone.md")));
+    asked.push(("lone".to_string(), Some("lone.md")));
+    asked.push(("lone ".to_string(), Some("lone.md")));
     asked.push((" big.md".to_string(), None));
     asked.push((" big".to_string(), None));
     asked.push((" none.md".to_string(), None));

@@ -203,3 +203,17 @@ fn a_folder_with_a_backslash_is_counted_once() {
         (before + 1, 1, 0)
     );
 }
+
+/// A source that is left out is not one a line can cite: `read` would not open it.
+#[test]
+#[unconfined]
+fn a_source_with_a_backslash_in_its_name_is_not_cited() {
+    let kit = Kit::new();
+    let who = caller(&kit.config, "claude-code");
+    let w = writer(who.as_ref(), 1);
+    assert!(kit.append(&w, &create("cites.md", "T")).is_ok());
+    let vault = kit.vault_dir(VAULT);
+    std::fs::rename(vault.join(SOURCE), vault.join("sources/s\\copy.md")).unwrap();
+    let e = kit.append(&w, &create("again.md", "U")).unwrap_err();
+    assert!(e.to_string().ends_with("does not name a note under sources/"), "{e}");
+}

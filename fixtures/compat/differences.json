@@ -219,7 +219,7 @@
   },
   "exo_tools/14": {
    "kind": "deliberate",
-   "what": "A file or folder with a backslash in its name is not indexed: no answer has it, status and sync count it under vault.skipped.unreadable, and not_found for such a name says so (contract row 107). The original counts it as a note, leaves it out of a search without any mark and says only that no note has the name."
+   "what": "A file or folder with a backslash in its name is not indexed: no answer has it, status and sync count it under vault.skipped.unreadable, and not_found for such a name says so (contract row 107). A line cannot cite it as a source. The original counts it as a note, leaves it out of a search without any mark and says only that no note has the name."
   },
   "exo_tools/15": {
    "kind": "deliberate",

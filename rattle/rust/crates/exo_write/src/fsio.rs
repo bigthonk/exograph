@@ -657,8 +657,8 @@ pub struct Walk {
 
 /// Every `*.md` file under `vault`, in path order, outside directories whose name
 /// starts with a dot. Each path is one that `exo_vault::path::is_note_path` takes, so a
-/// note the walk finds can be asked for by its path. Symbolic links are not followed, so nothing outside the vault is
-/// ever read. A missing directory is an empty vault.
+/// note the walk finds can be asked for by its path. Symbolic links are not followed, so
+/// nothing outside the vault is ever read. A missing directory is an empty vault.
 pub fn walk_notes(vault: &Path) -> Walk {
     walk_from(vault.to_path_buf(), String::new())
 }
