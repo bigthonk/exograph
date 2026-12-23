@@ -8,12 +8,12 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
 use exo_json::{ObjectBuilder, Value};
 
-use super::normal::{Normal, count, countdown, line_id, sha256};
+use super::normal::{Normal, count, countdown, line_id, now, sha256};
 use super::wire;
 
 /// How long a program may take to say something it owes, or to end.
@@ -56,7 +56,10 @@ pub fn play(binary: &Path, inputs: &Path, scenario: &Value, at: &str) -> Seen {
     }
     // The program's own usage text ends every usage error; it is compared once, in the
     // answer to `--help`, and named everywhere else.
-    let (_, usage, _) = output(player.start(&["--help".to_string()], Stdio::null()));
+    let (exit, usage, _) = output(player.start(&["--help".to_string()], Stdio::null()));
+    if broken(&exit) || usage.contains(BROKEN) {
+        return vec![(format!("{at}/steps/0"), exit)];
+    }
     for (n, step) in items(scenario, "steps").iter().enumerate() {
         player.step(step, &format!("{at}/steps/{n}"), &usage);
         if player.gave_up() {
@@ -294,7 +297,7 @@ impl Player {
         let mut entries = Vec::new();
         for (file, kind) in found {
             let is_month = kind.is_dir() && file.parent().is_some_and(|p| p.ends_with(LOGS));
-            if is_month && !self.is_of_this_run(&file) {
+            if is_month && self.has_older_logs(&file) {
                 continue;
             }
             let mut name = self.normal.text(
@@ -329,27 +332,26 @@ impl Player {
             entries.push((name, lines(&text)));
         }
         entries.sort_by(|a, b| a.0.cmp(&b.0));
+        // Two months of a run that went on past the end of one are one entry.
+        entries.dedup();
         Value::Object(exo_json::Map::from_entries(entries))
     }
 
-    /// Whether the only month under a vault's `writes/` holds nothing but logs of this
-    /// run. With older logs, whether there is a directory of this month hangs on the month.
-    fn is_of_this_run(&self, month: &Path) -> bool {
-        let names = |dir: &Path| -> Vec<String> {
+    /// Whether the `writes/` that `month` is under has logs from before this run. Whether
+    /// there is a directory of this month then hangs on the month.
+    fn has_older_logs(&self, month: &Path) -> bool {
+        let names = |dir: &Path| -> Vec<PathBuf> {
             std::fs::read_dir(dir)
-                .and_then(|entries| {
-                    entries
-                        .map(|e| Ok(e?.file_name().to_string_lossy().into_owned()))
-                        .collect()
-                })
+                .and_then(|entries| entries.map(|e| Ok(e?.path())).collect())
                 .unwrap_or_else(|e| panic!("list {}: {e}", dir.display()))
         };
-        month
-            .parent()
-            .is_some_and(|writes| names(writes).len() == 1)
-            && names(month)
-                .iter()
-                .all(|log| self.normal.text(log).starts_with("{session"))
+        let is_new = |log: &PathBuf| {
+            let name = log.file_name().unwrap_or_default().to_string_lossy();
+            self.normal.text(&name).starts_with("{session")
+        };
+        names(month.parent().expect("under writes/"))
+            .iter()
+            .any(|month| !names(month).iter().all(is_new))
     }
 
     // ------------------------------------------------------------ running things
@@ -417,6 +419,8 @@ impl Player {
 
     fn run(&mut self, step: &Value, at: &str, usage: &str) {
         let args = self.words(step, "run");
+        let acts = matches!(args.get(..2), Some([a, b]) if a == "credential" && (b == "issue" || b == "revoke"));
+        self.normal.acting = acts.then(now);
         let child = self.start(&args, Stdio::null());
         let (exit, stdout, stderr) = output(child);
         let is_help = args.first().is_some_and(|a| a == "--help");
@@ -432,6 +436,7 @@ impl Player {
             }
         }
         self.see(at, seen);
+        self.normal.acting = None;
     }
 
     fn save(&mut self, name: &str, value: &str) {
@@ -672,6 +677,9 @@ impl Player {
         for _ in 1..count(request.get("times"), 1) {
             let seen = self.answered(ask());
             let seen = self.normal.value(&seen);
+            if broken(&seen) {
+                return seen;
+            }
             match earlier.last_mut() {
                 Some((times, last)) if *last == seen => *times += 1,
                 _ => earlier.push((1, seen)),
@@ -944,7 +952,17 @@ fn owed(out: &Receiver<String>) -> String {
 fn drain(out: &Receiver<String>) -> Vec<String> {
     let until = Instant::now() + PATIENCE;
     let left = || until.saturating_duration_since(Instant::now());
-    std::iter::from_fn(|| out.recv_timeout(left()).ok()).collect()
+    let mut lines = Vec::new();
+    loop {
+        match out.recv_timeout(left()) {
+            Ok(line) if !left().is_zero() => lines.push(line),
+            Err(RecvTimeoutError::Disconnected) => return lines,
+            _ => {
+                lines.push(format!("{BROKEN}its output stays open"));
+                return lines;
+            }
+        }
+    }
 }
 
 /// Waits for a program to end: its exit code, or the signal that ended it. One that does

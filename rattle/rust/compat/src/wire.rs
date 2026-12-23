@@ -35,6 +35,9 @@ pub fn request(port: u16, head: &str, body: &str, until: Option<&str>) -> std::i
             .find(|(n, _)| n == name)
             .map(|(_, v)| v.as_str())
     };
+    if find("transfer-encoding").is_some() && find("content-length").is_some() {
+        return Err(std::io::Error::other("a length twice, and by chunks"));
+    }
     let mut answer = Vec::new();
     // Where the event that `until` waits for ends.
     let end = |answer: &[u8]| {
@@ -48,7 +51,8 @@ pub fn request(port: u16, head: &str, body: &str, until: Option<&str>) -> std::i
         loop {
             let mut size = String::new();
             reader.read_line(&mut size)?;
-            let size = usize::from_str_radix(size.trim(), 16).map_err(std::io::Error::other)?;
+            let digits = size.strip_suffix("\r\n").unwrap_or("not ended by CRLF");
+            let size = usize::from_str_radix(digits, 16).map_err(std::io::Error::other)?;
             let mut chunk = vec![0; size + 2];
             reader.read_exact(&mut chunk)?;
             if !chunk.ends_with(b"\r\n") {
@@ -116,10 +120,10 @@ fn read_headers(reader: &mut impl BufRead) -> std::io::Result<Vec<(String, Strin
     loop {
         let mut line = String::new();
         reader.read_line(&mut line)?;
-        if matches!(line.as_str(), "\r\n" | "\n") {
+        if line == "\r\n" {
             return Ok(headers);
         }
-        let Some((name, value)) = line.trim_end().split_once(':') else {
+        let Some((name, value)) = line.strip_suffix("\r\n").and_then(|l| l.split_once(':')) else {
             return Err(std::io::Error::other(format!("no header: {line:?}")));
         };
         headers.push((name.to_ascii_lowercase(), value.trim().to_string()));

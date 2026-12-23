@@ -24,6 +24,8 @@ pub struct Normal {
     /// When each credential was made and when revoked, as it was first seen: by its id and
     /// the name of the time.
     first: RefCell<BTreeMap<(String, &'static str), String>>,
+    /// When the command began that makes or revokes the credential it shows.
+    pub acting: Option<i64>,
 }
 
 impl Normal {
@@ -35,6 +37,7 @@ impl Normal {
             started: now(),
             today: Vec::new(),
             first: RefCell::new(BTreeMap::new()),
+            acting: None,
         };
         normal.know(&sandbox.display().to_string(), "{S}".to_string());
         normal.look_at_the_clock();
@@ -237,10 +240,14 @@ impl Normal {
             return false;
         };
         let mut first = self.first.borrow_mut();
-        first
-            .entry((id.to_string(), what))
-            .or_insert_with(|| when.to_string())
-            != when
+        let key = (id.to_string(), what);
+        // What a command does now, it did not do before it began.
+        if let (Some(began), false) = (self.acting, first.contains_key(&key))
+            && unix_of(when).is_none_or(|t| t < began || t > now())
+        {
+            return true;
+        }
+        first.entry(key).or_insert_with(|| when.to_string()) != when
     }
 
     /// What [`Normal::value`] does with the times of a credential, in lines of JSON, as
@@ -318,9 +325,9 @@ fn lifetime(created: Option<&str>, expires: Option<&str>) -> Option<String> {
     Some(format!("{{created{seconds:+}}}"))
 }
 
-/// Seconds that count down, by the whole minutes they are within.
+/// Seconds that count down, by the whole half minutes they are within.
 pub fn countdown(seconds: u64) -> String {
-    format!("{{up to {}}}", seconds.div_ceil(60) * 60)
+    format!("{{up to {}}}", seconds.div_ceil(30) * 30)
 }
 
 /// "try again in N seconds" counts down.
@@ -566,11 +573,28 @@ mod tests {
     }
 
     #[test]
+    fn a_command_does_not_act_before_it_began() {
+        let mut normal = normal();
+        normal.acting = Some(1_000_000_000);
+        let seen = |id: &str, when: &str| {
+            let text = format!("{{\"id\":\"{id}\",\"revoked\":\"{when}\"}}");
+            normal.text(&text).contains("another time")
+        };
+        assert!(seen("a", "2001-09-09T01:46:39Z"));
+        assert!(!seen("b", "2001-09-09T01:46:40Z"));
+        // Seen before, it stays as it was.
+        normal.acting = Some(now());
+        let text = "{\"id\":\"b\",\"revoked\":\"2001-09-09T01:46:40Z\"}";
+        assert!(!normal.text(text).contains("another time"));
+    }
+
+    #[test]
     fn a_countdown_keeps_its_length() {
         let said = |n: u32| normal().text(&format!("try again in {n} seconds"));
         assert_eq!(said(59), "try again in {up to 60} seconds");
         assert_eq!(said(60), said(41));
         assert_eq!(said(86_400), "try again in {up to 86400} seconds");
+        assert_eq!(said(2), "try again in {up to 30} seconds");
         assert_eq!(said(0), "try again in {up to 0} seconds");
     }
 }
