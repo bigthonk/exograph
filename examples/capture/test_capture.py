@@ -62,8 +62,10 @@ def record(root):
 
 
 def files_with(root, words):
-    """The files of a root, index included, that hold one of the words; and how many
-    files of the index were looked through."""
+    """The files of a root, index included, that hold one of the words as it was typed;
+    and how many files of the index were looked through. It finds a copy of what was
+    sent, in a note, a log or the activity file. It does not read an index's own form
+    of a text."""
     found, indexed = [], 0
     for folder, _, names in os.walk(root):
         for name in names:
@@ -404,6 +406,11 @@ class Cancelled(Case):
         found, indexed = files_with(self.root, words)
         self.assertEqual(found, [])
         self.assertGreater(indexed, 0)      # the server's index is there, and was looked through
+        # The same search after a yes finds the words where a write puts them.
+        self.written(*capture(self.root, ["--note", "decisions/launch.md", "--title", words[0], "--i-decided", words[1], words[2]]))
+        found = {os.path.relpath(p, self.root) for p in files_with(self.root, words)[0]}
+        self.assertIn(os.path.join("vaults", "person", "alice", "decisions", "launch.md"), found)
+        self.assertTrue(any("/.exograph/writes/" in p for p in found), found)
 
     def test_closing_the_input_leaves_no_record(self):
         self.cancelled(MINE, [])
@@ -446,7 +453,9 @@ class Stale(Case):
         """After a write the server refused as stale: no file changed, the logs and author
         records included, and the words of the line that was sent are in no file."""
         self.assertEqual(record(self.root), self.record)
-        self.assertEqual(files_with(self.root, [FRIDAY])[0], [])
+        found, indexed = files_with(self.root, [FRIDAY])
+        self.assertEqual(found, [])
+        self.assertGreater(indexed, 0)
 
     def test_a_changed_note_is_read_again_and_asked_about_again(self):
         run, first = self.start()
@@ -535,6 +544,18 @@ class Stale(Case):
         second = run.until_asked()
         self.assertIn("  - -- a rule\n", second)
         self.assertIn("  + ++ another\n", second)
+        run.end("no")
+
+    def test_every_changed_line_is_shown_before_the_second_question(self):
+        self.seed("person:bob", "team/juniper", "launch.md", "The launch is on Thursday")
+        run = Run(self.root, self.SHARED)
+        run.until_asked()
+        with open(os.path.join(self.root, "vaults", "team", "juniper", "launch.md"), "a", encoding="utf-8") as f:
+            f.write("".join("- [fact] Hand-written line %d\n" % n for n in range(60)))
+        run.answer("yes")
+        second = run.until_asked()
+        for n in range(60):
+            self.assertIn("  + - [fact] Hand-written line %d\n" % n, second)
         run.end("no")
 
     def test_one_yes_does_not_cover_the_changed_note(self):
@@ -652,6 +673,12 @@ class Refused(Case):
         for day in ("2026-13-01", "2026-02-30", "26-12-21", "tomorrow"):
             self.refused(["--date", day] + MINE, "--date takes a real", code=2)
 
+    def test_a_refusal_after_yes_makes_no_vault(self):
+        self.assertFalse(os.path.exists(os.path.join(self.root, "vaults", "org")))
+        self.refused(["--vault", "org", "--note", "a.md", "--title", "A", "--i-decided", CALL, "Friday #hunch"],
+                     "asked, and the server refused", answers=("yes",))
+        self.assertFalse(os.path.exists(os.path.join(self.root, "vaults", "org")))
+
     def test_what_the_server_refuses_after_yes_is_not_written(self):
         shown = self.refused(["--note", "a.md", "--title", "A", "--i-decided", CALL, "Friday #hunch"],
                              "asked, and the server refused", answers=("yes",))
@@ -704,6 +731,7 @@ class NoAnswer(Case):
     def test_a_server_that_hangs_is_stopped_and_the_note_looked_at(self):
         code, receipt, shown = self.flaky("hang", timeout="3")
         self.assertEqual((code, receipt["outcome"]), (0, "written"), shown)
+        self.assertIn("no answer to tools/call within 3 seconds, so the server was stopped", shown)
         self.assertFalse(receipt["answered"])
 
     def test_a_note_that_is_gone_when_looked_for_leaves_it_unknown(self):
@@ -725,20 +753,34 @@ class NoAnswer(Case):
             self.assertEqual((code, receipt["outcome"]), (1, "not_written"), shown)
             self.assertIn("No answer to the write", shown)
             self.assertIn("exactly as you were shown it", shown)
+            self.assertEqual("stopped" in shown, drop == "late", shown)
+            self.assertTrue(receipt["reason"].startswith("no answer to the write"), receipt)
         time.sleep(7)
         self.assertEqual(record(self.root), before)
 
+    def unseen(self, args=(), who="person:alice", **streams):
+        """capture.py with a yes waiting on its input and nowhere to show anything."""
+        argv = [sys.executable, "-B", CAPTURE, "--binary", BINARY, "--root", self.root, "--as", who,
+                "--wait", str(WAIT)] + list(args) + MINE
+        return subprocess.run(argv, input=b"yes\n", timeout=WAIT, **streams)
+
     def test_what_cannot_be_shown_is_not_asked_about(self):
-        # Standard output is closed before anything is printed, as `| head -0` would. A yes
-        # is waiting on the input all the same.
         before = record(self.root)
-        argv = [sys.executable, "-B", CAPTURE, "--binary", BINARY, "--root", self.root, "--as", "person:alice",
-                "--wait", str(WAIT)] + MINE
+        # Standard output is a pipe whose reader has gone, as with `| true`.
         gone, kept = os.pipe()
         os.close(gone)
-        proc = subprocess.run(argv, input=b"yes\n", stdout=kept, stderr=subprocess.PIPE, timeout=WAIT)
+        proc = self.unseen(stdout=kept, stderr=subprocess.PIPE)
+        self.assertEqual((proc.returncode, proc.stderr), (1, b""))
+        # The same when the client has only an error to print: no traceback.
+        proc = self.unseen(who="person:mallory", stdout=kept, stderr=subprocess.PIPE)
         os.close(kept)
         self.assertEqual((proc.returncode, proc.stderr), (1, b""))
+        # Standard output is closed, as with `>&-`.
+        proc = self.unseen(stderr=subprocess.PIPE, preexec_fn=lambda: os.close(1))
+        self.assertEqual((proc.returncode, proc.stderr), (1, b""))
+        # With --json what is shown goes to standard error: closed, as with `2>&-`.
+        proc = self.unseen(["--json"], stdout=subprocess.PIPE, preexec_fn=lambda: os.close(2))
+        self.assertEqual((proc.returncode, json.loads(proc.stdout)["outcome"]), (1, "not_written"), proc.stdout)
         self.assertEqual(record(self.root), before)
 
     def test_a_reader_that_goes_away_after_yes_does_not_change_the_outcome(self):
@@ -756,6 +798,7 @@ class NoAnswer(Case):
         before = record(self.root)
         code, receipt, shown = self.flaky("internal-before")
         self.assertEqual((code, receipt["outcome"]), (1, "not_written"), shown)
+        self.assertTrue(receipt["reason"].startswith("the server failed during the write"), receipt)
         self.assertIn("The server failed during the write", shown)
         self.assertEqual(record(self.root), before)
         code, receipt, shown = self.flaky("internal-after")

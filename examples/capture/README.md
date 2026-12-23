@@ -46,8 +46,8 @@ name; `--binary` if `exograph` is not on `PATH`.
 A line needs one of two things behind it. A **source** is a file under `sources/` of the
 vault the line goes to. With `--at` you see the message you cite before you confirm.
 Without it the whole source is cited, and you see only its path, its length and its first
-line. **Your own word** is for a decision or rule you made yourself: `--i-decided` takes where you said it,
-and works for no other category. With neither, the client stops.
+line. **Your own word** is for a decision or rule you made yourself: `--i-decided` takes
+where you said it, and works for no other category. With neither, the client stops.
 
 ## What it does not do
 
@@ -68,8 +68,8 @@ and works for no other category. With neither, the client stops.
   file of live activity that says for 24 hours which tools you called and which note you
   asked about (contract 7.8, row 100). The questions were asked, and that is recorded.
 - **The note changed.** The write carries the checksum of the note you were shown. If someone
-  wrote to it meanwhile, the server refuses, the client reads it again, shows what was added
-  and asks again. The first `yes` does not count for the changed note, and at a terminal
+  wrote to it meanwhile, the server refuses, the client reads it again, shows every line
+  that changed and asks again. The first `yes` does not count for the changed note, and at a terminal
   neither does anything typed before the question appeared. Piped input is read line by
   line, one line for each question. The same happens when someone made the note first, and
   a note that went away is not made again without `--title`.
@@ -80,8 +80,9 @@ and works for no other category. With neither, the client stops.
   cannot tell. A server that died in the middle of a write may leave what a write makes
   first, with no line in the note: an entry in the vault's log or an author record under
   `.exograph/`, a new folder, a new vault. The client does not look there.
-- **Nobody is reading.** If what you have to see cannot be printed (`| head`), no question
-  is asked and nothing is written. After `yes` a reader that goes away changes nothing.
+- **Nobody is reading.** If what you have to see cannot be printed, because the output is
+  closed or is a pipe whose reader has gone, no question is asked and nothing is written.
+  A reader that stops reading later is not noticed. After `yes` it changes nothing.
 
 ## Exit codes, and `--json`
 
@@ -98,7 +99,7 @@ shown goes to standard error. `outcome` is `written`, `cancelled`, `not_written`
 `author` and `text` as the second client read them, `read_back` (who read), `answered`
 (whether the write itself got an answer) and `differs` (empty when all is as shown).
 `not_written` and `unknown` come with a `reason`, and `unknown` with the server's `answer`
-if there was one.
+if there was one. A command line that was not understood (exit 2) prints no object.
 
 ## How it works
 
@@ -145,7 +146,8 @@ python3 examples/capture/test_capture.py --binary target/release/exograph       
 python3 examples/capture/test_capture.py --binary rattle/rust/target/release/exograph    # the portable rewrite
 ```
 
-62 tests on copies of `fixture/`. Those that get past the command line run a real server.
+64 tests. All but two run the client on a copy of `fixture/`, and those that get past the
+command line run a real server.
 They read the files themselves and use clients of their own, from `eval/mcp.py`: another
 person reads a shared line and cannot read a private one. `flaky_server.py` stands in for
 the program where the server must stop answering, or answer something else than it did.

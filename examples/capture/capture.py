@@ -32,7 +32,6 @@ except ImportError:         # not a POSIX terminal: nothing typed ahead can be d
 
 CLIENT = {"name": "capture-example", "version": "1"}
 REVIEWS = ("supersedes", "superseded", "endorsed", "contradiction")   # they point at a line someone wrote
-SHOWN = 20          # lines of a changed note shown before the question is asked again
 PAGE = 400          # lines of a note asked for at once: `read`'s own default
 
 
@@ -73,7 +72,8 @@ class Session:
 
     def _request(self, method, params):
         self.last_id += 1
-        timer = threading.Timer(self.timeout, self._kill)
+        late = threading.Event()
+        timer = threading.Timer(self.timeout, lambda: (late.set(), self._kill()))
         timer.start()
         try:
             self._send({"id": self.last_id, "method": method, "params": params})
@@ -93,6 +93,8 @@ class Session:
         # started is stopped before it is reaped, while its process group is still its own.
         self._kill()
         self.proc.wait()
+        if late.is_set():
+            raise NoAnswer("no answer to %s within %g seconds, so the server was stopped" % (method, self.timeout))
         self.errors.seek(0)
         said = self.errors.read().decode(errors="replace").strip().splitlines()
         raise NoAnswer("exograph serve ended%s" % (": " + said[-1] if said else ""))
@@ -319,10 +321,8 @@ def show_change(say, path, before, after):
     say("It is there now, with these lines:" if before is None else "What changed ('+' added, '-' removed):")
     if not diff:
         say("  (no line reads differently: only line ends or the end of the file changed)")
-    for line in diff[:SHOWN]:
+    for line in diff:       # all of it: the next yes is for the note as it is now
         say("  %s %s" % (line[0], line[1:]))
-    if len(diff) > SHOWN:
-        say("  ... and %d more lines" % (len(diff) - SHOWN))
 
 
 def confirmed(say, question):
@@ -358,7 +358,7 @@ def moved(error, note):
 
 def unstamped(line):
     """A line without the author id and the day of its stamp, which are the server's to choose."""
-    return re.sub(r"\(by:([a-z0-9-]+)@[0-9a-f]{8} \d{4}-\d\d-\d\d\)", r"(by:\1)", line)
+    return re.sub(r"\(by:([A-Za-z0-9-]+)@[0-9a-f]{8} \d{4}-\d\d-\d\d\)", r"(by:\1)", line)
 
 
 def locate(after, before, plan, answer):
@@ -455,7 +455,7 @@ def run(args, say, progress):
             except KeyboardInterrupt:
                 say("\nCancelled. Nothing was written.")
                 return 1, {"outcome": "cancelled"}
-            answer = None
+            answer, lost = None, "no answer to the write"
             progress["sent"] = True
             try:
                 ok, body = first.call("note_append", **request(plan, note, title))
@@ -472,6 +472,7 @@ def run(args, say, progress):
                 # Every refusal with a contract code comes before anything is written; `internal` may not.
                 if body["error"].get("code") == "internal":
                     first.stop()
+                    lost = "the server failed during the write"
                     say("\nThe server failed during the write: %s. Looking at the note with a second client."
                         % body["error"].get("message"))
                     break
@@ -496,7 +497,7 @@ def run(args, say, progress):
         return 3, {"outcome": "unknown", "reason": str(why) or "interrupted", "answer": answer}
     if line is None:
         say("The second client finds the note exactly as you were shown it, without the line. Nothing was written to it.")
-        return 1, {"outcome": "not_written", "reason": "no answer to the write, and the line is not in the note"}
+        return 1, {"outcome": "not_written", "reason": "%s, and the note is as it was shown, without the line" % lost}
     out = receipt(args, plan, me["author"], line, answer)
     author = out["author"]
     say("\nWritten%s, and read back by a second client." % ("" if out["answered"] else " (the write itself got no answer)"))
@@ -541,7 +542,7 @@ def arguments(argv):
     for name in ("title", "source", "i_decided"):
         if getattr(args, name) is not None:
             setattr(args, name, getattr(args, name).strip())
-    if not re.fullmatch(r"person:[a-z0-9][a-z0-9-]*", args.who):
+    if not re.fullmatch(r"person:[a-z0-9][A-Za-z0-9-]*", args.who):
         p.error("--as takes person:<name>: this client writes for a person at the terminal, not for an agent")
     if args.vault and not re.fullmatch(r"org|(team|person|agent)/[a-z0-9][a-z0-9-]*", args.vault):
         p.error("--vault takes a vault's id: org, team/<name>, person/<name> or agent/<name>")
@@ -581,35 +582,48 @@ def main(argv=None):
 
     progress = {"sent": False}      # true from the moment the write is sent until it is refused
 
-    def put(text, stream, end="\n", must=False):
+    def put(text, stream, end="\n"):
+        """Whether the text was printed. A stream that is closed, or whose reader has gone,
+        is not written to again."""
         try:
+            if stream is None:
+                return False
             print(text, end=end, file=stream, flush=True)
-        except OSError:
-            # Its reader went away (`| head`). Nothing more is printed there.
-            os.dup2(os.open(os.devnull, os.O_WRONLY), stream.fileno())
-            if must and not progress["sent"]:
-                # What could not be shown cannot be confirmed: no question is asked after it.
-                raise Stop("what you have to see could not be shown") from None
+            return True
+        except (OSError, ValueError):
+            try:
+                nowhere = os.open(os.devnull, os.O_WRONLY)
+                os.dup2(nowhere, stream.fileno())
+                os.close(nowhere)
+            except (OSError, ValueError):
+                pass
+            return False
 
-    def say(text, end="\n"):
+    def tell(text, end="\n"):
         # Notes, sources and error messages hold what anyone wrote: nothing in them reaches
         # the terminal as a control or an invisible character.
         text = "".join(c if c.isprintable() or c == "\n" else c.encode("unicode_escape").decode() for c in text)
-        put(text, sys.stderr if args.json else sys.stdout, end, must=True)
+        return put(text, sys.stderr if args.json else sys.stdout, end)
+
+    def say(text, end="\n"):
+        # What could not be shown cannot be confirmed: before the write is sent, the client
+        # stops there. After it, a reader that went away changes nothing.
+        if not tell(text, end) and not progress["sent"]:
+            raise Stop("what you have to see could not be shown")
     try:
         code, out = run(args, say, progress)
     except (Exception, KeyboardInterrupt) as why:
         if not isinstance(why, (Stop, NoAnswer, KeyboardInterrupt)):
             why = "this client failed, on an answer out of its contract or an error of its own (%r)" % why
         if progress["sent"]:
-            say("\nStopped after the write was sent (%s). It is not known whether the line was written: "
-                "read the note before you try again." % (str(why) or "interrupted"))
+            tell("\nStopped after the write was sent (%s). It is not known whether the line was written: "
+                 "read the note before you try again." % (str(why) or "interrupted"))
             code, out = 3, {"outcome": "unknown", "reason": str(why) or "interrupted"}
         elif isinstance(why, KeyboardInterrupt):
-            say("\nInterrupted. Nothing was written.")
+            tell("\nInterrupted. Nothing was written.")
             code, out = 1, {"outcome": "cancelled"}
         else:
-            say("\nNot written: %s. Nothing was written." % why)
+            tell("\nNot written: %s. Nothing was written." % why)
             code, out = 1, {"outcome": "not_written", "reason": str(why)}
     if args.json:
         put(json.dumps(out, indent=1), sys.stdout)
