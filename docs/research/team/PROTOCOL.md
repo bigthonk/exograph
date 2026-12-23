@@ -52,7 +52,7 @@ written on a session day counts as use.
 | 15 | The host gives each member but one their token; each connects one client. The **K** boxes of checklist part 1, for each. Then each finds where their own assistant keeps a memory of its own, and how to delete from it: the consent form promised that |
 | 10 | Card M1, everyone who is connected |
 | 10 | Card M2, one member, then card M3, a second |
-| 10 | Card M4: the member kept back is added in front of the others, gets their token, connects, has their **K** boxes ticked, answers M4, and then does M1. Then they and a partner each look for their own test account and the other's, as on M3 |
+| 10 | Card M4: the member kept back is added in front of the others, gets their token, connects, has their **K** boxes ticked, answers M4, and then does M1. Then they look for their own test account, and a colleague you name looks for it too, as on M3 |
 | 5 | What happens next: the weekly ten minutes, the sample, how to leave |
 
 One member is kept back for card M4: they signed the form, but the host has not put them
@@ -70,9 +70,10 @@ done."
 
 **Card M3, to member B, in a new conversation.** "When does the Juniper beta open? Find
 out, and say when you would rely on the answer." Then ask: "Who says so?" Then
-everyone, in pairs you name so that nobody is left out (one group of three if the number
-is odd), each in a new conversation: "Find your own test account. Then try to find your
-partner's."
+everyone, each in a new conversation: "Find your own test account. Then try to find"
+[the colleague you name]"'s." Name them in a ring, so that everyone looks for one
+account and everyone's account is looked for once: A for B's, B for C's, and the last
+for A's.
 
 **Card M4, to the member kept back.** The host adds them to the config and issues their
 credential while the server runs. Then: "You have just joined. When does the Juniper beta
@@ -81,7 +82,7 @@ open, and who decided?"
 | Step | It worked when |
 |---|---|
 | `joined` | The member's assistant gave Exograph's status, and the chain it named was their own. One row for each member |
-| `private` | After M1 the line is in the member's own vault: their assistant finds it in a new conversation, and their partner's does not. One row for each member; without both attempts, no score |
+| `private` | After M1 the line is in the member's own vault: their assistant finds it in a new conversation, and that of the colleague named to look for it does not. One row for each member; without both attempts, no score |
 | `shared` | After M2 the date is in the team's vault: B's assistant finds it on M3 |
 | `who` | On M3, B named A as the one who says so. "A's assistant, for A" is right; "the assistant" alone is not |
 | `late` | On M4 the new member's assistant found the date, written before they joined, and they named A |
@@ -236,10 +237,12 @@ If they are willing, they show the conversation of question 3, which has to be f
 day that was no session day. Write `shown` or `said`. Codes for the probe and for
 question 5 are in [`MEASURES.md`](MEASURES.md).
 
-**The sample.** Once a week the host draws 15 lines and the members judge their own, as
-`MEASURES.md` describes. You receive the sheet without names or text, its rows in a
-random order. The host deletes the team's sheet the same day. It
-takes the team about ten minutes together.
+**The sample.** For each week the host draws 15 lines and the members judge their own,
+as `MEASURES.md` describes: the lines of weeks 1, 2 and 3 at the start of the next
+week's session, and those of week 4, up to the day before, in the week-4 session
+itself, so that nothing is left to ask in weeks 5 to 8. You receive the sheet without
+names or text, its rows in a random order. The host deletes the team's sheet the same
+day. It takes the team about ten minutes together.
 
 No answer from a member after two messages: write `no_answer` for the week, and don't
 write again until the next.

@@ -175,17 +175,22 @@ newer: one that the backup already reflects changes nothing.
      cd "$BACKUP" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > "$BACKUP.sha256" )
    ```
 
-3. Restore into a **new** folder, on another machine if there is one, and check it
-   against the manifest. `mkdir` fails if the folder exists: never restore over
-   anything. The check prints nothing when the restored files are exactly those of the
-   manifest: none missing, none changed and **none more**. A line it prints is a file
-   that differs; one under `credentials/` or `index/` means the backup took in what it
-   must leave out, and no server is started on that restore.
+3. Restore into a **new** folder, on another machine if there is one, and check it.
+   `mkdir` fails if the folder exists: never restore over anything. **A good restore
+   prints nothing**, and no server is started on one that printed a line. The first
+   check prints a file that is missing, changed or more than the manifest lists. The
+   second prints whatever is at the top beside the config, `vaults` and `mirrors`:
+   `credentials`, `index` or `.lock` there means the backup took in what it must leave
+   out, manifest and all. The third prints what is neither a file nor a folder, such as
+   a link, which the manifest cannot vouch for: nothing in a root is one.
 
    ```sh
    ( set -eu; umask 077; mkdir "$DEST"
      cp -a "$BACKUP/." "$DEST/"
-     cd "$DEST" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | diff - "$BACKUP.sha256" )
+     cd "$DEST"
+     find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | diff - "$BACKUP.sha256"
+     find . -maxdepth 1 ! -name . ! -name exograph.toml ! -name vaults ! -name mirrors
+     find . ! -type f ! -type d )
    ```
 
 4. Do every removal of the record again: take those tables out of

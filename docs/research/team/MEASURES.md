@@ -17,7 +17,7 @@ those logs on the host and prints counts. It needs no server and changes no file
 never opens `index/`, where the server keeps its record of recent calls.
 
 ```sh
-python3 measure.py use    --root "$ROOT" --start <day 1> --codes codes.csv --session-day <day>...
+python3 measure.py use    --root "$ROOT" --start <day 1> --weeks <weeks so far> --codes codes.csv --session-day <day>...
 python3 measure.py census --root "$ROOT"
 python3 measure.py sample --root "$ROOT" --start <day 1> --week <n> --seed <series> --codes codes.csv --session-day <day>... > team-week-<n>.csv
 python3 measure.py strip  --series <series> team-week-<n>.csv > week-<n>.csv
@@ -29,8 +29,13 @@ week 8, and before any vault is removed ([below](#when-a-member-leaves)); `sampl
 `strip` in weeks 1 to 4. **A week is counted once it is over**: after its seventh day has
 ended in UTC, on the stopped root, or on a backup made after that moment. A backup made
 before it has not got what was written afterwards, and the week would be short by that.
-Every run of `use` prints every week so far, so each run also checks the weeks before
-it: see [what a later run may change](#when-a-member-leaves). `use` with `--codes`,
+There are two exceptions, both because nothing can be asked or written later: the week
+in which the team stops its server or a member leaves, which is counted on that day
+([below](#when-a-member-leaves)), and the sample of week 4
+([below](#2-the-sample-what-only-people-can-say)). `--weeks` is the number of weeks
+that are over, so that no row is printed for a week still to come. Every run of `use`
+prints every week up to that one, so each run also checks the weeks before it: see
+[what a later run may change](#when-a-member-leaves). `use` with `--codes`,
 `census` as written above (without `--list` and without `--vault`, which names the
 vaults it is given), `strip` and `rate` print no name, and never a note's path or text;
 their output goes to the supervisor. `sample` prints lines of the team's vault with
@@ -92,8 +97,10 @@ stop is, for every member still in the pilot, `active = n` with the reason
 `team_stopped`, whatever `checkin` holds, and it is a week that counts. The weeks
 before the stop stand as they were. `kept` then follows from its definition, as for
 anyone: after a stop at week 4 it is `n` for everyone, and after a stop in week 7 a
-member who was active in weeks 5 and 6 has kept. The team's decision is reported on its
-own, beside the four counts: `server_running_week8` of the series is `n`, and its
+member who was active in weeks 5 and 6 has kept. **The week of the stop** is a week
+that counts, on what was in it up to the stop: it is counted that day, with `--weeks`
+taking it in, and its `reason`, if it is not active, is the member's own and not
+`team_stopped`. The team's decision is reported on its own, beside the four counts: `server_running_week8` of the series is `n`, and its
 `notes` give the week of the stop. Nobody has left: `left_week` stays empty. **The last run of the counts is
 made on the day of the stop, before the host deletes anything**: `use`, `census`, and
 the sample of that week if it is one of weeks 1 to 4. It stands for the run of week 8,
@@ -166,7 +173,8 @@ absence of use as a choice the team made.
 ### When a member leaves
 
 - A member who leaves or withdraws stays in n. Their weeks after leaving are not weeks
-  that count.
+  that count. The week in which they leave is one, on what was in it up to that day: it
+  is counted then, before their vault goes, with `--weeks` taking it in.
 - **A count that was taken stands.** Removing a private vault removes its write log, and
   a later run of the script no longer sees those writes. So before a vault leaves the
   host, the host runs `measure.py use` and the supervisor writes that member's rows up
@@ -174,16 +182,21 @@ absence of use as a choice the team made.
   afterwards.
 - **What a later run may change.** Every run prints every week so far. Where it shows
   *more* for an earlier week than the sheet holds (the earlier run was made on a backup
-  older than the week's end, or before a late commit), the row is corrected, and
-  `notes` says so. Where it shows *less* (a vault has left), the row stays. The rows of
-  the last run, at the end of week 8 or at the stop, are checked this way before
-  anything is reported.
+  older than the week's end), the row is corrected, and `notes` says so. Where it shows
+  *less*, the record of removals decides. If a vault of that member was removed between
+  the two runs, the later run has lost its log, and the row stays. If none was, the
+  later run knows more about the same files (a write the earlier one took for landed
+  turned out to be an abandoned attempt, by the retry that followed it), and the row
+  is corrected, with a note. The rows of the last run, at the end of week 8 or at the
+  stop, are checked this way before anything is reported.
 - **A member who asks for their answers and counts to be deleted** leaves n, and the
   report says how many did. The supervisor deletes their rows
   ([`PROTOCOL.md`](PROTOCOL.md#a-real-departure)); the host gives them the code `-` in
   `codes.csv`, and `use` then leaves their writes out of every later count,
   `colleague_notes` and pairs included, and prints no number of what it left out, and
-  `sample --codes` draws none of their lines. The output of every earlier run is
+  `sample --codes` draws none of their lines, nor, from then on, any line whose author
+  record cannot be read, since it may be theirs: the census still counts those. The
+  output of every earlier run is
   deleted, by the host and by the supervisor: the rows already on the sheet stay,
   theirs apart, and `pair_counts` comes from the next run. Two things of theirs stay,
   and the consent form says so: the lines they wrote to the team's vault, which the
@@ -230,9 +243,14 @@ written with a colleague's token passed it.
 
 ### 2. The sample: what only people can say
 
-Every week of weeks 1 to 4 the host draws 15 lines written to the shared vaults that
+For every week of weeks 1 to 4 the host draws 15 lines written to the shared vaults that
 week, at random, with the series' name as the seed, so the draw can be repeated and
-cannot be chosen. If 15 or fewer were written, all of them are drawn. Session days are
+cannot be chosen. The sample of weeks 1, 2 and 3 is drawn once the week is over and
+judged at the start of the next week's session. **The sample of week 4 is drawn on the
+day of the week-4 session**, before it, from the lines of week 4 written up to the day
+before, and judged in that session: nothing is asked of the team in weeks 5 to 8. Its
+`week_lines` is the number of those lines, and the report says that week 4 is covered
+up to its session. If 15 or fewer were written, all of them are drawn. Session days are
 left out, and so is a logged line that is no longer an observation of its note as the
 census reads it, such as one a hand edit has put inside a code fence. Each row carries
 `week_lines`, the number of lines the draw was made from, and `week_drawn`, the number
@@ -274,8 +292,10 @@ its number in the team's. Those rows go in `field/attribution.csv`.
 and read: `team-week-<n>.csv` and every copy, by the host. It holds text, names and who
 judged what. While it exists, a judgment can be traced to the person who made it; after
 that, only as far as the columns that are kept narrow it down: the week, the kind of
-vault, whether a person or an agent wrote the line, the length of its chain, its trust
-label and tag, and whether the judge was the person it was written for. In a small team
+vault, whether a person or an agent wrote the line, the length of its chain (every
+identity in it: 1 for a person writing directly), its trust label and tag, whether the
+judge was the person it was written for, the code, and for an error its cause. In a
+small team
 that can be far: the one member who works through two agents is the only one with a
 chain of three. The consent form says so.
 

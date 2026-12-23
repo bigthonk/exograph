@@ -171,11 +171,15 @@ class Use(Case):
                    {"time": "2027-03-01 09:00"}, {"time": "2027-03-01T09:00:00+01:00"},
                    {"time": "2027-02-30T09:00:00Z"}, {"time": None}, {"id": 3}, {"id": ""},
                    {"id": good["id"] + "\n"}, {"id": "x.2"}, {"author": good["author"] + " "},
-                   {"note": "a.md\n"}, {"note": None})
+                   {"id": "aaaaaaaaaaaa.0"}, {"id": "aaaaaaaaaaaa.01"},
+                   {"id": "bbbbbbbbbbbb.1"}, {"session": "bbbbbbbbbbbb"}, {"session": None},
+                   {"note": "a.md\n"}, {"note": "/a.md"}, {"note": "./a.md"},
+                   {"note": "b/../a.md"}, {"note": "a.md/"}, {"note": "a\x7f.md"},
+                   {"note": None})
         for change in changes:
             self.root.log("team/harbour", "aaaaaaaaaaaa", dict(good, **change))
-        self.root.log("team/harbour", "aaaaaaaaaaaa", dict(good, id="cccccccccccc.2", order=2, served=[1]))
-        self.root.log("team/harbour", "aaaaaaaaaaaa", dict(good, id="cccccccccccc.3", order=3, served={
+        self.root.log("team/harbour", "aaaaaaaaaaaa", dict(good, id="cccccccccccc.2", session="cccccccccccc", order=2, served=[1]))
+        self.root.log("team/harbour", "aaaaaaaaaaaa", dict(good, id="cccccccccccc.3", session="cccccccccccc", order=3, served={
             "notes": [{"vault": "team/harbour", "path": 4, "checksum": None}, 7]}))
         self.root.log("team/harbour", "aaaaaaaaaaaa", {
             "v": 1, "write": good["id"], "vault": "team/harbour", "notes": [3, {"path": ["a"]}]})
@@ -183,7 +187,7 @@ class Use(Case):
         self.root.log("team/harbour", "aaaaaaaaaaaa", {
             "v": 1, "write": good["id"] + "\n", "vault": "team/harbour", "notes": []})
         self.root.log("team/harbour", "aaaaaaaaaaaa",
-                      dict(good, id="cccccccccccc.4", order=2 ** 53))
+                      dict(good, id="cccccccccccc.4", session="cccccccccccc", order=2 ** 53))
         result = self.use()
         self.assertEqual(result["skipped"]["damaged"], len(changes) + 1)
         # The four well-formed entries have the same note, checksums and lines: one write.
@@ -303,6 +307,16 @@ class Use(Case):
             finally:
                 os.chmod(folder, 0o700)
         self.assertEqual(self.rows(), {("person:mina", 1): (1, 1, 1, 0)})
+        # Names that can be listed and not looked at: the vault would pass for no folder.
+        folder = os.path.join(self.root.dir, "vaults", "team")
+        os.chmod(folder, 0o400)
+        try:
+            with self.assertRaises(OSError):
+                self.use()
+            with self.assertRaises(OSError):
+                measure.census(self.root.dir)
+        finally:
+            os.chmod(folder, 0o700)
 
     def test_a_retry_with_the_same_lines_counts_once(self):
         first = self.root.write("team/harbour", "a.md", "once", "aaaaaaa1",
@@ -652,14 +666,35 @@ class Sample(Case):
                 measure.rate([stripped])
 
     def test_the_lines_of_someone_left_out_are_not_drawn(self):
+        self.root.author("team/harbour", "bbbbbbb2", ["person:tomas"])
         self.root.write("team/harbour", "a.md", "Tomas, in week one", "bbbbbbb2",
                         "2027-03-03T09:00:00")
+        # A line whose author record is gone: nobody can say it is not Mina's.
+        self.root.write("team/harbour", "a.md", "nobody's, by the files", "0123abcd",
+                        "2027-03-03T09:01:00")
+        codes = {"person:mina": "-", "person:tomas": "M02"}
         everyone, total = measure.sample(self.root.dir, START, 1, "pilot-a", 100)
-        rows, left = measure.sample(self.root.dir, START, 1, "pilot-a", 100,
-                                    codes={"person:mina": "-", "person:tomas": "M02"})
-        self.assertEqual((total, len(everyone), left), (31, 31, 1))
-        self.assertEqual([(row["text"].split(" (by:")[0], row["week_lines"], row["week_drawn"])
-                          for row in rows], [("- [decision] Tomas, in week one #stated", 1, 1)])
+        rows, left = measure.sample(self.root.dir, START, 1, "pilot-a", 100, codes=codes)
+        self.assertEqual((total, len(everyone), left), (32, 32, 1))
+        self.assertEqual([(row["chain"], row["text"].split(" (by:")[0], row["week_lines"],
+                           row["week_drawn"]) for row in rows],
+                         [("person:tomas", "- [decision] Tomas, in week one #stated", 1, 1)])
+        # With nobody left out, the line without an author is drawn like any other.
+        self.assertEqual(measure.sample(self.root.dir, START, 1, "pilot-a", 100,
+                                        codes=dict(codes, **{"person:mina": "M01"}))[1], 32)
+        # Everyone with a line has a code, as for the count of use.
+        with self.assertRaisesRegex(measure.Problem, "no row for person:tomas"):
+            measure.sample(self.root.dir, START, 1, "pilot-a", 100, codes={"person:mina": "-"})
+        # What the command says of the draw gives no number of what was kept back.
+        path = os.path.join(self.root.dir, "codes.csv")
+        with open(path, "w") as file:
+            file.write("person:mina,-\nperson:tomas,M02\n")
+        said = io.StringIO()
+        with contextlib.redirect_stderr(said), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(measure.main(["sample", "--root", self.root.dir, "--start",
+                                           "2027-03-01", "--week", "1", "--seed", "pilot-a",
+                                           "--codes", path]), 0)
+        self.assertEqual(said.getvalue(), "1 of the 1 lines of week 1 that can be drawn\n")
 
     def test_a_logged_line_that_is_no_observation_of_the_note_is_not_drawn(self):
         entry = self.root.write("team/harbour", "fenced.md", "kept as it was", "aaaaaaa1",
@@ -859,8 +894,7 @@ class CommandLine(Case):
         self.assertEqual((status, json.loads(out)["counts"]["clean"]), (0, 1))
         status, out, err = self.run_main("sample", "--root", root.dir, "--start", "2027-03-01",
                                          "--week", "1", "--seed", "s")
-        self.assertEqual((status, err), (0, "1 of the 1 lines written in week 1, session "
-                                            "days left out\n"))
+        self.assertEqual((status, err), (0, "1 of the 1 lines of week 1 that can be drawn\n"))
         self.assertEqual(next(csv.reader(io.StringIO(out))), measure.TEAM_SHEET)
         sheet = os.path.join(root.dir, "team.csv")
         with open(sheet, "w") as file:

@@ -29,6 +29,7 @@ import math
 import os
 import random
 import re
+import stat
 import sys
 
 SHARED_KINDS = ("org", "team")
@@ -41,7 +42,7 @@ SERIES = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 STAMP = re.compile(rf"\(by:({NAME})(?:@([0-9a-f]{{8}}))? \d{{4}}(?:-\d{{2}}(?:-\d{{2}})?)?\)")
 OBSERVATION = re.compile(r"^\s*- \[([^\]]+)\] ")
 CHECKSUM = re.compile(r"sha256:[0-9a-f]{64}")
-WRITE_ID = re.compile(r"[0-9a-f]{12}\.[0-9]+")      # <session>.<n> (contract 5.2)
+WRITE_ID = re.compile(r"([0-9a-f]{12})\.[1-9][0-9]*")   # <session>.<n>, n from 1 (5.2)
 AUTHOR_ID = re.compile(r"[0-9a-f]{8}")
 TIME = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d+)?Z")
 PROVENANCE = re.compile(r"(?<!\S)#(stated|inferred|hunch)\b")
@@ -79,29 +80,30 @@ def walk(top):
     return os.walk(top, onerror=stop)
 
 
-def there(path):
-    """Whether the path exists. One that cannot be looked at raises, and stops the count:
-    os.path's own tests answer "no" for it, and the count would go on without it."""
+def there(path, folder=False):
+    """Whether the path exists, or with `folder` whether it is a folder. One that cannot
+    be looked at raises, and stops the count: os.path's own tests answer "no" for it,
+    and the count would go on without it."""
     try:
-        os.stat(path)
+        mode = os.stat(path).st_mode
     except (FileNotFoundError, NotADirectoryError):
         return False
-    return True
+    return stat.S_ISDIR(mode) if folder else True
 
 
 def vault_ids(root):
     """The vaults a root holds, by id (contract 7.2), in order."""
     base = os.path.join(root, "vaults")
-    if not there(base) or not os.path.isdir(base):
+    if not there(base, folder=True):
         raise Problem(f"{root} has no vaults/ directory: is it a schema-2 root?")
     found = []
-    if there(os.path.join(base, "org")):
+    if there(os.path.join(base, "org"), folder=True):
         found.append("org")
     for kind in ("team", "person", "agent"):
         parent = os.path.join(base, kind)
-        if there(parent):
+        if there(parent, folder=True):
             found += [f"{kind}/{name}" for name in sorted(os.listdir(parent))
-                      if os.path.isdir(os.path.join(parent, name))]
+                      if there(os.path.join(parent, name), folder=True)]
     return found
 
 
@@ -173,7 +175,7 @@ def read_authors(vault_dir):
 
 def note_bytes(vault_dir, note):
     path = os.path.join(vault_dir, *note.split("/"))
-    if not there(path) or not os.path.isfile(path):
+    if not there(path) or there(path, folder=True):
         return None
     with open(path, "rb") as file:
         return file.read()
@@ -189,6 +191,11 @@ def is_write(entry):
     def shaped(value, shape):
         return isinstance(value, str) and bool(shape.fullmatch(value))
 
+    def path(value):        # a note's path in its vault: relative, and nothing to resolve
+        return (text(value) and value == value.strip()
+                and not any(ord(character) < 32 or ord(character) == 127 for character in value)
+                and all(part not in ("", ".", "..") for part in value.split("/")))
+
     def whole(value):
         return isinstance(value, int) and not isinstance(value, bool)
 
@@ -196,9 +203,8 @@ def is_write(entry):
         return isinstance(value, str) and bool(CHECKSUM.fullmatch(value))
 
     return (isinstance(entry, dict) and shaped(entry.get("id"), WRITE_ID)
-            and text(entry.get("note")) and entry["note"] == entry["note"].strip()
-            and not any(ord(character) < 32 for character in entry["note"])
-            and shaped(entry.get("author"), AUTHOR_ID)
+            and entry.get("session") == entry["id"].split(".")[0]
+            and path(entry.get("note")) and shaped(entry.get("author"), AUTHOR_ID)
             and parse_time(entry.get("time")) is not None
             and isinstance(entry.get("lines"), list) and len(entry["lines"]) > 0
             and all(text(line) and "\n" not in line and "\r" not in line
@@ -578,27 +584,34 @@ def sample(root, start, week, seed, count, wanted=None, session_days=(), codes=N
     rows of the team's sheet. A line is one the census would count: an observation of
     the note as it stands, outside frontmatter and fences, once for each time it is
     there. Each row carries the number of lines it was drawn from, and how many were
-    drawn. With the codes file, the lines of someone it leaves out (`-`) are not drawn."""
+    drawn. With the codes file, the lines of someone it leaves out (`-`) are not drawn,
+    and neither is a line whose author record cannot be read, while anyone is left out:
+    it may be theirs. Nothing returned says how many were kept back, or whether any."""
     left_out = {identity for identity, code in (codes or {}).items() if code == LEFT_OUT}
     if not SERIES.fullmatch(seed):
         raise Problem("the seed is the series' name: lowercase letters, digits and -")
     universe = []
     for ident in chosen(root, wanted):
         vault = Vault(root, ident)
-        there = {}
+        held = {}
         for place in observations(vault.dir):
-            there[place] = there.get(place, 0) + 1
+            held[place] = held.get(place, 0) + 1
         for entry in vault.landed:
+            who = vault.first_identity(entry)
             for line in entry["lines"]:
                 # Every landed entry takes its occurrence, whatever its week, so that an
                 # earlier week's line is not counted for a later entry with the same text.
-                if not there.get((entry["note"], line)):
+                if not held.get((entry["note"], line)):
                     continue
-                there[(entry["note"], line)] -= 1
-                if (week_of(entry, start, week) == week
-                        and parse_time(entry["time"]).date() not in session_days
-                        and vault.first_identity(entry) not in left_out):
-                    universe.append((ident, entry, vault.authors.get(entry["author"]), line))
+                held[(entry["note"], line)] -= 1
+                if (week_of(entry, start, week) != week
+                        or parse_time(entry["time"]).date() in session_days):
+                    continue
+                if codes is not None and who is not None:
+                    coded(who, codes)       # everyone with a line has a code, as for `use`
+                if who in left_out or who is None and left_out:
+                    continue
+                universe.append((ident, entry, vault.authors.get(entry["author"]), line))
     universe.sort(key=lambda item: (item[0], item[1]["id"], item[3]))
     drawn = random.Random(f"{seed}/{week}").sample(universe, min(count, len(universe)))
     rows = []
@@ -836,8 +849,9 @@ def main(argv=None):
             rows, total = sample(args.root, start, args.week, args.seed, args.n,
                                  args.vault, days, codes)
             write_sheet(rows, TEAM_SHEET, sys.stdout)
-            print(f"{len(rows)} of the {total} lines written in week {args.week}, session "
-                  "days left out", file=sys.stderr)
+            # Not how many were kept back for someone left out, nor whether any was.
+            print(f"{len(rows)} of the {total} lines of week {args.week} that can be drawn",
+                  file=sys.stderr)
             return 0
         elif args.command == "strip":
             write_sheet(strip(args.sheet, args.series), SHEET, sys.stdout)

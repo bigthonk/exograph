@@ -98,10 +98,12 @@ leave:
   sampled any more. Your judgments of the lines sampled before stay: they are kept
   without your name or code, in a random order, and the sheet your team filled in is
   deleted the day it is judged. What is kept of each sampled line is its week, the kind
-  of vault, whether a person or an assistant wrote it, how many assistants it passed
-  through, how the server knew who was calling, its tag, whether it was judged by the
-  person it was written for, and the judgment. In a small team that can still point to
-  you: if you are the only one whose work passes through two assistants, for example.
+  of vault, whether a person or an assistant wrote it, how many names are in its record
+  (you, and each assistant it passed through), how the server knew who was calling, its
+  tag, whether it was judged by the person it was written for, the judgment, and for a
+  record judged wrong the cause that was given, such as a shared token. In a small team
+  that can still point to you: if you are the only one whose work passes through two
+  assistants, for example.
 
 **Payment.** [Amount and when, or "None".]
 
