@@ -105,7 +105,7 @@ pub fn survey(plan: &Plan, work: &Work, collection: &Path, vault: &Path, limit: 
             // The vault may hold an older version of it at this path.
             names
                 .refused
-                .insert(file.destination.clone(), file.source.clone());
+                .insert(file.destination.clone(), [file.source.clone()].into());
         } else if let Ok(bytes) = read_source(file, collection) {
             names.add(&file.destination, &bytes);
             names.add_imported(&file.destination, &file.source);
@@ -141,19 +141,24 @@ pub fn survey(plan: &Plan, work: &Work, collection: &Path, vault: &Path, limit: 
                 Found::Wiki(target) => (found, names.wiki(target, &file.source, &plan.subtree)),
                 Found::Path(target) => (found, names.path(target, &file.source, &plan.subtree)),
             };
-            let (trouble, place) = match &lead {
+            let trouble = match &lead {
                 Lead::Note => return,
-                Lead::Nothing => (Trouble::Nothing, None),
-                Lead::LeftOut(source) => (Trouble::LeftOut, Some(*source)),
-                Lead::OtherName(path) => (Trouble::OtherName, Some(*path)),
-                Lead::Several(_) => (Trouble::Several, None),
+                Lead::Nothing => Trouble::Nothing,
+                Lead::LeftOut(_) => Trouble::LeftOut,
+                Lead::OtherName(_) => Trouble::OtherName,
+                Lead::Several { .. } => Trouble::Several,
             };
             survey.links.entry(trouble).or_default().push(limit, || {
                 let place = match &lead {
-                    Lead::Several(paths) => Some(list_of(paths, few)),
-                    _ => place.map(|place| shown(place)),
+                    Lead::Note | Lead::Nothing => String::new(),
+                    Lead::LeftOut(sources) => format!(" -> {}", list_of(sources, few)),
+                    Lead::OtherName(path) => format!(" -> {}", shown(path)),
+                    Lead::Several { copied, left_out } => {
+                        let left_out = left_out.iter().map(|path| shown(path) + " (not copied)");
+                        let all = copied.iter().map(|path| shown(path)).chain(left_out);
+                        format!(" -> {}", first_of(all, few))
+                    }
                 };
-                let place = place.map_or(String::new(), |place| format!(" -> {place}"));
                 format!("{} {}{place}", at(line), shown(&link.text()))
             });
         });
@@ -162,12 +167,14 @@ pub fn survey(plan: &Plan, work: &Work, collection: &Path, vault: &Path, limit: 
 }
 
 fn list_of(paths: &BTreeSet<String>, most: usize) -> String {
-    let some: Vec<String> = paths.iter().take(most).map(|path| shown(path)).collect();
-    let more = paths.len() - some.len();
-    let rest = if more > 0 {
-        format!(" and {more} more")
-    } else {
-        String::new()
+    first_of(paths.iter().map(|path| shown(path)), most)
+}
+
+fn first_of(mut all: impl Iterator<Item = String>, most: usize) -> String {
+    let some: Vec<String> = all.by_ref().take(most).collect();
+    let rest = match all.count() {
+        0 => String::new(),
+        more => format!(" and {more} more"),
     };
     some.join(", ") + &rest
 }
@@ -187,44 +194,108 @@ struct Names {
     folded_titles: BTreeMap<String, BTreeSet<String>>,
     /// The notes of `paths` that this import puts, or finds, in the vault.
     imported: BTreeSet<String>,
-    /// The source of each refused file, by the path it would have had.
-    refused: HashMap<String, String>,
-    /// The imported notes by the names Obsidian finds them by; the values are paths in
-    /// the vault.
-    copied: Obsidian,
-    /// The same for what is not copied; the values are paths in the collection.
-    left_out: Obsidian,
+    /// The source of each refused file, alone in a set, by the path it would have had.
+    refused: HashMap<String, BTreeSet<String>>,
+    collection: Obsidian,
 }
 
-/// Files by their path in the collection, and by every end of it that starts after a `/`,
-/// with and without `.md` and in lower case. A whole path goes before the end of another.
+/// The files of the collection by the names Obsidian finds them by, in lower case: the
+/// path, which goes first, and every end of it that starts after a `/`.
 #[derive(Default)]
 struct Obsidian {
-    whole: HashMap<String, BTreeSet<String>>,
-    ends: HashMap<String, BTreeSet<String>>,
+    whole: Files,
+    ends: Files,
+}
+
+/// Notes are here with and without their `.md`.
+#[derive(Default)]
+struct Files {
+    /// The values are paths in the vault.
+    copied: HashMap<String, BTreeSet<String>>,
+    /// Notes that are not copied. The values are paths in the collection.
+    left_out: HashMap<String, BTreeSet<String>>,
+    /// All else that is not copied, such as pictures and hidden directories.
+    others: HashMap<String, BTreeSet<String>>,
 }
 
 impl Obsidian {
-    fn add(&mut self, source: &str, value: &str) {
-        let source = source.to_lowercase();
-        let starts = source.match_indices('/').map(|(i, _)| i + 1);
+    /// `copied` is the path in the vault, for a note that has one.
+    fn add(&mut self, source: &str, copied: Option<&str>) {
+        let folded = source.to_lowercase();
+        let starts = folded.match_indices('/').map(|(i, _)| i + 1);
         for start in [0].into_iter().chain(starts) {
-            let names = if start == 0 {
+            let files = if start == 0 {
                 &mut self.whole
             } else {
                 &mut self.ends
             };
-            let end = &source[start..];
-            for name in [Some(end), end.strip_suffix(".md")].into_iter().flatten() {
-                let files = names.entry(name.to_string()).or_default();
-                files.insert(value.to_string());
+            let end = &folded[start..];
+            let stem = end.strip_suffix(".md");
+            let names = match (copied, stem) {
+                (Some(_), _) => &mut files.copied,
+                (None, Some(_)) => &mut files.left_out,
+                (None, None) => &mut files.others,
+            };
+            for name in [Some(end), stem].into_iter().flatten() {
+                let paths = names.entry(name.to_string()).or_default();
+                paths.insert(copied.unwrap_or(source).to_string());
             }
         }
     }
 
-    /// `name` is in lower case.
-    fn has(&self, name: &str) -> bool {
-        self.whole.contains_key(name) || self.ends.contains_key(name)
+    /// What Obsidian finds by `name`, which is in lower case. Notes that match equally
+    /// well are all given, copied or not. A picture or the like has the name only when no
+    /// note has.
+    fn find(&self, name: &str) -> Option<Lead<'_>> {
+        let [whole, ends] = [&self.whole, &self.ends];
+        None.or_else(|| whole.note(name))
+            .or_else(|| whole.directory_of(name))
+            .or_else(|| ends.note(name))
+            .or_else(|| ends.directory_of(name))
+            .or_else(|| whole.other(name))
+            .or_else(|| ends.other(name))
+    }
+}
+
+static NONE: BTreeSet<String> = BTreeSet::new();
+
+impl Files {
+    fn note(&self, name: &str) -> Option<Lead<'_>> {
+        let copied = self.copied.get(name).unwrap_or(&NONE);
+        let left_out = self.left_out.get(name).unwrap_or(&NONE);
+        match (copied.first(), left_out.first()) {
+            (None, None) => None,
+            (None, Some(_)) => Some(Lead::LeftOut(left_out)),
+            (Some(only), None) if copied.len() == 1 => Some(Lead::OtherName(only)),
+            _ => Some(Lead::Several { copied, left_out }),
+        }
+    }
+
+    fn other(&self, name: &str) -> Option<Lead<'_>> {
+        self.others.get(name).map(Lead::LeftOut)
+    }
+
+    /// A directory that is not copied, with the file in it.
+    fn directory_of(&self, name: &str) -> Option<Lead<'_>> {
+        let mut dirs = name.match_indices('/').rev().map(|(i, _)| &name[..i]);
+        dirs.find_map(|dir| self.others.get(dir).or_else(|| self.left_out.get(dir)))
+            .map(Lead::LeftOut)
+    }
+}
+
+/// Notes that share a name, or the only one that has it.
+#[derive(Clone, Copy)]
+enum Notes<'a> {
+    One(&'a String),
+    Many(&'a BTreeSet<String>),
+}
+
+impl<'a> Notes<'a> {
+    fn of(notes: &'a BTreeSet<String>) -> Notes<'a> {
+        match notes.first() {
+            Some(only) if notes.len() == 1 => Notes::One(only),
+            _ => Notes::Many(notes),
+        }
     }
 }
 
@@ -232,9 +303,13 @@ impl Obsidian {
 enum Lead<'a> {
     Note,
     Nothing,
-    LeftOut(&'a String),
+    /// The files it may mean, none of them copied.
+    LeftOut(&'a BTreeSet<String>),
     OtherName(&'a String),
-    Several(&'a BTreeSet<String>),
+    Several {
+        copied: &'a BTreeSet<String>,
+        left_out: &'a BTreeSet<String>,
+    },
 }
 
 impl Names {
@@ -253,11 +328,11 @@ impl Names {
 
     fn add_imported(&mut self, path: &str, source: &str) {
         self.imported.insert(path.to_string());
-        self.copied.add(source, path);
+        self.collection.add(source, Some(path));
     }
 
     fn leave_out(&mut self, source: &str) {
-        self.left_out.add(source, source);
+        self.collection.add(source, None);
     }
 
     /// The notes already in the vault, by the server's file rules. What cannot be read
@@ -297,38 +372,19 @@ impl Names {
             .or_else(|| self.paths.get(&format!("{path}.md")))
     }
 
-    /// The server takes a link for the note at `path`. `name` is what the link names in
-    /// the collection, where it may have been another note, which is then the one meant.
-    fn meant(&self, name: &str, path: &String) -> Lead<'_> {
-        match self.in_collection(&name.to_lowercase()) {
-            Some(Lead::OtherName(meant)) if meant != path => Lead::OtherName(meant),
-            Some(Lead::Several(notes)) => Lead::Several(notes),
-            Some(Lead::LeftOut(source)) => Lead::LeftOut(source),
-            _ => self.found(path),
+    /// The server finds these notes by a link. `name` is what the link names in the
+    /// collection: when that is something, it is what was meant.
+    fn meant<'a>(&'a self, name: Option<&str>, notes: Notes<'a>) -> Lead<'a> {
+        let meant = name.and_then(|name| self.collection.find(&name.to_lowercase()));
+        match (meant, notes) {
+            (Some(Lead::OtherName(meant)), Notes::One(only)) if meant == only => self.found(only),
+            (Some(meant), _) => meant,
+            (None, Notes::One(only)) => self.found(only),
+            (None, Notes::Many(copied)) => Lead::Several {
+                copied,
+                left_out: &NONE,
+            },
         }
-    }
-
-    /// What Obsidian finds by `name`, which is in lower case.
-    fn in_collection(&self, name: &str) -> Option<Lead<'_>> {
-        // Itself, or a directory it is in.
-        let dirs = || {
-            let ends = name.match_indices('/').map(|(i, _)| i).chain([name.len()]);
-            ends.rev().map(|end| &name[..end])
-        };
-        let of = [
-            (&self.copied.whole, &self.left_out.whole),
-            (&self.copied.ends, &self.left_out.ends),
-        ];
-        of.into_iter().find_map(|(copied, left_out)| {
-            if let Some(notes) = copied.get(name) {
-                return match notes.first() {
-                    Some(only) if notes.len() == 1 => Some(Lead::OtherName(only)),
-                    _ => Some(Lead::Several(notes)),
-                };
-            }
-            let source = dirs().find_map(|dir| left_out.get(dir)?.first())?;
-            Some(Lead::LeftOut(source))
-        })
     }
 
     fn wiki(&self, target: &str, source: &str, subtree: &str) -> Lead<'_> {
@@ -349,18 +405,12 @@ impl Names {
         let before = bare.split_once('#').map(|(before, _)| before.trim());
         let targets = || [Some(bare), before].into_iter().flatten();
         for name in targets() {
-            let meant = |path| match named(name) {
-                Some(name) => self.meant(&name, path),
-                None => self.found(path),
-            };
+            let meant = named(name);
             if let Some(path) = self.at_path(name) {
-                return meant(path);
+                return self.meant(meant.as_deref(), Notes::One(path));
             }
             if let Some(notes) = self.titles.get(name).or_else(|| self.stems.get(name)) {
-                return match notes.first() {
-                    Some(only) if notes.len() == 1 => meant(only),
-                    _ => Lead::Several(notes),
-                };
+                return self.meant(meant.as_deref(), Notes::of(notes));
             }
         }
         targets()
@@ -372,18 +422,13 @@ impl Names {
     /// Where a link led in Obsidian, or leads when the case of its letters is ignored.
     fn other_name(&self, name: &str) -> Option<Lead<'_>> {
         let name = name.to_lowercase();
-        if let Some(notes) = self.folded_titles.get(&name)
-            && !self.copied.has(&name)
-        {
-            return match notes.first() {
-                Some(only) if notes.len() == 1 => Some(match self.found(only) {
-                    Lead::Note => Lead::OtherName(only),
-                    lead => lead,
-                }),
-                _ => Some(Lead::Several(notes)),
-            };
-        }
-        self.in_collection(&name)
+        self.collection.find(&name).or_else(|| {
+            let notes = Notes::of(self.folded_titles.get(&name)?);
+            Some(match (self.meant(None, notes), notes) {
+                (Lead::Note, Notes::One(only)) => Lead::OtherName(only),
+                (lead, _) => lead,
+            })
+        })
     }
 
     /// A link by path, from the directory of the note that holds it.

@@ -720,17 +720,61 @@ fn a_note_and_a_directory_cannot_trade_places() {
 }
 
 #[test]
-fn a_hard_link_to_an_original_is_not_a_copy() {
-    // To its own original, and to another one with the same content.
-    for other in ["index.md", "twin.md"] {
-        let desk = Desk::new();
-        let text = fs::read_to_string(desk.collection.join("index.md")).unwrap();
-        desk.write("twin.md", &text);
-        desk.plan();
-        fs::create_dir_all(desk.imported("")).unwrap();
-        fs::hard_link(desk.collection.join(other), desk.imported("index.md")).unwrap();
-        desk.refuses("index.md: the vault has an original itself there");
+fn a_hard_link_is_not_a_copy() {
+    use std::os::unix::ffi::OsStrExt;
+    // To its own original, to another file with the same content, to one in a directory the
+    // plan does not look into, and to one whose name the plan cannot spell.
+    let odd = std::ffi::OsStr::from_bytes(b"\xff.md");
+    for other in ["index.md", "twin.md", ".trash/index.md"].map(Path::new) {
+        refuses_a_hard_link(other);
     }
+    // macOS has no such names.
+    if cfg!(target_os = "linux") {
+        refuses_a_hard_link(Path::new(odd));
+    }
+}
+
+fn refuses_a_hard_link(other: &Path) {
+    let desk = Desk::new();
+    let other = desk.collection.join(other);
+    if !other.exists() {
+        let text = fs::read_to_string(desk.collection.join("index.md")).unwrap();
+        write(&other, &text);
+    }
+    desk.plan();
+    fs::create_dir_all(desk.imported("")).unwrap();
+    fs::hard_link(&other, desk.imported("index.md")).unwrap();
+    desk.refuses("index.md: the vault's file there has another name somewhere");
+}
+
+#[test]
+fn a_run_killed_after_it_placed_a_note_is_finished_by_the_next() {
+    let desk = Desk::new();
+    desk.plan();
+    desk.copy();
+    // Its temporary name is a second link to the note, and there is no manifest.
+    let left = desk.imported(".import-0123456789abcdef.tmp");
+    fs::hard_link(desk.imported("index.md"), &left).unwrap();
+    fs::remove_file(&desk.manifests()[0]).unwrap();
+    desk.copy();
+    assert_eq!(desk.manifests().len(), 1);
+    assert!(left.exists());
+    // Any other name counts.
+    fs::rename(&left, desk.imported(".import-mine.tmp")).unwrap();
+    desk.refuses("index.md: the vault's file there has another name somewhere");
+}
+
+#[test]
+fn an_edited_list_of_ignored_files_decides_nothing() {
+    let desk = Desk::new();
+    let mut plan = desk.plan();
+    desk.copy();
+    let ignored = json!({"source": "../root/vaults/person/alex/sources/notebook/index.md",
+        "reason": "not_markdown"});
+    plan["ignored"].as_array_mut().unwrap().push(ignored);
+    fs::write(&desk.plan, plan.to_string()).unwrap();
+    let (report, accepted) = desk.apply(&[]).unwrap();
+    assert!(accepted, "{report}");
 }
 
 #[test]
@@ -753,6 +797,32 @@ fn manifests_that_disagree_stop_the_import() {
         desk.fails("disagree about \"sources/notebook/index.md\"");
         // The other desk is yet to get its copy of one manifest.
         fs::remove_file(desk.imported(manifest.file_name().unwrap().to_str().unwrap())).unwrap();
+    }
+}
+
+#[test]
+fn manifests_with_a_note_where_another_has_a_directory_stop_the_import() {
+    for (here, there, about) in [
+        ("pond.md", "pond.md/leaf.md", "sources/notebook/pond.md"),
+        ("pond.md/leaf.md", "pond.md", "sources/notebook/pond.md"),
+        ("Pond/a.md", "pond/b.md", "ond\""),
+    ] {
+        let (one, two) = (Desk::new(), Desk::new());
+        for (desk, note) in [(&one, here), (&two, there)] {
+            desk.write(note, "# Pond\n");
+            desk.plan();
+            desk.copy();
+            fs::remove_file(desk.collection.join(note)).unwrap();
+        }
+        let manifest = two.manifests().remove(0);
+        let name = manifest.file_name().unwrap().to_str().unwrap();
+        fs::copy(&manifest, one.imported(name)).unwrap();
+        // Neither note is in the vault or the plan any more.
+        fs::remove_file(one.imported(here)).unwrap();
+        one.write("new.md", "# New\n");
+        one.plan();
+        one.fails("disagree about");
+        one.fails(about);
     }
 }
 
@@ -888,7 +958,7 @@ fn a_rename_that_changes_only_case_does_not_bring_another_version() {
     fs::remove_file(desk.collection.join("index.md")).unwrap();
     desk.write("Index.md", "# Index\nRewritten.\n");
     desk.plan();
-    desk.refuses("Index.md: an earlier import has it as \"sources/notebook/index.md\"");
+    desk.refuses("Index.md: an earlier import has \"sources/notebook/index.md\" where this needs");
 }
 
 #[test]
@@ -1023,4 +1093,42 @@ fn a_link_that_could_mean_several_notes_is_reported() {
     };
     assert!(several(&[]).ends_with("sources/notebook/e/Twin.md and 1 more"));
     assert!(several(&["--full"]).ends_with("sources/notebook/f/Twin.md"));
+}
+
+#[test]
+fn a_link_that_could_mean_a_refused_note_too_is_reported() {
+    let desk = Desk::new();
+    desk.write("a/Twin.md", "# One\n");
+    desk.write("b/Twin.md", "# Two\n");
+    desk.write("links.md", "[[Twin]]\n");
+    desk.plan();
+    desk.write("b/Twin.md", "# Rewritten\n");
+    let (report, _) = desk.apply(&["--skip-refused"]).unwrap();
+    let several = section(&report, "Several notes have this name");
+    let link = "links.md:1 [[Twin]] -> sources/notebook/a/Twin.md, b/Twin.md (not copied)";
+    assert!(several.contains(&link), "{report}");
+    // With neither copied, both are named.
+    desk.write("a/Twin.md", "# Rewritten\n");
+    let (report, _) = desk.apply(&["--skip-refused"]).unwrap();
+    let left_out = section(&report, "The file is not copied");
+    let link = "links.md:1 [[Twin]] -> a/Twin.md, b/Twin.md";
+    assert!(left_out.contains(&link), "{report}");
+}
+
+#[test]
+fn a_refused_whole_path_goes_before_several_that_end_like_it() {
+    let desk = Desk::new();
+    for (note, title) in [("Weir.md", "1"), ("a/Weir.md", "2"), ("b/Weir.md", "3")] {
+        desk.write(note, &format!("# Weir number {title}\n"));
+    }
+    desk.write("links.md", "[[Weir]]\n");
+    desk.plan();
+    desk.write("Weir.md", "# Rewritten\n");
+    let (report, _) = desk.apply(&["--skip-refused"]).unwrap();
+    let left_out = section(&report, "The file is not copied");
+    assert!(
+        left_out.contains(&"links.md:1 [[Weir]] -> Weir.md"),
+        "{report}"
+    );
+    assert!(!report.contains("Several notes have this name"), "{report}");
 }

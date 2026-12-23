@@ -6,8 +6,9 @@
 
 Python standard library only; no model and no network. An invented notebook says when a
 sluice was repaired. The question is asked of a new session of the real server before
-the import, where it must fail, after it, and after the same import again. The last line
-is PASS or FAIL.
+the import, where it must fail, after it, and after the same import again. The index is
+brought up to date before each question; that the server does so by itself is tested in
+tests/import_apply.rs. The last line is PASS or FAIL.
 """
 
 import json

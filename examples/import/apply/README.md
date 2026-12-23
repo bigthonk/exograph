@@ -28,6 +28,9 @@ read the vault can read the copies, so choose the vault with that in mind.
 - **It replaces nothing.** A file with other content at the place is refused,
   and so is a name that differs from a neighbour's only in letter case, or in how Unicode
   spells the same letter.
+- **It takes only a copy for a copy.** A note already in the vault that has a second name
+  on the disk (a hard link), as when it is the original itself, is refused: an edit under
+  the other name would change it.
 - **It copies what was planned.** A file is compared with its checksum in the plan
   before it is accepted, and again when it is copied. A file that changed or went away since
   is refused. A file added since is not in the plan and not in the report: plan again.

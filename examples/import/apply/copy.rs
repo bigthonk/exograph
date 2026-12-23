@@ -1,7 +1,7 @@
 //! What may be copied, and the copying. A source is immutable once it is in a vault, so
 //! nothing here replaces a note: a file is written where nothing is, or not at all.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -129,7 +129,7 @@ pub fn lock(vault: &Path) -> Result<File, String> {
 /// Decides what happens to each file, from the files as they are now. The plan's word
 /// that a file can be copied is not taken: both sides may have changed since.
 pub fn check(plan: &Plan, collection: &Path, vault: &Path) -> Result<Work, String> {
-    let mut checks = Checks::new(plan, collection, vault)?;
+    let mut checks = Checks::new(plan, vault)?;
     let mut outcomes = Vec::with_capacity(plan.files.len());
     for file in &plan.files {
         outcomes.push(checks.outcome(file, collection, vault)?);
@@ -143,29 +143,20 @@ struct Checks<'a> {
     history: History,
     /// The spellings of each path and directory the plan has, by [`fold`].
     spellings: HashMap<String, BTreeSet<&'a str>>,
-    /// Every file of the collection that the plan names. A hard link to any of them in the
-    /// vault would change with it.
-    originals: HashSet<FileId>,
 }
 
 impl<'a> Checks<'a> {
-    fn new(plan: &'a Plan, collection: &Path, vault: &Path) -> Result<Checks<'a>, String> {
+    fn new(plan: &'a Plan, vault: &Path) -> Result<Checks<'a>, String> {
         let mut listings = Listings::default();
         let history = History::read(plan, vault, &mut listings)?;
         let mut spellings: HashMap<String, BTreeSet<&str>> = HashMap::new();
         for prefix in plan.files.iter().flat_map(|f| prefixes(&f.destination)) {
             spellings.entry(fold(prefix)).or_default().insert(prefix);
         }
-        let sources = plan.files.iter().map(|file| &file.source);
-        let sources = sources.chain(plan.ignored.iter().map(|ignored| &ignored.source));
-        let originals = sources
-            .filter_map(|source| file_id(&collection.join(source)))
-            .collect();
         Ok(Checks {
             listings,
             history,
             spellings,
-            originals,
         })
     }
 
@@ -227,21 +218,29 @@ impl<'a> Checks<'a> {
             Ok(there) if size != file.size || there != bytes => refused(
                 "the vault already has a file there with other content, and sources never change; to keep both, plan under another name",
             ),
-            Ok(_) if file_id(&path).is_some_and(|id| self.originals.contains(&id)) => refused(
-                "the vault has an original itself there (a hard link), so an edit of one would change the other; replace it with a copy",
+            Ok(_) if has_other_names(&path) => refused(
+                "the vault's file there has another name somewhere (a hard link), so an edit under that name would change it too; replace it with a copy",
             ),
             Ok(_) => Outcome::Present,
         }
     }
 }
 
-/// What earlier imports into the subtree brought, from their manifests, by [`fold`] of
-/// the path. A source never changes, so this holds even for notes deleted since.
+/// What earlier imports into the subtree brought, from their manifests: each note and each
+/// directory, by [`fold`] of the path. A source never changes, so this holds even for
+/// notes deleted since.
 #[derive(Default)]
-struct History {
-    /// The path as it was spelled, and the checksum.
-    files: HashMap<String, (String, String)>,
-    dirs: HashSet<String>,
+struct History(HashMap<String, Record>);
+
+/// A path as it was spelled, and the checksum of a note or `None` for a directory.
+type Record = (String, Option<String>);
+
+/// The records of a note and of the directories it is in.
+fn records(path: &str, sha256: &str) -> impl Iterator<Item = (String, Record)> {
+    prefixes(path).map(move |prefix| {
+        let sha256 = (prefix == path).then(|| sha256.to_string());
+        (fold(prefix), (prefix.to_string(), sha256))
+    })
 }
 
 impl History {
@@ -256,24 +255,17 @@ impl History {
             let name = entry.file_name().to_string_lossy().into_owned();
             if is_manifest_name(&name) {
                 let manifest = read_manifest(&entry.path(), &name, plan)?;
-                for (path, imported) in manifest.files {
-                    let dirs = prefixes(&path).filter(|dir| **dir != path).map(fold);
-                    history.dirs.extend(dirs);
-                    let folded = fold(&path);
-                    let record = (path, imported.sha256);
+                let files = manifest.files.iter();
+                for (folded, record) in files.flat_map(|(path, i)| records(path, &i.sha256)) {
                     // Two vaults that were merged can each have a true manifest.
-                    if history
-                        .files
-                        .get(&folded)
-                        .is_some_and(|other| *other != record)
-                    {
+                    if history.0.get(&folded).is_some_and(|other| *other != record) {
                         return Err(format!(
                             "the manifests in {} disagree about {:?}; keep those of one import, or plan under another name",
                             dir.display(),
                             record.0
                         ));
                     }
-                    history.files.insert(folded, record);
+                    history.0.insert(folded, record);
                 }
             }
         }
@@ -282,20 +274,18 @@ impl History {
 
     /// Why `file` cannot join what was imported before.
     fn objects(&self, file: &PlannedFile) -> Option<String> {
-        let folded = fold(&file.destination);
-        if let Some((path, sha256)) = self.files.get(&folded) {
-            if *path != file.destination {
-                return Some(format!(
-                    "an earlier import has it as {path:?}: the names differ only in letter case or Unicode form"
-                ));
-            }
-            if *sha256 != file.sha256 {
-                return Some("an earlier import copied another version of it, and sources never change; to keep both, plan under another name".to_string());
-            }
-        }
-        let was_file = |dir: &str| dir != file.destination && self.files.contains_key(&fold(dir));
-        (self.dirs.contains(&folded) || prefixes(&file.destination).any(was_file)).then(|| {
-            "an earlier import has a note where this needs a directory, or a directory where this is a note".to_string()
+        records(&file.destination, &file.sha256).find_map(|(folded, record)| {
+            let other = self.0.get(&folded).filter(|other| **other != record)?;
+            Some(if other.0 != record.0 {
+                format!(
+                    "an earlier import has {:?} where this needs {:?}: the names differ only in letter case or Unicode form",
+                    other.0, record.0
+                )
+            } else if other.1.is_some() && record.1.is_some() {
+                "an earlier import copied another version of it, and sources never change; to keep both, plan under another name".to_string()
+            } else {
+                "an earlier import has a note where this needs a directory, or a directory where this is a note".to_string()
+            })
         })
     }
 }
@@ -367,19 +357,31 @@ pub fn read_source(file: &PlannedFile, collection: &Path) -> Result<Vec<u8>, Str
     Ok(bytes)
 }
 
-type FileId = (u64, u64);
-
-/// The device and inode of a file, which its hard links share.
+/// Whether a file has a hard link that this program did not make. The other name may be an
+/// original's, and the link count is the only trace of it. A run that was killed right
+/// after it put a note in place left its temporary name, which does not count.
 #[cfg(unix)]
-fn file_id(path: &Path) -> Option<FileId> {
+fn has_other_names(path: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
-    let meta = fs::symlink_metadata(path).ok()?;
-    Some((meta.dev(), meta.ino()))
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    if meta.nlink() <= 1 {
+        return false;
+    }
+    let dir = path.parent().unwrap_or(path);
+    let own = fs::read_dir(dir).into_iter().flatten().flatten();
+    let own = own.filter(|entry| {
+        let same = |other: fs::Metadata| (other.dev(), other.ino()) == (meta.dev(), meta.ino());
+        is_temporary_name(&entry.file_name().to_string_lossy())
+            && fs::symlink_metadata(entry.path()).is_ok_and(same)
+    });
+    meta.nlink() > 1 + own.count() as u64
 }
 
 #[cfg(not(unix))]
-fn file_id(_: &Path) -> Option<FileId> {
-    None
+fn has_other_names(_: &Path) -> bool {
+    false
 }
 
 /// What is at a path of the vault.
@@ -507,7 +509,7 @@ pub fn copy(plan: &Plan, work: &Work, collection: &Path, vault: &Path) -> Result
     }
     // The manifest says that the vault has what the collection has. Someone may have
     // worked in either since the check.
-    let mut checks = Checks::new(plan, collection, vault)?;
+    let mut checks = Checks::new(plan, vault)?;
     let mut files = BTreeMap::new();
     for (file, _) in accepted() {
         match checks.outcome(file, collection, vault)? {
@@ -560,6 +562,16 @@ fn make_dirs(vault: &Path, destination: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn temporary_name(random: &str) -> String {
+    format!(".import-{random}.tmp")
+}
+
+fn is_temporary_name(name: &str) -> bool {
+    name.strip_prefix(".import-")
+        .and_then(|rest| rest.strip_suffix(".tmp"))
+        .is_some_and(|random| random.len() == 16 && is_lower_hex(random))
+}
+
 /// Writes `bytes` to a temporary file beside `target`, lets `place` put it there, and
 /// flushes both to disk. The name is random and new, and the server does not read it. That
 /// nobody else moves files under that name in the meantime is taken for granted.
@@ -568,7 +580,7 @@ fn with_temporary(
     bytes: &[u8],
     place: impl FnOnce(&Path) -> io::Result<()>,
 ) -> io::Result<()> {
-    let temp = target.with_file_name(format!(".import-{}.tmp", random_hex(8)?));
+    let temp = target.with_file_name(temporary_name(&random_hex(8)?));
     let mut file = new_private_file(&temp)?;
     let result = file
         .write_all(bytes)
