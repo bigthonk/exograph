@@ -608,9 +608,12 @@ describe('the report', () => {
     // By this repository's own rules alone.
     writeFileSync(join(repo, '.git', 'info', 'exclude'), '');
     copyFileSync(join(UI, '..', '.gitignore'), join(repo, '.gitignore'));
-    expect(git('check-ignore', 'target/ui-parity/original-x/raw.log').toString()).toContain(
-      'raw.log',
-    );
+    // The traces and the report of the browser can hold a token as the log can.
+    for (const file of ['raw.log', 'results.json', 'artifacts/x/trace.zip']) {
+      const path = `target/ui-parity/original-x/${file}`;
+      const said = git('-c', 'core.excludesFile=/dev/null', 'check-ignore', path);
+      expect(said.toString().trim()).toBe(path);
+    }
     rmSync(repo, { recursive: true });
   });
 });
