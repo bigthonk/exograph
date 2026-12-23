@@ -6,7 +6,7 @@
 export const MODES = ['local', 'hosted'];
 
 /**
- * @typedef {{ file: string, title: string, areas: string[] }} Journey
+ * @typedef {{ file: string, title: string, areas: string[], modes?: string[] }} Journey
  * @typedef {{ targets: string[], journeys: 'browser' | 'process' | string[], why: string, issues: number[] }} Omission
  * @typedef {{
  *   targets: string[],
@@ -48,8 +48,8 @@ export function tripleOf(bytes) {
     const arch = { 62: 'x86_64', 183: 'aarch64' }[bytes.readUInt16LE(18)];
     if (!arch) return null;
     // A program that asks for a loader names its libc by it. A static one, as the released
-    // musl builds are, does not. Every static glibc holds the names of glibc's settings, but
-    // so may the text of a musl program: with them it could be either, and is refused.
+    // musl builds are, does not. A static glibc holds the names of glibc's settings, but so
+    // may the text of a musl program: with them it could be either, and is refused.
     let libc = '';
     const at = Number(bytes.readBigUInt64LE(32));
     for (let i = 0; i < bytes.readUInt16LE(56); i++) {
@@ -245,7 +245,7 @@ export function judge(matrix, target, outcomes, problems) {
     });
   };
   for (const j of matrix.journeys) {
-    for (const mode of MODES) add(mode, journeyKey(j.file, j.title), j.areas);
+    for (const mode of j.modes ?? MODES) add(mode, journeyKey(j.file, j.title), j.areas);
   }
   for (const s of matrix.scenarios) add('process', scenarioKey(s.test, s.name), s.areas);
 

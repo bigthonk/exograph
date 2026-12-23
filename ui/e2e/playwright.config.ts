@@ -38,7 +38,12 @@ export default defineConfig({
   // not skips its own journeys and leaves the other's alone.
   projects: MODES.flatMap((name) => [
     { name: `setup ${name}`, testMatch: 'mode.setup.ts' },
-    { name, dependencies: [`setup ${name}`] },
+    {
+      name,
+      dependencies: [`setup ${name}`],
+      // The Setup page connects a local root; hosted, it only says whom to ask.
+      ...(name === 'hosted' && { testIgnore: 'setup.e2e.ts' }),
+    },
   ]),
   use: {
     ...devices['Desktop Chrome'],

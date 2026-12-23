@@ -114,6 +114,16 @@ describe('the verdict', () => {
     expect(passes(judge(matrix, target, new Map(), []), true)).toBe(false);
   });
 
+  it('asks for a journey of one mode in that mode only', () => {
+    const local = { ...matrix, journeys: [{ ...journey, modes: ['local'] }] };
+    const outcomes = allPass();
+    expect(judge(local, target, outcomes, []).problems).toHaveLength(1);
+    outcomes.delete(`hosted ${key}`);
+    expect(passes(judge(local, target, outcomes, []), false)).toBe(true);
+    outcomes.delete(`local ${key}`);
+    expect(passes(judge(local, target, outcomes, []), true)).toBe(false);
+  });
+
   it('fails on a problem, an unlisted journey and an unknown target', () => {
     expect(passes(judge(matrix, target, allPass(), ['no report']), true)).toBe(false);
     const more = allPass().set('local ui/e2e/b.e2e.ts: new', { status: 'passed' });
@@ -358,8 +368,8 @@ describe('ui/e2e/parity.json', () => {
     const args = [cli, 'test', '-c', 'e2e/playwright.config.ts', '--list', '--reporter=json'];
     const done = spawnSync(process.execPath, args, { cwd: UI, encoding: 'utf8', env });
     const suite = [...readPlaywright(JSON.parse(done.stdout)).outcomes.keys()];
-    const listed = MODES.flatMap((mode) =>
-      real.journeys.map((j) => `${mode} ${journeyKey(j.file, j.title)}`),
+    const listed = real.journeys.flatMap((j) =>
+      (j.modes ?? MODES).map((mode) => `${mode} ${journeyKey(j.file, j.title)}`),
     );
     expect(suite.length).toBeGreaterThan(0);
     expect(listed.sort()).toEqual(suite.sort());
@@ -371,7 +381,7 @@ describe('ui/e2e/parity.json', () => {
     for (const area of areas) {
       expect(real.areas).toContain(area);
       expect(
-        real.journeys.some((j) => j.areas.includes(area)),
+        real.journeys.some((j) => !j.modes && j.areas.includes(area)),
         area,
       ).toBe(true);
     }
