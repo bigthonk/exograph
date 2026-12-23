@@ -18,9 +18,14 @@ Distribute `rattle/rust/target/release/exograph`. It needs neither Node nor a
 checkout at runtime. The generated manifest names its files relative to itself, so
 both Cargo products embed the same bytes. The command builds the assets twice and fails
 if any byte differs. A requested UI build also fails when a listed file, the list or the
-index page is missing. `cargo test -p exograph --features ui --test ui_package` starts
-the binary alone in an empty folder and checks what it serves; `EXOGRAPH_UI_TEST_BIN`
-names a release binary to check instead.
+index page is missing. To start the binary alone in a new folder and check what it
+serves, run
+
+```sh
+cargo test --manifest-path rattle/rust/Cargo.toml --locked -p exograph --features ui --test ui_package
+```
+
+`EXOGRAPH_UI_TEST_BIN=<absolute path>` checks another binary, such as the release.
 Cargo without `ui` and the Rattle build of the dialect serve the API and a page
 explaining how to build the frontend. The separate native implementation under
 `rattle/rt` is outside this decision.

@@ -6,11 +6,13 @@
 #   packaging/build-ui.sh --release
 #   packaging/build-ui.sh --release --target x86_64-unknown-linux-musl
 #
-# The binary is where cargo puts it (rattle/rust/target/[<target>/]release/exograph) and
-# needs neither this checkout nor Node to run. Building needs Node 22.12 or later. Any
+# The binary is rattle/rust/target/[<target>/]release/exograph, as packaging/build.sh has
+# it, and needs neither this checkout nor Node to run. Building needs Node 22.12 or later. Any
 # missing piece fails the build: Node, a package, a file of ui/dist or its index.
 
 set -eu
+# With it, cd can print the directory it goes to.
+unset CDPATH
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 
@@ -19,4 +21,6 @@ command -v npm >/dev/null 2>&1 || {
     exit 1
 }
 (cd "$root/ui" && npm ci && npm run check:bundle)
-cargo build --locked --manifest-path "$root/rattle/rust/Cargo.toml" --package exograph --bin exograph --features ui "$@"
+# The target directory is named, so that no setting of cargo's leaves an older binary there.
+cargo build --locked --manifest-path "$root/rattle/rust/Cargo.toml" --package exograph --bin exograph \
+    --features ui --target-dir "$root/rattle/rust/target" "$@"

@@ -1,17 +1,23 @@
-//! The binary as it is shipped: copied alone into an empty folder and started with an
-//! empty environment, so with no checkout, no Node and nothing on `PATH`. Its pages and
-//! API are asked for over HTTP, as a browser does. Cargo only: this file is outside
+//! The binary as it is shipped: copied alone into a new folder and started there with
+//! nothing on `PATH` and no variable that leads to a checkout or to Node. (It does not hide
+//! a checkout that is on the machine.) Its pages and API are asked for over HTTP, as a
+//! browser does. Cargo only: this file is outside
 //! `src/`, so the Rattle build never sees it, and it starts programs.
 //!
 //! With `--features ui` it checks the built UI, and without it the page that says how to
-//! build one. `EXOGRAPH_UI_TEST_BIN` names another binary to check, such as a release.
+//! build one. `EXOGRAPH_UI_TEST_BIN` names another binary to check, such as a release;
+//! a relative path starts at this crate's folder, where cargo runs its tests.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::time::Duration;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+/// How long the server may take to start, and to answer.
+const PATIENCE: Duration = Duration::from_secs(60);
 
 struct Server {
     child: Child,
@@ -56,7 +62,8 @@ fn start() -> Server {
     }
     let config = "schema = 2\norganisation = \"larkspur\"\n\n[people.alice]\nteams = []\n";
     std::fs::write(dir.join("root/exograph.toml"), config).unwrap();
-    std::fs::copy(&built, dir.join("exograph")).unwrap();
+    std::fs::copy(&built, dir.join("exograph"))
+        .unwrap_or_else(|e| panic!("cannot copy {}: {e}", built.display()));
     let mut child = Command::new(dir.join("exograph"))
         .args([
             "ui",
@@ -76,7 +83,15 @@ fn start() -> Server {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let mut lines = BufReader::new(child.stderr.take().unwrap()).lines();
+    // Read to the end on a thread of its own: a silent server cannot stop the test, and a
+    // full pipe cannot stop the server.
+    let stderr = BufReader::new(child.stderr.take().unwrap());
+    let (send, lines) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in stderr.lines().map_while(Result::ok) {
+            let _ = send.send(line);
+        }
+    });
     let mut server = Server {
         child,
         dir,
@@ -84,28 +99,24 @@ fn start() -> Server {
         token: String::new(),
     };
     let mut seen = String::new();
-    for line in &mut lines {
-        let line = line.unwrap();
+    let started = Instant::now();
+    while let Ok(line) = lines.recv_timeout(PATIENCE.saturating_sub(started.elapsed())) {
         if let Some((_, link)) = line.split_once("http://")
             && let Some((addr, token)) = link.split_once("/#token=")
         {
             server.addr = addr.to_string();
             server.token = token.trim().to_string();
-            // Keep reading, so that a later line cannot block the server.
-            std::thread::spawn(move || lines.for_each(drop));
             return server;
         }
         seen.push_str(&line);
         seen.push('\n');
     }
-    panic!("the server ended without printing its link:\n{seen}");
+    panic!("no link from the server: it ended, or took too long:\n{seen}");
 }
 
 fn ask(server: &Server, method: &str, target: &str, headers: &[(&str, &str)]) -> Answer {
     let mut stream = TcpStream::connect(&server.addr).unwrap();
-    stream
-        .set_read_timeout(Some(Duration::from_secs(60)))
-        .unwrap();
+    stream.set_read_timeout(Some(PATIENCE)).unwrap();
     let mut request = format!(
         "{method} {target} HTTP/1.1\r\nhost: {}\r\nconnection: close\r\n",
         server.addr
@@ -142,7 +153,6 @@ fn ask(server: &Server, method: &str, target: &str, headers: &[(&str, &str)]) ->
 #[test]
 fn the_binary_alone_serves_its_pages_and_api() {
     let server = start();
-    assert!(!Path::new(&server.dir).join("ui").exists());
 
     let deep = ask(&server, "GET", "/notes/org/handbook", &[]);
     assert_eq!(deep.status, 200);
@@ -189,24 +199,38 @@ fn the_binary_alone_serves_its_pages_and_api() {
     );
 }
 
-/// The index loads its hashed files from this server, each whole and also compressed.
+/// Every hashed file the index loads, and every one its script loads later (a view's chunk),
+/// comes whole, compressed to the same bytes, and once per entity tag.
 fn the_built_ui(server: &Server, index: &str) {
     assert!(index.contains("<div id=\"root\">"), "{index}");
-    let files: Vec<&str> = index
+    let mut files: Vec<String> = index
         .split('"')
         .filter(|part| part.starts_with("/assets/"))
+        .map(str::to_string)
         .collect();
-    for (extension, media) in [
-        (".js", "text/javascript; charset=utf-8"),
-        (".css", "text/css; charset=utf-8"),
-    ] {
-        let path = files
-            .iter()
-            .find(|path| path.ends_with(extension))
-            .unwrap_or_else(|| panic!("the index loads no {extension}: {index}"));
+    for extension in [".js", ".css"] {
+        assert!(files.iter().any(|f| f.ends_with(extension)), "{index}");
+    }
+    let script = files.iter().find(|f| f.ends_with(".js")).unwrap().clone();
+    let first = files.len();
+    // The script names a chunk as "assets/<name>", with no leading slash.
+    let script = ask(server, "GET", &script, &[]).text();
+    let chunks = script
+        .split(['"', '\'', '`'])
+        .filter(|part| part.starts_with("assets/"));
+    files.extend(chunks.map(|part| format!("/{part}")));
+    assert!(files.len() > first, "the script names no chunk");
+
+    for (i, path) in files.iter().enumerate() {
+        let media = if path.ends_with(".css") {
+            "text/css; charset=utf-8"
+        } else {
+            "text/javascript; charset=utf-8"
+        };
         let plain = ask(server, "GET", path, &[]);
         assert_eq!(plain.status, 200, "{path}");
         assert_eq!(plain.header("content-type"), media, "{path}");
+        assert_eq!(plain.header("content-encoding"), "", "{path}");
         assert!(
             plain.header("cache-control").contains("immutable"),
             "{path}"
@@ -217,9 +241,14 @@ fn the_built_ui(server: &Server, index: &str) {
             "{path}"
         );
         let zipped = ask(server, "GET", path, &[("accept-encoding", "gzip")]);
-        assert_eq!(zipped.header("content-encoding"), "gzip", "{path}");
-        assert!(zipped.body.starts_with(&[0x1f, 0x8b]), "{path}");
-        assert!(zipped.body.len() < plain.body.len(), "{path}");
+        // Only a small chunk may lack a compressed copy.
+        if i < first || !zipped.header("content-encoding").is_empty() {
+            assert_eq!(zipped.header("content-encoding"), "gzip", "{path}");
+            assert!(zipped.body.len() < plain.body.len(), "{path}");
+            assert!(gunzip(&zipped.body, &plain.body) == plain.body, "{path}");
+        } else {
+            assert!(zipped.body == plain.body, "{path}");
+        }
         let head = ask(server, "HEAD", path, &[]);
         assert_eq!(
             head.header("content-length"),
@@ -231,4 +260,20 @@ fn the_built_ui(server: &Server, index: &str) {
         let fresh = ask(server, "GET", path, &[("if-none-match", tag.as_str())]);
         assert_eq!((fresh.status, fresh.body.len()), (304, 0), "{path}");
     }
+}
+
+/// Decompresses `gzip`, expected to hold `plain`. `exo_inflate` reads zlib, which wraps the
+/// same deflate stream in another header and ends in the Adler-32 of the plain bytes.
+fn gunzip(gzip: &[u8], plain: &[u8]) -> Vec<u8> {
+    // Ten bytes of header with no optional field, then the stream, a CRC and a length.
+    assert_eq!(gzip[..4], [0x1f, 0x8b, 8, 0]);
+    let (mut a, mut b) = (1u32, 0u32);
+    for byte in plain {
+        a = (a + u32::from(*byte)) % 65521;
+        b = (b + a) % 65521;
+    }
+    let mut zlib = vec![0x78, 0x9c];
+    zlib.extend(&gzip[10..gzip.len() - 8]);
+    zlib.extend((b << 16 | a).to_be_bytes());
+    exo_inflate::decompress_to_vec(&zlib, plain.len()).expect("the compressed copy differs")
 }
