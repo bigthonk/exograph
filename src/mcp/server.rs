@@ -1294,6 +1294,8 @@ impl Indexer {
                 ),
                 None => "exograph.toml can be used again".to_string(),
             });
+            // Nothing was deleted while it could not ([`sync_catalog`]).
+            self.unlisted |= self.root.config_refused().is_none();
         }
         if changed.is_empty() && removed.is_empty() {
             return;
@@ -1694,7 +1696,9 @@ impl Indexer {
             .iter()
             .filter_map(|id| root.config.repo(id))
             .collect();
-        self.sync(lease, &repos);
+        // A catalog that could not be written is owed a full pass, at the next poll: the
+        // shards are current by then, so a poll would not find them behind.
+        self.synced = self.sync(lease, &repos);
     }
 
     /// Runs a vault pass when the vault summary differs from the one the last pass
@@ -3234,6 +3238,99 @@ mod tests {
         indexer.tick();
         assert!(indexer.synced);
         assert_eq!(indexed_head(&t.root, "x/stuck"), Some(repo.head()));
+
+        // Nor does it wait when the retry of it still ran, and fails after the pass.
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        indexer.given_up = Arc::default();
+        indexer.retrying = Some(("x/stuck".into(), done_rx));
+        damage("x/stuck");
+        signal.report_damage();
+        indexer.tick();
+        assert!(!stuck.exists(), "left to the retry");
+        done_tx
+            .send(RepoSync {
+                repo_id: "x/stuck".into(),
+                error: Some("it stalls".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        indexer.tick();
+        assert!(!indexer.failing.contains_key("x/stuck"));
+        assert_eq!(indexed_head(&t.root, "x/stuck"), Some(repo.head()));
+    }
+
+    /// A poll that finds a repository behind and cannot write the catalog: the next one
+    /// does not take the shard, which is current, for a sign that all is told.
+    #[test]
+    fn a_poll_whose_catalog_fails_leaves_a_full_pass_to_do() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut repo = TestRepo::init(tmp.path().join("upstream"));
+        repo.write("a.txt", "a\n");
+        repo.commit("Add a");
+        let id = "x/one";
+        let t = TestRoot::new(tmp.path().join("root"), &[(id, &repo)]);
+        drop(t.lease());
+        let (mut indexer, _shared, _signal) = leased_indexer(&t.root);
+        indexer.tick();
+        repo.write("b.txt", "b\n");
+        repo.commit("Add b");
+        // The catalog can be polled, and not take in a new head.
+        let conn = crate::store::Catalog::open_rw(&t.root).unwrap().conn;
+        conn.execute_batch(
+            "CREATE TRIGGER no BEFORE UPDATE OF indexed_head ON repo_ref
+             BEGIN SELECT RAISE(ABORT, 'no'); END",
+        )
+        .unwrap();
+        indexer.last_poll = None;
+        indexer.tick();
+        assert_eq!(indexed_head(&t.root, id), Some(repo.head()));
+        assert!(!indexer.synced && !indexer.poll_due());
+        conn.execute_batch("DROP TRIGGER no").unwrap();
+        indexer.last_poll = None;
+        indexer.tick();
+        assert!(indexer.synced && indexer.recovered.is_empty());
+    }
+
+    /// A process that takes the lease over while the file is bad may not have seen the
+    /// last good list: it deletes nothing until it can read the file.
+    #[test]
+    fn a_new_holder_deletes_nothing_while_the_config_is_bad() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut repo = TestRepo::init(tmp.path().join("upstream"));
+        repo.write("a.txt", "a\n");
+        repo.commit("Add a");
+        let t = TestRoot::new(tmp.path().join("root"), &[("x/one", &repo)]);
+        let lease = t.lease();
+        let (mut indexer, _shared, _signal) = indexer_for(&t.root, true);
+        assert!(indexer.lease.is_none());
+        // The holder before indexed one more.
+        let config = std::fs::read_to_string(t.root.config_path()).unwrap();
+        let second = format!("\n[[repo]]\nurl = {:?}\nid = \"x/two\"\n", repo.url());
+        std::fs::write(t.root.config_path(), format!("{config}{second}")).unwrap();
+        let newer = Root::open(t.root.dir()).unwrap();
+        crate::store::sync_all(&newer, &lease, &Default::default()).unwrap();
+        std::fs::write(t.root.config_path(), format!("{config}[[repo]]\n")).unwrap();
+        drop(lease);
+        let listed = || {
+            let conn = crate::store::Catalog::open_ro(&t.root).unwrap().conn;
+            crate::store::catalog_repo_id(&conn, "x/two")
+                .unwrap()
+                .is_some()
+        };
+        for _ in 0..500 {
+            indexer.tick();
+            if indexer.synced {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(indexer.synced && indexer.root.config.repo("x/two").is_none());
+        assert_eq!(indexed_head(&t.root, "x/two"), Some(repo.head()));
+        assert!(listed());
+        // The list it has is the one in the file after all: now it goes.
+        std::fs::write(t.root.config_path(), config).unwrap();
+        indexer.tick();
+        assert!(!t.root.shard_path("x/two").exists() && !listed());
     }
 
     /// A pass that lost its lease says nothing about the repositories it was to sync, and

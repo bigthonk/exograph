@@ -198,7 +198,7 @@ pub fn sync_all(root: &Root, lease: &Lease, options: &SyncOptions) -> Result<Syn
                     done.cloned = before.cloned;
                     done.fetched = before.fetched;
                     // Built again from the mirror; the fetch had failed all the same.
-                    done.error = done.error.take().or(before.error);
+                    done.error = before.error.or(done.error.take());
                 }
                 // Not one this run was asked for: indexed again all the same, since
                 // the catalog needs it.
@@ -688,6 +688,10 @@ fn sync_catalog_once(root: &Root, lease: &Lease, synced: &[RepoSync]) -> Result<
     let tx = db::begin_write(&mut catalog.conn)?;
     let now = now_unix();
 
+    // While the file on disk is bad this process goes by the last list it saw good, and
+    // another process may have seen a newer one: nothing is deleted on its word.
+    let keep_unlisted = root.config_refused().is_some();
+
     // repo: one row per configured repository, new rows in id order.
     let mut configured: Vec<&RepoConfig> = root.config.repos.iter().collect();
     configured.sort_by(|a, b| a.id.cmp(&b.id));
@@ -696,7 +700,7 @@ fn sync_catalog_once(root: &Root, lease: &Lease, synced: &[RepoSync]) -> Result<
         stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<Vec<(i64, String)>>>()?
             .into_iter()
-            .filter(|(_, name)| root.config.repo(name).is_none())
+            .filter(|(_, name)| !keep_unlisted && root.config.repo(name).is_none())
             .collect()
     };
     for (repo_row, _) in &stale {
@@ -717,7 +721,7 @@ fn sync_catalog_once(root: &Root, lease: &Lease, synced: &[RepoSync]) -> Result<
     // What went wrong with each repository in this run, for `status`; a run that reached
     // the remote without an error clears what an earlier one recorded.
     for (repo_id, _) in db::sync_errors(&tx)? {
-        if root.config.repo(&repo_id).is_none() {
+        if !keep_unlisted && root.config.repo(&repo_id).is_none() {
             db::clear_sync_error(&tx, &repo_id)?;
         }
     }
@@ -838,7 +842,9 @@ fn sync_catalog_once(root: &Root, lease: &Lease, synced: &[RepoSync]) -> Result<
     tx.commit()?;
     // After the catalog stopped listing a repository, its shard goes: the index holds
     // what the config lists and nothing else. Its mirror is truth and stays.
-    db::remove_unlisted_shards(root, lease)?;
+    if !keep_unlisted {
+        db::remove_unlisted_shards(root, lease)?;
+    }
     Ok(stats)
 }
 
