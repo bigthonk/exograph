@@ -22,6 +22,8 @@
     {
       "name": "pinned",
       "commit": "d4766c6a894fea84c36f78a5288e369542cdf78d",
+      "author": "Mara",
+      "subject": "Retry failed webhooks",
       "drift": {"decision": "none", "alternative": "none"},
       "edits": [],
       "code": "retry.py#retry_delay:6-7"
@@ -29,6 +31,8 @@
     {
       "name": "shifted",
       "commit": "6f89009901b85f5427984e87c777d182aecc08ba",
+      "author": "Theo",
+      "subject": "Sign each webhook",
       "drift": {"decision": "none", "alternative": "changed"},
       "edits": [],
       "code": "retry.py#retry_delay:12-13"
@@ -36,6 +40,8 @@
     {
       "name": "documented",
       "commit": "8b7e3d974742cffea0701861441deb5a5e63d445",
+      "author": "Theo",
+      "subject": "Say what the retry wait means",
       "drift": {"decision": "changed", "alternative": "changed"},
       "edits": ["documented by Theo"],
       "code": "retry.py#retry_delay:12-14"
@@ -43,6 +49,8 @@
     {
       "name": "doubled",
       "commit": "f70b2196e42f9d4929242d6da20b4a80449b0650",
+      "author": "Theo",
+      "subject": "Double the wait between retries",
       "drift": {"decision": "changed", "alternative": "changed", "correction": "none"},
       "edits": ["documented by Theo", "doubled by Theo"],
       "code": "retry.py#retry_delay:12-14"
@@ -50,6 +58,8 @@
     {
       "name": "renamed",
       "commit": "af5a8bf90afbefdfc1cf6b3a474aa19bf38b4305",
+      "author": "Nadia",
+      "subject": "Tidy names in the webhook client",
       "drift": {"decision": "gone", "alternative": "changed", "correction": "gone"},
       "edits": ["documented by Theo", "doubled by Theo"],
       "code": {"lost": "retry.py#retry_delay", "in": "renamed by Nadia", "leads": [
@@ -60,6 +70,8 @@
     {
       "name": "moved",
       "commit": "bc16b387ec261d5632aa38c6ddee3078ed1b903b",
+      "author": "Nadia",
+      "subject": "Lay out the client by task",
       "drift": {"decision": "gone", "alternative": "gone", "correction": "gone"},
       "edits": ["documented by Theo", "doubled by Theo"],
       "code": {"lost": "retry.py#retry_delay", "in": "renamed by Nadia", "leads": [
@@ -70,6 +82,8 @@
     {
       "name": "removed",
       "commit": "9ab3ca92ae79229c25d34a9ccc05ab6a218003a8",
+      "author": "Theo",
+      "subject": "Leave retries to the queue",
       "drift": {"decision": "gone", "alternative": "gone", "correction": "gone"},
       "edits": ["documented by Theo", "doubled by Theo"],
       "code": {"lost": "retry.py#retry_delay", "in": "renamed by Nadia", "leads": [
@@ -81,7 +95,13 @@
     }
   ],
   "unresolved": [
-    {"repo": "example.test/juniper/queue", "commit": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e", "compared": false},
-    {"repo": "example.test/juniper/webhooks", "commit": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b", "compared": true}
+    {
+      "anchor": "code://example.test/juniper/queue/worker.py#backoff@5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+      "has_head": false
+    },
+    {
+      "anchor": "code://example.test/juniper/webhooks/retry.py#retry_delay@0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+      "has_head": true
+    }
   ]
 }

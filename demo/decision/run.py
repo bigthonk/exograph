@@ -14,7 +14,7 @@ HERE = Path(__file__).resolve().parent
 REPO = "example.test/juniper/webhooks"
 EXPECTED = json.loads((HERE / "expected.json").read_text())
 CORRECTION = json.loads((HERE / "correction.json").read_text())
-NAMES = {row["commit"]: row["name"] for row in EXPECTED["revisions"]}
+REVISIONS = {row["commit"]: row for row in EXPECTED["revisions"]}
 
 
 def check(label, got, want):
@@ -28,7 +28,7 @@ def git(directory, *args, **kwargs):
 
 
 class Root:
-    """A copy of the committed root, with the mirror that a fetch would have made."""
+    """A copy of the committed root, with a mirror that already holds the whole history."""
 
     def __init__(self, binary, path):
         self.binary, self.path = binary, path
@@ -58,8 +58,8 @@ class Root:
         done = subprocess.run([self.binary, "call", "--root", self.path, "--as",
                                "person:" + person, tool, json.dumps(args)],
                               capture_output=True, text=True)
-        body = json.loads(done.stdout)
         check(f"{tool} {args}: {done.stderr.strip()}", done.returncode, 0)
+        body = json.loads(done.stdout)
         check(f"{tool} is whole", (body.get("more", False), body.get("truncated", False)),
               (False, False))
         return body
@@ -139,14 +139,22 @@ class Engineer:
         pinned = decision["pinned_at"]
         # What a reader sees without asking for detail: the prompt to review.
         note = self.ask("read", vault="org", note="retries.md")
-        return {"decision": decision, "alternative": dict(alternative, text=words),
+        log = self.ask("history", op="log", repo=[REPO], verbosity="detailed")["commits"]
+        return {"latest": log[0], "decision": decision,
+                "alternative": dict(alternative, text=words),
                 "replacements": replacements,
                 "edits": self.edits(pinned), "code": self.find(pinned["path"], pinned["symbol"]),
                 "flagged": note.get("drift", []), "superseded": note.get("superseded", [])}
 
 
 def credit(commit):
-    return f"{NAMES[commit['loc']['commit']]} by {commit['author']['name']}"
+    row = REVISIONS[commit["loc"]["commit"]]
+    check(f"subject of {row['name']}", commit["subject"], row["subject"])
+    return f"{row['name']} by {commit['author']['name']}"
+
+
+def cite(commit):
+    return f"{commit['loc']['commit'][:7]} {commit['author']['name']}, \"{commit['subject']}\""
 
 
 def check_rationale(label, got, want, commit, valid):
@@ -198,6 +206,7 @@ def check_trace(row, got, correction):
     check("flagged", got["flagged"], sorted((p for p in pins.values() if p["drift"] != "none"),
                                             key=lambda pin: pin["line"]))
 
+    check("latest commit", credit(got["latest"]), f"{row['name']} by {row['author']}")
     check("edits", [credit(c) for c in got["edits"]], row["edits"])
     check("code", plain(got["code"], row["commit"]), row["code"])
 
@@ -215,9 +224,7 @@ def tell_code(code, label="code now", indent=""):
     if "lost" not in code:
         print(f"  {label:9} {indent}{place(code)}")
         return
-    commit = code["in"]
-    print(f"  {label:9} {indent}{code['lost']} is gone: {commit['loc']['commit'][:7]} "
-          f"{commit['author']['name']}, \"{commit['subject']}\"")
+    print(f"  {label:9} {indent}{code['lost']} is gone: {cite(code['in'])}")
     for lead in code["leads"]:
         tell_code(lead, "lead", indent + "  ")
     if not code["leads"]:
@@ -228,11 +235,10 @@ def tell(row, got):
     """The revision in words. Every fact comes from the trace, not from the answer key."""
     decision = got["decision"]
     drift = decision["pin"]["drift"]
-    print(f"\n{row['name']}  {row['commit'][:7]}")
+    print(f"\n{row['name']}  {cite(got['latest'])}")
     print(f"  drift     {drift}" + ("" if drift == "none" else ", so review it"))
     for commit in got["edits"]:
-        print(f"  edited    {commit['loc']['commit'][:7]} {commit['author']['name']}, "
-              f"\"{commit['subject']}\"")
+        print(f"  edited    {cite(commit)}")
     tell_code(got["code"])
     for reply in got["replacements"]:
         print(f"  replaced  {reply['at']} by {reply['author']}, evidence "
@@ -247,10 +253,8 @@ def check_unresolved(root, row):
     pins = [pin for line in note["lines"] for pin in line["anchors"]]
     check("unresolved pins", len(pins), len(EXPECTED["unresolved"]))
     for pin, want in zip(pins, EXPECTED["unresolved"]):
-        check("unresolved", (pin["drift"], pin.get("head")),
-              ("unresolved", row["commit"] if want["compared"] else None))
-        check("unresolved pin", pin["anchor"].startswith(f"code://{want['repo']}/")
-              and pin["anchor"].endswith("@" + want["commit"]), True)
+        check("unresolved", (pin["anchor"], pin["drift"], pin.get("head")),
+              (want["anchor"], "unresolved", row["commit"] if want["has_head"] else None))
     return pins
 
 
