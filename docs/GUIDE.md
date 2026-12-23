@@ -57,21 +57,48 @@ agent acting for you. Restart the client and name Exograph when you ask it to re
 something ("Remember in Exograph: ..."): some clients have a memory of their own and may
 use that instead. The line is stamped with the client's agent and with you.
 
-To index code as well, give the repositories the first time you run `init`:
-`exograph init --repo .` inside one, or `--repo` with a clone URL. On a memory that exists,
-`init` refuses `--repo`: add a table for each repository to `exograph.toml`, in the folder
-`init` printed (`~/exograph` by default). Running servers from a source build follow the
-file without a restart. Release 0.1.0 does not: when any client runs it, restart them all,
-because one server indexes for all of them, and it may be that one.
+### Add your code
+
+The first time you run `init`, give the repositories with it: `exograph init --repo .`
+inside one, or `--repo` with a clone URL. On a memory that exists, `init` refuses `--repo`.
+A source build adds one with a command instead:
+
+```sh
+cd my-project && exograph repo add .              # or a clone URL
+exograph repo add https://github.com/BurntSushi/memchr.git --ref HEAD --ref 2.7.4
+exograph repo list
+exograph repo remove github.com/BurntSushi/memchr
+```
+
+- **Nothing needs a restart.** Running servers take the change up within seconds; one that is
+  busy with other repositories finishes those first. With no server running, `exograph sync`
+  indexes it, or the next server that starts does. `status`, asked through your assistant,
+  says how far each repository is.
+- **A local path stands for its origin** when that is a remote that answers, so what is
+  pushed there is indexed. Otherwise the local repository itself is followed, unpushed
+  commits included. The command says which it chose and why; `file://` before an absolute
+  path always means the local one (not for a path with `%` and two hex digits in it, which
+  git would decode).
+- **A URL that may hold a secret is refused:** one with a password, or an http(s) one with a
+  `?`. That goes for a checkout's origin with a `?` as well: give a clean URL, or `file://`
+  for the local repository. A password in the origin is left out.
+- **Without `--ref`** it follows the default branch, and the branch your checkout is on when
+  the origin has it.
+- **An id that is there already is refused.** `--id` gives the repository another one.
+- **A shallow clone cannot be indexed:** use a full clone or its URL.
+
+Release 0.1.0 does not have the command and does not follow the file. There, add a table to
+`exograph.toml`, in the folder `init` printed (`~/exograph` by default), and restart every
+client: one server indexes for all of them.
 
 ```toml
 [[repo]]
 url = "https://github.com/BurntSushi/memchr.git"   # or the path of a local repository
 ```
 
-A shallow clone cannot be indexed: use a full clone or its URL. A running server clones and
-indexes in the background: usually within seconds, though one that is busy with other
-repositories finishes those first.
+When some clients run a source build and any runs 0.1.0, restart them all as well.
+
+### Check the clients
 
 `init` prints what it did for each client. One that already has a server named `exograph`
 is left as it is, so it may point at another memory: to connect it to this one, remove that

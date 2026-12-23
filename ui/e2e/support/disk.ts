@@ -41,7 +41,10 @@ export interface WriteLogEntry {
   note: string;
   author: string;
   lines: string[];
-  served: { notes: Array<{ path: string; checksum: string }>; tools: Record<string, number> };
+  served: {
+    notes: Array<{ vault: string; path: string; checksum: string }>;
+    tools: Record<string, number>;
+  };
 }
 
 function* files(dir: string): Generator<string> {

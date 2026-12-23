@@ -66,6 +66,19 @@ tried it. Your assistant may ask you to allow the tool. Then pick either route:
   Exograph.*
 - **Several:** restart another registered one, and ask it the same thing.
 
+### Add your code
+
+Exograph can also index your repositories, so that a note can point at the code it is about
+and any assistant can search both. In a source build:
+
+```sh
+cd my-project && exograph repo add .
+```
+
+Running servers take it up without a restart: within seconds, or once the repositories they
+are busy with are done. For 0.1.0, which does not have
+the command, and for what is indexed, see the [guide](docs/GUIDE.md#add-your-code).
+
 ## What is on your disk
 
 This is the note behind the handoff, `~/exograph/vaults/person/alice/kestrel.md`:

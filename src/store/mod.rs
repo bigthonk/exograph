@@ -6,6 +6,7 @@
 
 pub mod config;
 pub mod db;
+pub mod edit;
 pub mod indexer;
 pub mod init;
 pub mod testkit;

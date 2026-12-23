@@ -192,7 +192,7 @@ pub(crate) fn write_atomically(path: &Path, bytes: &[u8], tag: &str) -> Result<(
 /// Flushes the entries of `dir` to disk. On systems where a directory cannot be opened
 /// as a file (Windows) the rename is already durable when it returns, and this does
 /// nothing.
-fn sync_dir(dir: &Path) -> Result<()> {
+pub(crate) fn sync_dir(dir: &Path) -> Result<()> {
     #[cfg(test)]
     DIR_SYNCS.with(|d| d.borrow_mut().push(dir.to_path_buf()));
     #[cfg(unix)]
