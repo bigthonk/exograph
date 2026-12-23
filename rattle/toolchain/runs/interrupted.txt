@@ -1,24 +1,24 @@
-Rattle proof report sha256:7fe62fb15970ec39511b44e8e473456f306ce48df66c581100e7f20c87ac147c
+Rattle proof report sha256:35118a3ebb46720ab1ee8e40cbbc691aedcd8cc17bc2bea92cba3951d06df2f8
 Format: exograph-rattle-proof-report/1
 
 Verdict: INCOMPLETE
   - the run was interrupted
-  - 32 targets were not built: //rt/crates/exo_cli:exo_cli_rt_test, //rt/crates/exo_cli:exo_cli_rt_test_harness, //rt/crates/exo_fetch:exo_fetch, //rt/crates/exo_fetch:exo_fetch_rt, //rt/crates/exo_fetch:exo_fetch_rt_test and 27 more
-  - 62 tests did not run: //rt/crates/exo_access:exo_access_rt_test, //rt/crates/exo_bignum:exo_bignum_rt_test, //rt/crates/exo_chacha:exo_chacha_rt_test, //rt/crates/exo_cli:exo_cli_rt_test, //rt/crates/exo_code:exo_code_rt_test and 57 more
+  - 180 targets were not built: //rt/crates/exo_access:exo_access_rt_test, //rt/crates/exo_access:exo_access_rt_test_harness, //rt/crates/exo_access:exo_access_rt_test_io_harness, //rt/crates/exo_chacha:exo_chacha_rt_test, //rt/crates/exo_chacha:exo_chacha_rt_test_harness and 175 more
+  - 65 tests did not run: //rt/crates/exo_access:exo_access_rt_test, //rt/crates/exo_bignum:exo_bignum_rt_test, //rt/crates/exo_chacha:exo_chacha_rt_test, //rt/crates/exo_cli:exo_cli_rt_test, //rt/crates/exo_code:exo_code_rt_test and 60 more
   - proving is off for 8 targets: //rust/crates/exo_config:exo_config_test_harness, //rust/crates/exo_config:exo_config_test_io_harness, //rust/crates/exo_graph:exo_graph_test_harness, //rust/crates/exo_graph:exo_graph_test_io_harness, //rust/crates/exo_notes:exo_notes_test_harness and 3 more
   - 4 crates leave test modules unproved: //rust/crates/exo_config:exo_config (tests), //rust/crates/exo_graph:exo_graph (reference_rows, tests), //rust/crates/exo_notes:exo_notes (tests), //rust/crates/exo_syntax:exo_syntax (tests)
   - 4 tests run on a harness whose proving is not fully on: //rust/crates/exo_config:exo_config_test, //rust/crates/exo_graph:exo_graph_test, //rust/crates/exo_notes:exo_notes_test, //rust/crates/exo_syntax:exo_syntax_test
 
 What ran:    the proved build and the tests (bazel test)
-Run:         started 2026-12-23T11:43:54Z, interrupted 2026-12-23T11:44:54Z
-Exograph:    9af2721925adf501d26299df68e4efb8d83527db (legacy-rust-final-576-g9af272192), no uncommitted changes
+Run:         started 2026-12-23T12:03:20Z, interrupted 2026-12-23T12:06:45Z
+Exograph:    a0de0300c0d4ebe7ca170c0c0bcb2c270434010d (legacy-rust-final-578-ga0de0300c), no uncommitted changes
 Rattle:      3237c1496bb7566637d2bacf51c67d8c984d4e56, no uncommitted changes
 Compiler:    build/rattle, SHA-256 f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0
 Bazel:       9.3.1 (.bazelversion 9.3.1), exit code 8 INTERRUPTED
 Machine:     Linux x86_64, AVX2 yes
 Asked for:   //...
 Options:     --incompatible_strict_action_env --nosandbox_default_allow_network --keep_going --test_output=errors --test_timeout=600,1800,10800,10800 --override_module=rattle=$RATTLE --disk_cache=~/.cache/bazel-disk-cache --experimental_disk_cache_gc_max_size=100G --local_resources=cpu=8 --local_resources=memory=16384 --cache_test_results=0 --override_module=rattle=$RATTLE
-Actions:     2692 executed. Bazel's counts by runner, which are not parts of that number: 1602 disk cache hit, 1007 internal, 95 processwrapper-sandbox
+Actions:     2361 executed. Bazel's counts by runner, which are not parts of that number: 762 disk cache hit, 862 internal, 746 processwrapper-sandbox
 Rules check: 37 native crates, 0 problems (rt/check.py reads the BUILD files; it proves nothing)
 
 Not in this report: what cargo builds and tests (ordinary CI). A proved Rattle build
@@ -26,54 +26,109 @@ says nothing about the program cargo builds, and a cargo test proves nothing her
 Each line below is about one target. None of them is a claim about all of Exograph.
 
 Targets: 522 in the module, 522 asked for, 0 left out
-Builds:  490 built, 0 failed, 32 not run
-Tests:   12 passed, 0 failed, 62 not run
+Builds:  342 built, 0 failed, 180 not run
+Tests:   9 passed, 0 failed, 65 not run
 
-Not run (85)
-  //rt/crates/exo_access:exo_access_rt_test  built; tests not run; harness proving on
+Not run (183)
+  //rt/crates/exo_access:exo_access_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_access:exo_access_rt_test_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_access:exo_access_rt_test_io_harness  not run (USER_INTERRUPTED)
   //rt/crates/exo_bignum:exo_bignum_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_chacha:exo_chacha_rt_test  built; tests not run; harness proving on
+  //rt/crates/exo_chacha:exo_chacha_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_chacha:exo_chacha_rt_test_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_chacha:exo_chacha_rt_test_io_harness  not run (USER_INTERRUPTED)
   //rt/crates/exo_cli:exo_cli_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
   //rt/crates/exo_cli:exo_cli_rt_test_harness  not run (USER_INTERRUPTED)
-  //rt/crates/exo_code:exo_code_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_config:exo_config_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_der:exo_der_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_diff:exo_diff_rt_test  built; tests not run; harness proving on
+  //rt/crates/exo_cli:exo_cli_rt_test_io_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_code:exo_code_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_code:exo_code_rt_test_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_code:exo_code_rt_test_io_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_config:exo_config_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_config:exo_config_rt_test_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_config:exo_config_rt_test_io_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_der:exo_der_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_der:exo_der_rt_test_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_der:exo_der_rt_test_io_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_diff:exo_diff_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_diff:exo_diff_rt_test_harness  not run (USER_INTERRUPTED)
   //rt/crates/exo_ecdsa:exo_ecdsa_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_fetch:exo_fetch  not run (USER_INTERRUPTED)
-  //rt/crates/exo_fetch:exo_fetch_rt  not run (USER_INTERRUPTED)
   //rt/crates/exo_fetch:exo_fetch_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
   //rt/crates/exo_fetch:exo_fetch_rt_test_harness  not run (USER_INTERRUPTED)
   //rt/crates/exo_fetch:exo_fetch_rt_test_io_harness  not run (USER_INTERRUPTED)
-  //rt/crates/exo_git:exo_git_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_graph:exo_graph_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_hash:exo_hash_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_history:exo_history_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_hkdf:exo_hkdf_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_http:exo_http_rt_test  built; tests not run; harness proving on
+  //rt/crates/exo_git:exo_git_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_git:exo_git_rt_test_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_git:exo_git_rt_test_io_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_graph:exo_graph_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_graph:exo_graph_rt_test_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_graph:exo_graph_rt_test_io_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_hash:exo_hash_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_hash:exo_hash_rt_test_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_history:exo_history_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_history:exo_history_rt_test_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_history:exo_history_rt_test_io_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_hkdf:exo_hkdf_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_hkdf:exo_hkdf_rt_test_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_hkdf:exo_hkdf_rt_test_io_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_http:exo_http_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_http:exo_http_rt_test_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_http:exo_http_rt_test_io_harness  not run (USER_INTERRUPTED)
   //rt/crates/exo_inflate:exo_inflate_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_json:exo_json_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_mcp:exo_mcp_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_notes:exo_notes_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_notes_gate:exo_notes_gate_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_pack:exo_pack_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_regex:exo_regex_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_rsa:exo_rsa_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_search:exo_search_rt_test  built; tests not run; harness proving on
+  //rt/crates/exo_json:exo_json_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_json:exo_json_rt_test_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_json:exo_json_rt_test_io_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_mcp:exo_mcp_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_mcp:exo_mcp_rt_test_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_mcp:exo_mcp_rt_test_io_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_notes:exo_notes_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_notes:exo_notes_rt_test_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_notes:exo_notes_rt_test_io_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_notes_gate:exo_notes_gate_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_notes_gate:exo_notes_gate_rt_test_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_notes_gate:exo_notes_gate_rt_test_io_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_pack:exo_pack_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_pack:exo_pack_rt_test_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_pack:exo_pack_rt_test_io_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_regex:exo_regex_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_regex:exo_regex_rt_test_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_regex:exo_regex_rt_test_io_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_rsa:exo_rsa_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_rsa:exo_rsa_rt_test_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_rsa:exo_rsa_rt_test_io_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_search:exo_search_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_search:exo_search_rt_test_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_search:exo_search_rt_test_io_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_sha512:exo_sha512_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_sha512:exo_sha512_rt_test_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_sha512:exo_sha512_rt_test_io_harness  not run (USER_INTERRUPTED)
   //rt/crates/exo_smart:exo_smart_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
   //rt/crates/exo_smart:exo_smart_rt_test_harness  not run (USER_INTERRUPTED)
-  //rt/crates/exo_syntax:exo_syntax_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_text:exo_text_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_tls:exo_tls_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_tools:exo_tools  not run (USER_INTERRUPTED)
-  //rt/crates/exo_tools:exo_tools_rt  not run (USER_INTERRUPTED)
+  //rt/crates/exo_smart:exo_smart_rt_test_io_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_syntax:exo_syntax_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_syntax:exo_syntax_rt_test_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_syntax:exo_syntax_rt_test_io_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_text:exo_text_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_text:exo_text_rt_test_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_text:exo_text_rt_test_io_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_tls:exo_tls_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_tls:exo_tls_rt_test_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_tls:exo_tls_rt_test_io_harness  not run (USER_INTERRUPTED)
   //rt/crates/exo_tools:exo_tools_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
   //rt/crates/exo_tools:exo_tools_rt_test_harness  not run (USER_INTERRUPTED)
   //rt/crates/exo_tools:exo_tools_rt_test_io_harness  not run (USER_INTERRUPTED)
-  //rt/crates/exo_trust:exo_trust_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_vault:exo_vault_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_write:exo_write_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_x509:exo_x509_rt_test  built; tests not run; harness proving on
+  //rt/crates/exo_trust:exo_trust_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_trust:exo_trust_rt_test_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_trust:exo_trust_rt_test_io_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_vault:exo_vault_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_vault:exo_vault_rt_test_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_vault:exo_vault_rt_test_io_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_write:exo_write_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_write:exo_write_rt_test_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_write:exo_write_rt_test_io_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_x25519:exo_x25519_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_x25519:exo_x25519_rt_test_io_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_x509:exo_x509_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_x509:exo_x509_rt_test_harness  not run (USER_INTERRUPTED)
+  //rt/crates/exo_x509:exo_x509_rt_test_io_harness  not run (USER_INTERRUPTED)
   //rt/crates/exograph:exograph_rt  not run (USER_INTERRUPTED)
   //rt/crates/exograph:exograph_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
   //rt/crates/exograph:exograph_rt_test_harness  not run (USER_INTERRUPTED)
@@ -81,36 +136,79 @@ Not run (85)
   //rt/crates/exograph:exograph_rt_vs_rust  not run (USER_INTERRUPTED); tests not run; no harness
   //rt/crates/exograph:exograph_rt_vs_rust_impl  not run (USER_INTERRUPTED)
   //rt/crates/exograph:exograph_rt_vs_rust_report  not run (USER_INTERRUPTED)
-  //rust/crates/exo_access:exo_access_test  built; tests not run; harness proving on
-  //rust/crates/exo_chacha:exo_chacha_test  built; tests not run; harness proving on
+  //rust/crates/exo_access:exo_access_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rust/crates/exo_access:exo_access_test_harness  not run (USER_INTERRUPTED)
+  //rust/crates/exo_access:exo_access_test_io_harness  not run (USER_INTERRUPTED)
+  //rust/crates/exo_bignum:exo_bignum_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rust/crates/exo_bignum:exo_bignum_test_harness  not run (USER_INTERRUPTED)
   //rust/crates/exo_cli/skeleton:exograph_skeleton  not run (USER_INTERRUPTED)
-  //rust/crates/exo_cli:exo_cli_test  built; tests not run; harness proving on
-  //rust/crates/exo_code:exo_code_test  built; tests not run; harness proving on
-  //rust/crates/exo_diff:exo_diff_test  built; tests not run; harness proving on
-  //rust/crates/exo_ecdsa:exo_ecdsa_test  built; tests not run; harness proving on
+  //rust/crates/exo_cli:exo_cli_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rust/crates/exo_cli:exo_cli_test_harness  not run (USER_INTERRUPTED)
+  //rust/crates/exo_cli:exo_cli_test_io_harness  not run (USER_INTERRUPTED)
+  //rust/crates/exo_code:exo_code_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rust/crates/exo_code:exo_code_test_harness  not run (USER_INTERRUPTED)
+  //rust/crates/exo_code:exo_code_test_io_harness  not run (USER_INTERRUPTED)
+  //rust/crates/exo_diff:exo_diff_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rust/crates/exo_diff:exo_diff_test_harness  not run (USER_INTERRUPTED)
+  //rust/crates/exo_diff:exo_diff_test_io_harness  not run (USER_INTERRUPTED)
+  //rust/crates/exo_ecdsa:exo_ecdsa_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rust/crates/exo_ecdsa:exo_ecdsa_test_io_harness  not run (USER_INTERRUPTED)
   //rust/crates/exo_fetch:exo_fetch_test  not run (USER_INTERRUPTED); tests not run; harness proving on
   //rust/crates/exo_fetch:exo_fetch_test_harness  not run (USER_INTERRUPTED)
-  //rust/crates/exo_git:exo_git_test  built; tests not run; harness proving on
-  //rust/crates/exo_history:exo_history_test  built; tests not run; harness proving on
-  //rust/crates/exo_hkdf:exo_hkdf_test  built; tests not run; harness proving on
-  //rust/crates/exo_http:exo_http_test  built; tests not run; harness proving on
-  //rust/crates/exo_json:exo_json_test  built; tests not run; harness proving on
-  //rust/crates/exo_mcp:exo_mcp_test  built; tests not run; harness proving on
-  //rust/crates/exo_pack:exo_pack_test  built; tests not run; harness proving on
-  //rust/crates/exo_regex:exo_regex_test  built; tests not run; harness proving on
-  //rust/crates/exo_rsa:exo_rsa_test  built; tests not run; harness proving on
-  //rust/crates/exo_search:exo_search_test  built; tests not run; harness proving on
-  //rust/crates/exo_smart:exo_smart_test  built; tests not run; harness proving on
-  //rust/crates/exo_text:exo_text_test  built; tests not run; harness proving on
-  //rust/crates/exo_tls:exo_tls_test  built; tests not run; harness proving on
-  //rust/crates/exo_tools:exo_tools  not run (USER_INTERRUPTED)
+  //rust/crates/exo_fetch:exo_fetch_test_io_harness  not run (USER_INTERRUPTED)
+  //rust/crates/exo_git:exo_git_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rust/crates/exo_git:exo_git_test_harness  not run (USER_INTERRUPTED)
+  //rust/crates/exo_git:exo_git_test_io_harness  not run (USER_INTERRUPTED)
+  //rust/crates/exo_hash:exo_hash_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rust/crates/exo_hash:exo_hash_test_harness  not run (USER_INTERRUPTED)
+  //rust/crates/exo_history:exo_history_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rust/crates/exo_history:exo_history_test_harness  not run (USER_INTERRUPTED)
+  //rust/crates/exo_history:exo_history_test_io_harness  not run (USER_INTERRUPTED)
+  //rust/crates/exo_hkdf:exo_hkdf_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rust/crates/exo_hkdf:exo_hkdf_test_io_harness  not run (USER_INTERRUPTED)
+  //rust/crates/exo_http:exo_http_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rust/crates/exo_http:exo_http_test_harness  not run (USER_INTERRUPTED)
+  //rust/crates/exo_http:exo_http_test_io_harness  not run (USER_INTERRUPTED)
+  //rust/crates/exo_json:exo_json_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rust/crates/exo_json:exo_json_test_harness  not run (USER_INTERRUPTED)
+  //rust/crates/exo_json:exo_json_test_io_harness  not run (USER_INTERRUPTED)
+  //rust/crates/exo_mcp:exo_mcp_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rust/crates/exo_mcp:exo_mcp_test_harness  not run (USER_INTERRUPTED)
+  //rust/crates/exo_mcp:exo_mcp_test_io_harness  not run (USER_INTERRUPTED)
+  //rust/crates/exo_pack:exo_pack_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rust/crates/exo_pack:exo_pack_test_harness  not run (USER_INTERRUPTED)
+  //rust/crates/exo_regex:exo_regex_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rust/crates/exo_regex:exo_regex_test_harness  not run (USER_INTERRUPTED)
+  //rust/crates/exo_regex:exo_regex_test_io_harness  not run (USER_INTERRUPTED)
+  //rust/crates/exo_search:exo_search_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rust/crates/exo_search:exo_search_test_harness  not run (USER_INTERRUPTED)
+  //rust/crates/exo_search:exo_search_test_io_harness  not run (USER_INTERRUPTED)
+  //rust/crates/exo_sha512:exo_sha512_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rust/crates/exo_sha512:exo_sha512_test_harness  not run (USER_INTERRUPTED)
+  //rust/crates/exo_smart:exo_smart_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rust/crates/exo_smart:exo_smart_test_harness  not run (USER_INTERRUPTED)
+  //rust/crates/exo_smart:exo_smart_test_io_harness  not run (USER_INTERRUPTED)
+  //rust/crates/exo_text:exo_text_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rust/crates/exo_text:exo_text_test_harness  not run (USER_INTERRUPTED)
+  //rust/crates/exo_text:exo_text_test_io_harness  not run (USER_INTERRUPTED)
+  //rust/crates/exo_tls:exo_tls_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rust/crates/exo_tls:exo_tls_test_harness  not run (USER_INTERRUPTED)
+  //rust/crates/exo_tls:exo_tls_test_io_harness  not run (USER_INTERRUPTED)
   //rust/crates/exo_tools:exo_tools_test  not run (USER_INTERRUPTED); tests not run; harness proving on
   //rust/crates/exo_tools:exo_tools_test_harness  not run (USER_INTERRUPTED)
   //rust/crates/exo_tools:exo_tools_test_io_harness  not run (USER_INTERRUPTED)
-  //rust/crates/exo_trust:exo_trust_test  built; tests not run; harness proving on
-  //rust/crates/exo_vault:exo_vault_test  built; tests not run; harness proving on
-  //rust/crates/exo_write:exo_write_test  built; tests not run; harness proving on
-  //rust/crates/exo_x509:exo_x509_test  built; tests not run; harness proving on
+  //rust/crates/exo_trust:exo_trust_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rust/crates/exo_trust:exo_trust_test_harness  not run (USER_INTERRUPTED)
+  //rust/crates/exo_trust:exo_trust_test_io_harness  not run (USER_INTERRUPTED)
+  //rust/crates/exo_vault:exo_vault_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rust/crates/exo_vault:exo_vault_test_harness  not run (USER_INTERRUPTED)
+  //rust/crates/exo_vault:exo_vault_test_io_harness  not run (USER_INTERRUPTED)
+  //rust/crates/exo_write:exo_write_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rust/crates/exo_write:exo_write_test_harness  not run (USER_INTERRUPTED)
+  //rust/crates/exo_write:exo_write_test_io_harness  not run (USER_INTERRUPTED)
+  //rust/crates/exo_x509:exo_x509_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rust/crates/exo_x509:exo_x509_test_harness  not run (USER_INTERRUPTED)
+  //rust/crates/exo_x509:exo_x509_test_io_harness  not run (USER_INTERRUPTED)
   //rust/crates/exograph:exograph  not run (USER_INTERRUPTED)
   //rust/crates/exograph:exograph_test  not run (USER_INTERRUPTED); tests not run; harness proving on
   //rust/crates/exograph:exograph_test_harness  not run (USER_INTERRUPTED)
@@ -136,7 +234,7 @@ Crates (74)
   //rt/crates/exo_der:exo_der_rt  proving on; built
   //rt/crates/exo_diff:exo_diff_rt  proving on; built
   //rt/crates/exo_ecdsa:exo_ecdsa_rt  proving on; built
-  //rt/crates/exo_fetch:exo_fetch_rt  proving on; not run (USER_INTERRUPTED)
+  //rt/crates/exo_fetch:exo_fetch_rt  proving on; built
   //rt/crates/exo_git:exo_git_rt  proving on; built
   //rt/crates/exo_graph:exo_graph_rt  proving on; built
   //rt/crates/exo_hash:exo_hash_rt  proving on; built
@@ -157,7 +255,7 @@ Crates (74)
   //rt/crates/exo_syntax:exo_syntax_rt  proving on; built
   //rt/crates/exo_text:exo_text_rt  proving on; built
   //rt/crates/exo_tls:exo_tls_rt  proving on; built
-  //rt/crates/exo_tools:exo_tools_rt  proving on; not run (USER_INTERRUPTED)
+  //rt/crates/exo_tools:exo_tools_rt  proving on; built
   //rt/crates/exo_trust:exo_trust_rt  proving on; built
   //rt/crates/exo_vault:exo_vault_rt  proving on; built
   //rt/crates/exo_write:exo_write_rt  proving on; built
@@ -194,7 +292,7 @@ Crates (74)
   //rust/crates/exo_syntax:exo_syntax  proving on, but for the test modules tests; built
   //rust/crates/exo_text:exo_text  proving on; built
   //rust/crates/exo_tls:exo_tls  proving on; built
-  //rust/crates/exo_tools:exo_tools  proving on; not run (USER_INTERRUPTED)
+  //rust/crates/exo_tools:exo_tools  proving on; built
   //rust/crates/exo_trust:exo_trust  proving on; built
   //rust/crates/exo_vault:exo_vault  proving on; built
   //rust/crates/exo_write:exo_write  proving on; built
@@ -203,77 +301,77 @@ Crates (74)
   //rust/crates/exograph:exograph  proving on; not run (USER_INTERRUPTED)
 
 Tests (74)
-  //rt/crates/exo_access:exo_access_rt_test  built; tests not run; harness proving on
+  //rt/crates/exo_access:exo_access_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
   //rt/crates/exo_bignum:exo_bignum_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_chacha:exo_chacha_rt_test  built; tests not run; harness proving on
+  //rt/crates/exo_chacha:exo_chacha_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
   //rt/crates/exo_cli:exo_cli_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
-  //rt/crates/exo_code:exo_code_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_config:exo_config_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_der:exo_der_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_diff:exo_diff_rt_test  built; tests not run; harness proving on
+  //rt/crates/exo_code:exo_code_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_config:exo_config_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_der:exo_der_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_diff:exo_diff_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
   //rt/crates/exo_ecdsa:exo_ecdsa_rt_test  built; tests not run; harness proving on
   //rt/crates/exo_fetch:exo_fetch_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
-  //rt/crates/exo_git:exo_git_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_graph:exo_graph_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_hash:exo_hash_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_history:exo_history_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_hkdf:exo_hkdf_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_http:exo_http_rt_test  built; tests not run; harness proving on
+  //rt/crates/exo_git:exo_git_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_graph:exo_graph_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_hash:exo_hash_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_history:exo_history_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_hkdf:exo_hkdf_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_http:exo_http_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
   //rt/crates/exo_inflate:exo_inflate_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_json:exo_json_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_mcp:exo_mcp_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_notes:exo_notes_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_notes_gate:exo_notes_gate_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_pack:exo_pack_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_regex:exo_regex_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_rsa:exo_rsa_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_search:exo_search_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_sha512:exo_sha512_rt_test  built; tests passed; harness proving on
+  //rt/crates/exo_json:exo_json_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_mcp:exo_mcp_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_notes:exo_notes_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_notes_gate:exo_notes_gate_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_pack:exo_pack_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_regex:exo_regex_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_rsa:exo_rsa_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_search:exo_search_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_sha512:exo_sha512_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
   //rt/crates/exo_smart:exo_smart_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
-  //rt/crates/exo_syntax:exo_syntax_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_text:exo_text_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_tls:exo_tls_rt_test  built; tests not run; harness proving on
+  //rt/crates/exo_syntax:exo_syntax_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_text:exo_text_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_tls:exo_tls_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
   //rt/crates/exo_tools:exo_tools_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
-  //rt/crates/exo_trust:exo_trust_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_vault:exo_vault_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_write:exo_write_rt_test  built; tests not run; harness proving on
-  //rt/crates/exo_x25519:exo_x25519_rt_test  built; tests passed; harness proving on
-  //rt/crates/exo_x509:exo_x509_rt_test  built; tests not run; harness proving on
+  //rt/crates/exo_trust:exo_trust_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_vault:exo_vault_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_write:exo_write_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_x25519:exo_x25519_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rt/crates/exo_x509:exo_x509_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
   //rt/crates/exograph:exograph_rt_test  not run (USER_INTERRUPTED); tests not run; harness proving on
   //rt/crates/exograph:exograph_rt_vs_rust  not run (USER_INTERRUPTED); tests not run; no harness
-  //rust/crates/exo_access:exo_access_test  built; tests not run; harness proving on
-  //rust/crates/exo_bignum:exo_bignum_test  built; tests passed; harness proving on
-  //rust/crates/exo_chacha:exo_chacha_test  built; tests not run; harness proving on
-  //rust/crates/exo_cli:exo_cli_test  built; tests not run; harness proving on
-  //rust/crates/exo_code:exo_code_test  built; tests not run; harness proving on
+  //rust/crates/exo_access:exo_access_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rust/crates/exo_bignum:exo_bignum_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rust/crates/exo_chacha:exo_chacha_test  built; tests passed; harness proving on
+  //rust/crates/exo_cli:exo_cli_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rust/crates/exo_code:exo_code_test  not run (USER_INTERRUPTED); tests not run; harness proving on
   //rust/crates/exo_config:exo_config_test  built; tests passed; HARNESS PROVING NOT FULLY ON
   //rust/crates/exo_der:exo_der_test  built; tests passed; harness proving on
-  //rust/crates/exo_diff:exo_diff_test  built; tests not run; harness proving on
-  //rust/crates/exo_ecdsa:exo_ecdsa_test  built; tests not run; harness proving on
+  //rust/crates/exo_diff:exo_diff_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rust/crates/exo_ecdsa:exo_ecdsa_test  not run (USER_INTERRUPTED); tests not run; harness proving on
   //rust/crates/exo_fetch:exo_fetch_test  not run (USER_INTERRUPTED); tests not run; harness proving on
-  //rust/crates/exo_git:exo_git_test  built; tests not run; harness proving on
+  //rust/crates/exo_git:exo_git_test  not run (USER_INTERRUPTED); tests not run; harness proving on
   //rust/crates/exo_graph:exo_graph_test  built; tests passed; HARNESS PROVING NOT FULLY ON
-  //rust/crates/exo_hash:exo_hash_test  built; tests passed; harness proving on
-  //rust/crates/exo_history:exo_history_test  built; tests not run; harness proving on
-  //rust/crates/exo_hkdf:exo_hkdf_test  built; tests not run; harness proving on
-  //rust/crates/exo_http:exo_http_test  built; tests not run; harness proving on
+  //rust/crates/exo_hash:exo_hash_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rust/crates/exo_history:exo_history_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rust/crates/exo_hkdf:exo_hkdf_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rust/crates/exo_http:exo_http_test  not run (USER_INTERRUPTED); tests not run; harness proving on
   //rust/crates/exo_inflate:exo_inflate_test  built; tests passed; harness proving on
-  //rust/crates/exo_json:exo_json_test  built; tests not run; harness proving on
-  //rust/crates/exo_mcp:exo_mcp_test  built; tests not run; harness proving on
+  //rust/crates/exo_json:exo_json_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rust/crates/exo_mcp:exo_mcp_test  not run (USER_INTERRUPTED); tests not run; harness proving on
   //rust/crates/exo_notes:exo_notes_test  built; tests passed; HARNESS PROVING NOT FULLY ON
-  //rust/crates/exo_pack:exo_pack_test  built; tests not run; harness proving on
-  //rust/crates/exo_regex:exo_regex_test  built; tests not run; harness proving on
-  //rust/crates/exo_rsa:exo_rsa_test  built; tests not run; harness proving on
-  //rust/crates/exo_search:exo_search_test  built; tests not run; harness proving on
-  //rust/crates/exo_sha512:exo_sha512_test  built; tests passed; harness proving on
-  //rust/crates/exo_smart:exo_smart_test  built; tests not run; harness proving on
+  //rust/crates/exo_pack:exo_pack_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rust/crates/exo_regex:exo_regex_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rust/crates/exo_rsa:exo_rsa_test  built; tests passed; harness proving on
+  //rust/crates/exo_search:exo_search_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rust/crates/exo_sha512:exo_sha512_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rust/crates/exo_smart:exo_smart_test  not run (USER_INTERRUPTED); tests not run; harness proving on
   //rust/crates/exo_syntax:exo_syntax_test  built; tests passed; HARNESS PROVING NOT FULLY ON
-  //rust/crates/exo_text:exo_text_test  built; tests not run; harness proving on
-  //rust/crates/exo_tls:exo_tls_test  built; tests not run; harness proving on
+  //rust/crates/exo_text:exo_text_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rust/crates/exo_tls:exo_tls_test  not run (USER_INTERRUPTED); tests not run; harness proving on
   //rust/crates/exo_tools:exo_tools_test  not run (USER_INTERRUPTED); tests not run; harness proving on
-  //rust/crates/exo_trust:exo_trust_test  built; tests not run; harness proving on
-  //rust/crates/exo_vault:exo_vault_test  built; tests not run; harness proving on
-  //rust/crates/exo_write:exo_write_test  built; tests not run; harness proving on
+  //rust/crates/exo_trust:exo_trust_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rust/crates/exo_vault:exo_vault_test  not run (USER_INTERRUPTED); tests not run; harness proving on
+  //rust/crates/exo_write:exo_write_test  not run (USER_INTERRUPTED); tests not run; harness proving on
   //rust/crates/exo_x25519:exo_x25519_test  built; tests passed; harness proving on
-  //rust/crates/exo_x509:exo_x509_test  built; tests not run; harness proving on
+  //rust/crates/exo_x509:exo_x509_test  not run (USER_INTERRUPTED); tests not run; harness proving on
   //rust/crates/exograph:exograph_test  not run (USER_INTERRUPTED); tests not run; harness proving on
