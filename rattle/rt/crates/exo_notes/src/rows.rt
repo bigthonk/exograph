@@ -9,6 +9,7 @@ use crate::codes::{
 use crate::strings::{bytes_eq, Strings, NONE};
 
 ghost { use Rattle.exo_notes_rt.specs.Resolve as rs };
+ghost { use Rattle.exo_notes_rt.specs.Rows as rowspec };
 
 /// `write_read.kind` lives in `codes`; re-exported so callers of rows can name it.
 pub use crate::codes::ReadKind;
@@ -345,8 +346,17 @@ fn insert_u32(list: &mut Vec<u32>, at: usize, v: u32)
 impl Index {
     /// Checks every rule of the row types and derives the offsets. The error says
     /// which rule is broken.
+    ///
+    /// An index that comes back holds the parts it was given (`kept`): the string
+    /// table and the nine row arrays, row for row and field for field, which `each`
+    /// names one by one (`specs/Rows.antt`). The eight offset arrays and the four
+    /// orders are derived here and are outside that equality: nothing is stated of
+    /// them, of which parts are refused, or of the rules an accepted row keeps.
     #[total]
-    pub fn seal(parts: Parts) -> Result<Index, Vec<u8>> {
+    pub fn seal(parts: Parts) -> Result<Index, Vec<u8>>
+        ensures kept { (i : _) → result ≡ Ok i → i.parts ≡ parts }
+        ensures each { (i : _) → result ≡ Ok i → rowspec.SameParts i.parts parts }
+    {
         let slen = parts.strings.len();
         let mut used: Vec<bool> = Vec::new();
         let mut u = 0usize;
