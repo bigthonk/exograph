@@ -22,7 +22,8 @@ them for you to look at.
 This is for a call with one observation. A relation is a line that names no author, so for a
 call that adds one, look at the text of the note yourself. Before the write, keep two things:
 the call as you send it, and which lines the note has. A detailed `read` gives each line's
-`write_id`, or for a line without one, take its `line_id`.
+`write_id`. If a line has none, wait a few seconds and read again, and if it still has none,
+keep its `line_id`.
 
 An answer that never came says nothing. Read the note again, then:
 

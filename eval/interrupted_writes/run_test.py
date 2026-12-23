@@ -264,7 +264,9 @@ class Rule(unittest.TestCase):
                      *(dict(SENT, observations=x) for x in (
                          [one, one], [dict(one, anchors=["x"])], [dict(one, category="superseded")],
                          [{k: v for k, v in one.items() if k != "sources"}], [dict(one, sources=[source, source])],
-                         [dict(one, sources=[dict(source, at="p.4")])]))):
+                         *([dict(one, text=x)] for x in ("ferry  now", "ferry @x", "code://ferry")),
+                         *([dict(one, sources=[dict(source, **x)])] for x in (
+                             {"at": "p.4"}, {"at": "2026-12-01"}, {"title": "Tide  table"}))))):
             vault = Vault((["a", "b"], ["w.1", "w.2"]))
             with self.assertRaisesRegex(ValueError, "not a call that this rule"):
                 self.settle(vault, sent=sent)

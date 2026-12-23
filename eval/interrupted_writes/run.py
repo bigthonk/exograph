@@ -157,12 +157,14 @@ def observe(client, note):
 
 def plain(request):
     """Whether the call adds one line, and one of the form that `written` looks for. The server
-    writes others in another way: `superseded` as `[supersedes]`, a page without its `@`."""
+    writes others in another way: `superseded` as `[supersedes]`, a page without its `@`, and maybe an anchor in the text."""
     one, *more = request.get("observations") or [{}]
     source, *others = one.get("sources") or [{}]
-    return not ("relations" in request or more or others) and set(one) == set(observation("")) and (
-        one["category"] == "decision" and one["text"] == " ".join(one["text"].split()) and set(source) == {"title", "at"}
-        and re.fullmatch("m[0-9]+", source["at"]) is not None)
+    if "relations" in request or more or others or set(one) != set(observation("")) or set(source) != {"title", "at"}:
+        return False
+    return (one["category"] == "decision" and re.fullmatch("m[0-9]+", source["at"]) is not None
+            and "@" not in one["text"] and "://" not in one["text"]
+            and all(x == " ".join(x.split()) for x in (one["text"], source["title"])))
 
 
 def written(line, observation, actor):
