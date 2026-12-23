@@ -92,6 +92,9 @@ class Knowledge(unittest.TestCase):
                          {FIRST: ("2026-02-16", [LATE])})
         self.assertEqual(answer(CORRECTED, "2026-02-16", "2026-03-10"), {LATE: (None, [])})
 
+    def test_looking_ahead_does_not_advance_the_cutoff(self):
+        self.assertEqual(answer(CORRECTED, "2026-03-10", FEB), {FIRST: (None, [])})
+
     def test_withdrawal_never_restores_the_old_limit(self):
         self.assertEqual(answer(RETRACTED, FEB, FEB), {FIRST: (None, [])})
         self.assertEqual(answer(RETRACTED, FEB, "2026-03-14"), {LATE: (None, [])})
@@ -105,6 +108,7 @@ class Knowledge(unittest.TestCase):
         self.assertEqual(answer({FIRST: None}, FEB, FEB), "unknown")
         self.assertEqual(answer({FIRST: "2026-02-02"}, FEB, FEB), "unknown")
         self.assertEqual(answer({FIRST: CORRECTED[FIRST], LATE: None}, FEB, FEB), "unknown")
+        self.assertEqual(answer({**CORRECTED, WITHDRAWAL: None}, FEB, "2026-03-15"), "unknown")
         self.assertEqual(answer(CORRECTED, FEB, FEB, readable=False), "not_found")
         self.assertEqual(answer({COURIER: None}, FEB, FEB, readable=False), "not_found")
 
