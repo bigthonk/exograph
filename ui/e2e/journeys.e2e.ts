@@ -152,6 +152,7 @@ test.describe('one note across the views', () => {
 function tabBarProblems(tabs: Locator): Promise<string[]> {
   return tabs.evaluate((bar) => {
     const FADE = 24;
+    const CLEAR = 32;
     const box = bar.getBoundingClientRect();
     const boxes = [...bar.querySelectorAll('a')].map((a) => a.getBoundingClientRect());
     const hidden = [
@@ -165,22 +166,27 @@ function tabBarProblems(tabs: Locator): Promise<string[]> {
     if (marked !== hidden) {
       problems.push(`tabs are out of sight on "${hidden}", and the bar marks "${marked}"`);
     }
-    // The fade is a mask over the bar itself, so it stays put while the tabs scroll.
+    // The fade is a mask over the bar itself, so it stays put while the tabs scroll: whole
+    // up to the last 24px before a marked side, and from there to nothing at the side.
     const mask = getComputedStyle(bar).maskImage;
     if ((mask !== 'none') !== (marked !== '')) problems.push(`marked "${marked}", mask ${mask}`);
     for (const side of ['left', 'right']) {
-      if (marked.includes(side) !== mask.includes(`linear-gradient(to ${side}`)) {
+      const fades = mask.includes(
+        `linear-gradient(to ${side}, rgb(0, 0, 0) calc(100% - ${String(FADE)}px), rgba(0, 0, 0, 0) 100%)`,
+      );
+      if (marked.includes(side) !== fades) {
         problems.push(`the ${side} side: marked "${marked}", mask ${mask}`);
       }
     }
+    // Brought into sight, the current tab stops 32px short of a side that goes on.
     const current = bar.querySelector('[aria-current="page"]')?.getBoundingClientRect();
     if (!current) problems.push('no current tab');
     else {
-      if (marked.includes('left') && current.left < box.left + FADE) {
-        problems.push(`the current tab starts at ${String(current.left)}, under the fade`);
+      if (marked.includes('left') && current.left < box.left + CLEAR - 1) {
+        problems.push(`the current tab starts at ${String(current.left)}, too near the fade`);
       }
-      if (marked.includes('right') && current.right > box.right - FADE) {
-        problems.push(`the current tab ends at ${String(current.right)}, under the fade`);
+      if (marked.includes('right') && current.right > box.right - CLEAR + 1) {
+        problems.push(`the current tab ends at ${String(current.right)}, too near the fade`);
       }
     }
     return problems;
@@ -324,6 +330,10 @@ test.describe('on a narrow display', () => {
     // The Review count widens its tab when it arrives, and the bar then shows the current
     // tab again: only after that does a scroll by hand stay where it was put.
     await expect(tabs.getByText(/to review/)).toHaveCount(1);
+    // Two frames: a resize is reported within one.
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    );
     await expect(tabs).toHaveAttribute('data-more', 'right');
     await tabs.evaluate((bar) => {
       bar.scrollLeft = bar.scrollWidth;

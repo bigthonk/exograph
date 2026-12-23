@@ -633,8 +633,8 @@ the name. The hovered vault's name comes before every other, and then the
 focused vault's (the one under the middle of the canvas when none is
 chosen): a name either would overlap is the one hidden. A name is moved in
 from the side of the canvas so that it is not cut there, as far as it can
-go and still lie over the centre of its island. Folder names hide before
-vault names.
+go and still lie over the centre of its island; a name wider than the
+canvas stays centred on its island. Folder names hide before vault names.
 
 Pan and zoom:
 
