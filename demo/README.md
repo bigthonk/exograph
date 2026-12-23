@@ -99,8 +99,10 @@ To see it:
 
 ```sh
 demo/viz/run --root demo/.root-full/exo-root-v2 --open
-target/release/exograph call --root demo/.root-full/exo-root-v2 --as person:amara status '{}'
+exograph call --root demo/.root-full/exo-root-v2 --as person:amara status '{}'
 ```
+
+If you built it here instead of installing it, use `target/release/exograph`.
 
 As `person:amara` the page draws 441 of the 529 lines. The Claude Code folders
 `demo/as-*` point at `demo/.root`, not at this root.

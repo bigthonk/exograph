@@ -37,6 +37,9 @@ and `cargo binstall exograph` fetches the prebuilt binary.
 
 ## Set up for one person
 
+If the installer said `~/.local/bin` is not on your `PATH`, add it as shown there and open a
+new terminal. Every `exograph` command below needs it.
+
 ```sh
 exograph init
 ```
@@ -63,7 +66,8 @@ A shallow clone cannot be indexed: use a full clone or its URL. A running server
 indexes in the background.
 
 `init` prints what it did for each client. One that already has a server named `exograph`
-is left as it is, so it may point at another memory. Running `init` again only registers
+is left as it is, so it may point at another memory: to connect it to this one, remove that
+server in the client and run `init` again. Running `init` again only registers
 clients: it never rewrites `exograph.toml`. Every command uses `~/exograph` unless `--root`
 or `EXOGRAPH_ROOT` names another root. `exograph init --help` lists the options.
 

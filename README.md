@@ -46,12 +46,13 @@ curl -fsSL https://github.com/bigthonk/exograph/releases/latest/download/install
 
 You need macOS or Linux, and `git`. `init` makes your memory in `~/exograph`, connects it
 to whichever of Claude Code, Claude Desktop, Cursor and Codex you have, and prints the
-result for each. If the installer says `~/.local/bin` is not on your `PATH`, add it as
+result for each. One that already has a server named `exograph` is left as it is
+([what to do](docs/GUIDE.md#set-up-for-one-person)). If the installer says `~/.local/bin` is not on your `PATH`, add it as
 shown there. Homebrew and cargo are covered in the [guide](docs/GUIDE.md#install).
 
 ### Your first prompt
 
-Restart your assistant, then tell it something:
+Restart an assistant that `init` listed as registered, then tell it something:
 
 > Remember in Exograph: Kestrel launches on Thursday 2027-06-03.
 
@@ -60,8 +61,7 @@ tried it. Your assistant may ask you to allow the tool. Then pick either route:
 
 - **One assistant:** start a new session and ask *When does Kestrel launch? Check
   Exograph.*
-- **Several:** restart another one that `init` listed as registered, and ask it the same
-  thing.
+- **Several:** restart another registered one, and ask it the same thing.
 
 ## What is on your disk
 
@@ -92,9 +92,8 @@ it runs on your machine and needs Exograph on your `PATH`, `git` and Python 3.9 
 It has its own memory and does not touch `~/exograph`.
 
 ```sh
-git clone https://github.com/bigthonk/exograph exograph-demo && cd exograph-demo
-demo/setup --fresh
-demo/viz/run --open
+git clone https://github.com/bigthonk/exograph exograph-demo &&
+  cd exograph-demo && demo/setup --fresh && demo/viz/run --open
 ```
 
 Add `?tour=1` to the address for the guided tour.
@@ -130,7 +129,8 @@ Exograph is pre-alpha. Before you rely on it:
 
 ## Does it work?
 
-On our own 199 questions about an invented organisation, Exograph gave 199 exact answers;
+On our own 199 questions about an invented organisation, a source build made just after
+0.1.0 gave 199 exact answers;
 the same model with grep, file reads and git gave 180, for about a third of the input
 tokens per correct answer. The project wrote both the tool and the questions, so read [the
 full results, costs and what they don't show](docs/BENCHMARKS.md).
