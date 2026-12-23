@@ -53,7 +53,8 @@ MODEL = "anthropic/claude-fable-5-2"
 FIRST, WANTED = "The berth list is open", "Berth four takes the ferry"
 WORDS = ["list", "ferry"]       # one of each of those, and in no title
 TRIES = 5                       # of one write, or of one rebuild, before giving up
-HELD = 2                        # seconds that a write is made to wait for its turn
+HELD = 2                        # seconds that a write is made to wait for its turn, at least
+PATIENCE = 20                   # and at most, after those: the server gives up after 30
 
 
 class NotIndexed(Exception):
@@ -102,26 +103,29 @@ class Client:
         self.server.proc.stdout.close()
         self.server.proc.stdin.close()
 
+    def read(self, note):
+        """The note with its lines and who wrote them, or None when there is none."""
+        ok, body = self.call("read", {"vault": VAULT, "note": note, "verbosity": "detailed"})
+        if not ok and body["error"]["code"] == "not_found":
+            return None
+        if not ok:
+            raise RuntimeError("read: %r" % body)
+        return body
+
     def look(self, note):
-        """The note with its lines and who wrote them, or None when there is none. A line
-        read before the indexer has seen it has no `write_id` yet: this waits for that."""
+        """`read`, once every line has its `write_id`. A line has none until the indexer has
+        seen it, and one that was typed or changed by hand never gets one."""
         until = time.monotonic() + self.deadline
         while True:
-            ok, body = self.call("read", {"vault": VAULT, "note": note, "verbosity": "detailed"})
-            if not ok and body["error"]["code"] == "not_found":
-                return None
-            if not ok:
-                raise RuntimeError("read: %r" % body)
-            if all("write_id" in line for line in body["lines"]):
+            body = self.read(note)
+            if body is None or all("write_id" in x for x in body["lines"]) or time.monotonic() > until:
                 return body
-            if time.monotonic() > until:
-                raise RuntimeError("a line of %s never got its write id" % note)
             time.sleep(0.1)
 
 
 def observe(client, note):
     """What this client is told about the note, in the form of `durable.expected`."""
-    body = client.look(note)
+    body = client.read(note)
     found = {}
     for word in WORDS:
         ok, hits = client.call("search", {"query": word, "scope": ["notes"], "vault": [VAULT], "limit": 100})
@@ -141,7 +145,7 @@ def observe(client, note):
     return {
         "checksum": body and body["loc"]["checksum"],
         "text": body and body["text"],
-        "lines": [(x["loc"]["lines"][0], x["loc"]["line_id"], x["write_id"], x["author"]["id"])
+        "lines": [(x["loc"]["lines"][0], x["loc"]["line_id"], x.get("write_id"), x["author"]["id"])
                   for x in (body["lines"] if body else [])],
         "found by search": found,
         "evidence": evidence,
@@ -161,23 +165,32 @@ def written(line, observation, actor):
     return found and found[1]
 
 
+def known(lines):
+    """What tells these lines from ones added later: the write, or else the line itself."""
+    return {x.get("write_id") or x["loc"]["line_id"] for x in lines}
+
+
 def reconcile(client, request, seen):
     """Settles a write that may or may not have landed. `request` is the call exactly as it
-    was sent and `seen` the write ids the note held when it was. Returns (end, write id):
+    was sent and `seen` the `known` lines of the note when it was. Returns (end, write id):
 
     - The note still has the checksum the call was sent with, or is still not there: the
       write is not in it, so the same call goes again. Its checksum makes that safe even if
       the first one is still under way, since only one of the two can land.
     - The note changed, and has one new line with these words by this very author: taken as
-      the write. "New" is from a write not seen before; words alone prove nothing, as the
-      same line may have been written before on purpose.
+      the write. Words alone prove nothing, as the same line may have been written before
+      on purpose.
     - It has several, or one by the same actor under another author id, which a new version
-      or model gives: nothing the server says tells whose is whose. A person settles that.
-    - It has none: someone else wrote. The call goes again on the new checksum."""
+      of the client gives, or a new line that stays without a write, which may be this one
+      changed by hand: nothing the server says settles it. A person does.
+    - It has none of these: someone else wrote. The call goes again on the new checksum."""
     ok, status = client.call("status", {"verbosity": "detailed"})
     if not ok:
         raise RuntimeError("status: %r" % status)
     me = status["author"]
+    if "model" in request and me.get("model_trust") != "configured":     # `status` cannot know it
+        me = dict(me, model=request["model"], model_trust="client-reported")
+    mine = session.author_id(me)
     for _ in range(TRIES):
         body = client.look(request["note"])
         now = body and body["loc"]["checksum"]
@@ -185,12 +198,14 @@ def reconcile(client, request, seen):
             raise RuntimeError("%s is gone" % request["note"])
         if now != request.get("expected_checksum"):
             text = body["text"].split("\n")
-            new = [x for x in body["lines"] if x["write_id"] not in seen]
-            alike = [(by, x["write_id"]) for x in new
-                     for by in [written(text[x["loc"]["lines"][0] - 1], request["observations"][0], me["actor"])] if by]
+            new = [x for x in body["lines"] if not known([x]) <= seen]
+            alike = [(by, x.get("write_id")) for x in new
+                     for by in [written(text[x["loc"]["lines"][0] - 1], request["observations"][0], me["actor"])]
+                     if by or "write_id" not in x]
             if alike:
-                return ("found", alike[0][1]) if [by for by, _ in alike] == [me["id"]] else ("ambiguous", None)
-            seen = seen | {x["write_id"] for x in new}
+                [(by, ident), *more] = alike
+                return ("found", ident) if by == mine and ident and not more else ("ambiguous", None)
+            seen = seen | known(new)
             request = {k: v for k, v in request.items() if k not in ("title", "type")}
             request["expected_checksum"] = now
         ok, answer = client.call("note_append", request)
@@ -274,7 +289,11 @@ class Evaluation:
         with self.lock:
             self.made += 1
             new = os.path.join(self.work, "root-%03d" % self.made)
-        shutil.copytree(root, new)
+        if root == self.base:
+            shutil.copytree(root, new)
+        else:       # a server may be writing its index
+            shutil.copytree(root, new, ignore=shutil.ignore_patterns("index"))
+            self.synced(new)
         return new
 
     @contextlib.contextmanager
@@ -295,16 +314,16 @@ class Evaluation:
 
     def prepare(self, client, request):
         """What the writing client reads first: the note, and a note of a vault that not
-        everyone who reads the log may read. Returns the write ids the note holds."""
+        everyone who reads the log may read. Returns the `known` lines of the note."""
         ok, body = client.call("read", {"vault": PRIVATE, "note": "sources/it.md"})
         if not ok:
             raise RuntimeError("read: %r" % body)
         note = client.look(request["note"])
-        return {x["write_id"] for x in note["lines"]} if note else set()
+        return known(note["lines"]) if note else set()
 
     def finished(self, root, request):
         """The write, made in a copy of the root by a client new to the vault: (its answer,
-        the states it went through, the write ids the client had seen)."""
+        the states it went through, the lines the client had seen)."""
         copy = self.copy(root)
         before = durable.files(copy)
         with self.client(copy, PILOT, "2") as client:
@@ -327,44 +346,50 @@ class Evaluation:
             f.write("# %s\n" % word)
         return word
 
-    def differs(self, client, root, note, when, mark=None):
-        """How the client's answers differ from the files, once it has seen `mark`."""
+    def differs(self, client, root, note, when, mark=None, steady=False, wait=None):
+        """How the client's answers differ from the files. Once it finds `mark` they must be
+        right at once. Until then they may be old, unless they are `steady`: no answer may
+        change, so a wrong one is wrong at any time."""
         want = durable.expected(root, VAULT, note, client.who["reach"], WORDS)
         # `status` counts the lines of every note, and the other one keeps its line.
         want["lines counted by status"] += note != LOG
-        until = time.monotonic() + self.deadline
+        until = time.monotonic() + (wait or self.deadline)
         while True:
+            late = time.monotonic() > until
             try:
-                if mark and not client.call("search", {"query": mark, "scope": ["notes"], "vault": [VAULT]})[1]["hits"]:
-                    got = dict.fromkeys(want, "it never saw the files as they are")
-                else:
-                    got = observe(client, note)
+                current = mark and client.call("search", {"query": mark, "scope": ["notes"], "vault": [VAULT]})[1]["hits"]
+                got = observe(client, note)
+                if got == want and (current or not mark):
+                    return []
+                if got == want and late:
+                    return ["%s: it never saw the files as they are" % when]
             except NotIndexed as e:
-                got = dict.fromkeys(want, "not indexed: %s" % e)
-            if got == want:
-                return []
-            if time.monotonic() > until:
+                current, got = False, dict.fromkeys(want, "not indexed: %s" % e)
+                if not late:
+                    time.sleep(0.2)
+                    continue
+            if got != want and (current or steady or late):
                 return ["%s: %s: %r, and the files say %r" % (when, k, got[k], want[k]) for k in want if got[k] != want[k]]
             time.sleep(0.2)
 
-    def told(self, root, old, note, when):
+    def told(self, root, old, note, when, steady=False):
         """The old session and two new ones, before and after the index is rebuilt."""
         problems = []
         for index in ("", ", index rebuilt"):
             mark = self.mark(root)
             if index:
                 self.rebuild(root)
-            problems += self.differs(old, root, note, "%s%s, old session" % (when, index), mark)
+            problems += self.differs(old, root, note, "%s%s, old session" % (when, index), mark, steady)
             for name, who in (("new session", PILOT), ("new session of someone else", BOB)):
                 with self.client(root, who) as new:
-                    problems += self.differs(new, root, note, "%s%s, %s" % (when, index, name), mark)
+                    problems += self.differs(new, root, note, "%s%s, %s" % (when, index, name), mark, steady)
         return problems
 
     def recover(self, root, old, request, seen, first=None, client=None):
         """After an interruption: what readers are told, then the client's reconciliation,
         then what readers are told. `first` is the write id if the write landed."""
         note, tried = request["note"], {e["id"] for e in durable.log(durable.files(root))[0]}
-        problems = self.told(root, old, note, "interrupted")
+        problems = self.told(root, old, note, "interrupted", steady=not first)
         if first:       # what a client that just sends the call again is told
             with self.client(root, PILOT, "2") as again:
                 ok, answer = again.call("note_append", request)
@@ -469,10 +494,13 @@ class Evaluation:
                 time.sleep(HELD)
                 if durable.files(root) != before:
                     problems.append("the write did not wait for its turn")
-                problems += self.differs(old, root, request["note"], "while the write waits", self.mark(root))
+                problems += self.differs(old, root, request["note"], "while the write waits", self.mark(root),
+                                         steady=True, wait=PATIENCE)
             writer.server.proc.wait(timeout=self.deadline)
-            [ident] = {e["id"] for e in durable.log(durable.files(root))[0]} - {e["id"] for e in durable.log(before)[0]}
-            return problems + self.recover(root, old, request, seen, ident)
+            made = {e["id"] for e in durable.log(durable.files(root))[0]} - {e["id"] for e in durable.log(before)[0]}
+            if len(made) != 1:
+                return problems + ["the write that waited was made %d times" % len(made)]
+            return problems + self.recover(root, old, request, seen, made.pop())
 
     def identical(self):
         """The same line five times, each on purpose: two plain writes, one whose answer was
@@ -508,19 +536,20 @@ class Evaluation:
                 problems.append("the five lines are not identical")
             return problems + self.told(root, old, LOG, "five times")
 
-    def upgraded(self, request, version, model):
-        """The write landed, and the client that comes back has another author id: by a new
-        version of the client, or because the call named its model. It must not write the
-        line again, and cannot be sure that the line is its own."""
+    def came_back(self, request, version, model, want):
+        """The write landed, and the client that comes back must not write it again. With a
+        model named in the call it can still work out its author id. With a new version it
+        has another one, and cannot be sure that the line is its own."""
         root, request = self.copy(self.base), dict(request, **model)
         answer, states, seen = self.finished(root, request)
         durable.lay(root, dict(states)["note"])
         with self.client(root, PILOT) as old, self.client(root, PILOT, version) as writer:
             end = reconcile(writer, request, seen)
-            problems = [] if end == ("ambiguous", None) else ["the client ended with %s %s" % end]
+            problems = [] if end == (want, answer["write_id"] if want == "found" else None) else [
+                "the client ended with %s %s" % end]
             if [x["write_id"] for x in old.look(LOG)["lines"] if x["write_id"] not in seen] != [answer["write_id"]]:
                 problems.append("the line is not there once")
-            return problems + self.told(root, old, LOG, "upgraded")
+            return problems + self.told(root, old, LOG, "back again")
 
     def twin(self, request):
         """A known limit (README.md): a write stopped after its log entry, and then another
@@ -582,8 +611,8 @@ class Evaluation:
                 ("log entry", month), ("read line", PRIVATE), ("note", os.path.dirname(paths["note"])))]
         return out + [("client gone, write still waiting", lambda: self.left(request)),
                       ("the same line five times on purpose", self.identical),
-                      ("landed, and a new version comes back", lambda: self.upgraded(request, "3", {})),
-                      ("landed with a model, and the client comes back", lambda: self.upgraded(request, "2", {"model": MODEL})),
+                      ("landed, and a new version comes back", lambda: self.came_back(request, "3", {}, "ambiguous")),
+                      ("landed with a model named in the call", lambda: self.came_back(request, "2", {"model": MODEL}, "found")),
                       ("known limit: another session wrote the same words", lambda: self.twin(request)),
                       ("known limit: a hand edit before the repeat", lambda: self.edited(request))]
 

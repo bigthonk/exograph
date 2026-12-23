@@ -25,14 +25,14 @@ An answer that never came says nothing. Read the note again, then:
 |---|---|---|
 | has the checksum the call was sent with, or is still not there | the write is not in it | send **the same call** again |
 | changed, and has one new line with your words and your author id | taken as your write; the line has its `write_id` | nothing |
-| changed, and has no line like it | someone else wrote | send the call with the new checksum |
-| changed, and has several, or one by your actor under another author id | it may be yours or another session's, and no answer says which | ask a person |
+| changed, and has several such lines, or one by your actor under another author id, or a new line that stays without a `write_id` | one may be yours, and no answer says so | ask a person |
+| changed, and has none of these | someone else wrote | send the call with the new checksum |
 
 - **"New" means a `write_id` that you had not seen before the write.** The words alone prove
   nothing. The same line may be there from an earlier write, on purpose.
-- **Your author id can change.** It covers the version of your client and the `model` that the
-  call named. After an upgrade, or without that `model`, your own line has another id, so the
-  rule does not write it again and does not claim it either.
+- **Your author id can change.** It covers the version of your client, so after an upgrade your
+  own line has another id: do not write it again, and do not claim it. It also covers the `model`
+  that a call names. `status` does not know that one, so work the id out with it (contract 7.5).
 - **One line is "taken as" yours.** Another session with your author id can have written the
   same words in between (see the first limit below). If your session had a write answered
   before, compare: its write ids all begin with the same `<session>`.
@@ -41,7 +41,8 @@ An answer that never came says nothing. Read the note again, then:
   `stale_checksum`, or `invalid_argument` on `title` when it was to create the note.
 - **Sending it on a fresh checksum without looking is not safe.** The server adds the line
   again, as it should: it cannot tell a repeat from a second line you meant.
-- A line can be read a few seconds before it has a `write_id`, until the indexer has seen it.
+- **A line can lack a `write_id`** for a few seconds, until the indexer has seen it. One that was
+  typed or changed by hand never gets one. If it is new, it may be your write, corrected since.
 
 `reconcile` in `run.py` is this rule.
 
@@ -54,21 +55,23 @@ read line in the log of any other vault whose notes the entry may not name, and 
    Each of its ten states is laid under a server that is already running, with half-written
    lines and files not yet renamed among them. Once for an added line, once for a new note.
 2. **Real kills.** A server is killed as soon as each of the four files is there. What it
-   leaves must be one of those states.
+   leaves must be one of those states. The report counts after which step each one died: a kill
+   can come late, so a part may never hit its own step.
 3. **Steps that fail** while the server lives: a folder that cannot be written. The client is
    told `internal` and reconciles in the same session. (Not run as root, who can write anywhere.)
 4. **A client that left.** Its write is made to wait for its turn. The next client looks and
    finds nothing. Then the write lands after all.
 5. **The same line five times, on purpose.** One of the five answers is lost, and one write
    stops after its entry. There must be five lines and five writes.
-6. **A client that comes back as another author**, after an upgrade or without its `model`. It
-   must leave the line it finds alone and ask.
+6. **A client that comes back changed.** After an upgrade it has another author id: it must leave
+   the line it finds alone and ask. If its call named a `model`, it must still know its line.
 
 After each interruption, and again after the client reconciled, three sessions are asked: one
 opened before the write, a new one, and a new one of another person. Then `index/` is deleted
 with the first still open, rebuilt, and all three are asked again. Each time a new note is laid
-first, and a session's answers count only once it finds that note. An index that nobody has
-updated yet would otherwise pass, since most interrupted writes change no answer.
+first. Once a session finds that note its answers must be right, with no second try. An index
+that nobody has updated yet would otherwise pass, since most interrupted writes change no answer.
+While a write has not landed, its line may not be seen even before that.
 
 ## What is checked
 
@@ -102,6 +105,8 @@ A part shows each limit, and fails once it is no longer so.
 
 ## What it does not show
 
+- **Midnight.** A line holds the day of its write, and the log the month. A run across midnight
+  can fail.
 - **Power loss.** Processes die here, not machines. What the disk keeps rests on the flushes
   the server makes, which are not tested.
 - **HTTP.** All sessions are stdio.

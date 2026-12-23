@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -182,11 +183,12 @@ class Vault:
         rows = [t if t.startswith("- ") else line(t) for t in texts]
         held = (HEAD + "".join(r + "\n" for r in rows))
         return {"text": held, "loc": {"checksum": durable.checksum(held.encode())},
-                "lines": [{"loc": {"lines": [5 + i, 5 + i]}, "write_id": x} for i, x in enumerate(idents)]}
+                "lines": [{"loc": {"lines": [5 + i, 5 + i], "line_id": "id of " + texts[i]}, **({"write_id": x} if x else {})}
+                          for i, x in enumerate(idents)]}
 
     def call(self, tool, args):
         if tool == "status":
-            return True, {"author": {"actor": "agent:pilot", "id": "0a0a0a0a"}}
+            return True, {"author": {"actor": "agent:pilot", "id": "not looked at"}}
         self.sent.append(args)
         answer = self.answers.pop(0) if self.answers else None
         if isinstance(answer, tuple):
@@ -195,6 +197,12 @@ class Vault:
 
 
 class Rule(unittest.TestCase):
+    def setUp(self):
+        ids = {None: "0a0a0a0a", "m": "0e0e0e0e"}
+        mock = unittest.mock.patch.object(run.session, "author_id", lambda author: ids[author.get("model")])
+        mock.start()
+        self.addCleanup(mock.stop)
+
     def settle(self, vault, seen=("w.1",), sent=SENT):
         return run.reconcile(vault, sent, set(seen)), vault.sent
 
@@ -221,6 +229,20 @@ class Rule(unittest.TestCase):
 
     def test_one_like_it_by_another_author_id_is_for_a_person(self):
         self.assertEqual(self.settle(Vault((["a", line("ferry", "0d0d0d0d")], ["w.1", "x.1"]))), (("ambiguous", None), []))
+
+    def test_the_model_of_the_call_is_part_of_the_author(self):
+        sent, note = dict(SENT, model="m"), (["a", line("ferry", "0e0e0e0e")], ["w.1", "lost.1"])
+        self.assertEqual(self.settle(Vault(note), sent=sent), (("found", "lost.1"), []))
+        self.assertEqual(self.settle(Vault(note)), (("ambiguous", None), []))
+
+    def test_lines_that_no_write_explains(self):
+        # One that was there before says nothing; a new one may be the write, changed by hand.
+        self.assertEqual(self.settle(Vault((["a", "typed", "ferry"], ["w.1", None, "lost.1"])), ("w.1", "id of typed")),
+                         (("found", "lost.1"), []))
+        (end, _), sent = self.settle(Vault((["a", "typed", "b"], ["w.1", None, "w.2"])), ("w.1", "id of typed"))
+        self.assertEqual((end, len(sent)), ("landed", 1))
+        for texts in (["a", "fairy"], ["a", "ferry"]):
+            self.assertEqual(self.settle(Vault((texts, ["w.1", None]))), (("ambiguous", None), []))
 
     def test_the_first_call_lands_while_the_second_waits(self):
         vault = Vault((["a"], ["w.1"]), (((["a", "ferry"]), ["w.1", "lost.1"]), STALE))
