@@ -1,6 +1,6 @@
-//! Hand-written `Debug` and `PartialEq` for the tests. JSON values print as compact
-//! JSON and compare with `Value::equals`. The Rust dialect used by the tests calls
-//! `LoosePartialEq` for `==`.
+//! Hand-written `Debug` and `LoosePartialEq` for the tests. The Rust dialect names
+//! this equality trait `PartialEq`. Values print as compact JSON and compare with
+//! `Value::equals`.
 
 use std::fmt;
 use std::lang::rust::LoosePartialEq;
