@@ -21,15 +21,15 @@ SIZES = (8, 32, 100)
 # SHA-256 over the commit ids of the first heads. They hold as long as the generator does
 # not change; a run on other commits is not comparable, and `run.py` refuses it.
 DIGESTS = {
-    8: "61c3fb2a3ffdea61d7c4aa0fd0c087d50143edc5abbb6ccbd722be97ebed2365",
-    32: "5f70ed46018008a54f0d5af121e49a11e494b3c81333d437c2e476c1892e63d4",
-    100: "d89c3b8c6381c99fce4dc7c5b58c6e52399b207b4ef06b07e3fb8aa18e4222a0",
+    8: "2d2447e3fb2b77011bd5a660b03a63e73bda2476c87702d05db2c79eead4f213",
+    32: "339ee65b774cf23e18766bed55ca1ac830de7f34806c4f4811258ce7cdb91fac",
+    100: "0e52274686e1c014d492f375d44ba3bfcf819f4687ce2e3ab118c309ff5f4c30",
 }
 # The commits of the three changes. They are the same at every size too.
 CHANGED_HEADS = [
-    "6bb454f30bf278c84aeac7d6872e5f4fb7dfa666",
-    "136bcf480fb275e9fdb9013d19976824f6c03e25",
-    "d3c518a34bf65d1d10b3580edc0ce5b54ce19cf5",
+    "82b7bfa221eed303ba42667b255be8968a81ad94",
+    "f1e041052df17302a6983df47d840543a6e780fe",
+    "31a0cb078d8196bcafca140995cdad68de58e8e8",
 ]
 CHANGED = 3             # cited by decisions 3, 4, 6 and 7, so by four at every size
 FIRST_DECISION = 3      # from here on, the three services of a decision are three
@@ -46,7 +46,7 @@ CALLER = ["--as", "person:alex"]
 # every size: what names svc-003 or its commit, and nothing else.
 AFFECTED = sorted(
     ["status", "anchors into example.test/scale/svc-003", "definition of quote_003", "definition of legacy_003",
-     "place of BATCH_003", "every settle"]
+     "search for decision 3", "every BATCH", "every settle"]
     + ["note of decision %d" % i for i in (3, 4, 6, 7)]
     + ["packages of example.test/scale/svc-%03d" % i for i in (0, 1, 2, 3, 4, 6, 7)]
     + ["definition and calls of quote_%03d" % i for i in (0, 1, 2, 3)])
@@ -79,7 +79,9 @@ def files(i, revision=0, history=HISTORY - 1):
     out = {
         "Cargo.toml": '[package]\nname = "%s"\nversion = "1.0.0"\nedition = "2021"\n\n[dependencies]\n%s' % (
             service(i), "".join('%s = "1"\n' % service(d) for d in depends_on(i))),
-        "README.md": "# %s\n\nAn invented service that quotes and settles amounts.\n" % service(i),
+        # From the first decision on, the code names the decision too, on its last line.
+        "README.md": "# %s\n\nAn invented service that quotes and settles amounts.\n" % service(i) + (
+            "Rounding %s says how.\n" % codename(i) if i >= FIRST_DECISION else ""),
         "src/api.rs": (
             "//! Quotes and settlements of service %s.\n" % n
             + "".join("// Revision %d changed how amounts are quoted.\n" % r for r in range(1, revision + 1))

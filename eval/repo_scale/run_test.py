@@ -70,7 +70,7 @@ class Corpus(unittest.TestCase):
             self.assertIn((True, kind, state), states)
 
     def test_the_change_alters_the_answers_listed_by_hand_and_no_others(self):
-        self.assertEqual(len(corpus.AFFECTED), 21)
+        self.assertEqual(len(corpus.AFFECTED), 22)
         for size in corpus.SIZES:
             pins = self.pins + ["%040x" % i for i in range(8, size)]
             old, new = run.expected(size, pins, 0, pins[3]), run.expected(size, pins, 1, self.heads[1])
@@ -128,6 +128,47 @@ class Judging(unittest.TestCase):
 
     def test_every_anchor_of_every_decision_is_a_question_of_its_own(self):
         self.assertEqual(sum(q.startswith("text at") for q in self.right), 5 * 5)
+
+
+class Asking(unittest.TestCase):
+    """`Answers` on a stand-in server that gives the bodies of a search one after another."""
+
+    def answers(self, *bodies):
+        class Server:
+            left = list(bodies)
+
+            def call(self, tool, args):
+                return True, self.left.pop(0), 0
+
+        out = run.Answers.__new__(run.Answers)
+        out.server, out.given, out.raw = Server(), {}, []
+        return out
+
+    def page(self, i, more, **extra):
+        loc = run.place(i, "a" * 40, "src/api.rs", 1, 1, "settle")
+        return dict({"hits": [{"loc": loc, "scope": "code", "score": 1.0}], "more": more},
+                    **dict({"cursor": "c"} if more else {}, **extra))
+
+    def test_the_order_must_hold_across_pages(self):
+        args = run.EVERY_SETTLE
+        self.assertEqual(len(self.answers(self.page(1, True), self.page(2, False)).pages("search", args, "hits")), 2)
+        with self.assertRaisesRegex(RuntimeError, "all pages.*out of order"):
+            self.answers(self.page(2, True), self.page(1, False)).pages("search", args, "hits")
+
+    def test_a_search_that_left_something_out_fails(self):
+        for extra in ({"unindexed": {"notes": True}}, {"skipped": []}, {"partial": []}, {"match": "partial"}):
+            with self.assertRaises(RuntimeError):
+                self.answers(self.page(1, False, **extra)).pages("search", run.EVERY_SETTLE, "hits")
+
+    def test_a_repository_listed_twice_is_a_wrong_status(self):
+        right = run.expected(8, ["%040x" % i for i in range(8)], 0, "%040x" % 3)["status"]
+        body = {"vault": {k: right[k] for k in ("notes", "lines", "defects", "drifted")}, "server": {"role": "reader"},
+                "totals": {"repos": 8}, "repos": [{"repo": r, "indexed": c} for r, c in right["heads"]]}
+        answers = self.answers(body, dict(body, repos=[{"repo": corpus.repo_id(3), "indexed": "f" * 40}] + body["repos"]))
+        answers.status()
+        self.assertEqual(answers.given["status"], right)
+        answers.status()
+        self.assertNotEqual(answers.given["status"], right)
 
 
 class Timing(unittest.TestCase):
@@ -206,6 +247,18 @@ class Report(unittest.TestCase):
                 self.assertEqual((code, statuses), (1, ["failed", "not run", "failed"]))
                 self.assertIn("FAIL  (repositories failed: 8, 100; not run: 32)", output)
                 self.assertNotIn(temp, text)
+
+    def test_an_old_report_does_not_outlive_a_run_that_could_not_start(self):
+        with tempfile.TemporaryDirectory() as temp:
+            out = os.path.join(temp, "report.json")
+            with open(out, "w") as f:
+                f.write("an older report")
+            done = subprocess.run([sys.executable, run.__file__, "--keep", temp, "--out", out],
+                                  capture_output=True, text=True)
+            self.assertEqual(done.returncode, 1)
+            self.assertIn("--keep must name a new directory", done.stderr)
+            with open(out) as f:
+                self.assertEqual({p["status"] for p in json.load(f)["profiles"]}, {"not run"})
 
     def test_saving_touches_no_other_file(self):
         with tempfile.TemporaryDirectory() as temp:
