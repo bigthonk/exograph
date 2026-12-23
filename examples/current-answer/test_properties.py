@@ -1114,16 +1114,16 @@ class Properties(unittest.TestCase):
         twin = copy.copy(b)
         twin.note = "p.md"
         seal = with_text(Line("endorsed", "", "stated", "human", "2026-12-02", None, [twin], note="c.md"),
-                         "- [endorsed] fig [[p#^%s]] [[p.md#^%s]] #stated (2026-12-02)" % (b.id, b.id))
+                         "- [endorsed] fig [[paper#^%s]] [[p.md#^%s]] #stated (2026-12-02)" % (b.id, b.id))
         rest = [Line("fact", "fig %d" % n, "stated", "ai", "2026-12-01", None, [], note="c.md") for n in range(120)]
         for target, state in ((a.id, "unknown"), ("0" * 12, "current")):
             plain = with_text(Line("fact", "", "stated", "ai", "2026-12-01", None, [], note="p.md"), "- contradicts [[a#^%s]]" % target)
 
             class Three(Model):
-                titles = {"a.md": "same", "b.md": "same", "c.md": "same", "p.md": "p"}
+                titles = {"a.md": "same", "b.md": "same", "c.md": "same", "p.md": "paper"}
 
                 def observation(self, at, line):
-                    names = [{"type": "endorses", "target": name, "line_id": b.id, "resolved": True} for name in ("p", "p.md")]
+                    names = [{"type": "endorses", "target": name, "line_id": b.id, "resolved": True} for name in ("paper", "p.md")]
                     return {**super().observation(at, line), **({"pointers": names} if line is seal else {})}
             answer = ca.current_answer(Three([a, b, c, twin, plain, *rest, seal]), "apple", ON, project="same", waits=(), settle=0)
             self.assertEqual([(part["note"], part["answer"]["state"]) for part in answer["projects"]],
@@ -1250,6 +1250,7 @@ class Properties(unittest.TestCase):
                      {**plain, "superseded": also, "text": "- [", "cut": True}, {**plain, "superseded": part, "cut": True},
                      {**plain, "superseded": [{**part[-1], "by": [{**seal, "line_id": "0" * 12}]}], "cut": True},
                      {**plain, "lines": [{**full, "superseded_by": [seal], "cut": True}]},
+                     {**plain, "lines": [{**full, "author": {**full["author"], "kind": "human"}, "cut": True}]},
                      {"hits": [{**hit, "superseded_by": [seal]}]}, {"hits": [{**hit, "line": {**hit["line"], "provenance": None}}]},
                      {**plain, "lines": [{**full, "category": "reason"}]}, {**plain, "lines": [{**full, "superseded_by": [seal]}]},
                      {"edges": [{**edge, "name": "supersedes"}]}, {"edges": [{**edge, "name": "contradicts"}]},
@@ -1289,7 +1290,7 @@ class Properties(unittest.TestCase):
                            ({**plain, "superseded": [], "cut": True}, True),
                            # of a line of another note than it names, and of a line not known by the text but told of
                            ({**plain, "loc": model.read({"note": "m.md"})["loc"], "superseded": two[1:], "text": "", "cut": True}, False),
-                           ({**plain, "superseded": two[1:], "text": "", "cut": True, "lines": [{**second, "cut": True}]}, False),
+                           ({**plain, "superseded": two[1:], "text": "", "cut": True, "lines": [{**second, "superseded_by": [], "cut": True}]}, False),
                            ({"hits": [{**hits[0], **short, "line": {**first, **short}}]}, True),
                            ({**plain, "lines": [{**first, **short}]}, True)):
             reader = ca.Reader(type("Told", (), {"call": lambda self, tool, args: (True, told)})())
@@ -1311,6 +1312,70 @@ class Properties(unittest.TestCase):
             ca.Reader(type("Told", (), {"call": lambda self, tool, args: (True, {"edges": [edge], "cut": True})})(), one).ask("links", {})
             one.check_ends()
             self.assertEqual(one.full, full)
+
+    def test_a_line_too_long_for_an_answer_is_asked_for_once(self):
+        nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
+        noon = Line("supersedes", "pear", "stated", "ai", "2026-12-02", None, [nine], note="m.md")
+        asked = []
+
+        class Short(Model):
+            def call(self, tool, args):
+                asked.append(tool)
+                self.assertLess(len(asked), 100)
+                return super().call(tool, args)
+
+            def observation(self, at, line):
+                return {**super().observation(at, line), **({"cut": True} if line is noon else {})}
+        Short.assertLess = self.assertLess
+        self.assertEqual(ask([nine], "apple")["state"], "current")
+        self.assertEqual(ca.current_answer(Short([nine, noon]), "apple", ON, waits=(), settle=0)["reason"], "incomplete")
+
+    def test_what_is_told_of_a_copy_of_a_line_is_told_of_the_line(self):
+        """But not what is told of a row in a code fence that looks like it."""
+        nine = Line("fact", "apple nine", "stated", "ai", "2026-12-01", None, [])
+        noon = Line("supersedes", "pear", "stated", "ai", "2026-12-02", None, [nine], note="m.md")
+        model, by = Model([nine], [nine]), Model([nine, noon]).loc(noon)
+        body = model.read({"note": "n.md"})
+        for told, fine in ((body, True), ({**body, "superseded": [{"line": 2, "by": [by]}]}, False),
+                           ({**body, "superseded": [{"line": 2, "by": [by], "cut": True}]}, False)):
+            one = ca.Reader(model)
+            one.line(model.loc(nine))
+            ca.Reader(type("Told", (), {"call": lambda self, tool, args: (True, told)})(), one).ask("read", {})
+            one.whole(model.loc(nine))   # which says that neither is replaced
+            if fine:
+                one.check_ends()
+            else:
+                self.assertRaises(ca.Moved, one.check_ends)
+        model = Model([nine, noon])
+        fence = {**model.read({"note": "n.md"}), "text": "%s\n```\n%s\n```\n" % (nine.text, nine.text)}
+        one = ca.Reader(type("Fence", (), {"call": lambda self, tool, args: (True, fence)})())
+        one.ask("read", {})
+        one.client = model
+        one.read_all([model.loc(nine), model.loc(noon)])
+        one.check_ends()
+
+    def test_a_citation_told_of_with_another_file_is_not_sure(self):
+        model = Model([Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])])
+        loc = model.loc(model.lines[0])
+        edges = [{"name": "src", "from": loc, "to": {"vault": "org", "note": "sources/%s.md" % x, "checksum": "x"}} for x in "ab"]
+        for edge, fine in zip(edges, (True, False)):
+            one = ca.Reader(model)
+            one.line(loc).source_notes = [edges[0]["to"]]
+            ca.Reader(type("Told", (), {"call": lambda self, tool, args: (True, {"edges": [edge], "cut": True})})(), one).ask("links", {})
+            if fine:
+                one.check_ends()
+            else:
+                self.assertRaises(ca.Moved, one.check_ends)
+
+    def test_what_is_left_after_a_cut(self):
+        whole = {"a": "fact", "b": [{"c": "x"}, {"c": "yy"}], "d": {"kind": "ai"}, "e": None}
+        for some, can in ((whole, True), ({**whole, "a": "fa"}, False), ({**whole, "a": "fa", "cut": True}, True),
+                          ({**whole, "a": "fb", "cut": True}, False), ({**whole, "b": whole["b"][:1], "cut": True}, True),
+                          ({**whole, "b": whole["b"][:1]}, False), ({**whole, "b": whole["b"][1:], "cut": True}, False),
+                          ({**whole, "b": whole["b"] * 2, "cut": True}, False), ({**whole, "d": {"kind": "human"}, "cut": True}, False),
+                          ({**whole, "d": {"kind": "a"}, "cut": True}, False), ({**whole, "d": {"kind": "a", "cut": True}, "cut": True}, True),
+                          ({**whole, "e": "x", "cut": True}, False), ({"a": "fact", "cut": True}, False)):
+            self.assertEqual(ca.cut_from(some, whole), can, some)
 
     def test_two_readers_can_begin_at_two_copies_of_a_line(self):
         nine = Line("fact", "apple nine", "stated", "ai", "2026-12-01", None, [])
@@ -1370,6 +1435,8 @@ class Properties(unittest.TestCase):
                 reader = ca.Reader(Late())
                 path = name == "sources/a.md"   # which does not depend on the title
                 self.assertEqual((reader.named(name, [loc]), reader.full), (loc if want or path else None, not want and not path))
+            reader = ca.Reader(One())
+            self.assertEqual((reader.named("sources/a.md", [loc]), reader.full), (loc, False))
 
     def test_an_endorsement_that_is_not_utf8_confirms_nothing(self):
         guess = Line("fact", "apple", "inferred", "ai", "2026-12-01", None, [])

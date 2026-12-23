@@ -96,6 +96,11 @@ def write(path, rows):
     path.write_text("\n".join(rows) + "\n", encoding="utf-8")
 
 
+def rows(word):
+    """A line that holds and one that is over."""
+    return ["- [fact] %s #stated (2026-12-01)" % word, "- [fact] %s, over @effective[2026-11-01,2026-11-02) #stated" % word]
+
+
 def fill(notes):
     """In a source every line is searched, and in another note only the observations are."""
     for name, _, others in halves():
@@ -104,8 +109,7 @@ def fill(notes):
         write(notes / "sources" / ("group%d.md" % n), [c for same in some for c in same])
     for n, same in words():
         for at, word in enumerate(same):
-            write(notes / "words" / str(n) / ("%d-%d.md" % (n, at)), [
-                "- [fact] %s #stated (2026-12-01)" % word, "- [fact] %s, over @effective[2026-11-01,2026-11-02) #stated" % word])
+            write(notes / "words" / str(n) / ("%d-%d.md" % (n, at)), rows(word))
 
 
 def check_groups(live):
@@ -140,9 +144,9 @@ def check_words(live, some):
         for word in same:
             reader = Reader(live)
             ever, that_day = reader.find(word, {"path": "words/%d" % n}, DAY)
-            for hits, rows in ((ever, [1, 2]), (that_day, [1])):   # one of the two is over by then
+            for hits, ats in ((ever, [1, 2]), (that_day, [1])):   # one of the two is over by then
                 found = sorted((hit["loc"]["note"], *hit["loc"]["lines"]) for hit in hits if "matched" not in hit)
-                want = sorted(("words/%d/%d-%d.md" % (n, n, at), row, row) for at in range(len(same)) for row in rows)
+                want = sorted(("words/%d/%d-%d.md" % (n, n, at), row, row) for at in range(len(same)) for row in ats)
                 if found != want or reader.full or not all(reader.matches(hit, [word]) for hit in hits):
                     sys.exit("letters_replay: %s among %s: found %s" % (ascii(word), ascii(same), found))
             asked += 1
@@ -150,13 +154,18 @@ def check_words(live, some):
 
 
 def check_answers(live):
-    """For some groups of letters, the whole answer: all lines with any of them are in dispute."""
+    """For some groups of letters, the state and every line of the answer: all with any of them are
+    in dispute, and all that are over are listed so."""
     for letter in "\u00b5\u017f\u03c2\u10d0\u13a0":
         same = {"q%sq" % c for c in next(same for same in spelled() if letter in same)}
-        want = sorted("words/%d/%d-%d.md" % (n, n, at) for n, some in words() for at, word in enumerate(some) if word in same)
+        found = [("words/%d/%d-%d.md" % (n, n, at), word) for n, some in words() for at, word in enumerate(some) if word in same]
+        want = {name: sorted((note, at, rows(word)[at - 1]) for note, word in found)
+                for name, at in (("current", 1), ("previous", 2))}
         for word in sorted(same):
             answer = current_answer(live, word, DAY, waits=(), settle=0)
-            if answer["state"] != "disputed" or sorted(line["note"] for line in answer["current"]) != want:
+            shown = {name: sorted((x["note"], x["line"], x["quote"]) for x in answer[name])
+                     for name in ("current", "previous", "upcoming", "unconfirmed", "undated") if answer[name]}
+            if answer["state"] != "disputed" or shown != want:
                 sys.exit("letters_replay: %s: %.300s" % (ascii(word), answer))
     return 0
 

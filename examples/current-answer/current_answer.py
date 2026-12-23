@@ -283,6 +283,18 @@ def cut(part):
     return '"cut": true' in json.dumps(part)
 
 
+def cut_from(some, whole, short=False):
+    """Whether `some` can be `whole` after cuts: strings and lists lose their end, and the object
+    that held them, here `short`, says so."""
+    if isinstance(some, dict) and isinstance(whole, dict):
+        names = set(some) - {"cut"}
+        return names == set(whole) - {"cut"} and all(cut_from(some[x], whole[x], some.get("cut")) for x in names)
+    if isinstance(some, (list, tuple)) and isinstance(whole, (list, tuple)):
+        return (len(some) == len(whole) or bool(short) and len(some) < len(whole)) and all(
+            cut_from(a, b, short) for a, b in zip(some, whole))
+    return some == whole or bool(short) and isinstance(some, str) and isinstance(whole, str) and whole.startswith(some)
+
+
 def each_once(locs):
     """`locs` without repeats: links name the ends of a line written twice more than once."""
     first = {}
@@ -382,6 +394,7 @@ class Reader:
     def __init__(self, client, beside=None):
         self.client = client
         self.lines = {}
+        self.too_long = set()
         self.titles = {}
         self.known_as = {}
         self.words_in_titles = {}
@@ -422,17 +435,15 @@ class Reader:
         self.texts.setdefault(note_of(loc), {}).update((row, loc) for row in rows if "#^" in row)
         for line in body.get("superseded") or []:
             self.tell_replaced(loc, line["line"], line["by"], not cut(line))
-        listed = {line["line"] for line in body.get("superseded") or []}
-        for at, row in enumerate(rows[:-1] if cut(body) else rows, (loc.get("lines") or [1])[0]):
+        listed, short = {line["line"] for line in body.get("superseded") or []}, cut(body)
+        for at, row in enumerate(rows[:-1] if short else rows, (loc.get("lines") or [1])[0]):
             if re.match(MARKER, row):
                 self.ids[note_of(loc), at] = key_of({**loc, "line_id": line_id(row)})
-                if at not in listed and not cut(body):
+                if at not in listed and not short:
                     self.tell_replaced(loc, at, [], True)
 
     def tell_replaced(self, loc, at, by, whole):
         """The line `at` of a note is replaced by these, and if that is the `whole` list by no other."""
-        if "line_id" in loc:
-            self.ids[note_of(loc), at] = key_of(loc)
         self.replaced[note_of(loc), at, frozenset(map(key_of, by or [])), whole] = True
 
     def call(self, tool, args):
@@ -521,7 +532,7 @@ class Reader:
         key = key_of(loc)
         if key in self.lines:
             return self.lines[key]
-        if len(self.lines) >= MAX_LINES:
+        if len(self.lines) >= MAX_LINES or key in self.too_long:
             self.full = True
             return None
         target = {"vault": loc["vault"], "note": loc["note"]}
@@ -532,6 +543,7 @@ class Reader:
         quote = body["text"].removesuffix("\n").removesuffix("\r")
         found = [o for o in body.get("lines") or [] if key_of(o["loc"]) == key]
         if len(found) == 1 and cut(found):   # more of it than fits in an answer
+            self.too_long.add(key)
             self.full = True
             return None
         if (body.get("cut") or body["truncated"] or len(found) != 1
@@ -648,7 +660,7 @@ class Reader:
         self.full |= any(key in self.by_text for key in self.lines)
         for o in self.observed.values():
             line = self.lines.get(key_of(o["loc"]))
-            if line and not cut(o) and said(o) != said(line.obs):
+            if line and not cut_from(said(o), said(line.obs), o.get("cut")):
                 raise Moved(line.key)
         self.check_replaced()
         ends = {(name, line.key): (set(map(key_of, to)), set(map(key_of, back))) for line in self.lines.values()
@@ -658,32 +670,34 @@ class Reader:
         for edge in self.links.values():
             name, one, by = edge["name"], key_of(edge["from"]), edge.get("by") or {}
             other = key_of(edge["to"]) if "line_id" in edge["to"] else None
+            if name == "src" and one in self.lines and len(each_once(self.lines[one].source_notes + [edge["to"]])) > len(
+                    self.lines[one].source_notes):
+                raise Moved(one)
             if ((name, one) in ends and other and other not in ends[name, one][0]
                     or (name, other) in ends and one not in ends[name, other][1]
                     or one in self.lines and by != {k: self.lines[one].obs["author"][k] for k in by}):
                 raise Moved(one)
 
     def check_replaced(self):
-        """What replaces a line must be one thing in every answer: said of the line, by its place,
-        and of the lines that replace it."""
-        told = {}
+        """What replaces a line must be one thing in every answer: said of any place where the line
+        is written, and of the lines that replace it."""
+        told, places = {}, {(note_of(loc), at): key for (key, at), loc in self.seen.items()}
         for note, at, by, whole in self.replaced:
-            told.setdefault((note, at), []).append((by, whole))
-        for line in self.lines.values():
-            now = set(map(key_of, line.replaced_by))
-            for by, whole in told.get((note_of(line.obs["loc"]), line.obs["loc"]["lines"][0]), []):
-                if by != now if whole else not by <= now:
-                    raise Moved(line.key)
-        for edge in self.links.values():
-            if edge["name"] == "supersedes" and "lines" in edge["to"]:
-                for by, whole in told.get((note_of(edge["to"]), edge["to"]["lines"][0]), []):
-                    if whole and key_of(edge["from"]) not in by:
-                        raise Moved(key_of(edge["from"]))
-        for (note, at), lists in told.items():
-            for line in filter(None, (self.lines.get(x) for by, _ in lists for x in by)):
-                key = self.ids.get((note, at))   # not known if the text was cut short before it
+            key = places.get((note, at))
+            if by and not key:   # what looks like a line can be in a code fence, but not if it is replaced
+                key = self.ids.get((note, at))   # not known either if the text was cut short before it
+            if key:
+                told.setdefault(key, []).append((by, whole))
+            for line in filter(None, map(self.lines.get, by)):
                 if not any(key_of(x) == key if key else note_of(x) == note for x in line.replaces):
                     raise Moved(line.key)
+        for key, line in self.lines.items():
+            if any(not by <= set(map(key_of, line.replaced_by)) for by, _ in told.get(key, [])):
+                raise Moved(key)   # one that is missing from a whole list is among the links
+        for edge in self.links.values():
+            if edge["name"] == "supersedes" and "line_id" in edge["to"]:
+                if any(whole and key_of(edge["from"]) not in by for by, whole in told.get(key_of(edge["to"]), [])):
+                    raise Moved(key_of(edge["from"]))
 
     def read_all(self, locs):
         return [line for line in map(self.line, locs) if line]
@@ -717,9 +731,12 @@ class Reader:
         """Whether a link can mean this note by `name`: its path, title or file name. None if
         its title is not settled."""
         target = name.strip(SPACE).removeprefix("./").removeprefix("/")
-        path, title = loc["note"].removesuffix(".md"), self.written_title(loc)
+        path = loc["note"].removesuffix(".md")
         before = target.split("#")[0].strip(SPACE) if "#" in target else ""   # a link can go on to a heading
-        if {target, before or target} & {loc["note"], path, path.rsplit("/", 1)[-1], title}:
+        if {target, before or target} & {loc["note"], path, path.rsplit("/", 1)[-1]}:
+            return True   # whatever its title
+        title = self.written_title(loc)
+        if title in (target, before or target):
             return True
         return None if title is None else False
 
