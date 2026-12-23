@@ -208,8 +208,9 @@ contract 7.4 says what happens to a call that takes longer.
 ## Writing as a person
 
 These examples use the root and the person of [Teams and access](#teams-and-access-by-hand).
-With the memory that `exograph init` made, leave out `--root myroot` and write your own name,
-the one `init` printed, for `alice`.
+With a memory that `exograph init` made, write your own name for `alice` and that memory's
+folder for `myroot`: `init` printed both. In the default folder, `~/exograph`, you can leave
+`--root` out.
 
 A person writes as an assistant does, through `note_append`, and the server stamps the
 line `(by:alice@8f5c015b 2026-12-11)`, with the day's date. With no `vault`, the line
@@ -235,8 +236,8 @@ lines.
 
 ## Bringing existing notes in
 
-As above, for the memory that `exograph init` made, use `~/exograph` for `myroot` and your own
-name for `alice`.
+As above, for a memory that `exograph init` made, use the folder and the name it printed for
+`myroot` and `alice`. The default folder is `~/exograph`.
 
 There is no import command. What works today is to copy a folder of Markdown into
 `sources/` of a vault and run a sync:
