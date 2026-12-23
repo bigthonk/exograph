@@ -306,9 +306,10 @@ whenever sessions are looked at). A session belongs to the credential that opene
 Stopping (`Hosted::shutdown`): new requests get the `503`; standing streams end;
 requests in flight are waited for up to 35 s (`CALLS_GRACE`), after the reference's line
 `waiting up to 35 seconds for N running tool call(s) to finish`; then `Stopper::stop`. A
-tool call answered with an event stream is in flight until its answer is written.
-Any other request is waited for only while it is handled, and is not in the line's
-count: the reference does not wait for those at all. A request that got past the first
+request answered with an event stream (a tool call, or any other of a session but the
+one that opens it) is in flight until its answer is written, any other only while it is
+handled. The line counts the tool calls, the only requests the reference waits for, and
+`N tool call(s) still running` is logged when the 35 s did not do. A request that got past the first
 check just before the stop but was not counted yet gets the `503` too.
 
 ## Agreement with the reference

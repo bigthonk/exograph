@@ -439,8 +439,9 @@ pub fn serve_http<S: ToolSource, L: Log, D: Shutdown>(
     shutdown: D,
 ) -> Result<()> {
     let mut shutdown = shutdown;
-    let server = HttpServer::bind(root_dir, config, addr, allow_remote, allowed, source, log)?;
+    // First, as the reference does: from here on a stop is a clean one.
     shutdown.listen()?;
+    let server = HttpServer::bind(root_dir, config, addr, allow_remote, allowed, source, log)?;
     server.run(shutdown);
     Ok(())
 }

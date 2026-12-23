@@ -116,8 +116,8 @@ has indexed it is not, and the tools crate answers `status` itself through the s
   }
   ```
 
-  `serve_http` calls `listen` once, right after the server is bound; no other command
-  does, so a signal ends them on the spot. `HttpServer::run`
+  `serve_http` calls `listen` once, before anything else; no other command does, so a
+  signal ends them on the spot. `HttpServer::run`
   gives `wait` a thread; when it returns a name, the line `<name>: stopping` is logged
   and `Hosted::shutdown` runs (refuse new requests, wait up to 35 s for calls in flight,
   with a line that says so, end the accept loop), then `serve` returns and the exit code
@@ -273,9 +273,11 @@ the four that differ are differences 1, 3 and 8 below (three `serve` lines and o
 12. `write_replacing` removes its temporary file also when writing it failed.
 13. **While an HTTP server stops** (cargo's build), a new connection is answered `503`,
     where the reference has closed its listener and the connection is refused; a write
-    that has not begun when the 35 seconds are over is not stopped from beginning, and
-    one under way is not waited for longer; and no last vault commit is made
-    (difference 10). The answer of the last call is written before the exit, where the
+    that has not begun when the 35 seconds are over is not stopped from beginning (so the
+    line `N tool call(s) still running` lacks the reference's words about it), and one
+    under way is not waited for longer; and no last vault commit is made (difference
+    10). A call whose body is read but which is not counted yet when the stop begins is
+    refused with `503`, where the reference counts it and runs it. The answer of the last call is written before the exit, where the
     reference can exit as soon as the call is over.
 
 ## std APIs

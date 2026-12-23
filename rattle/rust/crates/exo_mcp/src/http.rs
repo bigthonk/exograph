@@ -196,7 +196,7 @@ struct Passing {
 }
 
 /// One request in flight, from when it is handled; gives its place back when dropped.
-/// The stream of a tool call holds it until its end is written.
+/// The stream that answers a request holds it until its end is written.
 struct InFlight {
     gate: Arc<Gate>,
     is_call: bool,
@@ -633,15 +633,24 @@ impl<H: Host> Hosted<H> {
     /// Stops as the reference does: refuse new requests, wait for the calls in flight
     /// for [`CALLS_GRACE`], then end the accept loop. True when every call finished.
     pub fn shutdown(&self, stopper: &exo_http::Stopper) -> bool {
+        self.shutdown_within(stopper, CALLS_GRACE)
+    }
+
+    /// [`Hosted::shutdown`] with another grace.
+    pub fn shutdown_within(&self, stopper: &exo_http::Stopper, grace: Duration) -> bool {
         self.begin_stop();
         let running = lock(&self.gate.passing).calls;
         if running > 0 {
             self.host.log(&format!(
                 "waiting up to {} seconds for {running} running tool call(s) to finish",
-                CALLS_GRACE.as_secs()
+                grace.as_secs()
             ));
         }
-        let finished = self.wait_idle(CALLS_GRACE);
+        let finished = self.wait_idle(grace);
+        let left = lock(&self.gate.passing).calls;
+        if left > 0 {
+            self.host.log(&format!("{left} tool call(s) still running"));
+        }
         stopper.stop();
         finished
     }

@@ -666,6 +666,33 @@ fn a_stop_waits_for_the_answers_and_lets_no_request_in_behind_it() {
     assert_eq!(call.next(Duration::ZERO), Next::End);
     drop(call);
     assert!(stopping.join().unwrap());
+    assert!(!fixture.logged().iter().any(|line| line.ends_with("still running")), "{:?}", fixture.logged());
+}
+
+/// A call that outlasts the grace is left behind with a line that says so. Another
+/// request is waited for too, but no line calls it a tool call.
+#[test]
+fn a_stop_leaves_a_call_that_outlasts_the_grace() {
+    for (method, said) in [
+        ("tools/call", &["waiting up to 0 seconds for 1 running tool call(s) to finish", "1 tool call(s) still running"][..]),
+        ("tools/list", &[][..]),
+    ] {
+        let fixture = fixture();
+        let session = fixture.open();
+        let auth = fixture.auth();
+        let headers = [("Authorization", auth.as_str()), ACCEPT, JSON, ("Mcp-Session-Id", session.as_str())];
+        let body = format!(r#"{{"jsonrpc":"2.0","id":2,"method":"{method}","params":{{"name":"status","arguments":{{}}}}}}"#);
+        let bytes = request_bytes("POST", "/mcp", &headers, body.as_bytes());
+        let (request, _) = exo_http::parse::parse_request(&bytes, Limits::standard(), usize::MAX).unwrap().unwrap();
+        let Admission::Accept { ticket, .. } = fixture.hosted.admit(&request.head, peer()) else { panic!("{method}") };
+        // The response is held, not read: its answer is never written.
+        let held = fixture.hosted.handle(ticket, request, peer());
+        assert_eq!(held.status, 200, "{method}");
+        let server = exo_http::Server::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        assert!(!fixture.hosted.shutdown_within(&server.stopper(), Duration::from_millis(20)), "{method}");
+        assert_eq!(fixture.logged(), said, "{method}");
+        drop(held);
+    }
 }
 
 // ---------------------------------------------------------------------------

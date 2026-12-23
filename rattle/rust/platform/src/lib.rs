@@ -64,10 +64,18 @@ impl Shutdown for StopSignals {
 
     fn wait(&mut self) -> Option<String> {
         let signals = self.signals.as_mut()?;
-        match signals.forever().next() {
-            Some(SIGINT) => Some("SIGINT".to_string()),
-            Some(_) => Some("SIGTERM".to_string()),
-            None => None,
+        loop {
+            // SIGTERM is named when both have arrived, as the reference does.
+            let mut arrived = None;
+            for signal in signals.wait() {
+                if signal == SIGTERM {
+                    return Some("SIGTERM".to_string());
+                }
+                arrived = Some("SIGINT".to_string());
+            }
+            if arrived.is_some() {
+                return arrived;
+            }
         }
     }
 }
@@ -119,5 +127,9 @@ mod tests {
             signal_hook::low_level::raise(signal).unwrap();
             assert_eq!(stop.wait(), Some(name.to_string()));
         }
+        for signal in [SIGINT, SIGTERM] {
+            signal_hook::low_level::raise(signal).unwrap();
+        }
+        assert_eq!(stop.wait(), Some("SIGTERM".to_string()));
     }
 }
