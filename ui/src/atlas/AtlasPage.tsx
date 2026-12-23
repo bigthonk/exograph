@@ -434,7 +434,8 @@ function LiveAtlas() {
   // dialog takes it first.
   const { overlayOpen } = useKeyboard();
   const escape = useRef<() => boolean>(() => false);
-  useEffect(() => {
+  // Before the screen shows the change: the next Escape acts on what is shown.
+  useLayoutEffect(() => {
     escape.current = () => {
       if (selectedKey && loc.line !== null) {
         const panel = document.activeElement?.closest('aside[aria-labelledby="atlas-note-title"]');

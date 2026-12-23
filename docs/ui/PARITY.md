@@ -15,6 +15,10 @@ npm run parity -- --binary "$(command -v exograph)"  # an installed build of the
 npm run parity -- --original                        # the original, built here from HEAD
 ```
 
+It needs Git, Node and npm, Python 3 (the Resume journey), and Cargo with the toolchain of
+`rust-toolchain.toml`, also for a binary that is already installed: the process scenarios
+are built here.
+
 The original is the reference on x86-64 Linux with glibc only; on another platform its run
 ends as an unknown target.
 

@@ -94,15 +94,19 @@ const opts = options();
  * no commit: a source, an asset, a setting, a note of a fixture.
  */
 const TAKEN = ['.cargo', 'src', 'tests', 'ui', 'eval', 'examples'];
-/** What the tools themselves leave there, by its path. */
-const LEFT = /^(ui\/(node_modules|dist|coverage)\/|ui\/.*\.tsbuildinfo$|(.*\/)?__pycache__\/)/;
+/** What the tools themselves leave there, where neither a build nor a journey takes it in. */
+const LEFT = [
+  /^ui\/(node_modules|dist|coverage)\//,
+  // Beside a script, and not in the folders below it, of which some are fixtures.
+  /^(eval|examples|tests)\/([^/]+\/)?__pycache__\//,
+];
 /** What differs from HEAD in this checkout, by git's marks; empty when nothing does. */
 const differences = () => {
   const status = ['status', '--porcelain', '--untracked-files=all'];
   // Git's own exclusions (`:!`) do not hold for a whole folder it ignores.
   const ignored = git([...status, '-z', '--ignored=matching', '--', ...TAKEN])
     .split('\0')
-    .filter((l) => l.startsWith('!! ') && !LEFT.test(l.slice(3)));
+    .filter((l) => l.startsWith('!! ') && !LEFT.some((left) => left.test(l.slice(3))));
   // `status` says nothing of a file marked `assume-unchanged` or `skip-worktree`.
   const marked = git(['ls-files', '-v'])
     .split('\n')

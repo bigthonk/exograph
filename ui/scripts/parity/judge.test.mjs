@@ -793,6 +793,8 @@ describe('npm run parity', () => {
       join('ui', 'public', 'extra.svg'),
       join('ui', 'vite.config.js'),
       join('examples', 'resume', 'fixture', 'scratch-a', 'note.md'),
+      join('ui', 'public', '__pycache__', 'icons.pyc'),
+      join('examples', 'resume', 'fixture', '__pycache__', 'a.pyc'),
     ]) {
       mkdirSync(dirname(join(repo, name)), { recursive: true });
       writeFileSync(join(repo, name), 'x');
@@ -802,6 +804,8 @@ describe('npm run parity', () => {
       rmSync(join(repo, name));
       // With the folder that git ignores as a whole.
       rmSync(join(repo, 'examples'), { recursive: true, force: true });
+      rmSync(join(repo, 'ui', 'public'), { recursive: true });
+      mkdirSync(join(repo, 'ui', 'public'));
     }
     // What the tools leave is no change: this gets as far as the UI's build.
     for (const left of ['ui/dist', 'ui/node_modules/x', 'eval/handoff/__pycache__']) {
