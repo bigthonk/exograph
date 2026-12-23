@@ -44,9 +44,16 @@ for archive in *.tar.gz; do
     esac
     # What install.sh and the formula take from it, each a file with something in it.
     stem=${archive%.tar.gz}
-    tar -xzf "$archive" -C "$tmp" || { echo "$0: $archive is damaged" >&2; exit 1; }
+    # gzip -t too: macOS's tar also unpacks what is not compressed at all.
+    rm -rf "$tmp/one"
+    mkdir "$tmp/one"
+    { gzip -t "$archive" && tar -xzf "$archive" -C "$tmp/one"; } || {
+        echo "$0: $archive is damaged" >&2
+        exit 1
+    }
     for file in exograph THIRD-PARTY-LICENSES.txt LICENSE; do
-        { [ -f "$tmp/$stem/$file" ] && [ -s "$tmp/$stem/$file" ]; } || {
+        path="$tmp/one/$stem/$file"
+        { [ -f "$path" ] && [ ! -L "$path" ] && [ -s "$path" ]; } || {
             echo "$0: $archive holds no file $stem/$file" >&2
             exit 1
         }

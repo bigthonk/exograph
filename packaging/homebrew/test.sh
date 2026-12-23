@@ -40,10 +40,13 @@ cleanup() {
     trap - EXIT
     # Homebrew knows which tap an exograph is from: one that is only half installed is
     # taken off, and another run's is left.
-    if [ -n "$tapped" ] && brew list --formula --full-name | grep -qx "$tap/exograph"; then
-        brew uninstall --force "$tap/exograph" || status=1
+    if [ -n "$tapped" ]; then
+        have=$(brew list --formula --full-name) || status=1
+        if printf '%s\n' "$have" | grep -qx "$tap/exograph"; then
+            brew uninstall --force "$tap/exograph" || status=1
+        fi
+        brew untap --force "$tap" || status=1
     fi
-    if [ -n "$tapped" ]; then brew untap --force "$tap" || status=1; fi
     rm -rf "$tmp"
     exit "$status"
 }
