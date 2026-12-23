@@ -75,6 +75,11 @@ def checksum(text):
     return "sha256:" + hashlib.sha256(text.encode()).hexdigest()
 
 
+def id_of_line(line):
+    """Contract 4.4, for a line that starts with its `- ` marker."""
+    return hashlib.sha256(line.removeprefix("- ").rstrip().encode()).hexdigest()[:12]
+
+
 # ---- the fixture ----
 
 def git(directory, *args):
@@ -130,6 +135,8 @@ def seed(binary, work):
         "frost": note["org/sources/frost.md"],
         "pool": note["person/alice/pool.md"],
         "hose": note["org/hose.md"],
+        "hose line": {"vault": "org", "note": "hose.md", "checksum": checksum(hose),
+                      "lines": [3, 3], "line_id": id_of_line(hose.splitlines()[2])},
         "sheds": {note["org/shed.md"], note["person/alice/shed.md"]},
         "commit": f"code://{REPO}@{commit}",
         "symbol": f"{code}#water_beds@{commit}",
@@ -302,19 +309,19 @@ def check_log(root, answer, private, label):
 def far_ends(server, start, kind, name=None):
     """The far ends of the edges of one kind out of the line at `start`, every page and
     every edge checked."""
-    args = {"vault": start["vault"], "note": start["note"], "direction": "out",
-            "kind": [kind], "limit": 200}
-    if "line_id" in start:
-        args["line_id"] = start["line_id"]
-    keys = []
+    args = {"vault": start["vault"], "note": start["note"], "line_id": start["line_id"],
+            "direction": "out", "kind": [kind], "limit": 200}
+    keys, cursors = [], set()
     while True:
         page = ask(server, "links", args)
         for edge in page["edges"]:
             expect((edge["kind"], edge.get("name")), (kind, name), "the kind of an edge")
-            expect({k: edge["from"].get(k) for k in start}, start, "where an edge starts")
+            expect((edge["from"], "by" in edge), (start, True), "where an edge starts, and by whom")
             keys.append(loc_key(edge["to"]))
         if not page["more"]:
             return keys
+        expect(page["cursor"] in cursors or len(cursors) == 100, False, "a list without end")
+        cursors.add(page["cursor"])
         args["cursor"] = page["cursor"]
 
 
@@ -399,9 +406,8 @@ def fresh_session(binary, root, at, first, second):
                 "lines": [number, number], "line_id": line_id}
         expect(set(far_ends(session, line, "evidence")), served_keys(first["served"]),
                "evidence edges of the first line")
-        hose = {"vault": "org", "note": "hose.md", "checksum": at["hose"].split(" ")[1],
-                "lines": [3, 3]}
-        expect(far_ends(session, hose, "anchor"), [at["limit"]], "anchor edges of hose.md")
+        expect(far_ends(session, at["hose line"], "anchor"), [at["limit"]],
+               "anchor edges of hose.md")
         fresh = write(session, "morning.md", "Start with the far bed.", "Garden walk")
         check_served(fresh, {note_key("org/watering.md", second["checksum"]), at["hose"]},
                      {"links": 2}, "fresh session")
