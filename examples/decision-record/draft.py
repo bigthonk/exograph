@@ -88,7 +88,7 @@ def in_own_words(text, quote):
 
 
 NOT_TEXT = re.compile(r"\[\[[^\]]*#\^|#(?:stated|inferred|hunch)\b|\(by:|src:\[\[|\(unsourced - |[\r\n]"
-                      r"|^@effective|\([0-9]{4}(?:-[0-9]{2}){0,2}\)\s*$")
+                      r"|@effective|\([0-9]{4}(?:-[0-9]{2}){0,2}\)\s*$")     # @effective anywhere: the server refuses it so
 DATE = re.compile(r"[0-9]{4}(-[0-9]{2}(-[0-9]{2})?)?")     # the tool's schema: matched whole, ASCII digits
 
 
@@ -577,7 +577,11 @@ class Check:
 
     def words(self, item, title):
         key, text = item["key"], item["text"]
-        if not text or NOT_TEXT.search(text) or UNSAFE.search(item["raw"].strip()):
+        if text and "@effective" in text:
+            self.problem(key, "the text holds @effective, which the server takes from the fields of a call and from no text",
+                         "Give a period with \"effective_from\" and \"effective_to\". The server refuses the word in a "
+                         "text wherever it stands, so say it another way there.")
+        elif not text or NOT_TEXT.search(text) or UNSAFE.search(item["raw"].strip()):
             self.problem(key, "the text must be one line, without pointers, labels, stamps, citations or a closing date",
                          "Name other lines with \"line\" and \"about\", sources with \"sources\" and the day with "
                          "\"date\": the tool writes the pointers and the server the rest.")
@@ -847,7 +851,7 @@ def render(checked, memory=None):
         for p in checked["problems"]:
             out += ["  %s: %s" % (p["part"], p["problem"]), "      %s" % p["fix"]]
         if checked["stale"]:
-            out += ["", "In the note already, resting on what is no longer there:"]
+            out += ["", "In the note already, citing what is gone or names no one place:"]
             out += ["  " + line for line in checked["stale"]]
         return "\n".join(out)
     out.append("%s %s, %s" % (checked["vault"], checked["note"], "a new note titled %r" % checked["title"]
@@ -894,7 +898,7 @@ def render(checked, memory=None):
         out += ["Of these, new in this draft, which --write therefore refuses: %s" % "; ".join(checked["unverified"]),
                 "Cite the numbered message that says it, which can be looked up."]
     if checked["stale"]:
-        out += ["", "In the note already, resting on what is no longer there. Nothing here rewrites these lines:"]
+        out += ["", "In the note already, citing what is gone or names no one place. Nothing here rewrites these lines:"]
         out += ["  " + line for line in checked["stale"]]
     return "\n".join(out)
 

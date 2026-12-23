@@ -219,7 +219,7 @@ for a period of its own (`@effective`) has `effective_from` and, if the period e
 | A line taken on someone's word (the unsourced marker) and labelled `inferred` or `hunch` | the preview only. The server takes the marker with any label |
 | Where a line was said, in more than 500 characters or with round or square brackets; control, invisible and text-direction characters in a text | the server, and the preview before it |
 | An anchor that does not resolve, or names part of a commit id | the preview only, by asking `read` |
-| Text of more than 2,000 characters with its pointers, a label, stamp, citation or closing date in the text | the server, and the preview before it |
+| Text of more than 2,000 characters with its pointers; a label, stamp, citation or closing date in the text; the word `@effective` anywhere in it | the server, and the preview before it |
 | A line of more than 65,536 bytes | the server, and the preview before it, counting the bytes as the server writes them, stamp included |
 | `"line"` that is not an id; one line named by two parts of a draft; two parts that would be the same line to the letter; a second question for a decision that has one | the preview only. Each would be written, and leave a record that cannot be handed back as a draft |
 | A path that is no file and is the title of another note | the preview only. `read` and `note_append` take a title where no path fits |

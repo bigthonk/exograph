@@ -387,12 +387,13 @@ class Works(unittest.TestCase):
         run.run(BINARY, lambda *text: said.append(" ".join(map(str, text))), ("scenario",))
         out = "\n".join(said)
         heading, wrote = out.index("== Alice gives the reason, and it writes =="), out.index("wrote 9 lines to")
-        key = run.load("expected.json")["scenario"]["shown"]["preview with the reason"]
+        key = [" ".join(line.split()) for line in run.load("expected.json")["scenario"]["shown"]["preview with the reason"]]
         shown = [" ".join(line.split()) for line in out[heading:wrote].splitlines()]
-        for line in key:
-            if "^" not in line:     # a line with an id is compared in the run, where the ids are worked out
-                self.assertIn(" ".join(line.split()), shown)
-        self.assertIn("the user's own words, given to this tool directly", shown)
+        # The note is new, so the preview names no id of a line that is there: the key's lines are the lines shown.
+        start = shown.index(key[0])
+        self.assertEqual(shown[start:start + len(key)], key)
+        self.assertIn("- [reason] Thursday is the first day the support lead is back [[Juniper launch#^<id of decision>]] "
+                      "#stated (by:codex) (unsourced - owner fiat, call with Alice, 2026-12-02) (2026-12-02)", key)
 
     def test_the_answer_key_is_used(self):
         """A run compared with another key must fail on exactly what was changed."""
@@ -1030,6 +1031,22 @@ class Edits(unittest.TestCase):
             shown = record.render(record.read_note(client, *NOTE))
             self.assertLess(shown.index("Juniper goes out on Wednesday"), shown.index("The gateway certificates renew"))
 
+    def test_a_text_that_holds_the_word_for_a_period_is_refused_as_the_server_refuses_it(self):
+        """The server takes no text with @effective in it, wherever it stands and whatever
+        follows. The preview says so first, so the guard never meets such a line."""
+        with written() as where, run.session(BINARY, where, SECOND, may_write=True) as client:
+            for text in ("Notify release@effective.example", "Hold it @effective:2027-01-01 for now", "@effective at the start"):
+                a_draft = record.as_draft(record.read_note(client, *NOTE))
+                a_draft["next"].append({"text": text, "sources": [{"title": "Juniper sync 2026-12-01", "at": "m5"}]})
+                problem, = draft.check(client, a_draft)["problems"]
+                self.assertEqual((problem["part"], problem["problem"]), (
+                    "next-2", "the text holds @effective, which the server takes from the fields of a call and from no text"))
+                ok, body = client.call("note_append", vault=NOTE[0], note=NOTE[1], observations=[{
+                    "category": "next", "provenance": "stated", "text": text,
+                    "sources": [{"title": "Juniper sync 2026-12-01", "at": "m5"}]}])
+                self.assertEqual((ok, body["error"]["code"]), (False, "invalid_line"), body)
+                self.assertIn("@effective", body["error"]["message"])
+
     def test_days_that_are_no_days_are_refused_before_anything_is_written(self):
         with written() as where, run.session(BINARY, where, SECOND, may_write=True) as client:
             edited = record.as_draft(record.read_note(client, *NOTE))
@@ -1069,7 +1086,7 @@ class Edits(unittest.TestCase):
                     ("reason-2", "%s says it is stated, and is not borne out: Juniper sync 2026-12-01 m4 is no message to look up"
                      % reason["line"])])
                 shown = draft.render(checked)
-                self.assertIn("In the note already, resting on what is no longer there:\n", shown)
+                self.assertIn("In the note already, citing what is gone or names no one place:\n", shown)
                 for key in ("option-2", "reason-2"):
                     self.assertRegex(shown, "  %s: line \\d+ cites Juniper sync 2026-12-01 m4, a message Juniper sync 2026-12-01 "
                                             "does not have" % key)
@@ -1150,10 +1167,16 @@ class Edits(unittest.TestCase):
 
     def test_a_reason_said_again_holds_for_the_same_period(self):
         """A reason that holds for a period of its own is corrected by the user. The words
-        change; the period is the first reason's, with or without an end."""
-        for period, mark in ((("2027-01-01", "2027-03-01"), "@effective[2027-01-01,2027-03-01)"),
-                             (("2027-01-01", None), "@effective:2027-01-01")):
-            with written() as where, run.session(BINARY, where, FIRST, may_write=True) as client:
+        change; the period is the first reason's, with or without an end, unless the
+        draft changes the period too."""
+        bounded, open_ended = ("2027-01-01", "2027-03-01"), ("2027-01-01", None)
+        marks = {bounded: "@effective[2027-01-01,2027-03-01)", open_ended: "@effective:2027-01-01",
+                 ("2027-01-01", "2027-04-01"): "@effective[2027-01-01,2027-04-01)"}
+        for period, form, want in ((bounded, "exported", bounded), (bounded, "line alone", bounded),
+                                   (open_ended, "exported", open_ended), (open_ended, "line alone", open_ended),
+                                   (bounded, "period changed", ("2027-01-01", "2027-04-01"))):
+            with self.subTest(period=period, form=form), written() as where, \
+                    run.session(BINARY, where, FIRST, may_write=True) as client:
                 found = record.read_note(client, *NOTE)
                 wednesday = found["records"][0]["rejected"][0]["now"][0]
                 obs = {"category": "reason", "provenance": "stated", "unsourced": "call with Alice, 2026-12-02",
@@ -1161,27 +1184,30 @@ class Edits(unittest.TestCase):
                        "effective_from": period[0], **({"effective_to": period[1]} if period[1] else {})}
                 made = client.must("note_append", vault=NOTE[0], note=NOTE[1], expected_checksum=found["checksum"],
                                    observations=[obs])["written"][0]
-                exported = record.as_draft(record.read_note(client, *NOTE))
-                number = next(n for n, r in enumerate(exported["reasons"], 1) if r["line"] == "^" + made["line_id"])
+                a_draft = record.as_draft(record.read_note(client, *NOTE))
+                number = next(n for n, r in enumerate(a_draft["reasons"], 1) if r["line"] == "^" + made["line_id"])
+                part = a_draft["reasons"][number - 1]
+                self.assertEqual((part["effective_from"], part.get("effective_to")), period)
+                if form == "line alone":
+                    a_draft["reasons"][number - 1] = {"line": part["line"], "about": part["about"]}
+                elif form == "period changed":
+                    part["effective_to"] = want[1]
                 said = [{"about": "reason-%d" % number, "text": "Support is not there on Wednesdays",
                          "where": "call with Alice, 2026-12-04", "date": "2026-12-04"}]
-                for a_draft in (exported, dict(exported, reasons=[  # the part as exported, and named by its line alone
-                        r if r["line"] != "^" + made["line_id"] else {"line": r["line"], "about": r["about"]}
-                        for r in exported["reasons"]])):
-                    checked = draft.check(client, a_draft, said)
-                    item, = [i for i in checked["items"] if i["direct"]]
-                    self.assertEqual((checked["problems"], item["state"], item["effective"]), ([], "replace", list(period)))
-                    planned = draft.as_written(draft.observation(item, {}, "Juniper launch"), "agent:codex")
-                    self.assertEqual(planned, "- [supersedes] %s Support is not there on Wednesdays [[Juniper launch#^%s]] #stated "
-                                              "(by:codex) (unsourced - owner fiat, call with Alice, 2026-12-04) (2026-12-04)"
-                                              % (mark, made["line_id"]))
+                checked = draft.check(client, a_draft, said)
+                item, = [i for i in checked["items"] if i["direct"]]
+                self.assertEqual((checked["problems"], item["state"], tuple(item["effective"])), ([], "replace", want))
+                planned = draft.as_written(draft.observation(item, {}, "Juniper launch"), "agent:codex")
+                self.assertEqual(planned, "- [supersedes] %s Support is not there on Wednesdays [[Juniper launch#^%s]] #stated "
+                                          "(by:codex) (unsourced - owner fiat, call with Alice, 2026-12-04) (2026-12-04)"
+                                          % (marks[want], made["line_id"]))
                 draft.write(client, checked)
                 self.assertEqual(run.unstamped(run.on_disk(where)["team/juniper/decisions/juniper-launch.md"]).splitlines()[-1], planned)
                 reason, = record.read_note(client, *NOTE)["records"][0]["rejected"][0]["now"][0]["reasons"]
-                self.assertEqual([(e["words"], e["effective"], e["valid"].get("from"), e["valid"].get("to")) for e in reason["now"]],
-                                 [("Support is not there on Wednesdays", list(period), period[0], period[1])])
+                self.assertEqual([(e["words"], tuple(e["effective"]), e["valid"].get("from"), e["valid"].get("to")) for e in reason["now"]],
+                                 [("Support is not there on Wednesdays", want, want[0], want[1])])
                 self.assertEqual([e["words"] for e in reason["was"]], ["Wednesday is release day"])
-                again = draft.check(client, exported, said)
+                again = draft.check(client, a_draft, said)      # the same draft and input again: nothing to write
                 self.assertEqual((again["problems"], again["steps"]), ([], []))
 
     def test_a_message_number_that_two_messages_have(self):
@@ -1493,7 +1519,7 @@ class Edits(unittest.TestCase):
                 checked = draft.check(client, a_draft)
                 self.assertEqual(checked["problems"], [])
                 self.assertEqual(checked["stale"], ["guess-1: line 18 cites Certificate calendar, which team/juniper does not have any more"])
-                self.assertIn("In the note already, resting on what is no longer there.", draft.render(checked))
+                self.assertIn("In the note already, citing what is gone or names no one place.", draft.render(checked))
 
     def test_a_large_note(self):
         """A note of 400 long lines is more than one answer may hold. It is read whole."""

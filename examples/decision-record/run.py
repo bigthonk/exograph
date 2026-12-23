@@ -194,7 +194,9 @@ def not_the_scenario(root, a_draft=None, scenario=None, seen=None):
         if not found or text.count("(by:") != 1 or not (found.group(3) or pinned(found.group(1))):
             return False
         if "src:[[" in found.group(1) or "@effective" in found.group(1)[1:]:
-            return False    # a citation or a second period in the text: note_append writes neither there
+            # A citation in the text, or @effective anywhere but in front: note_append refuses a text
+            # that holds either, whatever follows it, so it writes no such line.
+            return False
         period = record.EFFECTIVE.match(text)       # a period the line gives itself is one of days too
         if found.group(1).startswith("@effective") and not (period and draft.a_day(period.group(1) or period.group(2)) and (
                 not period.group(3) or draft.a_day(period.group(3))
@@ -401,7 +403,7 @@ def juniper(binary, root, scenario, expected, show, found_out, problems):
         checked = draft.check(client, first["draft"], first["said"])
         with_reason = draft.render(checked, record.Memory(client))
         show(with_reason + "\n")       # the very text that is compared with the answer key below
-        problems += shown("the preview with Alice's reason", draft.render(checked), planned(want["file"]["first"], {}))
+        problems += shown("the preview with Alice's reason", with_reason, planned(want["file"]["first"], {}))
         problems += whole("the preview with Alice's reason", with_reason, want["shown"]["preview with the reason"], root)
         problems += differ("first write, unknown", checked["missing"], first["unknown_after_asking"])
         done = draft.write(client, checked, first["model"])
