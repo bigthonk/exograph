@@ -10,8 +10,8 @@ Dependencies: the native `//rt/crates/exo_access:exo_access_rt` and
 `exo_vault_rt`. No Rust crate is a dependency of the library. The differential tests
 use `test_deps` on `//rust/crates/exo_config` and the Rust crates its arguments need.
 
-The crate is 6,997 lines of code (unit tests inside source files counted as code)
-besides the tests in `src/tests.rt` (1,234), the differential tests (916) and the
+The crate is 6,996 lines of code (unit tests inside source files counted as code)
+besides the tests in `src/tests.rt` (1,266), the differential tests (916) and the
 corpus (1,287). The specs are 832 lines and the proofs 5,552. A later
 split that keeps each piece near a thousand lines is the TOML reader (`lexer`,
 `strings`, `scalar`, `datetime`, `events`, `document`, `value`, `error`) apart from
@@ -24,7 +24,8 @@ the tests theorem. No goal uses `proved = False`.
 
 - **Totality.** The crate is `#![total]`, and 232 of its 239 functions outside
   the tests are total: they end, do no IO, and discharge every index, slice, cast
-  and overflow. The seven `#[partial]` ones do IO (see "Not total"). Loops have
+  and overflow. Of the seven `#[partial]` ones, six do IO and one words a failed read
+  (see "Not total"). Loops have
   invariants and measures in `proofs/Invariants.antt`. Recursion of `on_array` and
   `on_inline_table` uses the size `4294967296 - depth`; `descend_path` and
   `descend_inline` recurse on the length of the path; the readers of the value
@@ -330,28 +331,36 @@ hand-built trees at 6,640 and 6,641 levels.
 
 ## Not total
 
-Seven functions do IO and stay `#[partial]` and `#[unconfined]`: `Config::load`
-and `Config::read` (read the file; `read_failed` words its failure with the path)
-and, in `init`, `default_root` and `login_name` (read the
-environment), `repo_url` (canonicalises a path and looks for `.git`) and
-`write_config` (writes the file). Each passes what it read to a total function:
-`Config::parse`, `default_root_from`, `name_from_login`, and the path checks. The
-unit tests, the differential tests and `cases::cases` are `#[partial]` too.
+Six functions do IO and stay `#[partial]` and `#[unconfined]`: `Config::load`
+and `Config::read` (read the file) and, in `init`, `default_root` and `login_name`
+(read the environment), `repo_url` (canonicalises a path and looks for `.git`) and
+`write_config` (writes the file). Each but `read` passes what it read to a total
+function: `Config::parse`, `default_root_from`, `name_from_login`, and the path
+checks; `read` gives the text back as it is. A seventh, `read_failed`, does no IO
+and is `#[partial]` only: it words a failed read with the path, and nothing states
+that formatting a path's lossy text succeeds. The unit tests, the differential
+tests and `cases::cases` are `#[partial]` too.
 
 `Config::read` opens `exograph.toml` without waiting (`O_NONBLOCK`, 2048 on Linux,
 through `OpenOptionsExt::custom_flags`) and refuses what is not a regular file, as
 the twin does (its NOTES.md, difference 8): a server reads the file again while it
 runs, and a named pipe put in its place would hold every session. It has no
 contract. `differential_read` compares it and `load` with the twin on a file, a
-missing file, a directory and bytes that are not UTF-8; the pipe itself is tested
-in the twin's `tests/read.rs`, since a native test cannot start `mkfifo`.
+missing file, a directory and bytes that are not UTF-8. A native test cannot make a
+pipe (it cannot start `mkfifo`), so the pipe is tested on the program: the case
+`config-is-a-pipe` of `//rt/crates/exograph:exograph_rt_vs_rust` runs the native
+`exograph` and the twin's on a root whose `exograph.toml` is a named pipe, under
+`timeout`, and requires each to say `it is not a regular file` and exit 1. The
+twin's `tests/read.rs` does the same for the crate under cargo.
 
 What a refused `[[repo]]` table is called follows the twin too: an `id` the owner
 wrote, else `[[repo]] table N of the file`, and never the URL or an id made from
 it. `table_name`, `table_id`, `bad_table` and `unusable_id` are total; `N` is the
 number of entries read so far plus one, since every table before it left one.
-That no message holds the URL is tested (`differential_repo_tables`, and the
-cases in `repository_ids_from_urls`), not proved. `from_table` still proves the
+That none of these messages holds the URL is tested (`differential_repo_tables`,
+and the cases in `repository_ids_from_urls`), not proved. It is a claim about what
+`Config::parse` checks once the TOML is read: a TOML syntax error still shows the
+line it is on, as in the twin. `from_table` still proves the
 ids unique: `proofs/Repos.antt` takes the id from `table_id`'s `Ok`.
 
 `Config` and `AgentConfig` do not derive `Clone`: `Org` and `Identity` from

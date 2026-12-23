@@ -643,7 +643,8 @@ pub fn is_local_path(url: &str) -> bool {
 }
 
 /// `O_NONBLOCK`, which Rattle's dialect has no name for: 4 on macOS and the BSDs,
-/// 0o4000 on Linux.
+/// 0o4000 on Linux. Right for x86-64 and aarch64, which exograph is built for; Linux
+/// on mips, sparc, alpha and parisc has another number (NOTES.md, "std APIs").
 #[cfg(unix)]
 fn open_nonblocking() -> i32 {
     match std::env::consts::OS {

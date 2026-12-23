@@ -700,6 +700,40 @@ fn repository_ids_from_urls() {
         Config::parse(&named).unwrap_err().to_string(),
         "config: repository \"acme/pay\": refs must name at least one ref"
     );
+    // So do the other checks under such an id, and the place counts every table
+    // before it.
+    let own = "[[repo]]\nurl = \"https://example.test/c?token=s3cret\"\nid = \"acme/pay\"\n";
+    let other = "[[repo]]\nurl = \"https://example.test/z?token=s3cret\"\n";
+    let more = [
+        (
+            format!("{own}{own}"),
+            "repository \"acme/pay\": its id is configured twice",
+        ),
+        (
+            format!("{own}refs = [\"x\", \"x\"]\n"),
+            "repository \"acme/pay\": ref \"x\" is listed twice",
+        ),
+        (
+            format!("{good}{other}{own}refs = []\n"),
+            "repository \"acme/pay\": refs must name at least one ref",
+        ),
+        (
+            format!("{good}{other}{other}"),
+            "[[repo]] table 3 of the file: its id is configured twice",
+        ),
+        (
+            format!("{good}{other}[[repo]]\nurl = \"\"\n"),
+            "[[repo]] table 3 of the file: cannot derive a repository id from its url: the url is empty",
+        ),
+    ];
+    for (tables, why) in more {
+        assert_eq!(
+            Config::parse(&format!("{head}{tables}"))
+                .unwrap_err()
+                .to_string(),
+            format!("config: {why}")
+        );
+    }
 }
 
 #[test]

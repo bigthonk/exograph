@@ -789,7 +789,6 @@ pub fn is_local_path(url: &str) -> bool {
 const OPEN_NONBLOCKING: i32 = 2048;
 
 #[partial]
-#[unconfined]
 fn read_failed(path: &Path, e: std::io::Error) -> Error {
     Error::io(format!("read {}", path.to_string_lossy()), e)
 }

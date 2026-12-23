@@ -147,13 +147,17 @@ init::{NewRoot{organisation, person, agents, repos}::config_text, toml_string, r
    tag's.** The message names the table by an `id` the owner wrote (`repository
    "acme/pay": ...`), else by its place (`[[repo]] table 2 of the file: ...`), and never
    quotes the URL or an id made from it: either can hold a password or a token, and
-   `status` and logs show these messages. The tag said `repository id "h/a/b" is
+   `status` and logs show these messages. This holds for what `Config::parse` checks
+   once the TOML is read; a TOML syntax error still shows the line it is on, URL and
+   all, as in the original. The tag said `repository id "h/a/b" is
    configured twice` and `cannot derive a repository id from "<url>": ...`.
    `repo_id_from_url` by itself says `cannot derive a repository id from its url: ...`;
    `validate_repo_id` still quotes the id it was given. `Config::load` reads through
    `Config::read`, which opens without waiting and refuses what is not a regular file
    (`read <path>: it is not a regular file`), where the tag would wait at a named pipe
-   for a writer. `tests/read.rs` (cargo only: it starts `mkfifo`) checks the pipe.
+   for a writer. `tests/read.rs` (cargo only: it starts `mkfifo`) checks the pipe, and
+   the case `config-is-a-pipe` of `//rt/crates/exograph:exograph_rt_vs_rust` checks it
+   for the program Bazel builds from this crate.
 
 ## std APIs
 
@@ -165,7 +169,10 @@ Each was found in Rattle's library. So were those of `Config::read`: `OpenOption
 `File::metadata`, `Metadata::is_file`, `io::Read::read_to_string`, `io::Error::other`
 and `env::consts::OS`. Neither std names `O_NONBLOCK`, so `open_nonblocking` picks the
 number by `OS` at run time: 0o4000 on Linux and Android, 4 elsewhere (macOS and the
-BSDs). It is behind `#[cfg(unix)]`, which the dialect takes as true. `%` is used rather than `is_multiple_of` (which
+BSDs). That is right for the targets exograph is built for (x86-64 and aarch64, Linux
+and macOS). Linux on mips, sparc, alpha and parisc numbers the flag otherwise, and
+there the pipe would be waited at, as at the tag; a port to one of them must add its
+number. It is behind `#[cfg(unix)]`, which the dialect takes as true. `%` is used rather than `is_multiple_of` (which
 exists too, `library/core/src/num/unsigned/dividing.rt:143`). `Debug for str` (`{:?}`),
 once listed here as not found, exists as `impl Debug for &str`
 (`library/std/src/fmt.rt:330`; corrected 2026-12-19).
