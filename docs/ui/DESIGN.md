@@ -1174,12 +1174,16 @@ them falls in the window:
 | in the window | no date | Written down |
 | before it, or unknown | from a day in it | Now in effect |
 | before it, or unknown | until a day in it, with no replacement | Ended |
+| before it, or unknown | until a day in it, replaced by a line the briefing does not list | Replaced, with a link to that line |
 
 Write time decides first. A line with no stamp whose effective range does not
 touch the window is not placed: it is counted under "cannot be placed in
-time", neither listed as new nor passed over as old. The window starts on the
+time", neither listed as new nor passed over as old. So is a line whose stamp
+or effective date names only a month or a year around the window's edge. A
+replaced line is told under its replacement where that is listed. The window starts on the
 day of the last visit, that day included, because write time is a day. On a
-hosted server, whose day may be behind the browser's, it starts a day earlier.
+hosted server, whose day may be behind the browser's, it starts a day earlier;
+a server started with `exograph ui` is taken to share the browser's day.
 With no remembered visit it starts yesterday. `since` in the address overrides
 it.
 
@@ -1196,8 +1200,9 @@ header links to the Atlas on the project. The last item opened is shown first
 on the next visit ("Where you left off"), with the same links.
 
 **Pins and seen marks.** A person pins a line to keep it at the top, and marks
-an item as seen to fold it away. A seen mark on a change is for the kind it had,
-so a line seen as "starts later" is listed again when it takes effect. These,
+an item as seen to fold it away. A seen mark on a change is for where the line
+was in its own life, so a line seen while it "starts later" is listed again when
+it takes effect, and the mark holds while only the window moves. These,
 the day of the last visit and the last item opened are kept in the browser's
 `localStorage`, per signed-in identity, as references only: vault ids, note
 paths, line ids and days. No note text and no token is stored. The page says

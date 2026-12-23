@@ -64,6 +64,14 @@ export interface Memory {
 /** The most pins and seen marks kept for one vault; the oldest go first. */
 export const MAX_PINS = 100;
 export const MAX_SEEN = 500;
+/** The most projects a visit, or an unfinished window, is kept for; the oldest go first. */
+export const MAX_PROJECTS = 200;
+
+/** `record` with `key` set last, and no more than `MAX_PROJECTS` entries. */
+function withEntry<T>(record: Record<string, T>, key: string, value: T): Record<string, T> {
+  const others = Object.entries(record).filter(([k]) => k !== key);
+  return Object.fromEntries([...others, [key, value] as const].slice(-MAX_PROJECTS));
+}
 
 export const EMPTY: Memory = { last: null, visits: {}, unfinished: {}, vaults: {} };
 const NO_VAULT: VaultMemory = { pins: [], seen: [], opened: null };
@@ -392,7 +400,7 @@ export function rememberVisit(memory: Memory, scope: Scope, next: Visit): Memory
   const unfinished = Object.fromEntries(
     Object.entries(memory.unfinished).filter(([k]) => k !== key),
   );
-  return { ...memory, visits: { ...memory.visits, [key]: next }, unfinished };
+  return { ...memory, visits: withEntry(memory.visits, key, next), unfinished };
 }
 
 /**
@@ -403,5 +411,5 @@ export function rememberUnfinished(memory: Memory, scope: Scope, since: string):
   const key = scopeKey(scope);
   const before = memory.unfinished[key];
   if (before !== undefined && before <= since) return memory;
-  return { ...memory, unfinished: { ...memory.unfinished, [key]: since } };
+  return { ...memory, unfinished: withEntry(memory.unfinished, key, since) };
 }

@@ -206,18 +206,22 @@ function GroupSection({
             {digest.unplaced.length === 1 ? 'line' : 'lines'} cannot be placed in time
           </summary>
           <p className="mt-2 text-md text-fg-muted">
-            Nothing says to the day when these were written down, and their effective dates do not
-            fall in the window. They may be new; the briefing does not guess.
+            Nothing says to the day whether these were written down, or started to apply, in the
+            window. They may be new; the briefing does not guess.
           </p>
           <ul className="mt-2 flex flex-col gap-2">
             {digest.unplaced.map((item) => (
               <li key={item.key} className="min-w-0 text-md">
-                <Link className={LINK} to={evidenceHref(item)}>
+                <Link
+                  className={LINK}
+                  to={evidenceHref(item)}
+                  onClick={() => {
+                    onOpen(item);
+                  }}
+                >
                   <LineText text={item.words} />
                 </Link>{' '}
-                <span className="text-sm text-fg-muted">
-                  {item.record?.written ? `stamped ${item.record.written}, not a day` : 'no stamp'}
-                </span>
+                <span className="text-sm text-fg-muted">{item.unplaced ?? ''}</span>
               </li>
             ))}
           </ul>
@@ -511,6 +515,9 @@ export default function BriefingPage() {
                     onClick={() => {
                       setForgotten(true);
                       forget();
+                      // The project stays on the page: its address says which, now that
+                      // nothing remembers it.
+                      go(scope, asked, true);
                     }}
                   >
                     Forget what this browser keeps

@@ -39,11 +39,19 @@ export function Coverage({
         {complete ? (
           <>
             {/* Only the verdict is a live region: the list and the buttons are not read out again. */}
-            <p role="status" data-coverage="complete">
-              <strong className="font-semibold">Complete for what the server can tell.</strong> All{' '}
-              {String(notes.listed)} {notes.listed === 1 ? 'note' : 'notes'} of the project were
-              read, and both review queues to their end.
-            </p>
+            {notes.listed === 0 ? (
+              <p role="status" data-coverage="complete">
+                <strong className="font-semibold">Nothing to read.</strong> The server lists no note
+                in this project. If you expected some, check the vault and the folder: the name may
+                be wrong, or the notes out of your reach.
+              </p>
+            ) : (
+              <p role="status" data-coverage="complete">
+                <strong className="font-semibold">Complete for what the server can tell.</strong>{' '}
+                All {String(notes.listed)} {notes.listed === 1 ? 'note' : 'notes'} of the project
+                were read, and both review queues to their end.
+              </p>
+            )}
             <div className="mt-3">
               <Button onClick={onReload}>Read again</Button>
             </div>

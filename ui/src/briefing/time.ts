@@ -71,7 +71,13 @@ export type ChangeKind =
   /** It started to apply in the window; it was written down before, or nothing says when. */
   | 'effective'
   /** Its own end fell in the window, and no line replaces it. */
-  | 'ended';
+  | 'ended'
+  /**
+   * A line replaced it from a day in the window. The briefing lists it only when the
+   * line that replaces it is not listed itself (digest.ts): one in another folder or
+   * vault, or in a note that was not read.
+   */
+  | 'replaced';
 
 type Timed = Pick<ObsLine, 'written' | 'valid' | 'superseded_by'>;
 
@@ -89,19 +95,44 @@ export function changeKind(line: Timed, window: Window): ChangeKind | undefined 
     return 'recorded';
   }
   if (from === 'within') return 'effective';
-  const replaced = (line.superseded_by?.length ?? 0) > 0;
-  if (!replaced && place(line.valid?.to, window) === 'within') return 'ended';
-  return undefined;
+  if (place(line.valid?.to, window) !== 'within') return undefined;
+  return (line.superseded_by?.length ?? 0) > 0 ? 'replaced' : 'ended';
 }
 
 /**
- * Whether nothing can say if `line` was written down in the window: it has no stamp, or
- * one that names only a month or a year around the window's edge, and its effective
- * dates do not put it in the window either. Such a line is counted, never listed as a
- * change and never passed over as old.
+ * Where a line is in its own life today, whatever the window: not in effect yet, ended,
+ * or neither. A seen mark on a change is kept under it, so that the mark holds while the
+ * window moves and lapses when the line itself moves on.
  */
+export type Phase = 'scheduled' | 'current' | 'ended';
+
+export function phaseOf(line: Pick<ObsLine, 'valid'>, today: string): Phase {
+  const to = line.valid?.to === undefined ? undefined : daysOf(line.valid.to);
+  // The end is exclusive (contract 4.2): on that day the line no longer applies.
+  if (to && to.last <= today) return 'ended';
+  const from = line.valid === undefined ? undefined : daysOf(line.valid.from);
+  return from && from.first > today ? 'scheduled' : 'current';
+}
+
+/**
+ * Why nothing can say whether `line` belongs in the window, or undefined when something
+ * can. It has no stamp, or a stamp or an effective date that names only a month or a
+ * year around the window's edge, and no other date of it puts it in the window. Such a
+ * line is counted, never listed as a change and never passed over as old.
+ */
+export function unplacedWhy(line: Timed, window: Window): string | undefined {
+  if (changeKind(line, window) !== undefined) return undefined;
+  const coarse = (date: string | undefined) =>
+    date !== undefined && place(date, window) === 'unknown';
+  if (line.written === undefined) return 'no stamp';
+  if (coarse(line.written)) return `stamped ${line.written}, which is not a day`;
+  if (coarse(line.valid?.from)) return `applies from ${line.valid?.from ?? ''}, which is not a day`;
+  if (coarse(line.valid?.to)) return `applies until ${line.valid?.to ?? ''}, which is not a day`;
+  return undefined;
+}
+
 export function unplaced(line: Timed, window: Window): boolean {
-  return changeKind(line, window) === undefined && place(line.written, window) === 'unknown';
+  return unplacedWhy(line, window) !== undefined;
 }
 
 /** The two or three words a change is labelled with. */
@@ -112,6 +143,7 @@ export const CHANGE_WORDS: Record<ChangeKind, string> = {
   recorded: 'Written down',
   effective: 'Now in effect',
   ended: 'Ended',
+  replaced: 'Replaced',
 };
 
 /**
@@ -125,6 +157,16 @@ export function changeText(kind: ChangeKind, line: Timed, window: Window): strin
   const noted = written
     ? `It was written down on ${written}.`
     : 'Nothing says when it was written down.';
+  // "Earlier" only where the stamp is a day before the window: a month or a year around
+  // its edge may be inside it.
+  const earlier =
+    written === undefined
+      ? noted
+      : place(written, window) === 'before'
+        ? `It was written down earlier, on ${written}.`
+        : place(written, window) === 'unknown'
+          ? `Its stamp, ${written}, does not say to the day when it was written down.`
+          : noted;
   switch (kind) {
     case 'late':
       return `Added late: it has applied since ${from ?? 'an earlier day'}, and was written down on ${written ?? 'a later day'}. It is not a change that starts now.`;
@@ -142,10 +184,12 @@ export function changeText(kind: ChangeKind, line: Timed, window: Window): strin
         : `${noted} It applies from ${from}, which does not say to the day whether that is in this window.`;
     case 'effective':
       return from === window.today
-        ? `In effect from today. ${written ? `It was written down earlier, on ${written}.` : noted}`
-        : `In effect since ${from ?? 'a day in this window'}. ${written ? `It was written down earlier, on ${written}.` : noted}`;
+        ? `In effect from today. ${earlier}`
+        : `In effect since ${from ?? 'a day in this window'}. ${earlier}`;
     case 'ended':
-      return `Ended on ${to ?? 'a day in this window'}, with no line in its place. ${noted}`;
+      return `It stopped applying on ${to ?? 'a day in this window'}, with no line in its place. ${noted}`;
+    case 'replaced':
+      return `A line replaced it from ${to ?? 'a day in this window'}. That line is outside what this briefing read, so it is not listed here. ${noted}`;
   }
 }
 

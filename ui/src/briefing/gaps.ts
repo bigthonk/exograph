@@ -40,7 +40,7 @@ export function gapText(gap: Gap): string {
 
 /** What the API cannot answer today, whatever was read. Each is a gap of the API, not of one reading. */
 export const LIMITS: readonly string[] = [
-  'Write time is known to the day, from the stamp on the line, in the server’s own time zone. Today is this browser’s day; where the server is hosted, and its day may be behind, the window starts a day before the last visit. A line with no stamp cannot be placed in time, and is counted below instead of being listed as new or passed over as old.',
+  'Write time is known to the day, from the stamp on the line, in the server’s own time zone. Today is this browser’s day. Where the server is hosted, and its day may be behind, the window starts a day before the last visit; a server started with exograph ui is taken to share this browser’s day. A line with no stamp cannot be placed in time, and is counted below instead of being listed as new or passed over as old.',
   'No tool lists lines by when they were written: search’s since and until select by the date a line gives for itself. So the briefing reads the project’s notes and looks at each line. The exact time of a write is in the write log, which no tool returns; Activity filters by it, but lists only what agents wrote through the server.',
   'It shows the notes as they are now. A line edited since your last visit has a new id and looks new; a line deleted since has left no trace. What the notes said on an earlier day cannot be reconstructed.',
   'The review queue has no project filter. The briefing reads the queue of every vault you can read and keeps this project’s items.',

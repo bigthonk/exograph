@@ -222,6 +222,7 @@ describe('the briefing of the Harbor decisions', () => {
     expect(desk?.change).toEqual({
       kind: 'new',
       text: 'New: in effect since 2026-03-10. It was written down on 2026-03-10.',
+      phase: 'current',
     });
     expect(ids(await digestOf(), 'change')).not.toContain(LINE.desk);
   });
@@ -238,6 +239,41 @@ describe('the briefing of the Harbor decisions', () => {
     const late = digest.groups.change.find((item) => item.line === LINE.late);
     expect(late?.replaces).toEqual([]);
     expect(late?.replacesUnread).toBe('unread');
+  });
+});
+
+describe('a decision replaced from outside the project', () => {
+  // Yesterday a note in another folder replaced the labels decision of `decisions`.
+  const by = { vault: VAULT, note: 'ops/labels.md', checksum: 'sha256:0', line_id: 'eeeeeeeeeeee' };
+  const replacedFromOutside = (loaded: Loaded) =>
+    withLine(loaded, SHIPPING, LINE.missingSource, (l) => ({
+      ...l,
+      valid: { from: l.valid?.from ?? '2026-02-02', to: '2026-03-10' },
+      superseded_by: [by],
+    }));
+
+  it('lists the decision as replaced, with the line that replaces it', async () => {
+    const digest = await digestOf(PROJECT, EMPTY, replacedFromOutside);
+    const item = digest.groups.change.find((i) => i.line === LINE.missingSource);
+    expect(item?.change).toMatchObject({ kind: 'replaced', phase: 'ended' });
+    expect(item?.replacedBy).toEqual([
+      { vault: VAULT, note: 'ops/labels.md', line: 'eeeeeeeeeeee' },
+    ]);
+    // It is not also stale evidence: a replaced line's missing source needs no look.
+    expect(ids(digest, 'stale')).toEqual([]);
+  });
+
+  it('tells it under its replacement instead, when that is listed', async () => {
+    // The 50 euro line was replaced from 16 February by the late correction: in a window
+    // that holds both, only the correction is listed, and it names what it replaces.
+    const digest = buildDigest(
+      await loadProject(harborClient(), PROJECT),
+      { since: '2026-02-10', today: '2026-03-11' },
+      EMPTY,
+    );
+    expect(ids(digest, 'change')).not.toContain(LINE.first);
+    const late = digest.groups.change.find((i) => i.line === LINE.late);
+    expect(late?.replaces.map((o) => o.line)).toEqual([LINE.first]);
   });
 });
 
@@ -359,13 +395,41 @@ describe('pins and seen marks', () => {
     if (!item) throw new Error('no late item');
     expect(isPinned(EMPTY, item)).toBe(false);
     expect(isPinned(togglePin(EMPTY, VAULT, late), item)).toBe(true);
-    expect(markOf(item)).toBe('change:late');
+    expect(markOf(item)).toBe('change:current');
     expect(isSeen(toggleSeen(EMPTY, VAULT, markOf(item), late), item)).toBe(true);
     // Seen as stale evidence is not seen as a change.
     expect(isSeen(toggleSeen(EMPTY, VAULT, 'stale', late), item)).toBe(false);
   });
 
-  it('shows a change again when it moves on to its next kind', async () => {
+  it('keeps a seen mark while only the window moves', async () => {
+    // A decision stamped on the 11th that has applied since the 10th. On the 11th, in a
+    // window from the 9th, it is "new". On the 12th the window starts on the 11th, and the
+    // same line is "added late" to it.
+    const desk = { note: DESK, line: LINE.desk };
+    const stamped = (loaded: Loaded) =>
+      withLine(loaded, DESK, LINE.desk, (l) => ({
+        ...l,
+        written: '2026-03-11',
+        valid: { from: '2026-03-10' },
+      }));
+    const loaded = stamped(await loadProject(harborClient(), WHOLE));
+    const at = (since: string, today: string, memory: Memory) =>
+      buildDigest(loaded, { since, today }, memory).groups.change.find(
+        (item) => item.line === LINE.desk,
+      );
+    const first = at('2026-03-09', '2026-03-11', EMPTY);
+    if (!first) throw new Error('no desk item');
+    expect(first.change?.kind).toBe('new');
+    const memory = toggleSeen(EMPTY, VAULT, markOf(first), desk);
+    const next = at('2026-03-11', '2026-03-12', memory);
+    expect(next?.change?.kind).toBe('late');
+    expect(next && isSeen(memory, next)).toBe(true);
+    // And with a hosted server's margin, a window from the 10th: "new" again, still seen.
+    const wider = at('2026-03-10', '2026-03-12', memory);
+    expect(wider && isSeen(memory, wider)).toBe(true);
+  });
+
+  it('shows a change again when the line itself moves on', async () => {
     // On 11 March the Quay warehouse "starts later", and Alice marks it as seen.
     const quay = { note: SHIPPING, line: LINE.scheduled };
     const march = await digestOf();

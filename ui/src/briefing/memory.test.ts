@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   EMPTY,
   MAX_PINS,
+  MAX_PROJECTS,
   MAX_SEEN,
   STORAGE_KEY,
   forgetMemory,
@@ -148,7 +149,7 @@ describe('what the browser keeps', () => {
       rememberUnfinished(m, { vault: 'team/harbor', folder: 'ops' }, '2026-03-08'),
     );
     updateMemory(ALICE, (m) => togglePin(m, PROJECT.vault, REF));
-    updateMemory(ALICE, (m) => toggleSeen(m, PROJECT.vault, 'change', REF));
+    updateMemory(ALICE, (m) => toggleSeen(m, PROJECT.vault, 'change:current', REF));
     updateMemory(ALICE, (m) => rememberOpened(m, PROJECT.vault, 'change', REF));
     expect(stored()).toEqual({
       v: 1,
@@ -162,7 +163,7 @@ describe('what the browser keeps', () => {
           vaults: {
             'team/harbor': {
               pins: [REF],
-              seen: [seenKey('change', REF)],
+              seen: [seenKey('change:current', REF)],
               opened: { ...REF, group: 'change' },
             },
           },
@@ -191,7 +192,7 @@ describe('what the browser keeps', () => {
     // Seen in one group is not seen in another: the same line can wait in two. And a
     // change seen as one kind is not seen as the next.
     expect(vaultMemory(seen, 'v').seen).not.toContain(seenKey('change', REF));
-    expect(seenKey('change:scheduled', REF)).not.toBe(seenKey('change:effective', REF));
+    expect(seenKey('change:scheduled', REF)).not.toBe(seenKey('change:current', REF));
   });
 
   it('drops the oldest pin and seen mark past its limit', () => {
@@ -203,9 +204,23 @@ describe('what the browser keeps', () => {
     expect(pins).toHaveLength(MAX_PINS);
     expect(pins[0]).toEqual({ note: 'n.md', line: 'l1' });
     for (let i = 0; i <= MAX_SEEN; i += 1) {
-      memory = toggleSeen(memory, 'v', 'change', { note: 'n.md', line: `l${String(i)}` });
+      memory = toggleSeen(memory, 'v', 'change:current', { note: 'n.md', line: `l${String(i)}` });
     }
     expect(vaultMemory(memory, 'v').seen).toHaveLength(MAX_SEEN);
+  });
+
+  it('keeps a visit and an unfinished window for the latest projects only', () => {
+    let memory = EMPTY;
+    for (let i = 0; i <= MAX_PROJECTS; i += 1) {
+      const scope = { vault: 'v', folder: `f${String(i)}` };
+      memory = rememberVisit(memory, scope, { day: '2026-03-11', previous: null, since: null });
+      memory = rememberUnfinished(memory, { vault: 'w', folder: `f${String(i)}` }, '2026-03-08');
+    }
+    expect(Object.keys(memory.visits)).toHaveLength(MAX_PROJECTS);
+    expect(memory.visits[scopeKey({ vault: 'v', folder: 'f0' })]).toBeUndefined();
+    expect(memory.visits[scopeKey({ vault: 'v', folder: 'f1' })]).toBeDefined();
+    expect(Object.keys(memory.unfinished)).toHaveLength(MAX_PROJECTS);
+    expect(memory.unfinished[scopeKey({ vault: 'w', folder: 'f0' })]).toBeUndefined();
   });
 
   it('changes nothing when told what it already holds', () => {

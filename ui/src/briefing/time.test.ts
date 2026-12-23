@@ -11,7 +11,9 @@ import {
   daysOf,
   isDay,
   place,
+  phaseOf,
   unplaced,
+  unplacedWhy,
 } from './time';
 
 function line(note: string, id: string): ObsLine {
@@ -140,13 +142,64 @@ describe('why a line is in the window', () => {
     expect(at(undefined)).toBeUndefined();
   });
 
-  it('does not call a replaced line ended: its replacement tells the change', () => {
+  it('calls a line replaced in the window replaced, not ended', () => {
     const replaced = {
       written: '2026-01-05',
       valid: { from: '2026-01-05', to: '2026-03-10' },
       superseded_by: [{ vault: VAULT, note: REFUNDS, checksum: 'sha256:0', line_id: 'abc' }],
     };
-    expect(changeKind(replaced, WINDOW)).toBeUndefined();
+    expect(changeKind(replaced, WINDOW)).toBe('replaced');
+    expect(changeText('replaced', replaced, WINDOW)).toBe(
+      'A line replaced it from 2026-03-10. That line is outside what this briefing read, so it is not listed here. It was written down on 2026-01-05.',
+    );
+    // Replaced before the window: old news.
+    const before = { ...replaced, valid: { from: '2026-01-05', to: '2026-02-10' } };
+    expect(changeKind(before, WINDOW)).toBeUndefined();
+  });
+
+  it('does not call a stamp earlier when it names only the month the window is in', () => {
+    const coarse = { written: '2026-03', valid: { from: '2026-03-11' } };
+    expect(changeKind(coarse, WINDOW)).toBe('effective');
+    expect(changeText('effective', coarse, WINDOW)).toBe(
+      'In effect from today. Its stamp, 2026-03, does not say to the day when it was written down.',
+    );
+    const earlier = { written: '2026-02', valid: { from: '2026-03-11' } };
+    expect(changeText('effective', earlier, WINDOW)).toBe(
+      'In effect from today. It was written down earlier, on 2026-02.',
+    );
+  });
+
+  it('counts an old line whose effective date is a month around the window, and says why', () => {
+    // Written down on 20 February to apply "from March": did it start in a window of
+    // 27 February to 2 March? Nothing says, so it is neither listed nor passed over.
+    const window = { since: '2026-02-27', today: '2026-03-02' };
+    const line = { written: '2026-02-20', valid: { from: '2026-03' } };
+    expect(changeKind(line, window)).toBeUndefined();
+    expect(unplaced(line, window)).toBe(true);
+    expect(unplacedWhy(line, window)).toBe('applies from 2026-03, which is not a day');
+    expect(unplacedWhy({ written: '2026-02' }, window)).toBe('stamped 2026-02, which is not a day');
+    expect(unplacedWhy({}, window)).toBe('no stamp');
+    expect(
+      unplacedWhy({ written: '2026-01-05', valid: { from: '2026-01-05', to: '2026-03' } }, window),
+    ).toBe('applies until 2026-03, which is not a day');
+    // A month wholly before the window is placed: old.
+    expect(
+      unplacedWhy({ written: '2026-01-05', valid: { from: '2026-01' } }, window),
+    ).toBeUndefined();
+  });
+
+  it('says where a line is in its own life, whatever the window', () => {
+    expect(phaseOf({ valid: { from: '2026-04-01' } }, '2026-03-11')).toBe('scheduled');
+    expect(phaseOf({ valid: { from: '2026-04-01' } }, '2026-04-01')).toBe('current');
+    expect(phaseOf({ valid: { from: '2026-02-02' } }, '2026-03-11')).toBe('current');
+    expect(phaseOf({}, '2026-03-11')).toBe('current');
+    // The end is exclusive: on that day the line no longer applies.
+    expect(phaseOf({ valid: { from: '2026-02-02', to: '2026-03-11' } }, '2026-03-11')).toBe(
+      'ended',
+    );
+    expect(phaseOf({ valid: { from: '2026-02-02', to: '2026-03-12' } }, '2026-03-11')).toBe(
+      'current',
+    );
   });
 
   it('says so when nothing records the write time of a line now in effect', () => {

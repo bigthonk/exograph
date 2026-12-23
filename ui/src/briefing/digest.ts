@@ -22,9 +22,11 @@ import {
   changeDay,
   changeKind,
   changeText,
+  phaseOf,
   place,
-  unplaced,
+  unplacedWhy,
   type ChangeKind,
+  type Phase,
   type Window,
 } from './time';
 
@@ -58,12 +60,16 @@ export interface Item {
   standing: Standing | undefined;
   /** Written down in the window. */
   fresh: boolean;
-  /** For a change: why the window holds it. */
-  change?: { kind: ChangeKind; text: string };
+  /** For a change: why the window holds it, and where the line is in its own life. */
+  change?: { kind: ChangeKind; text: string; phase: Phase };
+  /** For a line that cannot be placed in the window: why. */
+  unplaced?: string;
   /** The lines this one replaces, where they were read. */
   replaces: Other[];
   /** It replaces a line that was not read, or that is no longer in its note. */
   replacesUnread: 'unread' | 'gone' | undefined;
+  /** The lines that replace it, wherever they are: the server names them, read or not. */
+  replacedBy: Array<{ vault: string; note: string; line: string }>;
   /** For a contradiction: the lines it disputes that were read. */
   disputes: Other[];
   /** For the review queue's items: the queue's reason. */
@@ -231,6 +237,9 @@ export function buildDigest(loaded: Loaded, window: Window, memory: Memory): Dig
             ? 'gone'
             : 'unread'
           : undefined,
+      replacedBy: (line.superseded_by ?? []).flatMap((by) =>
+        by.line_id === undefined ? [] : [{ vault: by.vault, note: by.note, line: by.line_id }],
+      ),
       disputes: disputed.map(other),
       reason: undefined,
       drift: undefined,
@@ -259,6 +268,7 @@ export function buildDigest(loaded: Loaded, window: Window, memory: Memory): Dig
           fresh: false,
           replaces: [],
           replacesUnread: undefined,
+          replacedBy: [],
           disputes: [],
           reason: undefined,
           drift: undefined,
@@ -281,16 +291,23 @@ export function buildDigest(loaded: Loaded, window: Window, memory: Memory): Dig
     if (line.category !== 'decision' && line.category !== 'supersedes') continue;
     const kind = changeKind(line, window);
     const item = itemOf('change', entry);
+    const why = unplacedWhy(line, window);
     if (kind) {
       candidates.set(lineKey(item.note, item.line), {
         ...item,
-        change: { kind, text: changeText(kind, line, window) },
+        change: {
+          kind,
+          text: changeText(kind, line, window),
+          phase: phaseOf(line, window.today),
+        },
       });
-    } else if (unplaced(line, window)) {
-      cannotPlace.push(item);
+    } else if (why !== undefined) {
+      cannotPlace.push({ ...item, unplaced: why });
     }
   }
-  // A line whose replacement is listed is told there, as what it replaces.
+  // A line whose replacement is listed is told there, as what it replaces. One whose
+  // replacement is not listed (another folder or vault, a note not read) stays, as
+  // "replaced": the project lost a decision, and nothing else here would say so.
   const changes = [...candidates.values()].filter(
     (item) =>
       !(item.record?.superseded_by ?? []).some(
@@ -412,11 +429,14 @@ export function buildDigest(loaded: Loaded, window: Window, memory: Memory): Dig
 }
 
 /**
- * What a seen mark on an item is kept under: its group, and for a change its kind too. A
- * line seen as "starts later" comes back as news on the day it takes effect.
+ * What a seen mark on an item is kept under: its group, and for a change also where the
+ * line was in its own life (time.ts, `phaseOf`). A line seen while it "starts later"
+ * comes back as news on the day it takes effect, and again if it ends. The window does
+ * not enter into it: a line seen as new is still seen the next day, when the same line
+ * is "added late" to a window that starts later.
  */
 export function markOf(item: Pick<Item, 'group' | 'change'>): string {
-  return item.change ? `${item.group}:${item.change.kind}` : item.group;
+  return item.change ? `${item.group}:${item.change.phase}` : item.group;
 }
 
 /** Whether a person marked an item as seen. */

@@ -195,6 +195,65 @@ describe('what needs my attention since my last visit (eval/briefing)', () => {
     expect(within(details).getByText('no stamp')).toBeInTheDocument();
   });
 
+  it('lists a decision that a line outside the project replaced, with the way to that line', async () => {
+    returning();
+    const LABELS = 'Harbor prints its labels from the price list';
+    const shipping = harborRead(SHIPPING);
+    // Yesterday a note of the `ops` folder replaced the labels decision.
+    const replaced: ReadResult = {
+      ...shipping,
+      lines: (shipping.lines ?? []).map((line) =>
+        line.loc.line_id !== LINE.missingSource
+          ? line
+          : {
+              ...line,
+              valid: { from: line.valid?.from ?? '2026-02-02', to: '2026-03-10' },
+              superseded_by: [
+                {
+                  vault: VAULT,
+                  note: 'ops/labels.md',
+                  checksum: 'sha256:0',
+                  line_id: 'eeeeeeeeeeee',
+                },
+              ],
+            },
+      ),
+    };
+    const api = harborClient({
+      override: ({ route, args }) =>
+        route === 'read' && (args as { note: string }).note === SHIPPING ? replaced : undefined,
+    });
+    open(HERE, { api });
+    // The 10th is the latest day of three of them in the window: they follow their notes.
+    expect(headings(await group('Changes'))).toEqual([SATURDAYS, LATE, LABELS, QUAY]);
+    const card = within(cardOf(LABELS));
+    expect(card.getByText('Replaced')).toBeInTheDocument();
+    expect(
+      card.getByText(/^A line replaced it from 2026-03-10\. That line is outside/),
+    ).toBeInTheDocument();
+    expect(card.getByRole('link', { name: 'a line of ops/labels.md' })).toHaveAttribute(
+      'href',
+      '/inspect?vault=team%2Fharbor&note=ops%2Flabels.md&line=eeeeeeeeeeee',
+    );
+  });
+
+  it('remembers a line opened from those it cannot place', async () => {
+    returning();
+    const user = userEvent.setup();
+    open();
+    await group('Changes');
+    const summary = screen.getByText('1 decision line cannot be placed in time');
+    await user.click(summary);
+    const details = summary.closest('details');
+    if (!details) throw new Error('no details');
+    await user.click(within(details).getByRole('link', { name: 'The Harbor courier is Swift' }));
+    expect(kept()?.vaults[VAULT]?.opened).toEqual({
+      note: REFUNDS,
+      line: LINE.unstamped,
+      group: 'change',
+    });
+  });
+
   it('briefing-3: says so when it could not read everything, and does not move the visit on', async () => {
     returning();
     const refused = new ApiError(500, 'internal', 'the note could not be opened');
@@ -474,6 +533,25 @@ describe('the project', () => {
     expect(api.calls).toEqual([]);
   });
 
+  it('says that a project holds no note, instead of calling an empty briefing complete', async () => {
+    const [page] = HARBOR.vaults[VAULT] ?? [];
+    if (!page) throw new Error('no captured graph');
+    const none: Graph = {
+      ...page,
+      vaults: page.vaults.map((v) => ({ ...v, notes: 0, folders: [] })),
+      edges: [],
+    };
+    const api = harborClient({
+      override: ({ route }) => (route === 'graph' ? none : undefined),
+    });
+    open('/briefing?vault=team%2Fharbor&folder=decisons', { api });
+    const coverage = within(await screen.findByRole('region', { name: 'Coverage' }));
+    expect(coverage.getByText('Nothing to read.')).toBeInTheDocument();
+    expect(coverage.queryByText(/Complete for what/)).not.toBeInTheDocument();
+    // The folder in the address is offered in the form, so it can be seen and changed.
+    expect(screen.getByLabelText('Folder')).toHaveValue('decisons');
+  });
+
   it('narrows to a folder and widens to the vault from the form', async () => {
     returning();
     const user = userEvent.setup();
@@ -645,7 +723,7 @@ describe('pins, and what the browser keeps', () => {
     await user.click(within(cardOf(QUAY)).getByRole('button', { name: `Pin: ${QUAY}` }));
     const stored = window.localStorage.getItem(STORAGE_KEY) ?? '';
     expect(kept()?.vaults[VAULT]?.seen).toEqual([
-      seenKey('change:late', { note: REFUNDS, line: LINE.late }),
+      seenKey('change:current', { note: REFUNDS, line: LINE.late }),
     ]);
     // No words of a note, no title, and no token.
     expect(stored).not.toMatch(/euros|Quay|Harbor refunds|Harbor shipping/);
@@ -658,6 +736,20 @@ describe('pins, and what the browser keeps', () => {
     expect(window.localStorage.getItem(STORAGE_KEY)).toBeNull();
     expect(headings(await group('Changes'))).toEqual([SATURDAYS, LATE, QUAY]);
     expect(screen.getByText(/^From yesterday, 2026-03-10/)).toBeInTheDocument();
+  });
+
+  it('stays on the project after Forget, when only the browser said which it was', async () => {
+    returning({ last: { ...PROJECT } });
+    const user = userEvent.setup();
+    open('/briefing');
+    expect(headings(await group('Changes'))).toEqual([SATURDAYS, LATE, QUAY]);
+    await user.click(screen.getByText('Kept in this browser'));
+    await user.click(screen.getByRole('button', { name: 'Forget what this browser keeps' }));
+    expect(window.localStorage.getItem(STORAGE_KEY)).toBeNull();
+    // Not the chooser: the address now names the project.
+    expect(headings(await group('Changes'))).toEqual([SATURDAYS, LATE, QUAY]);
+    expect(screen.queryByRole('heading', { name: 'Choose a project' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Folder')).toHaveValue('decisions');
   });
 
   it('shows another person nothing of what the first one kept', async () => {

@@ -106,7 +106,7 @@ function Evidence({ item }: { item: Item }) {
       {parts.length > 0
         ? `Cites ${parts.join('; ')}.`
         : record.unsourced !== undefined
-          ? `Cites no source: said at ${record.unsourced}.`
+          ? `Cites no source. It gives instead: ${record.unsourced}.`
           : anchors === 0
             ? 'Cites nothing.'
             : null}
@@ -204,6 +204,23 @@ export function ItemCard({
           other={other}
         />
       ))}
+      {item.change?.kind === 'replaced'
+        ? item.replacedBy.map((by) => (
+            <p
+              key={`${by.vault}\n${by.note}\n${by.line}`}
+              className="min-w-0 text-sm text-fg-muted"
+            >
+              Replaced by{' '}
+              <Link
+                to={inspectHref({ vault: by.vault, note: by.note, line: by.line })}
+                className={LINK}
+              >
+                a line of {by.note}
+                {by.vault === item.vault ? '' : ` in ${by.vault}`}
+              </Link>
+            </p>
+          ))
+        : null}
       {item.replacesUnread ? (
         <p className="text-sm text-fg-muted">
           {item.replacesUnread === 'gone'

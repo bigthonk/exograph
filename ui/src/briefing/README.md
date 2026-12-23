@@ -51,9 +51,15 @@ A link to a briefing is `briefingHref(scope, since)` from `scope.ts`:
 `written` (the stamp: when it was recorded) and `valid` (when it applies). Write time
 decides first, so a line written in the window that started to apply before it is "added
 late" and never "new". A line with no stamp, whose effective range does not touch the
-window either, is not guessed at: it is counted under "cannot be placed in time". An
-effective date that names only a month or a year around the window's edge is shown as it
-is, and the item says that it does not tell to the day.
+window either, is not guessed at: it is counted under "cannot be placed in time". So is a
+line whose stamp or effective date names only a month or a year around the window's edge,
+when no other date of it puts it in the window; the count says which date it is.
+
+A line whose effective range ended in the window with nothing in its place is "ended". One
+that another line replaced is told under that line ("Replaces"), where that line is
+listed. Where it is not (it sits in another folder or vault, or in a note that was not
+read), the replaced line is listed itself, as "replaced", with a link to the line the
+server names: otherwise a project would lose a decision without a word.
 
 ## What it reads, and what it leaves out
 
@@ -78,19 +84,28 @@ project, the last project shown, pins, seen marks and the last item opened. Thes
 references only (vault ids, note paths, line ids, days). No text of a note and no token
 is stored, and "Forget what this browser keeps" removes it. It does not follow the person
 to another browser. A line's id changes when its words change, so a pin or a seen mark on
-an edited line lapses, and the page says so for a pin. A seen mark on a change is for the
-kind it had: a line seen as "starts later" is listed again on the day it takes effect.
+an edited line lapses, and the page says so for a pin. A seen mark on a change is for
+where the line was in its own life (not in effect yet, in effect, ended): a line seen
+while it "starts later" is listed again on the day it takes effect. The window does not
+enter into it, so a line seen as "new" stays seen the next day, when the window has moved
+and the same line is "added late" to it.
 
 Each identity's entry stays in that browser profile after sign-out, until that person
-uses Forget. Anyone who can read the profile's storage can read these references.
+uses Forget. Anyone who can read the profile's storage can read these references. The
+browser keeps it per origin, and the entry is keyed by identity and vault id: a server
+started on another port starts from nothing (`exograph ui` uses 4747 unless told
+otherwise), and two roots served in turn on one port, with the same identity and vault
+ids, share visits and pins.
 
 ## The window
 
 It starts on the day of the last visit, that day included, because write time is a day. On
 a hosted server it starts a day earlier: the stamp is the server's day, which may be
 behind the browser's, and a visit remembered as "the 11th" must not hide a line the server
-stamped "the 10th" an hour later. `exograph ui` runs beside the browser, so there the two
-days are the same.
+stamped "the 10th" an hour later. A server started with `exograph ui` is taken to run
+beside the browser and to share its day. That is an assumption: reached through a tunnel
+from a machine whose day is ahead of the server's, the window can start a day late, and
+`since` in the address is the way around it. Coverage says so.
 
 The visit day moves on once Changes was read whole (no gap that could shorten it) with no
 `since` in the address. Only Changes depends on the window, so a gap that concerns another
