@@ -6,10 +6,19 @@ import { atlas } from '../atlas';
 import { inspector } from '../inspector';
 import { review } from '../review';
 import { search } from '../search';
+import { setup } from '../setup';
 import { status } from '../status';
 import type { Feature } from './feature';
 
-export const FEATURES: readonly Feature[] = [atlas, search, inspector, activity, review, status];
+export const FEATURES: readonly Feature[] = [
+  atlas,
+  search,
+  inspector,
+  activity,
+  review,
+  status,
+  setup,
+];
 
 /** Where `/` goes. */
 export const HOME = atlas.path;

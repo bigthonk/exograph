@@ -152,7 +152,7 @@ pub fn run(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
     }
     let mut engine = crate::drift::DriftEngine::new(ctx.root_dir, ctx.config, &mut *ctx.views, &mut *ctx.drift);
     let drifted = crate::drift::drifted(&mut engine, &targets);
-    let vault = ObjectBuilder::new()
+    let mut vault = ObjectBuilder::new()
         .field("notes", counts.notes)
         .field("lines", counts.lines)
         .field("defects", counts.defects)
@@ -161,8 +161,15 @@ pub fn run(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
         .field(
             "skipped",
             ObjectBuilder::new().field("oversize", counts.oversize).field("unreadable", counts.unreadable).build(),
-        )
-        .build();
+        );
+    // Hosted: the commit ticks in a row that failed, over the same vaults; left out at 0.
+    if let Some(pending) = ctx.pending {
+        let failed = pending.failed_commits(&ctx.readable_vaults());
+        if failed > 0 {
+            vault = vault.field("failed_commits", failed);
+        }
+    }
+    let vault = vault.build();
 
     let totals = ObjectBuilder::new()
         .field("repos", ids.len())

@@ -1,10 +1,11 @@
 #![dialect(Rust)]
 
 //! The native `links` against the twin's, call by call: calls through the native
-//! dispatch (`tools::run`) and through the twin's `Tools::run`, on one root with four
-//! repositories that name each other and four vaults of notes. Each answer, cursor
-//! included, or each error must print alike, and `Pair::follow`, which asks the corpus,
-//! goes on to the last page on both sides.
+//! dispatch (`tools::run`) and through the twin's `Tools::run`. The main corpus has
+//! four repositories that name each other and four vaults of notes. The ledger test
+//! uses two vaults on a separate root for each implementation's writes. Each answer,
+//! cursor included, or each error must print alike, and `Pair::follow`, which asks
+//! the corpus, goes on to the last page on both sides.
 
 use std::path::{Path, PathBuf};
 
@@ -286,6 +287,16 @@ const NOTES: [(&str, &str); 9] = [
     ("agent/claude-code", "notes/seen.md"),
 ];
 
+#[unconfined]
+#[partial]
+fn root(what: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("exo_tools_rt-links-{}-{what}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("exograph.toml"), CONFIG).unwrap();
+    dir
+}
+
 /// Four configured repositories, one without a mirror, whose manifests, routes and
 /// protos name each other in a circle (`app` to `tiny` to `core` to `app`); notes in
 /// four vaults, one of them closed to `alex`: anchors of every drift state and basis
@@ -296,10 +307,7 @@ const NOTES: [(&str, &str); 9] = [
 #[unconfined]
 #[partial]
 fn fixture(what: &str, sync: bool) -> Fixture {
-    let dir = std::env::temp_dir().join(format!("exo_tools_rt-links-{}-{what}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("exograph.toml"), CONFIG).unwrap();
+    let dir = root(what);
 
     let mut tiny = Bare::create(&dir, TINY);
     let first = tiny.commit(&[("Cargo.toml", TINY_CARGO), ("README.md", "# tiny\n"), ("src/lib.rs", LIB_V1)], &[], "Start", "main");
@@ -531,6 +539,36 @@ impl Pair {
         }
     }
 
+    #[unconfined]
+    #[partial]
+    fn native(&mut self, tool: &str, args: &Map, full: &Map) -> String {
+        let given = crate::tools::Given {
+            root_dir: &self.dir,
+            config: &self.rt_config,
+            caller: self.native_caller.as_ref(),
+            client: None,
+            role: "reader",
+        };
+        let rt_args = rt_map(full);
+        let rt_given = rt_map(args);
+        let call = crate::tools::Call { tool, args: &rt_args, given: &rt_given };
+        match crate::tools::run(&mut self.state, given, &call) {
+            Some(Ok(value)) => exo_json_rt::to_string(&value),
+            Some(Err(e)) => format!("error {}", exo_json_rt::to_string(&e.to_json())),
+            None => "none".to_string(),
+        }
+    }
+
+    #[unconfined]
+    #[partial]
+    fn dialect(&mut self, tool: &str, args: &Map, full: &Map) -> String {
+        match self.twin.run(tool, full, args, self.twin_caller.as_ref(), None, &self.dir, &self.config) {
+            Some(Ok(value)) => exo_json::to_string(&value),
+            Some(Err(e)) => format!("error {}", exo_json::to_string(&e.to_json())),
+            None => "none".to_string(),
+        }
+    }
+
     /// One call on both sides, whose outcomes must print alike; the twin's, as text.
     /// The arguments go through the twin's validation, as the seam's do, when
     /// `validated`; else they reach the tool as they are.
@@ -549,28 +587,8 @@ impl Pair {
         } else {
             args.clone()
         };
-        let ours = {
-            let given = crate::tools::Given {
-                root_dir: &self.dir,
-                config: &self.rt_config,
-                caller: self.native_caller.as_ref(),
-                client: None,
-                role: "reader",
-            };
-            let rt_args = rt_map(&full);
-            let rt_given = rt_map(args);
-            let call = crate::tools::Call { tool: "links", args: &rt_args, given: &rt_given };
-            match crate::tools::run(&mut self.state, given, &call) {
-                Some(Ok(value)) => exo_json_rt::to_string(&value),
-                Some(Err(e)) => format!("error {}", exo_json_rt::to_string(&e.to_json())),
-                None => "none".to_string(),
-            }
-        };
-        let theirs = match self.twin.run("links", &full, args, self.twin_caller.as_ref(), None, &self.dir, &self.config) {
-            Some(Ok(value)) => exo_json::to_string(&value),
-            Some(Err(e)) => format!("error {}", exo_json::to_string(&e.to_json())),
-            None => "none".to_string(),
-        };
+        let ours = self.native("links", args, &full);
+        let theirs = self.dialect("links", args, &full);
         let asked = exo_json::to_string(&Value::Object(args.clone()));
         if ours != theirs {
             self.report.push_str(&format!("DIFFERENT {asked}\n  native: {ours}\n  twin:   {theirs}\n"));
@@ -858,6 +876,130 @@ fn links_answer_other_callers_as_the_twin() {
         assert!(!answered(report, "\"kind\":\"relation\""));
         expect(report, &["\"kind\":\"route\"", "\"vaults\":[]"]);
     }
+}
+
+/// Only one side writes each root. Both implementations then walk its evidence.
+#[unconfined]
+#[partial]
+fn writer_call(writer: &mut Pair, native: bool, tool: &str, text: &str) -> Value {
+    let args = object(text);
+    let full = writer.catalog.validate_arguments(tool, &Value::Object(args.clone())).unwrap();
+    let full = full.as_object().unwrap();
+    let answer = if native { writer.native(tool, &args, full) } else { writer.dialect(tool, &args, full) };
+    writer.report.push_str(&format!("{tool} {text}: {answer}\n"));
+    keep(&writer.file, &writer.report);
+    exo_json::parse(&answer).unwrap()
+}
+
+/// Read the ledger twice in the same session. Take the expected checksum from the
+/// file bytes, independently of what the read, write log and edges say.
+#[unconfined]
+#[partial]
+fn read_ledger(writer: &mut Pair, native: bool, vault: &str) -> String {
+    let text = std::fs::read_to_string(writer.dir.join("vaults").join(vault).join("decisions/ledger.md")).unwrap();
+    let checksum = exo_hash_rt::note_checksum(text.as_bytes());
+    let request = format!(r#"{{"vault":"{vault}","note":"decisions/ledger.md"}}"#);
+    for _ in 0..2 {
+        let read = writer_call(writer, native, "read", &request);
+        assert_eq!(read["text"].as_str(), Some(text.as_str()));
+        assert_eq!(read["loc"]["checksum"].as_str(), Some(checksum.as_str()));
+    }
+    checksum
+}
+
+/// Compare each page on both sides, including the cursor. Bound the walk by the
+/// expected number of edges so a repeated page or a premature end fails too.
+#[unconfined]
+#[partial]
+fn ledger_evidence(pair: &mut Pair, request: &str, limit: usize, count: usize) -> Vec<Value> {
+    let mut args = object(request);
+    args.insert("limit", Value::from(limit));
+    let mut edges = Vec::new();
+    while edges.len() < count {
+        let answer = pair.call(&args, true);
+        // Preserve the page even if both implementations make the same mistake.
+        keep(&pair.file, &pair.report);
+        let page = exo_json::parse(&answer).unwrap();
+        let items = page["edges"].as_array().unwrap();
+        assert_eq!(items.len(), std::cmp::min(limit, count - edges.len()));
+        edges.extend_from_slice(items);
+        let more = edges.len() < count;
+        assert_eq!(page["more"].as_bool(), Some(more));
+        assert_eq!(page.get("cursor").is_some(), more);
+        if more {
+            args.insert("cursor", Value::String(cursor_of(&answer).unwrap()));
+        }
+    }
+    edges
+}
+
+#[unconfined]
+#[partial]
+fn check_ledger_versions(native: bool) {
+    let side = if native { "native" } else { "twin" };
+    // No superseding pointers: a read should serve just the requested ledger.
+    let dir = root(&format!("versions-{side}"));
+    put(&dir, "org", "decisions/ledger.md", &note("Ledger", "decision", "- [fact] Reconcile weekly. #stated\n"));
+    put(&dir, "person/alex", "decisions/ledger.md", &note("Ledger", "decision", "- [fact] Private draft. #hunch\n"));
+    let mut writer = Pair::open(&dir, Some("person:alex"), &format!("links-writer-{side}.txt"));
+    let before = read_ledger(&mut writer, native, "org");
+    let mut other = Pair::open(&dir, Some("person:blake"), &format!("links-editor-{side}.txt"));
+    let change = format!(
+        r#"{{"vault":"org","note":"decisions/ledger.md","expected_checksum":"{before}","observations":[{{"category":"fact","text":"The ledger is reconciled daily.","provenance":"stated","unsourced":"policy"}}]}}"#
+    );
+    let changed = writer_call(&mut other, native, "note_append", &change);
+    let after = read_ledger(&mut writer, native, "org");
+    assert_ne!(before, after);
+    assert_eq!(changed["checksum"].as_str(), Some(after.as_str()));
+    // Same path in a private vault. Blake can see only the two versions in org.
+    let private = read_ledger(&mut writer, native, "person/alex");
+    let decision = writer_call(
+        &mut writer,
+        native,
+        "note_append",
+        r#"{"vault":"org","note":"decisions/review.md","title":"Review","type":"decision","observations":[{"category":"decision","text":"Review the daily ledger.","provenance":"stated","unsourced":"meeting"}],"verbosity":"detailed"}"#,
+    );
+    // Catch duplicates even if the walk would coalesce them.
+    assert_eq!(decision["served"]["tools"]["read"].as_u64(), Some(6));
+    assert_eq!(decision["served"]["notes"].as_array().unwrap().len(), 3);
+    let line = decision["written"][0]["line_id"].as_str().unwrap();
+    let mut versions = vec![before, after];
+    versions.sort();
+    let expected = [("org", &versions[0]), ("org", &versions[1]), ("person/alex", &private)];
+    let outgoing = r#"{"vault":"org","note":"decisions/review.md","direction":"out","kind":["evidence"]}"#;
+    let incoming = r#"{"vault":"org","note":"decisions/ledger.md","direction":"in","kind":["evidence"]}"#;
+    for (reader, count) in [("person:alex", 3), ("person:blake", 2)] {
+        let mut pair = Pair::open(&dir, Some(reader), &format!("links-versions-{side}-{count}.txt"));
+        let all = ledger_evidence(&mut pair, outgoing, 10, count);
+        for (i, edge) in all.iter().enumerate() {
+            let (vault, checksum) = expected[i];
+            assert_eq!(edge["kind"].as_str(), Some("evidence"));
+            assert_eq!(edge["from"]["vault"].as_str(), Some("org"));
+            assert_eq!(edge["from"]["note"].as_str(), Some("decisions/review.md"));
+            assert_eq!(edge["from"]["line_id"].as_str(), Some(line));
+            assert_eq!(edge["to"]["vault"].as_str(), Some(vault));
+            assert_eq!(edge["to"]["note"].as_str(), Some("decisions/ledger.md"));
+            assert_eq!(edge["to"]["checksum"].as_str(), Some(checksum.as_str()));
+        }
+        for limit in [1, 2] {
+            assert_eq!(ledger_evidence(&mut pair, outgoing, limit, count), all);
+        }
+        // Starting at the shared ledger must also find the old version.
+        assert_eq!(ledger_evidence(&mut pair, incoming, 1, 2).as_slice(), &all[..2]);
+        let report = pair.close();
+        if reader == "person:blake" {
+            assert!(!report.contains(private.as_str()) && !report.contains("person/alex"));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn links_keep_both_versions_of_the_same_evidence_as_the_twin() {
+    check_ledger_versions(true);
+    check_ledger_versions(false);
 }
 
 /// A root never synced, then one whose index lost its parts: a mirror gone, a graph

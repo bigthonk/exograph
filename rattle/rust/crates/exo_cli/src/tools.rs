@@ -83,6 +83,18 @@ pub trait ToolSource: Send + Sync + 'static {
     /// The server that [`ToolSource::start_serving`] started is over: background work
     /// stops (a pass under way gets a moment to finish) and the lease is given back.
     fn stop_serving(&self) {}
+
+    /// `exograph serve --http` starts on `root_dir`, after [`ToolSource::start_serving`]
+    /// and before any session opens: a source that writes commits what its sessions
+    /// write from here on (contract 7.7). Nothing by default, and never called over
+    /// stdio, where the vault is the owner's to commit.
+    fn start_hosting(&self, _root_dir: &Path, _config: &Config) {}
+
+    /// The HTTP server has waited for its calls and is about to end, before
+    /// [`ToolSource::stop_serving`]: a call that still runs may begin no write from here
+    /// on, and what was written is committed. The server's log says so to the operator
+    /// (`exo_mcp`'s `Hosted::shutdown`), so a source that writes must do it.
+    fn stop_hosting(&self) {}
 }
 
 /// What a [`ToolSource::sync`] that ran gives back.

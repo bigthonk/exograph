@@ -34,7 +34,7 @@ describe('the app shell', () => {
       within(nav)
         .getAllByRole('link')
         .map((a) => a.textContent),
-    ).toEqual(['Atlas', 'Search', 'Inspector', 'Activity', 'Review', 'Status']);
+    ).toEqual(['Atlas', 'Search', 'Inspector', 'Activity', 'Review', 'Status', 'Setup']);
     expect(screen.getByTitle('person:alice')).toHaveTextContent('alice');
   });
 
@@ -145,6 +145,7 @@ describe('the command palette', () => {
       'Activity',
       'Review',
       'Status',
+      'Setup',
       'New observation',
       'New note',
       'Toggle live firingLight the notes agents touch on the atlas',

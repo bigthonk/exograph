@@ -6,6 +6,7 @@
 //! | `store.rs` | where the index lives on disk; a repository opened for reading |
 //! | `sync.rs` | [`sync::sync`]: mirrors and vaults to index files |
 //! | `remote.rs` | what the remotes were last seen at (`lag_seconds`), and asking them |
+//! | `commits.rs` | the git commits of hosted writes, and the end of writing at a stop |
 //! | `indexer.rs` | the background work of a server: the lease, polls, passes |
 //! | `notes.rs` | the notes of a session: the index and the bytes it is bound to |
 //! | `call.rs`, `support.rs`, `cursor.rs`, `err.rs`, `out.rs` | what the tools share |
@@ -26,6 +27,7 @@
 #![allow(clippy::too_many_arguments)]
 
 pub mod call;
+pub mod commits;
 pub mod cursor;
 pub mod drift;
 pub mod err;
@@ -49,7 +51,8 @@ pub mod symbol;
 pub mod sync;
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::SystemTime;
 
 use exo_access::{Caller, Reach};
 use exo_config::Config;
@@ -85,6 +88,8 @@ pub struct Ctx<'a> {
     pub writes: &'a mut u32,
     /// What the session's writes share: how far each vault's write log was read.
     pub root_state: &'a exo_write::store::RootState,
+    /// In hosted mode, what the server commits; `None` when it commits nothing.
+    pub pending: Option<&'a commits::Pending>,
 }
 
 impl<'a> Ctx<'a> {
@@ -122,15 +127,34 @@ impl<'a> Ctx<'a> {
 
 /// Opens the tools of a session: what `exo_cli::run_process` takes. While a server
 /// runs, it holds the server's background work ([`indexer::start`]), which the
-/// sessions it opens ask for their role.
+/// sessions it opens ask for their role, and while an HTTP server runs, what its
+/// sessions share to write and commit ([`commits::Hosting`]).
 #[derive(Clone, Default)]
 pub struct Source {
+    /// With it, when this process started, as far as the source knows.
+    vault_git: Option<(commits::VaultGit, SystemTime)>,
+    hosting: Arc<Mutex<Option<Arc<commits::Hosting>>>>,
     serving: Arc<Mutex<Option<Arc<indexer::Background>>>>,
 }
 
 impl Source {
     pub fn new() -> Source {
         Source::default()
+    }
+
+    /// The same source, committing hosted writes with `git`. Without it an HTTP server
+    /// commits nothing. A program calls this before it starts anything: a vault's git
+    /// lock older than this call is a stale one ([`commits::remove_stale_index_locks`]).
+    pub fn with_vault_git(mut self, git: commits::VaultGit) -> Source {
+        self.vault_git = Some((git, SystemTime::now()));
+        self
+    }
+
+    fn hosting(&self) -> MutexGuard<'_, Option<Arc<commits::Hosting>>> {
+        match self.hosting.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        }
     }
 
     fn running(&self) -> Option<Arc<indexer::Background>> {
@@ -158,7 +182,8 @@ pub struct Tools {
     session: String,
     session_started: i64,
     writes: u32,
-    root_state: exo_write::store::RootState,
+    root_state: Arc<exo_write::store::RootState>,
+    pending: Option<Arc<commits::Pending>>,
     /// The background work of the server this session belongs to; `None` for a
     /// one-shot command, which is a reader.
     background: Option<Arc<indexer::Background>>,
@@ -197,7 +222,8 @@ impl Tools {
             session: session_id(),
             session_started: store::now_unix(),
             writes: 0,
-            root_state: exo_write::store::RootState::new(),
+            root_state: Arc::new(exo_write::store::RootState::new()),
+            pending: None,
             background: None,
         }
     }
@@ -207,6 +233,13 @@ impl Tools {
         let mut tools = Tools::new();
         tools.background = background;
         tools
+    }
+
+    /// The same tools as a session of the HTTP server that `hosting` belongs to.
+    pub fn hosted(mut self, hosting: &commits::Hosting) -> Tools {
+        self.root_state = hosting.root_state.clone();
+        self.pending = hosting.pending.clone();
+        self
     }
 
     /// `indexer` while this process holds the indexer lease, else `reader`.
@@ -256,6 +289,7 @@ impl Tools {
             session_started: self.session_started,
             writes: &mut self.writes,
             root_state: &self.root_state,
+            pending: self.pending.as_deref(),
         };
         let result = match name {
             "status" => status::run(&mut ctx, &call),
@@ -312,7 +346,30 @@ impl exo_cli::ToolSource for Source {
     type Set = Tools;
 
     fn open(&self, _root_dir: &Path, _config: &Config) -> Tools {
-        Tools::serving(self.running())
+        let tools = Tools::serving(self.running());
+        let hosting = self.hosting().clone();
+        match hosting {
+            Some(hosting) => tools.hosted(&hosting),
+            None => tools,
+        }
+    }
+
+    /// Starts committing hosted writes ([`commits::start`]).
+    fn start_hosting(&self, root_dir: &Path, config: &Config) {
+        let started = Arc::new(commits::start(root_dir, config, self.vault_git, indexer::log_stderr));
+        let earlier = self.hosting().replace(started);
+        if let Some(earlier) = earlier {
+            earlier.stop(commits::WRITE_GRACE);
+        }
+    }
+
+    /// Ends writing and commits once more ([`commits::Hosting::stop`]).
+    /// The closed gate stays, so a session opened after this cannot write either.
+    fn stop_hosting(&self) {
+        let running = self.hosting().clone();
+        if let Some(running) = running {
+            running.stop(commits::WRITE_GRACE);
+        }
     }
 
     /// Takes the indexer lease when it is free and starts the indexer thread
