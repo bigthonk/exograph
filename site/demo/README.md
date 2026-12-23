@@ -1,0 +1,42 @@
+# Try a memory handoff
+
+Open [index.html](index.html) in a browser, even offline, or link to
+`demo/` from the static site. Keep `demo.css`, `demo.js` and `replay.js`
+beside the page. No server or build is required.
+
+**Can someone recover a corrected date, its author and an unconfirmed
+reason in a new session without installing anything?** At `58a25c57b`
+the browser test failed at both sizes because the page was missing.
+
+1. Move the launch to Friday. Switch from Scout to Relay.
+2. Check that Relay sees Friday and credits Alice. Scout's guess about
+   the accessibility review is still unconfirmed.
+3. Inspect evidence. The correction points back to Thursday. Compare
+   before and after, then follow **Install Exograph** or reset the replay.
+
+The two clients are simulated. The page shows the [public sample](../../demo/memory/replay-v1.json)
+and its no-correction control, with the [same event IDs](../../eval/memory.md).
+It keeps the selection in memory and never opens a root or calls a model.
+Only following the install link leaves the page.
+
+## Check it
+
+From the repository root, use Node and the existing [UI browser test
+setup](../../ui/e2e/README.md) for the browser test. The fixture check
+only needs Node.
+
+```sh
+node --test site/demo/replay.test.mjs
+node --test site/demo/browser.test.mjs
+```
+
+The browser test opens the file offline in Chromium at phone and desktop
+sizes. It also switches readers before correcting the date.
+
+A classic script makes the fixture readable from a local file without
+fetching JSON. To refresh it after a fixture change, run the following
+from the repository root and rerun both tests.
+
+```sh
+(printf 'const replay = ' && cat demo/memory/replay-v1.json) > site/demo/replay.js
+```

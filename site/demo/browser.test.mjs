@@ -1,0 +1,73 @@
+// Can a visitor correct the launch date, then recover it with no transcript,
+// distinguish the agent's guess and trace the correction back to Alice?
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { test } from 'node:test';
+
+const require = createRequire(new URL('../../ui/package.json', import.meta.url));
+const { chromium } = require('playwright');
+const demo = new URL('index.html', import.meta.url);
+
+for (const [width, height] of [[375, 812], [1280, 800]]) {
+  test(`offline handoff at ${width}px`, { timeout: 60_000 }, async t => {
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width, height }, offline: true });
+    page.setDefaultTimeout(3000);
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    page.on('request', r => {
+      if (!r.url().startsWith(new URL('.', demo).href)) errors.push(r.url());
+    });
+    await page.goto(demo.href);
+    const button = name => page.getByRole('button', { name });
+    const answer = page.locator('#answer');
+    const evidence = page.locator('#evidence');
+    const checkWidth = async () => {
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    };
+
+    assert.match(await page.locator('body').innerText(), /simulated clients/i);
+    assert.match(await answer.innerText(), /Thursday/);
+    const initial = await page.locator('main').innerText();
+    await checkWidth();
+    await button(/move launch to friday/i).click();
+    assert.match(await answer.innerText(), /Friday/);
+    await button(/switch reader/i).click();
+    assert.equal(await button('Relay').getAttribute('aria-pressed'), 'true');
+    assert.match(await answer.innerText(), /Friday[\s\S]*Alice/);
+    assert.match(await answer.innerText(), /unconfirmed/i);
+    assert.match(await answer.innerText(), /accessibility review/);
+    assert.match(await page.locator('body').innerText(), /no transcript/i);
+    await page.getByText('Inspect evidence').click();
+    assert.ok(await evidence.isVisible());
+    assert.match(await evidence.innerText(), /Thursday/);
+    assert.match(await evidence.innerText(), /Friday/);
+    assert.match(await evidence.innerText(), /agent:scout · inferred/);
+    assert.match(await evidence.innerText(), /person:alice · stated · supersedes launch-1/);
+    await checkWidth();
+    await button(/before correction/i).click();
+    assert.match(await answer.innerText(), /Thursday/);
+    assert.doesNotMatch(await evidence.innerText(), /Friday/);
+    await button(/after correction/i).click();
+    assert.match(await answer.innerText(), /Friday/);
+    const install = page.getByRole('link', { name: /install exograph/i });
+    assert.ok(await install.isVisible());
+    assert.equal(await install.getAttribute('href'), 'https://github.com/bigthonk/exograph#install');
+
+    await button(/reset/i).click();
+    assert.equal(await page.locator('main').innerText(), initial);
+    assert.equal(await button('Scout').getAttribute('aria-pressed'), 'true');
+    assert.ok(await evidence.isHidden());
+    assert.ok(await install.isHidden());
+
+    // A fresh reader without the correction still sees Thursday.
+    await button('Relay').press('Enter');
+    assert.match(await answer.innerText(), /Thursday/);
+    assert.doesNotMatch(await page.locator('#events').innerText(), /Friday/);
+    await button(/move launch to friday/i).press('Enter');
+    assert.match(await answer.innerText(), /Friday/);
+    assert.ok(await install.isVisible());
+    assert.deepEqual(errors, []);
+  });
+}

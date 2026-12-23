@@ -1,0 +1,74 @@
+const byId = id => document.getElementById(id);
+const element = (tag, text) => {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  return node;
+};
+
+let view = 'start';
+let fresh = false;
+
+function nameOf(actor) {
+  const name = actor.split(':')[1];
+  return name[0].toUpperCase() + name.slice(1);
+}
+
+byId('label').textContent = replay.client_label;
+byId('original').textContent = nameOf(replay.writer);
+byId('fresh').textContent = nameOf(replay.reader);
+
+function render() {
+  const current = view === 'after';
+  const snapshot = current ? replay.expected.handoff : replay.expected.without_correction;
+  const decision = replay.events.find(event => event.id === snapshot.current);
+  const guess = replay.events.find(event => snapshot.unconfirmed.includes(event.id));
+  const author = nameOf(decision.actor);
+  const complete = current && fresh;
+  byId('original').setAttribute('aria-pressed', !fresh);
+  byId('fresh').setAttribute('aria-pressed', fresh);
+  byId('time').hidden = view === 'start';
+  byId('before').setAttribute('aria-pressed', !current);
+  byId('after').setAttribute('aria-pressed', current);
+  byId('context').textContent = fresh ? 'Fresh session · No transcript' : 'Original session';
+  byId('day').textContent = decision.text.replace(/^The launch is |\.$/g, '');
+  byId('credit').textContent = author + (current ? ' moved it from Thursday.' : ' set the launch date.');
+  byId('guess').textContent = guess.text;
+  byId('next').textContent = view === 'before' ? 'Return to Friday' :
+    current ? 'Switch reader' : 'Move launch to Friday';
+  byId('next').hidden = complete;
+  byId('install').hidden = !complete;
+
+  byId('events').replaceChildren();
+  byId('evidence').replaceChildren(element('p', replay.vault + ' · ' + replay.note));
+  for (const fact of replay.events) {
+    const history = snapshot.history.includes(fact.id);
+    if (!history && fact !== decision && fact !== guess) continue;
+    const event = document.createElement('li');
+    event.className = fact.provenance;
+    const label = history ? 'History' : fact === decision ? 'Current' : fact.provenance;
+    event.append(element('strong', nameOf(fact.actor)), element('small', label),
+      element('p', fact.text));
+    byId('events').append(event);
+    const link = fact.supersedes ? ' · supersedes ' + fact.supersedes : '';
+    byId('evidence').append(element('code', [fact.id, fact.actor, fact.provenance].join(' · ') + link),
+      element('p', fact.text));
+  }
+}
+
+byId('next').onclick = () => {
+  if (view === 'after') fresh = true;
+  else view = 'after';
+  render();
+  if (byId('next').hidden) byId('install').focus();
+};
+byId('original').onclick = () => { fresh = false; render(); };
+byId('fresh').onclick = () => { fresh = true; render(); };
+byId('before').onclick = () => { view = 'before'; render(); };
+byId('after').onclick = () => { view = 'after'; render(); };
+byId('reset').onclick = () => {
+  view = 'start';
+  fresh = false;
+  byId('inspect').open = false;
+  render();
+};
+render();
