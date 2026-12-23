@@ -336,8 +336,7 @@ impl Player {
                     std::thread::sleep(Duration::from_millis(10));
                 }
                 started => {
-                    let child =
-                        started.unwrap_or_else(|e| panic!("start {}: {e}", exe.display()));
+                    let child = started.unwrap_or_else(|e| panic!("start {}: {e}", exe.display()));
                     return Running(child);
                 }
             }
