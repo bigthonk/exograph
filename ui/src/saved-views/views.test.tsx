@@ -139,6 +139,30 @@ it('offers retry during index rebuild and reopens the local bookmark', async () 
   await screen.findByRole('heading', { name: note.title });
 });
 
+it.each([
+  new ApiError(400, 'invalid_argument', 'Invalid date'),
+  new ApiError(403, 'refused', 'Request refused'),
+])('does not suggest retrying a $status when opening a bookmark', async (error) => {
+  const loc = readAtlasLocation(new URL(path, window.location.href).searchParams);
+  const fragment = await reference(
+    { loc, filters: NO_FILTERS, pins: [], centre: null },
+    SESSION.mode,
+    [],
+  );
+  save(SESSION, 'Plan', fragment);
+  const item = bookmarks(SESSION)[0];
+  if (!item) throw new Error('Missing bookmark');
+  const api = graphClient({
+    answer: () => {
+      throw error;
+    },
+  });
+  renderApp(api, '/atlas#bookmark=' + item.id);
+  expect(await screen.findByRole('alert')).toHaveTextContent(error.code);
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  expect(screen.getByRole('link', { name: 'Back to Atlas' })).toHaveAttribute('href', '/atlas');
+});
+
 it('leaves a duplicate name intact and invalidates a share field when filters change', async () => {
   const user = userEvent.setup();
   const session = { ...SESSION, mode: 'hosted' as const };
@@ -225,32 +249,43 @@ it('does not fetch the old neighbourhood again when a pin evicts its vault', asy
   expect(api.graphCalls.some((q) => q.vault === x.vault)).toBe(false);
 }, 15000);
 
-it('loads the last folder for a pin beyond the memory cap in a different vault', async () => {
-  const large = makeFixtureWorld(SESSION.vaults.read, 12000);
-  const small = large.vaults[0];
-  const big = large.vaults[1];
-  if (!small || !big) throw new Error('Missing vault');
-  small.notes = small.notes.slice(0, 10);
-  big.notes = big.notes.slice(0, 2600);
-  const x = small.notes[0];
-  const y = big.notes.at(-1);
-  if (!x || !y || big.notes.length <= 2000) throw new Error('Missing notes');
-  y.path = 'zzzz/last.md';
-  const loc = readAtlasLocation(new URLSearchParams({ vault: x.vault, note: x.path }));
-  const fragment = await reference(
-    { loc, filters: NO_FILTERS, pins: [y], centre: null },
-    SESSION.mode,
-    [],
-  );
-  save(SESSION, 'Last folder', fragment);
-  const item = bookmarks(SESSION)[0];
-  if (!item) throw new Error('Missing bookmark');
-  const api = graphClient({ world: large, tools });
-  const user = userEvent.setup();
-  renderApp(api, '/atlas#bookmark=' + item.id);
-  await screen.findByRole('heading', { name: x.title }, { timeout: 5000 });
-  api.graphCalls.length = 0;
-  await user.click(screen.getByRole('button', { name: `${y.vault} / ${y.path}` }));
-  await screen.findByRole('heading', { name: y.title }, { timeout: 5000 });
-  expect(api.graphCalls.filter((q) => q.vault === y.vault).at(-1)?.folder).toBe('zzzz');
-}, 15000);
+it.each(['unloaded', 'partially loaded'])(
+  'loads the last folder for a pin beyond the memory cap when the destination vault is %s',
+  async (listing) => {
+    const large = makeFixtureWorld(SESSION.vaults.read, 12000);
+    const small = large.vaults[0];
+    const big = large.vaults[1];
+    if (!small || !big) throw new Error('Missing vault');
+    small.notes = small.notes.slice(0, 10);
+    big.notes = big.notes.slice(0, 2600);
+    const x = small.notes[0];
+    const y = big.notes.at(-1);
+    if (!x || !y || big.notes.length <= 2000) throw new Error('Missing notes');
+    y.path = 'zzzz/last.md';
+    y.title = 'Last folder decision';
+    const loc = readAtlasLocation(new URLSearchParams({ vault: x.vault, note: x.path }));
+    const fragment = await reference(
+      { loc, filters: NO_FILTERS, pins: [y], centre: null },
+      SESSION.mode,
+      [],
+    );
+    save(SESSION, 'Last folder', fragment);
+    const item = bookmarks(SESSION)[0];
+    if (!item) throw new Error('Missing bookmark');
+    const api = graphClient({ world: large, tools });
+    const user = userEvent.setup();
+    renderApp(api, '/atlas#bookmark=' + item.id);
+    await screen.findByRole('heading', { name: x.title }, { timeout: 5000 });
+    if (listing === 'partially loaded') {
+      await user.click(screen.getByRole('treeitem', { name: /^shared, / }));
+      await screen.findByText(/Pick a folder in Filters to draw the rest/, {}, { timeout: 5000 });
+    }
+    api.graphCalls.length = 0;
+    await user.click(screen.getByRole('button', { name: `${y.vault} / ${y.path}` }));
+    await screen.findByRole('heading', { name: y.title }, { timeout: 5000 });
+    expect(api.graphCalls.filter((q) => q.vault === y.vault).map((q) => q.folder)).toEqual([
+      'zzzz',
+    ]);
+  },
+  15000,
+);
