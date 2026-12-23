@@ -3,13 +3,16 @@
 Use your own absolute paths and name. `agent:codex` must be in the root's `exograph.toml`
 with you as its owner; `exograph init` puts it there.
 
-**Look first.** Codex replaces a server of the same name without asking:
+**Look first.** Codex 0.179.0 replaces a server of the same name without asking, also when
+`exograph init` registers it:
 
 ```sh
 codex mcp get exograph
 ```
 
-**Register**, only if it said there is none:
+If there is one, leave it, or check that its `--root` is the memory you mean.
+
+**Register**, only if there is none:
 
 ```sh
 codex mcp add exograph -- /path/to/exograph serve --root /path/to/root --as agent:codex --for person:alice

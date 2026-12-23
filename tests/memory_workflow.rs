@@ -6,12 +6,13 @@
 use std::path::Path;
 use std::process::Command;
 
-#[test]
-fn the_portable_memory_workflow_replays() {
+/// Runs one class of tests of `replay_test.py`.
+fn replay_tests(class: &str) {
     let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/memory-workflow");
     let out = Command::new("python3")
         .arg("-B")
         .arg(example.join("replay_test.py"))
+        .arg(class)
         .env("EXOGRAPH_BINARY", env!("CARGO_BIN_EXE_exograph"))
         .output();
     let out = match out {
@@ -26,4 +27,14 @@ fn the_portable_memory_workflow_replays() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+}
+
+#[test]
+fn the_memory_workflow_replays_as_two_identities() {
+    replay_tests("Works");
+}
+
+#[test]
+fn the_replay_fails_when_a_rule_of_the_workflow_is_broken() {
+    replay_tests("Broken");
 }

@@ -15,10 +15,13 @@ supports.
    exograph init --root ~/exograph --name alice --no-clients
    ```
 
-   Without `--no-clients`, `init` also registers the clients it finds, and you can skip
-   the next step.
+   Without `--no-clients`, `init` also registers the clients it finds. Do that only if
+   Codex has no `exograph` server yet: 0.179.0 replaces one of that name without asking,
+   and `init` does not look first.
 2. **Register the server by hand** in [Codex](clients/codex.md),
-   [Claude Code](clients/claude-code.md) or [Cursor](clients/cursor.md).
+   [Claude Code](clients/claude-code.md) or [Cursor](clients/cursor.md). Look at the
+   `--root` of the entry afterwards: `status` tells an assistant who it is, not which
+   folder it is connected to.
 3. **Give the client the instructions.** Copy WORKFLOW.md into the project's `AGENTS.md`.
    Each client's page says what else it reads.
 4. **Try it.** In a new session ask: *What does Exograph hold about Juniper?* On an empty
@@ -35,11 +38,11 @@ An empty memory has no sources to cite. Your own decisions can go in on your wor
 ```sh
 cargo build --release
 python3 examples/memory-workflow/replay.py        # about two seconds; ends in PASS
-python3 examples/memory-workflow/replay_test.py   # breaks the rules one by one
+python3 examples/memory-workflow/replay_test.py   # checks the replay; breaks its rules one by one
 ```
 
-[script.json](script.json) holds one task: five questions to start with (those of issue
-#379) and four things the session might leave behind. The replay runs it as each identity
+[script.json](script.json) holds one task: six questions to start with, the first five from
+issue #379, and five things the session might leave behind. The replay runs it as each identity
 in turn, every time in a server process of its own:
 
 | | Alice's assistant | Bob's assistant |
@@ -48,21 +51,24 @@ in turn, every time in a server process of its own:
 | Launch budget | sixty hours, **a hunch** in Alice's private vault | **not recorded in what I can read** |
 | "Remember for me ..." | written to `person/alice` | written to `person/bob` |
 | "Share with the team, only a hunch" | written to `team/juniper` as a hunch, source kept | already there, not added again |
+| On-call rota | Priya, though a line already replaces her from 2099 | the same |
 | A claim with nothing behind it | not written | not written |
+| A claim whose cited source says something else | not written | not written |
 | Something nobody asked to save | proposed, not written | proposed, not written |
 
 It then runs the script on the empty memory that `exograph init` makes, as two assistants
 of one person. No question has an answer, the first one's note is found by the second, and
 the line for the team is not written, because there is no team.
 
-The answers and every line in the vaults' files are compared with what script.json
-expects. The files are read directly, not through the server.
+The answers, and every line of every note and source in the vaults, are compared with what
+script.json expects. The files are read directly, not through the server. The author ids
+and days it stamps are left out, and so are its own records under `.exograph/`.
 
 ## Tested and simulated
 
 | Client | How far it was tried |
 |---|---|
-| `replay.py` | **Simulated.** Fixed rules, no model. It uses the real server over stdio. In its output `agent:codex` and `agent:claude-code` are only names |
+| `replay.py` | **Simulated.** Fixed rules, no model: it matches words, and checks a source by looking for words the script says are there. It uses the real server over stdio. In its output `agent:codex` and `agent:claude-code` are only names |
 | Codex 0.179.0, Linux | **Registration only**: added, inspected and removed with the commands on its page, 2026-12-23. No session was run with these instructions |
 | Claude Code 2.1.354, Linux | **Registration only**, as for Codex |
 | Cursor | **Not run.** Its page follows the published documentation |

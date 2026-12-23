@@ -10,13 +10,18 @@ shows what the server does with those calls, not how well an assistant follows t
 The same script (`ask` and `remember` in script.json) runs four times: as Alice's and as
 Bob's assistant on a team's memory, then as two of Alice's assistants on the empty root
 that `exograph init` makes. Each run is its own server process, given only its identity.
-Then the answers, and every line in the vaults' files, are compared with `memory` and
-`expect` in script.json. Exits 1 if anything differs.
+Then the answers, and every line of every note and source in the vaults, read from the
+files, are compared with `memory` and `expect` in script.json. The author ids and days the
+server stamps are left out, and so are its own records under `.exograph/`. Exits 1 if
+anything differs.
 
 Python 3.9 or later, standard library only. Temporary roots, removed at the end; no
 network, no account, no client settings touched.
 """
 import argparse
+import collections
+import copy
+import datetime
 import json
 import os
 import re
@@ -33,7 +38,8 @@ sys.path.insert(0, os.path.join(REPO, "eval"))
 import mcp  # noqa: E402
 
 LIMIT = 5       # hits asked for: a page to read, not a dump of the memory
-FOLLOW = 5      # superseding lines followed from one hit
+PAGES = 3       # of one search
+READS = 20      # lines and sources opened for one question
 START_WAIT = 10  # seconds a new root may answer `not_indexed`
 SESSION = 60    # seconds before a server that does not answer is killed
 
@@ -51,6 +57,15 @@ def own_words(line):
     return words(re.sub(r"\[\[.*?\]\]|\(by:[^)]*\)|\(unsourced[^)]*\)", " ", line))
 
 
+class OutOfReads(Exception):
+    """A question used up what it may open."""
+
+
+def later(date):
+    """Whether a date of a line (a year, a month or a day) is still to come."""
+    return bool(date) and date > datetime.date.today().isoformat()[:len(date)]
+
+
 class Client:
     """One simulated assistant session, following WORKFLOW.md."""
 
@@ -61,6 +76,7 @@ class Client:
         self.timer = threading.Timer(SESSION, self.server.proc.kill)
         self.timer.start()
         self.log = []
+        self.reads = READS
 
     def __enter__(self):
         self.server.handshake("simulated-client", "1")
@@ -90,85 +106,131 @@ class Client:
             raise Stop("connected as %s, not %s" % (" > ".join(me["chain"]), " > ".join(expected)))
         self.write_vaults = me["write_vaults"]
 
-    def search(self, query):
+    def search(self, query, cursor=None):
+        """One page: its hits, the cursor of the next page, and whether all was searched."""
+        args = {"query": query, "scope": ["notes"], "limit": LIMIT, "verbosity": "detailed"}
+        if cursor:
+            args["cursor"] = cursor
         deadline = time.monotonic() + START_WAIT
         while True:
-            ok, body = self.call("search", query=query, scope=["notes"], limit=LIMIT, verbosity="detailed")
+            ok, body = self.call("search", **args)
             if ok:
-                return [h for h in body["hits"] if "line_id" in h["loc"]]
+                whole = not (body.get("partial") or body.get("unindexed") or body.get("cut"))
+                return [h for h in body["hits"] if "line_id" in h["loc"]], body.get("cursor"), whole
             if body["error"]["code"] != "not_indexed" or time.monotonic() > deadline:
                 raise Stop("search: %s" % body["error"]["message"])
             time.sleep(0.2)
 
+    def open(self, **args):
+        if self.reads == 0:
+            raise OutOfReads()
+        self.reads -= 1
+        return self.must("read", **args)
+
     def read_line(self, loc):
-        body = self.must("read", vault=loc["vault"], note=loc["note"], lines=loc["lines"], verbosity="detailed")
+        body = self.open(vault=loc["vault"], note=loc["note"], lines=loc["lines"], verbosity="detailed")
         for line in body["lines"]:
             if line["loc"]["line_id"] == loc["line_id"]:
                 return dict(line, text=body["text"].strip())
         raise Stop("the line %s is no longer there" % loc["line_id"])
 
     def holds_now(self, loc):
-        """The lines that hold in place of the one at `loc`."""
-        todo, now = [(loc, 0)], []
+        """The lines that hold today in place of the one at `loc`: more than one when two
+        replacements disagree."""
+        todo, seen, now = [loc], set(), []
         while todo:
-            loc, depth = todo.pop(0)
+            loc = todo.pop(0)
+            key = loc["vault"], loc["note"], loc["line_id"]
+            if key in seen:
+                continue
+            seen.add(key)
             line = self.read_line(loc)
-            later = line.get("superseded_by") or []
-            if depth == FOLLOW and later:
-                raise Stop("more than %d corrections in a row" % FOLLOW)
-            todo += [(l, depth + 1) for l in later]
-            if not later:
+            valid = line.get("valid") or {}
+            if later(valid.get("from")):
+                continue    # it does not hold yet
+            if line.get("superseded_by") and not later(valid.get("to")):
+                todo += line["superseded_by"]
+            else:
                 now.append(line)
         return now
 
     def answer(self, query):
-        """The current lines that answer, or none. A hit that only shares some words, or
-        has them from the title of a source, does not answer."""
-        found = {}
-        for hit in self.search(query):
-            if words(query) <= own_words("\n".join(hit["text"])):
-                for line in self.holds_now(hit["loc"]):
-                    found[line["loc"]["vault"], line["loc"]["note"], line["loc"]["line_id"]] = line
-        return [dict(line, evidence=self.evidence(line)) for line in found.values()]
+        """The current lines that answer, and whether the search was complete: without that,
+        finding none does not mean there is none. A hit that only shares some words, or has
+        them from the title of a source, does not answer."""
+        self.reads = READS
+        found, cursor, complete = {}, None, True
+        try:
+            for _ in range(PAGES):
+                hits, cursor, whole = self.search(query, cursor)
+                complete = complete and whole
+                for hit in hits:
+                    if words(query) <= own_words("\n".join(hit["text"])):
+                        for line in self.holds_now(hit["loc"]):
+                            key = line["loc"]["vault"], line["loc"]["note"], line["loc"]["line_id"]
+                            if key not in found:
+                                found[key] = dict(line, evidence=self.evidence(line))
+                if not cursor:
+                    break
+        except OutOfReads:
+            complete = False
+        return {"lines": list(found.values()), "complete": complete and not cursor}
+
+    def says(self, vault, source):
+        """What a source says at the place cited."""
+        text = self.open(vault=vault, note=source["title"])["text"]
+        return [l for l in text.splitlines() if l.startswith("%s " % source.get("at"))]
 
     def evidence(self, line):
-        """What each cited source says at the place cited."""
-        out = []
-        for source in line["sources"]:
-            text = self.must("read", vault=line["loc"]["vault"], note=source["target"])["text"]
-            said = [l for l in text.splitlines() if l.startswith("%s " % source.get("at"))]
-            out.append({"title": source["target"], "at": source.get("at"), "says": said})
-        return out
+        cited = [{"title": s["target"], "at": s.get("at")} for s in line["sources"]]
+        return [dict(s, says=self.says(line["loc"]["vault"], s)) for s in cited]
 
     # ---- when a task ends
 
     def remember(self, item):
-        """What became of one line the session might leave behind."""
+        """What became of one line the session might leave behind, and where it is."""
+        self.reads = READS
         line, vault = item["line"], item.get("vault", self.write_vaults[0])
         if not item["asked"]:
-            return "proposed"
-        owners_word = line["provenance"] == "stated" and line["category"] in ("decision", "rule")
-        if not (line.get("sources") or "code://" in line["text"] or (line.get("unsourced") and owners_word)):
-            return "no evidence"
+            return {"outcome": "proposed"}
         if vault not in self.write_vaults:
-            return "cannot write to %s" % vault
-        for hit in self.search(line["text"]):
-            if hit["loc"]["vault"] == vault and not hit.get("superseded_by") and " %s #" % line["text"] in hit["text"][0]:
-                return "already in %s" % vault
-        args = {"note": item["note"], "observations": [line], "verbosity": "detailed"}
+            return {"outcome": "cannot write to %s" % vault}
+        if line.get("sources"):
+            # The assistant says what its source says; it must be there, at that place.
+            quote = item.get("source_says")
+            if not quote or not any(quote in said for s in line["sources"] for said in self.says(vault, s)):
+                return {"outcome": "the source does not say so"}
+        elif not (line.get("unsourced") and line["provenance"] == "stated" and line["category"] in ("decision", "rule")):
+            return {"outcome": "no evidence"}
+        args = {"note": item["note"], "observations": [line]}
         if "vault" in item:
             args["vault"] = vault
-        ok, body = self.append(args, vault, item["title"])
-        if not ok and body["error"]["code"] == "stale_checksum":
+        for _ in range(2):
+            there = self.already(vault, item["note"], line)
+            if there:
+                return {"outcome": "already in %s" % vault, "loc": there}
             ok, body = self.append(args, vault, item["title"])
+            if ok or body["error"]["code"] != "stale_checksum":
+                break   # after a stale checksum, look again: the other writer may have added it
         if not ok:
-            return "refused: %s" % body["error"]["message"]
+            return {"outcome": "refused: %s" % body["error"]["message"]}
         written = body["written"][0]
-        loc = {"vault": body["vault"], "note": body["note"], "lines": [written["line"]] * 2, "line_id": written["line_id"]}
+        loc = {"vault": vault, "note": item["note"], "lines": [written["line"]] * 2, "line_id": written["line_id"]}
         back = self.read_line(loc)
         if back["provenance"] != line["provenance"] or back["author"]["chain"] != self.chain:
             raise Stop("the line did not read back as it was sent: %s" % back["text"])
-        return "written to %s" % body["vault"]
+        return {"outcome": "written to %s" % vault, "loc": back["loc"]}
+
+    def already(self, vault, note, line):
+        """Where the note already holds this line as current: same category, text, label
+        and sources."""
+        start = "- [%s] %s #%s (by:" % (line["category"], line["text"], line["provenance"])
+        for hit in self.search(line["text"])[0]:
+            cited = [{"title": s["target"], "at": s.get("at")} for s in hit["line"]["sources"]]
+            if ((hit["loc"]["vault"], hit["loc"]["note"]) == (vault, note) and not hit.get("superseded_by")
+                    and hit["text"][0].startswith(start) and cited == line.get("sources", [])):
+                return hit["loc"]
+        return None
 
     def append(self, args, vault, title):
         ok, note = self.call("read", vault=vault, note=args["note"])
@@ -180,7 +242,9 @@ class Client:
 
 
 def run_task(binary, root, chain, script):
-    """One session: the whole script, as one identity."""
+    """One session: the whole script, as one identity. The session gets a copy of its own,
+    so nothing it does to a line can reach what the line is compared with."""
+    script = copy.deepcopy(script)
     with Client(binary, root, chain) as c:
         c.identify(chain)
         answers = {q["id"]: c.answer(q["words"]) for q in script["ask"]}
@@ -192,6 +256,9 @@ def run_task(binary, root, chain, script):
 
 
 # ---- the memory the team already has, and what must be true afterwards
+
+
+TITLE = "Juniper launch"    # of the note that holds the replaced lines
 
 
 def source_text(source):
@@ -213,7 +280,7 @@ def seed(binary, root, memory):
         with Client(binary, root, item["by"]) as c:
             line = dict(item["line"])
             if "supersedes" in item:
-                line["text"] = line["text"].replace("{old}", "[[Juniper launch#^%s]]" % ids[item["supersedes"]])
+                line["text"] = line["text"].replace("{old}", "[[%s#^%s]]" % (TITLE, ids[item["supersedes"]]))
             ok, body = c.append({"vault": item["vault"], "note": item["note"], "observations": [line]},
                                 item["vault"], item.get("title"))
             if not ok:
@@ -222,60 +289,89 @@ def seed(binary, root, memory):
     return ids
 
 
-def rendered(by, line, ids):
+def rendered(by, line, replaced=None):
     """A line as contract 4.2 writes it, without the stamp's author id and day."""
-    text = re.sub(r"\{old\}", lambda _: "[[Juniper launch#^%s]]" % ids["decision"], line["text"])
+    text = line["text"].replace("{old}", "[[%s#^%s]]" % (TITLE, replaced))
+    start = "@effective:%s " % line["effective_from"] if "effective_from" in line else ""
     proof = "".join(" src:[[%s]] @%s" % (s["title"], s["at"]) for s in line.get("sources", []))
     proof = proof or " (unsourced - owner fiat, %s)" % line["unsourced"]
-    return "- [%s] %s #%s (by:%s)%s (%s)" % (
-        line["category"], text, line["provenance"], by[-1].split(":")[1], proof, line["date"])
+    return "- [%s] %s%s #%s (by:%s)%s (%s)" % (
+        line["category"], start, text, line["provenance"], by[-1].split(":")[1], proof, line["date"])
+
+
+def unstamped(line):
+    """A line of a file without what differs from day to day."""
+    line = re.sub(r"\(by:([a-z0-9-]+)@[0-9a-f]{8} \d{4}-\d\d-\d\d\)", r"(by:\1)", line)
+    return re.sub(r"^created: \d{4}-\d\d-\d\d$", "created: DAY", line)
+
+
+def note_lines(vault, note, title, author, lines):
+    """A whole note the server made, as (path, line), blank lines left out."""
+    head = ["---", "title: %s" % title, "type: note", "derived: true", "author: %s" % author.split(":")[1],
+            "created: DAY", "---", "# %s" % title, "## Observations"]
+    return [(os.path.join(vault, note), l) for l in head + lines]
 
 
 def on_disk(root):
-    """Every line of every note outside sources/, read from the files, no server."""
+    """Every line of every note and source as (path, line), read from the files, no server."""
     out, vaults = [], os.path.join(root, "vaults")
     for folder, dirs, files in os.walk(vaults):
-        dirs[:] = [d for d in dirs if not d.startswith(".") and d != "sources"]
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
         for name in files:
             path = os.path.join(folder, name)
             with open(path) as f:
-                for line in f:
-                    if line.startswith("- "):
-                        line = re.sub(r"\(by:([a-z0-9-]+)@[0-9a-f]{8} \d{4}-\d\d-\d\d\)", r"(by:\1)", line.rstrip("\n"))
-                        out.append((os.path.relpath(path, vaults), line))
+                out += [(os.path.relpath(path, vaults), unstamped(l)) for l in f.read().splitlines() if l.strip()]
     return sorted(out)
 
 
-def problems_of(run, expect, script, memory, ids):
+def lines_expected(expects, script, memory, ids):
+    """What the files must hold: the memory, and only the lines a run may write."""
+    out = [(os.path.join(s["vault"], s["path"]), l) for s in memory["sources"] for l in source_text(s).splitlines() if l]
+    notes = {}
+    for i in memory["lines"]:
+        note = notes.setdefault((i["vault"], i["note"]), {"title": i.get("title"), "author": i["by"][-1], "lines": []})
+        note["lines"].append(rendered(i["by"], i["line"], ids.get(i.get("supersedes"))))
+    for expect in expects:
+        for item in script["remember"]:
+            outcome = expect["remember"][item["id"]]
+            if outcome.startswith("written to "):
+                note = notes.setdefault((outcome[len("written to "):], item["note"]),
+                                        {"title": item["title"], "author": expect["chain"][-1], "lines": []})
+                note["lines"].append(rendered(expect["chain"], item["line"]))
+    for (vault, note), n in notes.items():
+        out += note_lines(vault, note, n["title"], n["author"], n["lines"])
+    return sorted(out)
+
+
+def problems_of(run, expect, script, memory, ids, root):
     """How a run's answers and outcomes differ from what script.json says they are."""
     out = []
     items = {i["id"]: i for i in memory["lines"]}
     messages = {s["title"]: source_text(s).splitlines() for s in memory["sources"]}
     for q in script["ask"]:
-        got = sorted((l["loc"]["vault"], re.sub(r"@[0-9a-f]{8} \d{4}-\d\d-\d\d\)", ")", l["text"]),
-                      l["provenance"], l["author"]["chain"], l["evidence"]) for l in run["answers"][q["id"]])
-        want = sorted((items[k]["vault"], rendered(items[k]["by"], items[k]["line"], ids),
+        answer = run["answers"][q["id"]]
+        got = sorted((l["loc"]["vault"], unstamped(l["text"]), l["provenance"], l["author"]["chain"], l["evidence"])
+                     for l in answer["lines"])
+        want = sorted((items[k]["vault"], rendered(items[k]["by"], items[k]["line"], ids.get(items[k].get("supersedes"))),
                        items[k]["line"]["provenance"], items[k]["by"],
                        [{"title": s["title"], "at": s["at"],
                          "says": [m for m in messages[s["title"]] if m.startswith(s["at"] + " ")]}
                         for s in items[k]["line"]["sources"]]) for k in expect["answers"][q["id"]])
         if got != want:
             out.append("%s: answered %s, expected %s" % (q["id"], json.dumps(got), json.dumps(want)))
-    if run["remember"] != expect["remember"]:
-        out.append("remember: %s, expected %s" % (run["remember"], expect["remember"]))
+        if not answer["complete"]:
+            out.append("%s: the search was not complete" % q["id"])
+    for item in script["remember"]:
+        got, want = run["remember"][item["id"]], expect["remember"][item["id"]]
+        if got["outcome"] != want:
+            out.append("%s: %s, expected %s" % (item["id"], got["outcome"], want))
+        if "loc" in got:
+            # The place reported to the user must be where the file has the line.
+            with open(os.path.join(root, "vaults", got["loc"]["vault"], got["loc"]["note"])) as f:
+                there = f.read().splitlines()[got["loc"]["lines"][0] - 1]
+            if " %s #" % item["line"]["text"] not in there:
+                out.append("%s: reported at %s, where the file has %s" % (item["id"], json.dumps(got["loc"]), there))
     return out
-
-
-def lines_expected(expects, script, memory, ids):
-    """What the files must hold: the memory, and only the lines a run may write."""
-    out = [(os.path.join(i["vault"], i["note"]), rendered(i["by"], i["line"], ids)) for i in memory["lines"]]
-    for expect in expects:
-        for item in script["remember"]:
-            outcome = expect["remember"][item["id"]]
-            if outcome.startswith("written to "):
-                out.append((os.path.join(outcome[len("written to "):], item["note"]),
-                            rendered(expect["chain"], item["line"], ids)))
-    return sorted(out)
 
 
 def replay(binary, full):
@@ -294,20 +390,26 @@ def replay(binary, full):
             else:
                 memory = full["memory"]
                 ids = seed(binary, root, memory)
+            want = lines_expected(expects, script, memory, ids)
             results[name] = []
             for expect in expects:
                 run = run_task(binary, root, expect["chain"], script)
                 results[name].append(run)
                 problems += ["%s, %s: %s" % (name, expect["chain"][-1], p)
-                             for p in problems_of(run, expect, script, memory, ids)]
-            disk, want = on_disk(root), lines_expected(expects, script, memory, ids)
-            problems += ["%s: on disk and not expected: %s" % (name, x) for x in disk if x not in want]
-            problems += ["%s: expected on disk: %s" % (name, x) for x in want if x not in disk]
-            if len(disk) != len(want):
-                problems.append("%s: %d lines on disk, expected %d" % (name, len(disk), len(want)))
+                             for p in problems_of(run, expect, script, memory, ids, root)]
+            disk = on_disk(root)
+            extra, missing = collections.Counter(disk), collections.Counter(want)
+            extra.subtract(want)
+            missing.subtract(disk)
+            problems += ["%s: on disk and not expected: %s" % (name, x) for x in extra if extra[x] > 0]
+            problems += ["%s: expected on disk: %s" % (name, x) for x in missing if missing[x] > 0]
     finally:
         shutil.rmtree(tmp)
     return results, problems
+
+
+def place(loc):
+    return "%s %s line %d" % (loc["vault"], loc["note"], loc["lines"][0])
 
 
 def show(results, full):
@@ -318,15 +420,20 @@ def show(results, full):
                 name, " > ".join(run["chain"]), run["calls"]["start"], run["calls"]["end"], run["bytes"]))
             for q in full["ask"]:
                 print("  %s" % q["question"])
-                for l in run["answers"][q["id"]]:
+                answer = run["answers"][q["id"]]
+                for l in answer["lines"]:
                     text = re.sub(r"^- \[[^]]*\] | #(stated|inferred|hunch) .*$|; replaces \[\[.*?\]\]", "", l["text"])
-                    old = "; replaces an earlier line" if l["pointers"] else ""
-                    print("    %s: %s  [%s, by %s, %s]%s" % (l["provenance"], text, l["loc"]["vault"], l["author"]["actor"],
-                          ", ".join("%s %s" % (e["title"], e["at"]) for e in l["evidence"]), old))
-                if not run["answers"][q["id"]]:
-                    print("    not recorded in what I can read")
+                    notes = "; replaces an earlier line" if l["pointers"] else ""
+                    notes += "; until %s" % l["valid"]["to"] if l.get("superseded_by") else ""
+                    print("    %s: %s  [%s, by %s, %s]%s" % (l["provenance"], text, place(l["loc"]), l["author"]["actor"],
+                          ", ".join("%s %s" % (e["title"], e["at"]) for e in l["evidence"]), notes))
+                if not answer["lines"]:
+                    print("    %s" % ("not recorded in what I can read" if answer["complete"]
+                                      else "not found, but the search was not complete"))
             for item in full["remember"]:
-                print("  %-28s %s" % (run["remember"][item["id"]], item["line"]["text"]))
+                done = run["remember"][item["id"]]
+                print("  %s: %s%s" % (done["outcome"], item["line"]["text"],
+                                      "  [%s]" % place(done["loc"]) if "loc" in done else ""))
 
 
 def find_binary(given):

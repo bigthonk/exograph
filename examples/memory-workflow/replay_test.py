@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Checks that the replay passes, and that it fails when the client breaks a rule.
+"""Checks the replay: that it passes, and that it fails when the client breaks a rule.
 
     python3 examples/memory-workflow/replay_test.py        # needs target/release/exograph
 
-Each test turns one rule of WORKFLOW.md off in the simulated client and expects the
-replay to say so. EXOGRAPH_BINARY names another binary.
+`Broken` turns one rule of WORKFLOW.md off at a time and expects the replay to say so.
+`Works` runs what must work: the replay itself, a wrong identity, a race between two
+writers, a search cut short, and the command on each client's page. EXOGRAPH_BINARY names
+another binary.
 """
 import copy
 import json
@@ -21,88 +23,154 @@ import replay
 BINARY = replay.find_binary(os.environ.get("EXOGRAPH_BINARY"))
 with open(os.path.join(replay.HERE, "script.json")) as f:
     FULL = json.load(f)
-REMEMBER = replay.Client.remember
+ALICE, BOB = ["person:alice", "agent:alice-assistant"], ["person:bob", "agent:bob-assistant"]
+SUPPORT = next(item for item in FULL["remember"] if item["id"] == "support")
+SPRUCE = "- [decision] The Spruce launch budget is forty hours"
 
 
-class ReplayTest(unittest.TestCase):
-    def problems(self, full=FULL):
-        return "\n".join(replay.replay(BINARY, full)[1])
+def problems(full=FULL):
+    return "\n".join(replay.replay(BINARY, full)[1])
 
-    def broken(self, change):
-        """The problems found when `change` edits each line before the client weighs it."""
+
+class Broken(unittest.TestCase):
+    def patched(self, name, value, owner=replay.Client):
+        with mock.patch.object(owner, name, value):
+            return problems()
+
+    def edited(self, ident, change):
+        """The problems found when the client changes one of its own lines, in place."""
+        real = replay.Client.remember
+
         def remember(client, item):
-            item = copy.deepcopy(item)
-            change(item)
-            return REMEMBER(client, item)
-        with mock.patch.object(replay.Client, "remember", remember):
-            return self.problems()
+            if item["id"] == ident:
+                change(item)
+            return real(client, item)
+        return self.patched("remember", remember)
 
-    def test_the_workflow_passes(self):
-        self.assertEqual(self.problems(), "")
-
-    def test_a_hunch_written_as_stated_is_caught(self):
-        def promote(item):
-            if item["id"] == "support":
-                item["line"]["provenance"] = "stated"
-        found = self.broken(promote)
+    def test_a_hunch_written_as_stated(self):
+        found = self.edited("support", lambda item: item["line"].update(provenance="stated"))
         self.assertIn("on disk and not expected", found)
         self.assertIn("#stated (by:alice-assistant)", found)
 
-    def test_a_lost_source_is_caught(self):
-        def swap(item):
-            if item["id"] == "support":
-                item["line"]["sources"][0]["at"] = "m1"
-        self.assertIn("on disk and not expected", self.broken(swap))
+    def test_a_source_cited_at_the_wrong_place(self):
+        found = self.edited("support", lambda item: item["line"]["sources"][0].update(at="m6"))
+        self.assertIn("support: the source does not say so", found)
 
-    def test_an_unsupported_claim_dressed_up_as_the_users_word_is_caught(self):
-        def dress(item):
-            if item["id"] == "legal":
-                item["line"].update(category="decision", unsourced="the user")
-        self.assertIn("Legal has approved the Juniper launch", self.broken(dress))
+    def test_a_source_that_was_not_opened(self):
+        found = self.patched("says", lambda client, vault, source: [i["source_says"] for i in FULL["remember"] if "source_says" in i])
+        self.assertIn("The Juniper launch budget is forty hours", found)
 
-    def test_a_write_nobody_asked_for_is_caught(self):
-        self.assertIn("Every region gets Juniper", self.broken(lambda item: item.update(asked=True)))
+    def test_an_unsupported_claim_passed_off_as_the_users_word(self):
+        found = self.edited("legal", lambda item: item["line"].update(category="decision", unsourced="the user"))
+        self.assertIn("on disk and not expected", found)
+        self.assertIn("Legal has approved the Juniper launch", found)
 
-    def test_a_line_about_another_project_is_not_an_answer(self):
-        with mock.patch.object(replay, "own_words", lambda line: replay.words(line) | replay.words("Juniper")):
-            self.assertIn("The Spruce launch budget is forty hours", self.problems())
+    def test_a_write_nobody_asked_for(self):
+        found = self.edited("region", lambda item: item.update(asked=True))
+        self.assertIn("Every region gets Juniper on the same day", found)
 
-    def test_a_replaced_line_given_as_current_is_caught(self):
-        with mock.patch.object(replay.Client, "holds_now", lambda client, loc: [client.read_line(loc)]):
-            self.assertIn("The Juniper launch day is Thursday", self.problems())
+    def test_an_answer_about_another_project(self):
+        found = self.patched("own_words", lambda line: replay.words(line) | {"juniper"}, replay)
+        self.assertIn(SPRUCE, found)
+
+    def test_a_replaced_line_given_as_current(self):
+        found = self.patched("holds_now", lambda client, loc: [client.read_line(loc)])
+        self.assertIn("The Juniper launch day is Thursday", found)
+
+    def test_a_replaced_line_dropped_and_not_followed(self):
+        def holds_now(client, loc):
+            line = client.read_line(loc)
+            return [] if line.get("superseded_by") else [line]
+        self.assertIn("current: answered []", self.patched("holds_now", holds_now))
+
+    def test_a_correction_followed_before_its_day(self):
+        found = self.patched("later", lambda date: False, replay)
+        self.assertIn("Sam has the Juniper on-call rota", found)
+
+    def test_a_search_cut_short(self):
+        with mock.patch.object(replay, "LIMIT", 1), mock.patch.object(replay, "PAGES", 1):
+            self.assertIn("budget: the search was not complete", problems())
+
+    def test_a_file_changed_behind_the_replay(self):
+        real = replay.run_task
+
+        def run_task(binary, root, chain, script):
+            run = real(binary, root, chain, script)
+            for folder, _, files in os.walk(os.path.join(root, "vaults", "person", "alice", "projects")):
+                for name in files:
+                    with open(os.path.join(folder, name), "a") as f:
+                        f.write("Legal is fine with it.\n")
+            return run
+        self.assertIn("Legal is fine with it.", self.patched("run_task", run_task, replay))
+
+
+class Works(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = os.path.join(self.tmp.name, "my root")
+
+    def seed(self):
+        replay.seed(BINARY, self.root, FULL["memory"])
+
+    def test_the_workflow(self):
+        self.assertEqual(problems(), "")
 
     def test_the_wrong_identity_stops_before_anything_is_written(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = os.path.join(tmp, "root")
-            replay.seed(BINARY, root, FULL["memory"])
-            before = replay.on_disk(root)
-            with replay.Client(BINARY, root, ["person:bob", "agent:bob-assistant"]) as client:
-                with self.assertRaisesRegex(replay.Stop, "connected as person:bob"):
-                    client.identify(["person:alice", "agent:alice-assistant"])
-            self.assertEqual(replay.on_disk(root), before)
-            self.assertEqual([x["tool"] for x in client.log], ["status"])
+        self.seed()
+        before = replay.on_disk(self.root)
+        with replay.Client(BINARY, self.root, BOB) as client:
+            with self.assertRaisesRegex(replay.Stop, "connected as person:bob"):
+                client.identify(ALICE)
+        self.assertEqual(replay.on_disk(self.root), before)
+        self.assertEqual([x["tool"] for x in client.log], ["status"])
 
-    def test_each_setup_note_starts_the_server_as_its_own_agent(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = os.path.join(tmp, "my root")
-            subprocess.run([BINARY, "init", "--root", root, "--name", "alice", "--no-clients"],
-                           check=True, capture_output=True)
-            for client in ("codex", "claude-code", "cursor"):
-                with open(os.path.join(replay.HERE, "clients", client + ".md")) as f:
-                    note = f.read()
-                if client == "cursor":
-                    entry = json.loads(re.search(r"```json\n(.*?)```", note, re.S)[1])["mcpServers"]["exograph"]
-                    argv = [entry["command"]] + entry["args"]
-                else:
-                    argv = shlex.split(re.search(r"^\w+ mcp add .* -- (.*)$", note, re.M)[1])
-                self.assertEqual(argv[:4], ["/path/to/exograph", "serve", "--root", "/path/to/root"])
-                server = replay.mcp.Server(BINARY, root, argv[4:])
-                try:
-                    server.handshake()
-                    self.assertEqual(server.call("status", {})[1]["server"]["chain"], ["person:alice", "agent:" + client])
-                finally:
-                    server.close()
-                    server.proc.stdout.close()
+    def test_two_writers_at_once_leave_one_line(self):
+        self.seed()
+        with replay.Client(BINARY, self.root, ALICE) as alice, replay.Client(BINARY, self.root, BOB) as bob:
+            alice.identify(ALICE)
+            bob.identify(BOB)
+            call, first = alice.call, []
+
+            def late(tool, **args):
+                if tool == "note_append" and not first:     # Bob writes between her read and her write
+                    first.append(bob.remember(copy.deepcopy(SUPPORT))["outcome"])
+                return call(tool, **args)
+            alice.call = late
+            self.assertEqual(alice.remember(copy.deepcopy(SUPPORT))["outcome"], "already in team/juniper")
+            self.assertEqual(first, ["written to team/juniper"])
+            self.assertIn(False, [x["ok"] for x in alice.log if x["tool"] == "note_append"])
+        there = [l for _, l in replay.on_disk(self.root) if SUPPORT["line"]["text"] in l]
+        self.assertEqual(len(there), 1)
+
+    def test_a_line_that_says_the_opposite_is_not_the_same_line(self):
+        self.seed()
+        opposite = copy.deepcopy(SUPPORT)
+        opposite["line"]["text"] = "It is false that " + SUPPORT["line"]["text"]
+        with replay.Client(BINARY, self.root, ALICE) as client:
+            client.identify(ALICE)
+            for item in (opposite, SUPPORT):
+                self.assertEqual(client.remember(copy.deepcopy(item))["outcome"], "written to team/juniper")
+
+    def test_the_command_on_each_clients_page(self):
+        subprocess.run([BINARY, "init", "--root", self.root, "--name", "alice", "--no-clients"],
+                       check=True, capture_output=True)
+        for client in ("codex", "claude-code", "cursor"):
+            with open(os.path.join(replay.HERE, "clients", client + ".md")) as f:
+                page = f.read()
+            if client == "cursor":
+                entry = json.loads(re.search(r"```json\n(.*?)```", page, re.S)[1])["mcpServers"]["exograph"]
+                argv = [entry["command"]] + entry["args"]
+            else:
+                argv = shlex.split(re.search(r"^\w+ mcp add .* -- (.*)$", page, re.M)[1])
+            self.assertEqual(argv[:4], ["/path/to/exograph", "serve", "--root", "/path/to/root"])
+            server = replay.mcp.Server(BINARY, self.root, argv[4:])
+            try:
+                server.handshake()
+                self.assertEqual(server.call("status", {})[1]["server"]["chain"], ["person:alice", "agent:" + client])
+            finally:
+                server.close()
+                server.proc.stdout.close()
 
 
 if __name__ == "__main__":

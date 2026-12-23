@@ -9,7 +9,10 @@ Use your own absolute paths and name. `agent:claude-code` must be in the root's
 claude mcp get exograph
 ```
 
-**Register**, for all your projects. If there is a server of that name, this is refused:
+If there is one, check that its `--root` is the memory you mean.
+
+**Register**, for all your projects. If your user settings have a server of that name, this
+is refused:
 
 ```sh
 claude mcp add --scope user exograph -- /path/to/exograph serve --root /path/to/root --as agent:claude-code --for person:alice

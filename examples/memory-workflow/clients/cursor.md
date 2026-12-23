@@ -4,7 +4,8 @@ Use your own absolute paths and name. `agent:cursor` must be in the root's `exog
 with you as its owner; `exograph init` puts it there.
 
 **Look first** for an `exograph` entry in `~/.cursor/mcp.json` and in the project's
-`.cursor/mcp.json`. Leave one that is there alone.
+`.cursor/mcp.json`. If there is one, leave it, and check that its `--root` is the memory you
+mean.
 
 **Register** in `~/.cursor/mcp.json`. If the file exists, add only the `exograph` entry to
 its `mcpServers`:
