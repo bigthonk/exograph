@@ -345,8 +345,8 @@ describe('what is selected', () => {
     expect(sidebarHref('Atlas')).toBe(`/atlas${NOTE}`);
   });
 
-  it('is read from an address however the router matches it to the view', async () => {
-    renderApp(fakeClient(), `/ATLAS/${NOTE}`);
+  it.each(['/ATLAS/', '/%61tlas'])('is read from %s, which the router opens too', async (path) => {
+    renderApp(fakeClient(), `${path}${NOTE}`);
     await screen.findByRole('heading', { name: 'Atlas', level: 1 });
     expect(sidebarHref('Inspector')).toBe(`/inspect${NOTE}`);
   });

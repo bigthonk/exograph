@@ -13,6 +13,8 @@ export const ROUTES: RouteObject[] = [
     children: [
       { index: true, element: <Navigate to={HOME} replace /> },
       ...FEATURES.map<RouteObject>((feature) => ({
+        // By its id the frame knows which view the router opened (useViewHref.ts).
+        id: feature.id,
         path: `${feature.path.slice(1)}/*`,
         Component: feature.page,
         errorElement: <RouteError />,

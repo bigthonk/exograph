@@ -11,8 +11,8 @@ import { HANDBOOK } from './support/vaults.ts';
 const NOTE = `vault=${HANDBOOK.vault}&note=${encodeURIComponent(HANDBOOK.path)}`;
 /** Its second line: the Inspector never comes to it without being told which line. */
 const LINE = /A deploy needs one approving review/;
-/** The source that line cites. */
-const SOURCE = 'Release notes';
+/** The source that line cites, at the page only it names. */
+const SOURCE = /Release notes\s*p\.2/;
 
 /** The line's address in the Inspector, with the line named. */
 const INSPECTED = new RegExp(`/inspect\\?${NOTE.replace(/[.]/g, '\\.')}&line=[^&]+$`);
@@ -30,11 +30,19 @@ async function openLine(page: Page, server: UiServer) {
   await lineIsOpen(page);
 }
 
-/** The handbook note is the one selected on the Atlas: its row in the tree. */
-function onTheMap(page: Page) {
-  return page
-    .getByRole('tree', { name: 'Vaults you can read' })
-    .getByRole('treeitem', { name: new RegExp(`^${HANDBOOK.title}`), selected: true });
+/** The Atlas has the note selected, and the line in focus beside the map. */
+async function lineIsOnTheMap(page: Page) {
+  await expect(page.getByRole('heading', { level: 2, name: HANDBOOK.title })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Decision focus' })).toContainText(LINE);
+}
+
+/** The note's row is the one selected in the tree, which a narrow display folds away. */
+async function noteIsInTheTree(page: Page) {
+  await expect(
+    page
+      .getByRole('tree', { name: 'Vaults you can read' })
+      .getByRole('treeitem', { name: new RegExp(`^${HANDBOOK.title}`), selected: true }),
+  ).toBeVisible();
 }
 
 function heading(page: Page, name: string) {
@@ -57,7 +65,8 @@ test.describe('one note across the views', () => {
     const inspected = address(page);
 
     await views.getByRole('link', { name: 'Atlas' }).click();
-    await expect(onTheMap(page)).toBeVisible();
+    await lineIsOnTheMap(page);
+    await noteIsInTheTree(page);
     const mapped = address(page);
     expect(mapped).toBe(inspected.replace('/inspect', '/atlas'));
     // Status has no selection of its own, and does not lose it either.
@@ -71,7 +80,8 @@ test.describe('one note across the views', () => {
     await page.goBack();
     await expect(heading(page, 'Status')).toBeFocused();
     await page.goBack();
-    await expect(onTheMap(page)).toBeVisible();
+    await lineIsOnTheMap(page);
+    await noteIsInTheTree(page);
     expect(address(page)).toBe(mapped);
     await page.goBack();
     await lineIsOpen(page);
@@ -107,7 +117,8 @@ test.describe('one note across the views', () => {
 
     await page.keyboard.press('g');
     await page.keyboard.press('a');
-    await expect(onTheMap(page)).toBeVisible();
+    await lineIsOnTheMap(page);
+    await noteIsInTheTree(page);
     expect(address(page)).toBe(inspected.replace('/inspect', '/atlas'));
     // The palette's own "Inspector" keeps the line too.
     await page.keyboard.press('ControlOrMeta+k');
@@ -117,7 +128,8 @@ test.describe('one note across the views', () => {
     await lineIsOpen(page);
     // The browser's own Back key belongs to its window, which a headless one has not.
     await page.goBack();
-    await expect(onTheMap(page)).toBeVisible();
+    await lineIsOnTheMap(page);
+    await noteIsInTheTree(page);
   });
 });
 
@@ -153,10 +165,22 @@ test.describe('on a narrow display', () => {
       expect(spill, `${title} is no wider than the screen`).toBeLessThanOrEqual(0);
     }
     await lineIsOpen(page);
-    // And by the tab itself, then Back. The tree is folded away here: the note's panel
-    // says which one is selected.
+    // And by the tab itself, then Back.
     await tabs.getByRole('link', { name: 'Atlas' }).click();
-    await expect(page.getByRole('heading', { level: 2, name: HANDBOOK.title })).toBeVisible();
+    await lineIsOnTheMap(page);
+    // From the view already shown: the address is cleared, and its tab, scrolled away by
+    // hand, comes back into sight.
+    await tabs.evaluate((bar) => {
+      bar.scrollLeft = bar.scrollWidth;
+    });
+    await expect(tabs.getByRole('link', { name: 'Atlas' })).not.toBeInViewport();
+    await page.locator('#main').focus();
+    await page.keyboard.press('g');
+    await page.keyboard.press('a');
+    await expect(tabs.getByRole('link', { name: 'Atlas' })).toBeInViewport({ ratio: 0.95 });
+    expect(address(page)).toBe('/atlas');
+    await page.goBack();
+    await lineIsOnTheMap(page);
     await page.goBack();
     await lineIsOpen(page);
   });

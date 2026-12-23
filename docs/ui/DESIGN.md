@@ -88,7 +88,9 @@ selection contract; no view writes them yet, and the frame only passes them on.)
   such a view on what is selected. The other parameters stay with their view.
 - The selection outlives a visit to a view that has none, such as Status, but
   not the tab's sign-out or a reload there. It is kept in memory, never stored.
-- A link to the view already shown starts that view over, with its bare path.
+- A link to the view already shown goes to its bare path: its address is
+  cleared, and the selection with it. What the view keeps outside its address,
+  such as the Atlas's filters, stays.
 - An Inspector address that names no note (a code anchor, a new note) leaves
   the selection as it was. Only the day follows the address.
 

@@ -1,25 +1,22 @@
 import { useCallback, useState } from 'react';
-import { matchPath, useLocation } from 'react-router';
+import { useLocation, useMatches } from 'react-router';
 
-import type { Feature } from './feature';
 import { FEATURES } from './features';
 import { selectionAfter } from './selection';
-
-/** The view an address is, as the router matches it; not one of the pages below it. */
-function viewAt(pathname: string): Feature | undefined {
-  return FEATURES.find((feature) => matchPath(feature.path, pathname) !== null);
-}
 
 /**
  * Where the frame's ways to a view lead: the sidebar, the tab bar, the `g` chords and
  * the palette. Given a view's path, its address with what is selected, when the view
- * shows a selection; from the view itself, the bare path, which starts it over. The
+ * shows a selection; from the view itself, the bare path, which clears its address. The
  * selection outlives a visit to a view that has none, such as Status. Any other address
  * comes back as it is.
  */
 export function useViewHref(): (to: string) => string {
-  const { pathname, search } = useLocation();
-  const current = viewAt(pathname);
+  const { search } = useLocation();
+  // The view the router opened, at its own path: a page below it, such as the Atlas's
+  // synthetic fixture, shows something else and has no part in the selection.
+  const open = useMatches().at(-1);
+  const current = FEATURES.find((feature) => feature.id === open?.id && !open.params['*']);
   const [kept, setKept] = useState('');
   const selection = current?.selects
     ? selectionAfter(kept, search, current.selects(new URLSearchParams(search)))

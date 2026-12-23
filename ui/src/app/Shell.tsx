@@ -70,7 +70,7 @@ function Sidebar({ hrefOf }: { hrefOf: (path: string) => string }) {
 
 /** The same views, under the top bar on narrow screens, where the sidebar is hidden. */
 function TabBar({ hrefOf }: { hrefOf: (path: string) => string }) {
-  const { pathname } = useLocation();
+  const { key } = useLocation();
   const bar = useRef<HTMLElement>(null);
   // The bar scrolls sideways: a view reached by a key or the palette may have its tab out
   // of sight, and then nothing on a narrow screen would say where the person is.
@@ -88,7 +88,7 @@ function TabBar({ hrefOf }: { hrefOf: (path: string) => string }) {
     return () => {
       observer.disconnect();
     };
-  }, [pathname]);
+  }, [key]);
   return (
     <nav
       ref={bar}
