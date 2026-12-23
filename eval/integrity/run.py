@@ -178,7 +178,13 @@ def check_baseline(root, answers, private, writes, anchor):
         expect(seen["status"]["vault"], dict(
             notes=5 if person == "alice" else 4, lines=8 if person == "alice" else 7, defects=2,
             drifted=1, rejected_authors=0, skipped=dict(oversize=0, unreadable=0)), "status")
-    expect(writes[0]["author"]["chain"], ["person:alice", "agent:scout"], "Scout's chain")
+    client = dict(harness="exograph-eval 0.1", harness_trust="client-reported",
+                  identity_trust="local", origin="record")
+    scout = dict(client, kind="ai", actor="agent:scout", chain=["person:alice", "agent:scout"],
+                 owners={"agent:scout": "person:alice"})
+    bob = dict(client, kind="human", actor="person:bob", chain=["person:bob"], owners={})
+    for write, author in zip(writes, (scout, scout, scout, bob)):
+        expect(write["author"], dict(author, id=write["author"]["id"]), "author")
 
 
 def without_writes(answers, note, lost):
@@ -256,7 +262,7 @@ def run(binary, fixture, work):
     expect(restore.files(control), files, "the check changed the root")
     print("CONTROL  Complete copy: no loss found. Four older forms counted, none called a loss.")
 
-    def lose(name, damage, expected, missing=(), unexplained=(), records=(), others=()):
+    def lose(name, damage, expected, missing=(), unexplained=(), gone=(), differs=()):
         copy = work / name
         shutil.copytree(snapshot, copy)
         damage(copy)
@@ -268,7 +274,7 @@ def run(binary, fixture, work):
         expect(facts(report["missing"]), list(missing), f"{name}: missing")
         expect(facts(report["unexplained"]), list(unexplained), f"{name}: unexplained")
         found = check.compare(copy, before)
-        for items, wanted in zip(found, (records, others)):
+        for items, wanted in zip(found, (gone, differs)):
             expect([(item["file"], item["state"], item["lines_before"], item["lines_now"])
                     for item in items], list(wanted), f"{name}: inventory")
         # The recovery instructions: copy back what is named, rebuild, check again.
@@ -289,7 +295,7 @@ def run(binary, fixture, work):
          without_author(answers, author, writes[:3]),
          missing=[dict(kind="author_record", vault="org", author=author["id"], entries=3, lines=3,
                        file=record)],
-         records=[(record, "absent", 12, 0)])
+         gone=[(record, "absent", 12, 0)])
     print("LOSS  Author record: status is unchanged and Scout no longer acts for Alice. "
           "Found: 1 record, 3 writes, 3 lines.")
 
@@ -299,7 +305,7 @@ def run(binary, fixture, work):
          missing=[dict(kind="write_entry", vault="org", at_least=2, orders=[[2, 3]],
                        writes=[f"{session}.1", f"{session}.2"])],
          unexplained=[dict(kind="unlogged_lines", vault="org", lines=2, notes={"timing.md": 2})],
-         records=[(second, "absent", 2, 0)])
+         gone=[(second, "absent", 2, 0)])
     print("LOSS  Write log: status is unchanged, two write ids and their evidence are gone. "
           "Found: 2 writes.")
 
@@ -312,7 +318,7 @@ def run(binary, fixture, work):
     lose("read-line", cut, without_read_line(answers, writes[2]["written"][0]["line_id"]),
          unexplained=[dict(kind="read_line", vault="org", write=writes[2]["write_id"],
                            note="timing.md", named=0, expected=1)],
-         records=[(reads, "changed", 2, 1)])
+         differs=[(reads, "changed", 2, 1)])
     print("REVIEW  Cross-vault read line: status and Bob's answers are unchanged, one of Alice's "
           "links is gone. Found: 0 of 1 read notes.")
 
@@ -321,7 +327,7 @@ def run(binary, fixture, work):
          without_writes(answers, "handover", {writes[3]["write_id"]}),
          unexplained=[dict(kind="unlogged_lines", vault="org", lines=1,
                            notes={"handover.md": 1})],
-         records=[(last, "absent", 1, 0)])
+         gone=[(last, "absent", 1, 0)])
     print("REVIEW  Newest write log: one stamped line has no entry, as after a hand edit. "
           "The inventory settles it.")
 
@@ -332,8 +338,8 @@ def run(binary, fixture, work):
         (copy / note).unlink()
 
     lines = (snapshot / note).read_bytes().count(b"\n")
-    lose("no-trace", lose_both, without_handover(answers), records=[(last, "absent", 1, 0)],
-         others=[(note, "absent", lines, 0)])
+    lose("no-trace", lose_both, without_handover(answers), gone=[(last, "absent", 1, 0)],
+         differs=[(note, "absent", lines, 0)])
     print("NO TRACE  Newest write log and its note: the files show nothing. "
           "Only the inventory names both.")
     print("PASS  Every loss had the expected answers and counts, and each file copied back "

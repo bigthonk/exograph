@@ -61,19 +61,20 @@ python3 eval/integrity/run.py --fixture-binary target/release/exograph \
 | An entry with a line in its note counts more left-out notes (`redacted`) than read lines name. The checker gives both numbers | The write was interrupted before the read line, or the note's vault was already gone |
 | A line stamped with an author id that no write entry holds, or whose record is absent when no entry names it | Someone edited or pasted the line |
 | A number missing from a session. Sessions number their writes across vaults | The server skipped a number after a failed write |
-| A record or log line that is not as a server writes it, or a write id logged twice | An append was cut short and lost no write, or someone reformatted the file |
+| A record or log line that is not as a server writes it, a write logged twice, or a log in another vault's folder | An append was cut short and lost no write, or someone reformatted the file |
 | More log than Exograph reads: about 512 MiB of entries in a vault, or 128 MiB of read lines in all, by the size it counts them as | Nothing is lost on disk, but the index leaves out the rest |
 
 One lost write can show up in more than one of these.
 
 **Only an earlier inventory or a backup shows these.**
 
-- The end of a log together with the notes it wrote, or a whole vault that nothing left
-  refers to.
+- The end of a log together with the notes it wrote, or a whole vault, when nothing left
+  refers to them.
 - An author record that no entry or stamp names.
 - A read line lost for a write whose lines have since been edited out of the note.
-- The end of a vault's log once writing has resumed. The next write takes one more than
-  the highest number left, so it uses a lost number again and leaves no gap.
+- A gap at the end of a vault's log once writing has resumed. The next write takes one more
+  than the highest number left, so it uses a lost number again. A read line or a stamped
+  line of the lost write may still show it.
 
 An inventory names the files that changed, not what was in them. Only a backup can say
 whether a line without an entry was ever logged, which evidence a lost entry held, or
@@ -119,8 +120,8 @@ text. Protect them like the most private vault.
 
    Exit code 0 means no loss was found, 1 means something is missing or unexplained, and
    2 means the root could not be checked. A log may have grown since the inventory. A
-   record or log that is absent or changed in any other way counts as missing. A note or
-   other file that differs is only up for review, since people edit those.
+   record or log that is absent counts as missing. Any other change is up for review, with
+   the number of lines before and now: it may be an edit that lost nothing.
 
 3. For each finding, follow the instruction printed under it. In every case:
    - Keep all writers stopped until the root is recovered or you accept the loss.

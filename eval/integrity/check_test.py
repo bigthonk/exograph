@@ -111,7 +111,9 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(self.found(), ([], []))
         for line in (stamped("a") + " (by:claude 2026-02-30)",
                      f"- [fact] No target [[#^0123456789ab|(by:alex@{ALEX} 2026)]]",
-                     f"- [fact] [[See code://h/o/r/a.rs@4f2a9c0 (by:alex@{ALEX} 2026)]]"):
+                     f"- [fact] [[See code://h/o/r/a.rs@4f2a9c0 (by:alex@{ALEX} 2026)]]",
+                     stamped("a") + " [[barcode://h/o/r/a.rs@abcdef0|(by:claude 2026)]]",
+                     stamped("a") + " [[code://h@abcdef0|(by:claude 2026)]]"):
             self.note(line)
             self.assertEqual(self.found(), ([], ["unlogged_lines"]), line)
 
@@ -158,7 +160,8 @@ class CheckTest(unittest.TestCase):
 
         for model, written in (("Bakers'", "Bakers'"), ('a: "b"', '"a: \\"b\\""'),
                                ("null", '"null"'), ("1e5", '"1e5"'), ("a\\b", "a\\b"),
-                               ("- a\\b\x7f", '"- a\\\\b\\u007f"'), ("1_0", "1_0")):
+                               ("ye\u017f", "ye\u017f"), ("1_0", "1_0"),
+                               ("- a\\b\x7f", '"- a\\\\b\\u007f"')):
             name, text = record(model=model)
             self.assertIn(f"\nmodel: {written}\n", text)
             self.assertEqual(check.record_version(name, text.encode()), 2, model)
@@ -167,18 +170,22 @@ class CheckTest(unittest.TestCase):
             if written == f'"{model}"':
                 self.assertIsNone(check.record_version(name, text.replace(written, model).encode()))
         two = "agent:scout > agent:tidy"
-        for good in (dict(actor="agent:tidy", chain=two),
-                     dict(actor="agent:tidy", chain=two, owners="agent:tidy=team:ovens"),
-                     dict(chain="agent:scout", owners=None)):
+        for good in (dict(actor="agent:tidy", chain=two,
+                          owners="agent:scout=person:alex; agent:tidy=team:ovens"),
+                     dict(chain="agent:scout"), dict(model=None, model_trust=None),
+                     dict(actor="person:alex", chain="person:alex", owners=None)):
             name, text = record(**good)
             self.assertEqual(check.record_version(name, text.encode()), 2, good)
-        for bad in (dict(owners="agent:other=person:alex"), dict(chain="agent:scout > agent:scout"),
+        for bad in (dict(owners="agent:other=person:alex"), dict(owners=None),
+                    dict(actor="agent:tidy", chain=two), dict(model=None), dict(model_trust=None),
+                    dict(chain="agent:scout > agent:scout",
+                         owners="agent:scout=person:alex; agent:scout=person:alex"),
                     dict(actor="person:sam", chain="person:alex > person:sam", owners=None),
                     dict(actor="agent:tidy", chain=two,
                          owners="agent:tidy=team:ovens; agent:scout=person:alex"),
                     dict(owners="agent:scout=person:alex; agent:scout=person:alex"),
                     dict(actor="agent:a8", chain=" > ".join(f"agent:a{i}" for i in range(9)),
-                         owners=None)):
+                         owners="; ".join(f"agent:a{i}=person:alex" for i in range(9)))):
             name, text = record(**bad)
             self.assertIsNone(check.record_version(name, text.encode()), bad)
 
@@ -229,7 +236,8 @@ class CheckTest(unittest.TestCase):
         self.note(stamped("a"))
         self.log(self.entry(1, 1, stamped("a"), redacted=3))
         # The read-set has three places, so a fourth is not one of them.
-        self.log(self.read(1, 0, 2), self.read(1, 2, 3), vault="person/alex")
+        self.log(self.read(1, 0, 2), vault="person/alex")
+        self.log(self.read(1, 2, 3), vault="team/ovens")
         self.assertEqual(self.found(), ([], ["read_line"]))
         item, = self.report["unexplained"]
         self.assertEqual((item["named"], item["expected"]), (2, 3))
@@ -307,11 +315,59 @@ class CheckTest(unittest.TestCase):
                  self.entry(1, 2, stamped("b"), before=SUM, redacted=1))
         self.assertEqual(self.found(), ([], ["read_line", "unfamiliar_log_lines"]))
 
-    def test_an_entry_without_its_author_takes_no_line_from_another(self):
+    def test_a_repeated_id_goes_to_the_entry_whose_author_is_there(self):
+        self.note(stamped("a", SAM), stamped("b"))
+        self.log(self.entry(1, 1, stamped("a", SAM), author=SAM),
+                 self.entry(1, 2, stamped("b"), before=SUM, redacted=1))
+        self.assertEqual(self.found(), (["author_record"], ["read_line", "unlogged_lines",
+                                                            "unfamiliar_log_lines"]))
+
+    def test_a_log_of_another_vault_or_session_proves_nothing(self):
         self.note(stamped("a"))
-        self.log(self.entry(1, 1, stamped("a"), author=SAM),
-                 self.entry(2, 2, stamped("a"), before=SUM))
-        self.assertEqual(self.found(), (["author_record"], []))
+        self.log(self.entry(1, 1, stamped("a")))
+        log = self.log(self.entry(1, 4, stamped("b", SAM), author=SAM, session=OTHER),
+                       self.read(1, 0, vault="team/ovens", session=OTHER),
+                       vault="person/alex", session=OTHER)
+        self.assertEqual(self.found(), (["write_entry"], ["unfamiliar_log_lines"]))
+        self.assertEqual(self.report["missing"][0]["vault"], "team/ovens")
+        log.rename(log.with_name("c" * 12 + ".jsonl"))
+        self.assertEqual(self.found(), ([], ["unfamiliar_log_lines"]))
+
+    def test_an_entry_that_contradicts_its_own_lines_proves_nothing(self):
+        self.note(stamped("a"))
+        self.log(self.entry(1, 1, stamped("a"), author=SAM))
+        self.assertEqual(self.found(), ([], ["unlogged_lines", "unfamiliar_log_lines"]))
+        # A relation has no stamp to compare with.
+        self.note("- depends_on [[Oven]]")
+        self.log(self.entry(1, 1, "- depends_on [[Oven]]"))
+        self.assertEqual(self.found(), ([], []))
+
+    def test_repeated_read_lines_are_unfamiliar(self):
+        self.note(stamped("a"))
+        self.log(self.entry(1, 1, stamped("a"), redacted=2))
+        self.log(self.read(1, 0, 1), vault="person/alex")
+        self.assertEqual(self.found(), ([], []))
+        for lines in ([self.read(1, 0), self.read(1, 0, 1)], [self.read(1, 0, 1), self.read(1, 1)]):
+            self.log(*lines, vault="person/alex")
+            self.assertIn("unfamiliar_log_lines", self.found()[1])
+        for places in ((1, 0), (0, 0, 1)):
+            self.log(self.read(1, *places), vault="person/alex")
+            self.assertEqual(self.found(), ([], ["read_line", "unfamiliar_log_lines"]))
+
+    def test_entries_with_one_id_and_order_go_by_note(self):
+        self.note(stamped("a"), name="org/a.md")
+        self.note(stamped("z"), name="org/z.md")
+        self.log(dict(self.entry(1, 1, stamped("z")), note="z.md"),
+                 dict(self.entry(1, 1, stamped("a"), redacted=1), note="a.md"))
+        self.assertEqual(self.found(), ([], ["read_line", "unlogged_lines",
+                                             "unfamiliar_log_lines"]))
+        self.assertEqual(self.report["unexplained"][1]["notes"], {"z.md": 1})
+
+    def test_only_white_space_at_the_end_of_a_line_is_ignored(self):
+        self.log(self.entry(1, 1, stamped("a")))
+        for end, found in ((" \u00a0\u3000", []), ("\x1f", ["unlogged_lines"])):
+            self.note(stamped("a") + end)
+            self.assertEqual(self.found(), ([], found), repr(end))
 
     def test_an_oversized_line_is_never_skipped_in_silence(self):
         self.note(stamped("a"), stamped("b"))
@@ -361,7 +417,11 @@ class CheckTest(unittest.TestCase):
         kept = record.rename(self.root / "record.md")
         record.symlink_to(kept)
         log.write_text(log.read_text()[1:])
-        self.assertEqual(differs()[0], [(record.name, "absent"), (log.name, "changed")])
+        self.assertEqual(differs()[0], [(record.name, "absent")])
+        self.assertIn((log.name, "changed"), differs()[1])
+        # Without its last line end a log still holds every line.
+        log.write_text(compact(self.entry(1, 1, stamped("a"))))
+        self.assertIn((log.name, "changed"), differs()[1])
 
     def test_the_command(self):
         self.note(stamped("a"))
@@ -385,8 +445,11 @@ class CheckTest(unittest.TestCase):
         code, text = self.main("--previous", saved, "--json")
         self.assertEqual((code, json.loads(text)["verdict"]), (1, "INCOMPLETE"))
         whole = saved.read_text()
+        wrong = json.loads(whole)
+        wrong[f"vaults/org/.exograph/authors/{ALEX}.md"]["lines"] -= 1
         impossible = json.dumps({"a": dict(bytes=1, lines=12, sha256="0" * 64)})
         for bad in ("{}", "[]", "[1]", '{"a": 1}', '{"a": {"lines": 12}}', "x", impossible,
+                    impossible.replace("1", "0").replace("02", "0"), json.dumps(wrong),
                     "[" * 100000):
             saved.write_text(bad)
             self.assertEqual(self.main("--previous", saved)[0], 2, bad)
