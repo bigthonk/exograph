@@ -336,6 +336,23 @@ describe('the inspector', () => {
     }
   });
 
+  it('says the same of a coming replacement in the list and in the panel', async () => {
+    const year = new Date().getFullYear() + 1;
+    const lines = NOTE_READ.lines?.map((l) =>
+      l.loc.line_id === 'd7e2abc9b87a' && l.valid
+        ? { ...l, valid: { ...l.valid, to: `${String(year)}-06-01` } }
+        : l.loc.line_id === 'a1b2c3d4e5f6'
+          ? { ...l, valid: { from: `${String(year)}-06-01` } }
+          : l,
+    );
+    renderApp(server({ read: () => ({ ...NOTE_READ, lines }) }), `${HREF}&line=d7e2abc9b87a`);
+    const option = (await listbox()).querySelector('[data-line-id="d7e2abc9b87a"]');
+    expect(option).not.toHaveTextContent('superseded');
+    expect(
+      screen.getByText(new RegExp(`A newer line replaces it from ${String(year)}-06-01\\.$`)),
+    ).toBeInTheDocument();
+  });
+
   it('opens the drawer on the first line clicked, with none selected before', async () => {
     setViewportWidth(900);
     const user = userEvent.setup();

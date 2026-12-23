@@ -183,6 +183,23 @@ describe('after an append', () => {
     expect(within(list).getAllByRole('option', { selected: true })).toHaveLength(1);
   });
 
+  it('opens no drawer for a line still to be indexed, then or once it is listed', async () => {
+    setViewportWidth(900);
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+    const { router } = setup(1);
+    const list = await screen.findByRole('listbox', { name: 'Lines of Refund window' });
+    await user.click(list.querySelector('[data-line-id="7eb7bae91f7a"]') as HTMLElement);
+    await user.click(await screen.findByRole('button', { name: /^Supersede/ }));
+    await user.click(await screen.findByRole('button', { name: 'Append' }));
+    await screen.findByText('Appended (indexing…)');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    list.focus();
+    await user.keyboard('{Enter}');
+    await tick(3);
+    expect(new URLSearchParams(router.state.location.search).get('line')).toBe('eeeeeeeeeeee');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
   it('follows the selected line at a past day, not the provisional row it hides', async () => {
     const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
     const { router } = setup(100);

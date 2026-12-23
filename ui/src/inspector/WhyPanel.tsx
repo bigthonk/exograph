@@ -40,14 +40,16 @@ function StandingNote({
   line,
   raw,
   asOf,
+  now,
   startOf,
 }: {
   line: ObsLine;
   raw: string | undefined;
   asOf: string | undefined;
+  now: string;
   startOf: ((loc: NoteLoc) => string | undefined) | undefined;
 }) {
-  const { state, text } = standing(line, asOf?.slice(0, 10) ?? today(), { raw, startOf });
+  const { state, text } = standing(line, asOf?.slice(0, 10) ?? now, { raw, startOf });
   // One replacement has one place to go; several are listed under Replacement.
   const by = line.superseded_by ?? [];
   const replacement = state === 'replaced' && by.length === 1 ? by[0] : undefined;
@@ -74,6 +76,7 @@ export function WhyPanel({
   line,
   raw,
   asOf,
+  now = today(),
   startOf,
   viewer,
   actions,
@@ -83,6 +86,8 @@ export function WhyPanel({
   raw: string | undefined;
   /** The day the view shows, when not now. */
   asOf?: string | undefined;
+  /** The day it is now, where the caller knows better than the reader's clock (`currentDay`). */
+  now?: string | undefined;
   /** When a replacing line starts to hold, where the caller knows it (`replacedCount`). */
   startOf?: ((loc: NoteLoc) => string | undefined) | undefined;
   /** The signed-in identity, called "you". */
@@ -108,7 +113,7 @@ export function WhyPanel({
           <ProvenanceChip provenance={line.provenance} />
         </div>
         <p className="text-md text-fg-muted">{meaning(line, viewer)}</p>
-        <StandingNote line={line} raw={raw} asOf={asOf} startOf={startOf} />
+        <StandingNote line={line} raw={raw} asOf={asOf} now={now} startOf={startOf} />
         {actions}
       </header>
       <LineagePanel line={line} raw={raw} asOf={asOf} viewer={viewer} />

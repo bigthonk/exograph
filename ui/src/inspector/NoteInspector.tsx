@@ -17,6 +17,7 @@ import { useKeyboard } from '../keyboard/context';
 import { useCharacterKeys } from '../keyboard/useCharacterKeys';
 import {
   buildNote,
+  currentDay,
   holdsOn,
   inspectHref,
   isComposeKind,
@@ -185,6 +186,10 @@ export function NoteInspector({
     return (loc: NoteLoc) => starts.get(`${loc.vault}\n${loc.note}\n${loc.line_id ?? ''}`);
   }, [allRows]);
 
+  // The day shown, one for the list and the panel, so they agree on what is replaced.
+  const day =
+    asOf ?? currentDay(allRows.flatMap((r) => (r.kind === 'observation' ? [r.line.written] : [])));
+
   // The address always names the note's vault once it is known, and its path (spec 2).
   const knownVault = note?.vault;
   const knownPath = note?.path;
@@ -349,6 +354,7 @@ export function NoteInspector({
   const clearSelection = useCallback(() => {
     setSelectedNumber(undefined);
     setActiveProvisional(undefined);
+    setDrawer('closed');
     update((next) => {
       next.delete('line');
     });
@@ -579,6 +585,7 @@ export function NoteInspector({
           line={current.line}
           raw={current.raw}
           asOf={asOf}
+          now={day}
           startOf={startOf}
           viewer={session.caller.actor}
           actions={
@@ -740,7 +747,7 @@ export function NoteInspector({
                 provisional={provisional}
                 activeProvisional={focusedProvisional}
                 supersedingFor={supersedingFor}
-                asOf={asOf}
+                day={day}
                 startOf={startOf}
               />
             )}

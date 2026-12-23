@@ -55,6 +55,11 @@ function wroteIt(author: Writer, viewer: string | undefined): boolean {
   return author.origin === 'record' && author.actor === viewer && isPerson(author.actor);
 }
 
+/** The signed-in person as the writer, with the AI tool the record says they used. */
+function you(author: Writer): string {
+  return author.kind === 'mixed' ? 'You, working through an AI tool,' : 'You';
+}
+
 /**
  * The answer to "was this a decision someone made, or an assistant's guess?", in one
  * sentence. Only a person "stated" a line: an AI, or a writer of unknown kind, "recorded
@@ -67,7 +72,7 @@ export function headline(
   const { author, provenance } = line;
   const name = identityName(author.actor);
   const who = wroteIt(author, viewer)
-    ? 'You'
+    ? you(author)
     : !isNamed(author)
       ? 'An unnamed writer'
       : author.kind === 'ai' || author.kind === 'mixed'
@@ -92,13 +97,18 @@ const MARKED: Record<'stated' | 'inferred' | 'hunch' | 'none', string> = {
   none: 'did not say whether it was stated, worked out or guessed',
 };
 
+/** "you" and "agent triage" at the start of a sentence; a person's name stays as it is. */
+function sentence(name: string): string {
+  return name.replace(/^(you$|agent )/, (word) => word.charAt(0).toUpperCase() + word.slice(1));
+}
+
 /** What the headline means for a reader, from the same fields, in a sentence or three. */
 export function meaning(line: { provenance: Provenance; author: Writer }, viewer?: string): string {
   const { author, provenance } = line;
   const principal = principalOf(author);
   const acting = principal ? ` while acting for ${nameOf(principal, viewer)}` : '';
   const who = wroteIt(author, viewer)
-    ? 'You'
+    ? you(author)
     : author.kind === 'human'
       ? 'A person'
       : author.kind === 'ai'
@@ -110,7 +120,7 @@ export function meaning(line: { provenance: Provenance; author: Writer }, viewer
   if (author.kind === 'ai') {
     said.push(
       principal
-        ? `${principal === viewer && isPerson(principal) ? 'You' : nameOf(principal)} did not write it.`
+        ? `${sentence(nameOf(principal, viewer))} did not write it.`
         : 'The record names no one it was acting for.',
     );
   }
@@ -145,10 +155,17 @@ export function standing(
   } = {},
 ): Standing {
   const { from, to } = line.valid ?? {};
-  // An end of the line's own is not the day a replacement started (contract 4.2).
+  // An end of the line's own is not the day a replacement started (contract 4.2). Without
+  // the line's text, nothing tells which of the two `to` is.
+  const unread = known.raw === undefined;
   const ownEnd = known.raw !== undefined && parseLine(known.raw).effective?.to !== undefined;
   const span = from && to && from < to ? ` It was current from ${from} until then.` : '';
-  if (replacedCount(line, day, known) > 0) {
+  const holds = unread && to !== undefined && day < to;
+  if (replacedCount(line, day, known) > 0 && !holds) {
+    if (to && unread) {
+      const until = from && from < to ? ` It was current from ${from} until ${to}.` : '';
+      return { state: 'replaced', text: `Replaced by a newer line.${until}` };
+    }
     if (to && !ownEnd) return { state: 'replaced', text: `Replaced on ${to}.${span}` };
     const own = from ? ` Its own dates run from ${from}${to ? ` until ${to}` : ''}.` : '';
     return {
@@ -160,13 +177,22 @@ export function standing(
   if (!from) return { state: 'undated', text: 'No date says when this became current.' };
   if (day < from) return { state: 'later', text: `Not current yet. It starts on ${from}.` };
   if (to && day >= to) return { state: 'ended', text: `Ended on ${to}.${span}` };
-  const next = !to
-    ? coming
-      ? ' A newer line replaces it later.'
-      : ''
-    : coming && !ownEnd
-      ? ` A newer line replaces it from ${to}.`
-      : ` It ends on ${to}.`;
+  // The next replacement this note knows the start of, when it comes before the line's own end.
+  const start = (line.superseded_by ?? [])
+    .flatMap((loc) => known.startOf?.(loc) ?? [])
+    .filter((s) => s > day && (!to || s < to))
+    .sort()[0];
+  const next = start
+    ? ` A newer line replaces it from ${start}.`
+    : !to
+      ? coming
+        ? ' A newer line replaces it later.'
+        : ''
+      : !coming || ownEnd
+        ? ` It ends on ${to}.`
+        : unread
+          ? ` It is current until ${to}, and a newer line replaces it.`
+          : ` A newer line replaces it from ${to}.`;
   return { state: 'current', text: `Current since ${from}.${next}` };
 }
 
@@ -179,6 +205,17 @@ export function rangeText(range: { from: string; to?: string | undefined }): str
 export function today(now = new Date()): string {
   const two = (n: number) => String(n).padStart(2, '0');
   return `${String(now.getFullYear())}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
+}
+
+/**
+ * The day "now" is for a note. The server dates lines by its own clock and zone (contract
+ * 4.2), so a line it has already dated tomorrow, as the reader counts, says that its day is
+ * ahead. A date further off is no time zone, and is left out.
+ */
+export function currentDay(written: readonly (string | undefined)[], now = new Date()): string {
+  const day = today(now);
+  const tomorrow = today(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1));
+  return written.includes(tomorrow) ? tomorrow : day;
 }
 
 // ---- evidence ----

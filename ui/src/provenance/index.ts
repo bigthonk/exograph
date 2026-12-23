@@ -47,7 +47,7 @@ export {
   Technical,
   TimeSection,
 } from './Lineage';
-export { headline, meaning, standing, today, type Standing } from './plain';
+export { currentDay, headline, meaning, standing, today, type Standing } from './plain';
 export { CodeReader } from './CodeReader';
 export {
   CHAIN_PAGE,

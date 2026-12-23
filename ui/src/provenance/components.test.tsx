@@ -402,7 +402,7 @@ describe('the lineage panel (spec 8.3)', () => {
     });
     render(withSession(<LineagePanel line={broken} raw={undefined} />, lineageClient()));
     const chain = await screen.findByRole('list', { name: 'Replacement chain, oldest first' });
-    expect(await within(chain).findByText('no longer found')).toBeInTheDocument();
+    expect(await within(chain).findByText('not found here')).toBeInTheDocument();
     expect(chain).toHaveTextContent('A line of Gone note');
   });
 
@@ -570,7 +570,7 @@ describe('the lineage, read the way the server answers', () => {
     const alert = within(chain).getByRole('alert');
     expect(alert).toHaveTextContent('The server is busy.');
     expect(alert).toHaveTextContent('internal');
-    expect(within(chain).queryByText('no longer found')).not.toBeInTheDocument();
+    expect(within(chain).queryByText('not found here')).not.toBeInTheDocument();
     fail = false;
     await user.click(within(alert).getByRole('button', { name: 'Try again' }));
     expect(await within(chain).findByText('The refund window is 30 days')).toBeInTheDocument();
@@ -600,7 +600,7 @@ describe('the lineage, read the way the server answers', () => {
     render(withSession(<LineagePanel line={pointing} raw={undefined} />, client));
     const chain = await screen.findByRole('list', { name: 'Replacement chain, oldest first' });
     expect(await within(chain).findByText('At the end')).toBeInTheDocument();
-    expect(within(chain).queryByText('no longer found')).not.toBeInTheDocument();
+    expect(within(chain).queryByText('not found here')).not.toBeInTheDocument();
     expect(client.calls.filter((c) => c.tool === 'read')).toHaveLength(SPANS);
   });
 
@@ -627,7 +627,7 @@ describe('the lineage, read the way the server answers', () => {
     render(withSession(<LineagePanel line={pointing} raw={undefined} />, client));
     const chain = await screen.findByRole('list', { name: 'Replacement chain, oldest first' });
     expect(await within(chain).findByText('names more than one note')).toBeInTheDocument();
-    expect(within(chain).queryByText('no longer found')).not.toBeInTheDocument();
+    expect(within(chain).queryByText('not found here')).not.toBeInTheDocument();
     expect(within(chain).getByRole('alert')).toHaveTextContent('ambiguous');
     const picks = within(chain).getByRole('list', { name: 'Notes with this title' });
     expect(within(picks).getByRole('link', { name: 'b/pricing.md' })).toHaveAttribute(

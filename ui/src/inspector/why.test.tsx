@@ -229,6 +229,39 @@ describe('the Why panel', () => {
     expect(evidence).toHaveTextContent(ANCHOR.slice('code://'.length, ANCHOR.indexOf('@')));
   });
 
+  it('marks a served file whose other part the line cites, and knows a shortened commit', async () => {
+    const file = { repo: 'example.test/acme/payments', path: 'src/refund.rs', commit: COMMIT };
+    const span = { ...file, symbol: 'RefundService.check_window' };
+    const line = {
+      ...fixture(1),
+      anchors: fixture(1).anchors.map((a) => ({
+        ...a,
+        anchor: a.anchor.replace(COMMIT, COMMIT.slice(0, 7)),
+      })),
+    };
+    show(line, {
+      served: [file, span].map((to) => ({ kind: 'evidence', from: line.loc, to, depth: 1 })),
+    });
+    const served = await screen.findByRole('list', { name: 'Served to the session' });
+    expect(within(served).getAllByRole('listitem')).toHaveLength(1);
+    expect(served).toHaveTextContent('the line cites this file, at another part or version');
+    expect(screen.getByRole('region', { name: 'Served to the session' })).toHaveTextContent(
+      'The line does not cite them, except the files marked as cited.',
+    );
+  });
+
+  it('does not say no source is cited beside one that is', async () => {
+    show({
+      ...fixture(1),
+      sources: [{ target: 'Minutes', resolved: true }],
+      unsourced: 'chat',
+    });
+    const evidence = screen.getByRole('region', { name: 'Evidence' });
+    expect(evidence).toHaveTextContent('The line is marked as the owner’s own call: chat');
+    expect(evidence).not.toHaveTextContent('No source is cited');
+    await screen.findByText('No line you can read points at this one.');
+  });
+
   it('does not say what is uncited when the citations could not be read', async () => {
     const line = {
       ...fixture(1),
@@ -241,6 +274,7 @@ describe('the Why panel', () => {
     const region = screen.getByRole('region', { name: 'Served to the session' });
     expect(await within(region).findByText(/could not be checked/)).toBeInTheDocument();
     expect(region).not.toHaveTextContent('The line does not cite them');
+    expect(within(region).getByRole('alert')).toHaveTextContent('The server is busy.');
   });
 
   it('gives no reasons, and names no tool, for a line with a long session behind it', async () => {

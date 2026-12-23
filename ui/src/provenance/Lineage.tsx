@@ -369,7 +369,8 @@ export function EvidenceSection({
         {line.unsourced !== undefined ? (
           <p className="text-md text-fg">
             <span className="text-fg-muted">
-              No source is cited. The line is marked as the owner’s own call:{' '}
+              {line.sources.length === 0 ? 'No source is cited. ' : ''}The line is marked as the
+              owner’s own call:{' '}
             </span>
             {line.unsourced}
           </p>
@@ -424,6 +425,21 @@ export function EvidenceSection({
 
 // ---- 6. Served to the session ----
 
+/** Whether the line anchors this very span of code, or only another part or version of its file. */
+function citesCode(line: ObsLine, to: CodeLoc): 'span' | 'file' | undefined {
+  const served = describeAnchor(anchorFor(to));
+  if (!served) return undefined;
+  const same = line.anchors.flatMap((a) => {
+    const cited = describeAnchor(a.anchor);
+    return cited?.place === served.place ? [cited] : [];
+  });
+  // An anchor may shorten its commit (contract 4.3).
+  const span = same.some(
+    (a) => a.fragment === served.fragment && served.commit.startsWith(a.commit),
+  );
+  return span ? 'span' : same.length > 0 ? 'file' : undefined;
+}
+
 /**
  * What the server had served to the writer's session before the write (`links` evidence
  * edges), without what the line cites. The record holds deliveries, not reading or use, and
@@ -444,14 +460,14 @@ export function ServedSection({
   asOf?: string | undefined;
 }) {
   const citedPaths = new Set(citedNotes(cited).map((to) => `${to.vault}\n${to.note}`));
-  const anchored = new Set(line.anchors.map((a) => a.anchor));
   const isCited = (to: LinkEnd) =>
     isNoteEnd(to)
       ? citedPaths.has(`${to.vault}\n${to.note}`)
-      : isCodeEnd(to) && anchored.has(anchorFor(to));
+      : isCodeEnd(to) && citesCode(line, to) === 'span';
   const served = evidence.edges.filter((e) => !isCited(e.to));
   const notes = served.filter((e) => isNoteEnd(e.to));
   const code = served.filter((e) => isCodeEnd(e.to));
+  const sameFile = code.some((e) => citesCode(line, e.to as CodeLoc) === 'file');
   const commits = served.filter((e) => isCommitEnd(e.to));
   const listed = notes.length + code.length + commits.length;
   // Until the cited notes are known, a cited one could be listed here as merely served.
@@ -474,9 +490,11 @@ export function ServedSection({
         <Quiet>
           {!line.write_id
             ? 'No write was recorded for this line, so nothing says what was served before it.'
-            : evidence.edges.length > 0
-              ? 'Nothing you can read was served to the writer’s session besides what the line cites.'
-              : 'Nothing you can read was served to the writer’s session before this line.'}
+            : evidence.more
+              ? 'So far, only what the line cites. There is more to load.'
+              : evidence.edges.length > 0
+                ? 'Nothing you can read was served to the writer’s session besides what the line cites.'
+                : 'Nothing you can read was served to the writer’s session before this line.'}
         </Quiet>
       ) : (
         <>
@@ -484,7 +502,9 @@ export function ServedSection({
             The server sent these to the writer’s session before the line was written.{' '}
             {unsorted
               ? 'Which of them the line also cites could not be checked.'
-              : 'The line does not cite them.'}{' '}
+              : sameFile
+                ? 'The line does not cite them, except the files marked as cited.'
+                : 'The line does not cite them.'}{' '}
             Nothing records whether they were read or used.
           </p>
           <ul className="flex flex-col gap-1" aria-label="Served to the session">
@@ -520,6 +540,11 @@ export function ServedSection({
                     {to.symbol ? `#${to.symbol}` : ''}
                   </RouterLink>
                   <span className="truncate text-sm text-fg-muted">{to.repo}</span>
+                  {citesCode(line, to) === 'file' ? (
+                    <span className="shrink-0 text-sm text-fg-muted">
+                      the line cites this file, at another part or version
+                    </span>
+                  ) : null}
                 </li>
               );
             })}
@@ -537,6 +562,7 @@ export function ServedSection({
         </>
       )}
       <PageError links={evidence} loaded={evidence.edges.length > 0} />
+      <PageError links={cited} loaded={evidence.edges.length > 0} />
       <Restarted links={evidence} />
       <MoreButton links={evidence} label="Show more of what was served" />
     </Section>
@@ -621,7 +647,7 @@ function StepRow({
   const label = step.current ? (
     <span className="text-sm font-medium text-accent">this line</span>
   ) : step.unresolved ? (
-    <span className="text-sm text-warning">no longer found</span>
+    <span className="text-sm text-warning">not found here</span>
   ) : step.failed ? (
     <span className="text-sm text-danger">
       {step.failed.code === 'ambiguous' ? 'names more than one note' : 'could not be read'}
@@ -665,6 +691,11 @@ function StepRow({
         {noteName(step)}
         {step.vault ? ` · ${step.vault}` : ''}
       </span>
+      {step.unresolved ? (
+        <Technical label="The line it names">
+          <Mono>{step.line_id}</Mono>
+        </Technical>
+      ) : null}
       {step.failed ? <StepFailure error={step.failed} asOf={asOf} onRetry={onRetry} /> : null}
     </li>
   );

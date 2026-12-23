@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { Author } from '../api/generated';
 import {
+  currentDay,
   driftText,
   handedThrough,
   headline,
@@ -60,6 +61,19 @@ describe('whose words a line is', () => {
     expect(headline(by(CURSOR, 'inferred'), 'agent:cursor-ada')).toMatch(/^cursor-ada, an AI/);
   });
 
+  it('names the AI tool to the very person who used it', () => {
+    const mixed: Author = { ...ADA, kind: 'mixed' };
+    expect(headline(by(mixed, 'inferred'), 'person:ada')).toBe(
+      'You, working through an AI tool, inferred this',
+    );
+    expect(meaning(by(mixed, 'inferred'), 'person:ada')).toBe(
+      'You, working through an AI tool, wrote this and marked it as worked out, not stated.',
+    );
+    expect(headline(by(mixed, 'inferred'), 'person:ben')).toBe(
+      'ada, a person working through an AI tool, inferred this',
+    );
+  });
+
   it('does not guess a writer the record does not name', () => {
     expect(headline(by(NOBODY, 'stated'))).toBe('An unnamed writer recorded this as stated');
     expect(meaning(by(NOBODY, 'stated'))).toBe(
@@ -77,6 +91,7 @@ describe('whose words a line is', () => {
     expect(handedThrough(bot)).toEqual(['agent:cursor-ada']);
     const forAgent = { ...CURSOR, chain: ['agent:triage', 'agent:cursor-ada'] };
     expect(nameOf(principalOf(forAgent) ?? '')).toBe('agent triage');
+    expect(meaning(by(forAgent, 'hunch'))).toMatch(/ Agent triage did not write it\.$/);
   });
 });
 
@@ -85,10 +100,15 @@ describe('whether a line is current', () => {
   const replaced = { valid: { from: '2026-11-01', to: '2026-11-28' }, superseded_by: by1 };
 
   it('says when a replaced line was current, and until when', () => {
-    expect(standing(replaced, '2026-12-23')).toEqual({
+    expect(standing(replaced, '2026-12-23', { raw: '- [fact] x' })).toEqual({
       state: 'replaced',
       text: 'Replaced on 2026-11-28. It was current from 2026-11-01 until then.',
     });
+    // With the text unread, `to` may be the line's own end, so no day is named for it.
+    expect(standing(replaced, '2026-12-23').text).toBe(
+      'Replaced by a newer line. It was current from 2026-11-01 until 2026-11-28.',
+    );
+    expect(standing(replaced, '2026-11-10').state).toBe('current');
   });
 
   it('keeps a line current until the day its replacement starts', () => {
@@ -113,6 +133,22 @@ describe('whether a line is current', () => {
     expect(standing(own, '2026-11-10', { raw }).text).toBe(
       'Current since 2026-11-01. It ends on 2026-11-28.',
     );
+  });
+
+  it('names a replacement that starts before the line’s own end', () => {
+    const raw = '- [status] @effective[2026-11-01,2026-11-28) Cached #stated';
+    expect(standing(replaced, '2026-11-10', { raw, startOf: () => '2026-11-20' })).toEqual({
+      state: 'current',
+      text: 'Current since 2026-11-01. A newer line replaces it from 2026-11-20.',
+    });
+  });
+
+  it('counts the server’s day when it is ahead of the reader’s, and no other date', () => {
+    const now = new Date(2026, 11, 23, 17);
+    expect(currentDay(['2026-12-20', undefined], now)).toBe('2026-12-23');
+    expect(currentDay(['2026-12-24'], now)).toBe('2026-12-24');
+    expect(currentDay(['2026-12-25', '2027-06-01'], now)).toBe('2026-12-23');
+    expect(currentDay(['2027-01-01'], new Date(2026, 11, 31))).toBe('2027-01-01');
   });
 
   it('says when no date is known, when a line starts later, and when it is open', () => {
