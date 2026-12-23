@@ -699,6 +699,125 @@
       }
      ],
      "expect": {"serves":["exograph: serving {S}/work/r as reader over HTTP at http://{host}/mcp",""]}
+    },
+    {
+     "files": "work/r/vaults",
+     "expect": {
+      "person/": "",
+      "person/alice/": "",
+      "person/alice/.exograph/ (private)": "",
+      "person/alice/.exograph/authors/ (private)": "",
+      "person/alice/.exograph/authors/20b00d75.md (private)": [
+       "---",
+       "type: author",
+       "id: 20b00d75",
+       "kind: human",
+       "actor: person:alice",
+       "chain: person:alice",
+       "identity_trust: credential",
+       "harness: exograph-ui 0.1.0",
+       "harness_trust: client-reported",
+       "created: {today}",
+       "---",
+       ""
+      ],
+      "person/alice/.exograph/authors/e753640d.md (private)": [
+       "---",
+       "type: author",
+       "id: e753640d",
+       "kind: human",
+       "actor: person:alice",
+       "chain: person:alice",
+       "identity_trust: local",
+       "harness: exograph-ui 0.1.0",
+       "harness_trust: client-reported",
+       "created: {today}",
+       "---",
+       ""
+      ],
+      "person/alice/.exograph/writes/ (private)": "",
+      "person/alice/.exograph/writes/{month}/ (private)": "",
+      "person/alice/.exograph/writes/{month}/{session1}.jsonl (private)": [
+       "{\"v\":1,\"id\":\"{session1}.1\",\"order\":1,\"time\":\"{now}\",\"session\":\"{session1}\",\"author\":\"e753640d\",\"vault\":\"person/alice\",\"note\":\"added.md\",\"before\":null,\"after\":\"sha256:{hash of person/alice/added.md}\",\"lines\":[\"- [fact] hello #stated (by:alice@e753640d {today}) (unsourced - owner fiat, demo) ({today})\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[{\"vault\":\"person/alice\",\"path\":\"memo.md\",\"checksum\":\"sha256:a99f4e8cf238f8926fb120381422467ce520e1794e7e4f5858054b788f4d8f42\"}],\"tools\":{\"history\":1,\"links\":1,\"map\":1,\"read\":1,\"search\":1,\"status\":1}}}",
+       ""
+      ],
+      "person/alice/.exograph/writes/{month}/{session2}.jsonl (private)": [
+       "{\"v\":1,\"id\":\"{session2}.1\",\"order\":2,\"time\":\"{now}\",\"session\":\"{session2}\",\"author\":\"20b00d75\",\"credential\":\"{credential-ref2}\",\"vault\":\"person/alice\",\"note\":\"second.md\",\"before\":null,\"after\":\"sha256:{hash of person/alice/second.md}\",\"lines\":[\"- [fact] Second observation #stated (by:alice@20b00d75 {today}) (unsourced - owner fiat, demo) ({today})\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[],\"tools\":{}}}",
+       ""
+      ],
+      "person/alice/.exograph/writes/{month}/{session3}.jsonl (private)": [
+       "{\"v\":1,\"id\":\"{session3}.1\",\"order\":3,\"time\":\"{now}\",\"session\":\"{session3}\",\"author\":\"20b00d75\",\"credential\":\"{credential-ref1}\",\"vault\":\"person/alice\",\"note\":\"first.md\",\"before\":null,\"after\":\"sha256:{hash of person/alice/first.md}\",\"lines\":[\"- [fact] First observation #stated (by:alice@20b00d75 {today}) (unsourced - owner fiat, demo) ({today})\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[{\"vault\":\"person/alice\",\"path\":\"memo.md\",\"checksum\":\"sha256:a99f4e8cf238f8926fb120381422467ce520e1794e7e4f5858054b788f4d8f42\"}],\"tools\":{\"read\":1,\"search\":1}}}",
+       ""
+      ],
+      "person/alice/added.md (private)": [
+       "---",
+       "title: Added",
+       "type: note",
+       "derived: true",
+       "author: alice",
+       "created: {today}",
+       "---",
+       "# Added",
+       "",
+       "## Observations",
+       "",
+       "- [fact] hello #stated (by:alice@e753640d {today}) (unsourced - owner fiat, demo) ({today})",
+       ""
+      ],
+      "person/alice/first.md (private)": [
+       "---",
+       "title: First",
+       "type: note",
+       "derived: true",
+       "author: alice",
+       "created: {today}",
+       "---",
+       "# First",
+       "",
+       "## Observations",
+       "",
+       "- [fact] First observation #stated (by:alice@20b00d75 {today}) (unsourced - owner fiat, demo) ({today})",
+       ""
+      ],
+      "person/alice/memo.md": [
+       "---",
+       "title: Memo",
+       "---",
+       "# Memo",
+       "",
+       "## Observations",
+       "",
+       "- [fact] private aliceword #stated (by:alice 2026-12-01) (unsourced - demo) (2026-12-01)",
+       ""
+      ],
+      "person/alice/second.md (private)": [
+       "---",
+       "title: Second",
+       "type: note",
+       "derived: true",
+       "author: alice",
+       "created: {today}",
+       "---",
+       "# Second",
+       "",
+       "## Observations",
+       "",
+       "- [fact] Second observation #stated (by:alice@20b00d75 {today}) (unsourced - owner fiat, demo) ({today})",
+       ""
+      ],
+      "person/bob/": "",
+      "person/bob/memo.md": [
+       "---",
+       "title: Memo",
+       "---",
+       "# Memo",
+       "",
+       "## Observations",
+       "",
+       "- [fact] private bobword #stated (by:bob 2026-12-01) (unsourced - demo) (2026-12-01)",
+       ""
+      ]
+     }
     }
    ]
   }

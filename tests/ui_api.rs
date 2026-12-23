@@ -11,6 +11,8 @@
 //!   refused alike in every vault (the UI writing only for a person chain of one, design
 //!   spec 8.4), and a refused one leaves nothing behind.
 //!   `GET /api/session` names exactly the vaults contract 7.3 gives each caller.
+//!   Removing team membership changes the next read, search and session response.
+//!   Multibyte successes and errors keep the same byte limits as the tools.
 //! - Write sessions (design spec 8.4): for each caller, a session it opens is its own
 //!   until it ends, and any other credential gets `404`, as for an id never opened. A
 //!   composer's reads and its `note_append` in one session are what the write records,
@@ -836,6 +838,13 @@ fn a_hosted_session_loses_team_access_on_the_next_request() {
     let before = server.api(&token, "read", &args, &[]);
     assert_eq!(before.status, 200, "{}", before.body);
     assert!(before.json()["text"].as_str().unwrap().contains("teamword"));
+    let search = || {
+        let query = json!({"query":"teamword","scope":["notes"]});
+        let answer = server.api(&token, "search", &query, &[]);
+        assert_eq!(answer.status, 200, "{}", answer.body);
+        answer.json()
+    };
+    assert_eq!(search()["hits"][0]["loc"]["vault"], "team/platform");
 
     let path = root.join("exograph.toml");
     let config = std::fs::read_to_string(&path).unwrap();
@@ -849,6 +858,7 @@ fn a_hosted_session_loses_team_access_on_the_next_request() {
     let after = server.api(&token, "read", &args, &[]);
     assert_eq!(after.status, 404, "{}", after.body);
     assert_eq!(after.json()["error"]["code"], "not_found");
+    assert_eq!(search()["hits"], json!([]));
     let session = server.session(&token);
     assert_eq!(session.status, 200);
     let readable = strings(&session.json()["vaults"]["read"]);
@@ -858,6 +868,7 @@ fn a_hosted_session_loses_team_access_on_the_next_request() {
 
 #[test]
 fn api_success_and_error_bodies_keep_the_byte_budget_with_multibyte_text() {
+    use exograph::error::ERROR_TEXT_KEEPS;
     use exograph::mcp::support::ANSWER_MAX_BYTES;
 
     // Fewer characters than the cap, more bytes. Both answers have to shorten
@@ -867,32 +878,34 @@ fn api_success_and_error_bodies_keep_the_byte_budget_with_multibyte_text() {
     let tmp = tempfile::tempdir().unwrap();
     let t = TestRoot::with_config(tmp.path(), ORG);
     write_file(&t, "person/alice", "large.md", &note);
-    let sync = Command::new(ui_binary::binary())
-        .args(["sync", "--root"])
-        .arg(tmp.path())
-        .output()
-        .unwrap();
-    assert!(sync.status.success(), "{sync:?}");
+    let report = sync_all(&t.root, &t.lease(), &SyncOptions::default()).unwrap();
+    assert!(report.ok(), "{report:?}");
+    ui_binary::sync_candidate(tmp.path());
+
+    let caller = Caller::local(Chain::parse("person:alice").unwrap());
+    let mut ctx = Ctx::open_as(t.root.clone(), Some(caller), false).unwrap();
+    let args = json!({"note":"large.md"});
+    let expected = call_tool(&mut ctx, "read", &args).unwrap();
+    assert_eq!(expected["cut"], true);
 
     let token = issue(tmp.path(), "person:alice");
     let server = Server::hosted(tmp.path(), true);
-    let read = server.api(&token, "read", &json!({"note":"large.md"}), &[]);
+    let read = server.api(&token, "read", &args, &[]);
     assert_eq!(read.status, 200);
     assert!(read.body.len() <= ANSWER_MAX_BYTES);
-    let body = read.json();
-    assert_eq!(body["cut"], true);
-    assert_eq!(body["loc"]["vault"], "person/alice");
-    let text = body["text"].as_str().unwrap();
-    assert!(text.contains('é') && note.starts_with(text));
+    assert_eq!(read.json(), expected);
 
-    let args = json!({"observations":[{"provenance":long}]});
+    // The extra ASCII byte puts the error's byte limit inside an é.
+    let args = json!({"observations":[{"provenance":format!("x{long}")}]});
     let refused = server.api(&token, "note_append", &args, &[]);
     assert_eq!(refused.status, 400);
     assert!(refused.body.len() <= ANSWER_MAX_BYTES);
     let error = &refused.json()["error"];
     assert_eq!(error["code"], "invalid_argument");
     assert_eq!(error["field"], "observations[0].provenance");
-    assert!(error["message"].as_str().unwrap().ends_with("..."));
+    let prefix = "observations[0].provenance: is \"x";
+    let kept = "é".repeat((ERROR_TEXT_KEEPS - prefix.len()) / "é".len());
+    assert_eq!(error["message"], format!("{prefix}{kept}..."));
 }
 
 #[test]
