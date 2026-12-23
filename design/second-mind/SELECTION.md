@@ -119,7 +119,7 @@ other. Show both.
 | A note with no `vault`, at a path that several vaults hold | Shows the overview and asks which one is meant (`docs/ui/DESIGN.md`, section 9). The answer adds `vault` to the address and keeps the rest of it (`searchInVault`) |
 | A `decision` that means two in its note, as when both began elsewhere from lines with one id | Shows the note, with its decisions to choose from. A `line` in the address stays open. Its own decision is above it, as always; a line that is part of none has the note above it |
 | A line that has not started on the chosen day | Keeps the selection and gives the start the line states, `valid.from`: "Starts on 20 Dec 2026, after the day shown". That is not its observation date, and no promise that it will hold: a line that starts earlier can have replaced it. On an earlier day it offers Return to now |
-| An `as_of` the server refuses | Shows the server's words and keeps the last good day (`docs/ui/DESIGN.md`, section 8.1). The view gives `show` and `standingOf` that day, or none if there was none |
+| An `as_of` the server refuses | Shows the server's words and keeps the last good day (`docs/ui/DESIGN.md`, section 8.1). The view gives `show` and `standingOf` that day. With no good day before it the page is at Now: `asOf` is `null` and `standingOf` gets today's date |
 | A cited source that does not resolve | The citation shows its title and "This source is not available". It cannot be opened |
 | A `source` that the line does not cite | Shows the line's evidence and says nothing |
 

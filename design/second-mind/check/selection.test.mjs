@@ -575,6 +575,14 @@ test('an unknown decision is not taken for the only one in its note', () => {
   assert.deepEqual([seen.missing, seen.level, seen.decision], [true, 'overview', null]);
 });
 
+test('a day refused with none before it is Now', () => {
+  const params = new URLSearchParams(`note=${NOTE}&as_of=invalid`);
+  const seen = show({ ...readSelection(params), asOf: null }, data);
+  assert.equal(selectionSearch(seen.selection), selectionSearch(atDecision));
+  assert.equal(standingOf(thursday, seen.selection.asOf ?? NOW, lines), 'replaced');
+  assert.equal(standingOf(friday, seen.selection.asOf ?? NOW, lines), 'current');
+});
+
 test('the folder of an address without a vault stays with the vault it stands for', () => {
   const params = new URLSearchParams(`folder=projects&note=${NOTE}&live=1`);
   const seen = show(readSelection(params), data);
