@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""Print a local Markdown report of the recorded memory guarantees."""
+
+import argparse
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+import sys
+from functools import lru_cache
+from pathlib import Path
+
+RATTLE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(RATTLE))
+from rt import check
+
+REPO = "https://github.com/bigthonk/exograph"
+REVISION = "6f237a48849f7f5d64165c9940e45452145b93eb"
+COMPILER = "3237c1496bb7566637d2bacf51c67d8c984d4e56"
+RELEASE = "original Rust v0.1.0 at `a7041dd5e16ea144b6397e6aa8dd697a7ef82b04`"
+# Hash the executable inside each distribution archive, then the two Bazel binaries.
+BINARIES = {
+    "d31f88c73edb766f257e0177c9f33525765fc6400a56cf40e9bb03dac544f3db": RELEASE + " (arm64 macOS)",
+    "931feb9a30717cf06bcd668daaf018c32564a547edc349485e1b058a1f4beecc": RELEASE + " (arm64 Linux)",
+    "346952e42494de96909d46cc0b4ca60dae410d8dae2577023ef1870e8735c5ee": RELEASE + " (x86-64 macOS)",
+    "abf15d659a15d1d9b1616184bea069a106bc51f355e37213202c110a7b93bfad": RELEASE + " (x86-64 Linux)",
+    "1ffff06189573468bb1710f7d0123ee303800434633794ac33baefd526a0d82f":
+        f"native Rattle (//rt/crates/exograph:exograph_rt) at `{REVISION}`",
+    "780a15448529a8a3a84eff1e4345db1a9c69eea4b141731a9b6f380957970bcb":
+        f"Rust dialect built by Rattle (//rust/crates/exograph:exograph) at `{REVISION}`",
+}
+
+
+def digest(path):
+    sha = hashlib.sha256()
+    if not path.is_file():
+        raise ValueError("expected a regular binary file")
+    with path.open("rb") as binary:
+        for chunk in iter(lambda: binary.read(1024 * 1024), b""):
+            sha.update(chunk)
+    return sha.hexdigest()
+
+
+def identify(path):
+    if path is None:
+        return "Binary unknown. No exograph on PATH. Use --binary to select a file."
+    fingerprint = digest(path)
+    match = BINARIES.get(fingerprint)
+    if match:
+        result = f"Matches the recorded build of {match}."
+    else:
+        result = "Build and revision unknown."
+        for folder, kind in [(RATTLE.parent, "original Rust"), (RATTLE / "rust", "portable Rust")]:
+            for profile in ("debug", "release"):
+                candidate = folder / "target" / profile / ("exograph.exe" if os.name == "nt" else "exograph")
+                if candidate.is_file() and digest(candidate) == fingerprint:
+                    result += f" Matches the default {kind} Cargo {profile} output location (hint only)."
+    return f"{result} SHA-256 `{fingerprint}`."
+
+
+@lru_cache(None)
+def original(path):
+    """Read from local history. Never silently substitute HEAD for a measured build."""
+    result = subprocess.run(
+        ["git", "show", f"{REVISION}:rattle/{path}"], cwd=RATTLE.parent,
+        env=dict(os.environ, GIT_NO_LAZY_FETCH="1"), capture_output=True, encoding="utf-8",
+    )
+    if result.returncode:
+        raise ValueError(f"need {path} at {REVISION} in local Git history")
+    return result.stdout
+
+
+def link(label, path, anchor, *, test=False):
+    """Check the local reference too, but link to the measured revision's line."""
+    file = (RATTLE / path).resolve()
+    if not file.is_relative_to(RATTLE) or Path(path).is_absolute() or ".." in Path(path).parts:
+        raise ValueError(f"invalid evidence path {path}")
+    current = file.read_text(encoding="utf-8")
+    recorded = original(path)
+    prefix = r"^\s*"
+    if test:
+        prefix += r"#\[test\]\s+(?:#\[(?:partial|unconfined)\]\s+)*"
+    pattern = re.compile(prefix + "(" + re.escape(anchor) + ")", re.M)
+    for version, text in [("checkout", current), (REVISION, recorded)]:
+        matches = list(pattern.finditer(text))
+        if len(matches) != 1:
+            raise ValueError(f"{version}: expected one {anchor!r} in {path}")
+    line = recorded.count("\n", 0, matches[0].start(1)) + 1
+    return f"[{label}]({REPO}/blob/{REVISION}/rattle/{path}#L{line})"
+
+
+def issue(number):
+    return f"[#{number}]({REPO}/issues/{number})"
+
+
+def example(label, path, name):
+    return link(label, path, f"fn {name}()", test=True)
+
+
+def targets(crate):
+    root = f"rt/crates/{crate}"
+    library = f"//{root}:{crate}_rt"
+    test = library + "_test"
+    problems = check.check_crate(crate)
+    if problems:
+        raise ValueError("\n".join(problems))
+    actual, tests = check.targets(crate)
+    if actual != library or test not in tests:
+        raise ValueError(f"expected {library} and {test}")
+    build = link(f"`{library}`", root + "/BUILD.bazel", f'name = "{crate}_rt"')
+    run = link(f"`{test}`", root + "/BUILD.bazel", f'name = "{crate}_rt_test"')
+    return f"| `{crate}` | {build} | {run} |"
+
+
+def guarantees():
+    gate = "rt/crates/exo_notes_gate/"
+    notes = "rt/crates/exo_notes/"
+    graph = "rt/crates/exo_graph/"
+    twin = "rust/crates/exo_notes/src/tests/"
+    listing = link("Gate::notes", gate + "src/gate.rt", "pub fn notes(&self, vault:")
+    note = link("NoteOf", gate + "specs/Lib.antt", "NoteOf g id v =")
+    visible = link("Visible", gate + "specs/Lib.antt", "Visible g v =")
+    empty = link("all", gate + "specs/Lib.antt", "all _ [] = ⊤")
+    page = link("Ranking::page", gate + "src/search.rt", "pub fn page(&self, gate:")
+    hit = link("HitOf", gate + "specs/Lib.antt", "HitOf g h =")
+    seal = link("Index::seal", notes + "src/rows.rt", "pub fn seal(parts: Parts)")
+    fits = link("fits", notes + "src/rows.rt", "ghost fits:")
+    trip = link("round_trip", graph + "src/codec.rt", "pub(crate) fn round_trip(graph:")
+    complete = link("decode", graph + "src/codec.rt", "pub fn decode(bytes:")
+    proof = link("proof", graph + "proofs/Complete.antt", "pub codec-decode-returns-clause-complete ")
+    mutation = link("recorded experiment", graph + "NOTES.md", "exactly 7 edges")
+    gate_test = example("both gates", gate + "src/tests.rt", "both_gates_show_the_same_rows")
+    page_test = example("pages", gate + "src/tests/search.rt", "searches_are_the_twins")
+    seal_test = example("index bytes", notes + "src/differential.rt", "whole_indexes_round_trip_against_the_twin")
+    graph_test = example("graphs", graph + "src/tests.rt", "a_graph_survives_encoding_and_decoding")
+    visibility = example("vault answers", twin + "visibility.rs",
+                         "a_caller_gets_what_the_vaults_it_reads_give_and_nothing_else")
+    ranking = example("word order", twin + "ported.rs", "words_are_ranked_and_in_contract_order")
+    index = example("index round trip", twin + "props.rs", "an_index_goes_through_bytes_unchanged")
+    codec = example("graph round trip", "rust/crates/exo_graph/src/tests.rs", "a_graph_survives_encoding_and_decoding")
+
+    return f"""## Recorded results at [{REVISION}]({REPO}/commit/{REVISION})
+
+Only the native Rattle build uses these native contracts. Neither Cargo
+nor the Rust dialect build inherits them. They give no end-to-end guarantee
+about a server, installed package, access configuration or individual vault.
+The checks below ran on x86-64 Linux with Bazel 9.3.1 and Rattle checkout
+`{COMPILER}`. This report checks references only. It runs no proofs or tests.
+
+| Question | Native proof at this revision | Native differential test | Cargo test of Rust twin | Boundary at this revision |
+|---|---|---|---|---|
+| Can a listing return another vault's note? | {listing} proves {note} for every result. The row belongs to the requested vault and that vault is {visible} under the supplied read list. | {gate_test} | {visibility} | Assumes the caller supplied the right snapshot and reach. Authentication is outside this claim. |
+| Does it list every eligible note? | **Open.** {listing} uses {empty}, which also holds for an empty list. | {gate_test} | {visibility} | Membership in both directions for one admitted vault {issue(429)}. No search completeness claim. |
+| Can a page skip a hit? | {page} proves {hit} for each hit on success, relative to the supplied gate. | {page_test} | {ranking} | **Open.** Ordered eligible slice and meaning of more {issue(433)}. Ranking is separate. |
+| Does sealing preserve the rows? | **Open.** {seal} is total and the {fits} invariant bounds row counts. No equality with the supplied parts on success. | {seal_test} | {index} | Row preservation {issue(430)} excludes eight derived offsets and four orders. Rejection rules and the active notes codec round trip also remain open. |
+| Does a saved code graph round trip? | {trip} proves decode(encode(g)) = Ok(g) for every native Graph satisfying its invariant, via {complete} completeness and its {proof}. | {graph_test} | {codec} | This concerns in-memory graph bytes. It says nothing about disk durability, note indexes or whether the linker chose the right edges. |
+
+### Evidence and reproduction
+
+The proved build and each test target below passed. Bazel reused cached build
+actions. The three test targets also passed with test result caching disabled.
+From `rattle/`, use `bazel build` and `bazel test` with the respective labels.
+
+| Crate | Proved build | Test run |
+|---|---|---|
+{targets("exo_notes_gate")}
+{targets("exo_notes")}
+{targets("exo_graph")}
+
+In `rattle/rust/`, `cargo test --locked -p exo_notes -p exo_graph` passed
+(48 notes tests and 61 graph tests).
+Both test columns exercise examples. Passing them cannot establish a universal
+claim. Native proofs assume the checked contracts, Rattle and AnTT toolchain,
+target model and sufficient resources. For per-build records see {issue(432)}.
+
+**Failed mutation.** In a separate {mutation}, forcing {complete} to return
+an Edges error for exactly seven edges left its complete obligation unproved.
+A valid graph can have that count. The proof must rule out every early error
+on its encoding. See {issue(431)} for reproduction work. This report does
+not apply the mutation.
+"""
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", type=Path, default=shutil.which("exograph"),
+                        help="file to fingerprint without executing (default exograph on PATH)")
+    args = parser.parse_args()
+    try:
+        text = guarantees()
+        binary = identify(args.binary)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+    print(f"# Memory guarantees\n\n{binary}\n\n{text}")
+
+
+if __name__ == "__main__":
+    main()
