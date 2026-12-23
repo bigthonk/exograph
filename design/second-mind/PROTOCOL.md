@@ -27,12 +27,18 @@ over HTTPS, because a correction needs `crypto.subtle`. For Android, that is
 `adb reverse tcp:4371 tcp:4371` over USB and the address in `README.md`.
 
 Give each person a new private window, and close it after them: the browser's Back must not
-lead into what the person before did. Between the two prototypes press Start again. It
-forgets the corrections of every story, and sets theme and motion back to the person's system. Open the prototype itself, `map.html` or
-`list.html`, before they sit down. Do not show them this file, `README.md` or `SPEC.md`:
-they hold the answers. Ask those who use a screen
-reader, the keyboard alone or reduced motion to keep their own settings. Record the
-revision, the browser, the window and the order.
+lead into what the person before did. Open the prototype itself, `map.html?test=1` or
+`list.html?test=1`, before they sit down. `test=1` takes out the links to the other
+prototype, and numbers the stories: 1 is "After the correction", 2 is "Before the
+correction". Do not show this file, `README.md`, `SPEC.md` or the opening page.
+
+A person who sees the other prototype before T9 is not a first view. Write that down, leave
+them out of the counts, and find another.
+
+Between the two prototypes press Start again. It forgets the corrections of every story, and
+sets theme and motion back to the person's system. Ask those who use a screen reader, the
+keyboard alone or reduced motion to keep their own settings. Record the revision, the
+browser, the window and the order.
 
 Say: "This is a sketch with invented data. We are testing it, not you. Say what you are
 thinking. I may not answer until the end." Do not say map, list, decision, correction or
@@ -61,8 +67,7 @@ Then open the same prototype on "Before the correction":
 
 Then the second prototype. Press Start again, close that tab, and open the other one's own
 address in a new tab, on "After the correction" and with nothing chosen. Let the person look
-for two minutes, and ask for T5, T6 and T8 again, each from its own story as before. Do not
-use the link in the bar: it carries over what is open. Score nothing here.
+for two minutes, and ask for T5, T6 and T8 again, each from its own story as before. Score nothing here.
 
 T4 matters most. A person who answers "because of the accessibility review" has been
 misled by the page, however quick they were.

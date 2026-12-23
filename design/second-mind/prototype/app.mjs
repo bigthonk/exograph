@@ -16,7 +16,7 @@ import {
 } from '../lib/selection.mjs';
 import { h, keyed } from './dom.mjs';
 import { GraphView, duration } from './graph.mjs';
-import { SAID, panelContent } from './panel.mjs';
+import { LONGEST, SAID, panelContent } from './panel.mjs';
 import { sceneOf } from './scene.mjs';
 import { dateWords, stateOf, whoShort } from './words.mjs';
 
@@ -39,7 +39,12 @@ const narrow = matchMedia('(max-width: 1099px)');
 
 const params = () => new URLSearchParams(location.search);
 const asked = params().get('story') ?? '';
+/** With a person taking the test: PROTOCOL.md. */
+const testing = params().get('test') === '1';
 const story = /** @type {keyof typeof STORIES} */ (asked in STORIES ? asked : 'after');
+
+/** A story from its start. `test=1` stays: it hides the way to the other prototype. @param {string} name */
+const open = (name) => location.assign(`?story=${name}${testing ? '&test=1' : ''}`);
 
 // ---- what is remembered in this tab ----
 
@@ -121,7 +126,9 @@ document.body.append(
   h('div', { class: 'page' }, main, panel),
   status,
 );
-document.title = `${VIEW === 'map' ? 'Map first' : 'List first'} · Second mind prototype`;
+document.title = testing
+  ? 'Decisions'
+  : `${VIEW === 'map' ? 'Map first' : 'List first'} · Second mind prototype`;
 
 /** The prototype's own controls. They are not part of the design. */
 function bar() {
@@ -143,15 +150,27 @@ function bar() {
     h('label', {}, label, ' ', select);
   const stories = h(
     'select',
-    { onchange: () => location.assign(`?story=${stories.value}`) },
-    ...Object.entries(STORIES).map(([value, words]) => h('option', { value }, words)),
+    { onchange: () => open(stories.value) },
+    ...Object.entries(STORIES).map(([value, words], i) =>
+      // The names tell what happened, so a person taking the test does not see them.
+      h('option', { value }, testing ? String(i + 1) : words),
+    ),
   );
   stories.value = story;
   return h(
     'header',
     { class: 'bar' },
-    h('p', {}, h('a', { href: 'index.html' }, 'Prototype'), ' with invented data'),
-    h('nav', { 'aria-label': 'Prototypes' }, link('map', 'Map first'), link('list', 'List first')),
+    ...(testing
+      ? [h('p', {}, 'Prototype with invented data')]
+      : [
+          h('p', {}, h('a', { href: 'index.html' }, 'Prototype'), ' with invented data'),
+          h(
+            'nav',
+            { 'aria-label': 'Prototypes' },
+            link('map', 'Map first'),
+            link('list', 'List first'),
+          ),
+        ]),
     pick('Story', stories),
     pick(
       'Theme',
@@ -177,7 +196,7 @@ function bar() {
           for (const name of [...Object.keys(STORIES), 'theme', 'motion']) {
             sessionStorage.removeItem(keptFor(name));
           }
-          location.assign(`?story=${story}`);
+          open(story);
         },
       },
       'Start again',
@@ -282,7 +301,14 @@ addEventListener('popstate', () => update());
 addEventListener('pageshow', (event) => {
   if (event.persisted) location.reload();
 });
-narrow.addEventListener('change', () => draw(false));
+narrow.addEventListener('change', () => {
+  const had = document.activeElement;
+  const inPanel = panel.contains(had);
+  draw(false);
+  // What had focus in the panel was drawn again; under a drawer nothing else may have it.
+  if (inPanel && had?.id) document.getElementById(had.id)?.focus();
+  if ((inPanel || covered()) && !panel.contains(document.activeElement)) panelHeading()?.focus();
+});
 
 /**
  * What the address asks for. A day that does not exist leaves the last good one in place.
@@ -361,16 +387,27 @@ function place(focus) {
 }
 
 function announce() {
+  // The day comes first: it changes what everything after it means.
+  const about = [
+    refused ? `“${refused}” is not a date.` : '',
+    shown.selection.asOf ? `Viewing lines valid on ${dateWords(day())}. Writes are off.` : '',
+  ].filter(Boolean);
+  status.textContent = [...about, opened()].join(' ');
+}
+
+/** What is open, in a sentence. */
+function opened() {
   const { level, line, decision, selection } = shown;
   const at = line ?? (decision && currentOf(decision, day(), memory.lines).pop());
-  if (shown.missing) status.textContent = 'That is not in a vault you can read.';
-  else if (level === 'source' && selection.source) {
-    status.textContent = `Source open: ${memory.title(selection.source)}.`;
-  } else if (at) {
-    status.textContent = `${memory.words(at)} ${stateOf(at, day(), memory).word}. ${whoShort(at.author)}, ${dateWords(dayOf(at))}. Evidence shown.`;
-  } else if (selection.note)
-    status.textContent = `${memory.title(selection.note)}. Its lines are shown.`;
-  else status.textContent = 'Overview.';
+  if (shown.missing) return 'That is not in a vault you can read.';
+  if (level === 'source' && selection.source) {
+    return `Source open: ${memory.title(selection.source)}.`;
+  }
+  if (at) {
+    return `${memory.words(at)} ${stateOf(at, day(), memory).word}. ${whoShort(at.author)}, ${dateWords(dayOf(at))}. Evidence shown.`;
+  }
+  if (selection.note) return `${memory.title(selection.note)}. Its lines are shown.`;
+  return 'Overview.';
 }
 
 // ---- drawing ----
@@ -538,7 +575,11 @@ async function append() {
   if (!old || !draft) return;
   const text = draft.text.trim().replace(/\s+/g, ' ');
   draft.error =
-    text === '' || text === memory.words(old) ? 'text' : draft.source === '' ? 'source' : null;
+    text === '' || text === memory.words(old) || text.length > LONGEST
+      ? 'text'
+      : draft.source === ''
+        ? 'source'
+        : null;
   if (draft.error) {
     draw(false);
     /** @type {HTMLElement} */ (panel.querySelector(`#draft-${draft.error}`)).focus();
@@ -576,4 +617,6 @@ addEventListener('keydown', (event) => {
 });
 
 draw(false);
+// Opened by its address, a drawer takes focus as one that was opened here.
+if (covered()) panelHeading()?.focus();
 document.documentElement.dataset['ready'] = String(duration('--duration-slow'));

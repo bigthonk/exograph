@@ -297,6 +297,7 @@ for (const view of ['map', 'list']) {
       assert.equal(await main.getAttribute('aria-pressed'), 'true');
       await panel(page).getByRole('button', { name: THURSDAY }).click();
       await page.locator('.graph').getByText('2 changes later').waitFor();
+      await still(page, `${view}-later`);
       assert.equal(await page.locator('.graph').getByText('replaced by').count(), 0);
     }),
   );
@@ -380,6 +381,20 @@ for (const view of ['map', 'list']) {
               if (!apart) out.push(`${name} lies on ${other}`);
             }
           });
+          const words = [...document.querySelectorAll('.edge-word')].map((w) => ({
+            name: `the word ${w.innerText}`,
+            r: w.getBoundingClientRect(),
+          }));
+          words.forEach(({ name, r }, i) => {
+            for (const { name: other, r: s } of [...cards, ...words.slice(i + 1)]) {
+              const apart =
+                r.right <= s.left + 1 ||
+                s.right <= r.left + 1 ||
+                r.bottom <= s.top + 1 ||
+                s.bottom <= r.top + 1;
+              if (!apart) out.push(`${name} lies on ${other}`);
+            }
+          });
           const svg = document.querySelector('.edges').getBoundingClientRect();
           for (const edge of document.querySelectorAll('.edges .edge')) {
             const length = edge.getTotalLength();
@@ -400,6 +415,12 @@ for (const view of ['map', 'list']) {
       };
       await surface(page).getByRole('button', { name: FRIDAY }).last().click();
       await clear('the decision');
+      for (const width of [1425, 1391, 1100]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.waitForTimeout(100);
+        await clear(`${width}px wide`);
+      }
+      await page.setViewportSize(WIDE);
       await panel(page)
         .getByRole('button', { name: /accessibility review/ })
         .click();
@@ -451,6 +472,77 @@ for (const view of ['map', 'list']) {
         .getByRole('button', { name: /take 2/ })
         .waitFor();
       await surface(page).getByRole('button', { name: FRIDAY }).waitFor();
+    }),
+  );
+
+  check(`${view}: a drawer has focus when its address is opened, and when the window narrows`, () =>
+    visit(
+      view,
+      '?note=projects%2Flaunch.md&line=fdc49d371ac7',
+      { viewport: PHONE },
+      async (page) => {
+        assert.equal(await focused(page), 'panel-heading');
+        await page.setViewportSize(WIDE);
+        await panel(page).getByRole('button', { name: 'Correct' }).click();
+        assert.equal(await focused(page), 'draft-text');
+        await page.setViewportSize(PHONE);
+        await until('focus stays in the draft', async () => (await focused(page)) === 'draft-text');
+        await page.setViewportSize(WIDE);
+        await panel(page).getByRole('button', { name: 'Cancel' }).click();
+        await page.getByRole('button', { name: 'Overview' }).focus();
+        await page.setViewportSize(PHONE);
+        await until('the drawer takes it', async () => (await focused(page)) === 'panel-heading');
+      },
+    ),
+  );
+
+  check(`${view}: 2,000 characters are taken, and one more is refused`, () =>
+    visit(view, '?story=before', {}, async (page) => {
+      await surface(page).getByRole('button', { name: THURSDAY }).last().click();
+      await panel(page).getByRole('button', { name: THURSDAY }).last().click();
+      await panel(page).getByRole('button', { name: 'Correct' }).click();
+      await page.locator('#draft-text').fill('a'.repeat(2001));
+      await page.locator('#draft-source').selectOption({ label: 'Release check' });
+      await panel(page).getByRole('button', { name: 'Append' }).click();
+      await panel(page).getByText('Shorten it to 2,000 characters. It has 2,001.').waitFor();
+      assert.equal(await focused(page), 'draft-text');
+      await page.locator('#draft-text').fill('a'.repeat(2000));
+      await panel(page).getByRole('button', { name: 'Append' }).click();
+      await panel(page).getByText('Replaces', { exact: true }).waitFor();
+    }),
+  );
+
+  check(`${view}: a change of day is announced`, () =>
+    visit(view, '', {}, async (page) => {
+      const status = page.locator('p[role=status]');
+      for (const [day, words] of [
+        ['2026-12-15', /valid on 15 Dec 2026\. Writes are off\./],
+        ['2026-12-14', /valid on 14 Dec 2026\. Writes are off\./],
+        ['', /^Overview\.$/],
+      ]) {
+        await page.getByLabel('View as of').selectOption(day);
+        assert.match(await status.innerText(), words);
+      }
+    }),
+  );
+
+  check(`${view}: with a person taking the test, nothing names or leads to the other one`, () =>
+    visit(view, '?test=1', {}, async (page) => {
+      const clean = async () => {
+        assert.equal(await page.getByRole('link', { name: /first|Prototype/ }).count(), 0);
+        assert.doesNotMatch(await page.locator('.bar').innerText(), /first|correction/i);
+        assert.equal(await page.title(), 'Decisions');
+      };
+      await clean();
+      await page.getByLabel('Story').selectOption('before');
+      await page.waitForURL('**?story=before&test=1');
+      await page.locator('html[data-ready]').waitFor();
+      await surface(page).getByRole('button', { name: THURSDAY }).last().click();
+      await clean();
+      await page.getByRole('button', { name: 'Start again' }).click();
+      await page.waitForURL('**?story=before&test=1');
+      await page.locator('html[data-ready]').waitFor();
+      await clean();
     }),
   );
 

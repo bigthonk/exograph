@@ -294,7 +294,8 @@ marker.depends {
   background: var(--surface);
   color: var(--fg-muted);
   font: 500 12px/16px var(--sans);
-  white-space: nowrap;
+  text-align: center;
+  width: max-content;
 }
 .card-slot {
   width: 100%;

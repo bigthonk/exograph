@@ -30,6 +30,9 @@ import { dateWords, madeBy, nameOf, stateOf, whoShort } from './words.mjs';
  * @property {() => void} cancel
  */
 
+/** The longest line the server takes (docs/ui/DESIGN.md, section 8.4). */
+export const LONGEST = 2000;
+
 /** The `source` of a draft the person states on their own word. */
 export const SAID = '\u0000said';
 
@@ -349,9 +352,11 @@ function composer(c, draft, action) {
       ? h(
           'p',
           { class: 'error', role: 'alert', id: 'draft-error' },
-          error === 'text'
-            ? 'Write what holds now. It has to differ from this line.'
-            : 'Choose a source, or say that you state it yourself.',
+          draft.text.length > LONGEST
+            ? `Shorten it to ${LONGEST.toLocaleString('en')} characters. It has ${draft.text.length.toLocaleString('en')}.`
+            : error === 'text'
+              ? 'Write what holds now. It has to differ from this line.'
+              : 'Choose a source, or say that you state it yourself.',
         )
       : '',
     h('p', { class: 'hint' }, 'The old line stays in the note and is marked as replaced.'),

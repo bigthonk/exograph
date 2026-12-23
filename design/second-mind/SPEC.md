@@ -60,7 +60,7 @@ language first, technical details last and closed.
 - A source that is gone keeps its title: "This source is not available".
 - Correct opens the draft inside the panel. It needs words that differ from the line, and a
   source or the person's own word. An error moves focus to its field. Text typed and
-  cancelled is kept until the page is left.
+  cancelled is kept until the page is left. More than 2,000 characters are refused.
 
 ## 3. Empty and in between
 
@@ -88,7 +88,7 @@ The widths are those of `docs/ui/DESIGN.md`, section 4.
 |---|---|
 | ![The change alone, with the panel under it](stills/map-phone-decision.png) | ![Decisions in three groups](stills/list-phone-overview.png) |
 
-- A graph narrower than 690px stacks its cards. For a chosen decision it keeps only the
+- A graph narrower than 720px stacks its cards. For a chosen decision it keeps only the
   change, "Thursday, replaced by, Friday"; the panel below says the rest.
 - The map's overview stacks in the order of its places, so a changed decision is not first
   there, as it is in the list. Watch for this with the people who use a phone.

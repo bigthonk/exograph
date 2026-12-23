@@ -5,11 +5,13 @@
 
 import { h, keyed } from './dom.mjs';
 
+import { COLUMN } from './scene.mjs';
+
 /** @import { Node, Scene } from './scene.mjs' */
 
 const SVG = 'http://www.w3.org/2000/svg';
 /** The narrowest surface that has room for three columns of cards and the words between. */
-const WIDE = 690;
+const WIDE = 720;
 const CARD = 184;
 
 export class GraphView {
@@ -195,7 +197,9 @@ export class GraphView {
           let y = n.y * k;
           if (before) {
             const room =
-              ((this.heights.get(n.key) ?? 0) + (this.heights.get(before.key) ?? 0)) / 2 + 12;
+              ((this.heights.get(n.key) ?? 0) + (this.heights.get(before.key) ?? 0)) / 2 +
+              // Room for a word on the line to a source.
+              (/^(source|gone):/.test(n.key) || /^(source|gone):/.test(before.key) ? 40 : 12);
             const next = at.get(before.key) ?? 0;
             y = step === 1 ? Math.max(y, next + room) : Math.min(y, next - room);
           }
@@ -263,20 +267,17 @@ export class GraphView {
     const shapes = [svg('defs', {}, marker('replaced'), marker('depends'))];
     /** @type {HTMLElement[]} */
     const words = [];
-    /** @type {{ x: number, y: number }[]} */
-    const taken = [];
-    // A word on a line, moved up when another word is there.
+    // The gap between two columns holds the words of the lines that cross it.
+    const room = camera ? COLUMN * camera.k - CARD : Infinity;
     const write = (
       /** @type {import('./scene.mjs').Edge} */ e,
       /** @type {number} */ x,
       /** @type {number} */ y,
     ) => {
-      let top = y;
-      while (taken.some((t) => Math.abs(t.x - x) < 80 && Math.abs(t.y - top) < 18)) top -= 18;
-      taken.push({ x, y: top });
       const word = h('span', { class: `edge-word ${e.kind}` }, e.label);
       word.style.left = `${x}px`;
-      word.style.top = `${top}px`;
+      word.style.top = `${y}px`;
+      if (camera) word.style.maxWidth = `${room - 6}px`;
       words.push(word);
     };
     if (camera && this.land) {
@@ -300,7 +301,7 @@ export class GraphView {
       if (others.some((c) => crosses(p, q, c))) {
         // Another card is in the way: down the gap beside the column, and in from there.
         const side = b.x < a.x ? -1 : 1;
-        const gap = a.x + side * (a.w + 24);
+        const gap = a.x + side * (a.w + room / 2);
         const facing = b.x === a.x ? side : -side;
         const x1 = a.x + side * (a.w + 4);
         const x2 = b.x + facing * (b.w + 8);
@@ -328,6 +329,25 @@ export class GraphView {
     }
     this.edges.replaceChildren(...shapes);
     this.words.replaceChildren(...words);
+    this.spread(words, [...boxes.values()]);
+  }
+
+  /** Moves a word off the cards and the other words, as little as it can. @param {HTMLElement[]} words @param {Box[]} cards */
+  spread(words, cards) {
+    /** @type {Box[]} */
+    const taken = [...cards];
+    for (const word of words) {
+      const [w, half] = [word.offsetWidth / 2, word.offsetHeight / 2];
+      const [x, y] = [Number.parseFloat(word.style.left), Number.parseFloat(word.style.top)];
+      const free = (/** @type {number} */ at) =>
+        taken.every((c) => Math.abs(c.x - x) >= c.w + w || Math.abs(c.y - at) >= c.h + half);
+      let at = y;
+      for (let step = 0; step <= 160 && !free(at); step += 4) {
+        at = [y - step, y + step].find(free) ?? y;
+      }
+      word.style.top = `${at}px`;
+      taken.push({ x, y: at, w, h: half });
+    }
   }
 }
 
