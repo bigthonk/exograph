@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>Decision stories · Exograph</title>
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="stories.css">
+  <script defer src="registry.js"></script>
+  <script defer src="stories.js"></script>
+</head>
+<body>
+  <header class="field">
+    <div class="band top">
+      <a class="name" href="../index.html"><img src="../favicon.svg" width="32" height="32" alt="">Exograph</a>
+      <a class="button" href="../demo/index.html">Try the handoff</a>
+    </div>
+  </header>
+  <main class="band">
+    <h1>Decision stories</h1>
+    <p class="small">Read-only public samples · Simulated clients</p>
+    <nav aria-label="Choose a story"></nav>
+    <p id="notice">To replay a story, enable JavaScript and load the sample files.</p>
+    <article class="field" hidden>
+      <h2></h2>
+      <div id="stage" aria-live="polite" aria-atomic="true">
+        <p id="by"></p>
+        <blockquote></blockquote>
+        <p id="detail"></p>
+      </div>
+      <div class="actions">
+        <button class="button" id="next"></button>
+        <button class="button quiet" id="copy">Copy link</button>
+        <span role="status"></span>
+      </div>
+      <input readonly aria-label="Read-only story link" hidden>
+    </article>
+  </main>
+</body>
+</html>
