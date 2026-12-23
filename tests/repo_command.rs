@@ -298,3 +298,29 @@ fn a_checkout_of_a_remote_is_tracked_at_its_origin() {
     let refs = server.indexed("example.test/acme/pay");
     assert_eq!(refs, ["refs/heads/main", "refs/heads/feature"]);
 }
+
+/// What may be a token in an entry written by hand is not in anything `repo` prints, and
+/// the entry can be removed by the id as it is printed.
+#[test]
+fn a_query_in_a_configured_url_is_not_printed() {
+    let machine = Machine::new();
+    let path = machine.root.join("exograph.toml");
+    let mut text = std::fs::read_to_string(&path).unwrap();
+    text.push_str("\n[[repo]]\nurl = \"https://example.test/a.git?token=s3cret\"\n");
+    std::fs::write(&path, text).unwrap();
+    let said = |args: &[&str], ok: bool| {
+        let out = machine.run(args, None);
+        let said = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
+        assert_eq!(out.status.success(), ok, "{args:?}: {said}");
+        assert!(!said.contains("s3cret"), "{args:?}: {said}");
+        said
+    };
+    said(&["repo", "list"], true);
+    said(&["repo", "remove", "no/such"], false);
+    let (list, _) = machine.json(&["repo", "list"], None);
+    let id = list["repos"][0]["id"].as_str().unwrap();
+    assert!(id.ends_with("?..."), "{id}");
+    said(&["repo", "remove", id], true);
+    let left = std::fs::read_to_string(&path).unwrap();
+    assert!(!left.contains("s3cret"), "{left}");
+}

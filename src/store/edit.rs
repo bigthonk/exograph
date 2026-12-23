@@ -77,12 +77,18 @@ pub fn add_repo(
     Ok(Added { repo, notes })
 }
 
-/// Removes the repository `id` from the root's `exograph.toml` and returns its entry.
+/// Removes the repository `id` from the root's `exograph.toml` and returns its entry. The
+/// id may be given as it is printed ([`shown_id`]) when only one entry is printed so.
 pub fn remove_repo(root: &Root, id: &str) -> Result<RepoConfig> {
     let mut removed = None;
     edit(root, |text, config| {
-        let Some(at) = config.repos.iter().position(|repo| repo.id == id) else {
-            let known: Vec<&str> = config.repos.iter().map(|repo| repo.id.as_str()).collect();
+        let exact = config.repos.iter().position(|repo| repo.id == id);
+        let shown = || {
+            let mut so = (0..config.repos.len()).filter(|&n| shown_id(&config.repos[n]) == id);
+            so.next().filter(|_| so.next().is_none())
+        };
+        let Some(at) = exact.or_else(shown) else {
+            let known: Vec<String> = config.repos.iter().map(shown_id).collect();
             return Err(Error::not_found(format!(
                 "no such repository: {id}; exograph.toml has {}",
                 if known.is_empty() {
@@ -318,6 +324,15 @@ pub fn shown_url(url: &str) -> String {
     match bare.split_once('?') {
         Some((before, _)) if is_http(url) => format!("{before}?..."),
         _ => bare,
+    }
+}
+
+/// The id of an entry as it is printed: one that was derived from a URL with a query holds
+/// the query.
+pub fn shown_id(repo: &RepoConfig) -> String {
+    match repo.id.split_once('?') {
+        Some((before, _)) if is_http(&repo.url) => format!("{before}?..."),
+        _ => repo.id.clone(),
     }
 }
 

@@ -31,10 +31,9 @@ hand, in which the URL, the refs and the id had to be right.
    is not the default branch.
 4. **No secrets.** A URL with a password, or an http(s) one with a query, is refused. The
    user name of an http(s) URL, which can be a token, is left out, and so are both of an
-   http(s) origin: git's credential helper supplies them. The URLs of entries written by
-   hand are printed without them too, but an id is printed as it is, as `status` does: it
-   is what `remove` takes. One derived from a URL with a query holds the query, so such an
-   entry should be given an `id`.
+   http(s) origin: git's credential helper supplies them. What `repo` prints of an entry
+   written by hand is without them too, its id included when it was derived from a URL with
+   a query; `remove` takes the id as it is printed.
 5. **A path inside the root is refused.** Reach (contract 7.3) covers notes only, so a
    vault served as code would show its notes to every caller.
 6. **The file stays the owner's.** An entry is appended as text, or its lines are cut out;
@@ -48,11 +47,11 @@ hand, in which the URL, the refs and the id had to be right.
    such a URL with `%` and two hex digits is refused: git would decode it, and look in
    another directory than the one that was checked.
 8. **`exograph sync` beside a running server still refuses, and says what to do.** The
-   server syncs by itself: a change of the file within seconds, the remotes at every poll.
-   Having the command ask the server and wait for its report was drafted and left out: it
-   needs requests and answers between processes, with every way either side can end in
-   between, and saves only a wait. So a script that must know when a repository is indexed
-   asks `status`.
+   server syncs by itself: a change of the file within seconds, or after the sync it is in,
+   and the remotes at every poll. Having the command ask the server and wait for its report
+   was drafted and left out: it needs requests and answers between processes, with every
+   way either side can end in between, and saves only a wait. So a script that must know
+   when a repository is indexed asks `status`.
 
 ## Where to change it
 

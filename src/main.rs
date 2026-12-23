@@ -34,7 +34,7 @@ use exograph::error::{Error, Result};
 use exograph::mcp;
 use exograph::mcp::clients::{self, Client, Launch, Outcome};
 use exograph::store::config::RepoConfig;
-use exograph::store::edit::{add_repo, remove_repo, shown_url};
+use exograph::store::edit::{add_repo, remove_repo, shown_id, shown_url};
 use exograph::store::init::{self as root_init, NewRoot};
 use exograph::store::{Lease, Root, SyncOptions, SyncReport, sync_all};
 use exograph::util::{format_rfc3339, now_unix};
@@ -605,7 +605,7 @@ fn report_json(report: &SyncReport) -> Value {
 
 /// A repository as `exograph repo` prints it.
 fn repo_json(repo: &RepoConfig) -> Value {
-    json!({"id": repo.id, "url": shown_url(&repo.url), "refs": repo.refs})
+    json!({"id": shown_id(repo), "url": shown_url(&repo.url), "refs": repo.refs})
 }
 
 /// A credential as `exograph credential` prints it. Never the token.
