@@ -105,7 +105,7 @@ fn refuse_duplicate(config: &Config, id: &str) -> Result<()> {
             "repository {id} is configured already, from {} with refs {}; to change it, edit \
              exograph.toml or run `exograph repo remove {id}` first, and to keep both give \
              this one another id with --id",
-            known.url,
+            without_userinfo(&known.url),
             known.refs.join(", ")
         ))),
     }
@@ -141,10 +141,20 @@ fn source(root: &Root, value: &str, follow_defaults: bool, cwd: &Path) -> Result
                  the URL without it and let git's credential helper supply it",
             ));
         }
+        // A user name of an http(s) URL may be a token.
+        let bare = without_userinfo(&url);
+        let notes = if bare == url {
+            Vec::new()
+        } else {
+            vec![format!(
+                "left the user name out of the URL, as it may be a token: {bare}; git's \
+                 credential helper supplies it"
+            )]
+        };
         return Ok(Source {
-            url,
+            url: bare,
             default_refs: head(),
-            notes: Vec::new(),
+            notes,
             asked: false,
         });
     }
@@ -178,21 +188,30 @@ fn source(root: &Root, value: &str, follow_defaults: bool, cwd: &Path) -> Result
     if is_local_path(&origin) || origin.starts_with("file://") {
         return Ok(itself("its origin is a local directory too"));
     }
+    // The checkout's own configuration may send git elsewhere (`url.<base>.insteadOf`). What
+    // the user's does, it does for the indexer too, so the URL is then kept as written.
+    let sent_to = |dir: Option<&Path>| -> Result<String> {
+        let args = ["ls-remote", "--get-url", "--", &origin];
+        let out = git::run_git(dir, args, None, LOCAL_LIMIT)?;
+        Ok(String::from_utf8_lossy(&out).trim().to_string())
+    };
+    let here = sent_to(Some(checkout))?;
+    let origin = if here == sent_to(None)? { origin } else { here };
+    if is_local_path(&origin) || origin.starts_with("file://") {
+        return Ok(itself("its origin is a local directory too"));
+    }
     let origin = without_userinfo(&origin);
-    // None when no branch is checked out. The full name: git writes a short one in another
-    // way when a tag has it too.
-    let pushed = git::run_git(
+    // Empty when no branch is checked out. Never written in another way when a tag has the
+    // name too, as `symbolic-ref --short` does.
+    let shown = git::run_git(
         Some(checkout),
-        ["symbolic-ref", "--quiet", "HEAD"],
+        ["branch", "--show-current"],
         None,
         LOCAL_LIMIT,
-    )
-    .ok()
-    .map(|out| String::from_utf8_lossy(&out).trim().to_string());
-    let branch = pushed
-        .as_ref()
-        .and_then(|full| full.strip_prefix("refs/heads/"))
-        .map(str::to_string);
+    )?;
+    let branch =
+        Some(String::from_utf8_lossy(&shown).trim().to_string()).filter(|name| !name.is_empty());
+    let pushed = branch.as_ref().map(|name| format!("refs/heads/{name}"));
     let mut patterns = vec!["HEAD"];
     patterns.extend(pushed.as_deref());
     let (found, default) = match git::ls_remote_with_default(&origin, &patterns) {
@@ -205,7 +224,12 @@ fn source(root: &Root, value: &str, follow_defaults: bool, cwd: &Path) -> Result
     };
     let mut notes = vec![format!(
         "tracking {origin}, the origin of {url}: what is pushed there is indexed. To index \
-         the local repository instead, unpushed commits included, add file://{url}"
+         the local repository instead, unpushed commits included, {}",
+        if git_decodes(&url) {
+            "move it to a path without a %, as git would decode that".to_string()
+        } else {
+            format!("add file://{url}")
+        }
     )];
     let mut default_refs = head();
     if follow_defaults
@@ -227,7 +251,7 @@ fn source(root: &Root, value: &str, follow_defaults: bool, cwd: &Path) -> Result
         url: origin,
         default_refs,
         notes,
-        asked: true,
+        asked: found.iter().any(|target| target.name == "HEAD"),
     })
 }
 
@@ -240,11 +264,7 @@ fn local_dir(url: &str) -> Result<Option<PathBuf>> {
         None if is_local_path(url) => url,
         None => return Ok(None),
     };
-    let encoded = |rest: &str| {
-        let hex = rest.as_bytes().get(..2);
-        hex.is_some_and(|hex| hex.iter().all(u8::is_ascii_hexdigit))
-    };
-    if url.starts_with("file://") && path.split('%').skip(1).any(encoded) {
+    if url.starts_with("file://") && git_decodes(path) {
         return Err(Error::invalid(
             "repo",
             "git would decode the % in this file:// URL and look in another directory; give \
@@ -254,6 +274,14 @@ fn local_dir(url: &str) -> Result<Option<PathBuf>> {
     std::fs::canonicalize(path)
         .map(Some)
         .map_err(|e| Error::io(format!("repository {path}"), e))
+}
+
+/// Whether git reads the path of a `file://` URL as another one: it decodes `%2F`.
+fn git_decodes(path: &str) -> bool {
+    path.split('%').skip(1).any(|rest| {
+        let hex = rest.as_bytes().get(..2);
+        hex.is_some_and(|hex| hex.iter().all(u8::is_ascii_hexdigit))
+    })
 }
 
 /// The part of `scheme://userinfo@host/path` before the `@`.
@@ -270,7 +298,7 @@ fn has_password(url: &str) -> bool {
 /// An http(s) URL without its user name and password, either of which may be a token:
 /// git's credential helper supplies them. ssh needs its user name, so other URLs lose
 /// only a password.
-fn without_userinfo(url: &str) -> String {
+pub fn without_userinfo(url: &str) -> String {
     let Some(user) = userinfo(url) else {
         return url.to_string();
     };
@@ -407,7 +435,20 @@ fn edit(root: &Root, change: impl FnOnce(&str, &mut Config) -> Result<String>) -
     let written = (|| {
         let mut file = new_private_file(&temp)?;
         file.write_all(new.as_bytes())?;
-        file.set_permissions(std::fs::metadata(&path)?.permissions())?;
+        let old = std::fs::metadata(&path)?;
+        #[cfg(unix)]
+        {
+            // Another account may read the file by its group. The owner may not give a
+            // file to another user, and then the command fails and changes nothing.
+            use std::os::unix::fs::{MetadataExt, fchown};
+            let new = file.metadata()?;
+            let uid = (new.uid() != old.uid()).then(|| old.uid());
+            let gid = (new.gid() != old.gid()).then(|| old.gid());
+            if uid.is_some() || gid.is_some() {
+                fchown(&file, uid, gid)?;
+            }
+        }
+        file.set_permissions(old.permissions())?;
         file.sync_all()
     })()
     .map_err(|e| Error::io(format!("write {}", path.display()), e))
@@ -531,6 +572,11 @@ mod tests {
             ("127.0.0.1/a/b", url)
         );
         assert!(added.notes[0].contains("does not answer now"));
+        let token = "http://t0ken@127.0.0.1:1/a/c.git";
+        let added = add_repo(&root, token, &[], None, tmp.path()).unwrap();
+        assert_eq!(added.repo.url, "http://127.0.0.1:1/a/c.git");
+        assert!(added.notes[0].contains("left the user name out"));
+        assert!(!text_of(&root).contains("t0ken"));
         let e = add_repo(&root, "https://a:b@example.test/x", &[], None, tmp.path()).unwrap_err();
         assert_eq!(e.code(), "refused");
         assert!(!e.to_string().contains("a:b"), "{e}");
@@ -561,6 +607,14 @@ mod tests {
         }
         let from = source(&root, "code", true, tmp.path()).unwrap();
         assert!(from.notes[0].contains("/first/x.git"), "{:?}", from.notes);
+        // The checkout's own rewriting is followed.
+        repo.git(&[
+            "config",
+            "url.http://127.0.0.1:1/fork/.insteadOf",
+            "http://127.0.0.1:1/first/",
+        ]);
+        let from = source(&root, "code", true, tmp.path()).unwrap();
+        assert!(from.notes[0].contains("/fork/x.git"), "{:?}", from.notes);
 
         let odd = tmp.path().join("team:work/code");
         std::fs::create_dir_all(odd.parent().unwrap()).unwrap();

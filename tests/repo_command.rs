@@ -125,8 +125,10 @@ impl Server {
         let id = self.next_id;
         let message = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
         writeln!(self.stdin, "{message}").unwrap();
+        let deadline = Instant::now() + POLL;
         loop {
-            let line = self.lines.recv_timeout(POLL).expect("the server answers");
+            let left = deadline.saturating_duration_since(Instant::now());
+            let line = self.lines.recv_timeout(left).expect("the server answers");
             let frame: Value = serde_json::from_str(&line).unwrap();
             if frame["id"] == id {
                 return frame["result"].clone();
@@ -157,9 +159,13 @@ impl Server {
     fn finds(&mut self, name: &str) -> bool {
         let arguments = json!({"name": "search", "arguments": {"query": name}});
         let answer = self.request("tools/call", arguments);
-        answer["structuredContent"]["hits"]
-            .to_string()
-            .contains("src/lib.rs")
+        if answer["isError"] == true {
+            let code = &answer["structuredContent"]["error"]["code"];
+            assert_eq!(code, "not_indexed", "{answer}");
+            return false;
+        }
+        let hits = answer["structuredContent"]["hits"].as_array().unwrap();
+        hits.iter().any(|hit| hit["loc"]["path"] == "src/lib.rs")
     }
 
     fn serves(&mut self, id: &str, name: &str) -> bool {
@@ -230,7 +236,8 @@ fn one_command_adds_a_checkout_to_every_running_server() {
     let (removed, _) = machine.json(&["repo", "remove", &id], None);
     assert_eq!(removed, added);
     for server in &mut servers {
-        assert!(server.indexed(&id).is_empty());
+        let status = server.call("status", json!({"verbosity": "detailed"}));
+        assert_eq!(status["repos"], json!([]));
         assert!(!server.finds("render_quokka"));
     }
 

@@ -25,14 +25,15 @@ hand, in which the URL, the refs and the id had to be right.
    `file://<path>` always means the local repository.
 3. **Default refs:** `HEAD`, and the branch a checkout is on when its origin has it and it is
    not the default branch.
-4. **No secrets.** A URL with a password is refused, and the user name and password of an
-   http(s) origin are left out: git's credential helper supplies them.
+4. **No secrets.** A URL with a password is refused. The user name of an http(s) URL, which can be a
+   token, is left out, and so are both of an http(s) origin: git's credential helper supplies them.
 5. **A path inside the root is refused.** Reach (contract 7.3) covers notes only, so a vault
    served as code would show its notes to every caller.
 6. **The file stays the owner's.** An entry is appended as text, or its lines are cut out;
 comments and layout stay, but for the comments inside a table that is removed. The result must parse to the old config with exactly that
    change, else the file is left alone and the command says to edit it by hand. The new file
-   is renamed into place, under the root's write lock.
+   is renamed into place, under the root's write lock. It keeps the mode, the owner and
+   the group of the old one, but not access control lists.
 7. **An entry that cannot be reached now is added all the same,** with a warning: a remote
    can be away. `status` says so until it answers.
 8. **`exograph sync` beside a running server still refuses, and says what to do.** The server

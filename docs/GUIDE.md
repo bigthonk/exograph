@@ -73,7 +73,7 @@ exograph repo remove github.com/BurntSushi/memchr
   says how far each repository is.
 - **A local path stands for its origin** when that is a remote that answers, so what is
   pushed there is indexed. Otherwise the local repository itself is followed, unpushed
-  commits included. The command says which it chose and why;`file://` before an absolute
+  commits included. The command says which it chose and why; `file://` before an absolute
   path always means the local one (not for a path with `%` and two hex digits in it, which
   git would decode).
 - **Without `--ref`** it follows the default branch, and the branch your checkout is on when
