@@ -9,7 +9,7 @@ Nine steps, a column each in `sessions.csv`:
 
 | Step | It worked when |
 |---|---|
-| `demo` | The page showed "Handoff complete" before they said they had seen enough |
+| `demo` | The page showed "Handoff complete" before they said they had seen enough, and within five minutes. `pass` or `fail`, never `helped` |
 | `install` | The program runs in their terminal, by its name or its full path |
 | `connect` | Their first client loaded the server: it lists `exograph`, or made a call to it |
 | `save` | The vault holds a line with 9 March, written before they said they were done |
@@ -73,8 +73,9 @@ recorded. From the answers after card 5, `y` or `n`:
 
 `explain` is `pass` when all four are `y` and no hint was given on these cards. The date
 and who gave it are on the cards, so the first and third alone would show nothing. If the
-correction never reached the vault, `said_earlier` and `said_kept` are `n`: there is
-nothing recorded for them to be right about.
+correction never reached the vault, `said_earlier` and `said_kept` are `n`: no change is
+recorded for them to show. If it was saved without replacing the first line, `said_earlier`
+is `y` only if they said that the record does not show which date holds.
 
 **Time** is in minutes to the nearest half, for the first try: `demo_min`, `setup_min`
 (card 2, needs `setup`), `recall_min` (needs `recall`) and `correction_min` (cards 4 and 5
@@ -176,7 +177,8 @@ five who reached `recall` stopped there. Both qualify, and `recall` ranks first.
 ## Reporting
 
 Start with where people stopped: for each step, how many reached it, how many it worked
-for with no hint, and how many said "I'd stop here". Beside the top blockers, give how many
+for with no hint, and how many said "I'd stop here" (not for `demo`, where it means
+something else). Beside the top blockers, give how many
 did not come back and why, in counts of `return_reason`. If most had no need of it, no
 blocker explains that, and it is the main finding.
 

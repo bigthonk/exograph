@@ -15,7 +15,8 @@ program that keeps notes for AI assistants. We are testing the program, not you.
 the program on your own computer, and one call of about 15 minutes a week later, in which
 we may ask you to share your screen again. One or two of us will be there: someone who
 asks, and someone who takes notes. In the session you will install software that has not
-reached a stable release. We will show you how to remove it.
+reached a stable release. Setting it up adds an entry to the settings of the AI assistants
+it supports and finds on your computer. We will show you how to remove both.
 
 **What to know first.**
 

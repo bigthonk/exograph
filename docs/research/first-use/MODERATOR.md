@@ -61,11 +61,13 @@ rest is `not_reached`.
 
 Two exceptions:
 
-- **Card 1 has no hints.** Leaving a page early is an answer.
+- **Card 1 has no hints.** Leaving a page early is an answer. At five minutes, say "Let's
+  stop there" and ask the questions.
 - **Cards 4 and 5 have none until their questions are answered**, unless they say "I'd
   stop here" or time is up. If card 4 went wrong, say nothing and give card 5: whether
   they notice is the thing to see. All scores come from this first try. Then, if there is
-  time, give the hints and let them do both again, only to log what else gets in the way.
+  time, give the hints and let them do both again. What gets in the way then goes in
+  `notes`: no blocker row, no count of hints.
 
 ## Questions
 
