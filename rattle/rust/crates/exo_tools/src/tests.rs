@@ -1123,7 +1123,8 @@ fn a_remote_is_asked_about_refs_as_the_config_writes_them() {
             "{wanted} in {prefixes:?}"
         );
     }
-    // No name: the default branch alone is asked for.
+    // No name: no prefix is sent (a remote then lists every ref), and the answer is the
+    // default branch alone. `repo add` always names a ref.
     let mut remote = FakeRemote {
         answer: Ok(Some(tiny_listing(main, feature, "refs/heads/trunk"))),
         asked: Vec::new(),

@@ -405,6 +405,23 @@ fn differential_repo_is_the_twins_alone() {
         assert!(code == 2 && out.is_empty());
         assert!(err == format!("exograph: unknown command \"repo\"\n\n{}", crate::USAGE).into_bytes());
     }
+    // The twin reads the second, third and fourth as its three commands.
+    match exo_cli::parse_args(&owned(&["repo", "list"]), Some(std::path::PathBuf::from("/r"))) {
+        Ok(exo_cli::Command::RepoList { root }) => assert!(root == std::path::PathBuf::from("/r")),
+        _ => assert!(false),
+    }
+    match exo_cli::parse_args(&owned(&["repo", "add", "."]), Some(std::path::PathBuf::from("/r"))) {
+        Ok(exo_cli::Command::RepoAdd { root, source, refs, id }) => {
+            assert!(root == std::path::PathBuf::from("/r") && source == "." && refs.is_empty() && id.is_none());
+        }
+        _ => assert!(false),
+    }
+    match exo_cli::parse_args(&owned(&["repo", "remove", "a/b"]), Some(std::path::PathBuf::from("/r"))) {
+        Ok(exo_cli::Command::RepoRemove { root, id }) => {
+            assert!(root == std::path::PathBuf::from("/r") && id == "a/b");
+        }
+        _ => assert!(false),
+    }
     // The twin prints its help for the last three, which here are no command either.
     let helps: &[&[&str]] = &[&["repo", "--help"], &["repo", "-h"], &["repo", "list", "--help"]];
     for args in helps {

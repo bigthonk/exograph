@@ -332,7 +332,9 @@ fn one_command_adds_a_checkout_that_a_server_then_serves() {
     let mut server = machine.serve();
     let status = server.call("status", r#"{"verbosity":"detailed"}"#);
     assert_eq!(status["repos"].as_array().unwrap(), []);
-    assert!(!server.finds("render_quokka"));
+    // As the original's servers answer after the removal: a search that finds nothing.
+    let found = server.call("search", r#"{"query":"render_quokka"}"#);
+    assert_eq!(found["hits"].as_array().unwrap(), []);
     let (list, _) = machine.json(&["repo", "list"], None);
     assert_eq!(list["repos"].as_array().unwrap(), []);
 }
@@ -414,7 +416,8 @@ fn a_remote_that_does_not_answer_and_one_that_has_no_ref_yet() {
 
 /// A ref is there when a sync would fetch it under that name. The original asks
 /// `git ls-remote` with the name as a pattern, which also matches a ref that ends with
-/// `/<name>`, and is silent in the first case here (difference 18 of `exo_cli`).
+/// `/<name>`, and is silent in the first and the third case here (difference 18 of
+/// `exo_cli`).
 #[test]
 fn a_ref_is_there_only_when_a_sync_would_fetch_it() {
     let machine = Machine::new("refs");

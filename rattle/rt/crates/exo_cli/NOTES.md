@@ -475,11 +475,11 @@ tests check it.
   command they were given to. The seam has neither `Runner::git` nor
   `ToolSource::remote_refs`, which only that command uses. `exograph.toml` is edited
   by hand, as the comment that the native `init` writes says (`exo_config_rt`'s
-  NOTES.md). `differential_repo_is_the_twins_alone` pins the native answers (also for
-  `repo list`, `repo add .` and `repo remove a/b`, which the twin would run), and on
-  both sides the usage errors, the three ways to ask `repo` for help and the two
-  flags, written apart and as `--ref=x`. The executable comparison pins the help
-  lines.
+  NOTES.md). `differential_repo_is_the_twins_alone` pins the native answers and the
+  twin's: `repo list`, `repo add .` and `repo remove a/b`, which the twin parses as
+  its three commands, the usage errors, the three ways to ask `repo` for help and
+  the two flags, written apart and as `--ref=x`. The executable comparison pins the
+  help lines.
 - `ROOT_ENV` is the string `"EXOGRAPH_ROOT"`, written in `args.rt`, so the parser does
   not call `exo_config`. The twin reads `exo_config::init::ROOT_ENV`, which holds the
   same name.
@@ -549,7 +549,7 @@ sync's report has `ok: true`.
 | | Lines |
 |---|---|
 | Code (`src/*.rt` without tests) | 5,700 |
-| Tests (`tests.rt`, `differential.rt` and `twin_values.rt`) | 3,716 |
+| Tests (`tests.rt`, `differential.rt` and `twin_values.rt`) | 3,733 |
 | Specs (`specs/*.antt`) | 2,110 |
 | Proofs (`proofs/*.antt`) | 10,999 |
 

@@ -214,14 +214,14 @@ added (difference 18).
 
 ## Layout
 
-About 7,900 lines without tests, where the conventions ask for about 1,000. It splits
+About 8,300 lines without tests, where the conventions ask for about 1,000. It splits
 into three crates, the first two without IO:
 
 | Would-be crate | Modules | Lines | IO |
 |---|---|---|---|
 | arguments and clients | `args`, `clients` | 1,153 | `clients`: the JSON config files, at the edge |
-| answers | `fit`, `status`, `tools` | 1,100 | `tools::root_texts` resolves one path |
-| program | `api`, `demo`, `events`, `init`, `repo`, `serve`, `run`, `lib`, `main` | about 5,700 | everything |
+| answers | `fit`, `status`, `tools` | 1,119 | `tools::root_texts` resolves one path |
+| program | `api`, `demo`, `events`, `init`, `repo`, `serve`, `run`, `lib`, `main` | about 6,000 | everything |
 
 ## Public API
 
@@ -364,7 +364,10 @@ which the skeleton never is.
       `refs/tags/`, `refs/heads/` or `refs/remotes/`). The original takes any ref that
       ends with `/<name>`, as `git ls-remote` matches a pattern, so it is silent about
       `--ref x` when the remote has only `refs/heads/a/x`, which no sync would index.
-      Here that is said: `<url> has no ref x now`.
+      Here that is said: `<url> has no ref x now`. The branch a checkout is on is asked
+      about by its full name under the same rule, where the original takes that name
+      alone; they part only for an origin that has a branch literally named
+      `refs/heads/<name>` and none named `<name>`.
     - With `NoRunner` (the Rattle build, and the skeleton) there is no git to look at a
       directory with: a path, or a `file://` URL of this machine, is refused with
       `git: this build of exograph cannot start another program`. The Rattle build asks a remote over http and https in process
