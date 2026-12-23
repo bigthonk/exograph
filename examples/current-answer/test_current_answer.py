@@ -549,7 +549,13 @@ class Trust(unittest.TestCase):
                 body["cut"] = True
         case = CASES["words-in-the-title"]
         self.assertEqual(ask(case)["state"], "current")
-        self.assertEqual(ask(case, Changed(without))["reason"], "leads_only")
+        self.assert_incomplete(ask(case, Changed(without)))   # though the title itself holds it
+
+        def renamed(tool, args, body):
+            without(tool, args, body)
+            if tool == "read" and args.get("lines") == [1, 100]:
+                body["text"] = body["text"].replace("title: Office", "title: House")
+        self.assertEqual(ask(case, Changed(renamed))["reason"], "leads_only")
         self.assert_incomplete(ask(case, Changed(cut)))
 
     def test_the_title_is_read_as_the_server_reads_it(self):
@@ -571,7 +577,7 @@ class Trust(unittest.TestCase):
                 ("\ufeff---\r\ntitle: a\r\n---\r\n", "a"), ("---\ntitle: a\n...\n", "a"),
                 ("---\ntitle: a\n# b\n", "b"), ("text\n   ## Two  words\n# b", "Two  words"),
                 ("#tag\n#\n# #\n    # code\n# Real", "Real"), ("```\n# in a fence\n```\n# Real", None),
-                ("# Ports ##", "Ports"), ("# C#", "C#"), ("# ##\n# b", "b"), ("#\u00a0a\n# b", None),
+                ("# Ports ##", "Ports"), ("# C#", "C#"), ("# Ports\t##", "Ports\t##"), ("# ##\n# b", "b"), ("#\u00a0a\n# b", None),
                 ("a\u00a0b\n# c", "c"), ("text", "file"), ("", "file")):
             self.assertEqual(ca.title_in(text, True, "file"), want, text)
         self.assertIsNone(ca.title_in("text", False, "file"))   # a heading may come later
@@ -666,6 +672,18 @@ class Trust(unittest.TestCase):
                 body["hits"] = []
         self.assert_incomplete(ask(CASES["same-line-in-two-notes"], Changed(elsewhere)))
 
+    def test_names_are_compared_as_the_server_does(self):
+        class Titled:
+            def call(self, tool, args):
+                if tool == "search":
+                    return True, {"hits": [{"loc": loc}], "more": False, "vaults": ["org"]}
+                return True, {"loc": {**loc, "lines": [1, 1]}, "truncated": False, "text": "# %s\n" % title}
+        loc = {"vault": "org", "note": "sources/b.md", "checksum": "x"}
+        for title, name, want in (("A", "A", loc), ("A", "a", None), ("A", "sources/b", loc), ("./a.md", "./a.md", None)):
+            self.assertEqual(ca.Reader(Titled()).named(name, [loc]), want)
+        for title, want in (("\u0130ris", "i\u0307ris"), ("\u017fa", "\u017fa")):
+            self.assertEqual(ca.Reader(Titled()).title(loc), want)
+
     def test_a_title_may_come_after_the_lines_read(self):
         class Long:
             def call(self, tool, args):
@@ -724,6 +742,12 @@ class Trust(unittest.TestCase):
                         hit["text"] = ["- [decision] The"]
         for name in ("same-name-projects", "changed-wording"):
             self.assertEqual(ask(CASES[name], Changed(change)), ask(CASES[name]))
+
+    def test_a_project_whose_title_is_another_by_now_is_refused(self):
+        def change(tool, args, body):   # the server knows titles as they were indexed
+            if tool == "read" and args.get("lines") == [1, 100]:
+                body["text"] = body["text"].replace("title: Launch", "title: Maintenance")
+        self.assert_refused("same-name-chosen", change)
 
     def test_a_project_that_changes_after_it_was_found_is_refused(self):
         def change(tool, args, body):

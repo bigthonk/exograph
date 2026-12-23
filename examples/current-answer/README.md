@@ -103,6 +103,8 @@ that line carries its own later `@effective` end date.
   `@effective`) has no day from which it holds. Such an endorsement confirms nothing, and such
   an objection makes the answer `unknown`. A replacement without a date of its own starts on the
   day it was written.
+- A line that is no observation, such as `- contradicts [[Note#^id]]`, has no author or
+  provenance. If one contradicts or replaces a line that bears on the answer, that is `unknown`.
 - A line whose words are edited by hand gets a new id, so older lines that point at it no
   longer do.
 - `--on` defaults to today on this machine, as the dates `exograph serve` stamps do.

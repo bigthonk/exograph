@@ -57,10 +57,12 @@ def holds(word, text):
 
 
 def indexed(word, text):
-    """Whether the full-text index, which knows only the starts of whole words, has `word`."""
+    """Whether the full-text index has `word`: its parts in a row, the last of them a start."""
     def tokens(text):
         return re.findall(r"[^\W_]+", text.lower().replace("\u017f", "s"))
-    return all(any(x.startswith(part) for x in tokens(text)) for part in tokens(word))
+    has, parts = tokens(text), tokens(word)
+    return not parts or any(has[at:at + len(parts) - 1] == parts[:-1] and has[at + len(parts) - 1].startswith(parts[-1])
+                            for at in range(len(has) - len(parts) + 1))
 
 
 class Model:
@@ -546,20 +548,55 @@ class Properties(unittest.TestCase):
 
     def test_a_replacement_not_yet_among_the_links_is_not_missed(self):
         """The server reads files as they are, and links as they were indexed."""
-        nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
-        noon = Line("supersedes", "pear", "stated", "ai", "2026-12-02", None, [nine])
-
         class Behind(Model):
-            def observation(self, at, line):
-                return {**super().observation(at, line), "superseded_by": []}
+            asked = 0
+
+            def into(self, line, category):
+                return []   # nor does the line replaced have an end
 
             def links(self, args):
                 if args["line_id"] == noon.id:
+                    self.asked += 1
                     raise KeyError(args["line_id"])
                 return {**super().links(args), "edges": []}
-        client = Written(Behind([nine, noon]), None, 10 ** 6)
-        with self.assertRaises(ca.Moved):
-            ca.current_answer(client, "apple", ON, waits=())
+        for note, words, query in (("n.md", "pear", "apple"), ("m.md", "apple", "apple ferry")):
+            nine = Line("fact", "apple ferry", "stated", "ai", "2026-12-01", None, [])
+            noon = Line("supersedes", words, "stated", "ai", "2026-12-02", None, [nine], note=note)
+            prose = Line("fact", "ferry", "hunch", "ai", "2026-12-30", None, [], note="m.md")
+            model = Behind([nine, noon, prose])
+            with self.assertRaises(ca.Moved):
+                ca.current_answer(Written(model, None, 10 ** 6), query, ON, waits=())
+            self.assertGreater(model.asked, 0)
+            self.assertEqual(ask([nine, noon, prose], query)["current"][0]["id"], noon.key)
+
+    def test_a_relation_of_a_plain_line_leaves_the_matter_open(self):
+        nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
+
+        class Plain(Model):
+            def links(self, args):
+                body = super().links(args)
+                loc = {k: v for k, v in self.loc(nine).items() if k != "line_id"}
+                body["edges"].append({"name": name, "from": {**loc, "lines": [9, 9]}, "to": self.loc(nine)})
+                return body
+        for name, state in (("supersedes", "unknown"), ("contradicts", "unknown"), ("endorses", "current")):
+            self.assertEqual(ca.current_answer(Plain([nine]), "apple", ON, waits=())["state"], state)
+
+    def test_the_index_can_miss_a_word_of_a_title(self):
+        nine = Line("fact", "c\u00f3op nine", "stated", "ai", "2026-12-01", None, [])
+        ten = Line("fact", "c\u00f3op MyCo-op ten", "stated", "ai", "2026-12-02", None, [])
+
+        class Shop(Model):
+            titles = {"n.md": "MyCo-op", "m.md": "m"}
+
+            def search(self, args):
+                if args["query"] == "co-op":
+                    return {"hits": [], "more": False, "vaults": ["org"]}
+                return {**super().search({**args, "query": "c\u00f3op"}), "more": False}
+
+            def read(self, args):
+                body = super().read(args)
+                return {**body, "text": "# MyCo-op\n"} if args.get("lines") == [1, 100] else body
+        self.assertEqual(ca.current_answer(Shop([nine, ten]), "c\u00f3op co-op", ON, waits=())["reason"], "incomplete")
 
     def test_a_later_search_must_tell_the_same_of_a_line_read_before(self):
         old = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
@@ -572,12 +609,19 @@ class Properties(unittest.TestCase):
                 body = super().search(args)
                 for hit in body["hits"] if args["query"] == "n" else []:
                     if hit["loc"].get("line_id") == noon.id:
-                        hit["line"]["provenance"] = "inferred"
+                        change(self, hit)
                 return body
+
+        def guess(model, hit):
+            hit["line"]["provenance"] = "inferred"
+
+        def replaced(model, hit):
+            hit["superseded_by"] = [model.loc(old)]
         lines = [old, noon, beside]
         self.assertEqual(ask(lines)["state"], "current")
-        with self.assertRaises(ca.Moved):
-            ca.current_answer(Other(lines), "apple", ON, waits=())
+        for change in (guess, replaced):
+            with self.assertRaises(ca.Moved):
+                ca.current_answer(Other(lines), "apple", ON, waits=())
 
     def test_the_order_of_a_receipt_does_not_depend_on_copies(self):
         guess = Line("fact", "apple", "inferred", "ai", "2026-12-01", None, [])
@@ -596,6 +640,8 @@ class Properties(unittest.TestCase):
 
         class Both:
             def call(self, tool, args):
+                if tool == "read":
+                    return True, {"loc": {**loc, "lines": [1, 1]}, "text": "# A\n", "truncated": False}
                 return True, {"hits": [{"loc": {**loc, "note": name}} for name in names], "more": False, "vaults": ["org"]}
         for names, want in ((["ab.md"], False), (["ab.md", "a*.md"], True)):
             self.assertIs(ca.Reader(Both()).in_title(loc, "north"), want)

@@ -117,7 +117,7 @@ def title_in(text, whole, name):
         if row.strip()[:1] in ("#", "`", "~") and odd(row) or re.match(r"\s*(?:```|~~~)", row):
             return None
         found = re.match(r"\s{0,3}#{1,6}[ \t]+(.*?)[ \t]*$", row)
-        heading = found and re.sub(r"(?:^|[ \t]+)#+$", "", found[1])   # hashes may close it
+        heading = found and re.sub(r"(?:^| )#+$", "", found[1]).rstrip(" \t")   # hashes may close it
         if heading:
             return heading
     return name if whole else None
@@ -221,8 +221,11 @@ class Line:
         self.source_notes = []
         out = {"supersedes": [], "contradicts": [], "endorses": []}
         into = {"supersedes": [], "contradicts": [], "endorses": []}
+        self.about_by_text = False   # another line than an observation replaces or contradicts it
         for edge in edges:
-            if edge["name"] == "src":
+            if "line_id" not in edge["from"]:
+                self.about_by_text |= edge["name"] in ("supersedes", "contradicts")
+            elif edge["name"] == "src":
                 if key_of(edge["from"]) == self.key:
                     self.source_notes.append(edge["to"])
             elif edge["name"] in out and "lines" in edge["from"] and "lines" in edge["to"]:
@@ -324,7 +327,8 @@ class Reader:
                 key, line = key_of(hit["loc"]), hit["line"]
                 by = {key_of(loc) for loc in hit.get("superseded_by") or []}
                 if (self.replaced_in_search.setdefault(key, by) != by
-                        or key in self.lines and said(self.lines[key].obs) != said(line)
+                        or key in self.lines and (said(self.lines[key].obs) != said(line)
+                                                  or by != set(map(key_of, self.lines[key].replaced_by)))
                         or said(self.told.setdefault(key, line)) != said(line)
                         or hit["by"] != {k: line["author"][k] for k in hit["by"]}):
                     raise Moved(key)
@@ -352,6 +356,7 @@ class Reader:
         if key in self.told and said(self.told[key]) != said(found[0]):
             raise Moved(key)
         line = Line(found[0], quote, edges)
+        self.full |= line.about_by_text   # nobody can be said to have stated that
         if whole and not line.edges_agree:
             raise Moved(key)
         by = {key_of(x) for x in line.replaced_by}
@@ -421,19 +426,19 @@ class Reader:
 
     def check_ends(self):
         """What one line is said to point at must say the same of that line, and what points
-        at it in a note read whole must be among what its links name."""
+        at it in a search hit or a note read whole must be among what its links name."""
         if self.full:   # some links may be missing
             return
         by_id = {}
         for line in self.lines.values():
             by_id.setdefault((line.obs["loc"]["vault"], line.obs["loc"]["line_id"]), []).append(line)
-        for _, found in filter(None, self.notes.values()):
-            for o in found.values():
-                for pointer in o["pointers"]:
-                    same_id = by_id.get((o["loc"]["vault"], pointer["line_id"]), [])
-                    for line in same_id if pointer["resolved"] else []:
-                        if key_of(o["loc"]) not in map(key_of, line.into[pointer["type"]]):
-                            self.line(o["loc"])   # its own links say whether another note's line is meant
+        whole = [o for _, found in filter(None, self.notes.values()) for o in found.values()]
+        for o in list(self.told.values()) + whole:
+            for pointer in o["pointers"]:
+                same_id = by_id.get((o["loc"]["vault"], pointer["line_id"]), [])
+                for line in same_id if pointer["resolved"] else []:
+                    if key_of(o["loc"]) not in map(key_of, line.into[pointer["type"]]):
+                        self.line(o["loc"])   # its own links say whether another note's line is meant
         for line in self.lines.values():
             for key, by in line.told_by:
                 if key in self.lines and by != {k: self.lines[key].obs["author"][k] for k in by}:
@@ -450,7 +455,7 @@ class Reader:
         return [line for line in map(self.line, locs) if line]
 
     def title(self, loc):
-        """The note's title, without case."""
+        """The note's title in lower case."""
         if note_of(loc) in self.titles:
             return self.titles[note_of(loc)]
         title = self.written_title(loc)
@@ -460,7 +465,7 @@ class Reader:
                 or not self.named(title, [loc]) or not self.in_title(loc, title)):
             self.full = True   # another note could have the same name
             title = title or loc["note"].rsplit("/", 1)[-1].removesuffix(".md")
-        self.titles[note_of(loc)] = fold(title)
+        self.titles[note_of(loc)] = title.lower()   # as the server compares titles, unlike words
         return self.titles[note_of(loc)]
 
     def named(self, name, locs):
@@ -470,8 +475,9 @@ class Reader:
             self.same(loc)
         found = {note_of(x) for x in ([body["loc"]] if ok else body["error"].get("candidates", []))}
         named = [loc for loc in locs if note_of(loc) in found]
-        # `read` also takes a title in another case, and a citation or a pointer does not
-        exact = len(named) == 1 and (name in (named[0]["note"], named[0]["note"].removesuffix(".md"))
+        # `read` also takes a title in another case, which a citation does not, and has no use
+        # for a `./` or `/` in front, which a citation may have
+        exact = len(named) == 1 and not name.startswith(("./", "/")) and (name in (named[0]["note"], named[0]["note"].removesuffix(".md"))
                                      or name == self.written_title(named[0]))
         return named[0] if exact else None
 
@@ -508,6 +514,9 @@ class Reader:
             hits = self.search(word, {"vault": [loc["vault"]], "path": within(loc)})
             self.words_in_titles[key] = any(
                 note_of(h["loc"]) == key[0] and "line_id" not in h["loc"] and "matched" not in h for h in hits)
+            if not self.words_in_titles[key]:   # the index can miss a part of a word
+                title = self.written_title(loc)
+                self.full |= title is None or all(fold(w) in fold(title) for w in words_of(word))
         return self.words_in_titles[key]
 
 
@@ -792,6 +801,12 @@ def _answer(client, query, on, project, vault):
         target = {"note": project, "lines": [1, 1], **({"vault": vault} if vault else {})}
         try:
             loc = reader.call("read", target)["loc"]
+            if not (loc["vault"] + "/" + loc["note"]).removesuffix(".md").endswith(project.removesuffix(".md")):
+                title = reader.written_title(loc)   # the server knows titles as they were indexed
+                if title is None:
+                    return unknown("incomplete", on, leads=[loc])
+                if title.lower() != project.strip().lower():
+                    raise Moved(note_of(loc))
         except ToolError as error:
             if error.code == "ambiguous":
                 return each(error.body["error"]["candidates"])
