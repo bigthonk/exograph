@@ -1,0 +1,42 @@
+# The project website
+
+One static page, `index.html`, with its style sheet, a Copy button script and a social
+card. There is no build step and no dependency. Nothing here is deployed yet.
+
+## Preview
+
+```sh
+python3 -m http.server 8000 --bind 127.0.0.1 --directory site
+```
+
+Then open <http://127.0.0.1:8000/>.
+
+## Routes
+
+| Route | What it is |
+|---|---|
+| `/` | The landing page: `#install`, `#data` and `#limits` are its deep links |
+| `/demo/` | The browser demo, a page of its own in `demo/` with its own owner (issue 366) |
+
+## Checks
+
+`cargo test --test site` checks the page without a network or a browser:
+
+- the lines it prints are the ones the program writes, and the second client finds what
+  the page says it finds;
+- the clients and commands it offers exist;
+- every link to a section, a file here or a file in the repository leads somewhere;
+- its policy lets it load only its own files and connect to nothing, so it cannot reach an
+  Exograph on the visitor's machine;
+- its text has WCAG 2.2 AA contrast in both themes, and the first visit is at most 40 KiB.
+
+## Changing it
+
+- **The address.** `https://bigthonk.github.io/exograph/` is assumed, not decided: link
+  previews and the canonical link need a full address. If the site goes elsewhere, change
+  it in `index.html` and in `BASE` in `tests/site.rs`.
+- **The social card.** `social/card.svg` is the source. After an edit, render it with
+  Chrome (its text uses Inter when installed, else the system's font):
+  `chrome --headless --hide-scrollbars --window-size=1200,630 --screenshot=site/social/card.png "file://$PWD/site/social/card.svg"`
+- **The headline** has not been tested with readers. The mark and the colours are the ones
+  the app uses now, until an identity is chosen (issue 370).

@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- The page may load its own files and nothing else, and may connect to nothing: no
+     third party, and no Exograph server on the visitor's machine. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Exograph: switch AI assistants, keep the thread</title>
+<meta name="description" content="Exograph is an open-source memory for AI assistants. What you decide in one is there in the next, as Markdown files on your own disk. No account.">
+<link rel="canonical" href="https://bigthonk.github.io/exograph/">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#3529c4">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Exograph">
+<meta property="og:title" content="Switch assistants. Keep the thread.">
+<meta property="og:description" content="An open-source memory for AI assistants, kept as Markdown files on your own disk.">
+<meta property="og:url" content="https://bigthonk.github.io/exograph/">
+<meta property="og:image" content="https://bigthonk.github.io/exograph/social/card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Switch assistants. Keep the thread. A yellow thread runs through three notes: Thursday, crossed out; a guess; and Friday.">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Exograph",
+  "description": "An open-source memory server for AI assistants, kept as Markdown files in git on your own disk.",
+  "url": "https://bigthonk.github.io/exograph/",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "macOS, Linux",
+  "license": "https://www.apache.org/licenses/LICENSE-2.0",
+  "sameAs": "https://github.com/bigthonk/exograph",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+}
+</script>
+<script src="copy.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="field">
+<div class="band top">
+  <a class="name" href="./"><img src="favicon.svg" width="32" height="32" alt="">Exograph</a>
+  <nav aria-label="Main">
+    <a href="#install">Install</a>
+    <a href="#data">Your data</a>
+    <a href="#limits">Limits</a>
+    <a href="https://github.com/bigthonk/exograph">GitHub</a>
+  </nav>
+</div>
+</header>
+
+<main id="main" tabindex="-1">
+<section class="field" aria-labelledby="promise">
+ <div class="band hero">
+  <div class="pitch">
+    <h1 id="promise">Switch assistants. Keep the thread.</h1>
+    <p>Exograph is an open-source memory for AI assistants. What you decide while working
+      in one is there when you open another, along with who said it and what it replaced.
+      It lives in Markdown files on your own disk.</p>
+    <p class="actions">
+      <a class="button" href="demo/">Try it in your browser</a>
+      <a class="button quiet" href="#install">Install it</a>
+    </p>
+    <p class="small">No account. Free, Apache-2.0. For macOS and Linux. Pre-alpha:
+      <a href="#limits">read the limits</a>.</p>
+  </div>
+
+  <figure class="thread">
+    <ol>
+      <li class="slip right">
+        <p class="who"><b>Alice</b> <span class="tag">stated</span></p>
+        <p class="line"><s>The launch is Thursday</s></p>
+        <p class="then">Replaced later, and still on record.</p>
+      </li>
+      <li class="slip left">
+        <svg class="strand" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="M95 0C95 75 5 25 5 100"/></svg>
+        <p class="who"><b>Claude Code</b> <span class="tag guess">inferred</span></p>
+        <p class="line">The launch may depend on the accessibility review</p>
+        <p class="then">A guess, and marked as one.</p>
+      </li>
+      <li class="slip right">
+        <svg class="strand" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="M5 0C5 75 95 25 95 100"/></svg>
+        <p class="who"><b>Alice</b> <span class="tag">stated</span></p>
+        <p class="line">The launch is Friday</p>
+        <p class="then">Names the line it replaces.</p>
+      </li>
+      <li class="slip left next">
+        <svg class="strand" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="M95 0C95 75 5 25 5 100"/></svg>
+        <p class="who"><b>Cursor</b>, in a new chat</p>
+        <p class="then">It never saw the first conversation. It looks up the launch and gets
+          all three lines: Friday is current, and Alice decided it.</p>
+      </li>
+    </ol>
+    <figcaption>An invented example. The clients are simulated; the lines are
+      <a href="#file">real output</a>.</figcaption>
+  </figure>
+ </div>
+</section>
+
+<section class="band" id="file" aria-labelledby="file-h">
+  <h2 id="file-h">The memory is a file you can open</h2>
+  <p class="lead">This is that note as Exograph 0.1.0 wrote it. New lines are added and old
+    ones are never rewritten, so a correction keeps its history.</p>
+  <pre><code>- [decision] <s>The launch is Thursday</s> #stated (by:alice@8f5c015b 2026-12-23) (unsourced - owner fiat, said at planning) (2026-12-23)
+- [reason] The launch may depend on the accessibility review #inferred (by:claude-code@97fe3f6e 2026-12-23) (unsourced - owner fiat, a guess from the plan) (2026-12-23)
+- [supersedes] <mark>The launch is Friday</mark>; replaces [[Launch#^a594ce297b27]] #stated (by:alice@8f5c015b 2026-12-23) (unsourced - owner fiat, said at planning) (2026-12-23)</code></pre>
+  <p class="small">The strike-through and the highlight are ours; the text is the file’s. Recorded
+    with the installed program, writing as Alice and as her Claude Code agent. No model ran.</p>
+
+  <h3>What you can ask once it is there</h3>
+  <dl class="asks">
+    <div><dt>“When do we launch?”</dt>
+      <dd>The Thursday line comes back marked as replaced, with the Friday line that
+        replaced it.</dd></div>
+    <div><dt>“Who decided that, me or an AI?”</dt>
+      <dd>Each line names its author, and says whether it was stated, inferred or a hunch.</dd></div>
+    <div><dt>“What did we believe before?”</dt>
+      <dd>The old line is still in the note, with its date.</dd></div>
+    <div><dt>“Has the code behind this note changed?”</dt>
+      <dd>A note can point at a function at a commit. Exograph compares it with the code it
+        has indexed.</dd></div>
+  </dl>
+</section>
+
+<section class="sun" aria-labelledby="install-h" id="install">
+ <div class="band">
+  <h2 id="install-h">Install it, then run one command</h2>
+  <p class="lead">Pick one of these. You also need <code>git</code>.</p>
+  <div class="routes">
+    <div class="route">
+      <h3>macOS or Linux</h3>
+      <pre><code>curl -fsSL https://github.com/bigthonk/exograph/releases/latest/download/install.sh | sh</code></pre>
+      <p>Checks the download and puts one program in <code>~/.local/bin</code>.
+        <a href="https://github.com/bigthonk/exograph/blob/main/install.sh">Read the script</a> first
+        if you like.</p>
+    </div>
+    <div class="route">
+      <h3>Homebrew</h3>
+      <pre><code>brew install bigthonk/tap/exograph</code></pre>
+      <p>The same prebuilt program.</p>
+    </div>
+    <div class="route">
+      <h3>Cargo</h3>
+      <pre><code>cargo install exograph</code></pre>
+      <p>Builds from source, with Rust 1.100 or later and a C compiler.</p>
+    </div>
+  </div>
+
+  <h3>Then connect your assistant</h3>
+  <pre class="big"><code>exograph init</code></pre>
+  <p class="lead">This makes your memory in <code>~/exograph</code> and adds Exograph to the
+    clients below that it finds on your machine. Restart the client, then say: <q>Remember that
+    the launch is on Friday.</q></p>
+  <table>
+    <caption>To set up one client only</caption>
+    <thead><tr><th scope="col">Client</th><th scope="col">Command</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Claude Code</th><td><code>exograph init --client claude-code</code></td></tr>
+      <tr><th scope="row">Claude Desktop</th><td><code>exograph init --client claude-desktop</code></td></tr>
+      <tr><th scope="row">Cursor</th><td><code>exograph init --client cursor</code></td></tr>
+      <tr><th scope="row">Codex</th><td><code>exograph init --client codex</code></td></tr>
+    </tbody>
+  </table>
+  <p>One assistant is enough: a new chat in the same client reads the same memory. For any other
+    MCP client, <code>exograph init --no-clients</code> prints the command it should run.</p>
+  <p class="small">On a phone? <a href="demo/">Try it in your browser</a> now and install it when
+    you are at your computer.</p>
+ </div>
+</section>
+
+<section class="band" id="data" aria-labelledby="data-h">
+  <h2 id="data-h">You control your data</h2>
+  <div class="pair">
+    <figure class="tree">
+      <figcaption>On your disk, in <code>~/exograph</code></figcaption>
+      <dl>
+        <dt>vaults/</dt><dd>Your memory. Markdown, one git repository for each person, team or agent.</dd>
+        <dt>exograph.toml</dt><dd>Who may read what, and which code to index. Yours to edit.</dd>
+        <dt>index/</dt><dd>A cache. Delete it, and Exograph rebuilds it from the files.</dd>
+      </dl>
+    </figure>
+    <ul class="facts">
+      <li><b>Exograph runs on your machine.</b> There is no Exograph service to sign up to, and no
+        model inside it. It goes online to fetch the git repositories you list.</li>
+      <li><b>Your assistant still talks to its provider.</b> What it reads from your memory
+        becomes part of that chat, and goes where the rest of the chat goes.</li>
+      <li><b>Leaving is copying a folder.</b> The notes stay readable without Exograph. In local
+        mode it leaves commits and backups to you.</li>
+      <li><b>This website cannot see your memory.</b> It never connects to an Exograph on your
+        machine, and it has no analytics and no forms.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="band" id="limits" aria-labelledby="limits-h">
+  <h2 id="limits-h">Know the limits before you rely on it</h2>
+  <p class="lead">Exograph is pre-alpha. The first release is 0.1.0.</p>
+  <ul class="limits">
+    <li><b>No Windows yet.</b> It runs on macOS and Linux.</li>
+    <li><b>Local mode trusts whoever runs it.</b> The files are plain, so any program running as
+      you can read them. Access rules protect a note only in hosted mode.</li>
+    <li><b>Hosted mode is a preview.</b> It has not yet run in a real deployment.</li>
+    <li><b>There is no erase command.</b> A line stays in its note, and in git once committed. Do
+      not store passwords or keys in it.</li>
+    <li><b>Search matches words, not meaning.</b> There are no embeddings.</li>
+    <li><b>Hand edits are not tracked to you.</b> Add lines through an assistant or the command
+      line. Loose prose in a note is stored but not searched.</li>
+    <li><b>Tested at small scale,</b> on at most eight public repositories.</li>
+    <li><b>Some audit findings are still open,</b> mostly in hosted mode. They are
+      <a href="https://github.com/bigthonk/exograph/blob/main/docs/audits/2026-12-p0-fixes.md">listed
+      in public</a>.</li>
+  </ul>
+</section>
+
+<section class="band" aria-labelledby="docs-h">
+  <h2 id="docs-h">Read more</h2>
+  <ul class="docs">
+    <li><a href="https://github.com/bigthonk/exograph/blob/main/README.md">README</a>
+      Setup, teams and the eight tools.</li>
+    <li><a href="https://github.com/bigthonk/exograph/blob/main/docs/ARCHITECTURE.md">Architecture</a>
+      How it is built.</li>
+    <li><a href="https://github.com/bigthonk/exograph/blob/main/docs/CONTRACT.md">Contract</a>
+      The file format, the tools and the access rules.</li>
+    <li><a href="https://github.com/bigthonk/exograph/blob/main/docs/EVAL.md">Evaluation</a>
+      How it is measured, and what it costs.</li>
+    <li><a href="https://github.com/bigthonk/exograph/blob/main/SECURITY.md">Security</a>
+      How to report a problem in private.</li>
+    <li><a href="https://github.com/bigthonk/exograph/releases/latest">Latest release</a>
+      Downloads and checksums.</li>
+  </ul>
+</section>
+</main>
+
+<footer class="field">
+  <div class="band foot">
+    <p><b>Exograph</b> is open source under Apache-2.0. It is unrelated to exograph.dev.</p>
+    <p><a href="demo/">Try it in your browser</a>
+      <a href="#install">Install</a>
+      <a href="https://github.com/bigthonk/exograph">GitHub</a>
+      <a href="https://github.com/bigthonk/exograph/issues">Report a problem</a></p>
+  </div>
+</footer>
+</body>
+</html>
