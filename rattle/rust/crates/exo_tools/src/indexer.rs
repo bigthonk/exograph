@@ -17,8 +17,7 @@
 //! checking the vault, and retries a failing repository on a thread of its own. Here a
 //! long pass delays the next vault check, which costs no answer: a session builds the
 //! notes index from the files whenever the stored one is not of the files as they are
-//! (NOTES.md). A remote that stalls is given up after `exo_smart`'s 30-second stall
-//! timeout.
+//! (NOTES.md). A stop request cancels a pending system git transfer.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -143,6 +142,14 @@ impl Background {
 /// lease that cannot be asked for (an `index/` that cannot be created) is logged and
 /// asked for again at every tick, and the process serves as a reader meanwhile.
 pub fn start(root_dir: &Path, config: &Config) -> Arc<Background> {
+    start_with(root_dir, config, Fetcher::new())
+}
+
+pub(crate) fn start_with(
+    root_dir: &Path,
+    config: &Config,
+    mut fetcher: Fetcher,
+) -> Arc<Background> {
     let background = Arc::new(Background::default());
     let lease = match Lease::try_acquire(root_dir) {
         Ok(lease) => lease,
@@ -152,7 +159,15 @@ pub fn start(root_dir: &Path, config: &Config) -> Arc<Background> {
         }
     };
     background.set_indexer(lease.is_some());
-    let indexer = Indexer::new(root_dir, config, background.clone(), lease, Fetcher::new(), log_stderr);
+    fetcher.background = Some(background.clone());
+    let indexer = Indexer::new(
+        root_dir,
+        config,
+        background.clone(),
+        lease,
+        fetcher,
+        log_stderr,
+    );
     let thread = std::thread::Builder::new().name("exograph-indexer".to_string()).spawn(move || indexer.run());
     if let Err(e) = thread {
         // The closure, and the lease in it, are gone: this process serves as a reader.

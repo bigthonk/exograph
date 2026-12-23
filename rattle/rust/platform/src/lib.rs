@@ -1,7 +1,8 @@
-//! exo_platform: `exo_cli`'s platform seams, filled in for the Cargo-built `exograph`.
+//! exo_platform: the platform seams, filled in for the Cargo-built `exograph`.
 //!
-//! | Seam (`exo_cli`) | Here | What Rattle builds use |
+//! | Seam | Here | What Rattle builds use |
 //! |---|---|---|
+//! | [`exo_fetch::Git`]: list refs and fetch objects | [`SystemGit`] | In-process smart HTTP |
 //! | [`Runner`]: start another program | [`Programs`] | `NoRunner` |
 //! | [`Shutdown`]: what stops a server | [`StopSignals`] | `NoSignals` |
 //! | `exo_tools`' `VaultGit`: git in a hosted vault | [`vault_git`] | none: no commits |
@@ -11,8 +12,10 @@
 //! `exo_cli::run_process_with`, and `crates/exograph/src/main.rs`, the program Rattle
 //! builds, does not name them.
 
+mod fetch;
 mod git;
 
+pub use fetch::SystemGit;
 pub use git::vault_git;
 
 use std::ffi::OsString;
