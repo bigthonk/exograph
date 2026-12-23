@@ -143,13 +143,14 @@ export function playwrightEnd(end, items) {
  * @param {string} text
  */
 export function clean(text) {
-  const line =
-    text
-      // eslint-disable-next-line no-control-regex -- Playwright colours its messages.
-      .replace(/\u001b\[[0-9;]*m/g, '')
-      .split('\n')
-      .map((l) => l.trim())
-      .find((l) => l !== '') ?? '';
+  const lines = text
+    // eslint-disable-next-line no-control-regex -- Playwright colours its messages.
+    .replace(/\u001b\[[0-9;]*m/g, '')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l !== '');
+  // A line that ends in a colon says what comes next.
+  const line = lines.slice(0, lines[0]?.endsWith(':') ? 2 : 1).join(' ');
   const out = line
     .replace(/token=[^\s"'&]+/gi, 'token=<redacted>')
     .replace(/\b(bearer|basic)\s+[^\s"']+/gi, '$1 <redacted>')

@@ -242,6 +242,7 @@ describe('the reports it reads', () => {
     expect(clean(`\n${red}Command failed: /opt/company/build/exograph ui\nmore`)).toBe(
       'Command failed: <path> ui',
     );
+    expect(clean('ui exited (2):\nunknown command\nusage')).toBe('ui exited (2): unknown command');
     expect(clean('Authorization: Bearer sample-credential')).toBe(
       'Authorization: Bearer <redacted>',
     );
