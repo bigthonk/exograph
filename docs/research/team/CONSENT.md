@@ -17,8 +17,9 @@ notes carry the right names. We are testing the program, not you, and not your t
 
 **What you will do.** For four weeks: one session of 60 minutes with your team, up to
 three shorter ones of 30 to 45 minutes if you take part in an exercise, ten minutes a
-week alone with the supervisor, and about ten minutes a week with your team looking at
-15 lines the team wrote. Then four weeks in which nobody asks you anything, and ten
+week alone with the supervisor, and about ten minutes with your team in each of weeks
+2 and 3, and twenty in week 4, looking at 15 lines the team wrote in the week before
+(in week 4, also 15 of that week). Then four weeks in which nobody asks you anything, and ten
 minutes at the end. In between you use Exograph in your work as much or as little as you
 like. You connect it to your assistant with a token that is yours alone. It has not
 reached a stable release, and the shared server is a preview that no team has used
@@ -65,7 +66,7 @@ before.
 - *Your team* sees what you write to the team's vault, with your name, the assistant
   that wrote it and when, and which of the team's notes that session had been given
   before. Which of your private notes it had been given is kept in your own vault, where
-  your colleagues are not answered from. Once a week the
+  your colleagues are not answered from. In weeks 2, 3 and 4 the
   team looks together at 15 lines from the team's vault, and you say whether those
   written for you carry the right names.
 - *The host* can see the above and the files, and so everything on the server.

@@ -97,13 +97,14 @@ stop is, for every member still in the pilot, `active = n` with the reason
 `team_stopped`, whatever `checkin` holds, and it is a week that counts. The weeks
 before the stop stand as they were. `kept` then follows from its definition, as for
 anyone: after a stop at week 4 it is `n` for everyone, and after a stop in week 7 a
-member who was active in weeks 5 and 6 has kept. **The week of the stop** is a week
-that counts, on what was in it up to the stop: it is counted that day, with `--weeks`
-taking it in, and its `reason`, if it is not active, is the member's own and not
-`team_stopped`. The team's decision is reported on its own, beside the four counts: `server_running_week8` of the series is `n`, and its
+member who was active in weeks 5 and 6 has kept. **The week of the stop** is scored
+like any week before it, on what was in it up to the stop: it is counted that day, with
+`--weeks` taking it in, the rule above for `away` and for `no_answer` with no write
+leaves it out as it would any week, and its `reason`, if it is not active, is the
+member's own and not `team_stopped`. The team's decision is reported on its own, beside the four counts: `server_running_week8` of the series is `n`, and its
 `notes` give the week of the stop. Nobody has left: `left_week` stays empty. **The last run of the counts is
-made on the day of the stop, before the host deletes anything**: `use`, `census`, and
-the sample of that week if it is one of weeks 1 to 4. It stands for the run of week 8,
+made on the day of the stop, before the host deletes anything**: `use` and `census`.
+The four samples have been drawn and judged by then. It stands for the run of week 8,
 and there is no other. A request to delete someone's data that comes after the root is
 gone is met from the sheets: their rows go, and the count of pairs, which can no longer
 be taken again without them, is not reported.
@@ -173,8 +174,10 @@ absence of use as a choice the team made.
 ### When a member leaves
 
 - A member who leaves or withdraws stays in n. Their weeks after leaving are not weeks
-  that count. The week in which they leave is one, on what was in it up to that day: it
-  is counted then, before their vault goes, with `--weeks` taking it in.
+  that count. The week in which they leave is scored like any week before it, on what
+  was in it up to that day: it is counted then, before their vault goes, with `--weeks`
+  taking it in, and `away`, or `no_answer` with no write, leaves it out as it would any
+  week.
 - **A count that was taken stands.** Removing a private vault removes its write log, and
   a later run of the script no longer sees those writes. So before a vault leaves the
   host, the host runs `measure.py use` and the supervisor writes that member's rows up
@@ -183,11 +186,13 @@ absence of use as a choice the team made.
 - **What a later run may change.** Every run prints every week so far. Where it shows
   *more* for an earlier week than the sheet holds (the earlier run was made on a backup
   older than the week's end), the row is corrected, and `notes` says so. Where it shows
-  *less*, the record of removals decides. If a vault of that member was removed between
-  the two runs, the later run has lost its log, and the row stays. If none was, the
-  later run knows more about the same files (a write the earlier one took for landed
-  turned out to be an abandoned attempt, by the retry that followed it), and the row
-  is corrected, with a note. The rows of the last run, at the end of week 8 or at the
+  *less*, what happened between the two runs decides. If a vault of that member was
+  removed (the record of removals says), or the root was restored from a backup (the
+  recovery row of the series says, with what was lost), the later run has fewer files
+  than the earlier one had, and the row stays: those writes were made. If neither
+  happened, the later run knows more about the same files (a write the earlier one took
+  for landed turned out to be an abandoned attempt, by the retry that followed it), and
+  the row is corrected, with a note. The rows of the last run, at the end of week 8 or at the
   stop, are checked this way before anything is reported.
 - **A member who asks for their answers and counts to be deleted** leaves n, and the
   report says how many did. The supervisor deletes their rows

@@ -68,7 +68,7 @@ Three roles, held by different people where the team's size allows:
 | Week 2 | The **handoff** exercise, 30 minutes | Three members, supervisor |
 | Week 3 | The **departure** exercise, 30 minutes | A volunteer, the host, a colleague, supervisor |
 | Week 4 | The **recovery** drill, 45 minutes, then each member's private choice | Host, two members, supervisor; then every member, alone |
-| Weeks 1 to 4 | Ten minutes with each member every week, on the day of the exercise (in week 1, a day of its own), and the sample of 15 lines | Member and supervisor; the team for the sample |
+| Weeks 1 to 4 | Ten minutes with each member every week, on the day of the exercise (in week 1, a day of its own), and a sample of 15 lines of each week, judged at the next session (week 4's in its own) | Member and supervisor; the team for the sample |
 | Weeks 5 to 8 | Nothing. No sessions, no reminders | |
 | End of week 8 | One last count, and ten minutes with each member | Host, then member and supervisor |
 

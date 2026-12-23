@@ -208,8 +208,8 @@ to you only:
 2. What is the main reason?
 
 Then ask the team whether the server stays up. If it does not, the host stops it, **runs
-the counts one last time** (`use`, `census` and this week's sample: there will be no
-root to count at week 8), gives each member their vault, and deletes the rest as the
+the counts one last time** (`use` and `census`: there will be no root to count at
+week 8, and the four samples are already judged), gives each member their vault, and deletes the rest as the
 consent form says, `index/` included. That is a result, not a failure of the pilot, and
 [`MEASURES.md`](MEASURES.md#repeat-use) says how the weeks after it are scored. When the
 pilot ends with the server still up, the team decides the same things at the end of

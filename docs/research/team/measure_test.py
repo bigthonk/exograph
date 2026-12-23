@@ -178,16 +178,19 @@ class Use(Case):
                    {"note": None})
         for change in changes:
             self.root.log("team/harbour", "aaaaaaaaaaaa", dict(good, **change))
-        self.root.log("team/harbour", "aaaaaaaaaaaa", dict(good, id="cccccccccccc.2", session="cccccccccccc", order=2, served=[1]))
-        self.root.log("team/harbour", "aaaaaaaaaaaa", dict(good, id="cccccccccccc.3", session="cccccccccccc", order=3, served={
-            "notes": [{"vault": "team/harbour", "path": 4, "checksum": None}, 7]}))
+        other = dict(good, session="cccccccccccc")
+        self.root.log("team/harbour", "cccccccccccc",
+                      dict(other, id="cccccccccccc.2", order=2, served=[1]))
+        self.root.log("team/harbour", "cccccccccccc", dict(
+            other, id="cccccccccccc.3", order=3,
+            served={"notes": [{"vault": "team/harbour", "path": 4, "checksum": None}, 7]}))
         self.root.log("team/harbour", "aaaaaaaaaaaa", {
             "v": 1, "write": good["id"], "vault": "team/harbour", "notes": [3, {"path": ["a"]}]})
         # A read line whose write id has a newline after it would join nothing, unseen.
         self.root.log("team/harbour", "aaaaaaaaaaaa", {
             "v": 1, "write": good["id"] + "\n", "vault": "team/harbour", "notes": []})
-        self.root.log("team/harbour", "aaaaaaaaaaaa",
-                      dict(good, id="cccccccccccc.4", session="cccccccccccc", order=2 ** 53))
+        self.root.log("team/harbour", "cccccccccccc",
+                      dict(other, id="cccccccccccc.4", order=2 ** 53))
         result = self.use()
         self.assertEqual(result["skipped"]["damaged"], len(changes) + 1)
         # The four well-formed entries have the same note, checksums and lines: one write.
@@ -307,6 +310,20 @@ class Use(Case):
             finally:
                 os.chmod(folder, 0o700)
         self.assertEqual(self.rows(), {("person:mina", 1): (1, 1, 1, 0)})
+        # A note that is a pipe would never answer: it is no note, and nothing waits on it.
+        entry = self.root.write("team/harbour", "pipe.md", "never there", "aaaaaaa1",
+                                "2027-03-01T09:05:00", lands=False)
+        os.mkfifo(self.root.path("team/harbour", *entry["note"].split("/")))
+        self.assertEqual(self.use()["skipped"]["abandoned"], 1)
+        self.assertEqual(measure.census(self.root.dir)["counts"]["lines"], 1)
+        # A file where the vaults of a kind should be is a root this cannot count.
+        with open(os.path.join(self.root.dir, "vaults", "agent"), "x"):
+            pass
+        with self.assertRaisesRegex(measure.Problem, "agent is not a folder"):
+            self.use()
+        with self.assertRaisesRegex(measure.Problem, "agent is not a folder"):
+            measure.census(self.root.dir)
+        os.remove(os.path.join(self.root.dir, "vaults", "agent"))
         # Names that can be listed and not looked at: the vault would pass for no folder.
         folder = os.path.join(self.root.dir, "vaults", "team")
         os.chmod(folder, 0o400)

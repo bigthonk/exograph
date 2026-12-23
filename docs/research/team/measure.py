@@ -80,30 +80,39 @@ def walk(top):
     return os.walk(top, onerror=stop)
 
 
-def there(path, folder=False):
-    """Whether the path exists, or with `folder` whether it is a folder. One that cannot
-    be looked at raises, and stops the count: os.path's own tests answer "no" for it,
-    and the count would go on without it."""
+def there(path, kind=None):
+    """Whether the path exists; with `kind`, whether it is a "folder" or a "file". One
+    that cannot be looked at raises, and stops the count: os.path's own tests answer
+    "no" for it, and the count would go on without it."""
     try:
         mode = os.stat(path).st_mode
     except (FileNotFoundError, NotADirectoryError):
         return False
-    return stat.S_ISDIR(mode) if folder else True
+    return {None: True, "folder": stat.S_ISDIR(mode), "file": stat.S_ISREG(mode)}[kind]
+
+
+def folder_or_nothing(path):
+    """Whether the path is a folder. One that exists and is something else is a root
+    this script does not know how to count, and it says so."""
+    if there(path) and not there(path, "folder"):
+        raise Problem(f"{path} is not a folder")
+    return there(path)
 
 
 def vault_ids(root):
     """The vaults a root holds, by id (contract 7.2), in order."""
     base = os.path.join(root, "vaults")
-    if not there(base, folder=True):
+    if not there(base, "folder"):
         raise Problem(f"{root} has no vaults/ directory: is it a schema-2 root?")
     found = []
-    if there(os.path.join(base, "org"), folder=True):
+    if folder_or_nothing(os.path.join(base, "org")):
         found.append("org")
     for kind in ("team", "person", "agent"):
         parent = os.path.join(base, kind)
-        if there(parent, folder=True):
+        if folder_or_nothing(parent):
+            # A stray file beside the vaults is no vault; a vault is a folder.
             found += [f"{kind}/{name}" for name in sorted(os.listdir(parent))
-                      if there(os.path.join(parent, name), folder=True)]
+                      if there(os.path.join(parent, name), "folder")]
     return found
 
 
@@ -175,7 +184,7 @@ def read_authors(vault_dir):
 
 def note_bytes(vault_dir, note):
     path = os.path.join(vault_dir, *note.split("/"))
-    if not there(path) or there(path, folder=True):
+    if not there(path, "file"):      # a folder, or a pipe that would never answer
         return None
     with open(path, "rb") as file:
         return file.read()
