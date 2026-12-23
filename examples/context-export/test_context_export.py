@@ -450,9 +450,8 @@ class TheNextAction(unittest.TestCase):
         # One stated line in force replaces the objection, and reaches the decision only
         # through a change still to come or a guess (or the other way round). On the day it
         # has replaced one side alone.
-        decision, objection, link, last = (line(words)["line"] for words in (
-            "Counts sync when the tablet", "The boat's network drops", "spare tablet is kept",
-            "Raise the retry limit"))
+        decision, objection, last = (line(words)["line"] for words in (
+            "Counts sync when the tablet", "The boat's network drops", "Raise the retry limit"))
 
         def through(side, other, provenance, start):
             def change(body):
@@ -478,6 +477,24 @@ class TheNextAction(unittest.TestCase):
         parsed = reader.parse(copy(client=through(sides[0], sides[1], "stated", "2026-11-20")).text)
         self.assertEqual(reader.answer(parsed, "Disputed")["items"], [])
         self.assertEqual([item["line"] for item in reader.answer(parsed, "Decision")["items"]], [last])
+
+    def test_a_line_stands_for_an_objection_through_a_guess(self):
+        # A guess replaces the objection, and a stated line replaces the guess and nothing
+        # else. The guess replaced nothing, but the stated line still comes after the objection.
+        def chain(body):
+            if body.get("lines"):
+                replace(body, "spare tablet is kept", "The boat's network drops")
+                observation(body, "spare tablet is kept").update(provenance="inferred", valid={"from": "2026-11-20"})
+                observation(body, "Raise the retry limit").update(provenance="stated", valid={"from": "2026-11-21"})
+                replace(body, "Raise the retry limit", "spare tablet is kept")
+        parsed = reader.parse(copy(client=Changed(chain)).text)
+        found = {item["line"]: item["cite"] for item in reader.answer(parsed, "Disputed")["items"]}
+        decision, objection, last = (line(words)["line"] for words in (
+            "Counts sync when the tablet", "The boat's network drops", "Raise the retry limit"))
+        self.assertEqual(sorted(found), [decision, last, objection])
+        self.assertEqual(found[last][-1], "replaces an objection to L%d" % decision)
+        self.assertEqual(found[decision][-1], "objected to at L%d, L%d" % (last, objection))
+        self.assertEqual(reader.answer(parsed, "Correction")["items"], [])
 
     def test_a_reworded_objection_is_settled_with_the_decision(self):
         # The objection is replaced alone, and its replacement then together with the decision.

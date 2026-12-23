@@ -20,6 +20,7 @@ import sys
 import context_export as ce
 import reader
 from fixture_root import NOTE, fixture_root, sync
+from tool_client import Session
 
 DAY = "2026-12-01"
 # As `note_append` writes a correction that is given no date of its own: it starts on its stamp's day.
@@ -117,6 +118,11 @@ def main():
         code, shown = command(args.binary, root, "person:mira", "--out", latest, "--approve", mine[1])
         check("her approval from before the correction writes nothing",
               code == 1 and "not what you approved" in shown and not os.path.exists(latest), shown)
+        with Session(args.binary, root, ["--as", "person:mira"]) as session:
+            ended = [line.end for line in ce.read_note(session, "Tern").lines
+                     if "Rehearse a full day offline" in line.text]
+        check("the server ends the replaced action on the day the correction was written",
+              ended == ["2026-11-20"], ended)
         code, shown = command(args.binary, root, "person:mira")
         now = re.search(r"^Digest of the copy: (sha256:[0-9a-f]{64})$", shown, re.M)
         code, shown = command(args.binary, root, "person:mira", "--out", latest, "--approve", now[1])
