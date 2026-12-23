@@ -11,7 +11,9 @@ those tests are skipped, and say so.
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -74,14 +76,21 @@ class Tools(unittest.TestCase):
         self.assertEqual(run.tree(fresh), run.tree(self.root, skip=("credentials", "index",
                                                                     ".lock")))
 
-    def test_a_tree_names_every_file_but_git_and_what_is_skipped(self):
-        self.assertEqual(sorted(run.tree(self.root, skip=("credentials", "index", ".lock"))),
-                         ["exograph.toml",
-                          os.path.join("vaults", "org", ".exograph", "writes", "x.jsonl"),
-                          os.path.join("vaults", "org", "note.md")])
-        changed = run.tree(self.root)
-        put(os.path.join(self.root, "vaults", "org", "note.md"), "another note\n")
-        self.assertNotEqual(run.tree(self.root), changed)
+    def test_a_tree_names_every_file_but_what_is_skipped(self):
+        skip = ("credentials", "index", ".lock")
+        log = os.path.join("vaults", "org", ".exograph", "writes", "x.jsonl")
+        note, head = (os.path.join("vaults", "org", name)
+                      for name in ("note.md", os.path.join(".git", "HEAD")))
+        self.assertEqual(sorted(run.tree(self.root, skip)), ["exograph.toml", log, head, note])
+        self.assertEqual(sorted(run.tree(self.root, skip, git=False)),
+                         ["exograph.toml", log, note])
+        for path, change in ((note, lambda path: put(path, "another note\n")),
+                             (note, lambda path: os.chmod(path, 0o600)),
+                             (head, lambda path: put(path, "another ref\n")),
+                             (head, os.remove)):
+            before = run.tree(self.root, skip)
+            change(os.path.join(self.root, path))
+            self.assertNotEqual(run.tree(self.root, skip), before, path)
 
     def test_holds_finds_a_secret_anywhere_git_included(self):
         self.assertEqual(run.holds(self.root, ["feed", "absent"]), {"feed"})
@@ -102,6 +111,38 @@ class Tools(unittest.TestCase):
                             "commit", "--quiet", "-m", f"exograph: writes\n\n{body}"], check=True)
         self.assertEqual(sorted(run.committed_writes(vault)),
                          ["aaaaaaaaaaaa.1", "aaaaaaaaaaaa.2"])
+        self.assertEqual(run.commits(vault), [("exograph: writes", []), (
+            "exograph: writes", ["aaaaaaaaaaaa.1", "aaaaaaaaaaaa.2"])])
+
+    def test_a_hosted_commit_counts_its_writes_in_its_subject(self):
+        vault = os.path.join(self.work, "vault")
+        subprocess.run(["git", "init", "--quiet", vault], check=True)
+
+        def commit(number, message):
+            put(os.path.join(vault, f"{number}.md"), "x\n")
+            subprocess.run(["git", "-C", vault, "add", "-A"], check=True)
+            subprocess.run(["git", "-C", vault, "-c", "user.name=t", "-c", "user.email=t@t",
+                            "commit", "--quiet", "-m", message], check=True)
+
+        commit(1, "exograph: 1 write\n\nExograph-Write: aaaaaaaaaaaa.1")
+        commit(2, "exograph: 2 writes\n\nExograph-Write: aaaaaaaaaaaa.2\n"
+                  "Exograph-Write: bbbbbbbbbbbb.1")
+        run.hosted_commits(vault, "a vault")
+        commit(3, "exograph: 2 writes\n\nExograph-Write: aaaaaaaaaaaa.3")
+        with self.assertRaisesRegex(run.Failed, "the subject of a commit of a vault: expected "
+                                                "'exograph: 1 write', got 'exograph: 2 writes'"):
+            run.hosted_commits(vault, "a vault")
+
+    def test_a_server_that_never_names_its_address_is_not_waited_for(self):
+        # One closes its standard error and stays; one keeps it open and says nothing.
+        for code, patience in (("import os, time; os.close(2); time.sleep(600)", 60),
+                               ("import time; time.sleep(600)", 1)):
+            started = time.monotonic()
+            with mock.patch.object(subprocess, "Popen", wraps=subprocess.Popen) as started_as:
+                with self.assertRaisesRegex(run.Failed, "the server named no address"):
+                    run.Server(None, [sys.executable, "-c", code], patience)
+            self.assertLess(time.monotonic() - started, 30)
+            self.assertEqual(started_as.call_count, 1)
 
     def test_expect_and_eventually(self):
         run.expect(1, 1, "one")
@@ -136,8 +177,8 @@ class Controls(unittest.TestCase):
     def test_the_rehearsal_passes_as_written(self):
         log = self.rehearse()
         self.assertEqual([stage for stage, _ in log],
-                         ["readiness"] * 3 + ["membership"] * 4 + ["handoff"] * 3
-                         + ["departure"] * 4 + ["recovery"] * 5 + ["measures"] * 3)
+                         ["readiness"] * 3 + ["membership"] * 6 + ["handoff"] * 3
+                         + ["departure"] * 4 + ["recovery"] * 6 + ["measures"] * 3)
 
     def test_a_backup_that_takes_the_credentials_along(self):
         def careless(root, backup):
@@ -181,6 +222,36 @@ class Controls(unittest.TestCase):
 
         with mock.patch.object(run, "restore", lossy):
             with self.assertRaisesRegex(run.Failed, "the files of the restored root"):
+                self.rehearse()
+
+    def damaged_restore(self, damage):
+        restore = run.restore
+
+        def lossy(backup, destination):
+            restore(backup, destination)
+            damage(os.path.join(destination, "vaults", "team", "harbour"))
+
+        with mock.patch.object(run, "restore", lossy):
+            with self.assertRaisesRegex(run.Failed, "the files of the restored root"):
+                self.rehearse()
+
+    def test_a_restore_that_loses_the_vaults_history_and_keeps_its_notes(self):
+        self.damaged_restore(lambda vault: run.git(vault, "update-ref", "-d", "HEAD"))
+
+    def test_a_restore_that_changes_a_files_mode(self):
+        self.damaged_restore(lambda vault: os.chmod(
+            os.path.join(vault, *run.RELEASE.split("/")), 0o644))
+
+    def test_a_restore_of_an_older_backup_that_is_not_reconciled(self):
+        with mock.patch.object(run.Rehearsal, "reconcile", lambda self, host: None):
+            with self.assertRaisesRegex(run.Failed, "once the removal is done again"):
+                self.rehearse()
+
+    def test_a_server_that_commits_too_late(self):
+        with mock.patch.object(run, "COMMIT_WITHIN", 0), \
+                mock.patch.object(run, "committed_writes", lambda vault: []):
+            with self.assertRaisesRegex(run.Failed, "a commit of the team's first write: not "
+                                                    "within 0 s"):
                 self.rehearse()
 
     def test_a_count_that_takes_private_writes_for_shared_ones(self):

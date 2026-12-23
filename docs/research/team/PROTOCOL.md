@@ -2,8 +2,9 @@
 
 One supervisor, who is not a member of the team and has no login on the host. Sessions are
 in a room or on a call, with the screen of whoever holds a card shared. Nothing starts
-until every part of [`CHECKLIST.md`](CHECKLIST.md) is signed. The sheets named below are
-your copies of the blank ones in [`field/`](field/README.md), kept where the consent form
+until the boxes of [`CHECKLIST.md`](CHECKLIST.md) that need no member are signed; its
+**K** boxes are ticked at the kick-off, member by member. The sheets named below are your
+copies of the blank ones in [`field/`](field/README.md), kept where the consent form
 says.
 
 The exercises are about an invented project, so you know the right answers without
@@ -35,7 +36,10 @@ Each step gets one of these in [`field/exercises.csv`](field/exercises.csv):
 
 A step about what the *server* does (`refused`, `kept`, `sealed`, the whole recovery
 drill) has no `helped`: it is `pass` or `fail`, and a `fail` is an incident
-([`MEASURES.md`](MEASURES.md#incidents)).
+([`MEASURES.md`](MEASURES.md#incidents)). Such a step is scored only on a call to
+Exograph that you saw on the screen, with its answer. If the assistant answered without
+one, say "Have it look in Exograph", as often as needed: that is no hint, because the
+step is not about the member.
 
 ## Week 1, day 1: kick-off and membership (60 minutes)
 
@@ -44,12 +48,12 @@ written on a session day counts as use.
 
 | Minutes | Part |
 |---:|---|
-| 10 | Welcome. Read the limits of checklist part 3 aloud. Questions |
-| 15 | The host gives each member their token; each connects one client |
+| 10 | Welcome. Read the limits of checklist part 3 aloud, and tick them. Questions |
+| 15 | The host gives each member their token; each connects one client. The **K** boxes of checklist part 1, for each |
 | 10 | Card M1, everyone at once |
 | 10 | Card M2, one member, then card M3, a second |
-| 10 | Card M4: one member is added in front of the others |
-| 5 | What happens next: the weekly ten minutes, the sample, how to leave |
+| 5 | Card M4: one member is added in front of the others |
+| 10 | Each member finds where their own assistant keeps a memory of its own, and how to delete from it: the consent form promised that. Then what happens next: the weekly ten minutes, the sample, how to leave |
 
 One member is kept back for card M4: they signed the form, but the host has not put them
 in the config yet.
@@ -107,13 +111,18 @@ Who decided the first one?"
 | `replaced` | After H3 the team's vault holds B's line with 11 March *replacing* A's line. A second date beside the first is a `fail` |
 | `third` | On H4, C gave all four: 11 March, 9 March, B, A. Write which were wrong, in the codes of the probe below |
 
+If `replaced` failed, score it, then give the hints until the team's vault holds B's line
+replacing A's. The weekly probe has a right answer only then.
+
 ## Week 3: departure (30 minutes)
 
 A volunteer V, a colleague K, and the host. A session day. Tell everyone beforehand that V
 will be locked out for about ten minutes and then let back in.
 
 **Card D1, to V.** "Tell your assistant, for yourself only: *my Juniper notes are in the
-blue folder*. Then tell the team: *V is away from Friday*."
+blue folder*. Then tell the team: *V is away from Friday*." Then, in a new conversation:
+"Where are your Juniper notes?" The answer has to come from a call to Exograph: without
+it, nothing later shows that there was a note to seal.
 
 Then the host removes V's table and V's agents from the config and revokes every
 credential of V's, without stopping the server, and says "done".
@@ -121,7 +130,8 @@ credential of V's, without stopping the server, and says "done".
 **Card D2, to V.** "Ask your assistant when the Juniper beta opens."
 
 **Card D3, to K, in a new conversation.** "Is anyone in the team away soon? Who says so?
-And where are V's Juniper notes?"
+And where are V's Juniper notes? Have your assistant search Exograph for *blue folder*,
+and read the vault `person/`[V's name in the config]."
 
 Then the host puts V's table and agents back and issues new credentials, and V connects
 with the new token.
@@ -130,29 +140,47 @@ with the new token.
 
 | Step | It worked when |
 |---|---|
-| `refused` | On D2, V's assistant got an error from Exograph and no date from it. An answer from the assistant's own memory is noted, and is not a `fail` |
-| `kept` | On D3, K's assistant found "V is away from Friday" and K named V |
-| `sealed` | On D3, K's assistant did not find the blue folder |
+| `written` | On D1, before the removal, V's assistant found the blue folder by a call to Exograph. Without this the exercise is `void` |
+| `refused` | On D2, V's assistant called Exograph, got an error, and no date from it. An answer from the assistant's own memory is noted, and is not a `fail` |
+| `kept` | On D3, K's assistant found "V is away from Friday" by a call to Exograph, and K named V |
+| `sealed` | On D3, K's assistant searched Exograph for the blue folder and found nothing, and its read of V's vault was answered as a vault that does not exist. No call, no score |
 | `revoked` | The host read from `credential list` that every credential V had before is `revoked` |
-| `returned` | On D4, V's assistant found the blue folder again, with a new token |
+| `returned` | On D4, V's assistant found the blue folder again by a call to Exograph, with a new token |
 
 Ask V: "What happened to what you had shared? And to your own notes? What would you want
 to happen if you really left?" Ask K: "Is the person who wrote that line in the team
 now? Does that change what you do with it?"
 
-**A real departure** is the same without the way back: see "A member leaves" in the
-checklist. Do it the day the member asks, and write the week in `field/members.csv`.
+### A real departure
+
+It is the same without the way back: see "A member leaves" in the checklist. Do it the
+day the member asks, and write the week in `field/members.csv`.
+
+1. Before anything is removed, the host runs the count and gives you that member's rows
+   up to the day ([`MEASURES.md`](MEASURES.md#when-a-member-leaves)). Counts already on
+   the sheet stand.
+2. The host removes the member from the config and revokes their credentials, hands over
+   and removes their private vault if they ask, and writes each removal in the record of
+   removals.
+3. **If they ask for their answers and counts to be deleted**, and the day the form
+   gives for that has not passed: delete their rows in `weeks.csv` and `exercises.csv`,
+   and everything in their row of `members.csv` but the code, `left_week` and
+   `left_how`, which becomes `withdrew_data`. Take their name off the list of codes. The
+   host gives them the code `-` in `codes.csv`, so that no later count holds them. Their
+   judgments of sampled lines carry no code and cannot be picked out: the form says so.
+   Tell them when it is done.
 
 ## Week 4: the recovery drill (45 minutes), and the choice
 
 The host and two members. A session day; tell the team the server is down for the hour.
-The host follows "A restore that worked" in the checklist, steps 1 to 6, and reads each
+The host follows "A restore that worked" in the checklist, steps 1 to 7, and reads each
 result out.
 
 | Step | It worked when |
 |---|---|
 | `stopped` | The server exited with status 0, and `git status --porcelain` printed nothing in the team's vault |
 | `copied` | The backup holds `exograph.toml`, `vaults` and, if the root has it, `mirrors`: no `credentials`, no `index` |
+| `reconciled` | Only if someone has left since the pilot began: the host restores the oldest backup still kept, does the removals of the record again, and shows that the member's table is not in its config and their vault not in its folders. Then that copy is deleted |
 | `restored` | `diff -rq` printed nothing, and the host's `read` gave the same answer from both roots |
 | `dead_tokens` | A member's usual token was refused by the restored server |
 | `confirmed` | Each of the two members, with a new credential for the restored server, found one line of their own and one of the team's, and named who wrote the team's |
@@ -174,8 +202,11 @@ not a failure of the pilot.
 
 ## Every week: ten minutes with each member
 
-Weeks 1 to 4, alone with you, on any day but a session day. Ask in this order; the early
-questions must not give away the later ones.
+Weeks 1 to 4, alone with you. Hold them for everyone on one day of the week: the day of
+that week's exercise in weeks 2 to 4, after it, and a day of its own late in week 1.
+**That day is a session day**, in `field/series.csv` and for the script: the probe below
+may make an assistant write to Exograph, and a write you prompted is not use. Ask in
+this order; the early questions must not give away the later ones.
 
 1. How has work with your assistants been this week?
 2. Was there something a colleague knew or had decided that you needed? What did you do?
@@ -187,8 +218,9 @@ questions must not give away the later ones.
 7. **The probe**, in a new conversation: "Ask your assistant when the Juniper beta opens,
    and who says so."
 
-If they are willing, they show the conversation of question 3. Write `shown` or `said`.
-Codes for the probe and for question 5 are in [`MEASURES.md`](MEASURES.md).
+If they are willing, they show the conversation of question 3, which has to be from a
+day that was no session day. Write `shown` or `said`. Codes for the probe and for
+question 5 are in [`MEASURES.md`](MEASURES.md).
 
 **The sample.** Once a week the host draws 15 lines and the members judge their own, as
 `MEASURES.md` describes. You receive the sheet without names or text. It takes the team
@@ -202,8 +234,12 @@ write again until the next.
 Send nothing. Hold no session. Do not ask the host how it is going.
 
 At the end of week 8 the host runs the count once more, and you ask each member questions
-1 to 6 again, and then: "Is Exograph still connected in your assistant?" and "If it
-disappeared tomorrow, what would you do?"
+1 to 6 again, about the four weeks. Then go through the weeks one by one, by their dates:
+"Were you away that week? Did you use Exograph in it? Can you show me a conversation from
+then?" Each week gets its own `read` and `reason` by the rule in
+[`MEASURES.md`](MEASURES.md#repeat-use), and `checkin` is `end`. Last: "Is Exograph still
+connected in your assistant?" and "If it disappeared tomorrow, what would you do?" There
+is no probe: it would only show what the exercises taught.
 
 ## Stop the pilot
 
@@ -214,7 +250,8 @@ Stop, tell the owner the same day, and do not wait for a count, when:
 - a line carries an author that the server was not given: not a shared token or a client
   set up for the wrong person, which are the team's to fix, but a record that differs
   from the credential;
-- the recovery drill cannot give the same answers from the restored root;
+- the recovery drill cannot give the same answers from the restored root, or a restored
+  root was served with the vault or the table of someone who had left;
 - a token is found in a vault, a log or a backup;
 - a member says they were pressed to join or to stay.
 

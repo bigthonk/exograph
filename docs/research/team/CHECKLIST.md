@@ -1,8 +1,18 @@
-# Checklist: before the first session
+# Checklist: before the first session, and at it
 
-Four parts: the hosted server, consent, the limits the team is told, and recovery. Every
-box is ticked, with a name and a date, before anyone is given a credential. A box that
-cannot be ticked stops the pilot; it is not skipped.
+Four parts: the hosted server, consent, the limits the team is told, and recovery.
+
+Boxes are ticked at two moments, each with a name and a date.
+
+- A box with no mark is ticked **before anyone is given a credential**. Where it needs a
+  write or a client, the host does it on a *scratch root*: a second root on the same
+  machine and build, with invented names and the host's own credential, deleted before
+  kick-off. Nothing is written to the team's root before the team is there.
+- A box marked **K** needs the member and is ticked **at kick-off**, for each member as
+  they are given their credential, and again for anyone who joins later.
+
+A box that cannot be ticked stops the pilot, or for a **K** box keeps that member out
+until it can be. It is not skipped.
 
 The last column says whether the [rehearsal](rehearsal/README.md) carried the step out.
 "Yes" means a script did it on one machine with invented people. It does not mean it will
@@ -24,7 +34,7 @@ rules are in [contract 7.4 and 7.7](../../CONTRACT.md#74-credentials-and-transpo
 | ☐ | The machine belongs to the team or its employer, and the employer allows the pilot on it | Ask, in writing | No |
 | ☐ | The server has a user account of its own. Only the host can log in as it or become root | `id`, and the list of people with `sudo` | No |
 | ☐ | The root is closed to other accounts | `umask 077; mkdir "$ROOT"`, then `stat -c %a "$ROOT"` says `700` | The modes of `credentials/`, yes |
-| ☐ | The clock is right, in UTC | `date -u`. Dates on lines, expiry and the weekly counts depend on it | No |
+| ☐ | The clock is right, and the host knows the machine's time zone | `date; date -u`. The date on a line is the server's local date; the write log, expiry and the weekly counts are in UTC | No |
 | ☐ | There is room | `df -h "$ROOT"`. A vault grows by its notes and its git history | No |
 | ☐ | The server comes back after a restart of the machine, and is stopped with SIGTERM | The service manager's unit. `kill -9` is for emergencies: see part 4 | SIGTERM and a kill, yes. A service manager, no |
 
@@ -61,28 +71,29 @@ exograph credential list  --root "$ROOT"
 
 | | Check | How | Rehearsed |
 |---|---|---|---|
-| ☐ | One credential for each client of each member, issued on the host | The command above. It prints the token once; the root keeps only its SHA-256 | Yes |
-| ☐ | Each token reaches its member alone, over a channel only they read, and is never pasted into a chat, an issue or a note | Agree the channel first | No |
-| ☐ | Every credential expires after the pilot | `--expires 70d`; `credential list` shows `expires` | The flag, by hand |
-| ☐ | Nobody shares a token, and each member has been told why | A line written with a colleague's token carries the colleague's name, and nothing on disk shows it | Yes |
-| ☐ | `credentials/` is mode 700 and its files 600 | `stat -c '%a %n' "$ROOT/credentials" "$ROOT"/credentials/*` | Yes |
+| ☐ | The channel by which each token reaches its member is agreed: one only that member reads, never a chat, an issue or a note | Agree it with the team's administrator | No |
+| K | One credential for each client of the member, issued on the host | The command above. It prints the token once; the root keeps only its SHA-256 | Yes |
+| K | The token reached the member alone, over the agreed channel | The member says so | No |
+| K | The credential expires after the pilot | `--expires 70d`; `credential list` shows `expires` | The flag, by hand |
+| K | The member has been told not to share a token, and why | A line written with a colleague's token carries the colleague's name, and nothing on disk shows it | Yes |
+| ☐ | `credentials/` is mode 700 and its files 600 | `stat -c '%a %n' "$ROOT/credentials" "$ROOT"/credentials/*`, on the scratch root and again after kick-off | Yes |
 
 ### The server and the network
 
 ```sh
-exograph serve --root "$ROOT" --http 127.0.0.1:4750
+exograph serve --root "$ROOT" --http 127.0.0.1:4750      # without --ui: the web UI is no part of the pilot
 ```
 
 | | Check | How | Rehearsed |
 |---|---|---|---|
 | ☐ | The server listens on a loopback address | Its first line on standard error names the address | Yes |
-| ☐ | Members reach it without the token crossing a network in the clear. Either each member forwards the port over SSH (`ssh -N -L 4750:127.0.0.1:4750 <host>`), or a proxy in front terminates TLS and the server is started with `--allowed-host <name>` | The server speaks no TLS. `--allow-remote` is needed only when the proxy is on another machine | No |
+| ☐ | Members reach it without the token crossing a network in the clear. Either each member forwards the port over SSH (`ssh -N -L 4750:127.0.0.1:4750 <host>`), or a proxy **on the server's own machine** terminates TLS, forwards to the loopback address, and the server is started with `--allowed-host <name>` | The server speaks no TLS. A proxy on another machine would send the token in the clear between the two: not in this pilot, so `--allow-remote` is never needed | No |
 | ☐ | A proxy, if there is one, does not log the `Authorization` header | Its config, and one request read back from its log | No |
 | ☐ | No token: refused | `curl -s -o /dev/null -w '%{http_code}\n' -X POST http://127.0.0.1:4750/mcp` prints `401` | Yes |
 | ☐ | Another `Host`: refused | The same with `-H "Authorization: Bearer $TOKEN" -H 'Host: memory.example'` prints `403` | Yes |
-| ☐ | Each member's client connects, and `status` names their own chain with `identity_trust: credential` | Each member asks their assistant for Exograph's status, and reads the chain out | The answer, yes. A real client, no |
-| ☐ | Each client and version in use has made one write and one read through the server before kick-off | The host tries each kind of client the team uses | No |
-| ☐ | Vaults are committed | Within `commit_seconds` of a first write, `git -C "$ROOT/vaults/team/<team>" log -1` shows `exograph: 1 write` with an `Exograph-Write:` line. `status` has no `vault.failed_commits` | Yes |
+| ☐ | Each kind and version of client the team uses has made one write and one read through a hosted server | The host, on the scratch root, with a credential of their own | No |
+| ☐ | Vaults are committed | On the scratch root: soon after a first write, `git -C "$ROOT/vaults/<vault>" log -1` shows `exograph: 1 write` with an `Exograph-Write:` line, and `status` has no `vault.failed_commits`. The server commits every `commit_seconds` | Yes: within 30 s at `commit_seconds = 1`. The interval itself was not timed |
+| K | The member's client connects, and `status` names their own chain with `identity_trust: credential` | The member asks their assistant for Exograph's status, and reads the chain out | The answer, yes. A real client, no |
 
 ## 2. Consent
 
@@ -95,38 +106,48 @@ checked against the law where the team works.
 | ☐ | The employer agrees in writing to the pilot, to what may go in the memory, and to the host machine |
 | ☐ | Each member got the form at least two working days before kick-off, from the supervisor and not from their lead, and returned it to the supervisor alone |
 | ☐ | At least three members joined. Who declined is known to the supervisor only |
-| ☐ | Each member has been told, in words and on the form, the four things people most often assume wrongly: the host can read private vaults; what is shared with the team stays after you leave; nothing can be erased; your assistant sends what it reads to the company that runs it |
+| ☐ | Each member has been told, in words and on the form, the five things people most often assume wrongly: the host can read private vaults; the host can read, for a day, what an assistant searched for; what is shared with the team stays after you leave; nothing can be erased; your assistant sends what it reads to the company that runs it |
 | ☐ | Each member knows how to leave, and that leaving needs no reason (part 4, "A member leaves") |
 | ☐ | Recording, if any, was agreed by everyone in the session, on their own forms |
-| ☐ | The sheets, the list that links names to codes, and any recordings each have a place, a list of people who can open it, and a date of deletion |
+| ☐ | The sheets, the list that links names to codes, and any recordings each have a place, a list of people who can open it, and a date of deletion. The list of codes is held by the supervisor and the host, and nobody else |
 | ☐ | No personal information about anyone, member or not, is to be written to the memory, and the team has been told so |
 
 ## 3. Limits the team is told
 
-Say these at kick-off, before anyone relies on the memory. They are how Exograph works
-today, not faults of the pilot.
+Every box here is a **K** box. Say these at kick-off, before the tokens are handed out.
+They are how Exograph works today, not faults of the pilot.
 
 | | The limit | Where it is written, or how it was seen |
 |---|---|---|
-| ☐ | Hosted mode is a preview. This team is the first to use it | `README.md` of the repository |
-| ☐ | The host, and anyone who is root on the machine, can read every vault, private ones included. The access rules bind the server's answers, not the files | Contract 7.2 |
-| ☐ | A vault is the only boundary. There is no read-only member and no note that only some of the team can see: what only some may read goes in a narrower vault | Contract 7.3 |
-| ☐ | A write with no vault named goes to your own vault. Sharing is naming the team's vault, on purpose | Contract 7.3; rehearsed |
-| ☐ | Nothing is erased. A line can be replaced by a newer one, and both stay readable, in the files and in git | Contract 7.7; [`forgetting-a-memory.md`](../../proposals/forgetting-a-memory.md) |
-| ☐ | What you share stays when you leave, under your name. Your private vault can be handed to you and removed from the host; copies in backups last until those are deleted | Rehearsed |
-| ☐ | Code of an indexed repository is shown to every caller | [`GUIDE.md`](../../GUIDE.md#teams-and-access-by-hand) |
-| ☐ | Editing a note's file by hand is not supported. A line typed in has no author, and is given to whoever created the note | `GUIDE.md`; rehearsed |
-| ☐ | Looking something up leaves no record. Only writes are logged, with what the session had been shown before | Contract 5.2 |
-| ☐ | A session with no request for five minutes ends, and the client has to open a new one. One credential, with those exchanged from it, may hold 32 sessions, and the server 128 | Contract 7.4 |
-| ☐ | After ten wrong tokens for one credential within a minute from one address, every wrong token from that address is answered `429` until the minute is over. A right token still gets in | Contract 7.4 |
-| ☐ | Adding or removing a person or an agent takes effect at the next request, without a restart. A change to `[hosted]` needs one | Contract 7.4; rehearsed for a person |
-| ☐ | Vaults are not pushed anywhere by the server. The backup is the host's copy | Contract 7.7 |
-| ☐ | Your assistant decides when to call Exograph. A right answer may come from its own memory instead | [First-use rehearsal](../first-use/REHEARSAL.md) |
+| K | Hosted mode is a preview. This team is the first to use it | `README.md` of the repository |
+| K | The host, and anyone who is root on the machine, can read every vault, private ones included. The access rules bind the server's answers, not the files | Contract 7.2 |
+| K | A vault is the only boundary. There is no read-only member and no note that only some of the team can see: what only some may read goes in a narrower vault | Contract 7.3 |
+| K | A write with no vault named goes to your own vault. Sharing is naming the team's vault, on purpose | Contract 7.3; rehearsed |
+| K | Nothing is erased. A line can be replaced by a newer one, and both stay readable, in the files and in git | Contract 7.7; [`forgetting-a-memory.md`](../../proposals/forgetting-a-memory.md) |
+| K | What you share stays when you leave, under your name. Your private vault can be handed to you and removed from the host; copies in backups last until those are deleted | Rehearsed |
+| K | Code of an indexed repository is shown to every caller | [`GUIDE.md`](../../GUIDE.md#teams-and-access-by-hand) |
+| K | Editing a note's file by hand is not supported. A line typed in has no author, and is given to whoever created the note | `GUIDE.md`; rehearsed |
+| K | Looking something up writes nothing to a vault: only writes are logged there, with the notes the session had been served before. The server does keep its recent tool calls for a day, 5,000 at most, in a file under `index/`: who called which tool, and the words of a search cut to 200 characters, never a note's text. The host can read that file. The pilot does not use it | Contract 5.2 and 7.8 row 100; rehearsed |
+| K | A session with no request for five minutes ends, and the client opens a new one. One credential, with those exchanged from it, may hold 32 sessions, and the server 128, fewer on a machine with few file descriptors; past that a new session is answered `429` or `503` | Contract 7.4 |
+| K | After ten wrong tokens for one credential within a minute from one address, every wrong token from that address is answered `429` until the minute is over. A right token still gets in | Contract 7.4 |
+| K | Adding or removing a person or an agent takes effect at the next request, without a restart. A change to `[hosted]` needs one | Contract 7.4; rehearsed for a person |
+| K | Vaults are not pushed anywhere by the server. The backup is the host's copy | Contract 7.7 |
+| K | Your assistant decides when to call Exograph. A right answer may come from its own memory instead | [First-use rehearsal](../first-use/REHEARSAL.md) |
 
 ## 4. Recovery
 
 Each row is a way the pilot can go wrong, what the host does, and what is lost. The first
-block is done once before kick-off, on the team's machine, and again as the week-4 drill.
+block is done once before kick-off, on the scratch root on the team's machine, and again
+on the team's root as the week-4 drill.
+
+### The record of removals
+
+A backup is older than the root. Restoring one brings back whatever left the root since
+it was made: the config table of a member who left, and their private vault if it was
+removed. So the host keeps a short record **outside the root and outside every backup**,
+with a line for each removal: the day, the `[people]` and `[agents]` tables taken out of
+the config, and the vaults taken off the host. After any restore, and before a server is
+started on it, every line newer than the backup is done again.
 
 ### A restore that worked, before anyone relies on it
 
@@ -141,16 +162,19 @@ block is done once before kick-off, on the team's machine, and again as the week
      [ ! -d "$ROOT/mirrors" ] || cp -a "$ROOT/mirrors" "$BACKUP/" )
    ```
 
-3. Restore into a **new** folder, on another machine if there is one, and index it.
+3. Restore into a **new** folder, on another machine if there is one.
    `mkdir` fails if the folder exists: never restore over anything.
 
    ```sh
    ( set -eu; umask 077; mkdir "$DEST"
-     cp -a "$BACKUP/." "$DEST/"
-     exograph sync --root "$DEST" --no-fetch )
+     cp -a "$BACKUP/." "$DEST/" )
    ```
 
-4. Compare. The vaults are the same files, which this shows without printing any of
+4. Do again every removal the record holds that is newer than the backup: take those
+   tables out of `$DEST/exograph.toml` and delete those vaults under `$DEST/vaults`.
+   In a drill on a backup just made there is none. Then index:
+   `exograph sync --root "$DEST" --no-fetch`.
+5. Compare. The vaults are the same files, which this shows without printing any of
    them, and for a note the host may read the same call on both roots gives the same
    answer, authors and write ids included:
 
@@ -160,33 +184,34 @@ block is done once before kick-off, on the team's machine, and again as the week
    exograph call --root "$DEST" --as person:<host> read '{"vault":"team/<team>","note":"<note>","verbosity":"detailed"}'
    ```
 
-5. Start a server on the restored root, on another port. An old token is refused there
+6. Start a server on the restored root, on another port. An old token is refused there
    with `401`: the backup holds no credentials. Issue one new credential and read a note
    with it.
-6. Write down the date, how long it took, and how old the backup was. That is the *last
+7. Write down the date, how long it took, and how old the backup was. That is the *last
    verified recovery*. A backup that was made and never restored is not one.
 
 | | Check | Rehearsed |
 |---|---|---|
-| ☐ | Steps 1 to 6 were done on the team's machine, and the date is written down | Yes, on one machine |
+| ☐ | Steps 1 to 7 were done on the team's machine, and the date is written down | Yes, on one machine. The script compared every file with its mode, each vault's `.git` included, and timed itself: about a second for a dozen notes, which says nothing of a team's root |
 | ☐ | The backup holds no token and no `credentials/` | Yes |
 | ☐ | The backup is kept like the most private vault: it holds every member's private notes | No |
 | ☐ | Backups are made on a schedule the team was told, and deleted on the date in the consent form | No |
 | ☐ | The backup copies the folders. It is not a `git clone` or a push of each vault | Yes: a clone lost the last write |
+| ☐ | The record of removals exists, outside the root and the backups, and the host knows that step 4 comes before any server is started on a restore | A vault removed after the backup, yes: the restore had it again until the removal was repeated. A config table, no |
 
 ### When something goes wrong
 
 | What happened | What the host does | What is lost | Rehearsed |
 |---|---|---|---|
 | The server was killed, or the machine lost power | Start it again. It commits what the kill left uncommitted, at its first tick | Nothing that was answered as written. The lines are in the files; only their commit was pending | Yes |
-| The machine is gone | Restore the newest backup as above, issue every credential again, give members their new tokens | Every write since that backup. Every token | Yes |
+| The machine is gone | Restore the newest backup as above, **step 4 included**, then issue every credential again and give members their new tokens | Every write since that backup. Every token | Yes |
 | A token leaked, or may have | `exograph credential revoke --root "$ROOT" <id>`, then issue a new one. Lines written with the old one keep their author. Each write-log entry names the reference of its credential (`ref` in `credential list`), so the host can count what was written with it, and the member says which of those were theirs | Nothing | The revoking, yes |
-| **A member leaves**, or withdraws | Remove their `[people.<name>]` table and their agents, **and** revoke every credential of theirs (`credential list` shows the chains). Both: see below. On request, with the server stopped, give them `vaults/person/<name>`, and the vault of any agent only they owned, and remove those from the host | Their access, at their next request. Nothing they shared | Yes |
+| **A member leaves**, or withdraws | Remove their `[people.<name>]` table and their agents, **and** revoke every credential of theirs (`credential list` shows the chains). Both: see below. On request: run the count first and give the supervisor that member's rows ([`MEASURES.md`](MEASURES.md#when-a-member-leaves)); then, with the server stopped, give them `vaults/person/<name>`, and the vault of any agent only they owned, and remove those from the host. Write every removal in the record | Their access, at their next request. Nothing they shared | Yes |
 | Someone was removed by mistake | Put their table back and issue new credentials. Their vault was never touched | Nothing | Yes, as the name returning |
 | A wrong line was shared | Its author, or anyone in the team, writes a line that replaces it by its line id. Both stay | The wrong line cannot be removed | The replacing, yes |
 | A note was edited by hand | Leave the file as it is, tell the team, and write the correction through the server. The weekly census counts such lines | The typed line has no author | Yes |
 | `status` shows `vault.failed_commits` | Read the server's standard error for git's message; check disk space and the vault's `.git`. The server tries again at each tick | Nothing while the files are intact | No |
-| Answers look stale or wrong after a crash | Stop the server, move `index/` away, `exograph sync --root "$ROOT" --no-fetch`, start it. The index is rebuilt from the vaults | Nothing: the index is derived | The rebuild, yes |
+| Answers look stale or wrong after a crash | Stop the server, move `index/` away, `exograph sync --root "$ROOT" --no-fetch`, start it. The index is rebuilt from the vaults | Nothing of the vaults: the index is derived. The record of recent calls goes with it | The rebuild, yes |
 | A personal agent whose owner left is refused | An agent with no team is suspended until the config gives it an owner; one with a team passes to that team (contract 7.1). Give it an owner, or remove it | Nothing; a suspended agent's vault is sealed meanwhile | The refusal, yes |
 
 **Removing a person is not enough.** `credential list` goes on showing the credentials of
@@ -197,15 +222,16 @@ give a departed member's name to anyone else.
 
 **Stop the pilot and tell the owner** when a member read something outside their reach,
 a write that was answered as written is missing, a restore cannot give the same answers,
-a token is found in a vault, a log or a backup, or a line carries an author the server
-was not given. One case is enough.
+a restore was served before its removals were done again, a token is found in a vault, a
+log or a backup, or a line carries an author the server was not given. One case is
+enough.
 
 ## Signed off
 
 | Part | By | Date |
 |---|---|---|
-| 1. Hosted readiness | | |
+| 1. Hosted readiness, the boxes with no mark | | |
 | 2. Consent | | |
-| 3. Limits told to the team | | |
 | 4. Recovery: last verified recovery, and how long it took | | |
 | The owner's approval to start | | |
+| 1 and 3, the **K** boxes, for every member at kick-off | | |

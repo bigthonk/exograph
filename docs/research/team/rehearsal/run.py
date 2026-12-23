@@ -10,7 +10,8 @@ library, git and an Exograph binary; no network, no model, no key.
 
 **A run of this is a rehearsal, never a result.** No person takes part. It shows that
 the steps of the kit can be carried out and what the server does at each; it says
-nothing about whether a team would keep using Exograph. ../REHEARSAL.md records a run.
+nothing about whether a team would keep using Exograph. README.md, beside this file,
+records a run.
 
 The people: Mina leads the team `harbour` and leaves; Tomas stays; Priya joins; Ivo is
 in the organisation and not in the team. Everything they write is made up here.
@@ -22,6 +23,7 @@ import hashlib
 import http.client
 import json
 import os
+import re
 import shutil
 import signal
 import stat
@@ -36,6 +38,7 @@ import measure  # noqa: E402  (the pilot's counting script, beside this folder)
 
 RELEASE, FREEZE = "decisions/release.md", "decisions/freeze.md"
 TEAM = "team/harbour"
+COMMIT_WITHIN = 30      # seconds a hosted commit may take here, at `commit_seconds = 1`
 NINTH = "The Juniper beta opens on Tuesday 9 March 2027"
 ELEVENTH = "The Juniper beta opens on Thursday 11 March 2027"
 
@@ -125,23 +128,30 @@ class Host:
 class Server:
     """One `exograph serve --http` on a loopback port the system picks."""
 
-    def __init__(self, host):
+    def __init__(self, host, command=None, patience=60):
         self.said = []
         self.proc = subprocess.Popen(
-            [host.binary, "serve", "--root", host.root, "--http", "127.0.0.1:0"],
+            command or [host.binary, "serve", "--root", host.root, "--http", "127.0.0.1:0"],
             stderr=subprocess.PIPE, encoding="utf-8", errors="replace")
-        # A server that never names its address is stopped, which ends the loop below.
-        timer = threading.Timer(60, self.proc.kill)
+        # A server that never names its address is killed, which ends the loop below. One
+        # that closes its standard error and stays is killed after the loop. Either way
+        # no process is left behind, and none is waited for without a limit.
+        timer = threading.Timer(patience, self.proc.kill)
         timer.start()
         self.address = None
-        for line in self.proc.stderr:
-            self.said.append(line)
-            if " over HTTP at http://" in line:
-                self.address = line.split(" over HTTP at http://")[1].split("/")[0]
-                break
-        timer.cancel()
+        try:
+            for line in self.proc.stderr:
+                self.said.append(line)
+                if " over HTTP at http://" in line:
+                    self.address = line.split(" over HTTP at http://")[1].split("/")[0]
+                    break
+        finally:
+            timer.cancel()
+            if self.address is None:
+                self.proc.kill()
+                self.proc.wait(timeout=30)
+                self.proc.stderr.close()
         if self.address is None:
-            self.proc.wait()
             raise Failed("the server named no address: " + "".join(self.said)[-800:])
         # Keep reading, so that the server never waits on a full pipe.
         self.reader = threading.Thread(target=lambda: self.said.extend(self.proc.stderr),
@@ -243,20 +253,25 @@ def refusal(action):
     return None
 
 
-def tree(folder, skip=()):
-    """Every file under a folder with its bytes' SHA-256, leaving out the named top-level
-    entries and any `.git`: what a copy has to reproduce."""
+def tree(folder, skip=(), git=True):
+    """Every file under a folder with its mode and its bytes' SHA-256, leaving out the
+    named top-level entries: what a copy has to reproduce. Each vault's `.git` is part
+    of it, unless `git` is false: a running server commits on its own."""
     found = {}
     for parent, folders, files in os.walk(folder):
         relative = os.path.relpath(parent, folder)
-        folders[:] = sorted(name for name in folders if name != ".git"
+        folders[:] = sorted(name for name in folders if (git or name != ".git")
                             and not (relative == "." and name in skip))
         for name in files:
             if relative == "." and name in skip:
                 continue
             path = os.path.join(parent, name)
+            if os.path.islink(path):
+                found[os.path.relpath(path, folder)] = ("link", os.readlink(path))
+                continue
             with open(path, "rb") as file:
-                found[os.path.relpath(path, folder)] = hashlib.sha256(file.read()).hexdigest()
+                found[os.path.relpath(path, folder)] = (
+                    stat.S_IMODE(os.stat(path).st_mode), hashlib.sha256(file.read()).hexdigest())
     return found
 
 
@@ -268,16 +283,34 @@ def git(vault_dir, *args):
     return done.stdout
 
 
-def committed_writes(vault_dir):
-    """The write ids the vault's commits name, one `Exograph-Write:` trailer each."""
+def commits(vault_dir):
+    """The vault's commits, newest first: (subject, the write ids of its `Exograph-Write:`
+    trailers)."""
     if not os.path.isdir(os.path.join(vault_dir, ".git")):
         return []
-    done = subprocess.run(["git", "-C", vault_dir, "log", "--format=%an <%ae>%n%B"],
+    done = subprocess.run(["git", "-C", vault_dir, "log", "-z", "--format=%s%n%b"],
                           capture_output=True, encoding="utf-8", errors="replace", timeout=60)
     if done.returncode != 0:      # a vault with no commit yet
         return []
-    return [line.split(": ", 1)[1].strip() for line in done.stdout.splitlines()
-            if line.startswith("Exograph-Write: ")]
+    found = []
+    for message in filter(None, (part.strip("\n") for part in done.stdout.split("\0"))):
+        lines = message.splitlines()
+        found.append((lines[0], [line.split(": ", 1)[1].strip() for line in lines[1:]
+                                 if line.startswith("Exograph-Write: ")]))
+    return found
+
+
+def committed_writes(vault_dir):
+    """The write ids the vault's commits name, one `Exograph-Write:` trailer each."""
+    return [write for _, writes in commits(vault_dir) for write in writes]
+
+
+def hosted_commits(vault_dir, what):
+    """Every commit of the vault is one the hosted server made as contract 7.7 says: its
+    subject counts the writes its trailers name."""
+    for subject, writes in commits(vault_dir):
+        expect(subject, f"exograph: {len(writes)} write" + ("s" if len(writes) != 1 else ""),
+               f"the subject of a commit of {what}")
 
 
 def back_up(root, backup):
@@ -302,12 +335,16 @@ def restore(backup, destination):
 
 
 def holds(folder, needles):
-    """Which of the byte strings occur in any file under the folder, `.git` included."""
+    """Which of the byte strings occur in any file under the folder, `.git` included. A
+    file that a running server takes away while this reads is passed over."""
     found = set()
     for parent, _, files in os.walk(folder):
         for name in files:
-            with open(os.path.join(parent, name), "rb") as file:
-                data = file.read()
+            try:
+                with open(os.path.join(parent, name), "rb") as file:
+                    data = file.read()
+            except FileNotFoundError:
+                continue
             found |= {needle for needle in needles if needle.encode() in data}
     return found
 
@@ -327,6 +364,8 @@ class Rehearsal:
         self.log = []           # (stage, what was checked), in order
         self.stage = None
         self.seen = {}          # things one stage keeps for a later one
+        self.removals = []      # the host's record of what left the root, kept outside it
+        self.timings = {}       # what the run timed, for the report: never a field result
 
     def checked(self, what):
         self.log.append((self.stage, what))
@@ -334,6 +373,14 @@ class Rehearsal:
     def serve(self, host):
         self.servers.append(Server(host))
         return self.servers[-1]
+
+    def reconcile(self, host):
+        """After a restore, before a server starts: what the host's record says left the
+        root since the backup was made leaves it again."""
+        for vault in self.removals:
+            folder = os.path.join(host.root, "vaults", *vault.split("/"))
+            if os.path.isdir(folder):
+                shutil.rmtree(folder)
 
     def close(self):
         """Stop whatever a failed step left running."""
@@ -434,7 +481,18 @@ class Rehearsal:
                ("agent:mina-assistant", ["person:mina", "agent:mina-assistant"],
                 {"agent:mina-assistant": "person:mina"}, "credential"),
                "the author of the team's first decision")
+        written = time.monotonic()
+        team = os.path.join(host.root, "vaults", "team", "harbour")
+        eventually(lambda: first["write_id"] in committed_writes(team),
+                   "a commit of the team's first write", COMMIT_WITHIN)
+        self.timings["first_commit_seconds"] = round(time.monotonic() - written, 1)
+        hosted_commits(team, "the team's vault")
         mina = Client(server, self.keys["mina"])
+        expect("failed_commits" in mina.call("status", {})["vault"], False,
+               "`vault.failed_commits` in `status`")
+        self.checked(f"the first write is committed within {COMMIT_WITHIN} s at "
+                     "`commit_seconds = 1`, under the subject `exograph: <n> write(s)`, "
+                     "and `status` reports no failed commit")
         private = self.write(mina, "person:mina", "notes/handover.md",
                              "Ask Tomas about the staging freeze", title="Handover")
         expect(private["vault"], "person/mina", "where a write with no vault goes")
@@ -456,6 +514,19 @@ class Rehearsal:
         expect(self.lines_of(ivo, TEAM, RELEASE), "not_found", "an outsider reading by path")
         self.checked("someone in the organisation but not the team finds nothing, and is "
                      "told `not_found`")
+
+        # Ivo never writes, so no write log names him. His search is on the host's disk
+        # all the same: the server keeps recent tool calls for its live view (7.8 row 100).
+        words = "where is the harbour wifi password"
+        ivo.call("search", {"query": words})
+        index = os.path.join(host.root, "index")
+        eventually(lambda: holds(index, [words]), "the words of a search under index/")
+        expect(holds(os.path.join(host.root, "vaults"), [words]), set(),
+               "the words of a search in any vault")
+        expect(holds(index, [NINTH]), set(), "the text of a note in the record of calls")
+        self.checked("a search that wrote nothing is in no vault and no write log, but its "
+                     "words are in the server's record of recent calls under `index/`, "
+                     "which the host can read")
 
         # Priya is not a member yet: there is nothing to issue a credential for.
         expect(host.issue("person:priya", check=False), None,
@@ -552,7 +623,7 @@ class Rehearsal:
         mina = Client(server, self.keys["mina"])           # a session open when she leaves
         shared_before = {RELEASE: self.lines_of(tomas, TEAM, RELEASE, count=3),
                          FREEZE: self.lines_of(tomas, TEAM, FREEZE, count=2)}
-        files_before = tree(os.path.join(host.root, "vaults"))
+        files_before = tree(os.path.join(host.root, "vaults"), git=False)
 
         del self.people["mina"]
         host.configure(self.people, self.agents)          # the server is not restarted
@@ -566,7 +637,8 @@ class Rehearsal:
 
         expect({note: self.lines_of(tomas, TEAM, note) for note in (RELEASE, FREEZE)},
                shared_before, "the team's notes after Mina left")
-        expect(tree(os.path.join(host.root, "vaults")), files_before, "the vaults' files")
+        expect(tree(os.path.join(host.root, "vaults"), git=False), files_before,
+               "the vaults' files")
         for reader in (tomas, priya):
             expect(self.lines_of(reader, "person/mina", "notes/handover.md"), "not_found",
                    "a colleague reading the private note of someone who left")
@@ -634,19 +706,25 @@ class Rehearsal:
                    sorted(write["id"] for write in self.writes if write["vault"] == vault),
                    f"the writes the commits of {vault} name")
             expect(git(folder, "status", "--porcelain"), "", f"uncommitted files in {vault}")
+            hosted_commits(folder, vault)
         self.checked("after SIGTERM every write is in a commit of its vault, named once by "
                      "an `Exograph-Write:` trailer, and nothing is left uncommitted")
 
         host.sync()
         self.seen["use before"] = measure.use(host.root, self.start, 1)
+        # Last week's backup, made while her private vault was still on the host.
+        early = os.path.join(self.work, "backup-early")
+        back_up(host.root, early)
 
         # Mina asks for her private notes and for their removal from the host.
         told = self.answers(host)
         export = os.path.join(self.work, "export-mina")
         os.mkdir(export, 0o700)
         shutil.move(os.path.join(vaults, "person", "mina"), export)
+        self.removals.append("person/mina")       # the host writes it down, outside the root
         host.sync()
         expect(self.answers(host), told, "what the others are told once her vault is gone")
+        self.seen["told at the stop"] = told
         expect(os.path.isfile(os.path.join(export, "mina", "notes", "handover.md")), True,
                "her note in the copy she is given")
         self.checked("with the server stopped, her private vault can be handed to her and "
@@ -670,6 +748,7 @@ class Rehearsal:
         # The backup: the config and the vaults, whole. Then the original is gone.
         backup, clone = os.path.join(self.work, "backup"), os.path.join(self.work, "clone")
         back_up(host.root, backup)
+        backed_up = time.monotonic()
         expect(sorted(os.listdir(backup)), ["exograph.toml", "vaults"], "what the backup holds")
         secrets = [key["token"] for key in self.keys.values()]
         for name in os.listdir(os.path.join(host.root, "credentials")):
@@ -682,6 +761,7 @@ class Rehearsal:
                    "the uncommitted line in a `git clone` of the vault")
         files = tree(host.root, skip=("credentials", "index", ".lock"))
         shutil.rmtree(host.root)
+        lost = time.monotonic()
         self.checked("a kill leaves the last write in the files but in no commit: a copy of "
                      "the working trees keeps it, a `git clone` of the vault does not")
 
@@ -689,12 +769,34 @@ class Rehearsal:
         restored = Host(host.binary, os.path.join(self.work, "restored"))
         restore(backup, restored.root)
         expect(tree(restored.root), files, "the files of the restored root")
+        self.reconcile(restored)
         restored.sync()
         expect(tree(restored.root, skip=("index", ".lock")), files,
                "the files of the restored root once it is indexed")
         expect(self.answers(restored), told, "what each caller is told from the restored root")
-        self.checked("restored into an empty destination and indexed again, the root gives "
-                     "each caller the same answers: text, authors, write ids, and refusals")
+        self.timings["recovery_seconds"] = round(time.monotonic() - lost, 1)
+        self.timings["backup_age_seconds"] = round(lost - backed_up, 1)
+        self.checked("restored into an empty destination and indexed again, the root has the "
+                     "same files, modes and git history, and gives each caller the same "
+                     "answers: text, authors, write ids, and refusals. The time it took and "
+                     "the age of the backup are in the report")
+
+        # An older backup brings back what left the host since: the removal is done again.
+        older = Host(host.binary, os.path.join(self.work, "restored-early"))
+        restore(early, older.root)
+        gone = os.path.join(older.root, "vaults", "person", "mina")
+        expect(os.path.isdir(gone), True,
+               "the private vault of someone who left, in a restore of an older backup")
+        self.reconcile(older)
+        older.sync()
+        expect(os.path.isdir(gone), False, "her private vault once the removal is done again")
+        expect(self.answers(older), self.seen["told at the stop"],
+               "what each caller is told from the older backup, once reconciled")
+        expect(holds(older.root, ["Ask Tomas about the staging freeze"]), set(),
+               "a line of her private vault anywhere in the reconciled root")
+        self.checked("a restore of a backup made before her vault was removed has the vault "
+                     "again; removing it again from the host's record, before any server "
+                     "starts, leaves none of it and changes nobody else's answers")
 
         # Credentials are not in the backup: the old tokens are dead, and new ones are issued.
         restored.configure(self.people, self.agents, commit_seconds=1)
@@ -706,8 +808,9 @@ class Rehearsal:
                "the last write, read by a member with a new credential")
         restored_team = os.path.join(restored.root, "vaults", "team", "harbour")
         eventually(lambda: last["write_id"] in committed_writes(restored_team),
-                   "the restored server commits the write the kill left pending")
+                   "the restored server commits the write the kill left pending", COMMIT_WITHIN)
         expect(server.stop(), 0, "the exit status of the restored server")
+        hosted_commits(restored_team, "the restored vault")
         expect(sorted(committed_writes(restored_team)),
                sorted(write["id"] for write in self.writes if write["vault"] == TEAM),
                "the writes the restored vault's commits name")
@@ -720,20 +823,25 @@ class Rehearsal:
     def measures(self):
         self.stage = "measures"
         root = self.host.root
-        row = lambda who, writes, shared, reads: {  # noqa: E731
+        row = lambda who, writes, shared, notes: {  # noqa: E731
             "who": who, "week": 1, "writes": writes, "shared_writes": shared,
-            "colleague_reads": reads}
+            "colleague_notes": notes}
 
         def counts(result):
             for found in result["rows"]:
                 expect(found.pop("write_days") in (1, 2), True, "days with a write")
+            expect((result["skipped"]["rejected_authors"], result["skipped"]["damaged"],
+                    result["skipped"]["unknown_author"]), (0, 0, 0),
+                   "author records or log lines the script could not take")
+            expect(result["pair_counts"], {"from_week": 1, "people": 3, "distinct": 3,
+                                           "possible": 6}, "the pairs of people")
             return result["rows"], result["pairs"]
 
-        # Priya counts three times: her first session read the team's decision before its
-        # two writes, one of them private, and her replacement of the date read it again.
-        pairs = [{"reader": "person:priya", "author": "person:mina", "writes": 3},
-                 {"reader": "person:tomas", "author": "person:mina", "writes": 1},
-                 {"reader": "person:tomas", "author": "person:priya", "writes": 1}]
+        # Priya counts three times: her first session was served the team's decision before
+        # its two writes, one of them private, and her replacement of the date again.
+        pairs = [{"week": 1, "reader": "person:priya", "author": "person:mina", "writes": 3},
+                 {"week": 1, "reader": "person:tomas", "author": "person:mina", "writes": 1},
+                 {"week": 1, "reader": "person:tomas", "author": "person:priya", "writes": 1}]
         expect(counts(self.seen["use before"]),
                ([row("person:mina", 3, 2, 0), row("person:priya", 5, 4, 3),
                  row("person:tomas", 1, 1, 1)], pairs),
@@ -747,11 +855,22 @@ class Rehearsal:
         asked = measure.use(root, self.start, 1, session_days=days)
         expect((asked["rows"], asked["skipped"]["session_day"]), ([], 9),
                "the counts of use with the days of the run left out")
+        # What goes to the supervisor: codes, and no word of who was served whose note.
+        codes = {"person:mina": "M01", "person:priya": "M02", "person:tomas": "M03",
+                 "person:ivo": "M04", "agent:harbour-bot": "A01"}
+        sent = json.dumps(measure.use(root, self.start, 1, codes))
+        expect([word for word in ("mina", "tomas", "priya", "ivo", "harbour", "pairs\"")
+                if word in sent], [], "names, or who read whom, in the supervisor's counts")
+        # Mina's first count stands: the one taken before her private vault was removed.
+        expect(measure.use(root, self.start, 1, dict(codes, **{"person:mina": "-"}))
+               ["skipped"]["left_out"], 2, "the writes of someone who asked to be left out")
         self.checked("the counting script gives the numbers the rehearsal wrote, on the "
-                     "restored root too; the borrowed token counts for the wrong person")
+                     "restored root too, where a write of the private vault that was "
+                     "removed is gone; the borrowed token counts for the wrong person")
 
         clean = measure.census(root)["counts"]
-        expect((clean["lines"], clean["clean"]), (8, 8), "the census of the shared vaults")
+        expect(clean, dict.fromkeys(clean, 0) | {"lines": 8, "clean": 8},
+               "the census of the shared vaults")
 
         # The team judges a sample. Here the script answers for the people it played.
         rows, total = measure.sample(root, self.start, 1, "rehearsal", 50)
@@ -771,8 +890,8 @@ class Rehearsal:
         expect([word for word in ("mina", "tomas", "priya", "harbour", "Juniper", "decisions")
                 if word in sent], [], "names, paths or text in the supervisor's sheet")
         result = measure.rate([stripped])
-        expect((result["judged"], result["errors"], result["causes"]["shared_token"]),
-               (8, 1, 1), "the judged sample")
+        expect((result["judged"], result["errors"], result["causes"]["shared_token"],
+                result["weeks"][0]["week_lines"]), (8, 1, 1, 8), "the judged sample")
         self.checked("judged against who really wrote each line, the sample has the one "
                      "error the files could not show, and the sheet that leaves the team "
                      "holds no name, path or text")
@@ -782,7 +901,8 @@ class Rehearsal:
         with open(note, "a", encoding="utf-8") as file:
             file.write("- [decision] The beta is postponed to April #stated\n")
         found = measure.census(root)["counts"]
-        expect((found["lines"], found["unstamped"], found["unlogged"]), (9, 1, 1),
+        expect(found, dict.fromkeys(found, 0) | {"lines": 9, "clean": 8, "unstamped": 1,
+                                                 "unlogged": 1},
                "the census after a hand edit")
         self.host.sync()
         typed = self.lines_of("person:tomas", TEAM, RELEASE)[-1]["author"]
@@ -842,7 +962,7 @@ def main(argv=None):
     if args.report:
         with open(args.report, "w", encoding="utf-8") as file:
             json.dump({"kind": "rehearsal", "people": "none: every caller is this script",
-                       "exograph": describe(binary),
+                       "exograph": describe(binary), "timings": rehearsal.timings,
                        "checks": [{"stage": stage, "checked": what} for stage, what in log]},
                       file, indent=2)
             file.write("\n")

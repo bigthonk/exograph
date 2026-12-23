@@ -43,7 +43,7 @@ invented people, and is never copied, added or averaged into anything here.
 | `team_size`, `joined` | People in the team, and how many joined |
 | `kit_commit` | The commit of this kit the supervisor and host worked from |
 | `exograph_build`, `exograph_sha256`, `implementation` | The release or `commit:<id>`, the binary's hash on the host, and `rewrite` or `original` |
-| `start_day`, `session_days` | Day 1 of week 1, and every day with a supervised session, in UTC, separated by spaces |
+| `start_day`, `session_days` | Day 1 of week 1, and every day with a supervised session or the weekly ten minutes, in UTC, separated by spaces |
 | `reach` | `ssh` or `proxy`: how members reached the server |
 | `last_verified_recovery`, `recovery_minutes` | The day a restore last gave the same answers, and how long it took. Empty until one did |
 | `server_running_week8` | `y` or `n` |
@@ -52,10 +52,10 @@ invented people, and is never copied, added or averaged into anything here.
 
 | Column | Holds |
 |---|---|
-| `member` | `M01` and so on, never a name |
+| `member` | `M01` and so on: a capital letter and two or three digits, never a name |
 | `joined_day`, `clients` | The day of their first credential, and the clients they connected, with versions |
 | `in_first_use_study` | `y` if they took part in the first-use study |
-| `left_week`, `left_how` | The week they left, and `withdrew`, `left_team` or `team_stopped`. Empty if they stayed |
+| `left_week`, `left_how` | The week they left, and `withdrew`, `left_team` or `team_stopped`; `withdrew_data` when they also had their answers and counts deleted, and the rest of the row is then empty. Empty if they stayed |
 | `came_back`, `kept` | `y`, `n`, or `-` when too few of the weeks count |
 | `choice`, `choice_reason` | `keep`, `stop` or `not_sure` at the end of week 4, and the reason in a few of their words |
 | `still_connected_week8` | `y` or `n`, as they said at the end |
@@ -64,3 +64,7 @@ invented people, and is never copied, added or averaged into anything here.
 `session_day`, the `member` who held the card (empty for the host's steps), the `step`
 and `result` as in the protocol, the number of `hints`, and for the recovery drill the
 `minutes`.
+
+`census.csv` has the counts of `measure.py census` as they are printed, and
+`attribution.csv` the rows of `measure.py strip`, with `week_lines`, the number of lines
+that week's sample was drawn from.

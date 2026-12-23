@@ -27,7 +27,7 @@ of these. [`CHECKLIST.md`](CHECKLIST.md) has the same list with what to check.
 
 - [ ] The team: which one, who asks them, and with what words
 - [ ] Who hosts the server, on which machine, and who can log in to it
-- [ ] How members reach it: a loopback address through SSH, or a proxy with TLS. Never a public address without one
+- [ ] How members reach it: a loopback address through SSH, or a proxy with TLS on the server's own machine. Never a public address without one
 - [ ] The Exograph build, and that hosted mode, a preview, may be used by people for the first time
 - [ ] The consent form with its blanks filled in, and whether sessions are recorded
 - [ ] What the team may put in the memory: its own work, or invented content only
@@ -56,7 +56,7 @@ Three roles, held by different people where the team's size allows:
 | Role | Does | Sees |
 |---|---|---|
 | Supervisor | Runs the sessions and the weekly questions, keeps the sheets | Counts, codes, and what members show. Never the server, a vault or a token |
-| Host | A member of the team, or its administrator. Runs the server, issues and revokes credentials, makes backups, runs `measure.py` | Everything on the machine: every vault is a folder of text files there, private ones too |
+| Host | A member of the team, or its administrator. Runs the server, issues and revokes credentials, makes backups, keeps the record of removals, runs `measure.py` | Everything on the machine: every vault is a folder of text files there, private ones too, and for a day the words each assistant searched for |
 | Member | Uses Exograph in their own work, and judges their own lines in the weekly sample | Their own vault, the team's, the organisation's, and those of the agents they own |
 
 ## What happens
@@ -67,8 +67,8 @@ Three roles, held by different people where the team's size allows:
 | Week 1, day 1 | Kick-off and the **membership** exercise, 60 minutes | Everyone |
 | Week 2 | The **handoff** exercise, 30 minutes | Three members, supervisor |
 | Week 3 | The **departure** exercise, 30 minutes | A volunteer, the host, a colleague, supervisor |
-| Week 4 | The **recovery** drill, 45 minutes, then each member's private choice | Host, two members, supervisor |
-| Weeks 1 to 4 | Ten minutes with each member every week, and the sample of 15 lines | Member and supervisor; the team for the sample |
+| Week 4 | The **recovery** drill, 45 minutes, then each member's private choice | Host, two members, supervisor; then every member, alone |
+| Weeks 1 to 4 | Ten minutes with each member every week, on the day of the exercise (in week 1, a day of its own), and the sample of 15 lines | Member and supervisor; the team for the sample |
 | Weeks 5 to 8 | Nothing. No sessions, no reminders | |
 | End of week 8 | One last count, and ten minutes with each member | Host, then member and supervisor |
 
@@ -123,6 +123,8 @@ stopped this one. It cannot say how many teams would.
 - The exercises teach the product. A member who replaced a date in week 2 knows how to
   do it in week 6; someone who installs Exograph alone does not.
 - The sample of lines can bound how often attribution is wrong, not find rare errors:
-  no error in 60 judged lines still fits a true rate of up to 6% (95% interval).
-- Reading leaves no trace on disk. A member who only ever reads is seen through what
-  they say or show, and through nothing else.
+  no error in the 15 judged lines of a week still fits a true rate of up to 22% for that
+  week (95% interval), and the four weeks together give an estimate with no interval.
+- Reading is in no vault, and the pilot does not use the server's one-day record of
+  calls. A member who only ever reads is seen through what they say or show, and through
+  nothing else.

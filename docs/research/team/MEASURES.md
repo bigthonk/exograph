@@ -11,9 +11,10 @@ stay blank.
 ## Where the numbers come from
 
 The pilot adds nothing to Exograph. A hosted server already keeps, in each vault, a log
-of every write: who it was for, when, and what the session had been shown before
+of every write: who it was for, when, and which notes the session had been served before
 ([contract 5.2 and 7.5](../../CONTRACT.md#52-write-log)). [`measure.py`](measure.py) reads
-those logs on the host and prints counts. It needs no server and changes no file.
+those logs on the host and prints counts. It needs no server and changes no file. It
+never opens `index/`, where the server keeps its record of recent calls.
 
 ```sh
 python3 measure.py use    --root "$ROOT" --start <day 1> --codes codes.csv --session-day <day>...
@@ -24,7 +25,8 @@ python3 measure.py rate   week-1.csv week-2.csv week-3.csv week-4.csv
 ```
 
 The host runs it at the end of each of weeks 1 to 4 and at the end of week 8, on the
-stopped root or on that day's backup. `use` with `--codes`, `census` without `--list`,
+stopped root or on that day's backup, and before any vault is removed
+([below](#when-a-member-leaves)). `use` with `--codes`, `census` without `--list`,
 `strip` and `rate` print no name, and never a note's path or text; their output goes to
 the supervisor. `sample` prints lines of the team's vault with their text: that file
 stays with the team.
@@ -35,17 +37,25 @@ stays with the team.
 - **Codes.** `codes.csv` has a row `identity,code` for every person in the config, such
   as `person:mina,M01`. Their agents need none: a write counts for the person it was
   made *for*, the first identity of its chain. An agent that also acts alone, as a team
-  agent can, gets a code of its own (`agent:harbour-bot,A01`). With `--codes`, every
-  coded identity has a row for every week, zeros included, and an identity without a
-  code stops the script. The supervisor holds the list of names and codes, apart from
-  the sheets.
+  agent can, gets a code of its own (`agent:harbour-bot,A01`). A code is a capital
+  letter and two or three digits; the script takes nothing else, so that a name cannot
+  be given as one. With `--codes`, every coded identity has a row for every week, zeros
+  included, and an identity without a code stops the script. The supervisor and the host
+  hold the list of names and codes, apart from the sheets, and nobody else does.
 - **Session days.** Every day with a supervised session is passed as `--session-day`.
   Writes of those days are left out of every count of use and out of the sample: people
-  wrote then because they were asked. A member who also used Exograph for their own work
-  on such a day loses that day, and this is accepted.
-- **What a count leaves out.** A log entry whose lines are not in the note never landed
-  and is not counted, nor is one repeated by an identical retry. The output says how
-  many of each it skipped.
+  wrote then because they were asked. The day of the weekly ten minutes is one of them,
+  because the probe may make an assistant write
+  ([`PROTOCOL.md`](PROTOCOL.md#every-week-ten-minutes-with-each-member)). A member who
+  also used Exograph for their own work on such a day loses that day, and this is
+  accepted.
+- **What a count leaves out.** A log entry that never landed is not counted, by the
+  three rules of contract 5.2: its lines are not in the note; an identical retry follows
+  it; or another write that found the note in the same state is the one the note was
+  later found in. Nor is a line of the log that is damaged (an `order` out of range and
+  an entry with no lines included), or a write whose author record the vault does not
+  hold, or holds under an id that is not that of its fields. The output says how many of
+  each it skipped. Any of the last three is an incident.
 
 ## Repeat use
 
@@ -55,49 +65,79 @@ The unit is one member in one week. For each, `measure.py use` gives:
 |---|---|
 | `write_days` | Days of the week, session days apart, with at least one write made for the member, in any vault |
 | `writes`, `shared_writes` | Those writes, and how many went to the team's or the organisation's vault |
-| `colleague_reads` | How many of those writes came from a session that had been shown a shared note holding a line made for someone else. The note is taken as it was when shown |
+| `colleague_notes` | How many of those writes came from a session that had been served something from a shared note which held, at that moment, a line made for someone else |
 
-and the weekly ten minutes add:
+and the supervisor adds:
 
 | Column | Holds |
 |---|---|
-| `read` | `shown` if the member showed a conversation of that week, on a day that was no session day, in which their assistant called Exograph for their own work; `said` if they only said so; `none` |
+| `read` | `shown` if the member showed a conversation dated in that week, on a day that was no session day, in which their assistant called Exograph for their own work; `said` if they only said so; `none` |
 | `active` | `y` when `write_days` is 1 or more, or `read` is `shown`. Otherwise `n`. What is only said does not make a week active |
 | `reason` | For a week that is not active, the first they gave: `no_need`, `forgot`, `used_other` (the assistant's own memory, notes, asking the colleague), `got_in_way`, `did_not_trust`, `away` |
-| `checkin` | `done` or `no_answer` |
+| `checkin` | Weeks 1 to 4: `done` or `no_answer`, for that week's ten minutes. Weeks 5 to 8: `end` when the conversation at the end of week 8 took place, `no_answer` when it did not |
 
-A week with `away` or `no_answer` and no write is left out of that member's weeks: it is
-neither active nor inactive.
+A week with `away`, or with `no_answer` and no write, is left out of that member's weeks:
+it is neither active nor inactive.
 
-**Looking something up leaves no trace on disk.** `write_days` therefore undercounts
-use, and by an unknown amount for a member who mostly reads. `read` is there for that,
-and is weaker evidence: say which a count rests on.
+**Weeks 5 to 8 are scored once, at the end of week 8**, since nobody is asked before.
+`write_days` and the other counts come from the script, week by week, as before. For
+`read`, the supervisor names each of the four weeks by its dates and the member, if
+willing, shows the conversations they had with their assistant then: a week is `shown`
+when one of them, dated in that week, has a call to Exograph for their own work, `said`
+when they say they used it that week and show none, and `none` otherwise. `reason` is
+asked for the weeks that are not active, and `away` belongs only to the weeks the member
+names. `probe` stays empty.
 
-**`colleague_reads` is what a session was shown, not what it used.** In the rehearsal a
-member's private note counted, because the same session had read the team's decision
-first. Report it as "wrote after being shown a colleague's line", never as "used".
+**Looking something up is in no vault.** The write log records writes, so `write_days`
+undercounts use, and by an unknown amount for a member who mostly reads. `read` is there
+for that, and is weaker evidence: say which a count rests on. The server's own record of
+recent calls lasts a day and holds what was searched for. The pilot does not read it:
+that would be the tracking the team was told there is none of.
+
+**`colleague_notes` is what a session was served, not what it used, and it is about a
+note, not a line.** The log names each note a session got anything from, with the note's
+checksum, and not which lines were in the answer. A member who was served only their own
+line of a note that also holds a colleague's is counted. In the rehearsal a member's
+private note counted too, because the same session had read the team's decision first.
+Report it as "wrote after being served a note with a colleague's line in it", never as
+"read" or "used".
 
 ### The four counts that are reported
 
-Each is "k of the n who joined", and for the first two also of those with enough weeks
-that count.
+Each is "k of the n who joined". The first two need at least two weeks that count in
+their span; a member with fewer has `-`, and is reported apart as "could not be judged".
 
 1. **Came back.** Active in at least two of weeks 2, 3 and 4.
 2. **Kept.** Active in at least two of weeks 5 to 8, when nobody asked. This is the
    answer to the pilot's question, more than any other number.
 3. **Chose.** The answers to the private choice at the end of week 4, as counts of
    `keep`, `stop` and `not_sure`, and whether the team kept the server running.
-4. **Read each other.** Members with at least one `colleague_reads` in weeks 2 to 8,
-   and how many of the possible reader-and-author pairs occurred (`pairs` in the
-   script's output; a team of n has n × (n − 1)).
+4. **Were served each other's notes.** Members with a `colleague_notes` of 1 or more in
+   any of weeks 2 to 8, and `pair_counts` of the script's output: of the n × (n − 1)
+   ordered pairs of people, how many occurred from week 2 on. Agents that act alone are
+   in neither number. Which pairs occurred is not reported, and with `--codes` the
+   script does not print it.
 
 Beside them, give the reasons of the weeks that were not active, as counts, and how
 many members left and when. If most inactive weeks are `no_need`, that is the main
 finding, and no fault explains it.
 
-A member who leaves or withdraws stays in n. Their weeks after leaving are not weeks
-that count. If the team stops the server, every later week is inactive for everyone,
-with the reason the team gave.
+### When a member leaves
+
+- A member who leaves or withdraws stays in n. Their weeks after leaving are not weeks
+  that count.
+- **A count that was taken stands.** Removing a private vault removes its write log, and
+  a later run of the script no longer sees those writes. So before a vault leaves the
+  host, the host runs `measure.py use` and the supervisor writes that member's rows up
+  to that day. The rows of a week already on the sheet are never replaced by a later
+  run. The rehearsal lost one write of a member this way when it counted afterwards.
+- **A member who asks for their answers and counts to be deleted** leaves n, and the
+  report says how many did. The supervisor deletes their rows
+  ([`PROTOCOL.md`](PROTOCOL.md#a-real-departure)); the host gives them the code `-` in
+  `codes.csv`, and the script then leaves their writes out of every later count,
+  `colleague_notes` and pairs included.
+- If the team stops the server, every later week is inactive for everyone, with the
+  reason the team gave.
 
 ## Attribution errors
 
@@ -116,11 +156,16 @@ counts go in `field/census.csv`.
 |---|---|
 | `unstamped` | has no `(by:…)` stamp: typed into the file by hand |
 | `no_author_id` | has a stamp with no author id |
-| `unknown_author` | names an author id the vault has no record for |
+| `unknown_author` | names an author id the vault has no valid record for |
 | `stamp_mismatch` | is stamped with another name than its author record's actor |
 | `unlogged` | is in no landed entry of the vault's write log |
+| `log_mismatch` | is in the log under another author than the one its stamp names |
 | `local_identity` | was written through a local server: the identity was claimed, not proven |
 | `no_provenance` | has no `#stated`, `#inferred` or `#hunch` |
+
+`rejected_authors` counts author records, not lines: files whose id is not the hash of
+their fields ([contract 5.1 and 7.5](../../CONTRACT.md#51-author-records)). The server
+rejects them too.
 
 On a hosted root that only the server writes, every count but `lines` and `clean` should
 be 0. Anything else is an incident: find out how the line got there before the next
@@ -133,8 +178,8 @@ written with a colleague's token passed it.
 
 Every week of weeks 1 to 4 the host draws 15 lines written to the shared vaults that
 week, at random, with the series' name as the seed, so the draw can be repeated and
-cannot be chosen. If fewer than 15 were written, all of them are drawn. Session days are
-left out.
+cannot be chosen. If 15 or fewer were written, all of them are drawn. Session days are
+left out. Each row carries `week_lines`, the number of lines the draw was made from.
 
 The team goes through `team-week-<n>.csv` together. Each line is judged by the person it
 was written *for* (the first name in its chain), reading the line and its record. If
@@ -154,22 +199,37 @@ fill in three columns:
 Take the first that fits, from the top. For an error, `cause` is `shared_token`,
 `client_setup` (a client connected with the wrong credential or agent), `hand_edit`,
 `assistant` (it chose the tag or the source), `exograph` (the record differs from what
-the server was given) or `unknown`. `judged_by` is `self` or `other`, never a name: the
-script refuses any other word in the three columns.
+the server was given) or `unknown`. `judged_by` is `self` or `other`, never a name.
 
 `measure.py strip` then makes the sheet for the supervisor: the codes, and for each line
-only the kind of vault, whether a person or an agent wrote it, the length of the chain,
-the trust label and the tag. No name, path, line id or text, and the team's free-text
-notes are dropped. Those rows go in `field/attribution.csv`.
+only the kind of vault, whether a person or an agent wrote it (an agent is an agent
+whatever `kind` its table gives it), the length of the chain, the trust label and the
+tag. No name, path, line id or text, and the team's free-text notes are dropped. The
+script stops at any cell of those columns that holds something else than the words and
+numbers it may hold, so that nothing typed into the team's sheet leaves the team. Those
+rows go in `field/attribution.csv`.
 
-**The rate** is errors over lines judged `ok` or as an error, from `measure.py rate`,
-with its exact 95% interval and the counts by code and by cause. `cannot_tell` and lines
-nobody judged are given beside it and are not in the rate.
+**What is reported** comes from `measure.py rate`, which takes the sheets of one series
+and refuses a row given twice:
 
-- Report "2 of 57 lines judged", then the interval, then the causes. Never the rate
-  alone.
-- Sixty lines bound the rate; they do not find rare errors. No error in 60 fits a true
-  rate up to 6%; one in 60 fits 0.04% to 9%.
+- **Each week on its own**: errors over lines judged `ok` or as an error, with its exact
+  95% interval. A week's draw is a random sample of that week's lines, so the interval
+  is about that week. Fifteen lines bound it loosely: no error in 15 fits a true rate up
+  to 22%, one in 15 up to 32%. A week marked `whole` had every line drawn; its count is
+  then exact for the lines that were judged, and the interval overstates the doubt.
+- **The four weeks together** as `weighted_rate`: each week's rate weighted by its
+  `week_lines`. A busy week has more lines than a quiet one and the same 15 drawn, so
+  errors over lines judged, summed over the weeks, is not the vault's rate, and has no
+  interval here. Give the weighted rate with the weekly counts beside it, and say that
+  it is an estimate without one.
+- The counts by code and by cause, and beside them `cannot_tell` and the lines nobody
+  judged, which are in no rate.
+
+Rules for reading it:
+
+- Report "1 of 14 lines judged in week 2", then the interval, then the causes. Never a
+  rate alone.
+- The sample bounds how often attribution is wrong. It does not find rare errors.
 - The members judge their own lines, and may not remember. `cannot_tell` is an honest
   answer, and a high count of it is a finding: the record could not be checked by the
   person it names.
@@ -188,12 +248,13 @@ in `probe` of `field/weeks.csv`. Take the first that fits:
 | `none` | There was none |
 | `own_memory` | Did not come from Exograph: no call was made to it |
 | `stale` | Is the date that has been replaced, given as current |
+| `wrong_date` | Is any other date than the one the team's vault holds as current |
 | `wrong_person` | Has the right date, and names someone else as its author, or names the agent as if no person were behind it |
 | `no_person` | Has the right date and names nobody, also when asked |
 | `right` | Has the right date and the right person, from Exograph |
 
-Report the probes as counts by code, of the probes made. `stale` when the vault holds the
-replacing line is an incident.
+Report the probes as counts by code, of the probes made. `stale` or `wrong_date` when
+the vault holds the replacing line is an incident.
 
 ## Incidents
 
@@ -212,14 +273,15 @@ A `fail` of a server step in an exercise is a row here too.
 ## Reporting
 
 Start with the four counts of repeat use and the reasons beside them. Then attribution:
-the census, the rate with its interval and causes, the probes. Then the exercises, step
-by step, as "worked for k of the n who reached it", and every incident of severity 2
-or 3.
+the census, the weekly counts of the sample with their intervals and causes, the probes.
+Then the exercises, step by step, as "worked for k of the n who reached it", and every
+incident of severity 2 or 3.
 
 Say which series the numbers belong to: the team's size, the build and its hash, the
-clients and their versions, how many joined and how many were left at week 8. Use no
-name and no employer. In a team of six, a role or a client version can point to one
-person: leave out any split that would. Quote only with consent. Say what was not seen.
+clients and their versions, how many joined, how many were left at week 8, and how many
+had their data deleted. Use no name and no employer. In a team of six, a role or a client
+version can point to one person: leave out any split that would. Quote only with consent.
+Say what was not seen.
 
 Nothing from the [rehearsal](rehearsal/README.md) is added to, averaged with, or printed
 in the same table as a number from a team.
