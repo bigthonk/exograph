@@ -1,0 +1,178 @@
+// From an empty root to a decision, its evidence and its history, in one sitting (issue
+// 387): the first-run screen, Setup, quick capture, the Why panel and the Atlas, each
+// reached from the one before. Then quick capture's own promises on the files on disk
+// (issue 375): the earlier line survives, a stale edit keeps the draft, Cancel writes
+// nothing.
+
+import type { Page } from '@playwright/test';
+
+import { noteLines, vaultDigest } from './support/disk.ts';
+import { call, removeRoot, run, startUi, tempRoot, type UiServer } from './support/exograph.ts';
+import { expect, expectAccessible, open, test } from './support/test.ts';
+
+const VAULT = 'person/alice';
+const NOTE = 'notes/launch-date.md';
+
+function heading(page: Page, name: string) {
+  return page.getByRole('heading', { level: 1, name });
+}
+
+/** The note's observation lines, as they are on disk. */
+function observations(root: string) {
+  return noteLines(root, VAULT, NOTE).filter((line) => line.startsWith('- ['));
+}
+
+/** A new local root of alice's, with nothing in it, and its UI. */
+async function withFreshRoot(run_: (root: string, ui: UiServer) => Promise<void>) {
+  const root = tempRoot('first-memory');
+  let ui: UiServer | undefined;
+  try {
+    run(['init', '--root', root, '--name', 'alice', '--no-clients']);
+    ui = await startUi(root, 'person:alice');
+    await run_(root, ui);
+  } finally {
+    await ui?.stop();
+    removeRoot(root);
+  }
+}
+
+/** Fills the open Add dialog and saves it, by keyboard. */
+async function addLaunchDate(page: Page) {
+  const add = page.getByRole('dialog', { name: 'Add a memory' });
+  await expect(add.getByLabel('What should be remembered?')).toBeFocused();
+  await page.keyboard.type('The launch is on Thursday');
+  await add.getByLabel('Topic').fill('Launch date');
+  await add.getByLabel('Where or when was this said?').fill('planning call, 17 December');
+  await expect(add.getByRole('region', { name: 'Preview' })).toContainText(
+    'New topic: Launch date',
+  );
+  const save = add.getByRole('button', { name: 'Save' });
+  await expect(save).toBeEnabled();
+  await page.keyboard.press('ControlOrMeta+Enter');
+  await expect(page.getByRole('dialog', { name: 'Memory saved' })).toBeVisible();
+}
+
+test('a first-time user goes from an empty root to a decision, why it holds and what it replaced', async ({
+  page,
+}) => {
+  await withFreshRoot(async (root, ui) => {
+    await open(page, ui, '/');
+    await expect(heading(page, 'Welcome to Exograph')).toBeVisible();
+    await page.getByRole('button', { name: 'Connect a client' }).click();
+    await page.getByRole('button', { name: 'Open Setup' }).click();
+    await expect(heading(page, 'Setup')).toBeFocused();
+    // Nothing there yet to select, so Back is the first-run screen again.
+    await page.goBack();
+    await expect(heading(page, 'Welcome to Exograph')).toBeVisible();
+
+    await page.getByRole('banner').getByRole('button', { name: 'Add a memory' }).click();
+    await expectAccessible(page, 'quick capture over the first-run screen');
+    await addLaunchDate(page);
+    const [thursday] = observations(root);
+    expect(thursday).toContain('The launch is on Thursday #stated');
+    await page.getByRole('link', { name: 'Open this memory' }).click();
+
+    // Why it holds, in the Why panel.
+    const why = page.getByRole('complementary', { name: 'Why this line' });
+    await expect(page).toHaveURL(/\/inspect\?vault=person%2Falice&note=.*&line=/);
+    await expect(why).toContainText('You stated this');
+    await expect(why).toContainText('planning call, 17 December');
+
+    // Corrected from the palette, without leaving the page.
+    await page.keyboard.press('ControlOrMeta+k');
+    await page.keyboard.type('correct a memory');
+    await page.keyboard.press('Enter');
+    const correct = page.getByRole('dialog', { name: 'Correct a memory' });
+    await expect(correct).toBeVisible();
+    await page.keyboard.type('launch');
+    await correct
+      .getByRole('list', { name: 'Memories' })
+      .getByRole('button', { name: /The launch is on Thursday/ })
+      .click();
+    const text = correct.getByLabel('What should it say instead?');
+    await expect(text).toHaveValue('The launch is on Thursday');
+    await text.fill('The launch is on Friday');
+    await correct.getByLabel('Where or when was this said?').fill('release review');
+    await expect(correct.getByRole('button', { name: 'Save' })).toBeEnabled();
+    await page.keyboard.press('ControlOrMeta+Enter');
+    const saved = page.getByRole('dialog', { name: 'Memory saved' });
+    await expect(saved).toBeVisible();
+    // The previous line survives, byte for byte.
+    const lines = observations(root);
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toBe(thursday);
+    expect(lines[1]).toContain('The launch is on Friday');
+    await saved.getByRole('link', { name: 'Open this memory' }).click();
+    await expect(page.locator('[role="option"][aria-selected="true"]')).toContainText('Friday');
+
+    // And on the map, with the line still the one selected. The index may still be
+    // catching up with the write, so ask again until the Atlas has it.
+    const inspected = new URL(page.url());
+    await expect(async () => {
+      await page.goto(ui.link(`/inspect${inspected.search}`));
+      await page.getByRole('link', { name: 'Atlas' }).click();
+      await expect(page.getByRole('region', { name: 'Decision focus' })).toContainText(
+        'The launch is on Friday',
+        { timeout: 3000 },
+      );
+    }).toPass({ timeout: 45_000 });
+    expect(new URL(page.url()).search).toBe(inspected.search);
+    await page.goBack();
+    await expect(page.locator('[role="option"][aria-selected="true"]')).toContainText('Friday');
+  });
+});
+
+test('quick capture: Cancel writes nothing, and a stale edit keeps the draft beside what changed', async ({
+  page,
+}) => {
+  await withFreshRoot(async (root, ui) => {
+    // On a narrow display, where the button is its icon alone.
+    await page.setViewportSize({ width: 390, height: 800 });
+    await open(page, ui, '/status');
+    const before = vaultDigest(root);
+    await page.getByRole('button', { name: 'Add a memory' }).click();
+    const add = page.getByRole('dialog', { name: 'Add a memory' });
+    await add.getByLabel('What should be remembered?').fill('The launch is on Monday');
+    await add.getByRole('button', { name: 'Cancel' }).click();
+    await expect(add).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Add a memory' })).toBeFocused();
+    expect(vaultDigest(root)).toEqual(before);
+
+    await page.keyboard.press('Enter');
+    await addLaunchDate(page);
+    await page.getByRole('button', { name: 'Correct it' }).click();
+    const correct = page.getByRole('dialog', { name: 'Correct a memory' });
+    const text = correct.getByLabel('What should it say instead?');
+    await expect(text).toHaveValue('The launch is on Thursday');
+    await text.fill('The launch is on Friday');
+    await correct.getByLabel('Where or when was this said?').fill('release review');
+    await expect(correct.getByRole('button', { name: 'Save' })).toBeEnabled();
+    // Another process writes to the same note meanwhile.
+    const read = call(root, ['--as', 'person:alice'], 'read', {
+      vault: VAULT,
+      note: NOTE,
+    }) as { loc: { checksum: string } };
+    call(root, ['--as', 'person:alice'], 'note_append', {
+      vault: VAULT,
+      note: NOTE,
+      expected_checksum: read.loc.checksum,
+      observations: [
+        {
+          category: 'fact',
+          text: 'The venue is booked',
+          provenance: 'stated',
+          unsourced: 'said so',
+        },
+      ],
+    });
+    const stale = observations(root);
+    expect(stale).toHaveLength(2);
+    await page.keyboard.press('ControlOrMeta+Enter');
+    await expect(correct.getByRole('region', { name: 'What changed' })).toContainText(
+      'The venue is booked',
+    );
+    await expect(text).toHaveValue('The launch is on Friday');
+    expect(observations(root)).toEqual(stale);
+    await expectAccessible(page, 'the comparison after a stale edit');
+  });
+});

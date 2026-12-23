@@ -8,6 +8,7 @@ import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { BUILTIN_COMMANDS } from '../command/builtins';
 import { CommandPalette } from '../command/CommandPalette';
 import type { Command, CommandContext } from '../command/types';
+import { CAPTURE_COMMANDS, CaptureHost, requestCapture } from '../compose/capture';
 import { Kbd } from '../components/Kbd';
 import { modKeyLabel } from '../components/keys';
 import {
@@ -16,6 +17,7 @@ import {
   LogOutIcon,
   MonitorIcon,
   MoonIcon,
+  PlusIcon,
   SearchIcon,
   SunIcon,
 } from '../components/icons';
@@ -23,6 +25,7 @@ import { LoadingState } from '../components/states';
 import { KeyboardContext, type KeyboardValue } from '../keyboard/context';
 import { LiveHost } from '../live';
 import { COMPOSE_COMMANDS } from '../inspector/commands';
+import { isSinglePerson } from '../inspector/gate';
 import { liveCommands } from '../live/commands';
 import { KeyboardMap } from '../keyboard/KeyboardMap';
 import { SEARCH_FIELD } from '../keyboard/keys';
@@ -192,6 +195,27 @@ function Identity() {
   );
 }
 
+/** Quick capture, one press from every view; only a person has memories to add (spec 1). */
+function AddMemory() {
+  const session = useReadySession();
+  if (!isSinglePerson(session)) return null;
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        requestCapture({ mode: 'add' });
+      }}
+      aria-haspopup="dialog"
+      title="Add a memory"
+      className="flex h-8 min-w-8 items-center justify-center gap-2 rounded-md border border-line-control bg-surface px-2 text-md font-medium text-fg hover:bg-surface-2"
+    >
+      <PlusIcon size={16} />
+      {/* Hidden from sight where the bar is short, never from assistive technology. */}
+      <span className="sr-only lg:not-sr-only">Add a memory</span>
+    </button>
+  );
+}
+
 function useStoredSwitch(key: string): [boolean, (on: boolean) => void] {
   const [on, setOn] = useState(() => readStored(key, ['on', 'off'], 'on') === 'on');
   const set = useCallback(
@@ -273,6 +297,7 @@ export function Shell() {
     // Go to (the views), then Actions, then Theme (spec 5).
     () => [
       ...FEATURES.flatMap((f) => f.commands ?? []),
+      ...CAPTURE_COMMANDS,
       ...COMPOSE_COMMANDS,
       ...liveCommands(),
       ...BUILTIN_COMMANDS,
@@ -337,6 +362,7 @@ export function Shell() {
               </span>
             </button>
             <div className="ml-auto flex items-center gap-3">
+              <AddMemory />
               <button
                 type="button"
                 onClick={openKeyboardMap}
@@ -368,6 +394,7 @@ export function Shell() {
           </main>
         </div>
         <LiveHost />
+        <CaptureHost />
       </div>
       <CommandPalette
         open={paletteOpen}

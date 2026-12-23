@@ -15,6 +15,17 @@ import {
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+/**
+ * Notes what has focus as the dialog opens. It is the dialog's first child, so its effect
+ * runs before that of any content which takes focus as it mounts.
+ */
+function NoteOpener({ openerRef }: { openerRef: RefObject<Element | null> }) {
+  useEffect(() => {
+    openerRef.current = document.activeElement;
+  }, [openerRef]);
+  return null;
+}
+
 export function Dialog({
   title,
   hideTitle = false,
@@ -43,10 +54,11 @@ export function Dialog({
   children: ReactNode;
 }) {
   const panel = useRef<HTMLDivElement>(null);
+  const had = useRef<Element | null>(null);
   const titleId = useId();
 
   useEffect(() => {
-    const opener = returnFocus?.current ?? document.activeElement;
+    const opener = returnFocus?.current ?? had.current;
     const first = initialFocus?.current ?? panel.current?.querySelector<HTMLElement>(FOCUSABLE);
     (first ?? panel.current)?.focus();
     return () => {
@@ -78,6 +90,7 @@ export function Dialog({
 
   return (
     <div className="fixed inset-0 z-40 flex items-start justify-center px-4 pt-[12vh]">
+      <NoteOpener openerRef={had} />
       <div
         className="absolute inset-0 bg-overlay motion-safe:animate-fade-in"
         onClick={onClose}
