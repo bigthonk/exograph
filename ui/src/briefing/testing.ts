@@ -67,6 +67,15 @@ export const LINE = {
   /** Outside the `decisions` folder: the desk's opening hour, and Scout's hunch about it. */
   desk: 'bc0d41b5e9d1',
   deskHunch: 'd061107de966',
+  /**
+   * Old news of the desk note. A fact with an end of its own (1 March), replaced from
+   * 10 February; and a decision with an end of its own (1 April), replaced by a line
+   * stamped 13 February that gives no date.
+   */
+  phoneFive: '2c7660839c36',
+  phoneSix: '0928a23b6453',
+  closesSix: '4dd8f77a968f',
+  closesSeven: 'ff0998e04adf',
 } as const;
 
 export const REFUNDS = 'decisions/harbor-refunds.md';

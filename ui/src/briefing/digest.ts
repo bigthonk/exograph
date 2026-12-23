@@ -38,7 +38,10 @@ export interface Other {
   words: string;
   /** When it applies, as words. */
   applies: string;
-  /** Under "Replaces": it applies today or will, because its replacement starts later. */
+  /**
+   * It applies today, or will. Under "Replaces" that means its replacement starts on a
+   * later day.
+   */
   still: boolean;
 }
 
@@ -126,17 +129,6 @@ function wordsOf(raw: string | undefined): string {
   return parsed.body || raw.trim();
 }
 
-function other(entry: Indexed, still = false): Other {
-  return {
-    still,
-    note: entry.note.path,
-    line: entry.line.loc.line_id ?? '',
-    category: entry.line.category,
-    words: wordsOf(entry.raw),
-    applies: appliesText(entry.line),
-  };
-}
-
 function isEnded(line: Pick<ObsLine, 'valid'>, today: string): boolean {
   return phaseOf(line, today) === 'ended';
 }
@@ -199,19 +191,42 @@ export function buildDigest(loaded: Loaded, window: Window, memory: Memory): Dig
       : undefined;
 
   /**
-   * The line with its range ending where the briefing counts its end: at its own end, or
-   * at the start of a replacement that was read, whichever comes first. The server keeps a
-   * line's own end (`@effective[from, to)`) when a replacement starts before it, so
-   * `valid.to` alone would call a line replaced yesterday current until that end.
+   * Where a line is in its own life today, as the sentence on its card says it (the
+   * Inspector's `standing`), so that a badge never says otherwise than that sentence.
+   * `standing` knows what `valid.to` alone does not: the server keeps a line's own end
+   * (`@effective[from, to)`) when a replacement starts before it, and a replacement with
+   * no date has no start to compare, yet replaces the line all the same.
    */
-  const timed = (line: ObsLine): ObsLine => {
-    const [first] = (line.superseded_by ?? []).flatMap((by) => startOf(by) ?? []).sort();
-    const { valid } = line;
-    if (!valid || first === undefined || (valid.to !== undefined && valid.to <= first)) {
-      return line;
-    }
-    return { ...line, valid: { ...valid, to: first } };
+  const phaseNow = (entry: Indexed): Phase => {
+    const { state } = standing(entry.line, window.today, { raw: entry.raw, startOf });
+    if (state === 'replaced' || state === 'ended') return 'ended';
+    return state === 'later' ? 'scheduled' : 'current';
   };
+
+  /**
+   * The line with its range ending on the day it stopped applying, as far as anything
+   * read tells: its own end or the start of a replacement that was read, whichever came
+   * first. A line ended by a replacement with no known start has no end day here.
+   */
+  const timed = (entry: Indexed): ObsLine => {
+    const { line } = entry;
+    if (!line.valid || phaseNow(entry) !== 'ended') return line;
+    const { from, to } = line.valid;
+    const [end] = [to, ...(line.superseded_by ?? []).map((by) => startOf(by))]
+      .flatMap((day) => (day !== undefined && day <= window.today ? [day] : []))
+      .sort();
+    return { ...line, valid: end === undefined ? { from } : { from, to: end } };
+  };
+
+  /** A line as another line's card names it: what it says, and when it applies. */
+  const other = (entry: Indexed): Other => ({
+    note: entry.note.path,
+    line: entry.line.loc.line_id ?? '',
+    category: entry.line.category,
+    words: wordsOf(entry.raw),
+    applies: appliesText(timed(entry)),
+    still: phaseNow(entry) !== 'ended',
+  });
 
   // What each line replaces, among the lines read: the other end of `superseded_by`.
   const replacedBy = new Map<string, Indexed[]>();
@@ -224,32 +239,26 @@ export function buildDigest(loaded: Loaded, window: Window, memory: Memory): Dig
   }
 
   /** Whether a line is a change of this window: a decision one of whose dates is in it. */
-  const isChange = (line: ObsLine) =>
-    (line.category === 'decision' || line.category === 'supersedes') &&
-    changeKind(timed(line), window) !== undefined;
-
-  /** Whether a line has an end that is still to come: it applies today, or will. */
-  const endsLater = (line: ObsLine) => {
-    const at = timed(line);
-    return at.valid?.to !== undefined && phaseOf(at, window.today) !== 'ended';
-  };
+  const isChange = (entry: Indexed) =>
+    (entry.line.category === 'decision' || entry.line.category === 'supersedes') &&
+    changeKind(timed(entry), window, phaseNow(entry)) !== undefined;
 
   const itemOf = (group: Group, entry: Indexed): Item => {
     const { note, line, raw } = entry;
     const id = line.loc.line_id ?? '';
     const replaced = replacedBy.get(lineKey(note.path, id)) ?? [];
-    // And what those replaced in their turn, where they are changes of this window with
-    // no end still to come: among the changes such a line is not listed (its replacement
-    // is), so what its own card would have named is named here. On a card of another
-    // group this can repeat what that line's own card says. The walk stops at a line
-    // that is old news, so a limit replaced every month does not bring a year of them
-    // along, and at one that still applies, which has its own card.
+    // And what those replaced in their turn, where they are changes of this window that
+    // no longer apply: among the changes such a line is not listed (its replacement is),
+    // so what its own card would have named is named here. On a card of another group
+    // this can repeat what that line's own card says. The walk stops at a line that is
+    // old news, so a limit replaced every month does not bring a year of them along, and
+    // at one that applies today or will, which has its own card.
     const keyOf = (e: Indexed) => lineKey(e.note.path, e.line.loc.line_id ?? '');
     const chain = [...replaced];
     const met = new Set([lineKey(note.path, id), ...chain.map(keyOf)]);
     for (let at = 0; at < chain.length; at += 1) {
       const earlier = chain[at];
-      if (!earlier || !isChange(earlier.line) || endsLater(earlier.line)) continue;
+      if (!earlier || !isChange(earlier) || phaseNow(earlier) !== 'ended') continue;
       for (const before of replacedBy.get(keyOf(earlier)) ?? []) {
         if (met.has(keyOf(before))) continue;
         met.add(keyOf(before));
@@ -277,7 +286,7 @@ export function buildDigest(loaded: Loaded, window: Window, memory: Memory): Dig
       record: line,
       standing: standing(line, window.today, { raw, startOf }),
       fresh: place(line.written, window) === 'within',
-      replaces: chain.map((earlier) => other(earlier, endsLater(earlier.line))),
+      replaces: chain.map(other),
       replacesUnread:
         pointsAt.length > replaced.length
           ? pointsAt.some((p) => !p.resolved)
@@ -287,7 +296,7 @@ export function buildDigest(loaded: Loaded, window: Window, memory: Memory): Dig
       replacedBy: (line.superseded_by ?? []).flatMap((by) =>
         by.line_id === undefined ? [] : [{ vault: by.vault, note: by.note, line: by.line_id }],
       ),
-      disputes: disputed.map((disputedLine) => other(disputedLine)),
+      disputes: disputed.map(other),
       reason: undefined,
       drift: undefined,
       missingSources: line.sources.filter((s) => !s.resolved).map((s) => s.target),
@@ -336,8 +345,9 @@ export function buildDigest(loaded: Loaded, window: Window, memory: Memory): Dig
   for (const entry of index.values()) {
     const { line } = entry;
     if (line.category !== 'decision' && line.category !== 'supersedes') continue;
-    const at = timed(line);
-    const kind = changeKind(at, window);
+    const at = timed(entry);
+    const phase = phaseNow(entry);
+    const kind = changeKind(at, window, phase);
     const item = itemOf('change', entry);
     const why = unplacedWhy(at, window);
     if (kind) {
@@ -346,7 +356,7 @@ export function buildDigest(loaded: Loaded, window: Window, memory: Memory): Dig
         change: {
           kind,
           text: changeText(kind, at, window),
-          phase: phaseOf(at, window.today),
+          phase,
         },
       });
     } else if (why !== undefined) {
@@ -357,12 +367,11 @@ export function buildDigest(loaded: Loaded, window: Window, memory: Memory): Dig
   // or through the lines between them, which are dropped for the same reason. One whose
   // replacement is not among the changes (it is in another folder or vault, in a note not
   // read, or old news itself) stays, as "replaced": the project lost a decision, and
-  // nothing else here would say so. So does one whose end is still to come: it applies
-  // today or will, and its own card says what it is and links to the line that will
-  // replace it.
+  // nothing else here would say so. So does one that applies today or will: its own card
+  // says what it is and links to the line that will replace it.
   const changes = [...candidates.values()].filter(
     (item) =>
-      (item.record !== undefined && endsLater(item.record)) ||
+      item.change?.phase !== 'ended' ||
       !(item.record?.superseded_by ?? []).some(
         (by) =>
           by.vault === scope.vault &&
@@ -370,7 +379,10 @@ export function buildDigest(loaded: Loaded, window: Window, memory: Memory): Dig
           candidates.has(lineKey(by.note, by.line_id)),
       ),
   );
-  const dayOf = (item: Item) => (item.record ? changeDay(timed(item.record), window) : '');
+  const dayOf = (item: Item) => {
+    const entry = index.get(lineKey(item.note, item.line));
+    return entry ? changeDay(timed(entry), window) : '';
+  };
   // Newest first, by the latest day of the item that falls in the window.
   changes.sort((a, b) => {
     const [x, y] = [dayOf(a), dayOf(b)];
@@ -382,7 +394,7 @@ export function buildDigest(loaded: Loaded, window: Window, memory: Memory): Dig
   for (const entry of index.values()) {
     const { line } = entry;
     if (line.category !== 'question' && line.category !== 'contradiction') continue;
-    if (isReplaced(line) || isEnded(timed(line), window.today)) continue;
+    if (isReplaced(line) || isEnded(line, window.today)) continue;
     const item = itemOf('question', entry);
     if (line.category === 'contradiction') {
       // Settled once every line it disputes was replaced. One that was not read counts as
@@ -414,7 +426,7 @@ export function buildDigest(loaded: Loaded, window: Window, memory: Memory): Dig
   for (const entry of index.values()) {
     const { line } = entry;
     if (!line.sources.some((s) => !s.resolved)) continue;
-    if (isReplaced(line) || isEnded(timed(line), window.today)) continue;
+    if (isReplaced(line) || isEnded(line, window.today)) continue;
     const item = itemOf('stale', entry);
     const listed = stale.get(item.key);
     stale.set(item.key, listed ? { ...listed, missingSources: item.missingSources } : item);
@@ -483,7 +495,7 @@ export function buildDigest(loaded: Loaded, window: Window, memory: Memory): Dig
 
 /**
  * What a seen mark on an item is kept under: its group, and for a change also where the
- * line was in its own life (time.ts, `phaseOf`). A line seen while it "starts later"
+ * line was in its own life (`Phase`, as `phaseNow` decides it). A line seen while it "starts later"
  * comes back as news on the day it takes effect, and again if it ends. The window does
  * not enter into it: a line seen as new is still seen the next day, when the same line
  * is "added late" to a window that starts later.

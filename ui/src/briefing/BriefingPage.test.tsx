@@ -19,6 +19,7 @@ import {
   LAST_VISIT,
   LINE,
   PROJECT,
+  DESK,
   REFUNDS,
   SHIPPING,
   TODAY,
@@ -237,6 +238,48 @@ describe('what needs my attention since my last visit (eval/briefing)', () => {
       'href',
       '/inspect?vault=team%2Fharbor&note=ops%2Flabels.md&line=eeeeeeeeeeee',
     );
+  });
+
+  it('words a line that a later line will replace as still applying, and one replaced as struck out', async () => {
+    returning();
+    const DESK_OPENS = 'The Harbor desk opens at eight';
+    const desk = harborRead(DESK);
+    // The desk's hour, in effect since the 10th, is replaced by the Quay line from 1 April.
+    const pending: ReadResult = {
+      ...desk,
+      lines: (desk.lines ?? []).map((line) =>
+        line.loc.line_id !== LINE.desk
+          ? line
+          : {
+              ...line,
+              valid: { from: '2026-03-10', to: '2026-04-01' },
+              superseded_by: [
+                { vault: VAULT, note: SHIPPING, checksum: 'sha256:0', line_id: LINE.scheduled },
+              ],
+            },
+      ),
+    };
+    const api = harborClient({
+      override: ({ route, args }) =>
+        route === 'read' && (args as { note: string }).note === DESK ? pending : undefined,
+    });
+    open('/briefing?vault=team%2Fharbor', { api });
+    await group('Changes');
+    // It keeps its own card, with the way to the line that will replace it.
+    const own = within(cardOf(DESK_OPENS));
+    expect(own.getByText('New')).toBeInTheDocument();
+    expect(own.getByRole('link', { name: `A line of ${SHIPPING}` })).toBeInTheDocument();
+    // And the Quay card names it, not struck out, in the present tense.
+    const quay = cardOf(QUAY);
+    const will = within(quay).getByText(/^Will replace/);
+    expect(will).toHaveTextContent('(applies from 2026-03-10 until 2026-04-01)');
+    expect(within(will).getByText(DESK_OPENS).closest('.line-through')).toBeNull();
+    // The late correction replaced the 50 euro line in February: struck out, past tense.
+    const was = within(cardOf(LATE)).getByText(/^Replaces/);
+    expect(was).toHaveTextContent('(applied from 2026-02-02 until 2026-02-16)');
+    expect(
+      within(was).getByText('The Harbor refund limit is 50 euros').closest('.line-through'),
+    ).not.toBeNull();
   });
 
   it('remembers a line opened from those it cannot place', async () => {

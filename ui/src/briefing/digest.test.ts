@@ -118,7 +118,7 @@ describe('the briefing of the Harbor decisions', () => {
         category: 'decision',
         words: 'The Harbor courier is Swift',
         applies: 'from 2026-02-02',
-        still: false,
+        still: true,
       },
     ]);
   });
@@ -360,7 +360,9 @@ describe('a decision replaced from outside the project', () => {
     );
     expect(ids(digest, 'change')).not.toContain(LINE.desk);
     const told = digest.groups.change.find((i) => i.line === LINE.today);
-    expect(told?.replaces.map((o) => [o.line, o.still])).toEqual([[LINE.desk, false]]);
+    expect(told?.replaces.map((o) => [o.line, o.still, o.applies])).toEqual([
+      [LINE.desk, false, 'from 2026-03-10 until 2026-03-11'],
+    ]);
     // The same line, with a replacement that was not read: its own end is all there is.
     const outside = await digestOf(WHOLE, EMPTY, (loaded) =>
       withLine(loaded, DESK, LINE.desk, (l) => ({
@@ -372,6 +374,58 @@ describe('a decision replaced from outside the project', () => {
     const kept = outside.groups.change.find((i) => i.line === LINE.desk);
     expect(kept?.change).toMatchObject({ kind: 'new', phase: 'current' });
     expect(kept?.replacedBy).toHaveLength(1);
+  });
+
+  it("ends the lines of the evaluation root where the server's dates alone would not", async () => {
+    // As the server answers them (see LINE in testing.ts), in a window from 1 February.
+    const digest = buildDigest(
+      await loadProject(harborClient(), WHOLE),
+      { since: '2026-02-01', today: '2026-03-11' },
+      EMPTY,
+    );
+    // The phone fact says "until 1 March" and was replaced from 10 February: the line
+    // that replaced it gives the day it stopped applying.
+    const six = digest.groups.change.find((i) => i.line === LINE.phoneSix);
+    expect(six?.replaces.map((o) => [o.line, o.still, o.applies])).toEqual([
+      [LINE.phoneFive, false, 'from 2026-02-02 until 2026-02-10'],
+    ]);
+    // The closing hour says "until 1 April", and the line that replaces it gives no date:
+    // it is replaced all the same (the card's own sentence says so), so it has no card
+    // saying "added late", and no day is claimed for its end.
+    expect(ids(digest, 'change')).not.toContain(LINE.closesSix);
+    const seven = digest.groups.change.find((i) => i.line === LINE.closesSeven);
+    expect(seven?.change?.kind).toBe('recorded');
+    expect(seven?.replaces.map((o) => [o.line, o.still, o.applies])).toEqual([
+      [LINE.closesSix, false, 'from 2026-02-02'],
+    ]);
+    // In the 9 to 11 March window both pairs are old news.
+    const march = await digestOf(WHOLE);
+    for (const id of [LINE.phoneSix, LINE.closesSix, LINE.closesSeven]) {
+      expect(ids(march, 'change')).not.toContain(id);
+    }
+    expect(march.unplaced.map((i) => i.line)).not.toContain(LINE.closesSeven);
+  });
+
+  it('says so when a line is replaced and no date says from when', async () => {
+    // The closing hour again, replaced this time by a line of a note that was not read.
+    const loaded = withLine(
+      await loadProject(harborClient(), WHOLE),
+      DESK,
+      LINE.closesSix,
+      (l) => ({
+        ...l,
+        superseded_by: [by],
+      }),
+    );
+    const digest = buildDigest(loaded, { since: '2026-02-01', today: '2026-03-11' }, EMPTY);
+    const item = digest.groups.change.find((i) => i.line === LINE.closesSix);
+    expect(item?.change).toEqual({
+      kind: 'replaced',
+      phase: 'ended',
+      text: 'A line replaces it, and no date says from when. That line is not among the changes listed here. It was written down on 2026-02-05.',
+    });
+    expect(item?.standing?.state).toBe('replaced');
+    expect(item?.replacedBy).toHaveLength(1);
   });
 
   it('does not go back through a line that still applies: its own card names what it replaced', async () => {

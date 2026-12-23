@@ -90,15 +90,23 @@ type Timed = Pick<ObsLine, 'written' | 'valid' | 'superseded_by'>;
  *
  * The effective range is always days: the server answers `@effective:2026-03` as its
  * first day and an end as the first day after it. A stamp can be a month or a year.
+ *
+ * `phase` says where the line is in its own life today, for a caller that knows more than
+ * the line's dates (digest.ts: what replaces it, and from when). It defaults to what the
+ * dates say.
  */
-export function changeKind(line: Timed, window: Window): ChangeKind | undefined {
+export function changeKind(
+  line: Timed,
+  window: Window,
+  phase: Phase = phaseOf(line, window.today),
+): ChangeKind | undefined {
   const from = place(line.valid?.from, window);
   const held =
     place(line.written, window) === 'within' ||
     from === 'within' ||
     place(line.valid?.to, window) === 'within';
   if (!held) return undefined;
-  if (phaseOf(line, window.today) === 'ended') {
+  if (phase === 'ended') {
     return (line.superseded_by?.length ?? 0) > 0 ? 'replaced' : 'ended';
   }
   if (place(line.written, window) !== 'within') return 'effective';
@@ -115,6 +123,10 @@ export function changeKind(line: Timed, window: Window): ChangeKind | undefined 
  */
 export type Phase = 'scheduled' | 'current' | 'ended';
 
+/**
+ * The phase a line's own dates give. The digest decides it with what replaces the line as
+ * well (digest.ts, `phaseNow`); this is the answer when nothing replaces it.
+ */
 export function phaseOf(line: Pick<ObsLine, 'valid'>, today: string): Phase {
   const to = line.valid?.to === undefined ? undefined : daysOf(line.valid.to);
   // The end is exclusive (contract 4.2): on that day the line no longer applies.
@@ -192,7 +204,9 @@ export function changeText(kind: ChangeKind, line: Timed, window: Window): strin
       return `It stopped applying on ${to ?? 'a day in this window'}, with no line in its place. ${noted}`;
     case 'replaced':
       // Not "replaced on": the end may be the line's own, with the replacement later.
-      return `It stopped applying on ${to ?? 'a day in this window'}, and a line replaces it. That line is not among the changes listed here. ${noted}`;
+      return to === undefined
+        ? `A line replaces it, and no date says from when. That line is not among the changes listed here. ${noted}`
+        : `It stopped applying on ${to}, and a line replaces it. That line is not among the changes listed here. ${noted}`;
   }
 }
 

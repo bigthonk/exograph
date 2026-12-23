@@ -56,11 +56,13 @@ function badgeOf(item: Item, plain: boolean): { words: string; tone: string } {
 }
 
 function OtherLine({ label, vault, other }: { label: string; vault: string; other: Other }) {
-  // A line that still applies, because its replacement starts later, is not struck out.
-  const replaced = label === 'Replaces' && !other.still;
+  // A line that applies today or will, because its replacement starts later, is not
+  // struck out.
+  const replaces = label === 'Replaces';
+  const replaced = replaces && !other.still;
   return (
     <p className="min-w-0 text-sm text-fg-muted">
-      {other.still ? 'Will replace' : label}{' '}
+      {replaces && other.still ? 'Will replace' : label}{' '}
       <Link to={inspectHref({ vault, note: other.note, line: other.line })} className={LINK}>
         <LineText text={other.words} struck={replaced} />
       </Link>{' '}

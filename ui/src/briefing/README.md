@@ -57,16 +57,22 @@ range needs no such care: the server answers it in days (`@effective:2026-03` as
 `2026-03-01`).
 
 A line that no longer applies today says that, whichever date put it in the window:
-"ended" when nothing replaces it, "replaced" when a line does. A replaced line is told
-under the line that replaces it ("Replaces", and further back while the lines of the
-chain are changes of the window with no end still to come), where that line is among the changes. Where
-it is not (it sits in another folder or vault, in a note that was not read, or is old news
-itself), the replaced line is listed itself, with a link to the line the server names:
-otherwise a project would lose a decision without a word. A line whose end is still to
-come applies today, or will: it keeps its own card, with a link to the line that will
-replace it, and that line's card says "Will replace". The end of a replaced line is its
-own end or the start of a replacement that was read, whichever comes first: the server
-keeps a line's own end when a replacement starts before it.
+"ended" when nothing replaces it, "replaced" when a line does. Whether it still applies is
+not read from its dates alone. It is what the sentence on its card says, which is the
+Inspector's (`standing` in `provenance`), so a badge never says otherwise than that
+sentence. Two things the dates do not tell: the server keeps a line's own end
+(`@effective[from, to)`) when a replacement starts before it, and a replacement that gives
+no date replaces the line all the same. The day a line stopped applying is its own end or
+the start of a replacement that was read, whichever came first; where neither is known,
+the card says that no date says from when.
+
+A replaced line is told under the line that replaces it ("Replaces", and further back
+while the lines of the chain are changes of the window that no longer apply), where that
+line is among the changes. Where it is not (it sits in another folder or vault, in a note
+that was not read, or is old news itself), the replaced line is listed itself, with a
+link to the line the server names: otherwise a project would lose a decision without a
+word. A line that applies today, or will, keeps its own card when a later line is to
+replace it, with a link to that line, whose card says "Will replace".
 
 ## What it reads, and what it leaves out
 

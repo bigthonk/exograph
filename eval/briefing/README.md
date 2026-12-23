@@ -43,7 +43,9 @@ observation date alone. They are in no group, and pin that the server answers th
 an effective range as a day either way, which the placing of a line in a window rests on.
 A third has its own end (`@effective[2026-02-02,2026-03-01)`) and is replaced from
 10 February: it pins that the server keeps the line's own end, so the briefing ends a
-replaced line at the start of its replacement when that comes first.
+replaced line at the start of its replacement when that comes first. A decision of that
+folder with its own end is replaced by a line that gives no date: the server gives that
+line no effective range, and the briefing counts the decision as replaced all the same.
 
 ## Before: the Atlas home
 
