@@ -610,7 +610,7 @@ describe('the report', () => {
       'in the drives of the frame table it painted 10 of 10 frames afresh. 6 frames of the drives and of the rests between them took more than 8 ms to plan and paint. The frame after was a moved picture 2 times. It was painted afresh 4 times with new inputs from the page in between, and new inputs drop the kept picture',
     );
     expect(lines[6]).toContain(
-      'It was painted afresh 0 times without them, or no frame followed: the engine also paints afresh when the camera has come to rest, the picture is older than 200 ms, the zoom has since doubled or halved, or a pulse is on the map. This browser draws in software',
+      'It was painted afresh 0 times without them, or no frame followed: the engine also paints afresh when the camera has come to rest, the picture is older than 200 ms, the zoom has since doubled or halved, a pulse is on the map, or the canvas was resized or its theme or motion setting changed. This browser draws in software',
     );
     expect(
       bottlenecks(

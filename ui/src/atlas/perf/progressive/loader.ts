@@ -71,6 +71,11 @@ export interface ProgressiveSnapshot {
   vaults: ReadonlyMap<string, ProgressiveVault>;
   /** Notes in memory. */
   held: number;
+  /**
+   * The server asked to be left alone until this moment (ms since the epoch), and no
+   * request has gone out since; null otherwise. Every request waits until then.
+   */
+  waitUntil: number | null;
 }
 
 function toApiError(error: unknown): ApiError {
@@ -150,6 +155,7 @@ export class ProgressiveStore {
     error: null,
     vaults: new Map(),
     held: 0,
+    waitUntil: null,
   };
   private readonly listeners = new Set<() => void>();
   private controller = new AbortController();
@@ -243,6 +249,8 @@ export class ProgressiveStore {
       for (let wait = this.holdUntil - Date.now(); wait > 0; wait = this.holdUntil - Date.now()) {
         await pause(wait, signal);
       }
+      // The wait is over with the first request that goes out after it.
+      if (this.snapshot.waitUntil !== null) this.set({ waitUntil: null });
       return await this.source.graph(query, { signal });
     } catch (error) {
       if (
@@ -253,6 +261,8 @@ export class ProgressiveStore {
         // As the production store does: the server said when to ask again.
         const wait = Math.min(error.retryAfter, MAX_RETRY_AFTER) * 1000;
         this.holdUntil = Math.max(this.holdUntil, Date.now() + wait);
+        // Said on the page: until then a look the person asks for only waits.
+        this.set({ waitUntil: this.holdUntil });
       }
       throw error;
     } finally {
@@ -334,9 +344,12 @@ export class ProgressiveStore {
     }
     if (!all && Date.now() < this.holdUntil) return;
     this.looking = true;
+    // Taken once: `signal()` gives a new one after a dispose, which would never be aborted.
+    const signal = this.signal();
     try {
       await this.look(all);
-      while (this.asked && !this.signal().aborted) {
+      // Not after a dispose: it stops every request, a look still to come too.
+      while (this.asked && !signal.aborted) {
         this.asked = false;
         await this.look(true);
       }
@@ -353,8 +366,9 @@ export class ProgressiveStore {
         .map(([id]) => id);
     // A vault whose listing failed waits for the person, as in production: `focus`, or
     // a look asked for with `all`. The timer's look does not try it again, and does
-    // not ask with its cursor either: that cursor is as old as the failure, so once
-    // anything is written it would be refused at every look.
+    // not ask with its cursor either: that cursor is from its last whole listing,
+    // older than the failure, so once anything is written it would be refused at
+    // every look.
     // Failed: with nothing to show, or part-way with what it had kept.
     const failed = (id: string) => {
       const state = this.snapshot.vaults.get(id);

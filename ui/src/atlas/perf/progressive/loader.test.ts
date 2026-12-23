@@ -476,7 +476,13 @@ describe('the progressive loader', () => {
       refusedAt = performance.now();
       throw new ApiError(429, 'internal', 'Slow down.', undefined, undefined, 0.1);
     };
+    expect(store.getSnapshot().waitUntil).toBeNull();
     await store.refresh();
+    // The page can say until when nothing is asked.
+    const until = store.getSnapshot().waitUntil;
+    expect(until).not.toBeNull();
+    expect((until ?? 0) - Date.now()).toBeGreaterThan(0);
+    expect((until ?? 0) - Date.now()).toBeLessThanOrEqual(100);
     const from = source.queries.length;
     // The timer's look is skipped while the server asked for time.
     await store.refresh();
@@ -491,6 +497,21 @@ describe('the progressive loader', () => {
     expect(sent.length).toBeGreaterThan(0);
     for (const at of sent) expect(at - refusedAt).toBeGreaterThanOrEqual(90);
     expect(await settled(store, A)).toMatchObject({ loaded: 120, error: null });
+    expect(store.getSnapshot().waitUntil).toBeNull();
+  });
+
+  it('drops a look the person asked for when it is disposed first', async () => {
+    const source = world({ [A]: 120 });
+    const { store } = await open(source, A);
+    source.delayMs = 20;
+    const from = source.queries.length;
+    const timer = store.refresh();
+    void store.refresh(true);
+    store.dispose();
+    await timer;
+    await new Promise((done) => setTimeout(done, 60));
+    // The timer's one question had gone out; nothing follows a dispose.
+    expect(source.queries.slice(from)).toEqual([{ vault: A, cursor: '0:1' }]);
   });
 
   it('shows a failed look and asks nothing more', async () => {

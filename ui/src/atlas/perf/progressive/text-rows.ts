@@ -97,6 +97,18 @@ export function textRows(snapshot: ProgressiveSnapshot): TextRow[] {
 
 const num = (value: number) => value.toLocaleString('en-US');
 
+/**
+ * What the page says while the server has asked to be left alone (`waitUntil` of the
+ * store's snapshot): until when nothing is asked, by the clock on the wall.
+ */
+export function waitStatus(waitUntil: number | null): string {
+  if (waitUntil === null) return '';
+  const at = new Date(waitUntil);
+  const two = (value: number) => String(value).padStart(2, '0');
+  const clock = `${two(at.getHours())}:${two(at.getMinutes())}:${two(at.getSeconds())}`;
+  return `The server asked for time: nothing is asked of it before ${clock}.`;
+}
+
 /** What the page says of the focused vault: how much is shown, and what is not. */
 export function vaultStatus(id: string, state: ProgressiveVault | undefined, cap: number): string {
   if (!state) return `${id}: not listed yet.`;

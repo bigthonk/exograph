@@ -136,8 +136,9 @@ untouched, and changes three things around them:
   date. The page looks for changes on a timer, with one request while nothing has
   changed and a vault of more than one page is held, and merges what it finds into what
   is shown. After a `429` or `503` every request of the page waits for as long as the
-  answer asked, those already queued for their turn too. A vault whose listing failed
-  is not tried again by the timer: it waits for the person, as in production.
+  answer asked, those already queued for their turn too, and the status line says
+  until when. A vault whose listing failed is not tried again by the timer: it waits
+  for the person, as in production, and a look the person asks for is never dropped.
 - **Stable layout** (`stable-layout.ts`). A note's place comes from its own path and its
   folder's capacity, not from its rank, so pages arriving and notes being written move
   no note that is drawn. A reload gives one arrangement for one set of notes.

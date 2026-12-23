@@ -68,7 +68,8 @@ export interface AfterSlow {
   /**
    * Followed by a painted frame with no update between (the engine also paints afresh
    * when the camera rests, the picture is older than 200 ms, the zoom has doubled or
-   * halved since, or a pulse is live), or by no frame.
+   * halved since, a pulse is live, or the canvas was resized or its theme or motion
+   * setting changed), or by no frame.
    */
   other: number;
 }

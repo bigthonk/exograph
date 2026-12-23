@@ -8,7 +8,7 @@ import { ApiError } from '../../../api/client';
 import { listingPages, seededPaths } from '../listing-fixture';
 import { mergePages } from '../placement';
 import type { ProgressiveSnapshot, ProgressiveVault } from './loader';
-import { textRows, vaultStatus } from './text-rows';
+import { textRows, vaultStatus, waitStatus } from './text-rows';
 
 const A = 'team/platform';
 const paths = seededPaths(A, 120);
@@ -49,6 +49,7 @@ function snapshot(vault?: ProgressiveVault): ProgressiveSnapshot {
     error: null,
     vaults: new Map(vault ? [[A, vault]] : []),
     held: vault?.loaded ?? 0,
+    waitUntil: null,
   };
 }
 
@@ -142,6 +143,15 @@ describe('the status line', () => {
     );
     expect(vaultStatus(A, state(3, { stale: true, error: broken }), 2000)).toBe(
       `${A}: 120 of 120 notes shown. Some notes shown may be out of date. The last listing failed: Broken. Check for changes tries again.`,
+    );
+  });
+});
+
+describe('the wait the server asked for', () => {
+  it('is said with the time it ends, and not at all when there is none', () => {
+    expect(waitStatus(null)).toBe('');
+    expect(waitStatus(new Date(2026, 11, 23, 9, 3, 7).getTime())).toBe(
+      'The server asked for time: nothing is asked of it before 09:03:07.',
     );
   });
 });

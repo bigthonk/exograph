@@ -26,7 +26,7 @@ import { NO_FILTERS } from '../../model';
 import { ProgressiveStore } from './loader';
 import { buildStableScene, type SeatMemory, type StableLoaded } from './scene';
 import { capacity, stableWorld } from './stable-layout';
-import { textRows, vaultStatus } from './text-rows';
+import { textRows, vaultStatus, waitStatus } from './text-rows';
 import { TextView } from './TextView';
 
 /** The page never asks the server again sooner than this (design spec 12). */
@@ -242,6 +242,7 @@ export function Prototype({ api, readable, initialVault, pollSeconds }: Prototyp
             : focused === null
               ? `${n(snapshot.held)} of ${n(total)} notes shown. Pick a vault in the list to show its notes.`
               : vaultStatus(focused, focusedState, MEMORY_CAP)}
+        {snapshot.waitUntil !== null ? ` ${waitStatus(snapshot.waitUntil)}` : ''}
       </p>
       <div className="flex min-h-0 flex-1">
         <div className="flex w-96 shrink-0 flex-col border-r border-line bg-surface">
