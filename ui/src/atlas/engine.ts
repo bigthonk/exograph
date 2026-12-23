@@ -280,6 +280,7 @@ export class AtlasEngine {
   private resize() {
     const rect = this.box.getBoundingClientRect();
     const dpr = window.devicePixelRatio || 1;
+    const previous = this.viewport;
     this.viewport = { width: rect.width, height: rect.height };
     this.canvas.width = Math.max(1, Math.round(rect.width * dpr));
     this.canvas.height = Math.max(1, Math.round(rect.height * dpr));
@@ -288,6 +289,18 @@ export class AtlasEngine {
     if (!this.fitted && rect.width > 0 && this.inputs.scene.world.islands.length > 0) {
       this.fitted = true;
       this.camera = fitBounds(this.inputs.scene.world.bounds, this.viewport);
+    }
+    // The note was revealed against the old width before the panel took its
+    // space. Only bring it back if the narrower canvas just hid it.
+    if (rect.width < previous.width && this.inputs.selected && !this.flight) {
+      const note = this.inputs.scene.notes.get(this.inputs.selected);
+      if (
+        note &&
+        isOnScreen(this.camera, previous, note.x, note.y, 48) &&
+        !isOnScreen(this.camera, this.viewport, note.x, note.y, 48)
+      ) {
+        this.revealNote(note.key);
+      }
     }
     this.snapshot = null;
     this.schedule();

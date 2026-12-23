@@ -60,6 +60,7 @@ export interface FramePlan {
   folders: Array<{ region: FolderRegion; label: Label | null }>;
   discs: PlacedNote[];
   edges: SceneEdge[];
+  edgeLabels: Label[];
   titles: Array<{ note: PlacedNote; label: Label }>;
   /** Notes that carry citation and code glyphs. */
   glyphs: PlacedNote[];
@@ -137,6 +138,7 @@ export function planFrame(
     folders: [],
     discs: [],
     edges: [],
+    edgeLabels: [],
     titles: [],
     glyphs: [],
     lineMarks: null,
@@ -287,6 +289,41 @@ export function planFrame(
   };
   if (selected && shown.has(selected.key)) addTitle(selected, true);
   if (hovered && hovered !== selected && shown.has(hovered.key)) addTitle(hovered, true);
+  // Reserve space on the same quadratic arc the renderer draws. A crowded edge
+  // can give way to another name: the panel lists the relations in full.
+  for (const e of plan.edges) {
+    if (
+      !e.toNote ||
+      ![state.selected, state.hovered].some((k) => k === e.from.key || k === e.toNote?.key)
+    )
+      continue;
+    const text =
+      e.kind === 'evidence' ? 'had read' : e.kind === 'citation' ? 'cites' : (e.name ?? e.kind);
+    const dx = e.toNote.x - e.from.x;
+    const dy = e.toNote.y - e.from.y;
+    for (const t of [0.5, 0.4, 0.6, 0.3, 0.7]) {
+      const bend = 2 * t * (1 - t) * 0.12;
+      const at = worldToScreen(
+        camera,
+        viewport,
+        e.from.x + t * dx - bend * dy,
+        e.from.y + t * dy + bend * dx,
+      );
+      const label = { ...at, text, width: text.length * CHAR.title + 8, height: 16 };
+      if (
+        at.x < label.width / 2 ||
+        at.x > viewport.width - label.width / 2 ||
+        at.y < 8 ||
+        at.y > viewport.height - 8
+      )
+        continue;
+      if (free(label, titleTaken) && clearOfDiscs(label, '')) {
+        titleTaken.push(label);
+        plan.edgeLabels.push(label);
+        break;
+      }
+    }
+  }
   if (lod === 1) {
     for (const { region } of plan.folders) {
       if (region.notes.length < 8) {

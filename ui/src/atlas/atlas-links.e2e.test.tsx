@@ -141,6 +141,75 @@ beforeEach(() => {
 });
 
 describe('a selected note beside the atlas', () => {
+  it('shows the replacement in this note with its source, then returns to the map in one click', async () => {
+    const user = userEvent.setup();
+    const client = withTools(graphClient({ world }));
+    const router = renderApp(client, `/atlas?vault=eng&note=${encodeURIComponent(first.path)}`);
+    const list = await screen.findByRole('listbox', { name: `Lines of ${first.title}` });
+    list.focus();
+    await user.keyboard('{Home}');
+    const focus = within(await screen.findByRole('region', { name: 'Decision focus' }));
+    expect(focus.getByText(/The window becomes 45 days/)).toBeVisible();
+    expect(focus.getByText('Replaced by')).toBeVisible();
+    expect(focus.getAllByText('Pricing review 2026-11-28').length).toBeGreaterThan(0);
+    expect(list).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: 'Back to overview' }));
+    expect(router.state.location.search).toBe('?vault=eng');
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(treeOf()).toContainElement(document.activeElement as HTMLElement);
+  });
+
+  it('reads the exact replacement span and its source without moving to a different note', async () => {
+    const user = userEvent.setup();
+    const by = at(second.path, 12, 'eeeeeeeeeeee');
+    const before = must(READ.lines?.[0]);
+    const after = must(READ.lines?.[2]);
+    const selected = { ...before, superseded_by: [{ ...by, vault: 'secret' }, by] };
+    const base = withTools(graphClient({ world }), { read: { ...READ, lines: [selected] } });
+    const client = {
+      ...base,
+      call: ((tool: ToolName, args: LinksArgs) => {
+        if (tool === 'read' && args.note !== first.path) {
+          base.toolCalls.push([tool, args]);
+          if (args.note === second.path)
+            return Promise.resolve({
+              loc: by,
+              lines: [{ ...after, loc: by }],
+              text: '- [supersedes] New terms #stated',
+              truncated: false,
+            });
+          return Promise.resolve({
+            loc: { vault: 'eng', note: 'sources/review.md', checksum: CHECKSUM },
+            text: 'Approved in the review',
+            truncated: false,
+          });
+        }
+        return base.call(tool as never, args as never);
+      }) as GraphClient['call'],
+    };
+    const path = `/atlas?vault=eng&note=${encodeURIComponent(first.path)}&line=${FIRST_LINE}`;
+    const router = renderApp(client, path);
+    const focus = within(await screen.findByRole('region', { name: 'Decision focus' }));
+    expect(await focus.findByText('New terms')).toBeVisible();
+    expect(base.toolCalls).toContainEqual([
+      'read',
+      { vault: 'eng', note: second.path, lines: [12, 12], verbosity: 'detailed' },
+    ]);
+    expect(focus.queryByRole('combobox')).toBeNull();
+    const sources = focus.getAllByRole('button', { name: 'Pricing review 2026-11-28' });
+    await user.click(must(sources[1]));
+    expect(await focus.findByText('Approved in the review')).toBeVisible();
+    expect(base.toolCalls).toContainEqual([
+      'read',
+      { vault: 'eng', note: 'Pricing review 2026-11-28', max_lines: 20 },
+    ]);
+    expect(base.toolCalls.some(([, args]) => (args as LinksArgs).vault === 'secret')).toBe(false);
+    expect(router.state.location.pathname + router.state.location.search).toBe(path);
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('listbox')).toHaveFocus();
+    expect(screen.queryByRole('region', { name: 'Decision focus' })).toBeNull();
+  });
+
   it('lists its lines, its replacements both ways, and what a selected line’s author had read', async () => {
     const user = userEvent.setup();
     const client = withTools(graphClient({ world }));
@@ -287,6 +356,25 @@ describe('a call refused for a while', () => {
 });
 
 describe('a note on a past date', () => {
+  it('keeps the selected date on source links and leaves future replacements out of focus', async () => {
+    const client = withTools(graphClient({ world }));
+    renderApp(
+      client,
+      `/atlas?vault=eng&note=${encodeURIComponent(first.path)}&line=${FIRST_LINE}&as_of=2026-11-25`,
+    );
+    const focus = within(await screen.findByRole('region', { name: 'Decision focus' }));
+    expect(focus.queryByText('Replaced by')).toBeNull();
+    expect(focus.getByRole('link', { name: 'Pricing review 2026-11-28' })).toHaveAttribute(
+      'href',
+      '/inspect?vault=eng&note=Pricing+review+2026-11-28&as_of=2026-11-25',
+    );
+    expect(
+      client.toolCalls.every(
+        ([tool, args]) => tool !== 'read' || (args as LinksArgs).note === first.path,
+      ),
+    ).toBe(true);
+  });
+
   it('lists the lines that held that day, reading the note without as_of', async () => {
     // The first line has no end date of its own: only when its replacement (the third
     // line, from the 28th) starts says it was not yet replaced on the 25th.

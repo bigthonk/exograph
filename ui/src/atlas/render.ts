@@ -643,22 +643,6 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
     const strong = note.key === input.selected || note.key === input.hovered;
     drawLabel(ctx, label, `${strong ? 600 : 500} 12px ${sans}`, p.fg, p.land);
   }
-  // Relation types along the selection's and hovered note's edges.
-  for (const edge of plan.edges) {
-    if (edge.kind !== 'relation' || !edge.toNote || !edge.name) continue;
-    const touches = [input.selected, input.hovered].some(
-      (k) => k !== null && (edge.from.key === k || edge.toNote?.key === k),
-    );
-    if (!touches) continue;
-    const mx = ((edge.from.x + edge.toNote.x) / 2 - camera.x) * zoom + viewport.width / 2;
-    const my = ((edge.from.y + edge.toNote.y) / 2 - camera.y) * zoom + viewport.height / 2;
-    drawLabel(
-      ctx,
-      { text: edge.name, x: mx, y: my, width: 200, height: 14 },
-      `500 11px ${sans}`,
-      p.fgMuted,
-      p.land,
-    );
-  }
   ctx.globalAlpha = 1;
+  for (const label of plan.edgeLabels) drawLabel(ctx, label, `500 12px ${sans}`, p.fg, p.land);
 }

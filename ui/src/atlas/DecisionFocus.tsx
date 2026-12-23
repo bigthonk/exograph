@@ -1,0 +1,270 @@
+// A line and its immediate successors, independent of the camera. A graph relation
+// belongs to a note. Only the line's own superseded_by identifies its replacements.
+import { useState } from 'react';
+import { Link } from 'react-router';
+
+import type { NoteLoc } from '../api/generated';
+import { useToolQuery } from '../api/hooks';
+import { Button } from '../components/Button';
+import { ServerError } from '../components/RetryLater';
+import {
+  AuthorChip,
+  DriftChip,
+  ProvenanceChip,
+  codeReaderHref,
+  describeAnchor,
+  inspectHref,
+  inspectLineHref,
+  parseLine,
+  rawLine,
+} from '../provenance';
+import type { ShownLine } from './NoteLines';
+import type { SceneEdge } from './model';
+
+const LINK = 'text-accent underline underline-offset-2';
+
+interface FocusProps {
+  selection: ShownLine;
+  /** Only lines visible on the chosen day. */
+  lines: readonly ShownLine[];
+  asOf: string | null;
+  relations: readonly SceneEdge[];
+  onOverview: () => void;
+  /** The prototype must never open a synthetic reference in a real vault. */
+  sample?: {
+    sources: ReadonlyMap<string, { path: string; text: string }>;
+    source: string | null;
+    onSource: (path: string | null) => void;
+  };
+}
+
+function sameLine(a: NoteLoc, b: NoteLoc) {
+  return a.vault === b.vault && a.note === b.note && a.line_id === b.line_id;
+}
+
+function SourcePreview({ vault, note }: { vault: string; note: string }) {
+  const read = useToolQuery('read', { vault, note, max_lines: 20 });
+  if (read.loading) return <p role="status">Reading source…</p>;
+  if (read.error) return <ServerError error={read.error} onRetry={read.reload} />;
+  return (
+    <>
+      <p>{read.data?.text}</p>
+      <Link className={LINK} to={inspectHref({ vault, note })}>
+        Open full source in Inspector
+      </Link>
+    </>
+  );
+}
+
+function Source({
+  vault,
+  note,
+  sample,
+}: {
+  vault: string;
+  note: string;
+  sample: FocusProps['sample'];
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const source = sample?.sources.get(note);
+  const open = sample ? sample.source === source?.path : expanded;
+  return (
+    <>
+      <button
+        type="button"
+        aria-expanded={open}
+        className={`min-h-6 text-left ${LINK}`}
+        onClick={() => {
+          if (sample && source) sample.onSource(open ? null : source.path);
+          else setExpanded(!open);
+        }}
+      >
+        {note}
+      </button>
+      {open && (
+        <div className="mt-1 border-l-2 border-edge-citation pl-2 whitespace-pre-wrap">
+          {sample ? <p>{source?.text}</p> : <SourcePreview vault={vault} note={note} />}
+        </div>
+      )}
+    </>
+  );
+}
+
+function Fact({
+  item,
+  asOf,
+  sample,
+}: {
+  item: ShownLine;
+  asOf: string | null;
+  sample: FocusProps['sample'];
+}) {
+  const { line, raw } = item;
+  const day = asOf ?? undefined;
+  return (
+    <div className="flex flex-col gap-2 rounded-md border border-line bg-surface p-3">
+      <p className="text-md font-medium text-fg">
+        {raw === undefined ? 'Line text unavailable' : parseLine(raw).body}
+      </p>
+      <div className="flex flex-wrap items-center gap-1">
+        <AuthorChip author={line.author} />
+        <ProvenanceChip provenance={line.provenance} />
+        {line.valid ? <span className="text-sm text-fg-muted">From {line.valid.from}</span> : null}
+      </div>
+      {line.sources.map((s, i) => (
+        <div key={`${s.target}-${i}`}>
+          <span className="text-fg-muted">Cites </span>
+          {!s.resolved ? (
+            <span>{s.target} (unresolved)</span>
+          ) : asOf === null || sample ? (
+            <Source vault={line.loc.vault} note={s.target} sample={sample} />
+          ) : (
+            <Link
+              className={LINK}
+              to={inspectHref({ vault: line.loc.vault, note: s.target, as_of: day })}
+            >
+              {s.target}
+            </Link>
+          )}
+          {s.at ? <span className="text-fg-muted"> · {s.at}</span> : null}
+        </div>
+      ))}
+      {line.unsourced !== undefined ? <p>Unsourced · {line.unsourced}</p> : null}
+      {line.anchors.map((a, i) => {
+        const title = describeAnchor(a.anchor)?.place ?? a.anchor;
+        return (
+          <div key={i} className="flex flex-wrap items-center gap-1">
+            <span className="text-fg-muted">Anchors to</span>
+            {sample ? (
+              <code>{title}</code>
+            ) : (
+              <Link className={LINK} to={codeReaderHref(a.anchor, day)}>
+                {title}
+              </Link>
+            )}
+            <DriftChip drift={a.drift} compact />
+          </div>
+        );
+      })}
+      {line.cut ? <p>Some details were cut by the server.</p> : null}
+    </div>
+  );
+}
+
+// For a different note, or a line beyond the first read, request just its span.
+// Check the identity again in case the file changed under the indexed pointer.
+function OtherLine({ loc }: { loc: NoteLoc }) {
+  const read = useToolQuery('read', {
+    vault: loc.vault,
+    note: loc.note,
+    verbosity: 'detailed',
+    ...(loc.lines ? { lines: loc.lines } : {}),
+  });
+  if (read.loading) return <p role="status">Reading replacement…</p>;
+  if (read.error) return <ServerError error={read.error} onRetry={read.reload} />;
+  const line = read.data?.lines?.find((l) => sameLine(l.loc, loc));
+  return read.data && line ? (
+    <Fact item={{ line, raw: rawLine(read.data, line) }} asOf={null} sample={undefined} />
+  ) : (
+    <Link className={LINK} to={inspectLineHref(loc)}>
+      Find replacement in Inspector
+    </Link>
+  );
+}
+
+export function DecisionFocus({
+  selection,
+  lines,
+  asOf,
+  relations,
+  onOverview,
+  sample,
+}: FocusProps) {
+  const { loc, superseded_by: successors = [] } = selection.line;
+  // Pointers resolve only within this vault (contract 7.8, row 39). The historical
+  // map never introduces a replacement from outside its date-filtered read.
+  const choices = successors.filter(
+    (by) =>
+      by.vault === loc.vault &&
+      by.line_id &&
+      (asOf === null || lines.some((l) => sameLine(l.line.loc, by))),
+  );
+  const [index, setIndex] = useState(0);
+  const next = choices[index] ?? choices[0];
+  const replacement = next && lines.find((l) => sameLine(l.line.loc, next));
+  return (
+    <section
+      aria-label="Decision focus"
+      className="flex flex-col gap-2 text-sm wrap-anywhere text-fg"
+    >
+      <Button onClick={onOverview}>Back to overview</Button>
+      <div aria-live="polite" className="rounded-lg bg-surface-2 p-2">
+        <Fact item={selection} asOf={asOf} sample={sample} />
+        {next ? (
+          <>
+            <div className="flex flex-wrap items-center gap-2 px-2 py-2 font-medium text-edge-supersedes">
+              <span aria-hidden="true">↓</span>
+              <span>Replaced by</span>
+              {choices.length > 1 ? (
+                <select
+                  aria-label="Replacement"
+                  value={choices.indexOf(next)}
+                  className="max-w-full bg-surface text-fg"
+                  onChange={(event) => setIndex(Number(event.target.value))}
+                >
+                  {choices.map((by, i) => (
+                    <option key={i} value={i}>
+                      {i + 1} of {choices.length} · {by.note} #{by.line_id}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
+            </div>
+            {replacement ? (
+              <Fact item={replacement} asOf={asOf} sample={sample} />
+            ) : sample ? (
+              <p>Replacement unavailable</p>
+            ) : (
+              <OtherLine loc={next} />
+            )}
+          </>
+        ) : null}
+      </div>
+      {relations.length > 0 ? (
+        <section aria-label="Related work">
+          <h3 className="mb-1 text-xs text-fg-subtle uppercase">Related work</h3>
+          <ul className="flex flex-col gap-2">
+            {relations.map(({ from, name, toNote }, i) => {
+              if (!toNote) return null;
+              const outgoing = from.note.vault === loc.vault && from.note.path === loc.note;
+              const other = outgoing ? toNote.note : from.note;
+              const title = sample ? (
+                other.title
+              ) : (
+                <Link
+                  className={LINK}
+                  to={inspectHref({
+                    vault: other.vault,
+                    note: other.path,
+                    as_of: asOf ?? undefined,
+                  })}
+                >
+                  {other.title}
+                </Link>
+              );
+              return (
+                <li key={i}>
+                  {outgoing ? 'This note' : title}{' '}
+                  <span className="font-medium text-edge-relation">
+                    {(name ?? 'relates_to').replaceAll('_', ' ')}
+                  </span>{' '}
+                  {outgoing ? title : 'this note'}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ) : null}
+    </section>
+  );
+}

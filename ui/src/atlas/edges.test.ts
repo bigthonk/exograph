@@ -68,6 +68,35 @@ const state = (patch: Partial<FrameState> = {}): FrameState => ({
   ...patch,
 });
 
+it('keeps the labels of parallel links clear of one another and of titles', () => {
+  const { scene } = sceneOf();
+  const [from] = notesOf(scene, 'org');
+  const [toNote] = notesOf(scene, 'team/platform');
+  if (!from || !toNote) throw new Error('fixture too small');
+  const plan = planFrame(
+    scene,
+    { x: (from.x + toNote.x) / 2, y: (from.y + toNote.y) / 2, zoom: 1 },
+    viewport,
+    state({
+      selected: from.key,
+      extraEdges: [
+        { kind: 'supersedes', from, toNote },
+        { kind: 'evidence', from, toNote },
+      ],
+    }),
+  );
+  expect(plan.edgeLabels.map((label) => label.text)).toEqual(['supersedes', 'had read']);
+  for (const a of plan.edgeLabels) {
+    for (const b of [...plan.edgeLabels, ...plan.titles.map((t) => t.label)]) {
+      if (a === b) continue;
+      expect(
+        Math.abs(a.x - b.x) * 2 >= a.width + b.width ||
+          Math.abs(a.y - b.y) * 2 >= a.height + b.height,
+      ).toBe(true);
+    }
+  }
+});
+
 describe('supersedes edges from links', () => {
   it('run from the replacing note to the replaced one, both ways round the selection', () => {
     const { scene } = sceneOf();
