@@ -4,8 +4,8 @@
 
 import type { Camera, Viewport } from './camera';
 import type { Island, PlacedNote, VaultKind } from './layout';
-import type { FramePlan, Label } from './lod';
-import type { SceneEdge, SceneEdgeKind } from './model';
+import { edgeEnd, type FramePlan, type Label } from './lod';
+import type { SceneEdgeKind } from './model';
 
 export interface Palette {
   sea: string;
@@ -151,13 +151,6 @@ function coastPath(island: Island): Path2D {
     coastCache.set(island, path);
   }
   return path;
-}
-
-function edgeEnd(edge: SceneEdge): { x: number; y: number } | null {
-  if (edge.toNote) return edge.toNote;
-  if (edge.toReef) return edge.toReef;
-  if (edge.toShelf) return { x: edge.toShelf.x + edge.toShelf.w / 2, y: edge.toShelf.y };
-  return null;
 }
 
 /** A gentle arc, so edges between near neighbours do not hide behind discs. */

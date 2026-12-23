@@ -16,6 +16,13 @@ import {
 /** 0: islands only. 1: folders and discs. 2: titles and vault edges. 3: line marks and glyphs. */
 export type Lod = 0 | 1 | 2 | 3;
 
+export function edgeEnd(edge: SceneEdge): { x: number; y: number } | null {
+  if (edge.toNote) return edge.toNote;
+  if (edge.toReef) return edge.toReef;
+  if (edge.toShelf) return { x: edge.toShelf.x + edge.toShelf.w / 2, y: edge.toShelf.y };
+  return null;
+}
+
 export function lodFor(zoom: number): Lod {
   if (zoom < 0.35) return 0;
   if (zoom < 0.7) return 1;
@@ -185,7 +192,7 @@ export function planFrame(
   const endsShown = (e: SceneEdge) =>
     visible(e.from) && (e.toNote ? visible(e.toNote) : true) && edgeValidOn(e, state.asOf);
   const onScreen = (e: SceneEdge) => {
-    const to = e.toNote ?? e.toReef ?? (e.toShelf ? { x: e.toShelf.x, y: e.toShelf.y } : null);
+    const to = edgeEnd(e);
     if (!to) return false;
     const minX = Math.min(e.from.x, to.x);
     const maxX = Math.max(e.from.x, to.x);
@@ -292,15 +299,22 @@ export function planFrame(
   // Reserve space on the same quadratic arc the renderer draws. A crowded edge
   // can give way to another name: the panel lists the relations in full.
   for (const e of plan.edges) {
+    const to = edgeEnd(e);
     if (
-      !e.toNote ||
+      !to ||
       ![state.selected, state.hovered].some((k) => k === e.from.key || k === e.toNote?.key)
     )
       continue;
     const text =
-      e.kind === 'evidence' ? 'had read' : e.kind === 'citation' ? 'cites' : (e.name ?? e.kind);
-    const dx = e.toNote.x - e.from.x;
-    const dy = e.toNote.y - e.from.y;
+      e.kind === 'evidence'
+        ? 'had read'
+        : e.kind === 'citation'
+          ? 'cites'
+          : e.kind === 'anchor'
+            ? 'anchors to'
+            : (e.name ?? e.kind);
+    const dx = to.x - e.from.x;
+    const dy = to.y - e.from.y;
     for (const t of [0.5, 0.4, 0.6, 0.3, 0.7]) {
       const bend = 2 * t * (1 - t) * 0.12;
       const at = worldToScreen(

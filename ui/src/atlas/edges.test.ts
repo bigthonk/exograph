@@ -6,6 +6,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { Link, NoteLoc } from '../api/generated';
+import { AtlasEngine } from './engine';
 import { answerFromWorld, makeFixtureWorld, type FixtureWorld } from './fixture';
 import { noteKey, type PlacedNote } from './layout';
 import { evidenceOf, supersedesAt } from './links';
@@ -68,6 +69,59 @@ const state = (patch: Partial<FrameState> = {}): FrameState => ({
   ...patch,
 });
 
+it('keeps a selected disc visible immediately when the panel narrows the reduced-motion canvas', () => {
+  const { scene } = sceneOf();
+  const [note] = notesOf(scene, 'org');
+  if (!note) throw new Error('fixture too small');
+  let resize: (() => void) | undefined;
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: () => void) {
+        resize = callback;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const root = document.documentElement;
+  const duration = root.style.getPropertyValue('--duration-slow');
+  root.style.setProperty('--duration-slow', '0ms');
+  const box = document.createElement('div');
+  const canvas = document.createElement('canvas');
+  let width = 1280;
+  vi.spyOn(box, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, width, 800));
+  const engine = new AtlasEngine(canvas, box, {
+    ...state(),
+    scene,
+    selected: note.key,
+    completeVaults: new Set(),
+    treeFocus: null,
+    lineMarks: null,
+    extraEdges: [],
+    counts: new Map(),
+    onSelectNote: vi.fn(),
+    onFocusVault: vi.fn(),
+    onFocusNote: vi.fn(),
+    onOpenNote: vi.fn(),
+    onView: vi.fn(),
+  });
+  try {
+    engine.frameNotes(new Set([note.key]));
+    const zoom = engine.zoom;
+    engine.pan(480, 0);
+    width = 960;
+    resize?.();
+    expect(engine.zoom).toBe(zoom);
+    canvas.dispatchEvent(new MouseEvent('pointermove', { clientX: 480, clientY: 400 }));
+    expect(canvas.style.cursor).toBe('pointer');
+  } finally {
+    engine.dispose();
+    root.style.setProperty('--duration-slow', duration);
+    vi.unstubAllGlobals();
+  }
+});
+
 it('keeps the labels of parallel links clear of one another and of titles', () => {
   const { scene } = sceneOf();
   const [from] = notesOf(scene, 'org');
@@ -95,6 +149,27 @@ it('keeps the labels of parallel links clear of one another and of titles', () =
       ).toBe(true);
     }
   }
+});
+
+it('labels links to sources on the shelf and code on the reef', () => {
+  const { scene } = sceneOf();
+  const [from] = notesOf(scene, 'org');
+  const source = scene.vaults.get('org')?.shelf[0];
+  const reef = scene.world.reefByRepo.get('acme/api');
+  if (!from || !source || !reef) throw new Error('fixture too small');
+  const plan = planFrame(
+    scene,
+    { x: from.x, y: from.y, zoom: 1 },
+    viewport,
+    state({
+      selected: from.key,
+      extraEdges: [
+        { kind: 'citation', from, toShelf: { ...source, x: from.x + 490, y: from.y + 210 } },
+        { kind: 'anchor', from, toReef: { ...reef, x: from.x - 490, y: from.y - 210 } },
+      ],
+    }),
+  );
+  expect(plan.edgeLabels.map((l) => l.text)).toEqual(['cites', 'anchors to']);
 });
 
 describe('supersedes edges from links', () => {
@@ -127,6 +202,9 @@ describe('supersedes edges from links', () => {
       ['replaced_by', d.key, 'dddddddddddd'],
     ]);
     expect(items.every((i) => i.target !== undefined)).toBe(true);
+    const focused = supersedesAt(scene, a.key, links, 'aaaaaaaaaaa2');
+    expect(focused.items).toEqual(items);
+    expect(focused.edges.map((e) => e.from.key)).toEqual([c.key]);
   });
 
   it('never leads into a vault the overview did not list, and lists a step not drawn', () => {

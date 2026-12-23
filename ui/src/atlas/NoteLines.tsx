@@ -8,7 +8,15 @@ import { useId, useLayoutEffect, useRef, type KeyboardEvent } from 'react';
 import type { ApiError } from '../api/client';
 import { useRetryAfter } from '../api/useRetryAfter';
 import type { NoteLoc, ObsLine } from '../api/generated';
-import { CodeGlyph, LineRow, SupersededGlyph, parseLine } from '../provenance';
+import {
+  CodeGlyph,
+  LineRow,
+  SupersededGlyph,
+  SupersededMark,
+  ProvenanceChip,
+  replacedCount,
+  parseLine,
+} from '../provenance';
 import type { EvidenceItem, Replacement } from './links';
 
 export interface ShownLine {
@@ -155,6 +163,9 @@ export function LineList({
           >
             {lines.map((l, i) => {
               const id = l.line.loc.line_id;
+              const count = selected
+                ? replacedCount(l.line, day ?? undefined, { raw: l.raw, startOf })
+                : 0;
               const isSelected = id !== undefined && id === selected;
               return (
                 <div
@@ -174,9 +185,15 @@ export function LineList({
                   }`}
                 >
                   {selected && l.raw !== undefined ? (
-                    <p className="line-clamp-2 text-sm wrap-anywhere text-fg">
-                      {parseLine(l.raw).body}
-                    </p>
+                    <>
+                      <div className="flex flex-wrap gap-1">
+                        <ProvenanceChip provenance={l.line.provenance} />
+                        {count > 0 ? <SupersededMark count={count} /> : null}
+                      </div>
+                      <p className="line-clamp-2 text-sm wrap-anywhere text-fg">
+                        {parseLine(l.raw).body}
+                      </p>
+                    </>
                   ) : (
                     <LineRow line={l.line} raw={l.raw} asOf={day ?? undefined} startOf={startOf} />
                   )}

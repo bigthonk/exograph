@@ -61,3 +61,13 @@ it('keeps the selected date and open source when changing entry points', async (
   await user.click(screen.getByRole('button', { name: 'Back to overview' }));
   expect(router.state.location.search).toBe('?vault=person%2Falice');
 });
+
+it('opens the first line from a decision-only fixture link', async () => {
+  renderApp(
+    graphClient(),
+    '/atlas/fixture/list?vault=person%2Falice&note=projects%2Flaunch.md&decision=fb86963a4323',
+  );
+  const focus = await screen.findByRole('region', { name: 'Decision focus' });
+  expect(focus).toHaveTextContent(/Thursday/);
+  expect(focus).toHaveTextContent(/Friday/);
+});

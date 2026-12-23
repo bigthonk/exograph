@@ -11,6 +11,8 @@ import {
   AuthorChip,
   DriftChip,
   ProvenanceChip,
+  SupersededMark,
+  replacedCount,
   codeReaderHref,
   describeAnchor,
   inspectHref,
@@ -28,6 +30,8 @@ interface FocusProps {
   /** Only lines visible on the chosen day. */
   lines: readonly ShownLine[];
   asOf: string | null;
+  lineDay?: string | null;
+  startOf?: (loc: NoteLoc) => string | undefined;
   relations: readonly SceneEdge[];
   onOverview: () => void;
   /** The prototype must never open a synthetic reference in a real vault. */
@@ -49,6 +53,7 @@ function SourcePreview({ vault, note }: { vault: string; note: string }) {
   return (
     <>
       <p>{read.data?.text}</p>
+      {read.data?.truncated ? <p>Only the beginning of this source is shown.</p> : null}
       <Link className={LINK} to={inspectHref({ vault, note })}>
         Open full source in Inspector
       </Link>
@@ -92,15 +97,20 @@ function Source({
 
 function Fact({
   item,
+  lineDay,
+  startOf,
   asOf,
   sample,
 }: {
   item: ShownLine;
+  lineDay?: string | null | undefined;
+  startOf?: FocusProps['startOf'];
   asOf: string | null;
   sample: FocusProps['sample'];
 }) {
   const { line, raw } = item;
   const day = asOf ?? undefined;
+  const count = replacedCount(line, lineDay ?? day, { raw, startOf });
   return (
     <div className="flex flex-col gap-2 rounded-md border border-line bg-surface p-3">
       <p className="text-md font-medium text-fg">
@@ -109,7 +119,13 @@ function Fact({
       <div className="flex flex-wrap items-center gap-1">
         <AuthorChip author={line.author} />
         <ProvenanceChip provenance={line.provenance} />
-        {line.valid ? <span className="text-sm text-fg-muted">From {line.valid.from}</span> : null}
+        {count > 0 ? <SupersededMark count={count} /> : null}
+        {line.valid ? (
+          <span className="text-sm text-fg-muted">
+            From {line.valid.from}
+            {line.valid.to && !asOf ? ` until ${line.valid.to} (exclusive)` : ''}
+          </span>
+        ) : null}
       </div>
       {line.sources.map((s, i) => (
         <div key={`${s.target}-${i}`}>
@@ -176,6 +192,8 @@ export function DecisionFocus({
   selection,
   lines,
   asOf,
+  lineDay,
+  startOf,
   relations,
   onOverview,
   sample,
@@ -198,8 +216,13 @@ export function DecisionFocus({
       className="flex flex-col gap-2 text-sm wrap-anywhere text-fg"
     >
       <Button onClick={onOverview}>Back to overview</Button>
-      <div aria-live="polite" className="rounded-lg bg-surface-2 p-2">
-        <Fact item={selection} asOf={asOf} sample={sample} />
+      <div className="rounded-lg bg-surface-2 p-2">
+        <Fact item={selection} lineDay={lineDay} startOf={startOf} asOf={asOf} sample={sample} />
+        {asOf &&
+        replacedCount(selection.line, lineDay ?? asOf, { raw: selection.raw, startOf }) >
+          choices.length ? (
+          <p>Some replacements are outside the lines shown for this date.</p>
+        ) : null}
         {next ? (
           <>
             <div className="flex flex-wrap items-center gap-2 px-2 py-2 font-medium text-edge-supersedes">
@@ -221,11 +244,18 @@ export function DecisionFocus({
               ) : null}
             </div>
             {replacement ? (
-              <Fact item={replacement} asOf={asOf} sample={sample} />
+              <Fact
+                key={next.line_id}
+                item={replacement}
+                lineDay={lineDay}
+                startOf={startOf}
+                asOf={asOf}
+                sample={sample}
+              />
             ) : sample ? (
               <p>Replacement unavailable</p>
             ) : (
-              <OtherLine loc={next} />
+              <OtherLine key={`${next.note}:${next.line_id}`} loc={next} />
             )}
           </>
         ) : null}

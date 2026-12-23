@@ -153,9 +153,10 @@ const scene = buildScene(buildWorld([{ id: vault, notes: 3 }], []), [
 
 export default function DecisionFixture({ entry }: { entry: 'map' | 'list' }) {
   const [params, setParams] = useSearchParams();
+  const line = params.get('line') ?? (params.get('decision') === old.line_id ? old.line_id : null);
   const selection =
     params.get('vault') === vault && params.get('note') === launch
-      ? lines.find((item) => item.line.loc.line_id === params.get('line'))
+      ? lines.find((item) => item.line.loc.line_id === line)
       : undefined;
   const source = params.get('source');
   const trigger = useRef<HTMLButtonElement>(null);

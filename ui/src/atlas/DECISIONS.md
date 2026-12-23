@@ -23,7 +23,7 @@ retains its existing address and scrubber.
 
 Import `DecisionFocus` from `./DecisionFocus`. It takes the selection, visible
 lines, related graph edges, the current time filter and an overview callback.
-Pass the sample source map and selection callbacks for an isolated render.
+For an isolated render, pass `sample` with `sources`, `source` and `onSource`.
 In the live Atlas, navigate the observation list with Home, End or the arrows.
 A replacement comes from the selected line's `superseded_by`. A relation
 describes the note, and does not establish why a decision changed.
@@ -43,5 +43,8 @@ For each participant and design, record the order, task success without help,
 wrong answers, time to the evidence, whether they lost their place and any
 keyboard or motion barriers. Use anonymous participant numbers. Check for
 Friday stated by Alice, the Release check, Scout's unconfirmed inference,
-the launch announcement, support rota and `launch.ts`. Compare task outcomes
-before choosing an entry point. No participant results are recorded here.
+the launch announcement, support rota and `launch.ts`. Compare first attempts
+separately because a reader can remember answers in the second design.
+Report individual results for the three people who saw one design first and
+the two who saw the other first before choosing an entry point.
+No participant results are recorded here.

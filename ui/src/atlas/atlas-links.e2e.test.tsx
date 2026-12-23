@@ -153,10 +153,69 @@ describe('a selected note beside the atlas', () => {
     expect(focus.getByText('Replaced by')).toBeVisible();
     expect(focus.getAllByText('Pricing review 2026-11-28').length).toBeGreaterThan(0);
     expect(list).toHaveFocus();
+    expect(within(list).getAllByRole('option')[0]).toHaveTextContent(/superseded/);
+    expect(await screen.findByRole('heading', { name: 'Replacements' })).toBeVisible();
+    const live = screen.getByRole('region', { name: 'Decision focus' }).parentElement;
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByRole('region', { name: 'Decision focus' }).parentElement).toBe(live);
+    expect(live).toHaveAttribute('aria-live', 'polite');
     await user.click(screen.getByRole('button', { name: 'Back to overview' }));
     expect(router.state.location.search).toBe('?vault=eng');
     expect(screen.queryByRole('listbox')).toBeNull();
     expect(treeOf()).toContainElement(document.activeElement as HTMLElement);
+  });
+
+  it('marks a successor that also ended and verifies the identity of another choice', async () => {
+    const user = userEvent.setup();
+    const before = must(READ.lines?.[0]);
+    const after = must(READ.lines?.[2]);
+    const stale = at(second.path, 15, 'aaaaaaaaaaaa');
+    const client = withTools(graphClient({ world }), {
+      read: {
+        ...READ,
+        lines: [
+          { ...before, superseded_by: [after.loc, stale] },
+          { ...after, valid: { from: '2026-11-28', to: '2026-12-01' }, superseded_by: [stale] },
+        ],
+      },
+    });
+    renderApp(client, `/atlas?vault=eng&note=${encodeURIComponent(first.path)}&line=${FIRST_LINE}`);
+    const focus = within(await screen.findByRole('region', { name: 'Decision focus' }));
+    expect(focus.getAllByText(/superseded/)).toHaveLength(2);
+    expect(focus.getByText(/until 2026-12-01/)).toBeVisible();
+    await user.selectOptions(focus.getByRole('combobox'), '1');
+    // The read returns the first note again, not the named span of the second.
+    expect(await focus.findByRole('link', { name: 'Find replacement in Inspector' })).toBeVisible();
+    expect(focus.queryByText(/The window becomes/)).toBeNull();
+  });
+
+  it('keeps the vault and restores a visible tree row when filters hid the selection', async () => {
+    const user = userEvent.setup();
+    const router = renderApp(
+      withTools(graphClient({ world })),
+      `/atlas?vault=eng&note=${encodeURIComponent(first.path)}&line=${FIRST_LINE}`,
+    );
+    const back = await screen.findByRole('button', { name: 'Back to overview' });
+    await user.click(screen.getByRole('checkbox', { name: 'eng' }));
+    expect(
+      within(treeOf()).queryByRole('treeitem', { name: new RegExp('^' + first.title + ',') }),
+    ).toBeNull();
+    await user.click(back);
+    expect(router.state.location.search).toBe('?vault=eng');
+    expect(within(treeOf()).getByRole('treeitem', { name: /^eng,/ })).toHaveFocus();
+  });
+
+  it('returns focus to the Vaults control on narrow screens', async () => {
+    const user = userEvent.setup();
+    renderApp(
+      withTools(graphClient({ world })),
+      `/atlas?vault=eng&note=${encodeURIComponent(first.path)}&line=${FIRST_LINE}`,
+    );
+    const back = await screen.findByRole('button', { name: 'Back to overview' });
+    const vaults = screen.getByRole('button', { name: 'Vaults' });
+    Object.defineProperty(vaults, 'offsetWidth', { value: 70 });
+    await user.click(back);
+    expect(vaults).toHaveFocus();
   });
 
   it('reads the exact replacement span and its source without moving to a different note', async () => {
@@ -181,7 +240,7 @@ describe('a selected note beside the atlas', () => {
           return Promise.resolve({
             loc: { vault: 'eng', note: 'sources/review.md', checksum: CHECKSUM },
             text: 'Approved in the review',
-            truncated: false,
+            truncated: true,
           });
         }
         return base.call(tool as never, args as never);
@@ -199,6 +258,7 @@ describe('a selected note beside the atlas', () => {
     const sources = focus.getAllByRole('button', { name: 'Pricing review 2026-11-28' });
     await user.click(must(sources[1]));
     expect(await focus.findByText('Approved in the review')).toBeVisible();
+    expect(focus.getByText(/Only the beginning/)).toBeVisible();
     expect(base.toolCalls).toContainEqual([
       'read',
       { vault: 'eng', note: 'Pricing review 2026-11-28', max_lines: 20 },
@@ -373,6 +433,28 @@ describe('a note on a past date', () => {
         ([tool, args]) => tool !== 'read' || (args as LinksArgs).note === first.path,
       ),
     ).toBe(true);
+  });
+
+  it('distinguishes a replacement outside the historical read from an unreplaced line', async () => {
+    const before = must(READ.lines?.[0]);
+    const client = withTools(graphClient({ world }), {
+      read: {
+        ...READ,
+        lines: [
+          {
+            ...before,
+            valid: { from: '2026-11-01' },
+            superseded_by: [at(second.path, 12, 'eeeeeeeeeeee')],
+          },
+        ],
+      },
+    });
+    renderApp(
+      client,
+      `/atlas?vault=eng&note=${encodeURIComponent(first.path)}&line=${FIRST_LINE}&as_of=2026-11-25`,
+    );
+    expect(await screen.findByText(/outside the lines shown/)).toBeVisible();
+    expect(await screen.findByRole('heading', { name: 'Replacements' })).toBeVisible();
   });
 
   it('lists the lines that held that day, reading the note without as_of', async () => {

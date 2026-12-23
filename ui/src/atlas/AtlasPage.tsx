@@ -571,8 +571,9 @@ function LiveAtlas() {
   const replacedData = replacedLinks.loading ? undefined : replacedLinks.data;
   const evidenceData = evidenceLinks.loading ? undefined : evidenceLinks.data;
   const supersedes = useMemo(
-    () => (selected ? supersedesAt(scene, selected.key, replacedData?.edges ?? []) : null),
-    [scene, selected, replacedData],
+    () =>
+      selected ? supersedesAt(scene, selected.key, replacedData?.edges ?? [], selectedLine) : null,
+    [scene, selected, replacedData, selectedLine],
   );
   const evidence = useMemo(
     () =>
@@ -1011,19 +1012,6 @@ function LiveAtlas() {
                 deselect();
               }}
             >
-              {!decision && (
-                <Replacements
-                  items={supersedes?.items ?? []}
-                  more={replacedData?.more ?? false}
-                  error={replacedLinks.error}
-                  onSelectNote={(key) => {
-                    select(key);
-                    canvas.current?.revealNote(key);
-                  }}
-                  onOpenNote={openNote}
-                  onRetry={replacedLinks.reload}
-                />
-              )}
               <LineList
                 title={selected.note.title}
                 lines={shownLines}
@@ -1036,21 +1024,38 @@ function LiveAtlas() {
                 onSelect={selectLine}
                 onRetry={read.reload}
               />
-              {decision && context ? (
-                <DecisionFocus
-                  key={`${selected.key}:${selectedLine ?? ''}`}
-                  selection={decision}
-                  lines={shownLines}
-                  asOf={asOf}
-                  relations={context.relations}
-                  onOverview={() => {
-                    setHood(null);
-                    update({ note: null, line: null });
-                    if (!panelOpen && vaultButton.current?.offsetWidth) vaultButton.current.focus();
-                    else setFocusRequest((n) => n + 1);
-                  }}
-                />
-              ) : null}
+              <div aria-live="polite" className="empty:sr-only">
+                {decision && context ? (
+                  <DecisionFocus
+                    key={`${selected.key}:${selectedLine ?? ''}`}
+                    selection={decision}
+                    startOf={startOf}
+                    lineDay={lineDay}
+                    lines={shownLines}
+                    asOf={asOf}
+                    relations={context.relations}
+                    onOverview={() => {
+                      setHood(null);
+                      update({ note: null, line: null });
+                      if (!panelOpen && vaultButton.current?.offsetWidth)
+                        vaultButton.current.focus();
+                      else {
+                        const branch = [
+                          ...pathTo(selected.note.vault, selected.folder),
+                          noteRowId(selected.key),
+                        ];
+                        const target = branch
+                          .reverse()
+                          .find((id) => rows.some((row) => row.id === id));
+                        if (target) {
+                          setFocusId(target);
+                          setFocusRequest((n) => n + 1);
+                        } else vaultButton.current?.focus();
+                      }
+                    }}
+                  />
+                ) : null}
+              </div>
               {evidence ? (
                 <HadRead
                   items={evidence.items}
@@ -1066,6 +1071,17 @@ function LiveAtlas() {
                   onRetry={evidenceLinks.reload}
                 />
               ) : null}
+              <Replacements
+                items={supersedes?.items ?? []}
+                more={replacedData?.more ?? false}
+                error={replacedLinks.error}
+                onSelectNote={(key) => {
+                  select(key);
+                  canvas.current?.revealNote(key);
+                }}
+                onOpenNote={openNote}
+                onRetry={replacedLinks.reload}
+              />
             </NotePanel>
           ) : null}
         </div>
