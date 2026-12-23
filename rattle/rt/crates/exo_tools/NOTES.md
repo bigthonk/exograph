@@ -561,9 +561,10 @@ place.
 The merge of code hits across repositories is compared on a root of its own
 (`src/tools/search/tests/repos.rt`): `tiny`, and `ant` and `bolt`, which hold one file
 in common and are configured in the other order than the answer's; `absent` is not
-indexed. Each call is made with `limit` 200, 7, 3 and 2 and each is followed to its last
-page; the answers must print alike, each side with its own JSON crate, and the pages of
-each limit must add up to the answer of 200:
+indexed. The answers must print alike, each side with its own JSON crate. In the first
+two tests each call is made with `limit` 200, 7, 3 and 2 and with one that changes at
+every page, each is followed to its last page, and the pages must add up to the answer
+of 200:
 
 - **`code_hits_of_several_repositories_merge_as_the_twins`.** 10 queries in scope `code`,
   the default scopes and all four, concise and detailed. It asserts that the answers held
@@ -576,14 +577,16 @@ each limit must add up to the answer of 200:
   commits indexed in memory for the call, a commit of one repository), `path`, `lang`,
   `kind`, and `group_by`, whose counts add up over the repositories.
 - **`a_cursor_over_several_repositories_is_refused_as_the_twins`.** A cursor given to a
-  call over other repositories, and after the head of the second repository moved.
+  call over other repositories, and after the head of the second repository, which has
+  no hit on the first page, moved.
 
 Planted in `run.rt`, each failed at least one of these three and none of the tests of
 `search` on one indexed repository: ties ordered by path before repository; scores taken
 as shares of each repository's best hit; scores from each repository's own line counts;
 a page's hits put in the answer repository by repository; a cursor bound to the first
 repository's head only; the first repository's `as_of` commit used for the rest; groups
-counted over the last repository only.
+counted over the last repository only; a cursor's offset rounded down to a multiple of
+the page's `limit`.
 
 `sync` and the indexer (`src/indexing/tests.rt`) are compared with the twin's on two
 roots that take the same changes. The reports must be the same, and every file of the
