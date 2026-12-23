@@ -66,6 +66,11 @@ class Turnover(unittest.TestCase):
         server.call.side_effect = [(False, {}, 0), (True, {}, 0)]
         with self.assertRaisesRegex(AssertionError, "unqualified decision"):
             run.read(server, decision, False)
+        leak = False, {"error": {"code": "not_found", "message": "outside team/platform"}}, 0
+        missing = False, {"error": {"code": "not_found", "message": "no note"}}, 0
+        server.call.side_effect = [missing, leak, missing]
+        with self.assertRaisesRegex(AssertionError, "hidden note"):
+            run.read(server, decision, False)
 
     def test_rebuild_compares_the_actual_refusal(self):
         chain = ("cara", "relay", "scout")
@@ -82,19 +87,22 @@ class Turnover(unittest.TestCase):
             server = Mock()
             server.call.return_value = False, {"error": {"code": "refused"}}, 0
             root = Path(tmp)
-            run.check_read_only(server, root, "agent/scout")
-            wrong = root / "vaults/agent/scout/refused.md"
+            run.check_refused_write(server, root, "agent/scout")
+            wrong = root / "vaults/person/bob/refused.md"
             wrong.parent.mkdir(parents=True)
             wrong.touch()
             with self.assertRaisesRegex(AssertionError, "refused file"):
-                run.check_read_only(server, root, "agent/scout")
+                run.check_refused_write(server, root, "agent/scout")
 
     def test_delegated_default_checked_on_disk(self):
         note = next(n for n in self.notes if n.path == "before-alice-relay-scout.md")
         self.assertEqual(note.vault, "person/alice")
         with tempfile.TemporaryDirectory() as tmp, patch.object(run, "session") as session:
             server = session.return_value.__enter__.return_value
-            server.call.return_value = True, {"author": note.author, "vault": note.vault}, 0
+            result = {"author": note.author, "vault": note.vault, "note": note.path,
+                      "checksum": "sha256:" + "0" * 64, "write_id": "0123456789ab.1",
+                      "written": [{"line": 12, "line_id": "0123456789ab"}]}
+            server.call.return_value = True, result, 0
             wrong = Path(tmp) / "vaults/agent/scout" / note.path
             wrong.parent.mkdir(parents=True)
             wrong.touch()

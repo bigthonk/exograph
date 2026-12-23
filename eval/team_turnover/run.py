@@ -56,13 +56,17 @@ def session(binary, root, chain):
 
 
 def refusal_reason(chain, org):
-    first = chain[0]
-    if first not in org["people"] and first not in org["agents"]:
-        return f"person:{first} is not under [people]"
-    for agent in chain:
-        if agent in org["agents"] and reach.suspended(org, agent):
-            return f"agent:{agent} is suspended"
-        if agent != first and not reach.may_act_for(org, agent, first):
+    # Identities are checked before the delegation between them.
+    for name, identity in zip(chain, identities(chain)):
+        if identity.startswith("person:"):
+            if name not in org["people"]:
+                return f"{identity} is not under [people]"
+        elif name not in org["agents"]:
+            return f'agent "{name}" is not listed under [agents]'
+        elif reach.suspended(org, name):
+            return f"{identity} is suspended"
+    for agent in chain[1:]:
+        if not reach.may_act_for(org, agent, chain[0]):
             return f"agent:{agent} may not act for {identities(chain)[0]}"
     raise AssertionError(f"no reason for refusing {chain}")
 
@@ -96,8 +100,20 @@ def write(binary, root, note):
         # it if present, but judge the destination from the files themselves.
         if "vault" in body:
             check(note.path + " vault", body["vault"], note.vault)
+        result = {key: value for key, value in body.items() if key != "vault"}
+        check(note.path + " response", mcp.check("note_append", args, ok, result), [])
     files = list((root / "vaults").rglob(note.path))
     check(note.path + " destination", files, [root / "vaults" / note.vault / note.path])
+
+
+def check_hidden(server, args, body, field, missing):
+    """Compare with a missing path or vault, allowing for the echoed argument."""
+    check(args["note"] + " error", body["error"]["code"], "not_found")
+    found, absent, _ = server.call("read", {**args, field: missing})
+    check("missing " + field + " readable", found, False)
+    check("missing " + field + " error", absent["error"]["code"], "not_found")
+    check(args["note"] + " hidden " + field, body["error"]["message"],
+          absent["error"]["message"].replace(missing, args[field]))
 
 
 def read(server, note, allowed):
@@ -108,22 +124,16 @@ def read(server, note, allowed):
     if note.path == "decision.md":
         # Every path is unique. Omitting the vault must find the same decision
         # for a member and reveal nothing to anyone else.
-        found, plain, _ = server.call("read", {"note": note.path, "verbosity": "detailed"})
+        unqualified = {"note": note.path, "verbosity": "detailed"}
+        found, plain, _ = server.call("read", unqualified)
         check("unqualified decision", found, allowed)
         if found:
             for key in ("loc", "text", "lines"):
                 check("unqualified decision " + key, plain[key], body[key])
         else:
-            check("unqualified decision error", plain["error"]["code"], "not_found")
+            check_hidden(server, unqualified, plain, "note", "absent.md")
     if not allowed:
-        check(note.path + " error", body["error"]["code"], "not_found")
-        # A hidden vault and an absent one must be indistinguishable (7.3).
-        missing = "team/nowhere"
-        found, absent, _ = server.call("read", dict(args, vault=missing))
-        check("absent vault readable", found, False)
-        check("absent vault error", absent["error"]["code"], "not_found")
-        check(note.path + " hidden vault", body["error"]["message"],
-              absent["error"]["message"].replace(missing, note.vault))
+        check_hidden(server, args, body, "vault", "team/nowhere")
         return body, plain
     check(note.path + " vaults", body["vaults"], [note.vault])
     check(note.path + " truncated", body["truncated"], False)
@@ -138,14 +148,14 @@ def read(server, note, allowed):
     return body, plain
 
 
-def check_read_only(server, root, vault):
+def check_refused_write(server, root, vault):
     args = {"note": "refused.md", "vault": vault, "title": "Refused", "type": "decision",
             "observations": [{"category": "decision", "text": "This must not land",
                               "provenance": "stated", "unsourced": "project meeting"}]}
     ok, body, _ = server.call("note_append", args)
-    check(vault + " read-only write", ok, False)
+    check(vault + " forbidden write", ok, False)
     check(vault + " write error", body["error"]["code"], "refused")
-    check(vault + " refused file", (root / "vaults" / vault / args["note"]).exists(), False)
+    check(vault + " refused file", list((root / "vaults").rglob(args["note"])), [])
     return body
 
 
@@ -173,7 +183,8 @@ def answers(server, root, org, chain, notes):
                             h["by"]["kind"]) for h in page["hits"]),
           sorted((n.vault, n.path, n.author["actor"], n.author["kind"]) for n in expected.values()))
     reads = {n.path: read(server, n, n.path in expected) for n in notes}
-    refusals = {v: check_read_only(server, root, v) for v, mode in vaults.items() if mode == "r"}
+    refusals = {v: check_refused_write(server, root, v) for v in sorted({n.vault for n in notes})
+                if vaults.get(v) != "rw"}
     check("response shapes", server.violations, [])
     return caller, page, reads, refusals
 
