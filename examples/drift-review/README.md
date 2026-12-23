@@ -33,9 +33,11 @@ scripts take `--binary PATH` for another build.
 
 Drift asks for review. Even a docstring edit can trigger it. A line
 pin compares the same line numbers, which may now hold unrelated text.
-A symbol pin follows the same qualified name in the same file. The
-review never guesses a successor. An unresolved pin can still have a
-readable current location.
+A symbol pin follows the same qualified name in the same file. Check
+the comparison basis. If parsing fails or a file is too large, a symbol
+or line comparison can fall back to the whole file (`blob`). An unrelated
+edit can then trigger review. The review never guesses a successor.
+An unresolved pin can still have a readable current location.
 
 ## Record a correction separately
 
@@ -76,13 +78,14 @@ python3 examples/drift-review/review.py --root myroot --as person:alex --limit 1
   locations, author records, dates, replacement links and code excerpts.
 - One invocation scans one page of up to 20 decision hits by default
   (`--limit` accepts 1–50). `INCOMPLETE` gives the reasons. If `more`
-  is true, repeat with the same options and `--cursor` followed by
-  the returned cursor, even if all groups are empty. Later pages omit
-  earlier hits. Start again if the project changes during review.
+  is true and a cursor is available, repeat with the same options and
+  `--cursor` followed by that value, even if all groups are empty. Later
+  pages omit earlier hits. Start again if the project changes during review.
 - A page shows at most 50 drifted anchors and 40 lines per read.
-  A cut search or anchor limit can omit entries within a page. Retry
-  with fewer hits or a narrower scope before advancing. For a very
-  long decision or excerpt, inspect the cited note or code directly.
+  A cut search or anchor limit can omit entries within a page. The client
+  withholds the next cursor in that case. Retry with fewer hits or a
+  narrower scope before advancing. For a very long decision or excerpt,
+  inspect the cited note or code directly.
 
 Run the [evaluation](../../eval/drift_review.md), including paging,
 explicit correction and a clean index rebuild, with

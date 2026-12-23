@@ -72,6 +72,22 @@ class ReviewTest(unittest.TestCase):
                     if row["decision"]["note"] == "delivery.md":
                         self.assertEqual(pin["basis"], "lines")
                         self.assertEqual(pin["drift"], line_state)
+                        first = "#L1@" in pin["anchor"]
+                        span = [1, 1] if first else [6, 7]
+                        original = ('"""Deliver webhooks to the print gateway."""\n' if first
+                                    else want["alternative"]["pinned_text"])
+                        self.assertEqual(row["pinned"]["loc"]["lines"], span)
+                        self.assertEqual(row["pinned"]["loc"]["commit"],
+                                         sample.REVISIONS["pinned"]["commit"])
+                        self.assertEqual(row["pinned"]["text"], original)
+                        if line_state == "gone":
+                            self.assertIn(row, groups["missing"])
+                            self.assertIsNone(row["current"])
+                        else:
+                            self.assertIn(row, groups["changed"])
+                            self.assertEqual(row["current"]["loc"]["commit"], rev["commit"])
+                            self.assertEqual(row["current"]["loc"]["lines"], span)
+                            self.assertEqual(row["current"]["text"], "\n\n")
                         continue
                     self.assertEqual(row["decision"]["line_id"], want["line_id"])
                     self.assertEqual(pin["drift"], state)
@@ -139,11 +155,13 @@ class ReviewTest(unittest.TestCase):
         self.assertEqual(self.report(), result)
 
     def test_bounds(self):
-        args = argparse.Namespace(vault=None, path=None, cursor=None, limit=20,
+        args = argparse.Namespace(vault=None, path=None, cursor=None, limit=2,
                                   binary=BINARY, root=self.root.path, identity="person:ines")
         with patch.object(review, "MAX_ANCHORS", 1), patch.object(review, "MAX_LINES", 1):
             result = review.review(args)
         self.assertTrue(result["incomplete"])
+        self.assertTrue(result["more"])
+        self.assertIsNone(result["cursor"])
         self.assertEqual(sum(map(len, result["groups"].values())), 1)
         self.assertIn("code excerpt shortened", result["reasons"])
         self.assertIn("anchor limit", " ".join(result["reasons"]))
@@ -151,6 +169,19 @@ class ReviewTest(unittest.TestCase):
                       {"hits": [{"line": {"cut": True, "category": "decision", "anchors": []}}]}):
             with patch.object(review, "call", return_value={"more": False, "hits": [], **extra}):
                 self.assertTrue(review.review(args)["incomplete"])
+
+    def test_explicit_arguments(self):
+        # A leading ./ must select this file even if it isn't on PATH.
+        binary = self.root.path / "local-exograph"
+        binary.symlink_to(BINARY)
+        cmd = [sys.executable, HERE / "review.py", "--root", self.root.path,
+               "--as", "person:ines", "--binary", "./local-exograph"]
+        for flag in ("--vault", "--path", "--cursor"):
+            result = subprocess.run([*cmd, flag, ""], cwd=self.root.path, capture_output=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn(f"{flag} cannot be empty".encode(), result.stderr)
+            self.assertFalse(result.stdout)
+        self.assertIn(b"CHANGED (2)", subprocess.check_output(cmd, cwd=self.root.path))
 
 
 if __name__ == "__main__":

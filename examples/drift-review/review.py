@@ -53,8 +53,11 @@ def review(args):
     for key in ("partial", "skipped", "unindexed"):
         if page.get(key):
             reasons.add(f"search {key}")
+    # A search cursor skips the entire page, including any omitted anchors.
+    cursor = page.get("cursor")
     if was_cut(page):
         reasons.add("search cut, narrow the scope or reduce --limit")
+        cursor = None
 
     def code(anchor, unresolved):
         result = call(args, "read", anchor=anchor, max_lines=MAX_LINES)
@@ -73,6 +76,7 @@ def review(args):
         line = hit.get("line")
         if not line or line["category"] != "decision":
             reasons.add("missing decision detail")
+            cursor = None
             continue
         for pin in line["anchors"]:
             state = pin["drift"]
@@ -80,6 +84,7 @@ def review(args):
                 continue
             if count >= MAX_ANCHORS:
                 reasons.add("anchor limit reached, narrow the scope or reduce --limit")
+                cursor = None
                 break
             count += 1
             pinned = code(pin["anchor"], state == "unresolved")
@@ -94,7 +99,7 @@ def review(args):
                 "pin": pin, "pinned": pinned, "current": current,
             })
     return {"incomplete": bool(reasons), "reasons": sorted(reasons),
-            "more": page["more"], "cursor": page.get("cursor"), "groups": groups}
+            "more": page["more"], "cursor": cursor, "groups": groups}
 
 
 def location(loc):
@@ -160,9 +165,13 @@ def main():
     parser.add_argument("--cursor", help="resume a previous search")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
+    for flag in ("vault", "path", "cursor"):
+        if getattr(args, flag) == "":
+            parser.error(f"--{flag} cannot be empty")
     if not 1 <= args.limit <= 50:
         parser.error("--limit must be between 1 and 50")
     try:
+        args.binary = args.binary.resolve()
         report = review(args)
     except (OSError, RuntimeError, ValueError) as error:
         parser.error(display(str(error)))
