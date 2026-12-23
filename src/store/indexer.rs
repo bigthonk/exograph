@@ -316,7 +316,7 @@ fn sync_repo_once(root: &Root, lease: &Lease, repo: &RepoConfig, fetch: bool) ->
 /// no ref yet (a first index that failed) is deleted with its log: it holds nothing. Not
 /// when `index/` was deleted meanwhile: the file at that path is then the next holder's.
 fn release_after_failure(shard: Shard, lease: &Lease) {
-    let empty = db::heads(&shard.conn).map_or(true, |heads| heads.is_empty());
+    let empty = db::heads(&shard.conn).is_ok_and(|heads| heads.is_empty());
     let _ = shard
         .conn
         .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
@@ -676,7 +676,7 @@ pub fn sync_catalog(root: &Root, lease: &Lease, synced: &[RepoSync]) -> Result<V
             // delete and build again ([`db::remove_damaged`]): this function does not
             // index repositories.
             let catalog = root.catalog_path();
-            if catalog.exists() && !db::is_sound(&catalog) {
+            if catalog.exists() && db::is_damaged(&catalog).unwrap_or(false) {
                 lease.check()?;
                 db::remove_index_files(&catalog)?;
                 return sync_catalog_once(root, lease, synced);
@@ -865,7 +865,7 @@ pub fn sync_vault(root: &Root, lease: &Lease) -> Result<VaultStats> {
             // A damaged catalog is deleted. The vault tables are written again here;
             // the repository rows come back with the next `sync_catalog`.
             let catalog = root.catalog_path();
-            if catalog.exists() && !db::is_sound(&catalog) {
+            if catalog.exists() && db::is_damaged(&catalog).unwrap_or(false) {
                 lease.check()?;
                 db::remove_index_files(&catalog)?;
                 return once();
@@ -922,7 +922,7 @@ pub fn poll_remotes_except(root: &Root, lease: &Lease, skip: &[String]) -> Resul
             // A damaged catalog is deleted; with no catalog every repository counts as
             // behind, and the sync that follows writes it again.
             let catalog = root.catalog_path();
-            if catalog.exists() && !db::is_sound(&catalog) {
+            if catalog.exists() && db::is_damaged(&catalog).unwrap_or(false) {
                 lease.check()?;
                 db::remove_index_files(&catalog)?;
                 return poll_once(root, lease, skip);
@@ -1271,6 +1271,36 @@ mod tests {
             let view = RepoView::open(&t.root, id).unwrap();
             assert_eq!(view.default_head().commit, head, "{id}");
         }
+    }
+
+    /// A repair deletes what is damaged, and no file it could not look at.
+    #[cfg(unix)]
+    #[test]
+    fn a_repair_leaves_a_shard_that_cannot_be_read_now() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let mut repo = TestRepo::init(tmp.path().join("upstream"));
+        repo.write("a.txt", "a\n");
+        repo.commit("Add a");
+        let repos = [("x/a", &repo), ("x/b", &repo), ("x/c", &repo)];
+        let t = TestRoot::new(tmp.path().join("root"), &repos);
+        let lease = t.lease();
+        sync_all(&t.root, &lease, &SyncOptions::default()).unwrap();
+        let [a, b, c] = ["x/a", "x/b", "x/c"].map(|id| t.root.shard_path(id));
+        for damaged in [&a, &c] {
+            db::remove_index_files(damaged).unwrap();
+            std::fs::write(damaged, "no database").unwrap();
+        }
+        let mode = |mode| std::fs::set_permissions(&b, std::fs::Permissions::from_mode(mode));
+        mode(0o000).unwrap();
+        // Run by a user no mode stops (root), the file is read, and found to be whole.
+        let can_read = std::fs::read(&b).is_ok();
+        let (removed, done) = db::remove_damaged(&t.root, &lease);
+        mode(0o600).unwrap();
+        assert_eq!(removed.shards, ["x/a", "x/c"]);
+        assert_eq!(done.is_ok(), can_read);
+        let kept = Shard::open_ro(&t.root, "x/b").unwrap();
+        assert_eq!(db::heads(&kept.conn).unwrap().len(), 1);
     }
 
     /// Where there was no ref yet, opening the shard loses none, whether the file is whole,

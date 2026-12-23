@@ -1331,9 +1331,11 @@ impl Indexer {
         self.confirmed
     }
 
-    /// Whether the list in force is that of the file, and still is after `pause`: a file
+    /// Whether the list in force is that of the file, now and again after `pause`: a file
     /// that is being saved can hold, for a moment, just what this process knew before.
+    /// What it found before it had the lease counts for neither look.
     fn confirm(&mut self, pause: impl FnOnce()) -> bool {
+        self.follow_config();
         if !self.root.config_is_current() {
             return false;
         }
@@ -2896,7 +2898,7 @@ mod tests {
         let first = table("x/one", one.url(), "[\"HEAD\"]");
         let t = TestRoot::with_config(tmp.path().join("root"), &format!("{head}{first}"));
         drop(t.lease());
-        let (mut indexer, _shared, _signal) = leased_indexer(&t.root);
+        let (mut indexer, shared, _signal) = leased_indexer(&t.root);
         indexer.tick();
         assert!(indexer.synced && !indexer.poll_due());
         let write = |text: String| std::fs::write(t.root.config_path(), text).unwrap();
@@ -3077,6 +3079,12 @@ mod tests {
         assert_eq!(now.config.repo("x/one").unwrap().refs, ["HEAD"]);
         let view = crate::store::RepoView::open(&now, "x/one").unwrap();
         assert_eq!(view.default_head().commit, dev);
+        // So do the tools of a session that was open all the time, and say it is behind.
+        let read = run_tool(&shared, "read", &json!({"repo": "x/one", "path": "a.txt"}));
+        let read = read.unwrap().to_string();
+        assert!(!read.contains("and more"), "{read}");
+        let status = run_tool(&shared, "status", &json!({"repo": ["x/one"]})).unwrap();
+        assert_eq!(status["totals"]["behind"], 1, "{status}");
 
         // Another repository under the same id: the next tick serves that one.
         write(format!("{head}{}", table("x/one", two.url(), "[\"HEAD\"]")));
@@ -3415,8 +3423,13 @@ mod tests {
             assert_eq!(rows, 2);
             // An editor saves the file, and what this process knew is all of it so far.
             std::fs::write(t.root.config_path(), &older).unwrap();
-            indexer.follow_config();
             assert!(!indexer.confirm(|| std::fs::write(t.root.config_path(), &newer).unwrap()));
+            // As at a start: the root was opened before there was a lease, and the file
+            // holds that older list again only by the second look.
+            indexer.root = old;
+            assert!(indexer.root.config_is_current());
+            assert!(!indexer.confirm(|| std::fs::write(t.root.config_path(), &older).unwrap()));
+            std::fs::write(t.root.config_path(), &newer).unwrap();
             assert_eq!(refs("x/two"), 2);
             indexer.tick();
             assert!(indexer.synced);

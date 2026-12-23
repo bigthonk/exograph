@@ -36,8 +36,8 @@ every one of them was restarted, in apps the user may not want to touch.
    later finds the same, so a file an editor is still writing does not make repositories
    look removed. This is a guard, not a proof: an editor that writes a valid first part,
    pauses for longer and then writes the rest can still make them look removed for that
-   while, and their index is then built again from the mirrors. Replacing the file whole
-   (write another, rename it over) avoids it.
+   while. Their index is then built again, from the mirror but after a fetch, so not before
+   the remote answers. Replacing the file whole (write another, rename it over) avoids it.
 5. **A bad file changes nothing and is reported.** The last good list stays in force.
    `status` carries the reason as `server.config_error`: one line, at most 500 characters,
    without the lines of the file that the TOML parser quotes. The indexer thread also

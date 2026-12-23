@@ -322,12 +322,7 @@ fn has_heads(conn: &Connection) -> Result<bool> {
     let found = conn.query_row("SELECT EXISTS (SELECT 1 FROM head)", [], |r| r.get(0));
     match found.map_err(Error::from) {
         Ok(found) => Ok(found),
-        Err(e) if e.is_damaged_index() => Ok(false),
-        Err(Error::Sqlite(rusqlite::Error::SqliteFailure(e, _)))
-            if e.extended_code == rusqlite::ffi::SQLITE_ERROR =>
-        {
-            Ok(false)
-        }
+        Err(e) if is_no_index(&e) => Ok(false),
         Err(e) => Err(e),
     }
 }
@@ -391,9 +386,10 @@ fn file_name(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// True when SQLite finds nothing wrong with the file at `path`: `PRAGMA quick_check`.
-/// It reads the whole file, so it is run only after a damaged file was reported.
-pub fn is_sound(path: &Path) -> bool {
+/// Whether SQLite finds the file at `path` damaged: `PRAGMA quick_check`. An error when it
+/// could not look, which says nothing of the file. It reads the whole file, so it is run
+/// only after a damaged file was reported.
+pub fn is_damaged(path: &Path) -> Result<bool> {
     let check = || -> Result<bool> {
         let conn = Connection::open_with_flags(
             path,
@@ -401,9 +397,16 @@ pub fn is_sound(path: &Path) -> bool {
         )?;
         conn.busy_timeout(std::time::Duration::from_millis(BUSY_TIMEOUT_MS))?;
         let verdict: String = conn.query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
-        Ok(verdict == "ok")
+        Ok(verdict != "ok")
     };
-    check().unwrap_or(false)
+    check().or_else(|e| if is_no_index(&e) { Ok(true) } else { Err(e) })
+}
+
+/// Whether the error is about what the file holds, and not about reading it now.
+fn is_no_index(e: &Error) -> bool {
+    e.is_damaged_index()
+        || matches!(e, Error::Sqlite(rusqlite::Error::SqliteFailure(e, _))
+            if e.extended_code == rusqlite::ffi::SQLITE_ERROR)
 }
 
 /// What [`remove_damaged`] deleted.
@@ -425,17 +428,24 @@ impl Removed {
 /// derived, and a deleted file is built again by the next sync. Only the process that
 /// holds the [`crate::store::Lease`] may call this.
 ///
-/// A file that cannot be deleted does not keep the others: what went is returned with
-/// the last failure.
+/// A file that cannot be looked at stays. Neither it nor one that cannot be deleted keeps
+/// the others: what went is returned with the last failure.
 pub fn remove_damaged(root: &Root, lease: &Lease) -> (Removed, Result<()>) {
     let mut removed = Removed::default();
     let catalog = root.catalog_path();
     let mut done = Ok(());
     let mut remove = |path: &Path| {
-        if !path.exists() || is_sound(path) {
+        if !path.exists() {
             return false;
         }
-        if let Err(e) = lease.check().and_then(|()| remove_index_file(path)) {
+        let looked = is_damaged(path).and_then(|damaged| {
+            if damaged {
+                lease.check()?;
+                remove_index_file(path)?;
+            }
+            Ok(())
+        });
+        if let Err(e) = looked {
             done = Err(e);
         }
         !path.exists()
@@ -910,7 +920,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("catalog-v1.sqlite");
         std::fs::write(&path, "not a database at all\n".repeat(100)).unwrap();
-        assert!(!is_sound(&path));
+        assert!(is_damaged(&path).unwrap());
         let read = open_read_only(&path).unwrap_err();
         assert_eq!(read.code(), "not_indexed", "{read}");
         assert!(
@@ -921,7 +931,7 @@ mod tests {
         let conn = open_or_create(&path, CATALOG_SQL, &expected).unwrap();
         assert_eq!(meta_get(&conn, META_SCHEMA).unwrap().as_deref(), Some("1"));
         drop(conn);
-        assert!(is_sound(&path));
+        assert!(!is_damaged(&path).unwrap());
     }
 
     fn table_names(conn: &Connection) -> Vec<String> {
