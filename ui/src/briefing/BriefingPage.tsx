@@ -1,0 +1,582 @@
+// The briefing: what needs a person's attention in one project since their last visit.
+// A read-only digest of four groups (changes, unreviewed inferences, open questions,
+// stale evidence), the lines they pinned, and a way on from each item to its evidence
+// and to the Atlas. It always says what it covers (Coverage.tsx), and it keeps a line's
+// write time apart from the days it applies on (time.ts). It writes nothing to a vault.
+
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router';
+
+import { useReadySession } from '../app/session-context';
+import { atlasSearch } from '../atlas/url';
+import { Button } from '../components/Button';
+import { Page } from '../components/Page';
+import { EmptyState, ErrorState, LoadingState } from '../components/states';
+import { useCharacterKeys } from '../keyboard/useCharacterKeys';
+import { LINK, LineText, currentDay } from '../provenance';
+import { Coverage } from './Coverage';
+import { buildDigest, isPinned, isSeen, type Digest, type Item } from './digest';
+import { BriefingIcon } from './icon';
+import { ItemCard } from './ItemCard';
+import { atlasHref, evidenceHref } from './links';
+import {
+  GROUPS,
+  rememberOpened,
+  rememberScope,
+  rememberVisit,
+  sameRef,
+  togglePin,
+  toggleSeen,
+  useMemory,
+  vaultMemory,
+  visitWindow,
+  type Group,
+  type Memory,
+} from './memory';
+import {
+  briefingHref,
+  inFolder,
+  noteName,
+  readBriefingLocation,
+  scopeKey,
+  scopeName,
+  type Scope,
+} from './scope';
+import { isDay } from './time';
+import { useProject } from './useProject';
+
+const GROUP_TITLE: Record<Group, string> = {
+  change: 'Changes',
+  inference: 'Unreviewed inferences',
+  question: 'Open questions',
+  stale: 'Stale evidence',
+};
+
+const GROUP_ABOUT: Record<Group, string> = {
+  change:
+    'Decisions and replacements that were written down, or started or stopped applying, in the window.',
+  inference:
+    'Inferred lines and hunches that nobody has endorsed or replaced. They wait whatever their date.',
+  question: 'Questions and disputes that no line has replaced.',
+  stale:
+    'Lines whose cited code changed, is gone or cannot be compared, and lines that cite a source that is not there.',
+};
+
+const GROUP_EMPTY: Record<Group, string> = {
+  change: 'No decision or replacement falls in the window.',
+  inference: 'No unreviewed inference in this project.',
+  question: 'No open question or dispute in this project.',
+  stale: 'No stale evidence in this project.',
+};
+
+/** The Atlas on a project: its vault, and its folder when that is one the Atlas lists. */
+function projectAtlasHref(scope: Scope): string {
+  return `/atlas${atlasSearch({
+    vault: scope.vault,
+    folder: scope.folder !== null && !scope.folder.includes('/') ? scope.folder : null,
+    note: null,
+    line: null,
+    asOf: null,
+    live: false,
+  })}`;
+}
+
+function Chooser({ vaults, refused }: { vaults: readonly string[]; refused: boolean }) {
+  return (
+    <Page title="Briefing" description="What needs your attention in one project.">
+      {refused ? (
+        <p
+          role="alert"
+          className="mb-4 rounded-md border border-line bg-surface-2 px-3 py-2 text-md"
+        >
+          That is not in a vault you can read.
+        </p>
+      ) : null}
+      {vaults.length === 0 ? (
+        <EmptyState icon={<BriefingIcon size={22} />} title="No vault you can read yet.">
+          A briefing reports on the notes of one vault, or of one folder of it.
+        </EmptyState>
+      ) : (
+        <section aria-labelledby="briefing-choose">
+          <h2 id="briefing-choose" className="mb-2 text-lg text-fg">
+            Choose a project
+          </h2>
+          <p className="mb-3 text-md text-fg-muted">
+            A project is a vault, or one folder of it. Pick the vault first.
+          </p>
+          <ul className="flex flex-col gap-2">
+            {vaults.map((vault) => (
+              <li key={vault}>
+                <Link className={LINK} to={briefingHref({ vault, folder: null })}>
+                  {vault}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </Page>
+  );
+}
+
+function GroupSection({
+  group,
+  digest,
+  memory,
+  onPin,
+  onSeen,
+  onOpen,
+}: {
+  group: Group;
+  digest: Digest;
+  memory: Memory;
+  onPin: (item: Item) => void;
+  onSeen: (item: Item) => void;
+  onOpen: (item: Item) => void;
+}) {
+  const items = digest.groups[group];
+  const fresh = items.filter((item) => !isSeen(memory, item));
+  const seen = items.filter((item) => isSeen(memory, item));
+  const incomplete = digest.incomplete[group];
+  const headingId = `briefing-${group}`;
+  const card = (item: Item, i: number, part: string) => (
+    <li key={item.key}>
+      <ItemCard
+        item={item}
+        headingId={`${headingId}-${part}-${String(i)}`}
+        seen={isSeen(memory, item)}
+        pinned={isPinned(memory, item)}
+        onPin={() => {
+          onPin(item);
+        }}
+        onSeen={() => {
+          onSeen(item);
+        }}
+        onOpen={() => {
+          onOpen(item);
+        }}
+      />
+    </li>
+  );
+  return (
+    <section aria-labelledby={headingId} className="mb-8" data-briefing-group={group}>
+      <h2 id={headingId} className="text-lg text-fg">
+        {GROUP_TITLE[group]}{' '}
+        <span className="text-fg-muted tabular-nums">
+          {String(fresh.length)}
+          {incomplete ? ' or more' : ''}
+        </span>
+      </h2>
+      <p className="mt-1 mb-3 text-md text-fg-muted">{GROUP_ABOUT[group]}</p>
+      {incomplete ? (
+        <p className="mb-3 rounded-md border border-warning bg-warning-soft px-3 py-2 text-md text-fg">
+          This group may be incomplete: not everything was read. Coverage says what is missing.
+        </p>
+      ) : null}
+      {items.length === 0 ? (
+        <p className="text-md text-fg-muted">
+          {incomplete ? 'None found in what was read.' : GROUP_EMPTY[group]}
+        </p>
+      ) : (
+        <>
+          {fresh.length > 0 ? (
+            <ul aria-label={GROUP_TITLE[group]} className="flex flex-col gap-3">
+              {fresh.map((item, i) => card(item, i, 'new'))}
+            </ul>
+          ) : (
+            <p className="text-md text-fg-muted">You marked every item here as seen.</p>
+          )}
+          {seen.length > 0 ? (
+            <details className="mt-3">
+              <summary className="cursor-pointer text-md text-fg">
+                Seen <span className="text-fg-muted tabular-nums">{String(seen.length)}</span>
+              </summary>
+              <ul aria-label={`${GROUP_TITLE[group]}, seen`} className="mt-3 flex flex-col gap-3">
+                {seen.map((item, i) => card(item, i, 'seen'))}
+              </ul>
+            </details>
+          ) : null}
+        </>
+      )}
+      {group === 'change' && digest.unplaced.length > 0 ? (
+        <details className="mt-3">
+          <summary className="cursor-pointer text-md text-fg">
+            {String(digest.unplaced.length)} decision{' '}
+            {digest.unplaced.length === 1 ? 'line' : 'lines'} cannot be placed in time
+          </summary>
+          <p className="mt-2 text-md text-fg-muted">
+            Nothing says to the day when these were written down, and their effective dates do not
+            fall in the window. They may be new; the briefing does not guess.
+          </p>
+          <ul className="mt-2 flex flex-col gap-2">
+            {digest.unplaced.map((item) => (
+              <li key={item.key} className="min-w-0 text-md">
+                <Link className={LINK} to={evidenceHref(item)}>
+                  <LineText text={item.words} />
+                </Link>{' '}
+                <span className="text-sm text-fg-muted">
+                  {item.record?.written ? `stamped ${item.record.written}, not a day` : 'no stamp'}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+    </section>
+  );
+}
+
+export default function BriefingPage() {
+  const session = useReadySession();
+  const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const location = readBriefingLocation(params);
+  const actor = session.caller.actor;
+  const { memory, kept, update, forget } = useMemory(actor);
+  // After Forget, this page records no visit and no project of its own accord: the
+  // browser stays empty until a person pins, marks or opens something, or comes back.
+  const [forgotten, setForgotten] = useState(false);
+  const readable = session.vaults.read;
+
+  // The project: the one in the address; else the one shown last; else the only vault.
+  const refused = location.vault !== null && !readable.includes(location.vault);
+  const only = readable.length === 1 ? readable[0] : undefined;
+  const scope: Scope | null =
+    location.vault !== null
+      ? refused
+        ? null
+        : { vault: location.vault, folder: location.folder }
+      : memory.last && readable.includes(memory.last.vault)
+        ? memory.last
+        : only !== undefined
+          ? { vault: only, folder: null }
+          : null;
+  const key = scope ? scopeKey(scope) : null;
+
+  // Read before any other note; useProject takes them as they are when a reading starts.
+  const pinnedNotes = scope ? vaultMemory(memory, scope.vault).pins.map((pin) => pin.note) : [];
+  const project = useProject(scope, pinnedNotes);
+  const { loaded } = project;
+
+  // Today is the reader's day, or the server's when a line it stamped says it is ahead.
+  const today = useMemo(
+    () => currentDay(loaded?.notes.flatMap((note) => note.lines.map((line) => line.written)) ?? []),
+    [loaded],
+  );
+  const visit = key === null ? undefined : memory.visits[key];
+  const auto = visitWindow(visit, today);
+  const asked = location.since;
+  const explicit = asked !== null && isDay(asked) && asked <= today ? asked : null;
+  const since = explicit ?? auto.since;
+  const digest = useMemo(
+    () => (loaded ? buildDigest(loaded, { since, today }, memory) : null),
+    [loaded, since, today, memory],
+  );
+  const stale = project.error !== undefined && loaded !== undefined;
+  const complete = digest !== null && digest.gaps.length === 0 && !stale && !project.loading;
+
+  const vault = scope?.vault ?? null;
+  const folder = scope?.folder ?? null;
+  useEffect(() => {
+    if (vault !== null && !forgotten) update((m) => rememberScope(m, { vault, folder }));
+  }, [vault, folder, forgotten, update]);
+  // The visit moves on only when the briefing was read whole, on its own window: after a
+  // partial reading, the next visit starts from the same day again and misses nothing.
+  const { day: nextDay, previous: nextPrevious } = auto.next;
+  useEffect(() => {
+    if (vault === null || !complete || asked !== null || forgotten) return;
+    update((m) => rememberVisit(m, { vault, folder }, { day: nextDay, previous: nextPrevious }));
+  }, [vault, folder, complete, asked, forgotten, nextDay, nextPrevious, update]);
+
+  const body = useRef<HTMLDivElement>(null);
+  const move = (step: number) => {
+    const links = [...(body.current?.querySelectorAll<HTMLElement>('[data-briefing-open]') ?? [])];
+    // A closed "Seen" list holds links that cannot take focus.
+    const shown = links.filter((link) => !link.closest('details:not([open])'));
+    if (shown.length === 0) return;
+    const at = shown.findIndex((link) => link === document.activeElement);
+    const next = at < 0 ? (step > 0 ? 0 : shown.length - 1) : at + step;
+    shown[Math.min(Math.max(next, 0), shown.length - 1)]?.focus();
+  };
+  useCharacterKeys({
+    j: () => {
+      move(1);
+    },
+    k: () => {
+      move(-1);
+    },
+  });
+
+  if (!scope) return <Chooser vaults={readable} refused={refused} />;
+
+  const go = (next: Scope, day: string | null) => {
+    void navigate(briefingHref(next, day));
+  };
+  const onPin = (item: Item) => {
+    update((m) => togglePin(m, item.vault, item));
+  };
+  const onSeen = (item: Item) => {
+    update((m) => toggleSeen(m, item.vault, item.group, item));
+  };
+  const onOpen = (item: Item) => {
+    update((m) => rememberOpened(m, item.vault, item.group, item));
+  };
+
+  const folders = (loaded?.folders ?? []).filter((folder) => folder.path !== '');
+  const folderOptions =
+    scope.folder !== null && !folders.some((folder) => folder.path === scope.folder)
+      ? [{ path: scope.folder, notes: null }, ...folders]
+      : folders;
+  const opened = vaultMemory(memory, scope.vault).opened;
+  const left =
+    opened && inFolder(opened.note, scope.folder)
+      ? {
+          ref: opened,
+          item:
+            digest?.groups[opened.group].find((item) => sameRef(item, opened)) ??
+            GROUPS.flatMap((g) => digest?.groups[g] ?? []).find((item) => sameRef(item, opened)),
+        }
+      : null;
+  const pinCount = vaultMemory(memory, scope.vault).pins.length;
+  const seenCount = vaultMemory(memory, scope.vault).seen.length;
+
+  return (
+    <Page
+      title="Briefing"
+      description={`What needs your attention in ${scopeName(scope)}, from ${since} to today.`}
+      actions={
+        <Link
+          to={projectAtlasHref(scope)}
+          className="inline-flex h-9 items-center rounded-md border border-line-control bg-surface px-3 text-md font-medium text-fg hover:bg-surface-2"
+        >
+          Open this project on the Atlas
+        </Link>
+      }
+    >
+      <div ref={body}>
+        <form
+          aria-label="Project and window"
+          className="mb-4 flex flex-wrap items-end gap-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+          }}
+        >
+          <label className="flex flex-col gap-1 text-sm text-fg-muted">
+            Vault
+            <select
+              className="h-9 rounded-md border border-line-control bg-surface px-2 text-md text-fg"
+              value={scope.vault}
+              onChange={(event) => {
+                go({ vault: event.target.value, folder: null }, asked);
+              }}
+            >
+              {readable.map((vault) => (
+                <option key={vault} value={vault}>
+                  {vault}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1 text-sm text-fg-muted">
+            Folder
+            <select
+              className="h-9 rounded-md border border-line-control bg-surface px-2 text-md text-fg"
+              value={scope.folder ?? ''}
+              onChange={(event) => {
+                go({ vault: scope.vault, folder: event.target.value || null }, asked);
+              }}
+            >
+              <option value="">Every folder</option>
+              {folderOptions.map((folder) => (
+                <option key={folder.path} value={folder.path}>
+                  {folder.path}
+                  {folder.notes === null ? '' : ` (${String(folder.notes)})`}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1 text-sm text-fg-muted">
+            Since
+            <input
+              type="date"
+              className="h-9 rounded-md border border-line-control bg-surface px-2 text-md text-fg"
+              value={since}
+              max={today}
+              onChange={(event) => {
+                const day = event.target.value;
+                if (isDay(day) && day <= today) go(scope, day);
+              }}
+            />
+          </label>
+          {asked !== null ? (
+            <Button
+              onClick={() => {
+                go(scope, null);
+              }}
+            >
+              Since my last visit
+            </Button>
+          ) : null}
+        </form>
+        <p className="mb-6 text-md text-fg-muted" data-briefing-window>
+          {asked !== null && explicit === null
+            ? `“${asked}” is not a day up to today, so the window starts where it would without it. `
+            : null}
+          {explicit !== null
+            ? `From ${since}, the day in the address, to today, ${today}.`
+            : auto.basis === 'last-visit'
+              ? `From ${since}, the day of your last visit, to today, ${today}. That day is included, because write time is known only to the day.`
+              : `From yesterday, ${since}, to today, ${today}. This browser remembers no earlier visit to this project.`}
+        </p>
+
+        {project.error ? (
+          <div className="mb-4">
+            <ErrorState error={project.error} onRetry={project.reload} />
+          </div>
+        ) : null}
+
+        {!digest ? (
+          project.error ? null : (
+            <LoadingState label="Reading the project" lines={5} />
+          )
+        ) : (
+          <>
+            {project.loading ? (
+              <p role="status" className="mb-4 text-md text-fg-muted">
+                Reading the project again…
+              </p>
+            ) : null}
+            <Coverage
+              digest={digest}
+              stale={stale}
+              onReadAll={project.readAll}
+              onReload={project.reload}
+            >
+              <details className="mt-3 text-md text-fg-muted">
+                <summary className="cursor-pointer text-fg">Kept in this browser</summary>
+                <p className="mt-2">
+                  The day of your last visit to each project, {String(pinCount)}{' '}
+                  {pinCount === 1 ? 'pin' : 'pins'} and {String(seenCount)} seen{' '}
+                  {seenCount === 1 ? 'mark' : 'marks'} for this vault, and the item you last opened:
+                  as vault, note path and line id, for {actor}. No note text and no token. The
+                  server keeps none of it, and another browser starts from yesterday.
+                  {kept
+                    ? ''
+                    : ' This browser refused to store it, so it lasts only as long as this page.'}
+                </p>
+                <div className="mt-2">
+                  <Button
+                    onClick={() => {
+                      setForgotten(true);
+                      forget();
+                    }}
+                  >
+                    Forget what this browser keeps
+                  </Button>
+                </div>
+              </details>
+            </Coverage>
+
+            {left ? (
+              <section
+                aria-labelledby="briefing-left"
+                className="mb-6 rounded-lg border border-line bg-surface-2 p-4"
+              >
+                <h2 id="briefing-left" className="text-lg text-fg">
+                  Where you left off
+                </h2>
+                <p className="mt-1 min-w-0 text-md text-fg">
+                  {left.item ? (
+                    <LineText text={left.item.words} />
+                  ) : (
+                    <>A line of {noteName(left.ref.note)} that is not in this briefing any more.</>
+                  )}
+                </p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Link className={LINK} to={evidenceHref({ vault: scope.vault, ...left.ref })}>
+                    Back to its evidence
+                  </Link>
+                  <Link className={LINK} to={atlasHref({ vault: scope.vault, ...left.ref })}>
+                    Back to it on the Atlas
+                  </Link>
+                </div>
+              </section>
+            ) : null}
+
+            {digest.pins.length > 0 || digest.pinsElsewhere > 0 ? (
+              <section aria-labelledby="briefing-pins" className="mb-8">
+                <h2 id="briefing-pins" className="mb-3 text-lg text-fg">
+                  Pinned{' '}
+                  <span className="text-fg-muted tabular-nums">{String(digest.pins.length)}</span>
+                </h2>
+                <ul aria-label="Pinned" className="flex flex-col gap-3">
+                  {digest.pins.map((pin, i) => (
+                    <li key={`${pin.ref.note}\n${pin.ref.line}`}>
+                      {pin.state === 'shown' ? (
+                        <ItemCard
+                          item={pin.item}
+                          headingId={`briefing-pin-${String(i)}`}
+                          seen={false}
+                          pinned
+                          canSee={false}
+                          onPin={() => {
+                            onPin(pin.item);
+                          }}
+                          onSeen={() => undefined}
+                          onOpen={() => {
+                            onOpen(pin.item);
+                          }}
+                        />
+                      ) : (
+                        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-line bg-surface p-4 text-md">
+                          <p className="min-w-0 flex-1 text-fg">
+                            {pin.state === 'gone'
+                              ? `A pinned line of ${pin.ref.note}: that note is no longer in this project.`
+                              : pin.state === 'unread'
+                                ? `A pinned line of ${pin.ref.note}: the note was not read to its end this time.`
+                                : `A pinned line of “${pin.title}” is no longer in the note. A line’s id changes when its words change.`}
+                          </p>
+                          <Button
+                            variant="ghost"
+                            aria-label={`Unpin: a line of ${pin.ref.note}`}
+                            onClick={() => {
+                              update((m) => togglePin(m, scope.vault, pin.ref));
+                            }}
+                          >
+                            Unpin
+                          </Button>
+                        </div>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+                {digest.pinsElsewhere > 0 ? (
+                  <p className="mt-3 text-md text-fg-muted">
+                    {String(digest.pinsElsewhere)} more{' '}
+                    {digest.pinsElsewhere === 1 ? 'pin is' : 'pins are'} in other folders of this
+                    vault.{' '}
+                    <Link className={LINK} to={briefingHref({ vault: scope.vault, folder: null })}>
+                      Brief the whole vault
+                    </Link>
+                  </p>
+                ) : null}
+              </section>
+            ) : null}
+
+            {GROUPS.map((group) => (
+              <GroupSection
+                key={group}
+                group={group}
+                digest={digest}
+                memory={memory}
+                onPin={onPin}
+                onSeen={onSeen}
+                onOpen={onOpen}
+              />
+            ))}
+          </>
+        )}
+      </div>
+    </Page>
+  );
+}

@@ -1,0 +1,329 @@
+import { describe, expect, it } from 'vitest';
+
+import type { ObsLine, ReviewItem } from '../api/generated';
+import { buildDigest, isPinned, isSeen, type Digest } from './digest';
+import { loadProject, type Loaded } from './load';
+import { EMPTY, togglePin, toggleSeen, type Memory } from './memory';
+import { DESK, LINE, PROJECT, REFUNDS, SHIPPING, VAULT, WINDOW, harborClient } from './testing';
+
+const WHOLE = { vault: VAULT, folder: null };
+
+async function digestOf(
+  scope: { vault: string; folder: string | null } = PROJECT,
+  memory: Memory = EMPTY,
+  change: (loaded: Loaded) => Loaded = (l) => l,
+): Promise<Digest> {
+  return buildDigest(change(await loadProject(harborClient(), scope)), WINDOW, memory);
+}
+
+const ids = (digest: Digest, group: keyof Digest['groups']) =>
+  digest.groups[group].map((item) => item.line);
+
+/** Changes one line of a loaded note. */
+function withLine(
+  loaded: Loaded,
+  note: string,
+  id: string,
+  change: (line: ObsLine) => ObsLine,
+): Loaded {
+  return {
+    ...loaded,
+    notes: loaded.notes.map((n) =>
+      n.path !== note
+        ? n
+        : { ...n, lines: n.lines.map((l) => (l.loc.line_id === id ? change(l) : l)) },
+    ),
+  };
+}
+
+describe('the briefing of the Harbor decisions', () => {
+  it('lists what the window holds by either time, newest first', async () => {
+    const digest = await digestOf();
+    expect(ids(digest, 'change')).toEqual([LINE.today, LINE.late, LINE.scheduled]);
+    expect(digest.groups.change.map((item) => item.change?.kind)).toEqual([
+      'effective',
+      'late',
+      'scheduled',
+    ]);
+    expect(digest.gaps).toEqual([]);
+    expect(digest.incomplete).toEqual({
+      change: false,
+      inference: false,
+      question: false,
+      stale: false,
+    });
+    expect(digest.notes).toEqual({ listed: 2, read: 2 });
+  });
+
+  it('shows the late correction with what it replaces, and not the replaced line alone', async () => {
+    const digest = await digestOf();
+    const late = digest.groups.change.find((item) => item.line === LINE.late);
+    expect(late).toMatchObject({
+      title: 'Harbor refunds',
+      note: REFUNDS,
+      words: 'The Harbor refund limit is 80 euros; replaces [[Harbor refunds#^0ca6a6b41913]]',
+      category: 'supersedes',
+      provenance: 'stated',
+      fresh: true,
+      replacesUnread: undefined,
+    });
+    expect(late?.replaces).toEqual([
+      {
+        note: REFUNDS,
+        line: LINE.first,
+        category: 'decision',
+        words: 'The Harbor refund limit is 50 euros',
+        applies: 'from 2026-02-02 until 2026-02-16',
+      },
+    ]);
+    expect(late?.standing).toMatchObject({ state: 'current' });
+    expect(ids(digest, 'change')).not.toContain(LINE.first);
+  });
+
+  it('counts a line with no stamp as not placed, and neither lists nor drops it', async () => {
+    const digest = await digestOf();
+    expect(digest.unplaced.map((item) => item.line)).toEqual([LINE.unstamped]);
+    expect(digest.unplaced[0]?.record?.written).toBeUndefined();
+    // Written down on 5 February with no effective date: old, and placed.
+    expect(digest.unplaced.map((item) => item.line)).not.toContain(LINE.undated);
+    expect(ids(digest, 'change')).not.toContain(LINE.undated);
+  });
+
+  it('keeps the review queue to the project', async () => {
+    const digest = await digestOf();
+    expect(ids(digest, 'inference')).toEqual([LINE.inference]);
+    const [inference] = digest.groups.inference;
+    expect(inference).toMatchObject({
+      words: 'Saturday parcels need a second driver',
+      provenance: 'inferred',
+      reason: 'unreviewed #inferred',
+      fresh: true,
+    });
+    expect(inference?.record?.author.actor).toBe('agent:scout');
+    const whole = await digestOf(WHOLE);
+    expect(ids(whole, 'inference')).toEqual([LINE.inference, LINE.deskHunch]);
+  });
+
+  it('lists the open question and the dispute, with the line disputed', async () => {
+    const digest = await digestOf();
+    expect(ids(digest, 'question')).toEqual([LINE.question, LINE.contradiction]);
+    const dispute = digest.groups.question[1];
+    expect(dispute?.category).toBe('contradiction');
+    expect(dispute?.disputes).toEqual([
+      {
+        note: REFUNDS,
+        line: LINE.unstamped,
+        category: 'decision',
+        words: 'The Harbor courier is Swift',
+        applies: 'from 2026-02-02',
+      },
+    ]);
+  });
+
+  it('closes a question or a dispute once a line replaces what it is about', async () => {
+    const by = { vault: VAULT, note: SHIPPING, checksum: 'sha256:0', line_id: 'ffffffffffff' };
+    const answered = await digestOf(PROJECT, EMPTY, (loaded) =>
+      withLine(loaded, SHIPPING, LINE.question, (l) => ({ ...l, superseded_by: [by] })),
+    );
+    expect(ids(answered, 'question')).toEqual([LINE.contradiction]);
+    const settled = await digestOf(PROJECT, EMPTY, (loaded) =>
+      withLine(loaded, REFUNDS, LINE.unstamped, (l) => ({ ...l, superseded_by: [by] })),
+    );
+    expect(ids(settled, 'question')).toEqual([LINE.question]);
+  });
+
+  it('keeps a dispute open when the line it disputes was not read', async () => {
+    const digest = await digestOf(PROJECT, EMPTY, (loaded) => ({
+      ...loaded,
+      notes: loaded.notes.filter((n) => n.path !== REFUNDS),
+    }));
+    const dispute = digest.groups.question.find((item) => item.line === LINE.contradiction);
+    expect(dispute?.disputes).toEqual([]);
+  });
+
+  it('lists a line that cites a source that is not there', async () => {
+    const digest = await digestOf();
+    expect(ids(digest, 'stale')).toEqual([LINE.missingSource]);
+    expect(digest.groups.stale[0]).toMatchObject({
+      words: 'Harbor prints its labels from the price list',
+      missingSources: ['Harbor price list'],
+      drift: undefined,
+    });
+  });
+
+  it('lists a drifted anchor from the review queue, once for a line with both', async () => {
+    const drifted: ReviewItem = {
+      kind: 'drift',
+      vault: VAULT,
+      note: SHIPPING,
+      line_id: LINE.missingSource,
+      reason: 'changed',
+      text: '- [decision] Harbor prints its labels from the price list #stated',
+      provenance: 'stated',
+    };
+    const elsewhere: ReviewItem = { ...drifted, note: 'ops/other.md', line_id: 'aaaaaaaaaaaa' };
+    const digest = await digestOf(PROJECT, EMPTY, (loaded) => ({
+      ...loaded,
+      review: { ...loaded.review, drift: [drifted] },
+    }));
+    expect(ids(digest, 'stale')).toEqual([LINE.missingSource]);
+    expect(digest.groups.stale[0]).toMatchObject({
+      drift: 'changed',
+      reason: 'changed',
+      missingSources: ['Harbor price list'],
+    });
+    // An item of the queue whose note was not read keeps the queue's own text.
+    const unread = await digestOf(WHOLE, EMPTY, (loaded) => ({
+      ...loaded,
+      review: { ...loaded.review, drift: [elsewhere] },
+    }));
+    expect(unread.groups.stale.find((item) => item.line === 'aaaaaaaaaaaa')).toMatchObject({
+      words: 'Harbor prints its labels from the price list',
+      record: undefined,
+      standing: undefined,
+      drift: 'changed',
+    });
+  });
+
+  it('does not list a replaced or ended line as stale or open', async () => {
+    const by = { vault: VAULT, note: SHIPPING, checksum: 'sha256:0', line_id: 'ffffffffffff' };
+    const replaced = await digestOf(PROJECT, EMPTY, (loaded) =>
+      withLine(loaded, SHIPPING, LINE.missingSource, (l) => ({ ...l, superseded_by: [by] })),
+    );
+    expect(ids(replaced, 'stale')).toEqual([]);
+    const ended = await digestOf(PROJECT, EMPTY, (loaded) =>
+      withLine(loaded, SHIPPING, LINE.question, (l) => ({
+        ...l,
+        valid: { from: '2026-03-10', to: '2026-03-11' },
+      })),
+    );
+    expect(ids(ended, 'question')).toEqual([LINE.contradiction]);
+  });
+
+  it('lists a new decision of the whole vault that the folder leaves out', async () => {
+    const whole = await digestOf(WHOLE);
+    const desk = whole.groups.change.find((item) => item.line === LINE.desk);
+    expect(desk?.change).toEqual({
+      kind: 'new',
+      text: 'New: in effect since 2026-03-10. It was written down on 2026-03-10.',
+    });
+    expect(ids(await digestOf(), 'change')).not.toContain(LINE.desk);
+  });
+
+  it('says that a replacement points outside what was read', async () => {
+    const digest = await digestOf(PROJECT, EMPTY, (loaded) => ({
+      ...loaded,
+      notes: loaded.notes.map((n) =>
+        n.path !== REFUNDS
+          ? n
+          : { ...n, lines: n.lines.filter((l) => l.loc.line_id !== LINE.first) },
+      ),
+    }));
+    const late = digest.groups.change.find((item) => item.line === LINE.late);
+    expect(late?.replaces).toEqual([]);
+    expect(late?.replacesUnread).toBe('unread');
+  });
+});
+
+describe('a partial reading', () => {
+  it('marks the groups a gap can leave short, and only those', async () => {
+    const unread = await digestOf(PROJECT, EMPTY, (loaded) => ({
+      ...loaded,
+      gaps: [{ kind: 'unread', count: 4, watched: 2 }],
+    }));
+    expect(unread.incomplete).toEqual({
+      change: true,
+      inference: false,
+      question: true,
+      stale: true,
+    });
+    const plain = await digestOf(PROJECT, EMPTY, (loaded) => ({
+      ...loaded,
+      gaps: [{ kind: 'unread', count: 4, watched: 0 }],
+    }));
+    expect(plain.incomplete).toEqual({
+      change: false,
+      inference: false,
+      question: false,
+      stale: true,
+    });
+    const queue = await digestOf(PROJECT, EMPTY, (loaded) => ({
+      ...loaded,
+      gaps: [
+        { kind: 'queue', queue: 'inference', read: 200, total: 900 },
+        { kind: 'cut', what: 'drift' },
+      ],
+    }));
+    expect(queue.incomplete).toEqual({
+      change: false,
+      inference: true,
+      question: false,
+      stale: true,
+    });
+  });
+});
+
+describe('pins and seen marks', () => {
+  const late = { note: REFUNDS, line: LINE.late };
+
+  it('shows a pinned line as it is now', async () => {
+    const digest = await digestOf(PROJECT, togglePin(EMPTY, VAULT, late));
+    expect(digest.pins).toHaveLength(1);
+    expect(digest.pins[0]).toMatchObject({ state: 'shown', ref: late });
+    expect(digest.pinsElsewhere).toBe(0);
+  });
+
+  it('says what became of a pin it cannot show', async () => {
+    let memory = togglePin(EMPTY, VAULT, { note: REFUNDS, line: '000000000000' });
+    memory = togglePin(memory, VAULT, { note: 'decisions/removed.md', line: 'aaaaaaaaaaaa' });
+    memory = togglePin(memory, VAULT, { note: DESK, line: LINE.desk });
+    const digest = await digestOf(PROJECT, memory);
+    expect(digest.pins).toEqual([
+      { state: 'changed', ref: { note: REFUNDS, line: '000000000000' }, title: 'Harbor refunds' },
+      { state: 'gone', ref: { note: 'decisions/removed.md', line: 'aaaaaaaaaaaa' } },
+    ]);
+    // The desk's pin is in another folder of the vault.
+    expect(digest.pinsElsewhere).toBe(1);
+    const unread = await digestOf(PROJECT, memory, (loaded) => ({
+      ...loaded,
+      notes: loaded.notes.filter((n) => n.path !== REFUNDS),
+    }));
+    expect(unread.pins[0]).toEqual({
+      state: 'unread',
+      ref: { note: REFUNDS, line: '000000000000' },
+    });
+  });
+
+  it('does not call a pin gone or changed on a reading that stopped early', async () => {
+    let memory = togglePin(EMPTY, VAULT, { note: REFUNDS, line: '000000000000' });
+    memory = togglePin(memory, VAULT, { note: 'decisions/unlisted.md', line: 'aaaaaaaaaaaa' });
+    // The note was read in part: the line may be further down.
+    const part = await digestOf(PROJECT, memory, (loaded) => ({
+      ...loaded,
+      gaps: [{ kind: 'note', note: REFUNDS, title: 'Harbor refunds' }],
+    }));
+    expect(part.pins.map((pin) => pin.state)).toEqual(['unread', 'gone']);
+    const cut = await digestOf(PROJECT, memory, (loaded) => ({
+      ...loaded,
+      gaps: [{ kind: 'cut', what: 'note', note: REFUNDS }],
+    }));
+    expect(cut.pins.map((pin) => pin.state)).toEqual(['unread', 'gone']);
+    // The list of notes stopped early: the note may be further down.
+    const short = await digestOf(PROJECT, memory, (loaded) => ({
+      ...loaded,
+      gaps: [{ kind: 'listing', listed: 2, total: 9 }],
+    }));
+    expect(short.pins.map((pin) => pin.state)).toEqual(['changed', 'unread']);
+  });
+
+  it('knows what a person pinned and marked as seen', async () => {
+    const digest = await digestOf();
+    const [item] = digest.groups.change.filter((i) => i.line === LINE.late);
+    if (!item) throw new Error('no late item');
+    expect(isPinned(EMPTY, item)).toBe(false);
+    expect(isPinned(togglePin(EMPTY, VAULT, late), item)).toBe(true);
+    expect(isSeen(toggleSeen(EMPTY, VAULT, 'change', late), item)).toBe(true);
+    // Seen as stale evidence is not seen as a change.
+    expect(isSeen(toggleSeen(EMPTY, VAULT, 'stale', late), item)).toBe(false);
+  });
+});

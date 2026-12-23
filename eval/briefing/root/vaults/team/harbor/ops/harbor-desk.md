@@ -1,0 +1,13 @@
+---
+title: Harbor desk
+type: note
+derived: true
+author: alice
+created: 2026-03-10
+---
+# Harbor desk
+
+## Observations
+
+- [decision] The Harbor desk opens at eight #stated (by:alice@8f5c015b 2026-03-10) (unsourced - owner fiat, desk meeting of 2026-03-10) (2026-03-10)
+- [fact] The desk is busiest on Mondays #hunch (by:scout@501c49ae 2026-03-10) src:[[Harbor sync 2026-03-02]] @m4 (2026-03-10)

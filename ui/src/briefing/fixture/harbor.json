@@ -1,0 +1,897 @@
+{
+  "about": "Answers of a real server for eval/briefing/root, as person:alice. Written by eval/briefing/capture.py: do not edit.",
+  "session": {
+    "api": 1,
+    "caller": {
+      "actor": "person:alice",
+      "chain": ["person:alice"],
+      "identity_trust": "local"
+    },
+    "mode": "local",
+    "server": {
+      "name": "exograph",
+      "version": "0.1.0"
+    },
+    "tools": ["search", "read", "symbol", "map", "history", "links", "note_append", "status"],
+    "vaults": {
+      "read": ["agent/scout", "org", "person/alice", "team/harbor"],
+      "write": ["person/alice", "org", "team/harbor"]
+    }
+  },
+  "overview": {
+    "edges": [],
+    "more": false,
+    "reefs": [],
+    "ticks": [
+      "2026-02-02",
+      "2026-02-16",
+      "2026-02-20",
+      "2026-03-09",
+      "2026-03-10",
+      "2026-03-11",
+      "2026-04-01"
+    ],
+    "vaults": [
+      {
+        "id": "agent/scout",
+        "notes": 0
+      },
+      {
+        "id": "org",
+        "notes": 0
+      },
+      {
+        "id": "person/alice",
+        "notes": 1
+      },
+      {
+        "id": "team/harbor",
+        "notes": 3
+      }
+    ]
+  },
+  "vaults": {
+    "agent/scout": [
+      {
+        "edges": [],
+        "more": false,
+        "reefs": [],
+        "ticks": [],
+        "vaults": [
+          {
+            "folder_index": [],
+            "folders": [],
+            "id": "agent/scout",
+            "notes": 0,
+            "sources": []
+          }
+        ]
+      }
+    ],
+    "org": [
+      {
+        "edges": [],
+        "more": false,
+        "reefs": [],
+        "ticks": [],
+        "vaults": [
+          {
+            "folder_index": [],
+            "folders": [],
+            "id": "org",
+            "notes": 0,
+            "sources": []
+          }
+        ]
+      }
+    ],
+    "person/alice": [
+      {
+        "edges": [],
+        "more": false,
+        "reefs": [],
+        "ticks": ["2026-03-10"],
+        "vaults": [
+          {
+            "folder_index": [
+              {
+                "notes": 1,
+                "path": "notes"
+              }
+            ],
+            "folders": [
+              {
+                "notes": [
+                  {
+                    "anchored": false,
+                    "categories": ["idea"],
+                    "cites": false,
+                    "drifted": 0,
+                    "kinds": {
+                      "ai": 0,
+                      "human": 0
+                    },
+                    "lines": 1,
+                    "path": "notes/ideas.md",
+                    "prov": {
+                      "hunch": 1,
+                      "inferred": 0,
+                      "none": 0,
+                      "stated": 0
+                    },
+                    "superseded": 0,
+                    "title": "Ideas",
+                    "valid_lines": 1,
+                    "vault": "person/alice"
+                  }
+                ],
+                "path": "notes"
+              }
+            ],
+            "id": "person/alice",
+            "notes": 1,
+            "sources": []
+          }
+        ]
+      }
+    ],
+    "team/harbor": [
+      {
+        "edges": [
+          {
+            "from": {
+              "note": "decisions/harbor-refunds.md",
+              "vault": "team/harbor"
+            },
+            "kind": "citation",
+            "to": {
+              "note": "sources/meetings/harbor-sync-2026-02-02.md",
+              "vault": "team/harbor"
+            }
+          },
+          {
+            "from": {
+              "note": "decisions/harbor-refunds.md",
+              "vault": "team/harbor"
+            },
+            "kind": "citation",
+            "to": {
+              "note": "sources/meetings/harbor-call-2026-02-13.md",
+              "vault": "team/harbor"
+            }
+          },
+          {
+            "from": {
+              "note": "decisions/harbor-shipping.md",
+              "vault": "team/harbor"
+            },
+            "kind": "citation",
+            "to": {
+              "note": "sources/meetings/harbor-sync-2026-03-02.md",
+              "vault": "team/harbor"
+            }
+          },
+          {
+            "from": {
+              "note": "decisions/harbor-shipping.md",
+              "vault": "team/harbor"
+            },
+            "kind": "citation",
+            "to": {
+              "note": "sources/meetings/harbor-call-2026-02-13.md",
+              "vault": "team/harbor"
+            }
+          },
+          {
+            "from": {
+              "note": "decisions/harbor-shipping.md",
+              "vault": "team/harbor"
+            },
+            "kind": "relation",
+            "name": "contradicts",
+            "to": {
+              "note": "decisions/harbor-refunds.md",
+              "vault": "team/harbor"
+            }
+          },
+          {
+            "from": {
+              "note": "ops/harbor-desk.md",
+              "vault": "team/harbor"
+            },
+            "kind": "citation",
+            "to": {
+              "note": "sources/meetings/harbor-sync-2026-03-02.md",
+              "vault": "team/harbor"
+            }
+          }
+        ],
+        "more": false,
+        "reefs": [],
+        "ticks": [
+          "2026-02-02",
+          "2026-02-16",
+          "2026-02-20",
+          "2026-03-09",
+          "2026-03-10",
+          "2026-03-11",
+          "2026-04-01"
+        ],
+        "vaults": [
+          {
+            "folder_index": [
+              {
+                "notes": 2,
+                "path": "decisions"
+              },
+              {
+                "notes": 1,
+                "path": "ops"
+              }
+            ],
+            "folders": [
+              {
+                "notes": [
+                  {
+                    "anchored": false,
+                    "categories": ["decision", "supersedes"],
+                    "cites": true,
+                    "drifted": 0,
+                    "kinds": {
+                      "ai": 0,
+                      "human": 0
+                    },
+                    "lines": 4,
+                    "path": "decisions/harbor-refunds.md",
+                    "prov": {
+                      "hunch": 0,
+                      "inferred": 0,
+                      "none": 0,
+                      "stated": 4
+                    },
+                    "superseded": 1,
+                    "title": "Harbor refunds",
+                    "valid_lines": 3,
+                    "vault": "team/harbor"
+                  },
+                  {
+                    "anchored": false,
+                    "categories": ["contradiction", "decision", "fact", "question"],
+                    "cites": true,
+                    "drifted": 0,
+                    "kinds": {
+                      "ai": 1,
+                      "human": 5
+                    },
+                    "lines": 6,
+                    "path": "decisions/harbor-shipping.md",
+                    "prov": {
+                      "hunch": 0,
+                      "inferred": 1,
+                      "none": 0,
+                      "stated": 5
+                    },
+                    "superseded": 0,
+                    "title": "Harbor shipping",
+                    "valid_lines": 6,
+                    "vault": "team/harbor"
+                  }
+                ],
+                "path": "decisions"
+              },
+              {
+                "notes": [
+                  {
+                    "anchored": false,
+                    "categories": ["decision", "fact"],
+                    "cites": true,
+                    "drifted": 0,
+                    "kinds": {
+                      "ai": 1,
+                      "human": 1
+                    },
+                    "lines": 2,
+                    "path": "ops/harbor-desk.md",
+                    "prov": {
+                      "hunch": 1,
+                      "inferred": 0,
+                      "none": 0,
+                      "stated": 1
+                    },
+                    "superseded": 0,
+                    "title": "Harbor desk",
+                    "valid_lines": 2,
+                    "vault": "team/harbor"
+                  }
+                ],
+                "path": "ops"
+              }
+            ],
+            "id": "team/harbor",
+            "notes": 3,
+            "sources": [
+              {
+                "path": "sources/meetings/harbor-call-2026-02-13.md",
+                "title": "Harbor call 2026-02-13"
+              },
+              {
+                "path": "sources/meetings/harbor-sync-2026-02-02.md",
+                "title": "Harbor sync 2026-02-02"
+              },
+              {
+                "path": "sources/meetings/harbor-sync-2026-03-02.md",
+                "title": "Harbor sync 2026-03-02"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "reads": {
+    "person/alice\nnotes/ideas.md": {
+      "drift": [],
+      "lines": [
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:alice",
+            "chain": ["person:alice"],
+            "id": "9fef4cb1",
+            "identity_trust": "local",
+            "kind": "unknown",
+            "origin": "implicit",
+            "owners": {}
+          },
+          "category": "idea",
+          "date": "2026-03-10",
+          "loc": {
+            "checksum": "sha256:6503d10ecbfa8d180105dcf7321f1eb79b3eb03e80d6df77b06d4d5934724aa4",
+            "line_id": "520b26a76754",
+            "lines": [12, 12],
+            "note": "notes/ideas.md",
+            "vault": "person/alice"
+          },
+          "pointers": [],
+          "provenance": "hunch",
+          "sources": [],
+          "unsourced": "a thought on the way home",
+          "valid": {
+            "from": "2026-03-10"
+          },
+          "written": "2026-03-10"
+        }
+      ],
+      "loc": {
+        "checksum": "sha256:6503d10ecbfa8d180105dcf7321f1eb79b3eb03e80d6df77b06d4d5934724aa4",
+        "note": "notes/ideas.md",
+        "vault": "person/alice"
+      },
+      "text": "---\ntitle: Ideas\ntype: note\nderived: true\nauthor: alice\ncreated: 2026-03-10\n---\n# Ideas\n\n## Observations\n\n- [idea] A second Harbor desk might pay for itself #hunch (by:alice 2026-03-10) (unsourced - owner fiat, a thought on the way home) (2026-03-10)\n",
+      "truncated": false,
+      "vaults": ["person/alice"]
+    },
+    "team/harbor\ndecisions/harbor-refunds.md": {
+      "drift": [],
+      "lines": [
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:alice",
+            "chain": ["person:alice"],
+            "id": "9fef4cb1",
+            "identity_trust": "local",
+            "kind": "unknown",
+            "origin": "implicit",
+            "owners": {}
+          },
+          "category": "decision",
+          "date": "2026-02-02",
+          "loc": {
+            "checksum": "sha256:5ac557a0d0e1b8847e543856779231f1b86a69f47ae02d03c65dbcda97fa370f",
+            "line_id": "0ca6a6b41913",
+            "lines": [12, 12],
+            "note": "decisions/harbor-refunds.md",
+            "vault": "team/harbor"
+          },
+          "pointers": [],
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m1",
+              "resolved": true,
+              "target": "Harbor sync 2026-02-02"
+            }
+          ],
+          "superseded_by": [
+            {
+              "checksum": "sha256:5ac557a0d0e1b8847e543856779231f1b86a69f47ae02d03c65dbcda97fa370f",
+              "line_id": "c850201323f6",
+              "lines": [15, 15],
+              "note": "decisions/harbor-refunds.md",
+              "vault": "team/harbor"
+            }
+          ],
+          "valid": {
+            "from": "2026-02-02",
+            "to": "2026-02-16"
+          },
+          "written": "2026-02-02"
+        },
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:alice",
+            "chain": ["person:alice"],
+            "id": "9fef4cb1",
+            "identity_trust": "local",
+            "kind": "unknown",
+            "origin": "implicit",
+            "owners": {}
+          },
+          "category": "decision",
+          "loc": {
+            "checksum": "sha256:5ac557a0d0e1b8847e543856779231f1b86a69f47ae02d03c65dbcda97fa370f",
+            "line_id": "e30d5c67b961",
+            "lines": [13, 13],
+            "note": "decisions/harbor-refunds.md",
+            "vault": "team/harbor"
+          },
+          "pointers": [],
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m3",
+              "resolved": true,
+              "target": "Harbor sync 2026-02-02"
+            }
+          ],
+          "written": "2026-02-05"
+        },
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:alice",
+            "chain": ["person:alice"],
+            "id": "9fef4cb1",
+            "identity_trust": "local",
+            "kind": "unknown",
+            "origin": "implicit",
+            "owners": {}
+          },
+          "category": "decision",
+          "date": "2026-02-02",
+          "loc": {
+            "checksum": "sha256:5ac557a0d0e1b8847e543856779231f1b86a69f47ae02d03c65dbcda97fa370f",
+            "line_id": "f746d9d115f5",
+            "lines": [14, 14],
+            "note": "decisions/harbor-refunds.md",
+            "vault": "team/harbor"
+          },
+          "pointers": [],
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m2",
+              "resolved": true,
+              "target": "Harbor sync 2026-02-02"
+            }
+          ],
+          "valid": {
+            "from": "2026-02-02"
+          }
+        },
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:alice",
+            "chain": ["person:alice"],
+            "id": "9fef4cb1",
+            "identity_trust": "local",
+            "kind": "unknown",
+            "origin": "implicit",
+            "owners": {}
+          },
+          "category": "supersedes",
+          "date": "2026-02-13",
+          "loc": {
+            "checksum": "sha256:5ac557a0d0e1b8847e543856779231f1b86a69f47ae02d03c65dbcda97fa370f",
+            "line_id": "c850201323f6",
+            "lines": [15, 15],
+            "note": "decisions/harbor-refunds.md",
+            "vault": "team/harbor"
+          },
+          "pointers": [
+            {
+              "line_id": "0ca6a6b41913",
+              "resolved": true,
+              "target": "Harbor refunds",
+              "type": "supersedes"
+            }
+          ],
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m1",
+              "resolved": true,
+              "target": "Harbor call 2026-02-13"
+            }
+          ],
+          "valid": {
+            "from": "2026-02-16"
+          },
+          "written": "2026-03-10"
+        }
+      ],
+      "loc": {
+        "checksum": "sha256:5ac557a0d0e1b8847e543856779231f1b86a69f47ae02d03c65dbcda97fa370f",
+        "note": "decisions/harbor-refunds.md",
+        "vault": "team/harbor"
+      },
+      "superseded": [
+        {
+          "by": [
+            {
+              "checksum": "sha256:5ac557a0d0e1b8847e543856779231f1b86a69f47ae02d03c65dbcda97fa370f",
+              "line_id": "c850201323f6",
+              "lines": [15, 15],
+              "note": "decisions/harbor-refunds.md",
+              "vault": "team/harbor"
+            }
+          ],
+          "line": 12
+        }
+      ],
+      "text": "---\ntitle: Harbor refunds\ntype: decision\nderived: true\nauthor: alice\ncreated: 2026-02-02\n---\n# Harbor refunds\n\n## Observations\n\n- [decision] The Harbor refund limit is 50 euros #stated (by:alice 2026-02-02) src:[[Harbor sync 2026-02-02]] @m1 (2026-02-02)\n- [decision] The Harbor box supplier is Oak and Sons #stated (by:alice 2026-02-05) src:[[Harbor sync 2026-02-02]] @m3\n- [decision] The Harbor courier is Swift #stated src:[[Harbor sync 2026-02-02]] @m2 (2026-02-02)\n- [supersedes] @effective:2026-02-16 The Harbor refund limit is 80 euros; replaces [[Harbor refunds#^0ca6a6b41913]] #stated (by:alice 2026-03-10) src:[[Harbor call 2026-02-13]] @m1 (2026-02-13)\n",
+      "truncated": false,
+      "vaults": ["team/harbor"]
+    },
+    "team/harbor\ndecisions/harbor-shipping.md": {
+      "drift": [],
+      "lines": [
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:alice",
+            "chain": ["person:alice"],
+            "id": "8f5c015b",
+            "identity_trust": "local",
+            "kind": "human",
+            "origin": "record",
+            "owners": {}
+          },
+          "category": "decision",
+          "date": "2026-02-20",
+          "loc": {
+            "checksum": "sha256:1511e2b06da52407e7f2c589e2f0016f9604d39f52c8eea9f049c06202eb9215",
+            "line_id": "7df4807a79c4",
+            "lines": [12, 12],
+            "note": "decisions/harbor-shipping.md",
+            "vault": "team/harbor"
+          },
+          "pointers": [],
+          "provenance": "stated",
+          "sources": [
+            {
+              "resolved": false,
+              "target": "Harbor price list"
+            }
+          ],
+          "valid": {
+            "from": "2026-02-20"
+          },
+          "written": "2026-02-20"
+        },
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:alice",
+            "chain": ["person:alice"],
+            "id": "8f5c015b",
+            "identity_trust": "local",
+            "kind": "human",
+            "origin": "record",
+            "owners": {}
+          },
+          "category": "decision",
+          "date": "2026-03-02",
+          "loc": {
+            "checksum": "sha256:1511e2b06da52407e7f2c589e2f0016f9604d39f52c8eea9f049c06202eb9215",
+            "line_id": "89df43cd94f4",
+            "lines": [13, 13],
+            "note": "decisions/harbor-shipping.md",
+            "vault": "team/harbor"
+          },
+          "pointers": [],
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m1",
+              "resolved": true,
+              "target": "Harbor sync 2026-03-02"
+            }
+          ],
+          "valid": {
+            "from": "2026-03-11"
+          },
+          "written": "2026-03-02"
+        },
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:alice",
+            "chain": ["person:alice"],
+            "id": "8f5c015b",
+            "identity_trust": "local",
+            "kind": "human",
+            "origin": "record",
+            "owners": {}
+          },
+          "category": "decision",
+          "date": "2026-03-10",
+          "loc": {
+            "checksum": "sha256:1511e2b06da52407e7f2c589e2f0016f9604d39f52c8eea9f049c06202eb9215",
+            "line_id": "ec366db4bb10",
+            "lines": [14, 14],
+            "note": "decisions/harbor-shipping.md",
+            "vault": "team/harbor"
+          },
+          "pointers": [],
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m2",
+              "resolved": true,
+              "target": "Harbor sync 2026-03-02"
+            }
+          ],
+          "valid": {
+            "from": "2026-04-01"
+          },
+          "written": "2026-03-10"
+        },
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:alice",
+            "chain": ["person:alice"],
+            "id": "8f5c015b",
+            "identity_trust": "local",
+            "kind": "human",
+            "origin": "record",
+            "owners": {}
+          },
+          "category": "question",
+          "date": "2026-03-10",
+          "loc": {
+            "checksum": "sha256:1511e2b06da52407e7f2c589e2f0016f9604d39f52c8eea9f049c06202eb9215",
+            "line_id": "fae9a47edec8",
+            "lines": [15, 15],
+            "note": "decisions/harbor-shipping.md",
+            "vault": "team/harbor"
+          },
+          "pointers": [],
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m2",
+              "resolved": true,
+              "target": "Harbor call 2026-02-13"
+            }
+          ],
+          "valid": {
+            "from": "2026-03-10"
+          },
+          "written": "2026-03-10"
+        },
+        {
+          "anchors": [],
+          "author": {
+            "actor": "agent:scout",
+            "chain": ["person:alice", "agent:scout"],
+            "id": "501c49ae",
+            "identity_trust": "local",
+            "kind": "ai",
+            "origin": "record",
+            "owners": {
+              "agent:scout": "person:alice"
+            }
+          },
+          "category": "fact",
+          "date": "2026-03-10",
+          "loc": {
+            "checksum": "sha256:1511e2b06da52407e7f2c589e2f0016f9604d39f52c8eea9f049c06202eb9215",
+            "line_id": "b1ff31ad9158",
+            "lines": [16, 16],
+            "note": "decisions/harbor-shipping.md",
+            "vault": "team/harbor"
+          },
+          "pointers": [],
+          "provenance": "inferred",
+          "sources": [
+            {
+              "at": "m1",
+              "resolved": true,
+              "target": "Harbor sync 2026-03-02"
+            }
+          ],
+          "valid": {
+            "from": "2026-03-10"
+          },
+          "written": "2026-03-10"
+        },
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:alice",
+            "chain": ["person:alice"],
+            "id": "8f5c015b",
+            "identity_trust": "local",
+            "kind": "human",
+            "origin": "record",
+            "owners": {}
+          },
+          "category": "contradiction",
+          "date": "2026-03-09",
+          "loc": {
+            "checksum": "sha256:1511e2b06da52407e7f2c589e2f0016f9604d39f52c8eea9f049c06202eb9215",
+            "line_id": "3ccd67da127d",
+            "lines": [17, 17],
+            "note": "decisions/harbor-shipping.md",
+            "vault": "team/harbor"
+          },
+          "pointers": [
+            {
+              "line_id": "f746d9d115f5",
+              "resolved": true,
+              "target": "Harbor refunds",
+              "type": "contradicts"
+            }
+          ],
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m3",
+              "resolved": true,
+              "target": "Harbor sync 2026-03-02"
+            }
+          ],
+          "valid": {
+            "from": "2026-03-09"
+          },
+          "written": "2026-03-09"
+        }
+      ],
+      "loc": {
+        "checksum": "sha256:1511e2b06da52407e7f2c589e2f0016f9604d39f52c8eea9f049c06202eb9215",
+        "note": "decisions/harbor-shipping.md",
+        "vault": "team/harbor"
+      },
+      "text": "---\ntitle: Harbor shipping\ntype: decision\nderived: true\nauthor: alice\ncreated: 2026-02-20\n---\n# Harbor shipping\n\n## Observations\n\n- [decision] Harbor prints its labels from the price list #stated (by:alice@8f5c015b 2026-02-20) src:[[Harbor price list]] (2026-02-20)\n- [decision] @effective:2026-03-11 Harbor ships on Saturdays too #stated (by:alice@8f5c015b 2026-03-02) src:[[Harbor sync 2026-03-02]] @m1 (2026-03-02)\n- [decision] @effective:2026-04-01 Harbor parcels leave from the Quay warehouse #stated (by:alice@8f5c015b 2026-03-10) src:[[Harbor sync 2026-03-02]] @m2 (2026-03-10)\n- [question] Who signs a refund above the limit while Alice is away? #stated (by:alice@8f5c015b 2026-03-10) src:[[Harbor call 2026-02-13]] @m2 (2026-03-10)\n- [fact] Saturday parcels need a second driver #inferred (by:scout@501c49ae 2026-03-10) src:[[Harbor sync 2026-03-02]] @m1 (2026-03-10)\n- [contradiction] The courier contract names Finch, not Swift [[Harbor refunds#^f746d9d115f5]] #stated (by:alice@8f5c015b 2026-03-09) src:[[Harbor sync 2026-03-02]] @m3 (2026-03-09)\n",
+      "truncated": false,
+      "vaults": ["team/harbor"]
+    },
+    "team/harbor\nops/harbor-desk.md": {
+      "drift": [],
+      "lines": [
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:alice",
+            "chain": ["person:alice"],
+            "id": "8f5c015b",
+            "identity_trust": "local",
+            "kind": "human",
+            "origin": "record",
+            "owners": {}
+          },
+          "category": "decision",
+          "date": "2026-03-10",
+          "loc": {
+            "checksum": "sha256:ad75be0c1aaafa613f1ee4e72e76c7d184c1c3058a1f4cbdbf78397629d5513f",
+            "line_id": "bc0d41b5e9d1",
+            "lines": [12, 12],
+            "note": "ops/harbor-desk.md",
+            "vault": "team/harbor"
+          },
+          "pointers": [],
+          "provenance": "stated",
+          "sources": [],
+          "unsourced": "desk meeting of 2026-03-10",
+          "valid": {
+            "from": "2026-03-10"
+          },
+          "written": "2026-03-10"
+        },
+        {
+          "anchors": [],
+          "author": {
+            "actor": "agent:scout",
+            "chain": ["person:alice", "agent:scout"],
+            "id": "501c49ae",
+            "identity_trust": "local",
+            "kind": "ai",
+            "origin": "record",
+            "owners": {
+              "agent:scout": "person:alice"
+            }
+          },
+          "category": "fact",
+          "date": "2026-03-10",
+          "loc": {
+            "checksum": "sha256:ad75be0c1aaafa613f1ee4e72e76c7d184c1c3058a1f4cbdbf78397629d5513f",
+            "line_id": "d061107de966",
+            "lines": [13, 13],
+            "note": "ops/harbor-desk.md",
+            "vault": "team/harbor"
+          },
+          "pointers": [],
+          "provenance": "hunch",
+          "sources": [
+            {
+              "at": "m4",
+              "resolved": true,
+              "target": "Harbor sync 2026-03-02"
+            }
+          ],
+          "valid": {
+            "from": "2026-03-10"
+          },
+          "written": "2026-03-10"
+        }
+      ],
+      "loc": {
+        "checksum": "sha256:ad75be0c1aaafa613f1ee4e72e76c7d184c1c3058a1f4cbdbf78397629d5513f",
+        "note": "ops/harbor-desk.md",
+        "vault": "team/harbor"
+      },
+      "text": "---\ntitle: Harbor desk\ntype: note\nderived: true\nauthor: alice\ncreated: 2026-03-10\n---\n# Harbor desk\n\n## Observations\n\n- [decision] The Harbor desk opens at eight #stated (by:alice@8f5c015b 2026-03-10) (unsourced - owner fiat, desk meeting of 2026-03-10) (2026-03-10)\n- [fact] The desk is busiest on Mondays #hunch (by:scout@501c49ae 2026-03-10) src:[[Harbor sync 2026-03-02]] @m4 (2026-03-10)\n",
+      "truncated": false,
+      "vaults": ["team/harbor"]
+    }
+  },
+  "review": {
+    "inference": [
+      {
+        "items": [
+          {
+            "kind": "inference",
+            "line_id": "520b26a76754",
+            "note": "notes/ideas.md",
+            "provenance": "hunch",
+            "reason": "unreviewed #hunch",
+            "text": "- [idea] A second Harbor desk might pay for itself #hunch (by:alice 2026-03-10) (unsourced - owner fiat, a thought on the way home) (2026-03-10)",
+            "vault": "person/alice"
+          },
+          {
+            "kind": "inference",
+            "line_id": "b1ff31ad9158",
+            "note": "decisions/harbor-shipping.md",
+            "provenance": "inferred",
+            "reason": "unreviewed #inferred",
+            "text": "- [fact] Saturday parcels need a second driver #inferred (by:scout@501c49ae 2026-03-10) src:[[Harbor sync 2026-03-02]] @m1 (2026-03-10)",
+            "vault": "team/harbor"
+          },
+          {
+            "kind": "inference",
+            "line_id": "d061107de966",
+            "note": "ops/harbor-desk.md",
+            "provenance": "hunch",
+            "reason": "unreviewed #hunch",
+            "text": "- [fact] The desk is busiest on Mondays #hunch (by:scout@501c49ae 2026-03-10) src:[[Harbor sync 2026-03-02]] @m4 (2026-03-10)",
+            "vault": "team/harbor"
+          }
+        ],
+        "more": false,
+        "total": 3
+      }
+    ],
+    "drift": [
+      {
+        "items": [],
+        "more": false,
+        "total": 0
+      }
+    ]
+  }
+}
