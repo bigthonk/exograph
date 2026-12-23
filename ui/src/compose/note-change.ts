@@ -16,7 +16,10 @@ export interface NoteChange {
   added: string[];
   /** Lines the note held and does not any more; none when it is not known. */
   removed: string[];
-  /** The added lines that say something: an example in a code fence does not. */
+  /**
+   * The lines that say something (an example in a code fence does not) and that the
+   * earlier text, as far as it was read, did not hold: new, unless that text is not whole.
+   */
   said: string[];
   /** Both texts were read whole; else there may be more changes than these. */
   complete: boolean;
@@ -56,11 +59,11 @@ const raws = (lines: readonly Line[]) => lines.map(({ raw }) => raw);
  * earlier text is known, and gone only when all of the later one is.
  */
 export function noteChange(before: NoteText, after: NoteText): NoteChange {
-  const added = before.complete ? beyond(after.text, before.text) : [];
+  const more = beyond(after.text, before.text);
   return {
-    added: raws(added),
+    added: before.complete ? raws(more) : [],
     removed: after.complete ? raws(beyond(before.text, after.text)) : [],
-    said: raws(added.filter((line) => line.text)),
+    said: raws(more.filter((line) => line.text)),
     complete: before.complete && after.complete,
   };
 }
@@ -84,13 +87,14 @@ export function replacementsIn(text: string, lineId: string): string[] {
   return linesOf(text).flatMap((l) => (l.text && replaces(l.raw, lineId) ? [l.raw] : []));
 }
 
-/** Whether a note's text holds this line. */
+/** Whether a note's text holds this line, as more than an example. */
 export function holdsLine(text: string, raw: string): boolean {
-  return linesOf(text).some((line) => line.raw === raw);
+  return linesOf(text).some((line) => line.text && line.raw === raw);
 }
 
-/** The title of a note from its text, however far down its heading is. */
-export function titleIn(text: string, path: string): string {
+/** The title a note's text gives it, however far down its heading is; without one, undefined. */
+export function titleIn(text: string): string | undefined {
   const lines = text.split('\n').map((line) => line.replace(/\r$/, ''));
-  return noteTitle(new Map(lines.map((line, i) => [i + 1, line])), path);
+  // Of a note with no title of its own, the path is the title: here there is none.
+  return noteTitle(new Map(lines.map((line, i) => [i + 1, line])), '') || undefined;
 }

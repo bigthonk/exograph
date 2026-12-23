@@ -83,9 +83,16 @@ export async function loadCurrentRequest(
       l.line_id !== undefined && !been.has(l.line_id) ? [{ ...l, line_id: l.line_id }] : [],
     );
     const latest = by.sort((a, b) => (a.lines?.[0] ?? 0) - (b.lines?.[0] ?? 0)).at(-1);
-    if (!latest) break;
+    if (!latest) {
+      if (!request.line?.superseded_by?.length) return request;
+      break;
+    }
     const { vault, note, line_id } = latest;
     request = await loadComposeRequest(api, kind, { vault, note, line_id }, signal);
   }
-  return request;
+  throw new ApiError(
+    409,
+    'ambiguous',
+    'The version that holds now could not be found: these lines replace each other. Search for it instead.',
+  );
 }

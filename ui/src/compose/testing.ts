@@ -420,6 +420,17 @@ export function fakeMemory(
     /** A line somebody else writes, making the note when it is not there. */
     rival: (vault: string, path: string, raw: string, title = 'Launch date') =>
       add(vault, path, title, raw),
+    /** Somebody edits the lines of a note by hand: an edited line is another line. */
+    edit: (vault: string, path: string, change: (raw: string) => string) => {
+      const note = notes.get(`${vault}\n${path}`);
+      for (const line of note?.lines ?? []) {
+        const raw = change(line.raw);
+        if (raw === line.raw) continue;
+        ids += 1;
+        Object.assign(line, { raw, id: ids.toString(16).padStart(12, '0') });
+        if (note) note.renamed = true;
+      }
+    },
     /** Somebody renames a note, in its frontmatter; its path stays. */
     rename: (vault: string, path: string, title: string) => {
       const note = notes.get(`${vault}\n${path}`);

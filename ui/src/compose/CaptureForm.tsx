@@ -120,6 +120,7 @@ export function CaptureForm({
   asOf,
   onSaved,
   onCorrectCurrent,
+  onFind,
   onCancel,
 }: {
   request: ComposeRequest;
@@ -133,6 +134,8 @@ export function CaptureForm({
   onSaved: (result: AppendResult, from: ComposeRequest, title: string) => void;
   /** Corrects the line that holds now instead of this one, which was replaced. */
   onCorrectCurrent?: (line: LinePlace) => void;
+  /** Looks for the memory again: the line to correct is not in its note any more. */
+  onFind?: () => void;
   /** Closes the dialog, unless `handle` says it must stay. */
   onCancel: () => void;
 }) {
@@ -190,7 +193,7 @@ export function CaptureForm({
         : { ...d, note: path, title: topicTitle(named) },
     );
   }, [isNew, path, named, setDraft]);
-  if (!isNew && note.state === 'existing' && note.complete && note.title !== noteName) {
+  if (!isNew && note.state === 'existing' && note.known && note.title !== noteName) {
     setNoteName(note.title);
   }
   useEffect(() => {
@@ -202,16 +205,16 @@ export function CaptureForm({
     // `phase`: a title read during a save is taken in once that save is over.
   }, [target, words, phase, setDraft]);
 
-  // The path made for this topic was free, or its own, when it was looked up. Somebody
-  // may have put another topic there since: the read inside the write session decides.
+  // The note was this topic's when it was looked up. Somebody may have renamed it, or put
+  // another there, since: the read inside the write session decides. A path is a path.
   const other =
     found.state === 'found' &&
-    found.made === true &&
+    found.titled &&
     note.state === 'existing' &&
     draft.noteMode === 'existing' &&
-    !(note.complete && sameTitle(note.title, named))
-      ? note.complete
-        ? `Another topic, “${note.title}”, was just given this one's place.`
+    !(note.known && sameTitle(note.title, named))
+      ? note.known
+        ? `Another topic, “${note.title}”, has this one's place now.`
         : 'The note at this place could not be read whole, so it is not known whose it is.'
       : undefined;
   const looked = useRef(JSON.stringify([draft.vault, draft.note]));
@@ -254,13 +257,26 @@ export function CaptureForm({
   useEffect(() => {
     mayWrite.current = gate.open;
   });
+  // What a correction points at must be there, under a title that is the note's own.
+  const lost =
+    isNew || openProblem
+      ? undefined
+      : change?.when === 'opened' && change.removed.length > 0
+        ? 'gone'
+        : note.state === 'existing' && !note.known
+          ? 'untitled'
+          : undefined;
   const waiting =
     closed ??
     (phase === 'opening'
       ? 'Getting ready…'
       : openProblem
         ? 'Nothing can be saved yet. Try again above.'
-        : problems.find((p) => p.control === 'basis')?.message);
+        : lost === 'gone'
+          ? 'This memory is not in its note any more. Find it again.'
+          : lost === 'untitled'
+            ? 'The note could not be read whole, so its title is not known.'
+            : problems.find((p) => p.control === 'basis')?.message);
   const shown = attempted ? problems : [];
   const serverControl = writeProblem?.field ? CONTROL[writeProblem.field] : undefined;
   const of = (control: Control) => [
@@ -305,7 +321,7 @@ export function CaptureForm({
     setDraft((d) => ({ ...d, text: draftText(next, target) }));
   };
   const submit = async () => {
-    if (phase !== 'ready' || sending.current || closed !== undefined) return;
+    if (phase !== 'ready' || sending.current || closed !== undefined || lost) return;
     setAttempted(true);
     if (openProblem || problems.length > 0) {
       setFocusSummary((n) => n + 1);
@@ -313,7 +329,7 @@ export function CaptureForm({
     }
     sending.current = true;
     try {
-      const title = note.state === 'existing' ? note.title : isNew ? draft.title : request.title;
+      const title = !isNew ? noteName : note.state === 'existing' ? note.title : draft.title;
       const result = await composer.submit(() => mayWrite.current);
       if (result) onSaved(result, request, title);
       else setFocusSummary((n) => n + 1);
@@ -338,7 +354,7 @@ export function CaptureForm({
             change.added.length > 0
               ? 'This memory was replaced before you opened it. Compare before you save.'
               : change.removed.length > 0
-                ? 'The note changed before you opened it, and no longer holds this memory as you see it. Compare before you save.'
+                ? 'The note changed before you opened it, and no longer holds this memory as you see it.'
                 : 'The note changed before you opened it, and part of it could not be read. This memory may have been replaced already.',
           stale:
             'The note changed since you opened it, so this was not saved. Your draft is kept: compare, then save again.',
@@ -362,7 +378,7 @@ export function CaptureForm({
   const busy = phase === 'appending';
   const scope = scopeOf(draft.vault);
   const kept = !isNew
-    ? request.title
+    ? noteName
     : draft.noteMode === 'create'
       ? `New topic: ${draft.title}`
       : note.state === 'existing' && draft.noteMode === 'existing'
@@ -463,6 +479,23 @@ export function CaptureForm({
                 {effective.to ? ` until ${effective.to}` : ''}. The new version carries no such
                 dates.
               </p>
+            ) : null}
+            {lost ? (
+              <div className="flex flex-col items-start gap-2 border-t border-line pt-2">
+                <p className="text-md text-fg">
+                  {lost === 'gone'
+                    ? 'It is not in its note any more: somebody changed or removed it.'
+                    : 'The note could not be read whole, so its title is not known.'}
+                </p>
+                <Button
+                  onClick={() => {
+                    if (lost === 'untitled') composer.retry();
+                    else if (composer.cancel()) onFind?.();
+                  }}
+                >
+                  {lost === 'gone' ? 'Find it again' : 'Read it again'}
+                </Button>
+              </div>
             ) : null}
             {replaced && onCorrectCurrent ? (
               <div className="flex flex-col items-start gap-2 border-t border-line pt-2">
@@ -671,6 +704,7 @@ export function CaptureForm({
               listing={listing}
               id={id('source')}
               invalid={of('basis').length > 0}
+              wrong={shown.flatMap((p) => (p.source === undefined ? [] : [p.source]))}
               describedBy={described('basis')}
               onChange={setDraft}
             />
@@ -761,6 +795,7 @@ function Sources({
   listing,
   id,
   invalid,
+  wrong,
   describedBy,
   onChange,
 }: {
@@ -768,12 +803,16 @@ function Sources({
   listing: ReturnType<typeof useVaultListing>;
   id: string;
   invalid: boolean;
+  /** The keys of the sources a problem names; none when it is about all of them. */
+  wrong: readonly string[];
   describedBy: string | undefined;
   onChange: (update: (draft: Draft) => Draft) => void;
 }) {
   const known = listing.sources;
   const originals = draft.sources.filter((s) => s.original);
   const extra = draft.sources.find((s) => !s.original);
+  const isWrong = (key: string | undefined) =>
+    invalid && (wrong.length === 0 || (key !== undefined && wrong.includes(key)));
   // A title two sources share would not say which: those are cited by their path.
   const shared = new Set(
     known.map((k) => k.title).filter((title, i, all) => all.indexOf(title) !== i),
@@ -789,8 +828,8 @@ function Sources({
                   type="checkbox"
                   id={`${id}-${String(i)}`}
                   className="size-4 accent-(--accent)"
-                  aria-invalid={(invalid && s.checked) || undefined}
-                  aria-describedby={s.checked ? describedBy : undefined}
+                  aria-invalid={(s.checked && isWrong(s.key)) || undefined}
+                  aria-describedby={s.checked && isWrong(s.key) ? describedBy : undefined}
                   checked={s.checked}
                   onChange={(e) => {
                     const { checked } = e.target;
@@ -818,8 +857,8 @@ function Sources({
             id={id}
             className={INPUT}
             value={extra?.title ?? ''}
-            aria-invalid={invalid || undefined}
-            aria-describedby={describedBy}
+            aria-invalid={isWrong(extra?.key) || undefined}
+            aria-describedby={isWrong(extra?.key) ? describedBy : undefined}
             onChange={(e) => {
               const title = e.target.value;
               onChange((d) => ({

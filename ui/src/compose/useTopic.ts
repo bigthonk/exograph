@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
 import { ApiError, type ApiClient } from '../api/client';
 import { useApi } from '../app/session-context';
 import type { Lines } from '../api/generated';
+import { noteTitle } from '../provenance';
 import { titleIn } from './note-change';
 import { topicPath, topicProblem } from './plain';
 import { wholeText } from './useComposer';
@@ -17,8 +18,8 @@ export type Topic =
   /** Nothing to look up yet: empty, or not a title a note can have. */
   | { state: 'none' }
   | { state: 'looking' }
-  /** `made`: no note has this title, and the path was made from it. */
-  | { state: 'found'; note: string; made?: boolean }
+  /** `titled`: found by the topic as a title, or made from it; else it is a path typed. */
+  | { state: 'found'; note: string; titled: boolean }
   /** The title names several notes: the person picks one. */
   | { state: 'several'; notes: string[] }
   | { state: 'failed'; message: string };
@@ -51,19 +52,22 @@ async function lookUp(
   };
   try {
     const named = await find(name, { max_lines: 1 });
-    if (named) return { state: 'found', note: named.note };
-    if (name.endsWith('.md')) return { state: 'found', note: name };
+    if (named) return { state: 'found', note: named.note, titled: named.note !== name };
+    if (name.endsWith('.md')) return { state: 'found', note: name, titled: false };
     // No note has this title, as far as the index knows. The path made from it may be
     // taken: by this topic, written a moment ago, or by another that makes the same path.
     for (let nth = 1; nth <= MAX_NAMESAKES; nth += 1) {
       const path = topicPath(name, nth) ?? '';
       const there = await find(path);
-      if (!there) return { state: 'found', note: path, made: true };
+      if (!there) return { state: 'found', note: path, titled: true };
       // Whose it is, its title says, and that may be a heading anywhere in it.
       const whole = await wholeText(there.first, (lines) => read(path, { lines }));
-      if (!whole.complete) throw new Error('The note with this name could not be read whole.');
-      if (sameTitle(titleIn(whole.text, path), name)) {
-        return { state: 'found', note: path, made: true };
+      const title = titleIn(whole.text);
+      if (title === undefined && !whole.complete) {
+        throw new Error('The note with this name could not be read whole.');
+      }
+      if (sameTitle(title ?? noteTitle(new Map(), path), name)) {
+        return { state: 'found', note: path, titled: true };
       }
     }
     return { state: 'failed', message: 'Too many topics have a name like this: choose another.' };

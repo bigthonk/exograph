@@ -85,7 +85,13 @@ export function StaleComparison({
   const written = same.length > 0;
   // First what this draft would repeat or compete with; then the rest, in note order.
   const telling = new Set([...same, ...rivals]);
-  const added = [...telling, ...change.added.filter((raw) => !telling.has(raw))];
+  const known = new Set(change.added);
+  const added = [
+    ...[...telling].filter((raw) => known.has(raw)),
+    ...change.added.filter((raw) => !telling.has(raw)),
+  ];
+  // Not known to be new, as the earlier text was not read whole: but there it is.
+  const there = [...telling].filter((raw) => !known.has(raw));
   const replaced = !written && rivals.length > 0;
   return (
     <section
@@ -111,8 +117,9 @@ export function StaleComparison({
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div className="flex min-w-0 flex-col gap-3">
           <Changes label="Added to the note" lines={added} plain={plain} />
+          <Changes label="In the note now" lines={there} plain={plain} />
           <Changes label="No longer in the note" lines={change.removed} plain={plain} />
-          {change.added.length + change.removed.length === 0 ? (
+          {added.length + there.length + change.removed.length === 0 ? (
             <p className="text-fg-muted">
               {change.complete
                 ? 'No line was added or removed: only the order or the spacing changed.'

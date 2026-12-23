@@ -9,7 +9,7 @@ import type { AppendResult } from '../api/generated';
 import type { AppendedState } from '../inspector/new-note';
 
 export interface Reopen {
-  /** Whether the Inspector behind the dialog shows the note of this write. */
+  /** Whether the Inspector behind the dialog shows the note of this write, as of now. */
   shows: (write: Pick<AppendResult, 'vault' | 'note'>) => boolean;
   /** Leaves the note and opens `to`, then closes the dialog. */
   open: (to: string, state: AppendedState | null) => void;
@@ -30,7 +30,8 @@ export function useReopen(onClose: () => void): Reopen {
     shows: (write) =>
       pathname.startsWith('/inspect') &&
       note === write.note &&
-      (vault === null || vault === write.vault),
+      (vault === null || vault === write.vault) &&
+      params.get('as_of') === null,
     open: useCallback(
       (to, state) => {
         setNext({ to, state });

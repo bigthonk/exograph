@@ -93,9 +93,10 @@ describe('what changed in a note', () => {
       complete: false,
     });
     // The earlier text stopped early: what it lacked is not new.
+    // It is only there now.
     expect(noteChange(part('a', 'c'), read('a', 'b'))).toEqual({
       added: [],
-      said: [],
+      said: ['b'],
       removed: ['c'],
       complete: false,
     });
@@ -120,7 +121,7 @@ describe('what changed in a note', () => {
 
   it('finds a title however far down its heading is', () => {
     const far = [...Array.from({ length: 900 }, () => 'words'), '# Release calendar'];
-    expect(titleIn(far.join('\n'), 'notes/launch.md')).toBe('Release calendar');
-    expect(titleIn('words', 'notes/launch.md')).toBe('launch');
+    expect(titleIn(far.join('\n'))).toBe('Release calendar');
+    expect(titleIn('words')).toBeUndefined();
   });
 });

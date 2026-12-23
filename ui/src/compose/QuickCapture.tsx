@@ -88,7 +88,8 @@ export default function QuickCapture({
   const wrote = useRef<AppendResult>(undefined);
   const finish = () => {
     const last = wrote.current;
-    if (!last) onClose();
+    // The page may have moved on since: then it stays where the person took it.
+    if (!last || !reopen.shows(last)) onClose();
     else {
       const { vault, note } = last;
       const line = last.written[0]?.line_id;
@@ -194,6 +195,9 @@ export default function QuickCapture({
               first={correctField}
               handle={form}
               asOf={asOf}
+              onFind={() => {
+                setStep({ at: 'find', kept: false });
+              }}
               onCorrectCurrent={(line) => {
                 setStep({ at: 'load', line, current: true });
               }}
