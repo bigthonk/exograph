@@ -5,7 +5,8 @@
 //! What this module adds, as the reference does: the request read from the validated
 //! arguments, the number of the write within the session (`writes + 1`, kept only
 //! when the write landed or may have reached the log), and one error rewritten for
-//! the caller ([`for_the_caller`]).
+//! the caller ([`for_the_caller`]). On a server that commits hosted writes, a call
+//! holds `Pending::writing` and marks the vaults it wrote to (`crate::commits`).
 //!
 //! The date of a line's stamp is the server's local date (`crate::localtime::LocalClock`,
 //! from `TZ` and the system's TZif file), as the reference stamps it.

@@ -21,7 +21,7 @@
 //! git is run through a [`VaultGit`], which the program supplies: Rattle's std starts no
 //! process. Without one nothing is committed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
@@ -58,8 +58,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// The vaults written since their last commit, and the lock writes and commits take.
 #[derive(Debug, Default)]
 pub struct Pending {
-    /// By their text, which is their order in the reference too.
-    vaults: Mutex<BTreeMap<String, VaultId>>,
+    vaults: Mutex<BTreeSet<VaultId>>,
     writing: Mutex<()>,
     /// For each vault whose last commit failed: how many commit ticks in a row failed.
     failures: Mutex<BTreeMap<String, u64>>,
@@ -79,7 +78,7 @@ impl Pending {
 
     /// Marks `vault` as written.
     pub fn mark(&self, vault: VaultId) {
-        lock(&self.vaults).insert(vault.to_string(), vault);
+        lock(&self.vaults).insert(vault);
     }
 
     /// Marks the vault whose id is `text`, when it is one.
@@ -89,11 +88,11 @@ impl Pending {
         }
     }
 
-    /// The marked vaults in the order of their ids; none is marked afterwards.
+    /// The marked vaults, by kind and then by name; none is marked afterwards.
     pub fn take(&self) -> Vec<VaultId> {
         let taken = core::mem::take(&mut *lock(&self.vaults));
         let mut out = Vec::with_capacity(taken.len());
-        for (_, vault) in taken {
+        for vault in taken {
             out.push(vault);
         }
         out
@@ -327,8 +326,9 @@ pub struct Hosting {
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
-/// Starts hosting `root_dir`: with a git, and when this process started, removes the git
-/// locks older than that, marks every vault, and starts the thread that commits every `[hosted] commit_seconds`.
+/// Starts hosting `root_dir`. `git` is the git to run and the time this process started.
+/// With one, removes the git locks older than that time, marks every vault, and starts
+/// the thread that commits every `[hosted] commit_seconds`.
 pub fn start(root_dir: &Path, config: &Config, git: Option<(VaultGit, SystemTime)>, log: fn(&str)) -> Hosting {
     let mut hosting = Hosting {
         root_state: Arc::new(RootState::new()),

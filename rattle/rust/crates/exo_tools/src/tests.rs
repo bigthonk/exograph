@@ -1155,6 +1155,16 @@ fn the_ids_a_commit_names_are_those_of_the_log_lines_it_adds() {
 }
 
 #[test]
+fn vaults_are_committed_by_kind_and_then_by_name() {
+    let pending = crate::commits::Pending::new();
+    for vault in ["agent/a", "person/b", "org", "person/a", "team/z", "no such vault", "org"] {
+        pending.mark_text(vault);
+    }
+    let marked: Vec<String> = pending.take().iter().map(|vault| vault.to_string()).collect();
+    assert_eq!(marked, ["org", "team/z", "person/a", "person/b", "agent/a"]);
+}
+
+#[test]
 fn hosting_commits_what_its_sessions_wrote_when_it_stops_and_then_takes_no_write() {
     let (root, config) = synced("hosting");
     let hosting = crate::commits::start(&root.dir, &config, Some((noted_git, std::time::SystemTime::now())), quiet);
