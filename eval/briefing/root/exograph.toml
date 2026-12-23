@@ -1,0 +1,8 @@
+schema = 2
+organisation = "harbor-works"
+
+[people.alice]
+teams = ["harbor"]
+
+[agents.scout]
+owner = "person:alice"
