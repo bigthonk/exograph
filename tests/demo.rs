@@ -36,6 +36,12 @@ fn demo(args: &[&str], git: bool, expected_exit: i32) -> String {
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(expected_exit), "{out:?}");
+    let mut entries: Vec<_> = fs::read_dir(home)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    entries.sort();
+    assert_eq!(entries, [".cursor", "real", "tmp"]);
     assert_eq!(fs::read_dir(&scratch).unwrap().count(), 0);
     assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
     assert_eq!(

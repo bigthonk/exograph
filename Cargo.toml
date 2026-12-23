@@ -21,7 +21,7 @@ categories = ["command-line-utilities", "development-tools"]
 # publishing.
 # What the crate on crates.io holds: the source, the three contract files that
 # src/mcp/mod.rs and src/store/db.rs compile in, the launch replay embedded by the CLI,
-# the licence and the README. The other demo files, tests and evaluation stay in the repository.
+# the licence and the README. Other demo files, docs, tests and evaluation stay in the repository.
 # Unit tests that read a file outside this list (docs/ASSUMPTIONS.md) run from a
 # checkout, not from the published crate.
 include = [

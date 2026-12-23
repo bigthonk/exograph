@@ -152,7 +152,7 @@ fn recall(dir: &Path, reader: &str, owner: &str) -> Result<(Launch, Vec<String>)
         "search",
         &json!({"scope": ["notes"], "query": "launch"}),
     )?;
-    let loc = &search["hits"][0]["loc"];
+    let loc = search["hits"][0].get("loc").ok_or_else(incomplete)?;
     let note: ReadResult = serde_json::from_value(call_tool(
         &mut ctx,
         "read",
@@ -250,6 +250,18 @@ fn recall(dir: &Path, reader: &str, owner: &str) -> Result<(Launch, Vec<String>)
     ))
 }
 
+fn cleanup<T>(dir: &Path, result: Result<T>) -> Result<T> {
+    if let Err(error) = std::fs::remove_dir_all(dir) {
+        let cleanup = format!("remove demo root {}", dir.display());
+        let context = match result {
+            Err(original) => format!("{original}\nAlso failed to {cleanup}"),
+            Ok(_) => cleanup,
+        };
+        return Err(Error::io(context, error));
+    }
+    result
+}
+
 pub(super) fn run(options: Options) -> std::result::Result<ExitCode, Failure> {
     let mut replay: Replay = serde_json::from_str(FIXTURE).map_err(Error::from)?;
     if options.same_client {
@@ -260,15 +272,7 @@ pub(super) fn run(options: Options) -> std::result::Result<ExitCode, Failure> {
     create_private_dir(&dir).map_err(|e| Error::io("create demo root", e))?;
     let result = record(&dir, &replay, options.without_correction)
         .and_then(|()| recall(&dir, &replay.reader, &replay.owner));
-    if let Err(error) = std::fs::remove_dir_all(&dir) {
-        let cleanup = format!("remove demo root {}", dir.display());
-        let context = match result {
-            Err(original) => format!("{original}\nAlso failed to {cleanup}"),
-            Ok(_) => cleanup,
-        };
-        return Err(Error::io(context, error).into());
-    }
-    let (launch, history) = result?;
+    let (launch, history) = cleanup(&dir, result)?;
     replay.launch = launch;
 
     let launch = &replay.launch;
@@ -331,6 +335,19 @@ pub(super) fn run(options: Options) -> std::result::Result<ExitCode, Failure> {
         print_out(&story)?;
     }
     Ok(ExitCode::SUCCESS)
+}
+
+#[test]
+fn a_cleanup_failure_preserves_the_original_error_and_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    let missing = tmp.path().join("gone");
+    let error = cleanup::<()>(&missing, Err(Error::internal("append failed"))).unwrap_err();
+    let message = error.to_string();
+    assert!(message.contains("append failed"), "{message}");
+    assert!(
+        message.contains(&missing.display().to_string()),
+        "{message}"
+    );
 }
 
 #[test]
