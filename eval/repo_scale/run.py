@@ -118,7 +118,7 @@ def expected(size, pins, revision, head):
                 [name, "function", place(i, heads[i], path, *corpus.span(code[i][path], name), name)]
             ] if path in code[i] else []
     out["every settle"], out["every BATCH"] = ordered(settles), ordered(batches)
-    out["status"] = {"role": "reader", "repos": size, "heads": [[corpus.repo_id(i), heads[i]] for i in range(size)],
+    out["status"] = {"role": "reader", "repos": size, "behind": 0, "heads": [[corpus.repo_id(i), heads[i]] for i in range(size)],
                      "notes": len(notes), "lines": 2 * len(notes), "defects": 0, "drifted": drifted}
     return out
 
@@ -128,7 +128,12 @@ def expected(size, pins, revision, head):
 def counts(status):
     """What a concise `status` tells too: all but the heads."""
     return dict({k: status["vault"][k] for k in ("notes", "lines", "defects", "drifted")},
-                role=status["server"]["role"], repos=status["totals"]["repos"])
+                role=status["server"]["role"], repos=status["totals"]["repos"], behind=status["totals"]["behind"])
+
+
+def tells_counts(status, right):
+    """A concise `status`: it lists the repositories that are behind, and here none is."""
+    return status["repos"] == [] and dict(counts(status), heads=right["status"]["heads"]) == right["status"]
 
 
 def whole(body):
@@ -154,6 +159,10 @@ def all_pages(call, tool, args, key):
 
 def link(e):
     return [e["kind"], e["from"], e["to"], e.get("drift")]
+
+
+def package(e):
+    return [e["kind"], e["name"], e["from"], e["to"]]
 
 
 def hit(h):
@@ -210,7 +219,7 @@ class Answers:
         repo = corpus.repo_id(i)
         self.given["anchors into %s" % repo] = ordered(link(e) for e in self.pages("links", anchors_into(i), "edges"))
         self.given["packages of %s" % repo] = ordered(
-            [e["kind"], e["name"], e["from"], e["to"]] for e in self.pages("links", {"repo": repo, "kind": ["package"]}, "edges"))
+            package(e) for e in self.pages("links", {"repo": repo, "kind": ["package"]}, "edges"))
         self.given["definition and calls of quote_%03d" % i] = self.places(literal("quote_%03d(" % i))
         for name, where in (("quote_%03d" % i, {}), ("legacy_%03d" % i, {"repo": [repo]})):
             self.given["definition of %s" % name] = ordered(
@@ -405,7 +414,7 @@ class Profile:
             "search", every, lambda i: EVERY_SETTLE, fills_a_page)
         drift = self.measured["drift_ms"] = {}
         drift["how many anchors drifted (status)"] = sampled(
-            "status", every, lambda i: {}, lambda _, body: dict(counts(body), heads=right["status"]["heads"]) == right["status"])
+            "status", every, lambda i: {}, lambda _, body: tells_counts(body, right))
         drift["a decision with drifted anchors (read)"] = sampled(
             "read", surfaced, lambda d: {"vault": "org", "note": d.path}, is_note)
         drift["any decision (read)"] = sampled("read", notes, lambda d: {"vault": "org", "note": d.path}, is_note)

@@ -17,13 +17,13 @@ python3 eval/repo_scale/run_test.py                             # checks the eva
 It needs Python 3.9 or newer on Linux or macOS, and git 2.29 or newer. `--binary` takes
 any build, such as the rewrite (`cargo build --release -p exograph` in `rattle/rust`).
 
-**A size that was not run is reported.** 32 and 100 are optional. The table and the last
-line of every run name all three sizes, as `passed`, `failed` or `not run`; the lines
-between them and the JSON give the reason for each of the last two. A profile that failed
-shows no figures in the table; the JSON keeps what was measured before it stopped. The JSON
-is written at the start and again after each size, so a run that could not start or was
-killed still says there what is missing. The exit code is 1 when a size that was asked for
-fails.
+**A size that was not run is reported.** 32 and 100 are optional. A run ends with a table
+and a last line that name all three sizes, as `passed`, `failed` or `not run`, and between
+them the reason for each of the last two. A profile that failed shows no figures in the
+table. With `--out`, the JSON has the same, and what a failed profile measured before it
+stopped. It is written at the start and again after each size, so it says what is missing
+also when the run was killed, or could not start and printed no table. The exit code is 1
+when a size that was asked for fails.
 
 ## Result
 

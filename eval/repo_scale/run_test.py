@@ -169,8 +169,12 @@ class Asking(unittest.TestCase):
         self.assertTrue(run.finds_decision(3, body, right))
         next(h for h in body["hits"] if h["scope"] == "code")["scope"] = "diffs"
         self.assertFalse(run.finds_decision(3, body, right))
-        self.assertEqual({e[0] for e in right["packages of example.test/scale/svc-003"]}, {"package"})
-        self.assertEqual({e[0] for e in right["anchors into example.test/scale/svc-003"]}, {"anchor"})
+        _, name, start, end = edge = right["packages of example.test/scale/svc-003"][0]
+        _, line, code, state = cited = right["anchors into example.test/scale/svc-003"][0]
+        self.assertEqual(run.package({"kind": "package", "name": name, "from": start, "to": end}), edge)
+        self.assertNotEqual(run.package({"kind": "schema", "name": name, "from": start, "to": end}), edge)
+        self.assertEqual(run.link({"kind": "anchor", "from": line, "to": code, "drift": state}), cited)
+        self.assertNotEqual(run.link({"kind": "relation", "from": line, "to": code, "drift": state}), cited)
 
     def test_a_search_that_left_something_out_fails(self):
         for extra in ({"unindexed": {"notes": True}}, {"skipped": []}, {"partial": []}, {"match": "partial"}):
@@ -180,12 +184,17 @@ class Asking(unittest.TestCase):
     def test_a_repository_listed_twice_is_a_wrong_status(self):
         right = run.expected(8, ["%040x" % i for i in range(8)], 0, "%040x" % 3)["status"]
         body = {"vault": {k: right[k] for k in ("notes", "lines", "defects", "drifted")}, "server": {"role": "reader"},
-                "totals": {"repos": 8}, "repos": [{"repo": r, "indexed": c} for r, c in right["heads"]]}
+                "totals": {"repos": 8, "behind": 0}, "repos": [{"repo": r, "indexed": c} for r, c in right["heads"]]}
         answers = self.answers(body, dict(body, repos=[{"repo": corpus.repo_id(3), "indexed": "f" * 40}] + body["repos"]))
         answers.status()
         self.assertEqual(answers.given["status"], right)
         answers.status()
         self.assertNotEqual(answers.given["status"], right)
+        for repos, is_right in (([], True), (body["repos"], False), (body["repos"][:1], False)):
+            self.assertEqual(run.tells_counts(dict(body, repos=repos), {"status": right}), is_right)
+        for wrong in ({"totals": {"repos": 7, "behind": 0}}, {"totals": {"repos": 8, "behind": 1}},
+                      {"server": {"role": "indexer"}}, {"vault": dict(body["vault"], drifted=1)}):
+            self.assertFalse(run.tells_counts(dict(body, repos=[], **wrong), {"status": right}))
 
 
 class Syncing(unittest.TestCase):
