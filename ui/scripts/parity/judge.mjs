@@ -39,7 +39,7 @@ export function revisionsOf(bytes) {
 
 /**
  * The platform a binary was built for, as a Rust target triple, from its header; null
- * for a file that is no 64-bit ELF or Mach-O program.
+ * for a file that is no 64-bit ELF or Mach-O program, or does not say which libc it has.
  * @param {Buffer} bytes
  */
 export function tripleOf(bytes) {
@@ -48,7 +48,8 @@ export function tripleOf(bytes) {
     const arch = { 62: 'x86_64', 183: 'aarch64' }[bytes.readUInt16LE(18)];
     if (!arch) return null;
     // A program that asks for a loader names its libc by it. A static one, as the released
-    // musl builds are, is glibc's if it holds the names of glibc's own settings.
+    // musl builds are, does not. Every static glibc holds the names of glibc's settings, but
+    // so may the text of a musl program: with them it could be either, and is refused.
     let libc = '';
     const at = Number(bytes.readBigUInt64LE(32));
     for (let i = 0; i < bytes.readUInt16LE(56); i++) {
@@ -63,7 +64,8 @@ export function tripleOf(bytes) {
       libc = /\/ld-linux-/.test(loader) ? 'gnu' : /\/ld-musl-/.test(loader) ? 'musl' : '';
       if (libc === '') return null;
     }
-    libc ||= bytes.includes('glibc.malloc.') ? 'gnu' : 'musl';
+    if (libc === '' && bytes.includes('glibc.malloc.')) return null;
+    libc ||= 'musl';
     return `${arch}-unknown-linux-${libc}`;
   }
   if (bytes.readUInt32LE(0) === 0xfeedfacf) {
@@ -121,7 +123,8 @@ export function readPlaywright(report) {
  * The outcome of one test that a test program ran by itself (`--exact`), by the programs
  * the test started: `given`, the binary under test, or `other`, the one cargo built. A
  * test that started another, or passed with none, says nothing about the binary under
- * test. One that failed before it started any is a failure.
+ * test. One that failed before it started any is a failure, and so is one whose program
+ * did not end as its result says.
  * @param {string} name @param {{ status: number | null, stdout: string }} done
  * @param {string[]} starts
  * @returns {Outcome}
@@ -134,10 +137,13 @@ export function scenarioOutcome(name, done, starts) {
   if (result === undefined) {
     return { status: 'failed', reason: `the test did not run (status ${done.status})` };
   }
-  const other = starts.includes('other');
-  const passed = result === 'ok' && done.status === 0;
-  // A test program that ended by a signal has no status: that no program explains.
-  if ((other && done.status !== null) || (passed && !starts.includes('given'))) {
+  // How libtest ends after each result. Any other end is one that no started program explains.
+  const end = result === 'ok' ? 0 : result === 'FAILED' ? 101 : undefined;
+  if (done.status !== end) {
+    return { status: 'failed', reason: `it ended with status ${done.status} after "${result}"` };
+  }
+  const passed = result === 'ok';
+  if (starts.includes('other') || (passed && !starts.includes('given'))) {
     const reason = 'it does not run only the binary in EXOGRAPH_UI_TEST_BIN';
     return { status: 'not run', reason };
   }
@@ -164,8 +170,10 @@ const isUi = (/** @type {string} */ path) =>
   /^\/(api|assets|mcp|atlas|search|inspect|activity|review|status)\b/.test(path);
 
 /**
- * The first line of a message, and the next if it ends in a colon, as a report may hold it: no colours, credentials or file
- * paths. Paths of the UI's own server stay.
+ * The first line of a message, and the next if it ends in a colon, as a report may hold
+ * it: without colours and without the credentials, hosts and file paths it recognises.
+ * A message is free text, so this is no guarantee (docs/ui/PARITY.md). Paths of the UI's
+ * own server stay.
  * @param {string} text
  */
 export function clean(text) {
@@ -178,8 +186,13 @@ export function clean(text) {
   // A line that ends in a colon says what comes next.
   const line = lines.slice(0, lines[0]?.endsWith(':') ? 2 : 1).join(' ');
   const out = line
-    .replace(/\b(token"?\s*[=:]\s*"?)[^\s"'&,}]+/gi, '$1<redacted>')
+    .replace(/(token["']?\s*[=:]\s*["']?)[^\s"'&,}]+/gi, '$1<redacted>')
     .replace(/\b(ENOTFOUND|EAI_AGAIN)\s+\S+/g, '$1 <host>')
+    // An IPv6 address: `::` somewhere, or all eight groups.
+    .replace(
+      /\[?(?<![\w:])(?=[\da-f:]*::|(?:[\da-f]{1,4}:){7})[\da-f:]{2,}[\da-f.]*(%\w+)?(?![\w:])\]?/gi,
+      '<host>',
+    )
     .replace(/\b(?!127\.0\.0\.1\b)\d{1,3}(\.\d{1,3}){3}\b/g, '<host>')
     .replace(/\b(bearer|basic)\s+[^\s"']+/gi, '$1 <redacted>')
     .replace(/\bexg(ui)?_\w+/g, '<redacted>')

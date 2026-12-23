@@ -271,14 +271,18 @@ export async function startUi(root: string, person: string): Promise<UiServer> {
 /** The UI for several people of one root: a server each, or one hosted server for all. */
 export async function startUis(root: string, people: string[]): Promise<UiServer[]> {
   if (mode === 'hosted') {
-    const { child, origin, log } = await startHosted(root);
-    // Issued while the server runs, as a new colleague's is.
-    const tokens = people.map((person) => issue(root, person));
-    return people.map((person, i) => {
-      const server = new UiServer(child, origin, tokens[i] ?? '', person);
-      server.log.push(...log);
-      return server;
-    });
+    const hosted = await startHosted(root);
+    try {
+      return people.map((person) => {
+        // Issued while the server runs, as a new colleague's is.
+        const server = new UiServer(hosted.child, hosted.origin, issue(root, person), person);
+        server.log.push(...hosted.log);
+        return server;
+      });
+    } catch (error) {
+      await hosted.stop();
+      throw error;
+    }
   }
   const servers: UiServer[] = [];
   try {

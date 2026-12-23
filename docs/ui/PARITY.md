@@ -23,9 +23,9 @@ npm run parity -- --original                        # the original, built here f
 
 Each run has a folder of its own, `target/ui-parity/original-*/` or `rewrite-*/`, with `report.md` and the
 same in `report.json`. A report keeps the first line of each error, or two when it ends in
-a colon, with credentials and file paths taken out. The traces, HTML
-report and raw output beside it may hold sign-in tokens (`ui/e2e/README.md`): do not
-share those.
+a colon, and takes out the forms of credentials, hosts and file paths it knows. An error
+can say anything, so read a report before you commit it. The traces, HTML report and raw
+output beside it may hold sign-in tokens (`ui/e2e/README.md`): do not share those.
 
 ## The binary has to say what it is
 
@@ -41,9 +41,10 @@ EXOGRAPH_REVISION=$(git rev-parse HEAD) cargo build --release --locked -p exogra
 
 A build with the UI adds its `ui` feature, once the rewrite has one (issue 358). The
 stamp is what the builder said: a release has to be built from a clean checkout of that
-commit. A static Linux program is taken for a musl build unless it holds the names of
-glibc's settings; no static glibc build is released. No command prints the commit, so `exograph --version` stays what the original prints. The
-original carries no commit; `--original` builds it, from a checkout without changes.
+commit. A static Linux program is taken for a musl build, unless it holds the names of
+glibc's settings: then it could be either, and the runner refuses it. No command prints
+the commit, so `exograph --version` stays what the original prints. The original carries
+no commit; `--original` builds it, from a checkout without changes.
 
 ## What fails
 

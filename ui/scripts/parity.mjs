@@ -164,7 +164,11 @@ if (opts.binary === undefined) {
   }
 }
 const triple = tripleOf(bytes);
-if (triple === null) fail('the binary is no 64-bit Linux or macOS program');
+if (triple === null) {
+  fail(
+    'the binary is no 64-bit Linux or macOS program, or does not say for which libc it was built',
+  );
+}
 if (opts.binary !== undefined) {
   const built = revisionsOf(bytes);
   if (built.length !== 1) {

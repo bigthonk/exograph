@@ -239,6 +239,11 @@
       "areas": ["attribution"]
     },
     {
+      "file": "setup.e2e.ts",
+      "title": "Setup verifies the decision written over stdio and opens the stored line",
+      "areas": ["attribution", "keyboard", "accessibility"]
+    },
+    {
       "file": "shell.e2e.ts",
       "title": "the single binary › serves every file of the UI itself, under its policy, and nothing from elsewhere",
       "areas": ["assets"]

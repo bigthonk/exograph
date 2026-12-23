@@ -1,6 +1,7 @@
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import {
   chmodSync,
+  copyFileSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -62,8 +63,9 @@ describe('the evidence in a binary', () => {
     expect(tripleOf(elf(62, '/lib64/ld-linux-x86-64.so.2'))).toBe('x86_64-unknown-linux-gnu');
     expect(tripleOf(elf(62, null))).toBe('x86_64-unknown-linux-musl');
     expect(tripleOf(elf(183, null))).toBe('aarch64-unknown-linux-musl');
+    // Static, with glibc's names: a glibc build, or a musl one that speaks of them.
     const still = Buffer.concat([elf(62, null), Buffer.from('glibc.malloc.arena_max')]);
-    expect(tripleOf(still)).toBe('x86_64-unknown-linux-gnu');
+    expect(tripleOf(still)).toBeNull();
     const nix = `/nix/store/${'h'.repeat(32)}-glibc-2.40-123/lib/ld-linux-x86-64.so.2`;
     expect(tripleOf(elf(62, nix))).toBe('x86_64-unknown-linux-gnu');
     expect(tripleOf(elf(62, '/lib/ld-other.so'))).toBeNull();
@@ -271,9 +273,14 @@ describe('the reports it reads', () => {
     expect(ran(101, 'test a ... FAILED\n', [''])).toBe('failed');
     expect(ran(101, 'test a ... ok\n')).toBe('failed');
     expect(ran(101, 'test a ... ok\n', [''])).toBe('failed');
-    expect(
-      scenarioOutcome('a', { status: null, stdout: 'test a ... ok\n' }, ['other']).status,
-    ).toBe('failed');
+    // Another program explains a test that failed, not a test program that ended oddly.
+    expect(ran(101, 'test a ... ok\n', ['other', ''])).toBe('failed');
+    expect(ran(134, 'test a ... FAILED\n', ['other', ''])).toBe('failed');
+    expect(ran(0, 'test a ... FAILED\n', ['other', ''])).toBe('failed');
+    for (const result of ['ok', 'FAILED']) {
+      const killed = { status: null, stdout: `test a ... ${result}\n` };
+      expect(scenarioOutcome('a', killed, ['other']).status).toBe('failed');
+    }
     expect(ran(0, 'running 0 tests\n')).toBe('failed');
   });
 
@@ -314,6 +321,22 @@ describe('the reports it reads', () => {
     expect(clean('sign-in: {"token":"opaque-1"}')).toBe('sign-in: {"token":"<redacted>"}');
     expect(clean('getaddrinfo ENOTFOUND box.example.test')).toBe('getaddrinfo ENOTFOUND <host>');
     expect(clean('ECONNREFUSED 192.0.2.10:8080')).toBe('ECONNREFUSED <host>:8080');
+    expect(clean('goto http://127.0.0.1:1/atlas?access_token=opaque-1&x=1')).toBe(
+      'goto http://127.0.0.1:1/atlas?access_token=<redacted>&x=1',
+    );
+    expect(clean("sign-in failed: { token: 'opaque-1' }")).toBe(
+      "sign-in failed: { token: '<redacted>' }",
+    );
+    expect(clean("{ 'refresh_token': 'opaque-1' }")).toBe("{ 'refresh_token': '<redacted>' }");
+    expect(clean('ECONNREFUSED [2001:db8::10]:8080')).toBe('ECONNREFUSED <host>:8080');
+    for (const host of ['2001:db8::10:8080', 'fe80::1%eth0', '::ffff:192.0.2.1']) {
+      expect(clean(`connect ECONNREFUSED ${host} - Local`)).toBe(
+        'connect ECONNREFUSED <host> - Local',
+      );
+    }
+    expect(clean('ECONNREFUSED 2001:db8:0:0:0:0:0:10')).toBe('ECONNREFUSED <host>');
+    // Neither a time nor a Rust path is an address.
+    expect(clean('at 12:30:45 in exo_cli::add::bar')).toBe('at 12:30:45 in exo_cli::add::bar');
     expect(clean('get https://build.example.test/x failed')).toBe('get <url> failed');
     expect(clean("goto '/atlas?vault=org' and /api/read")).toBe(
       "goto '/atlas?vault=org' and /api/read",
@@ -321,6 +344,10 @@ describe('the reports it reads', () => {
     expect(clean('lacks an asset of its own page: /assets/a.js')).toContain('/assets/a.js');
   });
 });
+
+/** The tests a Rust test file holds, whatever stands between `#[test]` and the function. */
+const testsOf = (/** @type {string} */ source) =>
+  [...source.matchAll(/#\[test\][\s\S]*?\bfn (\w+)/g)].map((m) => m[1]);
 
 describe('ui/e2e/parity.json', () => {
   it('lists each journey of the suite once, and only those', { timeout: 60_000 }, () => {
@@ -358,13 +385,15 @@ describe('ui/e2e/parity.json', () => {
     expect(MODES).toEqual(['local', 'hosted']);
   });
 
-  it('lists every scenario of the test files it names', () => {
-    for (const test of new Set(real.scenarios.map((s) => s.test))) {
-      const source = readFileSync(join(UI, '..', 'tests', `${test}.rs`), 'utf8');
-      const written = [...source.matchAll(/#\[test\]\s+fn (\w+)\(\)/g)].map((m) => m[1]);
-      const listed = real.scenarios.filter((s) => s.test === test).map((s) => s.name);
-      expect(listed.sort()).toEqual(written.sort());
-    }
+  it('lists every scenario of tests/ui_acceptance.rs, and no other', () => {
+    expect(testsOf('#[test]\n#[allow(unused)]\nfn a() {}\nfn no() {}\n#[test]\nfn b() {}')).toEqual(
+      ['a', 'b'],
+    );
+    // Named here, not taken from the matrix: a matrix without scenarios is wrong too.
+    const written = testsOf(readFileSync(join(UI, '..', 'tests', 'ui_acceptance.rs'), 'utf8'));
+    expect(written.length).toBeGreaterThan(0);
+    const listed = real.scenarios.map((s) => scenarioKey(s.test, s.name));
+    expect(listed.sort()).toEqual(written.map((n) => scenarioKey('ui_acceptance', n)).sort());
   });
 });
 
@@ -393,6 +422,29 @@ describe('npm run parity', () => {
       err: expect.stringContaining('no program at missing'),
     });
     expect(run('--binary', '.').status).toBe(1);
+  });
+
+  it('sees an untracked file, whatever git is configured to show', () => {
+    const repo = join(dir, 'repo');
+    const scripts = join(repo, 'ui', 'scripts');
+    mkdirSync(join(scripts, 'parity'), { recursive: true });
+    mkdirSync(join(repo, 'ui', 'public'));
+    for (const file of ['parity.mjs', 'parity/judge.mjs']) {
+      copyFileSync(join(UI, 'scripts', file), join(scripts, file));
+    }
+    const git = (/** @type {string[]} */ ...args) =>
+      execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', ...args], {
+        cwd: repo,
+      });
+    git('init', '-q');
+    git('config', 'status.showUntrackedFiles', 'no');
+    git('add', '.');
+    git('-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'x');
+    writeFileSync(join(repo, 'ui', 'public', 'extra.svg'), '<svg/>');
+    const args = [join(scripts, 'parity.mjs'), '--original'];
+    const done = spawnSync(process.execPath, args, { encoding: 'utf8' });
+    expect(done.status).toBe(1);
+    expect(done.stderr).toContain('needs a checkout without uncommitted changes');
   });
 
   it('follows a link before the .. after it', () => {

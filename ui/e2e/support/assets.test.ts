@@ -6,15 +6,25 @@ const ORIGIN = 'http://127.0.0.1:1';
 const PAGE = `<script src="/app.js"></script><link rel=stylesheet href=/app.css>
   <link rel='icon' href='./icon.svg'>`;
 
-/** A server that has `files`, and answers any other path with the page, as the UI's does. */
-function serve(files: string[], page = PAGE, policy = "script-src 'self'", html = 'Text/HTML') {
+/**
+ * A server that has `files`, and answers any other path with the page, as the UI's does,
+ * of the type `html` or of none.
+ */
+function serve(
+  files: string[],
+  page = PAGE,
+  policy = "script-src 'self'",
+  html: string | null = 'Text/HTML',
+) {
   vi.stubGlobal('fetch', (url: string) => {
     const { pathname } = new URL(url);
     const found = files.includes(pathname);
+    const type = found ? 'text/plain' : html;
+    // Bytes: a Response gives text a type of its own.
     return Promise.resolve(
-      new Response(found ? 'body' : page, {
+      new Response(new TextEncoder().encode(found ? 'body' : page), {
         headers: {
-          'content-type': found ? 'text/plain' : html,
+          ...(type === null ? {} : { 'content-type': type }),
           'content-security-policy': policy,
         },
       }),
@@ -61,6 +71,8 @@ describe('the built UI', () => {
       ['/app.js', ['/app.css', '/icon.svg']],
     ] as const) {
       serve([...files]);
+      await expect(expectBuiltUi(ORIGIN)).rejects.toThrow(`own page: ${missing}`);
+      serve([...files], PAGE, "script-src 'self'", null);
       await expect(expectBuiltUi(ORIGIN)).rejects.toThrow(`own page: ${missing}`);
     }
   });
