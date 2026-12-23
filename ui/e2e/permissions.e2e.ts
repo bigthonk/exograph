@@ -195,6 +195,8 @@ test.describe('a person who cannot read a vault sees nothing of it', () => {
       const mcp = call(world.root, bob, tool, args);
       const said = `${tool} ${JSON.stringify(args)}`;
       expect(api.body, said).toEqual(mcp);
+      // docs/contract/api-v1.json: what he may not read is `not_found`.
+      expect(api.status, said).toBe('vault' in args && args.vault === 'person/alice' ? 404 : 200);
       // Alike is not enough: beside what he asked for himself, it names nothing hidden.
       expectNoSecret(unasked(api.body, args), `the answer to bob's ${said}`);
       if ('query' in args && args.query === 'ledgerword') {

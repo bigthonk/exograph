@@ -785,14 +785,31 @@ describe('npm run parity', () => {
     // The build takes these in although git ignores them. Nothing else is left to find: the
     // runner's own folder is ignored here as in this repository.
     rmSync(join(repo, 'ui', 'public', 'extra.svg'));
-    writeFileSync(join(repo, '.git', 'info', 'exclude'), 'extra.svg\nvite.config.js\n/target\n');
-    for (const name of [join('public', 'extra.svg'), 'vite.config.js']) {
-      writeFileSync(join(repo, 'ui', name), 'x');
+    writeFileSync(
+      join(repo, '.git', 'info', 'exclude'),
+      'extra.svg\nvite.config.js\nscratch*/\ndist/\nnode_modules/\n__pycache__/\n/target\n',
+    );
+    for (const name of [
+      join('ui', 'public', 'extra.svg'),
+      join('ui', 'vite.config.js'),
+      join('examples', 'resume', 'fixture', 'scratch-a', 'note.md'),
+    ]) {
+      mkdirSync(dirname(join(repo, name)), { recursive: true });
+      writeFileSync(join(repo, name), 'x');
       expect(git('status', '--porcelain', '--untracked-files=all').toString()).toBe('');
       const ignored = spawnSync(process.execPath, args, { encoding: 'utf8', env });
       expect(ignored.stderr, name).toContain('needs a checkout without uncommitted changes');
-      rmSync(join(repo, 'ui', name));
+      rmSync(join(repo, name));
+      // With the folder that git ignores as a whole.
+      rmSync(join(repo, 'examples'), { recursive: true, force: true });
     }
+    // What the tools leave is no change: this gets as far as the UI's build.
+    for (const left of ['ui/dist', 'ui/node_modules/x', 'eval/handoff/__pycache__']) {
+      mkdirSync(join(repo, left), { recursive: true });
+      writeFileSync(join(repo, left, 'x'), 'x');
+    }
+    const built = spawnSync(process.execPath, args, { encoding: 'utf8', env });
+    expect(built.stderr).toContain('the UI does not build');
     // Git says nothing of a change to a file that is marked so.
     const judge = join('ui', 'scripts', 'parity', 'judge.mjs');
     git('update-index', '--assume-unchanged', judge);

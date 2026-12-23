@@ -90,23 +90,25 @@ function options() {
 
 const opts = options();
 /**
- * Where a build may take in a file although git ignores it, which is then of no commit: a
- * source, an asset, a setting. Not what the tools themselves leave there.
+ * Where a build or a journey may take in a file although git ignores it, which is then of
+ * no commit: a source, an asset, a setting, a note of a fixture.
  */
-const TAKEN = [
-  ...['.cargo', 'src', 'tests', 'ui'],
-  ...['node_modules', 'dist', 'coverage', '**/*.tsbuildinfo'].map((p) => `:!ui/${p}`),
-];
+const TAKEN = ['.cargo', 'src', 'tests', 'ui', 'eval', 'examples'];
+/** What the tools themselves leave there, by its path. */
+const LEFT = /^(ui\/(node_modules|dist|coverage)\/|ui\/.*\.tsbuildinfo$|(.*\/)?__pycache__\/)/;
 /** What differs from HEAD in this checkout, by git's marks; empty when nothing does. */
 const differences = () => {
   const status = ['status', '--porcelain', '--untracked-files=all'];
-  const ignored = git([...status, '--ignored=matching', '--', ...TAKEN]);
+  // Git's own exclusions (`:!`) do not hold for a whole folder it ignores.
+  const ignored = git([...status, '-z', '--ignored=matching', '--', ...TAKEN])
+    .split('\0')
+    .filter((l) => l.startsWith('!! ') && !LEFT.test(l.slice(3)));
   // `status` says nothing of a file marked `assume-unchanged` or `skip-worktree`.
   const marked = git(['ls-files', '-v'])
     .split('\n')
     .filter((l) => !l.startsWith('H '));
   const changed = git([...status, '--', '.', ...APART.map((p) => `:!${p}`)]);
-  return [changed, ignored, ...marked].filter((l) => l !== '').join('\n');
+  return [changed, ...ignored, ...marked].filter((l) => l !== '').join('\n');
 };
 const before = differences();
 const head = git(['rev-parse', 'HEAD']);
@@ -186,7 +188,10 @@ async function buildUi() {
 /** The original, built from HEAD here: the path cargo says it wrote. */
 async function buildOriginal() {
   // It carries no commit of its own: it is known by being built from a clean checkout.
-  if (before !== '') fail('--original needs a checkout without uncommitted changes');
+  if (before !== '') {
+    keep('what differs from HEAD', before);
+    fail('--original needs a checkout without uncommitted changes');
+  }
   await buildUi();
   console.error('parity: building the original');
   try {

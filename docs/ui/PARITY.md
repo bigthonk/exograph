@@ -105,8 +105,8 @@ The runner exits 0 only when every journey passed. It fails, and says why, when:
   omission is removed when its journeys pass; the runner fails until it is.
 - **`missing`**: journeys nobody has written, and the test that covers each meanwhile.
 
-Every journey runs twice, unless its line in the matrix names one `mode`: those to the
-Setup page, which connects a local root only. `local` is `exograph ui`, one person's own server. `hosted` is
+Every journey runs twice, unless its line in the matrix names one `mode`: those that
+connect a local root on the Setup page. `local` is `exograph ui`, one person's own server. `hosted` is
 `exograph serve --http --ui`, one server where each person is signed in with their own
 credential. Each mode is checked first to serve every file of the UI as built; a mode that does
 not leaves the other's journeys to run. A new journey in `ui/e2e/` needs its line in the
