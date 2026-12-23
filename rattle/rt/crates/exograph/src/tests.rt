@@ -20,8 +20,8 @@ use crate::exit::{EXIT_FAILED, EXIT_OK, EXIT_USAGE, answer_exit};
 use crate::shell::{answer_with, run, usage_message};
 use crate::startup::{Plan, plan, program_args, text_args};
 
-// Only the dialect twin has the Inspector. The executable comparison pins
-// both exact help hunks. Here the complete usage suffix must be present,
+// Only the dialect twin has the demo and Inspector. The executable comparison
+// pins all four exact help hunks. Here the complete usage suffix must be present,
 // and every byte before it (including usage diagnostics) must still match.
 #[unconfined]
 fn native_usage(bytes: Vec<u8>) -> Vec<u8> {
@@ -189,7 +189,7 @@ fn a_plan_is_the_route_of_the_arguments_after_the_name() {
 
 #[test]
 fn the_routes_of_the_reference_commands() {
-    let cases: [(&[&str], &str); 17] = [
+    let cases: [(&[&str], &str); 18] = [
         (&[], "Answer(Usage(NoCommand))"),
         (&["--version"], "Answer(Version)"),
         (&["-V", "serve"], "Answer(Version)"),
@@ -207,6 +207,7 @@ fn the_routes_of_the_reference_commands() {
         (&["credential", "-h"], "Answer(Help)"),
         (&["credential", "show"], "Answer(Usage(UnknownCredential))"),
         (&["index"], "Answer(Usage(UnknownCommand))"),
+        (&["demo"], "Answer(Usage(UnknownCommand))"),
     ];
     for (args, expected) in cases {
         assert_eq!(format!("{:?}", route(&strings(args))), expected, "{args:?}");

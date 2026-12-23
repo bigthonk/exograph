@@ -8,6 +8,7 @@
 //! |---|---|---|
 //! | `args` | the usage text, the parser | none |
 //! | `clients` | the MCP clients, the launch line, the JSON config edit | config files, at the edge |
+//! | `demo` | the offline handoff | a temporary root |
 //! | `init` | `exograph init` | the root, the clients |
 //! | `fit` | the 256 KiB cut of an answer | none |
 //! | `status` | `status` for a root without an index | none |
@@ -32,6 +33,7 @@
 mod api;
 pub mod args;
 pub mod clients;
+mod demo;
 mod events;
 pub mod fit;
 pub mod init;
