@@ -63,7 +63,7 @@ def ask_current(session):
             for place, valid in case["valid"].items():
                 note, number = place.rsplit(":", 1)
                 text = (root / note).read_bytes()
-                quote = text.decode().split("\n")[int(number) - 1]
+                quote = text.decode().split("\n")[int(number) - 1].removesuffix("\r")
                 key = hashlib.sha256(quote.strip().removeprefix("- ").encode()).hexdigest()[:12]   # contract 4.4
                 name = ("upcoming" if on < valid["from"] else
                         "previous" if valid.get("to", "9999") <= on else "current")

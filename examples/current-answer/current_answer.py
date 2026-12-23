@@ -101,7 +101,7 @@ def title_in(text, whole, name):
     end = -1
     if rows[0].lstrip("\ufeff").rstrip() == "---":
         end = next((n for n, row in enumerate(rows) if n and row.rstrip() in ("---", "...")), -1)
-        if end < 0 and not whole or any(map(odd, rows[1:end + 1])):
+        if end < 0 and not whole or any(map(odd, [rows[0].lstrip("\ufeff")] + rows[1:end + 1])):
             return None
     keys = [n for n in range(1, end) if re.match(r"(?![ \t])[\"']?\s*title\s*[\"']?\s*:", rows[n])]
     if keys:
@@ -170,7 +170,19 @@ def locations(body):
 
 def each_once(locs):
     """`locs` without repeats: links name the ends of a line written twice more than once."""
-    return list({key_of(loc) if "line_id" in loc else note_of(loc): loc for loc in reversed(locs)}.values())[::-1]
+    first = {}
+    for loc in locs:
+        first.setdefault(key_of(loc) if "line_id" in loc else note_of(loc), loc)
+    return list(first.values())
+
+
+def within(loc):
+    """The note, or a directory above it, as the `path` of a search, which takes 64 segments
+    and 1,024 characters (contract 3.1). Its hits can be of other notes too."""
+    parts = loc["note"].split("/")[:64]
+    while len("/".join(parts)) > 1024:
+        parts.pop()
+    return "/".join(parts)
 
 
 def once(rule):
@@ -307,11 +319,12 @@ class Reader:
         self.full |= not whole
         for hit in hits:
             if "line_id" in hit["loc"]:
+                key, line = key_of(hit["loc"]), hit["line"]
                 by = {key_of(loc) for loc in hit.get("superseded_by") or []}
-                if self.replaced_in_search.setdefault(key_of(hit["loc"]), by) != by:
-                    raise Moved(key_of(hit["loc"]))
-                if said(self.told.setdefault(key_of(hit["loc"]), hit["line"])) != said(hit["line"]):
-                    raise Moved(key_of(hit["loc"]))
+                if (self.replaced_in_search.setdefault(key, by) != by
+                        or said(self.told.setdefault(key, line)) != said(line)
+                        or hit["by"] != {k: line["author"][k] for k in hit["by"]}):
+                    raise Moved(key)
         return hits
 
     def line(self, loc):
@@ -438,9 +451,10 @@ class Reader:
         body = self.known("read", target)
         stem = loc["note"].rsplit("/", 1)[-1].removesuffix(".md")
         title = title_in(body["text"], body["loc"]["lines"][1] < 100, stem)
-        # The server must know the note by it. That alone proves little, as it also knows a
-        # note by its path and its file name.
-        if body.get("cut") or body["truncated"] or not title or not self.named(title, [loc]):
+        # The server must know the note by it, and find it in the title: it also knows a note
+        # by its path and its file name.
+        if (body.get("cut") or body["truncated"] or not title or len(title.split()) > 64
+                or not self.named(title, [loc]) or not self.in_title(loc, title)):
             self.full = True   # another note could have the same name
             title = title or stem
         self.titles[note_of(loc)] = fold(title)
@@ -471,13 +485,11 @@ class Reader:
         return all(self.in_title(hit["loc"], w) for w in missing)
 
     def in_title(self, loc, word):
-        """Whether the title of a note holds `word`. The server says so: it then gives the
+        """Whether the title of a note holds `word`, or each of several. The server says so: it then gives the
         note itself as a hit, beside those of its lines that hold the word."""
         key = note_of(loc), word
         if key not in self.words_in_titles:
-            hits, whole = self.pages("search", {"query": word, "scope": ["notes"], "limit": PAGE,
-                                                "vault": [loc["vault"]], "path": loc["note"]}, "hits")
-            self.full |= not whole
+            hits = self.search(word, {"vault": [loc["vault"]], "path": within(loc)})
             self.words_in_titles[key] = any(
                 note_of(h["loc"]) == key[0] and "line_id" not in h["loc"] and "matched" not in h for h in hits)
         return self.words_in_titles[key]
@@ -489,7 +501,7 @@ class Answer:
     def __init__(self, reader, query, where, on, note=None):
         self.reader, self.on, self.known = reader, on, {}
         hits, dated = reader.search(query, where), reader.search(query, where, on)
-        if note:   # a path is matched as a glob, so keep only the note itself
+        if note:   # a path is matched as a pattern, so keep only the note itself
             hits = [h for h in hits if note_of(h["loc"]) == note]
             dated = [h for h in dated if note_of(h["loc"]) == note]
         words = words_of(query)
@@ -752,7 +764,7 @@ def _answer(client, query, on, project, vault):
     reader = Reader(client)
 
     def one(loc):
-        where = {"vault": [loc["vault"]], "path": loc["note"]}
+        where = {"vault": [loc["vault"]], "path": within(loc)}
         return Answer(Reader(client, {**reader.checksums, note_of(loc): loc["checksum"]}), query, where, on, note_of(loc)).result()
 
     def each(locs):

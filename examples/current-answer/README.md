@@ -100,7 +100,8 @@ that line carries its own later `@effective` end date.
   message such as `m5`, a page or a date is given as the line has it and marked as not checked.
 - An endorsement or objection without a date of its own (`(2026-12-02)` at its end, or
   `@effective`) has no day from which it holds. Such an endorsement confirms nothing, and such
-  an objection makes the answer `unknown`. A replacement starts on the day it was written.
+  an objection makes the answer `unknown`. A replacement without a date of its own starts on the
+  day it was written.
 - A line edited by hand gets a new id, so older lines that point at it no longer do.
 - `--on` defaults to today on this machine, as the dates `exograph serve` stamps do.
 

@@ -11,6 +11,7 @@ import copy
 import hashlib
 import json
 import random
+import re
 import sys
 import unittest
 
@@ -44,6 +45,11 @@ class Line:
     @property
     def key(self):   # two notes can hold the same line
         return "org:%s#^%s" % (self.note, self.id)
+
+
+def holds(word, text):
+    """Whether `text` holds `word`, whatever the case. `re` folds case with tables of its own."""
+    return re.search(re.escape(word), text, re.IGNORECASE) is not None
 
 
 class Model:
@@ -82,19 +88,20 @@ class Model:
     def search(self, args):
         """Every line that holds a word, of the notes that hold them all; if there is none, the
         lines that hold at least half the words, as partial matches."""
-        words, hits, partial = args["query"].lower().split(), [], []
+        words, hits, partial = args["query"].split(), [], []
         for note, rows in self.notes.items():
-            title = self.titles[note].lower()
-            everywhere = all(word in title or any(word in x.text.lower() for x in rows) for word in words)
+            title = self.titles[note]
+            everywhere = all(holds(word, title) or any(holds(word, x.text) for x in rows) for word in words)
             if args.get("path", note) != note:
                 continue
-            if "as_of" not in args and all(word in title for word in words):
+            if "as_of" not in args and all(holds(word, title) for word in words):
                 hits.append({"loc": {"vault": "org", "note": note, "checksum": self.checksums[note]}})
             for at, line in enumerate(rows, 1):
-                valid, held = self.valid(line), sum(word in line.text.lower() for word in words)
+                valid, held = self.valid(line), sum(holds(word, line.text) for word in words)
                 if "as_of" in args and not (valid and valid["from"] <= args["as_of"] < valid.get("to", "9")):
                     continue
                 hit = {"loc": self.loc(line, at), "text": [line.text], "line": self.observation(at, line),
+                       "by": {"actor": line.kind, "kind": line.kind},
                        "superseded_by": [self.loc(x) for x in self.into(line, "supersedes")]}
                 if held and everywhere:
                     hits.append(hit)
@@ -192,7 +199,7 @@ class Truth:
     def may_answer(self, words):
         """What the words match, what that endorsed or replaced if it names one line only,
         and what replaced any of it."""
-        out, todo = [], [x for x in self.lines if all(word in x.text for word in words.split())]
+        out, todo = [], [x for x in self.lines if all(holds(word, x.text) for word in words.split())]
         for line in list(todo):
             if (line.category == "endorsed" and len(line.targets) == 1
                     and self.confirmed(line) and self.holds(line)):
@@ -505,6 +512,25 @@ class Properties(unittest.TestCase):
         self.assertEqual(ca.current_answer(Named([nine, ten]), "north apple", ON, waits=())["state"], "disputed")
         self.assertEqual(ca.current_answer(Model([nine, ten]), "north apple", ON, waits=())["state"], "unknown")
 
+    def test_case_does_not_hide_a_rival(self):
+        for word in ("STOP", "\u017ftop", "\u017fTOP"):
+            nine = Line("fact", "stop nine", "stated", "ai", "2026-12-01", None, [])
+            ten = Line("fact", word + " ten", "inferred", "ai", "2026-12-01", None, [])
+            for query in ("stop", word):
+                self.assertEqual(ask([nine, ten], query)["state"], "disputed")
+
+    def test_the_order_of_a_receipt_does_not_depend_on_copies(self):
+        guess = Line("fact", "apple", "inferred", "ai", "2026-12-01", None, [])
+        seen = [Line("endorsed", word, "stated", "human", "2026-12-02", None, [guess]) for word in ("fig", "plum")]
+        want = [{"id": x.key, "actor": "human"} for x in seen]
+        for again in ((), seen[:1], seen):
+            self.assertEqual(ask([guess] + seen, again=again)["current"][0]["endorsed_by"], want)
+
+    def test_the_path_of_a_search_is_within_its_limits(self):
+        for note, want in (("a/b.md", "a/b.md"), ("d/" * 64 + "a.md", "/".join("d" * 64)),
+                           (("e" * 200 + "/") * 6 + "a.md", "/".join(["e" * 200] * 5))):
+            self.assertEqual(ca.within({"note": note}), want)
+
     def test_the_title_of_another_note_does_not_count(self):
         loc = {"vault": "org", "note": "a*.md", "checksum": "x"}   # which as a pattern matches both
 
@@ -558,7 +584,7 @@ class Properties(unittest.TestCase):
         answer = ca.current_answer(Two(), "apple", ON, waits=())
         self.assertEqual([(x["vault"], x["answer"]["state"]) for x in answer["projects"]],
                          [("org", "disputed"), ("team", "current")])
-        Two.title = "North"   # so the two are not taken for one project
+        Two.title, Two.one.titles = "North", {"n.md": "North", "m.md": "m"}   # so the two are not taken for one project
         answer = ca.current_answer(Two(), "apple", ON, waits=())
         self.assertEqual((answer["state"], len(answer["current"])), ("disputed", 3))
 

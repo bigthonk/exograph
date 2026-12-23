@@ -565,7 +565,7 @@ class Trust(unittest.TestCase):
                 (front("title: ports # ferry"), None), (front("title: ports\n  # why"), None),
                 (front("title: ~"), None), (front("title: null"), None), (front("title: [a, b]"), None),
                 (front("title: a\ntitle: b"), None), (front("x:\n\ttitle: a"), "Heading"),
-                ("\ufeff# a\n# b", "b"), ("\ufeff\ufeff---\ntitle: a\n---\n", "a"), (front('"title": a'), None), (front("title : a"), None),
+                ("\ufeff# a\n# b", "b"), ("---\x1c\ntitle: a\n---\n# b", None), ("\ufeff\ufeff---\ntitle: a\n---\n", "a"), (front('"title": a'), None), (front("title : a"), None),
                 (front('title: "a\\x41"'), None), (front("title: 'a"), None), (front("title: 'Sam''s"), None), (front("title:\u00a0a"), None), (front("title: a\u00a0b"), None), (front("title: a\x01b"), None),
                 (front("title: a\r\r"), None), (front("title: ' '"), None),
                 ("\ufeff---\r\ntitle: a\r\n---\r\n", "a"), ("---\ntitle: a\n...\n", "a"),
@@ -610,6 +610,13 @@ class Trust(unittest.TestCase):
                         hit["line"]["provenance"] = "inferred"
         self.assert_refused("owner-fiat", dated)
 
+        def by_another(tool, args, body):
+            if "as_of" in args:
+                for hit in body["hits"]:
+                    if "by" in hit:
+                        hit["by"] = {"actor": "agent:scout", "kind": "ai"}
+        self.assert_refused("owner-fiat", by_another)
+
     def test_control_characters_separate_words(self):
         self.assertEqual(ca.words_of(" Ferry\x01leaves\x00\x85at\u2003NINE\x7f"), ["ferry", "leaves", "at", "nine"])
 
@@ -627,9 +634,16 @@ class Trust(unittest.TestCase):
                 body["text"] = body["text"].replace("title: North desk", "title: >\n  North desk")
         self.assert_incomplete(ask(CASES["same-line-in-two-notes"], Changed(wrapped)))
 
+        def elsewhere(tool, args, body):   # the server knows the note by the name, and not as its title
+            if tool == "search" and args["query"] == "North desk":
+                body["hits"] = []
+        self.assert_incomplete(ask(CASES["same-line-in-two-notes"], Changed(elsewhere)))
+
     def test_a_title_may_come_after_the_lines_read(self):
         class Long:
             def call(self, tool, args):
+                if tool == "search":
+                    return True, {"hits": [{"loc": loc}], "more": False, "vaults": ["org"]}
                 return True, {"loc": {**loc, "lines": [1, last]}, "truncated": False, "text": "text\n" * last}
         loc = {"vault": "org", "note": "a/ports.md", "checksum": "x"}
         for last, full in ((99, False), (100, True)):
