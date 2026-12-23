@@ -219,7 +219,7 @@ into three crates, the first two without IO:
 
 | Would-be crate | Modules | Lines | IO |
 |---|---|---|---|
-| arguments and clients | `args`, `clients` | 1,152 | `clients`: the JSON config files, at the edge |
+| arguments and clients | `args`, `clients` | 1,153 | `clients`: the JSON config files, at the edge |
 | answers | `fit`, `status`, `tools` | 1,100 | `tools::root_texts` resolves one path |
 | program | `api`, `demo`, `events`, `init`, `repo`, `serve`, `run`, `lib`, `main` | about 5,700 | everything |
 

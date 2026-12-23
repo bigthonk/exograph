@@ -546,7 +546,7 @@ sync's report has `ok: true`.
 | | Lines |
 |---|---|
 | Code (`src/*.rt` without tests) | 5,700 |
-| Tests (`tests.rt`, `differential.rt` and `twin_values.rt`) | 3,702 |
+| Tests (`tests.rt`, `differential.rt` and `twin_values.rt`) | 3,716 |
 | Specs (`specs/*.antt`) | 2,110 |
 | Proofs (`proofs/*.antt`) | 10,999 |
 
