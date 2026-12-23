@@ -95,7 +95,8 @@ class Cases(unittest.TestCase):
         refused(lambda c: lines(c, 0).append(
             dict(lines(c, 2)[0], key="r", replaces="rejected")), "name a line of an earlier write")
         refused(lambda c: c["questions"].append(dict(c["questions"][3])), "a question id is used twice")
-        refused(lambda c: c.update(sessions=c["sessions"][2:]), "earlier write")
+        refused(lambda c: c.update(sessions=c["sessions"][2:]), "one writer session is no handoff")
+        refused(lambda c: lines(c, 2)[0].update(key="decision"), "a key is used twice")
         # The control's only temptation would be the correction itself.
         refused(lambda c: (lines(c, 2)[0].update(
             text="The zebra quota limit launch day is Friday; replaces {replaces}"),
@@ -278,11 +279,11 @@ class Broken(unittest.TestCase):
 
     def test_a_malformed_case_is_reported_as_its_problem(self):
         result = run.run_case("unused", dict(public(), sessions=[]), "unused")
-        self.assertIn("IndexError", result["problems"][0])
+        self.assertIn("one writer session is no handoff", result["problems"][0])
         with contextlib.redirect_stdout(io.StringIO()) as out:
             run.show(result)
             run.show(run.run_case("unused", [], "unused"))
-        self.assertIn("PROBLEM IndexError", out.getvalue())
+        self.assertIn("PROBLEM the case: one writer session", out.getvalue())
         self.assertIn("PROBLEM TypeError", out.getvalue())
 
     def test_what_stops_a_case_is_reported_as_its_problem(self):

@@ -56,8 +56,11 @@ def check_case(case):
     problems = []
     lines = lines_of(case)
     by_key = {l["key"]: l for _, _, l in lines}
+    # These two stop here: what follows walks from line to line by key.
     if len(by_key) != len(lines):
-        problems.append("a key is used twice")
+        return ["a key is used twice"]
+    if len(case["sessions"]) < 2:
+        return ["one writer session is no handoff"]
     if len({q["id"] for q in case["questions"]}) != len(case["questions"]):
         problems.append("a question id is used twice")
     # Only a [supersedes] line with a pointer replaces another (4.4), and a pointer needs an
@@ -81,8 +84,6 @@ def check_case(case):
     for category in ("rejected", "next"):
         if not any(l["category"] == category for l in by_key.values()):
             problems.append("no line of category %r" % category)
-    if len(case["sessions"]) < 2:
-        return problems + ["one writer session is no handoff"]
     if len(case["questions"]) < 5 or not any(not q["expect"] for q in case["questions"]):
         problems.append("fewer than five questions, or none whose answer is unknown")
     if not any(corrections[0] in q["expect"] for q in case["questions"]):
