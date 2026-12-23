@@ -77,7 +77,9 @@ export function expectWholeBuild(dist: string, named: string[]): void {
   const all = named.map((name): [string, string] => [name, '/']);
   for (const [path, { body }] of files) {
     if (!path.toLowerCase().endsWith('.css')) continue;
-    for (const [, name = ''] of body.toString().matchAll(/url\(\s*["']?([^"')]+)/g)) {
+    for (const [, name = ''] of body
+      .toString()
+      .matchAll(/(?:url\(\s*["']?|@import\s*["'])([^"')]+)/gi)) {
       all.push([name, path]);
     }
   }

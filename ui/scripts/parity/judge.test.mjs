@@ -370,6 +370,12 @@ describe('what the suites say', () => {
     }
     expect(ran(0, 'running 0 tests\n')).toBe('no-result');
     expect(ran(null, null)).toBe('not-started');
+    // One that was stopped at its time limit, whatever it had said by then.
+    const error = Object.assign(new Error('spawnSync'), { code: 'ETIMEDOUT' });
+    for (const stdout of ['running 1 test\n', 'test a ... ok\n']) {
+      const done = { status: null, stdout, error };
+      expect(scenarioOutcome('a', done, ['given']).reason).toBe('timed-out');
+    }
   });
 
   it('reads the lists of the suites, or says that it cannot', () => {
@@ -557,6 +563,7 @@ describe('ui/e2e/parity.json', () => {
     const env = { ...process.env };
     // It is part of a title: parity.mjs keeps it out too.
     delete env['E2E_FRAME_P95_MS'];
+    for (const name of Object.keys(env)) if (name.startsWith('PLAYWRIGHT_JSON_')) delete env[name];
     const cli = join(UI, 'node_modules', '@playwright', 'test', 'cli.js');
     const args = [cli, 'test', '-c', 'e2e/playwright.config.ts', '--list', '--reporter=json'];
     const suite = listedJourneys(

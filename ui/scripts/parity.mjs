@@ -303,6 +303,8 @@ for (const name of listedTests(scenarioList) ?? []) {
 const env = { ...process.env, EXOGRAPH_BIN: binary, E2E_STRICT: '1', E2E_OUT: RUN };
 // The budget of the design spec, whatever the caller's shell loosened it to.
 delete env['E2E_FRAME_P95_MS'];
+// Where the caller's own Playwright runs write; this one's list goes to its output.
+for (const name of Object.keys(env)) if (name.startsWith('PLAYWRIGHT_JSON_')) delete env[name];
 const cli = join(UI, 'node_modules', '@playwright', 'test', 'cli.js');
 const playwright = [cli, 'test', '-c', 'e2e/playwright.config.ts'];
 const list = [...playwright, '--list', '--reporter=json'];

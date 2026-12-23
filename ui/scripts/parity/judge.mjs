@@ -58,7 +58,7 @@ export const PROBLEMS = {
  *   mode, a count, or text of the matrix: never what a program or a browser said
  * @typedef {Outcome & { name: string, how: string, areas: string[], omission?: Omission }} Item
  * @typedef {{ items: Item[], failed: Item[], omitted: Item[], problems: Problem[] }} Verdict
- * @typedef {{ status: number | null, stdout: string | null }} Done what `spawnSync` returns;
+ * @typedef {{ status: number | null, stdout: string | null, error?: Error & { code?: string } }} Done what `spawnSync` returns;
  *   no `stdout` for a program that could not be started
  * @typedef {{
  *   original: boolean, triple: string, revision: string, head: string, clean: boolean,
@@ -242,6 +242,7 @@ export function readBrowser(browser) {
  * @returns {Outcome}
  */
 export function scenarioOutcome(name, done, starts) {
+  if (done.error?.code === 'ETIMEDOUT') return { status: 'failed', reason: 'timed-out' };
   if (done.stdout === null) return { status: 'failed', reason: 'not-started' };
   const said = `test ${name} ... `;
   const line = done.stdout.split('\n').find((l) => l.startsWith(said));

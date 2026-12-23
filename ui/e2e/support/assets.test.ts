@@ -138,6 +138,10 @@ describe('the built UI', () => {
     expect(() => {
       expectWholeBuild(dist, rest);
     }).toThrow('/assets/odd.css names /assets/small.png');
+    writeFileSync(css, '@import "theme.css" print;');
+    expect(() => {
+      expectWholeBuild(dist, rest);
+    }).toThrow('/assets/odd.css names /assets/theme.css');
     rmSync(css);
   });
 });

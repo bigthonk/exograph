@@ -67,7 +67,9 @@ stamp is what the builder said: a release has to be built from a clean checkout 
 commit. The feature also writes the C library of a Linux build, `musl` or `gnu`, because
 the header of a static program does not name it: one that does not say is refused. No
 command prints either, so `exograph --version` stays what the original prints. The
-original carries no commit; `--original` builds it, from a checkout without changes.
+original carries no commit; `--original` builds it, from a checkout without changes. The
+runner looks at the checkout before and after, so it does not see a change that was made
+and undone in between: leave the checkout alone while it runs.
 
 ## What fails
 
