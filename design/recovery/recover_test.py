@@ -40,22 +40,37 @@ if args[0] == "sync":
         (root / "credentials").mkdir()
     repo = dict(repo="example.test/a", missing_refs=["HEAD"] if mode == "no-ref" else [],
                 cloned=False, fetched=mode == "fetch", error=None, refs=[
-                    dict(ref="refs/heads/main", new_head="0" * 40 if mode == "head" else
-                         os.environ["FAKE_HEAD"])])
-    print(json.dumps(dict(ok=mode != "sync", repos=[repo],
-                          vault=dict(skipped=dict(unreadable=0)))))
+                    dict(ref="HEAD" if mode == "ref-name" else "refs/heads/main",
+                         new_head="0" * 40 if mode == "head" else os.environ["FAKE_HEAD"])])
+    print(json.dumps(dict(ok=mode != "sync", repos=[] if mode == "no-repo" else [repo],
+                          vault=dict(skipped=dict(unreadable=0, oversize=0)))))
     sys.exit(0)
 identity, tool, asked = args[args.index("--as") + 1], args[-2], json.loads(args[-1])
+
+
+def refuse(code):
+    print(json.dumps(dict(error=dict(code=code, message="refused"))))
+    sys.exit(1)
+
+
 if tool == "status":
-    answer = dict(vault=dict(notes=2 if mode == "other" else 1))
+    # What a later day or another build may change, and what the files decide.
+    answer = dict(
+        server=dict(vaults=["org"] if identity == "person:sam" else ["org", "person/alex"],
+                    version="2" if mode == "later" else "1"),
+        totals=dict(max_lag_seconds=75 if mode == "later" else 0),
+        vault=dict(notes=2 if mode == "other" else 1))
+elif identity == "person:sam" and asked["vault"] != "org" and mode != "leak":
+    refuse("not_found")
+elif mode == "unindexed" and asked["vault"] == "org":
+    refuse("not_found")
+elif mode == "internal" and tool == "read":
+    refuse("internal")
 elif tool == "links":
     answer = dict(edges=[dict(kind="evidence")], more=False)
-elif identity == "person:sam" and asked["vault"] != "org":
-    print(json.dumps(dict(error=dict(code="not_found", message="no such note"))))
-    sys.exit(1)
 else:
     text = (root / "vaults" / asked["vault"] / asked["note"]).read_text()
-    answer = dict(text=text + ("!" if mode == "text" else ""), truncated=False,
+    answer = dict(text=text + ("!" if mode == "text" else ""), truncated=mode == "truncated",
                   lines=[dict(write_id="w", author=dict(origin="record"))])
 print(json.dumps(answer))
 '''
@@ -208,6 +223,14 @@ class RecoverTest(unittest.TestCase):
     def test_a_backup_is_refused_where_it_could_mislead_or_leak(self):
         self.assertIn("exists", self.refused(recover.backup, self.root, self.work))
         self.assertIn("apart", self.refused(recover.backup, self.root, self.root / "vaults/b"))
+        # Inside another root the copy's notes would become that root's.
+        other = self.work / "other"
+        self.put("exograph.toml", "schema = 2\n", other)
+        self.put("vaults/org/theirs.md", "# Theirs\n", other)
+        before = snapshot(other)
+        self.assertIn(f"inside the root {other}",
+                      self.refused(recover.backup, self.root, other / "vaults/org/copy"))
+        self.assertEqual(snapshot(other), before)
         config = self.root / "exograph.toml"
         text = config.read_text()
         for change, why in (
@@ -233,6 +256,21 @@ class RecoverTest(unittest.TestCase):
         said = self.refused(recover.backup, self.root, self.backup)
         self.assertIn("a.git/config line", said)
         self.assertNotIn("aHVudGVyMg", said)
+        git_config.write_text(kept + "[sendemail]\n\tsmtpPass = hunter2\n")
+        said = self.refused(recover.backup, self.root, self.backup)
+        self.assertIn("a.git/config line", said)
+        self.assertIn("named as a password", said)
+        self.assertNotIn("hunter2", said)
+        git_config.write_text(kept)
+        hook = self.put("vaults/org/.git/hooks/post-commit",
+                        "#!/bin/sh\ngit push https://x:hunter2@example.test/a\n")
+        said = self.refused(recover.backup, self.root, self.backup)
+        self.assertIn("vaults/org/.git/hooks/post-commit line 2: a password", said)
+        self.assertNotIn("hunter2", said)
+        hook.unlink()
+        # A program that asks for a password is not one.
+        git_config.write_text(kept + "[core]\n\taskPass = /usr/bin/ssh-askpass\n")
+        self.assertTrue(recover.backup(self.root, self.work / "askpass")["ok"])
         git_config.write_text(kept)
         alternates = self.put("vaults/org/.git/objects/info/alternates", "/elsewhere/objects\n")
         self.assertIn("borrows git objects", self.refused(recover.backup, self.root, self.backup))
@@ -294,6 +332,36 @@ class RecoverTest(unittest.TestCase):
         self.assertEqual([(item["path"], item["what"]) for item in
                           recover.verify(self.backup)["files"]],
                          [("vaults/org/linked.md", "missing")])
+
+    def test_a_vault_with_no_commit_comes_back(self):
+        # Local mode makes a vault with `git init` and commits nothing (contract 7.7).
+        alex = self.root / "vaults/person/alex"
+        git(alex, "init", "-q")
+        code, said = self.cli("backup", self.root, self.backup)
+        self.assertEqual(code, 0)
+        self.assertIn("with no commit yet", said)
+        state = recover.load(self.backup)[0]["git"]["vaults/person/alex/.git"]
+        self.assertEqual((state["head"], state["branch"], state["refs"], state["whole"]),
+                         (None, "refs/heads/main", {}, True))
+        self.assertEqual(state["uncommitted"]["notes"], 1)
+        self.assertTrue(recover.verify(self.backup)["ok"])
+        report = recover.restore(self.backup, self.work / "dest", self.binary())
+        self.assertTrue(report["ok"], report)
+        self.assertEqual(git(self.work / "dest/vaults/person/alex", "status", "--porcelain"),
+                         "?? diary.md")
+        self.assertEqual((self.work / "dest/vaults/person/alex/diary.md").read_text(),
+                         "# Diary\n")
+
+    def test_a_vault_that_is_a_link_is_not_taken_for_a_vault(self):
+        elsewhere = self.work / "elsewhere"
+        shutil.move(self.root / "vaults/person/alex", elsewhere)
+        os.symlink(elsewhere, self.root / "vaults/person/alex")
+        manifest = self.made()
+        self.assertEqual(manifest["links"], {"vaults/person/alex": str(elsewhere)})
+        self.assertNotIn("vaults/person/alex/diary.md", manifest["files"])
+        self.assertIn("is a link where a vault would be", " ".join(
+            item["why"] for item in manifest["cautions"]
+            if item["repository"] == "vaults/person/alex"))
 
     def test_a_link_that_exograph_reads_through_stops_the_backup(self):
         elsewhere = self.work / "elsewhere"
@@ -362,6 +430,30 @@ class RecoverTest(unittest.TestCase):
         checked = recover.verify(self.backup)
         self.assertEqual((checked["ok"], len(checked["carried"])), (True, 1))
         self.assertIn("AS IT WAS", self.cli("verify", self.backup)[1])
+
+    def test_an_old_commit_of_a_form_git_dislikes_is_no_damage(self):
+        mirror = self.root / "mirrors/example.test/a.git"
+        tree = git(mirror, "rev-parse", "HEAD^{tree}")
+        who = "A <a@example.test> 1 +051800"  # no such time zone
+        old = subprocess.run(
+            ["git", "-C", mirror, "hash-object", "-t", "commit", "-w", "--stdin", "--literally"],
+            input=f"tree {tree}\nauthor {who}\ncommitter {who}\n\nOld\n", text=True,
+            capture_output=True, check=True).stdout.strip()
+        git(mirror, "update-ref", "refs/heads/old", old)
+        self.assertNotEqual(subprocess.run(["git", "-C", mirror, "fsck"],
+                                           capture_output=True).returncode, 0)
+        state = self.made()["git"]["mirrors/example.test/a.git"]
+        self.assertEqual((state["whole"], state["refs"]["refs/heads/old"]), (True, old))
+        self.assertTrue(recover.verify(self.backup)["ok"])
+        # An object that no longer reads is damage, whatever else git says.
+        blob = git(self.root / "vaults/org", "rev-parse", "HEAD:sources/recipe.md")
+        loose = self.root / "vaults/org/.git/objects" / blob[:2] / blob[2:]
+        os.chmod(loose, 0o600)
+        loose.write_bytes(b"garbage")
+        state = recover.backup(self.root, self.work / "second")["manifest"]["git"]
+        self.assertEqual((state["vaults/org/.git"]["whole"],
+                          state["mirrors/example.test/a.git"]["whole"]), (False, True))
+        self.assertNotIn(str(self.work), state["vaults/org/.git"]["error"])
 
     def test_a_manifest_cannot_point_outside_the_destination(self):
         manifest = self.made()
@@ -495,7 +587,8 @@ class RecoverTest(unittest.TestCase):
         self.assertFalse(Path(first["destination"]).exists())
         self.assertEqual(first["measured"], dict(
             exograph="exograph 0.0.0-stand-in", repos=1, heads=1, unreadable=0, identities=2,
-            notes=2, notes_in_all=2, calls=10, reads=3, not_served=1, lines=3, write_ids=3,
+            notes=2, notes_in_all=2, calls=10, reads=3, compared=3, not_served=1, lines=3,
+            write_ids=3,
             recorded_authors=3, evidence_links=3))
         shown = recover.status(self.backup)
         self.assertEqual((shown["ok"], shown["last_verified_recovery"], shown["recoveries"]),
@@ -512,6 +605,15 @@ class RecoverTest(unittest.TestCase):
                          (True, "restore", first["receipt"]["measured"], 10))
         self.assertEqual(recover.status(self.backup)["recoveries"], 2)
 
+    def test_a_root_with_nobody_to_ask_is_not_measured(self):
+        config = self.root / "exograph.toml"
+        config.write_text(config.read_text().replace("[people.alex]\n[people.sam]\n", ""))
+        self.made()
+        report = recover.rehearse(self.backup, self.binary())
+        self.assertEqual((report["ok"], report["restored"]["ok"]), (False, True))
+        self.assertIn("names no person", " ".join(report["problems"]))
+        self.assertIsNone(recover.status(self.backup)["last_verified_recovery"])
+
     def test_the_newest_notes_are_asked_about_first(self):
         manifest = self.made()
         self.assertEqual(recover.newest_notes(self.root, manifest),
@@ -523,9 +625,16 @@ class RecoverTest(unittest.TestCase):
     def test_a_recovery_that_answers_wrongly_leaves_no_receipt(self):
         self.made()
         for mode, why in (("sync", "did not succeed"), ("no-ref", "not in the mirror"),
-                          ("fetch", "reached for the network"), ("head", "another commit"),
+                          ("fetch", "reached for the network"),
+                          ("head", "refs/heads/main is not indexed at the commit"),
+                          ("ref-name", "HEAD is not indexed at the commit"),
+                          ("no-repo", "0 repositories where the config has 1"),
                           ("text", "other text"), ("scribble", "changed files"),
-                          ("stray", "made credentials")):
+                          ("stray", "made credentials"),
+                          ("internal", "person:alex got the error internal for org/plan.md"),
+                          ("leak", "person:sam was served person/alex/diary.md"),
+                          ("unindexed", "1 note not served to a person who reads the vault"),
+                          ("truncated", "no note was read whole")):
             report = recover.rehearse(self.backup, self.binary(mode))
             self.assertFalse(report["ok"], mode)
             self.assertIn(why, " ".join(report["problems"]), mode)
@@ -536,6 +645,11 @@ class RecoverTest(unittest.TestCase):
         self.assertFalse(report["ok"])
         self.assertIn("2 answers differ from the first measured recovery", report["problems"][0])
         self.assertEqual(recover.status(self.backup)["recoveries"], 1)
+        # What a later day or another build puts into `status` is no difference.
+        later = recover.rehearse(self.backup, self.binary("later"))
+        self.assertEqual((later["ok"], later["receipt"]["answers_compared"]), (True, 10))
+        self.assertIn("--notes must be at least 1",
+                      self.refused(recover.rehearse, self.backup, self.binary(), max_notes=0))
         code, said = self.cli("rehearse", self.backup, "--binary", self.binary("other"))
         self.assertEqual(code, 1)
         self.assertIn("RECOVERY NOT VERIFIED", said)

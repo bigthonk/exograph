@@ -50,7 +50,8 @@ MAX_MANIFEST = 1 << 30
 # Truth (docs/CONTRACT.md 1 and 7.2). Nothing else at the top of a root is copied.
 CONFIG = "exograph.toml"
 INCLUDED = (CONFIG, "vaults", "mirrors")
-# Folders that Exograph reads through when they are links. A link inside a vault it skips.
+# Folders that Exograph reads through when they are links. A vault that is a link it does
+# not take for a vault, and a link inside a vault it skips.
 JUNCTIONS = ("vaults", "mirrors", "vaults/team", "vaults/person", "vaults/agent")
 LEFT_OUT = {
     "credentials": "hosted credential state: hashes of tokens and their revocations. Never "
@@ -66,6 +67,13 @@ LABEL = dict(notes="note", sources="source", author_records="author record",
 VAULT_FILE = re.compile(rf"vaults/({check.VAULT.pattern})/(.+)")
 URL = re.compile(r"([a-z][a-z0-9+.-]*)://([^/\s@\"']+)@", re.IGNORECASE)
 HEADER = re.compile(r"\s*extraheader\s*=", re.IGNORECASE)
+SECRET_KEY = re.compile(r"\s*[a-z0-9.-]*(password|passwd|smtppass|token|secret)[a-z0-9.-]*"
+                        r"\s*=\s*\S", re.IGNORECASE)
+# What `git fsck` says of an object whose form it dislikes and that is there and reads.
+FORM = re.compile(r"(error|warning) in (commit|tag|tree|blob) [0-9a-f]{40,64}: \w+: ")
+# The parts of a `status` answer that depend on the files alone. The rest may tell of the
+# hour or of the build (contract 0, rule 3).
+STEADY = ("agent", "chain", "principal", "role", "vaults", "write_vaults")
 MODE = re.compile("0[0-7]{3}")
 
 
@@ -158,7 +166,12 @@ def write_tree(source, target, dirs, files, links):
     for path in sorted(dirs, reverse=True):
         os.chmod(join(target, path), int(dirs[path], 8))
     if CONFIG in files:
-        copy(CONFIG)
+        try:
+            copy(CONFIG)
+        except OSError:
+            with contextlib.suppress(OSError):
+                os.unlink(join(target, CONFIG))
+            raise
 
 
 def remove_tree(top):
@@ -236,6 +249,21 @@ def apart(one, other):
                       "was written.")
 
 
+def outside_roots(target):
+    """Refuse a new folder that would lie inside a root: its files would become that
+    root's, and a note among them one of its notes."""
+    for parent in Path(os.path.realpath(target)).parents:
+        if os.path.lexists(parent / CONFIG):
+            raise Refused(f"{target} is inside the root {parent}. Nothing was written. "
+                          "Choose a path outside every root.")
+
+
+def vault_place(path):
+    """True for the path of a vault's own folder: `vaults/org`, `vaults/person/<name>`."""
+    parts = path.split("/")
+    return path == "vaults/org" or (len(parts) == 3 and "/".join(parts[:2]) in JUNCTIONS)
+
+
 # ---------------------------------------------------------------------------
 # Git, run on a copy and never in the root that is backed up
 # ---------------------------------------------------------------------------
@@ -258,6 +286,11 @@ def git(gitdir, *args, worktree=None):
         raise Refused("git is needed, and was not found.") from None
 
 
+def need_git():
+    if git(os.devnull, "--version").returncode:
+        raise Refused("git is needed, and does not run.")
+
+
 def repositories(entries):
     """The git directories among these paths: a folder that holds HEAD and objects/."""
     return sorted(path for path in entries
@@ -274,13 +307,20 @@ def git_state(top, path, uncommitted=False):
     branch = git(gitdir, "symbolic-ref", "--quiet", "HEAD")
     refs = git(gitdir, "for-each-ref", "--format=%(objectname) %(refname)")
     fsck = git(gitdir, "fsck", "--no-dangling", "--no-progress")
+    # Every object is read. One that is there and whose form git dislikes, as some commits
+    # of old public repositories, is no damage: only what is missing or unreadable is.
+    lines = [line for line in (fsck.stderr + fsck.stdout).splitlines() if line.strip()]
+    said = [line for line in lines if not FORM.match(line)]
     state = dict(
         head=head.stdout.strip() or None, branch=branch.stdout.strip() or None,
         refs=dict(reversed(line.split(" ", 1)) for line in refs.stdout.splitlines()),
-        whole=fsck.returncode == 0 and refs.returncode == 0)
+        whole=(fsck.returncode == 0 or fsck.returncode == 1 and bool(lines) and not said)
+        and refs.returncode == 0)
     if not state["whole"]:
-        said = (fsck.stderr or refs.stderr or fsck.stdout).strip().splitlines()
-        state["error"] = said[0] if said else f"git fsck exited {fsck.returncode}"
+        said = said or refs.stderr.strip().splitlines()
+        # Without the folder it was read in: a manifest names no path of a machine.
+        state["error"] = (said[0] if said else f"git fsck exited {fsck.returncode}").replace(
+            os.fspath(top), "")
     if uncommitted and path.endswith("/.git"):
         tree_path = join(top, path[:-5])
         status = git(gitdir, "status", "--porcelain=v1", "-z", "--untracked-files=all",
@@ -288,7 +328,7 @@ def git_state(top, path, uncommitted=False):
         if status.returncode:
             state["whole"] = False
             said = status.stderr.strip() or "git status failed"
-            state.setdefault("error", said.splitlines()[0])
+            state.setdefault("error", said.splitlines()[0].replace(os.fspath(top), ""))
         counts = Counter()
         for item in filter(None, status.stdout.split("\0")):
             mark, name = item[:2], item[3:]
@@ -343,10 +383,13 @@ def findings(found):
 # Before a backup: what the root holds, read from its files
 # ---------------------------------------------------------------------------
 
-def secrets(text, user_names_ok):
+def secrets(text, user_names_ok, keys=False):
     """(line number, why) for what looks like a credential in a config. A name alone
-    before the @ of an http URL may be a token, and only the owner can say."""
+    before the @ of an http URL may be a token, and only the owner can say. With `keys`,
+    for a git config, also a setting whose name says it is a secret."""
     for number, line in enumerate(text.splitlines(), 1):
+        if keys and SECRET_KEY.match(line):
+            yield number, "a setting of git that is named as a password, a token or a secret"
         for scheme, user in URL.findall(line):
             if ":" in user:
                 yield number, "a password or a token in a URL"
@@ -390,6 +433,10 @@ def survey(root, user_names_ok=False):
         elif entry[0] == "link" and (path in JUNCTIONS or path.startswith("mirrors/")):
             blockers.append((path, "is a link to another folder. Exograph reads through it, "
                                    "and the copy would hold the link and not what is there"))
+        elif entry[0] == "link" and vault_place(path):
+            cautions.append((path, "is a link where a vault would be. Exograph takes no link "
+                                   "for a vault and serves nothing from it. The backup holds "
+                                   "the link and not what it points to"))
         elif entry[0] != "file":
             continue
         elif inside == "objects/info/alternates" and entry[2]:
@@ -405,16 +452,16 @@ def survey(root, user_names_ok=False):
             cautions.append((home, "it left objects with its remote (a partial clone): offline, "
                                    "the copy cannot read what was never fetched"))
         elif path == CONFIG or (home and inside != "index"
-                                and not inside.startswith(("objects/", "hooks/", "lfs/"))):
+                                and not inside.startswith(("objects/", "lfs/"))):
             # A config, or what git keeps beside its objects: a URL it fetched from can be
             # in a log too.
             text = (root / path).read_bytes().decode("utf-8", "replace")
             blockers += [(f"{path} line {number}", why)
-                         for number, why in secrets(text, user_names_ok)]
+                         for number, why in secrets(text, user_names_ok, keys=inside == "config")]
     links = sum(entry[0] == "link" for entry in entries.values())
     if links and not blockers:
-        cautions.append(("vaults", f"{count(links, 'link')} in the vaults are copied as links. "
-                                   "Exograph does not read through a link in a vault, and "
+        cautions.append(("vaults", f"{count(links, 'link')} in the vaults, each copied as a "
+                                   "link. Exograph does not read through a link in a vault, and "
                                    "what one points to is not in the backup"))
     return dict(settings=settings, entries=entries, excluded=excluded, blockers=blockers,
                 cautions=sorted(set(cautions)))
@@ -538,6 +585,8 @@ def backup(root, target, user_names_ok=False):
     if os.path.lexists(target):
         raise Refused(f"{target} exists. A backup goes into a new folder. Nothing was written.")
     apart(root, target)
+    outside_roots(target)
+    need_git()
     entries = found["entries"]
     dirs = {path: entry[1] for path, entry in entries.items() if entry[0] == "dir"}
     files = {path: entry[1] for path, entry in entries.items() if entry[0] == "file"}
@@ -556,7 +605,8 @@ def backup(root, target, user_names_ok=False):
         return dict(bytes=said["bytes"], sha256=said["sha256"], mode=mode)
 
     # Git and the provenance check read the copy first, and the copy is described after
-    # them. The root is then compared with that, so a write by either would show.
+    # them. A file that either had added to the copy is in no manifest and shows below as
+    # extra. One that either had changed makes the root differ from the manifest.
     states = git_states(copy, repositories(entries), uncommitted=True)
     held = provenance(copy)
     manifest = dict(
@@ -566,6 +616,11 @@ def backup(root, target, user_names_ok=False):
         excluded=found["excluded"],
         cautions=[dict(repository=path, why=why) for path, why in found["cautions"]],
         git=states, provenance=held)
+    added = differences(copy, manifest, deep=False)
+    if added:
+        raise Failed("Reading the copy changed it, which should not happen:\n" + "".join(
+            f"  {what}: {path}\n" for path, what in added[:20])
+            + f"{target} has no manifest and is not a backup.")
     moved = differences(root, manifest, INCLUDED)
     if moved:
         raise Failed(
@@ -615,6 +670,7 @@ def verify(backup, expect=None):
 
 def verified(backup, expect=None):
     manifest, ident = load(backup)
+    need_git()
     top = Path(backup) / "root"
     if not top.is_dir():
         raise Refused(f"{backup} has a manifest and no root/ folder.")
@@ -682,10 +738,24 @@ def measure(binary, root, manifest, max_notes):
                               capture_output=True, text=True)
         report = json.loads(done.stdout)
         repos, unreadable = report["repos"], report["vault"]["skipped"]["unreadable"]
-    except (OSError, ValueError, KeyError, TypeError) as error:
+        skipped = sum(n for n in report["vault"]["skipped"].values() if type(n) is int)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         raise Failed(f"`{binary} sync --no-fetch` gave no report: {error}") from None
     if done.returncode or report.get("ok") is not True:
         problems.append("the offline sync did not succeed")
+    if version.returncode or not version.stdout.strip():
+        raise Failed(f"`{binary} --version` did not say which Exograph it is")
+    with open(join(root, CONFIG), "rb") as config:
+        settings = tomllib.load(config)
+    people = sorted(settings.get("people", {}))
+    tracked = settings.get("repo", [])
+    if len(repos) != len(tracked):
+        problems.append(f"the sync told of {count(len(repos), 'repository', 'repositories')} "
+                        f"where the config has {len(tracked)}")
+    # An id is the config's own where it gives one, and else derived from the URL.
+    for name in sorted({repo["id"] for repo in tracked if "id" in repo}
+                       - {repo.get("repo") for repo in repos}):
+        problems.append(f"{name}: the sync said nothing of this repository of the config")
     heads = 0
     for repo in repos:
         name = repo.get("repo")
@@ -695,46 +765,74 @@ def measure(binary, root, manifest, max_notes):
             problems.append(f"{name}: the sync reached for the network")
         mirror = manifest["git"].get(f"mirrors/{name}.git", {}).get("refs", {})
         for ref in repo.get("refs", []):
-            if ref.get("ref") in mirror:
+            # A ref that the manifest does not have by this name is not at its commit.
+            if ref.get("new_head") and ref["new_head"] == mirror.get(ref.get("ref")):
                 heads += 1
-                if ref.get("new_head") != mirror[ref["ref"]]:
-                    problems.append(f"{name}: {ref['ref']} is indexed at another commit than "
-                                    "the mirror's when it was backed up")
+            else:
+                problems.append(f"{name}: {ref.get('ref')} is not indexed at the commit the "
+                                "mirror had when it was backed up")
 
-    with open(join(root, "exograph.toml"), "rb") as config:
-        people = sorted(tomllib.load(config).get("people", {}))
+    if not people:
+        problems.append("the config names no person, so nothing could be asked")
     notes = newest_notes(root, manifest)
-    answers, tally = {}, Counter()
+    answers, tally, unserved = {}, Counter(), set()
 
     def record(identity, tool, args):
         answer = ask(binary, root, identity, tool, args)
+        said = answer
+        if tool == "status" and "error" not in answer:
+            # Compared from one recovery to the next: only what the files decide.
+            server = answer.get("server")
+            said = dict(vault=answer.get("vault"), server={
+                name: server.get(name) for name in STEADY} if isinstance(server, dict) else None)
         key = f"{identity} {tool} {json.dumps(args, sort_keys=True)}"
-        answers[key] = hashlib.sha256(json.dumps(answer, sort_keys=True).encode()).hexdigest()
+        answers[key] = hashlib.sha256(json.dumps(said, sort_keys=True).encode()).hexdigest()
         return answer
 
     for name in people:
         identity = f"person:{name}"
-        if "error" in record(identity, "status", {}):
-            problems.append(f"status was refused for {identity}")
+        try:
+            readable = set(record(identity, "status", {})["server"]["vaults"])
+        except (KeyError, TypeError):
+            problems.append(f"status did not say which vaults {identity} reads")
+            continue
         for vault, note in notes[:max_notes]:
             read = record(identity, "read", dict(vault=vault, note=note, verbosity="detailed"))
             links = record(identity, "links", dict(vault=vault, note=note, kind=["evidence"],
                                                    direction="out"))
-            if "error" in read:
+            if vault not in readable:
+                # Not this person's to read: a refusal is the right answer.
                 tally["not_served"] += 1
-                continue
-            tally["reads"] += 1
-            lines = read.get("lines", [])
-            tally["lines"] += len(lines)
-            tally["write_ids"] += sum("write_id" in line for line in lines)
-            tally["recorded_authors"] += sum(
-                line.get("author", {}).get("origin") == "record" for line in lines)
-            tally["evidence_links"] += len(links.get("edges", []))
-            if not read.get("cut") and not read.get("truncated"):
-                with open(join(root, f"vaults/{vault}/{note}"), "rb") as file:
-                    if read.get("text", "").encode("utf-8", "surrogatepass") != file.read():
-                        problems.append(f"{identity} read other text in {vault}/{note} than "
-                                        "the file holds")
+                if "error" not in read or "error" not in links:
+                    problems.append(f"{identity} was served {vault}/{note}, of a vault that "
+                                    "status says this person does not read")
+            elif read.get("error") == "not_found":
+                unserved.add(f"{vault}/{note}")
+            elif "error" in read or "error" in links:
+                problems.append(f"{identity} got the error {read.get('error', links.get('error'))}"
+                                f" for {vault}/{note}")
+            else:
+                tally["reads"] += 1
+                lines = read.get("lines", [])
+                tally["lines"] += len(lines)
+                tally["write_ids"] += sum("write_id" in line for line in lines)
+                tally["recorded_authors"] += sum(
+                    line.get("author", {}).get("origin") == "record" for line in lines)
+                tally["evidence_links"] += len(links.get("edges", []))
+                if read.get("truncated") is False:
+                    tally["compared"] += 1
+                    with open(join(root, f"vaults/{vault}/{note}"), "rb") as file:
+                        if read.get("text", "").encode("utf-8", "surrogatepass") != file.read():
+                            problems.append(f"{identity} read other text in {vault}/{note} "
+                                            "than the file holds")
+    # A note that its reader is not served is one that the index does not hold. Exograph
+    # says how many files it left out; more than that is a loss.
+    if len(unserved) > skipped:
+        problems.append(
+            f"{count(len(unserved), 'note')} not served to a person who reads the vault, "
+            f"where the sync left out {skipped}: {', '.join(sorted(unserved)[:5])}")
+    if notes and people and not tally["compared"]:
+        problems.append("no note was read whole, so no text was compared with its file")
     if differences(root, manifest, INCLUDED):
         problems.append("asking Exograph changed files of the restored root")
     unknown = sorted(set(os.listdir(root)) - {*INCLUDED, "index", ".lock"})
@@ -752,7 +850,8 @@ def measure(binary, root, manifest, max_notes):
 # ---------------------------------------------------------------------------
 
 MEASURED = ("repos", "heads", "unreadable", "identities", "notes", "notes_in_all", "calls",
-            "reads", "not_served", "lines", "write_ids", "recorded_authors", "evidence_links")
+            "reads", "compared", "not_served", "lines", "write_ids", "recorded_authors",
+            "evidence_links")
 
 
 def receipts_file(backup, receipts=None):
@@ -804,11 +903,7 @@ def fresh(target, backup):
                 "merges with what is there and never replaces it. Nothing was written. "
                 "Choose a new path.")
     apart(target, backup)
-    real = Path(os.path.realpath(target))
-    for parent in real.parents:
-        if os.path.lexists(parent / "exograph.toml"):
-            raise Refused(f"{target} is inside the root {parent}. Nothing was written. "
-                          "Choose a path outside every root.")
+    outside_roots(target)
 
 
 def restore(backup, target, binary=None, expect=None, max_notes=25, receipts=None,
@@ -817,11 +912,15 @@ def restore(backup, target, binary=None, expect=None, max_notes=25, receipts=Non
     compare it with the manifest. With `binary`, measure the recovery too and leave a
     receipt. Returns a report; `ok` says whether the folder is the root that was backed up."""
     backup, target = Path(backup), Path(os.path.abspath(target))
+    if binary and max_notes < 1:
+        raise Refused("--notes must be at least 1: a recovery that reads no note is not "
+                      "measured. Nothing was written.")
     fresh(target, backup)
     manifest, archive = verified(backup, expect)
     ident = archive["id"]
     if not archive["ok"]:
         return dict(ok=False, written=False, archive=archive, destination=str(target))
+    fresh(target, backup)  # again: reading the backup can take long
     if not os.path.lexists(target):
         os.mkdir(target, 0o700)
     try:
@@ -1120,8 +1219,8 @@ def show_measured(facts):
           f"{facts['unreadable']} unreadable notes.")
     print(f"  {count(facts['calls'], 'call')} as {count(facts['identities'], 'person', 'people')} "
           f"about the {facts['notes']} newest of {count(facts['notes_in_all'], 'note')}: "
-          f"{facts['reads']} read with the text of the file, {facts['not_served']} not served "
-          "to that person.")
+          f"{facts['reads']} served, {facts['compared']} of them whole and with the text of "
+          f"the file, {facts['not_served']} refused to a person who does not read the vault.")
     print(f"  {count(facts['lines'], 'line')} served: {facts['write_ids']} with a write id, "
           f"{facts['recorded_authors']} with an author from a record, and "
           f"{count(facts['evidence_links'], 'evidence link')}.")
@@ -1256,6 +1355,9 @@ def main(argv=None):
     parsers["status"].add_argument("--root", type=Path,
                                    help="also say how this root differs now")
     args = parser.parse_args(argv)
+    # A file name that is not UTF-8 is printed as the bytes it is.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="surrogateescape")
 
     try:
         if args.command == "checklist":

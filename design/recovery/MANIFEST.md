@@ -71,7 +71,7 @@ down to four.
 | `skipped` | Sockets, pipes and devices that were found and not copied |
 | `excluded` | Every other name at the top of the root, with the reason. For `credentials`, the number of entries and no name |
 | `cautions` | A shallow or partial clone, or links in a vault: the copy holds what was there, and that may be less than a reader expects |
-| `git` | For each git directory in the copy: head, branch, refs, and whether `git fsck` found the history whole. For a vault, what the working tree holds that no commit does, by kind |
+| `git` | For each git directory in the copy: head, branch, refs, and whether `git fsck` found the history whole: every object there and readable. For a vault, what the working tree holds that no commit does, by kind |
 | `provenance` | The report of `eval/integrity/check.py` on the copy, without its instructions: verdict, counts for each vault, and what is missing or unexplained |
 
 Rules a reader of the manifest holds it to, before creating anything from it:
@@ -124,7 +124,7 @@ writes this file. A recovery that failed writes no line.
  "measured": "2026-12-23T07:51:41Z", "kind": "restore", "files": 99,
  "measured_facts": {"exograph": "exograph 0.1.0", "repos": 1, "heads": 1, "unreadable": 0,
                     "identities": 2, "notes": 4, "notes_in_all": 4, "calls": 18, "reads": 7,
-                    "not_served": 1, "lines": 15, "write_ids": 11, "recorded_authors": 11,
+                    "compared": 7, "not_served": 1, "lines": 15, "write_ids": 11, "recorded_authors": 11,
                     "evidence_links": 9},
  "compared_with": "2026-12-23T07:51:40Z", "answers_compared": 18,
  "answers": {"person:alice status {}": "<sha256 of the answer>"}}
@@ -135,8 +135,8 @@ writes this file. A recovery that failed writes no line.
 | `manifest` | The id of the manifest that was restored. A receipt counts for that manifest only |
 | `measured` | When the recovery was measured |
 | `kind` | `rehearsal` for a folder that was removed again, `restore` for one that was kept |
-| `measured_facts` | What was counted: the version Exograph reports, mirrors indexed and how many at the manifest's commit, people asked, notes asked about out of how many, and what the answers held |
-| `answers` | For each call, the SHA-256 of its answer as JSON with sorted keys. An error is kept as its code |
+| `measured_facts` | What was counted: the version Exograph reports, mirrors indexed and refs at the manifest's commit, people asked, notes asked about out of how many, reads served and how many of them compared with their file, reads refused to a person who does not read the vault, and what the answers held |
+| `answers` | For each call, the SHA-256 of its answer as JSON with sorted keys. An error is kept as its code. Of `status`, only `vault` and the `agent`, `chain`, `principal`, `role`, `vaults` and `write_vaults` of `server` are kept: the rest may differ from day to day |
 | `compared_with` | The time of the first measured recovery of this manifest, whose answers this one equalled. `null` on the first |
 
 The calls are `status`, and for each of the newest notes a detailed `read` and the outgoing

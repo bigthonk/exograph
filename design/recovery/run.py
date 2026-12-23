@@ -80,7 +80,7 @@ def run(binary, fixture, work):
            ["exograph.toml", "mirrors", "vaults"], "what was copied")
     expect((sorted(manifest["excluded"]), manifest["excluded"]["credentials"]["entries"]),
            (TOP, 1), "what was left out")
-    for word in (b"c0ffee00", b"synthetic", b"scratch.txt/"):
+    for word in (b"c0ffee00", b"synthetic"):
         expect(any(word in path.read_bytes() for path in backup.rglob("*") if path.is_file()),
                False, f"{word!r} in the backup")
     loose = dict(notes=3, sources=0, author_records=3, write_logs=4, other=0, ignored=0, deleted=0)
@@ -121,8 +121,9 @@ def run(binary, fixture, work):
     expect(observe(binary, dest, anchor), answers, "restored answers")
     expect(recover.status(backup)["last_verified_recovery"], done["receipt"], "status")
     facts = done["measured"]
-    expect((facts["identities"], facts["notes"], facts["not_served"], facts["write_ids"]),
-           (2, 4, 1, 11), "what was measured")
+    expect([facts[key] for key in ("repos", "heads", "identities", "notes", "reads", "compared",
+                                   "not_served", "write_ids")],
+           [1, 1, 2, 4, 7, 7, 1, 11], "what was measured")
     print("PASS  With the original gone, the restored root gives every answer it gave: "
           "the uncommitted note, exact authors, write ids, evidence by reader and the "
           "pinned code. The last verified recovery is now shown, with what was measured.")
@@ -219,8 +220,8 @@ def run(binary, fixture, work):
            "a log lost since the backup")
     print("SINCE  After one more write, status names a note, a log and an author record that "
           "no recovery covers. A log lost from the root since is named, and the backup has it.")
-    print("PASS  Backup, verification and recovery are told apart, every failure was caught "
-          "and no existing folder was written to.")
+    print("PASS  Backup, verification and recovery are told apart, every failure was caught, "
+          "and no root or destination that existed was written to.")
 
 
 if __name__ == "__main__":

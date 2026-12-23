@@ -16,7 +16,7 @@ in the product is listed for the owner in [`MANIFEST.md`](MANIFEST.md).
 | [`MANIFEST.md`](MANIFEST.md) | The proposed manifest and receipt, and the decisions they need |
 | [`baseline.py`](baseline.py) | What is open without the prototype, measured with a real binary |
 | [`run.py`](run.py) | The drill: lose the root, recover it, then rehearse each failure |
-| [`recover_test.py`](recover_test.py) | 20 cases that need git and no binary |
+| [`recover_test.py`](recover_test.py) | 24 cases that need git and no binary |
 
 It builds on two evaluations. [`eval/restore`](../../eval/restore/README.md) (#382) showed
 that a full copy of a stopped root restores the uncommitted note, its author and its
@@ -27,8 +27,9 @@ checker at every step.
 
 ## What is open without it
 
-`baseline.py` measures three things at `319bef661`, with the recipe and the checker as they
-are. Each line must hold for the script to pass.
+`baseline.py` measures the first three of these at `319bef661`, with the recipe and the
+checker as they are. Each of the three must hold for the script to pass. The fourth is
+the absence of any such record in the recipe, and nothing measures an absence.
 
 | Question | Without the prototype |
 |---|---|
@@ -88,8 +89,9 @@ python3 $R restore "$BACKUP" "$DEST" --binary "$EXOGRAPH" --id "$ID"   # 5. for 
    and a folder without one is not a backup. It prints the backup id, the SHA-256 of the
    manifest, to write down somewhere else.
 3. **`verify`** reads every file of the backup and compares names, sizes and SHA-256 with
-   the manifest. It asks git whether each history is whole (`git fsck`), and runs the
-   provenance check again. Run it after the disk was unplugged and plugged in again, and
+   the manifest. It asks git whether each history is whole, and runs the provenance check
+   again. Whole means that `git fsck` read every object and missed none. An old commit
+   that is there and whose form git dislikes, as in some public repositories, is no damage. Run it after the disk was unplugged and plugged in again, and
    whenever the backup has been moved.
 4. **`rehearse`** restores into a temporary folder, runs `exograph sync --no-fetch` there,
    asks about the newest notes as each person of the config, writes a receipt, and
@@ -105,13 +107,21 @@ A measured recovery checks that:
   manifest, that nothing else is there, and that this is still so after Exograph ran;
 - git finds each history whole, with the heads and refs of the manifest;
 - the provenance check finds what it found when the backup was made;
-- the offline sync succeeds, reaches for no network, misses no tracked ref, and indexes
-  each mirror at the commit the manifest has;
-- each person gets an answer from `status`, and for the 25 newest notes (`--notes`) from
-  a detailed `read` and the evidence `links`. A note that is served has the text of its
-  file. A note that is not served to a person, such as another person's private one, is
-  counted and compared like any answer;
-- from the second measured recovery on, each answer equals that of the first.
+- the offline sync succeeds, reaches for no network, tells of every repository of the
+  config, misses no tracked ref, and has indexed each ref at the commit the manifest has
+  for it. A ref that the manifest does not have is a failure;
+- there is a person to ask as, and each gets an answer from `status`, which also says
+  which vaults that person reads;
+- for the 25 newest notes (`--notes`, at least 1), a detailed `read` and the evidence
+  `links` answer each person who reads the note's vault, and the text of a note that came
+  whole is that of its file. Any error fails the recovery, but for a note that the index
+  does not hold, as far as the sync says it left files out. At least one text must have
+  been compared;
+- a person who does not read a vault is refused its notes. An answer there fails the
+  recovery;
+- from the second measured recovery on, each answer equals that of the first. Of
+  `status`, only what the files decide is compared: the vaults a person reads and writes,
+  and the counts of the vault. Its version and its lag may differ from day to day.
 
 ## What a backup holds, and what git has to do with it
 
@@ -153,9 +163,11 @@ for the owner.
 
 **Credentials are never exported, and there is no switch for it.** `backup` also refuses a
 root in which a password or a token sits where a copy would carry it: in a URL of
-`exograph.toml`, in the `config` of a git directory or in what git keeps beside its
-objects, as `extraheader`, or in a `.git-credentials` file. It names the file and the line
-and never prints the value. A name alone before the `@` of an http URL may be a user name
+`exograph.toml`, in the `config` of a git directory, in a hook or in what else git keeps
+beside its objects, as `extraheader`, as a setting of git whose name says password, token
+or secret, or in a `.git-credentials` file. It names the file and the line and never
+prints the value. The search knows these forms and no others: a secret in another form,
+in a hook or in a config, is copied. A name alone before the `@` of an http URL may be a user name
 or a token. Only the owner can tell, so it is refused until `--user-names-ok` says it is
 a name. Notes are copied as they are: a secret typed into a note is in the backup.
 
@@ -163,6 +175,8 @@ a name. Notes are copied as they are: a secret typed into a note is in the backu
 file pointing elsewhere, a git directory that borrows objects (`alternates`), and a link
 at `vaults`, `mirrors`, a folder of vaults or anywhere under `mirrors/`, which Exograph
 reads through. A link inside a vault is copied as a link. Exograph does not follow those.
+Nor does it take a link for a vault: one at `vaults/org` or `vaults/person/<name>` is
+copied as a link and named, and what it points to is not in the backup.
 
 ## Three claims that are kept apart
 
@@ -203,20 +217,21 @@ best copy there is. The loss is in the manifest, and every later step repeats it
 
 ## The failure rehearsal
 
-`run.py` does each of these on the synthetic root. No existing folder is written to in
-any of them: the drill compares every byte, mode and time of the folder before and after.
+`run.py` does each of these on the synthetic root. No root and no destination that
+existed is written to in any of them: the drill compares every byte, mode and time of
+the folder before and after. Only a backup's own folder gains its receipts.
 
 | Failure | What happens |
 |---|---|
 | A write log is gone from the backup | `verify` exits 1 and names the file as a missing write log. From the logs that are left it names the two write ids the file held. `restore` writes nothing. `status` says the backup has changed, whatever was measured before |
-| A write log was gone from the root before the backup | `backup` says `INCOMPLETE` and names the writes. `verify` passes, as a faithful copy of an incomplete root. The restored root answers as the damaged one did |
+| A write log was gone from the root before the backup | `backup` says `INCOMPLETE` and names the writes, when the logs that are left still show them: here a later write names the lost ones before it. `verify` passes, as a faithful copy of an incomplete root. The restored root answers as the damaged one did. The newest log leaves less of a trace (`REVIEW`), and gone with its note it leaves none, as `eval/integrity` measures. Only an earlier backup shows that loss: `status BACKUP --root ROOT` names a log the backup has and the root lacks |
 | The destination holds a root | Refused, exit 2: `is not empty` |
 | The destination holds one file | Refused, the same way |
 | The destination is inside a root, or inside the backup | Refused |
 | A vault's `.git` is gone from the backup | `verify` names every file of it |
 | A token is in a repository URL | No backup is made. The line is named and the token is not printed |
 | The root is written to during the copy | No manifest is written (`recover_test.py`) |
-| Exograph answers otherwise than at the rehearsal, fetches, misses a ref, or changes a file | `RECOVERY NOT VERIFIED`, and no receipt (`recover_test.py`, with a stand-in for the binary) |
+| Exograph answers otherwise than at the rehearsal, fetches, misses a ref or a repository, indexes another commit, changes a file, answers a read with an error, serves a note to a person who does not read its vault, or leaves every note unread | `RECOVERY NOT VERIFIED`, and no receipt (`recover_test.py`, with a stand-in for the binary) |
 | A manifest names a path outside the destination | Refused before anything is created (`recover_test.py`) |
 
 An empty folder that exists is accepted as a destination. A restore that stops halfway,
@@ -250,8 +265,9 @@ is not a root.
 - **Another Exograph may answer otherwise.** Then the comparison with the rehearsal
   fails, which is the point of it, and the files are still verified. The version is in
   the receipt, but two builds of one version are not told apart.
-- **`unreadable` notes are reported, not refused.** A root that had one has one after the
-  restore.
+- **Notes that the index leaves out are counted, not refused.** A root that had an
+  unreadable or oversize note has one after the restore. As many sampled notes as the sync
+  says it left out may go unserved.
 - **The receipts travel with the backup.** A copy of the backup shows the recovery that
   was measured from the original. `status` checks sizes and does not read the files, so
   run `verify` on a copy.
