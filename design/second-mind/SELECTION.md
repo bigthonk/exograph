@@ -21,36 +21,49 @@ pure functions over the types in `ui/src/api/generated.ts`, for a team to copy o
 | `source` | `source`, **new** | The path of the source open in the panel, in the same vault |
 | `asOf` | `as_of` | As today: absent means now |
 
-`folder` and `live` stay the Atlas's own and are kept. `folder` is dropped when the
-vault changes, as the Atlas does now.
+`folder` and `live` stay the Atlas's own and are kept, `folder` only while the vault stays
+the same. A parameter neither owns is kept too.
 
-The deepest field set gives the level:
+The way down is `overview > decision > line > source`. A note that holds no decision, or
+several, can be chosen with `note` alone and then stands in the decision's place. Going up
+from either leads to the overview.
 
-```
-overview  >  note  >  decision  >  line  >  source
-```
+Reading the address and showing it are two steps:
 
-A field without the ones above it is ignored: a `line` needs its `note`, and a `source`
-needs the `line` that cites it, so there is always somewhere to return to. An address with
-only `note` works as it does today.
+1. `readSelection` takes each field as written, as the Atlas does. An address without the
+   two new parameters reads and writes exactly as it does today.
+2. `show` keeps the part the loaded data can show, and works out the level. The page draws
+   that part, and every action starts from it. The address stays as it is until the next
+   action. An address with only a `note` shows the note's decision when it holds one.
 
 These are not selection and stay out of the address: hover, the camera, which technical
 details are open, and a draft correction.
 
 ## 2. What a decision is
 
-A decision is a set of lines joined by `superseded_by`, when the first of them has the
+A decision is a set of lines joined by `superseded_by` that began from a line of the
 category `decision`. Its id is the id of that first line. A correction appends a line and
 leaves the first one as it was, so a link to a decision still works after it changes and
 opens on what holds now. A link with `line` stays on that line, even once it is replaced.
 
-Each view works these out from the lines it has loaded, and stores none of them:
+What replaced what gives the order of the lines. The dates do not: a correction can carry
+an earlier date than the line it replaces. A line that replaces two decisions makes them
+one, and the id of either opens it.
+
+Load a note's lines whole and work out the chosen day from them. `read` takes no `as_of`
+for a note, and dropping the lines that do not hold on the day would drop the first line,
+and the decision's id with it.
+
+Each view works these out from the lines it has loaded, and stores none of them. "The day"
+is `as_of`, or today's date:
 
 | Word | Rule |
 |---|---|
-| current | Started by the chosen day, not replaced by a line that had started by then, not past its own end |
-| replaced | Replaced by a line that had started by the chosen day |
-| unconfirmed | `#inferred` or `#hunch`, with no endorsement written by a person |
+| current | Started by the day, not replaced by it, and not past its own end |
+| replaced | A line that replaces it had started by the day. When that line is in a note that is not loaded, the end the server gives this line tells |
+| not yet | Starts after the day |
+| ended | Past its own end, with nothing in its place |
+| unconfirmed | `#inferred` or `#hunch`, with no endorsement written by a person. An endorsement counts when it names this line's id and this line's note: an id is unique only within a note |
 | beside the decision | Another line of the same note. The page says "Also in this note" and never "because": nothing in the data says that the line explains the decision |
 
 Two lines can both be current, when both replace the same one and neither replaces the
@@ -60,18 +73,20 @@ other. Show both.
 
 | Action | Keyboard | Selection afterwards | Focus |
 |---|---|---|---|
-| Choose a decision | `Enter` on it | `decision`, with `line` and `source` cleared | The panel, if it covers the item. Otherwise stays |
+| Choose a decision | `Enter` on it | `decision`, with `line` and `source` cleared | The panel's heading if the panel covers the item. Otherwise stays |
 | Choose a line | `Enter` on it | `line`, with `source` cleared | The same |
 | Open a source | `Enter` on it | `source` | The same |
-| Go up one level | `Escape`, or the panel's Back button | The deepest field is cleared | The item that opened the level just left |
+| Go up | `Escape`, or the panel's Back button | One level up the path of section 1 | The item that opened the level just left |
 | Return to the overview | The Overview button | `note`, `decision`, `line` and `source` cleared. `vault`, `folder` and `as_of` stay | The decision just left |
 | Change the day | The date control | `as_of` | Stays |
-| Correction written | `Cmd+Enter` or Append | `line` is the new line, in the same decision | The panel's heading, which is the new line: the draft's own controls are gone |
+| Correction written | `Cmd+Enter` or Append | `line` is the new line, in the same decision | The panel's heading, always: the draft's own controls are gone |
 
 - Every action that changes the selection adds one history entry. The browser's Back
-  restores the state before it and moves focus by the same rule as going up.
+  restores the state before it. When that is up the path from where the person was, focus
+  goes to the item that opened the level they left. Otherwise it follows the panel's rule.
 - `Escape` closes an open menu, dialog or draft first, and the selection afterwards.
-- Choosing what is already chosen does nothing.
+- Choosing what is already chosen changes nothing and moves focus to the panel's heading:
+  the short way in for the keyboard when the panel stands beside the surface.
 - Going up from a source or a line does not move the map or scroll the list.
 - If the item that should take focus is gone, focus goes to the heading of the surface.
 
@@ -79,12 +94,17 @@ other. Show both.
 
 | Case | The page |
 |---|---|
-| A note, decision or line that no answer holds | Says "That is not in a vault you can read." and shows the nearest level above that it can. It says the same whether the item is missing or out of reach |
+| A note, decision or line that is not in the data | Says "That is not in a vault you can read." and shows the nearest level above that it can. It says the same whether the item is missing or out of reach |
 | A line that has not started on the chosen day | Keeps the selection, says from which day the line holds, and offers Return to now |
-| A cited source that does not resolve | The citation shows the title and "This source is not available". It cannot be opened |
-| A `source` that the line does not cite | Ignored: the line's evidence is shown |
+| A cited source that does not resolve | The citation shows its title and "This source is not available". It cannot be opened |
+| A `source` that the line does not cite | Shows the line's evidence and says nothing |
+
+A citation names its source by title or path, within the line's vault. The view turns it
+into the path that `source` holds, from the vault's `sources` in `GET /api/graph`.
 
 ## 5. Check it
 
-[`check/selection.test.mjs`](check/selection.test.mjs) runs the rules of sections 1 to 3
-over answers captured from a real server. `README.md` has the command.
+[`check/selection.test.mjs`](check/selection.test.mjs) runs the rules of sections 1 to 4
+over answers captured from a real server, and compares the address with the Atlas's own
+`url.ts`. Moving focus, and what the page says, are the view's part: the prototypes' checks
+cover them. `README.md` has the command.

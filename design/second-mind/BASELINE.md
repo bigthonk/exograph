@@ -10,13 +10,16 @@ would find or understand: `PROTOCOL.md`, which comes with the prototypes, is for
 The story is the one of issue 365. Alice records a Thursday launch, her agent Scout infers
 a reason, and Alice moves the launch to Friday.
 
-| | Question | The page answers it when its visible text has |
+| | Question | Answered when one item of the page shows |
 |---|---|---|
 | Q1 | Which day is the launch? | "The launch is Friday" |
-| Q2 | Who decided that? | The same, and Alice's name outside the vault's id |
-| Q3 | What was it before? | The Friday line and the Thursday line |
-| Q4 | Is the reason confirmed? | The reason, and the word "inferred" |
+| Q2 | Who decided that? | That line, and Alice's name with it |
+| Q3 | What was it before? | The Friday line, and the Thursday line in the same item or another |
+| Q4 | Is the reason confirmed? | The reason, and with it "inferred" or "not confirmed" |
 | Q5 | What does the source say? | The text of the release check |
+
+An item is one list row, option, article or panel section. Alice's name elsewhere on the
+page, such as the signed-in person's, does not count.
 
 ## Result
 

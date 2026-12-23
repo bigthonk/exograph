@@ -1,15 +1,20 @@
 // @ts-check
 // What the two prototypes mean by "a decision", worked out from the lines `read` returns
 // at `detailed`. Pure functions, no DOM. SELECTION.md, section 2, is the prose.
+//
+// `read` takes no `as_of` for a note, so a view always has a note's lines whole and works
+// out itself how they stood on a day. "Now" is today's date, passed in like any other.
 
 /**
  * @import { NoteLoc, ObsLine } from '../../../ui/src/api/generated.ts'
  *
  * @typedef {object} Decision
  * @property {string} id       The line id of its first line. A correction never changes it.
+ * @property {string[]} firsts The ids of every line it began from: more than one when a
+ *   line replaced two decisions and so made them one. `id` is the first of them.
  * @property {string} vault
  * @property {string} note
- * @property {ObsLine[]} lines Oldest first: the first line, then what replaced it.
+ * @property {ObsLine[]} lines What was replaced before what replaced it.
  *
  * @typedef {'current' | 'replaced' | 'ended' | 'later'} Standing
  * @typedef {'stated' | 'unconfirmed' | 'confirmed' | 'untagged'} Support
@@ -18,31 +23,30 @@
 /** The line's id. A line `read` returns always has one. @param {ObsLine} line */
 export const idOf = (line) => line.loc.line_id ?? '';
 
-/** @param {ObsLine} line */
-const startOf = (line) => line.valid?.from ?? line.date ?? line.written ?? '';
+/** The day a line starts to hold; '' when it has no date. @param {ObsLine} line */
+export const dayOf = (line) => line.valid?.from ?? line.date ?? line.written ?? '';
 
 /** @param {Pick<NoteLoc, 'vault' | 'note' | 'line_id'>} loc */
 const keyOf = (loc) => JSON.stringify([loc.vault, loc.note, loc.line_id]);
 
 /**
- * The decisions among `lines`: every set of lines joined by `superseded_by`, when the
- * first of them has the category `decision`. A replacement outside `lines` is not
- * followed: the server names only lines the reader may read, and the view loads those.
+ * The decisions among `lines`, which are whole notes in file order: every set of lines
+ * joined by `superseded_by` that began from a line of the category `decision`. What
+ * replaced what gives the order, never the dates: a correction may carry an earlier one.
  *
  * @param {readonly ObsLine[]} lines
  * @returns {Decision[]}
  */
 export function decisionsOf(lines) {
   const byKey = new Map(lines.map((line) => [keyOf(line.loc), line]));
-  /** @type {Map<ObsLine, ObsLine[]>} */
-  const joined = new Map(lines.map((line) => [line, []]));
+  /** @type {Map<ObsLine, ObsLine[]>} The loaded lines that replace each line. */
+  const next = new Map();
+  /** @type {Map<ObsLine, ObsLine[]>} The loaded lines each line replaces. */
+  const previous = new Map(lines.map((line) => [line, []]));
   for (const line of lines) {
-    for (const by of line.superseded_by ?? []) {
-      const next = byKey.get(keyOf(by));
-      if (!next || next === line) continue;
-      joined.get(line)?.push(next);
-      joined.get(next)?.push(line);
-    }
+    const by = (line.superseded_by ?? []).flatMap((loc) => byKey.get(keyOf(loc)) ?? []);
+    next.set(line, by);
+    for (const other of by) previous.get(other)?.push(line);
   }
   /** @type {Set<ObsLine>} */
   const seen = new Set();
@@ -53,42 +57,60 @@ export function decisionsOf(lines) {
     const group = [line];
     seen.add(line);
     for (const member of group) {
-      for (const next of joined.get(member) ?? []) {
-        if (!seen.has(next)) {
-          seen.add(next);
-          group.push(next);
+      for (const other of [...(next.get(member) ?? []), ...(previous.get(member) ?? [])]) {
+        if (!seen.has(other)) {
+          seen.add(other);
+          group.push(other);
         }
       }
     }
-    // By start day; a stable sort keeps the note's own order, which is append order.
-    group.sort((a, b) => lines.indexOf(a) - lines.indexOf(b));
-    group.sort((a, b) => (startOf(a) < startOf(b) ? -1 : startOf(a) > startOf(b) ? 1 : 0));
-    const first = /** @type {ObsLine} */ (group[0]);
-    if (first.category !== 'decision') continue;
-    out.push({ id: idOf(first), vault: first.loc.vault, note: first.loc.note, lines: group });
+    const inFile = lines.filter((l) => group.includes(l));
+    // Kahn's order. There is no cycle to meet: a line's id is a hash of its text, which
+    // holds the ids of the lines it replaces.
+    /** @type {ObsLine[]} */
+    const ordered = [];
+    while (ordered.length < inFile.length) {
+      const ready = inFile.find(
+        (l) => !ordered.includes(l) && (previous.get(l) ?? []).every((p) => ordered.includes(p)),
+      );
+      if (!ready) break;
+      ordered.push(ready);
+    }
+    const firsts = inFile.filter((l) => previous.get(l)?.length === 0);
+    const first = firsts.find((l) => l.category === 'decision');
+    if (!first) continue;
+    out.push({
+      id: idOf(first),
+      firsts: [first, ...firsts.filter((l) => l !== first)].map(idOf),
+      vault: first.loc.vault,
+      note: first.loc.note,
+      lines: ordered,
+    });
   }
   return out;
 }
 
 /**
- * Where a line stands on `day` (now, when null): not started yet, replaced by a line that
- * had started by then, past its own end, or current.
+ * Where a line stands on `day`: not started yet, replaced by a line that had started by
+ * then, past its end, or current.
  *
  * @param {ObsLine} line
- * @param {string | null} day
+ * @param {string} day YYYY-MM-DD; today's date for a view of now.
  * @param {readonly ObsLine[]} lines The loaded lines, to date the replacements.
  * @returns {Standing}
  */
 export function standingOf(line, day, lines) {
-  if (day !== null && startOf(line) > day) return 'later';
+  if (dayOf(line) > day) return 'later';
+  const end = line.valid?.to;
+  const over = end !== undefined && end <= day;
   const replaced = (line.superseded_by ?? []).some((by) => {
-    const next = lines.find((other) => keyOf(other.loc) === keyOf(by));
-    // One that is not loaded cannot be dated here; the server says it replaces this line.
-    return day === null || !next || startOf(next) <= day;
+    const other = lines.find((l) => keyOf(l.loc) === keyOf(by));
+    // One in a note that is not loaded has no date here. The server ends a line where its
+    // first replacement starts, so the line's own end tells; with no end, it is replaced.
+    return other ? dayOf(other) <= day : end === undefined || over;
   });
   if (replaced) return 'replaced';
-  const end = line.valid?.to;
-  return day !== null && end !== undefined && end <= day ? 'ended' : 'current';
+  return over ? 'ended' : 'current';
 }
 
 /**
@@ -97,26 +119,34 @@ export function standingOf(line, day, lines) {
  *
  * @param {ObsLine} line
  * @param {readonly ObsLine[]} lines
+ * @param {string} title The title of the line's note: a pointer names a note by its title
+ *   or its path, and a line id is only unique within a note.
  * @returns {Support}
  */
-export function supportOf(line, lines) {
+export function supportOf(line, lines, title) {
   if (line.provenance === null) return 'untagged';
   if (line.provenance === 'stated') return 'stated';
   const endorsed = lines.some(
     (other) =>
       other.author.kind === 'human' &&
       other.loc.vault === line.loc.vault &&
-      other.pointers.some((p) => p.type === 'endorses' && p.resolved && p.line_id === idOf(line)),
+      other.pointers.some(
+        (p) =>
+          p.type === 'endorses' &&
+          p.resolved &&
+          p.line_id === idOf(line) &&
+          (p.target === title || p.target === line.loc.note),
+      ),
   );
   return endorsed ? 'confirmed' : 'unconfirmed';
 }
 
 /**
- * The lines of a decision that hold on `day`: one as a rule, two when two people replaced
- * the same line and neither replaced the other, none before it was made.
+ * The lines of a decision that hold on `day`: one as a rule, two when two lines replaced
+ * the same one and neither replaced the other, none before it was made.
  *
  * @param {Decision} decision
- * @param {string | null} day
+ * @param {string} day
  * @param {readonly ObsLine[]} lines
  */
 export function currentOf(decision, day, lines) {

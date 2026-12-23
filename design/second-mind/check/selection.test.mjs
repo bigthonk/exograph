@@ -4,6 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
 import { test } from 'node:test';
 
 import { currentOf, decisionsOf, idOf, standingOf, supportOf } from '../lib/decisions.mjs';
@@ -13,146 +14,222 @@ import {
   levelOf,
   readSelection,
   selectionSearch,
+  show,
   step,
 } from '../lib/selection.mjs';
+import { comparable } from '../fixture/comparable.mjs';
 
-/** @import { ObsLine, ReadResult } from '../../../ui/src/api/generated.ts' */
-/** @import { Selection } from '../lib/selection.mjs' */
+/** @import { Graph, ObsLine, ReadResult } from '../../../ui/src/api/generated.ts' */
+/** @import { Loaded, Selection } from '../lib/selection.mjs' */
 
+/** @type {{ states: Record<string, { graph: Graph, reads: Record<string, ReadResult> }> }} */
 const story = JSON.parse(readFileSync(new URL('../fixture/story.json', import.meta.url), 'utf8'));
+const VAULT = 'person/alice';
 const NOTE = 'projects/launch.md';
+/** The day the story was captured: the "now" of these tests. */
+const NOW = '2026-12-23';
 
-/** @param {'before' | 'after'} state @returns {ObsLine[]} */
-const linesOf = (state) =>
-  Object.values(/** @type {Record<string, ReadResult>} */ (story.states[state].reads)).flatMap(
+/** @param {string} state */
+function load(state) {
+  const { graph, reads } = /** @type {any} */ (story.states[state]);
+  /** @type {ObsLine[]} */
+  const lines = Object.values(/** @type {Record<string, ReadResult>} */ (reads)).flatMap(
     (read) => read.lines ?? [],
   );
-
-/** @param {ObsLine[]} lines */
-function launch(lines) {
-  const found = decisionsOf(lines).find((d) => d.note === NOTE);
-  assert.ok(found);
-  const [thursday, friday] = found.lines;
+  const decisions = decisionsOf(lines);
+  /** @type {Loaded} */
+  const data = {
+    lines,
+    decisions,
+    findNote: (vault, note) =>
+      note in reads && (vault === null || vault === VAULT) ? { vault: VAULT, note } : undefined,
+    sourcePath: (_, cited) =>
+      /** @type {Graph} */ (graph).vaults[0]?.sources?.find((s) => s.title === cited)?.path,
+  };
+  const decision = decisions.find((d) => d.note === NOTE);
+  const [thursday, friday] = decision?.lines ?? [];
   const reason = lines.find((l) => l.category === 'reason');
-  assert.ok(thursday && reason);
-  return { decision: found, thursday, friday, reason };
+  assert.ok(decision && thursday && reason);
+  return { data, lines, decision, thursday, friday, reason };
 }
 
-const after = linesOf('after');
-const { decision, thursday, friday, reason } = launch(after);
+const before = load('before');
+const after = load('after');
+const { data, lines, decision, thursday, reason } = after;
+const friday = /** @type {ObsLine} */ (after.friday);
 assert.ok(friday);
 
+/** @param {ObsLine} line @param {Partial<ObsLine>} change @param {string} [id] @returns {ObsLine} */
+const like = (line, change, id) => ({
+  ...line,
+  ...change,
+  loc: { ...line.loc, ...change.loc, ...(id ? { line_id: id } : {}) },
+});
+
 test('a correction joins its decision and does not change the decision’s id', () => {
-  const before = launch(linesOf('before'));
   assert.equal(before.decision.id, decision.id);
-  assert.deepEqual(before.decision.lines.map(idOf), [idOf(thursday)]);
-  assert.deepEqual(decision.lines.map(idOf), [idOf(thursday), idOf(friday)]);
+  assert.deepEqual(before.decision.lines, [before.thursday]);
+  assert.deepEqual(decision.lines, [thursday, friday]);
 });
 
 test('Friday is current and Thursday replaced; without the correction Thursday is current', () => {
-  assert.deepEqual(currentOf(decision, null, after), [friday]);
-  assert.equal(standingOf(thursday, null, after), 'replaced');
-  const lines = linesOf('before');
-  const before = launch(lines);
-  assert.deepEqual(currentOf(before.decision, null, lines), [before.thursday]);
+  assert.deepEqual(currentOf(decision, NOW, lines), [friday]);
+  assert.equal(standingOf(thursday, NOW, lines), 'replaced');
+  assert.deepEqual(currentOf(before.decision, NOW, before.lines), [before.thursday]);
 });
 
 test('on the day before the correction Thursday holds and Friday has not started', () => {
-  assert.deepEqual(currentOf(decision, '2026-12-15', after), [thursday]);
-  assert.equal(standingOf(friday, '2026-12-15', after), 'later');
-  assert.deepEqual(currentOf(decision, '2026-12-13', after), []);
+  assert.deepEqual(currentOf(decision, '2026-12-15', lines), [thursday]);
+  assert.equal(standingOf(friday, '2026-12-15', lines), 'later');
+  assert.deepEqual(currentOf(decision, '2026-12-13', lines), []);
 });
 
-test('the inferred reason is unconfirmed, and is not a decision or part of this one', () => {
-  assert.equal(supportOf(reason, after), 'unconfirmed');
-  assert.ok(!decision.lines.includes(reason));
-  assert.ok(!decisionsOf(after).some((d) => d.lines.includes(reason)));
+test('a replacement in a note that is not loaded counts from the day the line ends', () => {
+  assert.equal(standingOf(thursday, '2026-12-15', [thursday]), 'current');
+  assert.equal(standingOf(thursday, '2026-12-16', [thursday]), 'replaced');
 });
 
-test('a person’s endorsement confirms an inference; an agent’s does not', () => {
-  /** @param {ObsLine} by @returns {ObsLine} */
-  const endorsement = (by) => ({
-    ...by,
-    loc: { ...by.loc, line_id: 'e'.repeat(12) },
-    category: 'endorsed',
-    pointers: [{ type: 'endorses', target: 'Launch', line_id: idOf(reason), resolved: true }],
-  });
-  assert.equal(supportOf(reason, [...after, endorsement(reason)]), 'unconfirmed');
-  assert.equal(supportOf(reason, [...after, endorsement(thursday)]), 'confirmed');
+test('now has both ends too: a line that has not started, and one past its end', () => {
+  assert.equal(standingOf(like(friday, { valid: { from: '2027-01-01' } }), NOW, []), 'later');
+  const past = like(friday, { valid: { from: '2026-12-01', to: '2026-12-20' } });
+  assert.equal(standingOf(past, NOW, []), 'ended');
+});
+
+test('a correction dated before the line it replaces does not hide the decision', () => {
+  const early = like(friday, { valid: { from: '2026-12-13' } });
+  const [d] = decisionsOf([thursday, reason, early]);
+  assert.equal(d?.id, decision.id);
+  assert.deepEqual(d?.lines, [thursday, early]);
+});
+
+test('one line that replaces two decisions makes them one, found by either id', () => {
+  const other = like(thursday, {}, 'a'.repeat(12));
+  const joined = decisionsOf([thursday, other, friday]);
+  assert.equal(joined.length, 1);
+  assert.deepEqual(joined[0]?.firsts, [idOf(thursday), idOf(other)]);
+  const seen = show(
+    { ...NOTHING, vault: VAULT, note: NOTE, decision: idOf(other) },
+    { ...data, lines: [thursday, other, friday], decisions: joined },
+  );
+  assert.equal(seen.selection.decision, decision.id);
+  assert.equal(seen.missing, false);
 });
 
 test('two lines that both replace one are both current', () => {
-  const other = { ...friday, loc: { ...friday.loc, line_id: 'f'.repeat(12) } };
-  const old = { ...thursday, superseded_by: [friday.loc, other.loc] };
-  const lines = [old, friday, other];
-  const [forked] = decisionsOf(lines);
+  const other = like(friday, {}, 'f'.repeat(12));
+  const old = like(thursday, { superseded_by: [friday.loc, other.loc] });
+  const all = [old, friday, other];
+  const [forked] = decisionsOf(all);
   assert.ok(forked);
-  assert.deepEqual(currentOf(forked, null, lines).map(idOf), [idOf(friday), idOf(other)]);
+  assert.deepEqual(currentOf(forked, NOW, all), [friday, other]);
+});
+
+test('the inferred reason is unconfirmed, and is not a decision or part of this one', () => {
+  assert.equal(supportOf(reason, lines, 'Launch'), 'unconfirmed');
+  assert.ok(!data.decisions.some((d) => d.lines.includes(reason)));
+});
+
+test('only a person’s endorsement of that line in that note confirms an inference', () => {
+  /** @param {ObsLine} by @param {string} target */
+  const endorsement = (by, target) =>
+    like(
+      by,
+      {
+        category: 'endorsed',
+        pointers: [{ type: 'endorses', target, line_id: idOf(reason), resolved: true }],
+      },
+      'e'.repeat(12),
+    );
+  /** @param {ObsLine} extra */
+  const support = (extra) => supportOf(reason, [...lines, extra], 'Launch');
+  assert.equal(support(endorsement(thursday, 'Launch')), 'confirmed');
+  assert.equal(support(endorsement(thursday, NOTE)), 'confirmed');
+  assert.equal(support(endorsement(reason, 'Launch')), 'unconfirmed');
+  assert.equal(support(endorsement(thursday, 'Another note')), 'unconfirmed');
 });
 
 /** @type {Selection} */
-const atDecision = { ...NOTHING, vault: 'person/alice', note: NOTE, decision: decision.id };
+const atDecision = { ...NOTHING, vault: VAULT, note: NOTE, decision: decision.id };
+/** @param {ObsLine} line @param {string | null} d */
+const choose = (line, d) =>
+  /** @type {const} */ ({ type: 'line', vault: VAULT, note: NOTE, line: idOf(line), decision: d });
+const atFriday = step(atDecision, choose(friday, decision.id));
+const RELEASE_CHECK = 'sources/release-check.md';
+const atSource = step(atFriday, { type: 'source', source: RELEASE_CHECK });
 
 test('down to a source and back up again visits every level once', () => {
-  const line = step(atDecision, {
-    type: 'line',
-    vault: 'person/alice',
-    note: NOTE,
-    line: idOf(friday),
-    decision: decision.id,
-  });
-  const source = step(line, { type: 'source', source: 'sources/release-check.md' });
-  assert.equal(levelOf(source), 'source');
-  assert.deepEqual(focusFor(line, source), { to: 'panel' });
+  assert.equal(levelOf(atSource), 'source');
+  assert.deepEqual(focusFor(atFriday, atSource), { to: 'panel', when: 'covering' });
 
-  assert.deepEqual(step(source, { type: 'up' }), line);
-  assert.deepEqual(focusFor(source, line), {
+  assert.deepEqual(step(atSource, { type: 'up' }), atFriday);
+  assert.deepEqual(focusFor(atSource, atFriday), {
     to: 'item',
     level: 'source',
-    id: 'sources/release-check.md',
+    id: RELEASE_CHECK,
   });
-  assert.deepEqual(step(line, { type: 'up' }), atDecision);
-  assert.deepEqual(focusFor(line, atDecision), { to: 'item', level: 'line', id: idOf(friday) });
+  assert.deepEqual(step(atFriday, { type: 'up' }), atDecision);
+  assert.deepEqual(focusFor(atFriday, atDecision), { to: 'item', level: 'line', id: idOf(friday) });
   const top = step(atDecision, { type: 'up' });
   assert.equal(levelOf(top), 'overview');
   assert.deepEqual(focusFor(atDecision, top), { to: 'item', level: 'decision', id: decision.id });
   // One step from the deepest level to the overview focuses the same decision.
-  assert.deepEqual(step(source, { type: 'overview' }), top);
-  assert.deepEqual(focusFor(source, top), { to: 'item', level: 'decision', id: decision.id });
+  assert.deepEqual(step(atSource, { type: 'overview' }), top);
+  assert.deepEqual(focusFor(atSource, top), { to: 'item', level: 'decision', id: decision.id });
+});
+
+test('another line chosen while a source is open is a move across, not up', () => {
+  const across = step(atSource, choose(thursday, decision.id));
+  assert.deepEqual(focusFor(atSource, across), { to: 'panel', when: 'covering' });
+});
+
+test('after a correction the new line is chosen and its heading takes focus', () => {
+  const at = step(atDecision, choose(thursday, decision.id));
+  const action = /** @type {const} */ ({
+    type: 'corrected',
+    line: idOf(friday),
+    decision: decision.id,
+  });
+  assert.deepEqual(step(at, action), atFriday);
+  assert.deepEqual(focusFor(at, atFriday, action.type), { to: 'panel', when: 'always' });
 });
 
 test('the unconfirmed reason beside a decision returns to that decision', () => {
-  const beside = step(atDecision, {
-    type: 'line',
-    vault: 'person/alice',
-    note: NOTE,
-    line: idOf(reason),
-    decision: null,
-  });
+  const beside = step(atDecision, choose(reason, null));
+  assert.equal(show(beside, data).selection.decision, decision.id);
   assert.deepEqual(step(beside, { type: 'up' }), atDecision);
 });
 
-test('the address holds the selection and gives it back', () => {
-  const full = { ...atDecision, line: idOf(friday), source: 'sources/x.md', asOf: '2026-12-16' };
-  assert.deepEqual(readSelection(new URLSearchParams(selectionSearch(full))), full);
-  assert.equal(selectionSearch(NOTHING), '');
+test('changing the day keeps the selection and leaves focus on the day', () => {
+  const dated = step(atDecision, { type: 'asOf', asOf: '2026-12-15' });
+  assert.equal(dated.decision, decision.id);
+  assert.deepEqual(focusFor(atDecision, dated), { to: 'stay' });
 });
 
-test('the Atlas addresses that exist today read as they do today', () => {
-  const params = new URLSearchParams(
-    'vault=org&folder=a&note=a%2Fb.md&line=abc&as_of=2026-01-02&live=1',
-  );
-  const s = readSelection(params);
-  assert.deepEqual(s, {
-    vault: 'org',
-    note: 'a/b.md',
-    decision: null,
-    line: 'abc',
-    source: null,
-    asOf: '2026-01-02',
-  });
-  assert.equal(selectionSearch(s, params), `?${params}`);
-  assert.equal(levelOf(readSelection(new URLSearchParams('vault=org&note=n.md'))), 'note');
+test('an address with only a note opens on its one decision', () => {
+  const seen = show(readSelection(new URLSearchParams(`note=${NOTE}`)), data);
+  assert.deepEqual(seen.selection, atDecision);
+  assert.equal(seen.missing, false);
+});
+
+test('a source the line does not cite is not shown; one it cites is', () => {
+  assert.deepEqual(show(atSource, data).selection, atSource);
+  const wrong = { ...atFriday, source: 'sources/launch-plan.md' };
+  assert.deepEqual(show(wrong, data).selection, atFriday);
+});
+
+test('a name that is not here is said to be missing, and the level above is shown', () => {
+  const line = show({ ...atDecision, line: '0'.repeat(12) }, data);
+  assert.deepEqual([line.missing, line.selection], [true, atDecision]);
+  const note = show({ ...atDecision, note: 'gone.md' }, data);
+  assert.deepEqual([note.missing, note.level], [true, 'overview']);
+  // Friday's line does not exist without the correction.
+  assert.equal(show(atFriday, before.data).missing, true);
+});
+
+test('the address holds a selection and gives it back', () => {
+  const full = { ...atSource, asOf: '2026-12-16' };
+  assert.deepEqual(readSelection(new URLSearchParams(selectionSearch(full))), full);
+  assert.equal(selectionSearch(NOTHING), '');
 });
 
 test('the day and live stay through a return to the overview; folder goes with its vault', () => {
@@ -166,14 +243,37 @@ test('the day and live stay through a return to the overview; folder goes with i
   );
 });
 
-test('a level without the ones above it is dropped', () => {
-  assert.equal(levelOf(readSelection(new URLSearchParams('line=abc&source=s.md'))), 'overview');
-  const s = readSelection(new URLSearchParams('vault=org&note=n.md&source=s.md'));
-  assert.equal(levelOf(s), 'note');
+test('addresses without the new parameters read and write as the Atlas’s own code does', async () => {
+  // ui/src/atlas/url.ts itself, without its import of the Inspector's link builder.
+  const url = new URL('../../../ui/src/atlas/url.ts', import.meta.url);
+  const code = stripTypeScriptTypes(readFileSync(url, 'utf8')).replace(
+    /^import .*'\.\.\/provenance';$/m,
+    'const inspectHref = () => "";',
+  );
+  const atlas = await import(`data:text/javascript,${encodeURIComponent(code)}`);
+  for (const text of [
+    '',
+    'note=n.md',
+    'note=n.md&line=abc',
+    'vault=org&line=abc',
+    'vault=&note=n.md&line=',
+    'vault=org&folder=a&note=a%2Fb+c.md&line=abc&as_of=2026-01-02&live=1',
+    'live=0&as_of=2026-01-02T03:04:05Z&vault=team%2Fx',
+    'line=1&note=a.md&note=b.md&vault=org',
+  ]) {
+    const params = new URLSearchParams(text);
+    const theirs = atlas.readAtlasLocation(params);
+    const ours = readSelection(params);
+    const { vault, note, line, asOf } = theirs;
+    assert.deepEqual(ours, { vault, note, line, asOf, decision: null, source: null }, text);
+    assert.equal(selectionSearch(ours, params), atlas.atlasSearch(theirs), text);
+  }
 });
 
-test('changing the day keeps the selection and leaves focus on the day', () => {
-  const dated = step(atDecision, { type: 'asOf', asOf: '2026-12-15' });
-  assert.equal(dated.decision, decision.id);
-  assert.deepEqual(focusFor(atDecision, dated), { to: 'none' });
+test('captures of two days compare equal, and a changed word does not', () => {
+  const text = JSON.stringify(story);
+  const nextDay = JSON.parse(text.replaceAll(NOW, '2026-12-24'));
+  assert.deepEqual(comparable(nextDay), comparable(story));
+  const changed = JSON.parse(text.replaceAll('The launch is Friday', 'The launch is Monday'));
+  assert.notDeepEqual(comparable(changed), comparable(story));
 });

@@ -26,6 +26,7 @@ import {
   sync,
   tempRoot,
 } from '../../../ui/e2e/support/exograph.ts';
+import { comparable } from './comparable.mjs';
 
 const OUT = join(dirname(fileURLToPath(import.meta.url)), 'story.json');
 export const VAULT = 'person/alice';
@@ -252,25 +253,6 @@ export async function capture() {
   } finally {
     removeRoot(root);
   }
-}
-
-/**
- * The capture with what changes from day to day or run to run made equal: a line's stamp
- * date is part of its id and of its note's checksum, and each write has a new write id.
- */
-export function comparable(story) {
-  const names = new Map();
-  const name = (kind) => (id) => {
-    if (!names.has(id)) names.set(id, `<${kind} ${names.size + 1}>`);
-    return names.get(id);
-  };
-  const text = JSON.stringify(story.states)
-    .replace(/sha256:[0-9a-f]{64}/g, name('checksum'))
-    .replace(/(?<="line_id":"|#\^)[0-9a-f]{12}/g, name('line'))
-    .replace(/(?<="write_id":")[^"]+/g, name('write'))
-    .replace(/(?<="written":")[0-9-]+/g, '<today>')
-    .replace(/(\(by:[a-z]+@[0-9a-f]{8} )[0-9-]+\)/g, '$1<today>)');
-  return JSON.parse(text);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

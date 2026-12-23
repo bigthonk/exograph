@@ -5,7 +5,7 @@
 //
 // It seeds the story into a temporary root, starts `exograph ui` on it and walks one
 // written-down path with a real browser. A step is one click or one key press. For each
-// question it reports the first step after which the page's visible text answers it. This
+// question it reports the first step after which the page shows the answer. This
 // measures the path. Whether people understand the page is a question for people.
 
 import { createRequire } from 'node:module';
@@ -17,20 +17,28 @@ const { chromium } = createRequire(new URL('../../../ui/package.json', import.me
   '@playwright/test',
 );
 
-/** What the page must show, in its visible text, to answer each question. */
+/**
+ * What answers each question: words that must stand together in one visible list item,
+ * option, article or panel section. The page as a whole does not count: the signed-in
+ * person's name is always somewhere on it.
+ */
 const QUESTIONS = [
-  ['Which day is the launch?', (t) => t.includes('The launch is Friday')],
-  [
-    'Who decided that?',
-    (t) => t.includes('The launch is Friday') && /\balice\b/i.test(t.replace(/person\/alice/g, '')),
-  ],
-  [
-    'What was it before?',
-    (t) => t.includes('The launch is Friday') && t.includes('The launch is Thursday'),
-  ],
-  ['Is the reason confirmed?', (t) => t.includes('accessibility review') && /inferred/i.test(t)],
-  ['What does the source say?', (t) => t.includes('Nobody gave a reason in this meeting')],
+  ['Which day is the launch?', [[/The launch is Friday/]]],
+  ['Who decided that?', [[/The launch is Friday/, /\balice\b(?!\/)/i]]],
+  ['What was it before?', [[/The launch is Friday/], [/The launch is Thursday/]]],
+  ['Is the reason confirmed?', [[/accessibility review/, /inferred|not confirmed/i]]],
+  ['What does the source say?', [[/Nobody gave a reason in this meeting/]]],
 ];
+
+/** The visible text of the smallest blocks of the page that a visitor reads as one thing. */
+const blocks = () => {
+  const all = [...document.querySelectorAll('li, [role=option], article, section, aside, pre')];
+  return all
+    .filter(
+      (el) => el.checkVisibility() && !all.some((other) => other !== el && el.contains(other)),
+    )
+    .map((el) => el.innerText);
+};
 
 const root = tempRoot('second-mind-baseline');
 let server;
@@ -46,10 +54,18 @@ try {
   const answered = new Map();
   let steps = 0;
   const look = async () => {
-    await page.waitForTimeout(700); // the answers of the reads a step starts
-    const text = await page.evaluate(() => document.body.innerText);
-    for (const [question, shows] of QUESTIONS) {
-      if (!answered.has(question) && shows(text)) answered.set(question, steps);
+    // The reads a step starts have been answered once the text stops changing.
+    let last = '';
+    for (let same = 0; same < 6;) {
+      const text = await page.evaluate(() => document.body.innerText);
+      same = text === last ? same + 1 : 0;
+      last = text;
+      await page.waitForTimeout(100);
+    }
+    const read = await page.evaluate(blocks);
+    for (const [question, needs] of QUESTIONS) {
+      const shown = needs.every((words) => read.some((t) => words.every((w) => w.test(t))));
+      if (!answered.has(question) && shown) answered.set(question, steps);
     }
   };
   const path = [];

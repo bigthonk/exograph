@@ -1,9 +1,14 @@
 // @ts-check
-// The selection contract of SELECTION.md, as code: what is selected, how the address
-// holds it, what each action does to it, and where focus goes. Pure functions, no DOM.
-// Both prototypes use this file and nothing else to change the selection.
+// The selection contract of SELECTION.md, as code: how the address holds a selection, what
+// part of it the loaded data can show, what each action does to it, and where focus goes.
+// Pure functions, no DOM. Both prototypes change the selection through this file alone.
+
+import { idOf } from './decisions.mjs';
 
 /**
+ * @import { ObsLine } from '../../../ui/src/api/generated.ts'
+ * @import { Decision } from './decisions.mjs'
+ *
  * @typedef {object} Selection
  * @property {string | null} vault
  * @property {string | null} note
@@ -14,16 +19,32 @@
  *
  * @typedef {'overview' | 'note' | 'decision' | 'line' | 'source'} Level
  *
+ * @typedef {object} Loaded What the page has read, to show a selection from.
+ * @property {(vault: string | null, note: string) => { vault: string, note: string } | undefined} findNote
+ * @property {readonly ObsLine[]} lines
+ * @property {readonly Decision[]} decisions
+ * @property {(vault: string, cited: string) => string | undefined} sourcePath
+ *   The path of the source a citation names, by its title or its path.
+ *
+ * @typedef {object} Shown
+ * @property {Selection} selection The part of the address the page can show.
+ * @property {Level} level         Its level.
+ * @property {boolean} missing     The address names a note, decision or line that is not here.
+ * @property {Decision | null} decision
+ * @property {ObsLine | null} line
+ *
  * @typedef {{ type: 'decision', vault: string, note: string, decision: string }
+ *   | { type: 'note', vault: string, note: string }
  *   | { type: 'line', vault: string, note: string, line: string, decision: string | null }
  *   | { type: 'source', source: string }
  *   | { type: 'up' }
  *   | { type: 'overview' }
- *   | { type: 'asOf', asOf: string | null }} Action
+ *   | { type: 'asOf', asOf: string | null }
+ *   | { type: 'corrected', line: string, decision: string | null }} Action
  *
- * @typedef {{ to: 'none' }
- *   | { to: 'panel' }
- *   | { to: 'item', level: 'decision' | 'line' | 'source' | 'note', id: string }} Focus
+ * @typedef {{ to: 'stay' }
+ *   | { to: 'panel', when: 'covering' | 'always' }
+ *   | { to: 'item', level: 'note' | 'decision' | 'line' | 'source', id: string }} Focus
  */
 
 /** @type {Readonly<Selection>} */
@@ -36,66 +57,54 @@ export const NOTHING = Object.freeze({
   asOf: null,
 });
 
-/** The parameters of the Atlas address in the design spec's order, with the two new ones. */
+/** The Atlas's parameters in the design spec's order, with the two new ones. */
 const ORDER = ['vault', 'folder', 'note', 'decision', 'line', 'source', 'as_of', 'live'];
 
 /**
- * A level needs the ones above it: a line without its note, or a source without the line
- * that cites it, names nothing and is dropped.
+ * The address as written, each field by itself, as the Atlas reads it today. Whether it
+ * names something the page can show is a separate question: `show`.
  *
- * @param {Selection} s
+ * @param {URLSearchParams} params
  * @returns {Selection}
  */
-function whole(s) {
-  const note = s.vault === null ? null : s.note;
-  const line = note === null ? null : s.line;
-  return {
-    vault: s.vault,
-    note,
-    decision: note === null ? null : s.decision,
-    line,
-    source: line === null ? null : s.source,
-    asOf: s.asOf,
-  };
-}
-
-/** @param {URLSearchParams} params @returns {Selection} */
 export function readSelection(params) {
   /** @param {string} name */
   const get = (name) => params.get(name) || null;
-  return whole({
+  return {
     vault: get('vault'),
     note: get('note'),
     decision: get('decision'),
     line: get('line'),
     source: get('source'),
     asOf: get('as_of'),
-  });
+  };
 }
 
 /**
- * The address for `selection`, over the one the page has now. A parameter this contract
- * does not own (`live`, a filter) is kept. `folder` goes when the vault changes.
+ * The address for `selection`, over the one the page has now. `live` and `folder` are the
+ * Atlas's and are kept, `folder` only while the vault stays. So is a parameter that
+ * neither names, such as a filter.
  *
- * @param {Selection} selection
+ * @param {Selection} s
  * @param {URLSearchParams} [current]
  * @returns {string} '' or '?...'
  */
-export function selectionSearch(selection, current = new URLSearchParams()) {
-  const s = whole(selection);
+export function selectionSearch(s, current = new URLSearchParams()) {
+  const sameVault = (current.get('vault') || null) === s.vault;
   /** @type {Record<string, string | null>} */
-  const own = {
+  const values = {
     vault: s.vault,
+    folder: sameVault ? current.get('folder') : null,
     note: s.note,
     decision: s.decision,
     line: s.line,
     source: s.source,
     as_of: s.asOf,
+    live: current.get('live') === '1' ? '1' : null,
   };
   const out = new URLSearchParams();
   for (const name of ORDER) {
-    const moved = name === 'folder' && (current.get('vault') || null) !== s.vault;
-    const value = name in own ? own[name] : moved ? null : current.get(name);
+    const value = values[name];
     if (value) out.set(name, value);
   }
   for (const [name, value] of current) if (!ORDER.includes(name)) out.append(name, value);
@@ -103,7 +112,7 @@ export function selectionSearch(selection, current = new URLSearchParams()) {
   return text ? `?${text}` : '';
 }
 
-/** @param {Selection} s @returns {Level} */
+/** The deepest thing chosen, in a selection `show` has checked. @param {Selection} s @returns {Level} */
 export function levelOf(s) {
   if (s.source !== null) return 'source';
   if (s.line !== null) return 'line';
@@ -111,54 +120,87 @@ export function levelOf(s) {
   return s.note !== null ? 'note' : 'overview';
 }
 
-const DEPTH = { overview: 0, note: 1, decision: 2, line: 3, source: 4 };
+/**
+ * The part of an address the loaded data can show. The page draws this, and every action
+ * starts from it. The address itself is left as it is until the next action.
+ *
+ * @param {Selection} s
+ * @param {Loaded} data
+ * @returns {Shown}
+ */
+export function show(s, data) {
+  const top = { ...NOTHING, vault: s.vault, asOf: s.asOf };
+  if (s.note === null) {
+    const missing = s.line !== null || s.decision !== null;
+    return { selection: top, level: 'overview', missing, decision: null, line: null };
+  }
+  const at = data.findNote(s.vault, s.note);
+  if (!at) return { selection: top, level: 'overview', missing: true, decision: null, line: null };
 
-/** @param {Selection} s @returns {Selection} */
-function up(s) {
-  const level = levelOf(s);
-  if (level === 'source') return { ...s, source: null };
-  if (level === 'line') return { ...s, line: null };
-  // The overview keeps the vault, the folder and the day: they are filters, not selection.
-  return { ...s, note: null, decision: null };
+  const inNote = data.decisions.filter((d) => d.vault === at.vault && d.note === at.note);
+  const named = inNote.find((d) => s.decision !== null && d.firsts.includes(s.decision));
+  const line =
+    data.lines.find(
+      (l) => l.loc.vault === at.vault && l.loc.note === at.note && idOf(l) === s.line,
+    ) ?? null;
+  // A line's own decision; else the one named, for a line beside it; else the only one the
+  // note holds, so an address with just `note` opens on it.
+  const decision =
+    data.decisions.find((d) => line !== null && d.lines.includes(line)) ??
+    named ??
+    (inNote.length === 1 ? (inNote[0] ?? null) : null);
+  const cited = line?.sources.some(
+    (c) => c.resolved && data.sourcePath(at.vault, c.target) === s.source,
+  );
+  /** @type {Selection} */
+  const selection = {
+    ...at,
+    decision: decision?.id ?? null,
+    line: line ? s.line : null,
+    source: cited ? s.source : null,
+    asOf: s.asOf,
+  };
+  const missing = (s.line !== null && !line) || (s.decision !== null && !named && !line);
+  return { selection, level: levelOf(selection), missing, decision, line };
 }
 
 /**
- * The selection after `action`. The caller writes it to the address with a new history
- * entry, or leaves the address alone when nothing changed.
+ * The selection after `action`, from what the page shows. The caller gives it a new
+ * history entry, unless nothing changed.
  *
  * @param {Selection} s
  * @param {Action} action
  * @returns {Selection}
  */
 export function step(s, action) {
+  const top = { ...NOTHING, vault: s.vault, asOf: s.asOf };
   switch (action.type) {
+    case 'note':
+      return { ...top, vault: action.vault, note: action.note };
     case 'decision':
-      return {
-        vault: action.vault,
-        note: action.note,
-        decision: action.decision,
-        line: null,
-        source: null,
-        asOf: s.asOf,
-      };
+      return { ...top, vault: action.vault, note: action.note, decision: action.decision };
     case 'line': {
       // A line beside the decision, in the same note, keeps the decision to return to.
       const beside = s.vault === action.vault && s.note === action.note ? s.decision : null;
       return {
+        ...top,
         vault: action.vault,
         note: action.note,
         decision: action.decision ?? beside,
         line: action.line,
-        source: null,
-        asOf: s.asOf,
       };
     }
     case 'source':
-      return whole({ ...s, source: action.source });
+      return s.line === null ? s : { ...s, source: action.source };
+    case 'corrected':
+      return { ...s, decision: action.decision, line: action.line, source: null };
     case 'up':
-      return up(s);
+      if (s.source !== null) return { ...s, source: null };
+      if (s.line !== null) return { ...s, line: null };
+      return top;
     case 'overview':
-      return { ...NOTHING, vault: s.vault, asOf: s.asOf };
+      // The vault, the folder and the day are filters, not selection: they stay.
+      return top;
     case 'asOf':
       return { ...s, asOf: action.asOf };
   }
@@ -170,30 +212,41 @@ export function sameSelection(a, b) {
 }
 
 /**
- * Where focus goes when the selection moves from `from` to `to`, by an action or by the
- * browser's Back. Going up, to the item that opened the level just left. Going down or
- * across, to the panel, which the view obeys only when the panel covers the item the
- * person used; otherwise focus stays on that item.
+ * Whether `to` is where going up from `from` leads. @param {Selection} from @param {Selection} to
+ */
+function isAbove(from, to) {
+  let s = { ...from, asOf: to.asOf };
+  while (levelOf(s) !== 'overview') {
+    s = step(s, { type: 'up' });
+    if (sameSelection(s, to)) return true;
+  }
+  return false;
+}
+
+/**
+ * Where focus goes when what the page shows moves from `from` to `to`, by an action or by
+ * the browser's Back. Up: to the item that opened the level just left. Down or across: to
+ * the panel's heading, but only when the panel covers the item the person used; beside
+ * it, focus stays on the item. After a correction the controls used are gone, so the
+ * panel's heading takes focus always.
  *
  * @param {Selection} from
  * @param {Selection} to
+ * @param {Action['type']} [action] Absent for the browser's Back and Forward.
  * @returns {Focus}
  */
-export function focusFor(from, to) {
-  const target = levelOf(to);
-  if (DEPTH[target] < DEPTH[levelOf(from)]) {
-    if (target === 'line') return { to: 'item', level: 'source', id: from.source ?? '' };
-    if (target === 'decision' || (target === 'note' && from.line !== null)) {
-      return { to: 'item', level: 'line', id: from.line ?? '' };
-    }
-    if (from.decision !== null) return { to: 'item', level: 'decision', id: from.decision };
-    return { to: 'item', level: 'note', id: from.note ?? '' };
+export function focusFor(from, to, action) {
+  if (action === 'corrected') return { to: 'panel', when: 'always' };
+  if (isAbove(from, to)) {
+    const level = levelOf(to);
+    if (level === 'line') return { to: 'item', level: 'source', id: from.source ?? '' };
+    if (level !== 'overview') return { to: 'item', level: 'line', id: from.line ?? '' };
+    return from.decision !== null
+      ? { to: 'item', level: 'decision', id: from.decision }
+      : { to: 'item', level: 'note', id: from.note ?? '' };
   }
-  const moved =
-    from.vault !== to.vault ||
-    from.note !== to.note ||
-    from.decision !== to.decision ||
-    from.line !== to.line ||
-    from.source !== to.source;
-  return moved && target !== 'overview' ? { to: 'panel' } : { to: 'none' };
+  const chosen = { ...to, asOf: from.asOf };
+  return sameSelection(from, chosen) || levelOf(to) === 'overview'
+    ? { to: 'stay' }
+    : { to: 'panel', when: 'covering' };
 }

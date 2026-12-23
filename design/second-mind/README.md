@@ -17,7 +17,7 @@ protocol.
 
 ## The fixture
 
-`story.json` holds unedited answers of `GET /api/graph`, `read` and `links`, in the types
+`story.json` holds answers of `GET /api/graph`, `read` and `links`, in the types
 of `ui/src/api/generated.ts`, at three moments:
 
 | State | Holds |
@@ -41,8 +41,12 @@ baseline also need the binary that `BASELINE.md` builds.
 ```sh
 node --test design/second-mind/check/selection.test.mjs
 ui/node_modules/.bin/tsc -p design/second-mind
-node design/second-mind/fixture/capture.mjs --check   # story.json is still what the server answers
+node design/second-mind/fixture/capture.mjs --check   # a new capture says the same
 node design/second-mind/check/baseline.mjs
 ```
 
-CI does not run these yet.
+`--check` makes stamp dates, checksums and write ids equal before it compares, because they
+change with every capture. It compares everything else: the words, the authors, the shapes
+and which id points at which.
+
+CI does not run these.
