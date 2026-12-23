@@ -79,9 +79,7 @@ test('a first-time user goes from an empty root to a decision, why it holds and 
     await expect(why).toContainText('planning call, 17 December');
 
     // Corrected from the palette, without leaving the page.
-    await page.keyboard.press('ControlOrMeta+k');
-    await page.keyboard.type('correct a memory');
-    await page.keyboard.press('Enter');
+    await fromPalette(page, 'correct a memory');
     const correct = page.getByRole('dialog', { name: 'Correct a memory' });
     await expect(correct).toBeVisible();
     await page.keyboard.type('launch');
@@ -135,6 +133,14 @@ async function escapeTo(page: Page, control: Locator) {
   await expect(control).toBeFocused();
 }
 
+/** Runs the command `name` from the palette, by keyboard. */
+async function fromPalette(page: Page, name: string) {
+  await page.keyboard.press('ControlOrMeta+k');
+  await expect(page.getByRole('combobox')).toBeFocused();
+  await page.keyboard.type(name);
+  await page.keyboard.press('Enter');
+}
+
 /** Presses `key` and expects the focus still in the open dialog. */
 async function staysInDialog(page: Page, key: string) {
   await page.keyboard.press(key);
@@ -168,6 +174,36 @@ test('quick capture holds the keyboard while it loads and while it is open, and 
     await page.keyboard.press('Enter');
     await expect(opening).toBeFocused();
     for (const key of ['Tab', 'Tab', 'Shift+Tab', 'Shift+Tab']) await staysInDialog(page, key);
+    const cancel = opening.getByRole('button', { name: 'Cancel' });
+    await expect(cancel).toBeVisible();
+    await page.keyboard.press('Tab');
+    await expect(cancel).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(opening).toHaveCount(0);
+    await expect(add).toBeFocused();
+
+    // A click beside it closes it, as with any dialog.
+    await page.keyboard.press('Enter');
+    await expect(cancel).toBeVisible();
+    await page.mouse.click(5, 5);
+    await expect(opening).toHaveCount(0);
+    await expect(add).toBeFocused();
+
+    // The view changes behind it, and the control it was opened from goes: the focus lands
+    // on the new view's heading.
+    await page.getByRole('main').getByRole('button', { name: 'Refresh' }).focus();
+    await fromPalette(page, 'Add a memory');
+    await expect(opening).toBeFocused();
+    await fromPalette(page, 'Setup');
+    await expect(page).toHaveURL(/\/setup$/);
+    await expect(page.locator('#main h1')).toHaveText('Setup');
+    await escapeTo(page, heading(page, 'Setup'));
+    await page.goBack();
+    await expect(heading(page, 'Status')).toBeFocused();
+
+    await add.focus();
+    await page.keyboard.press('Enter');
+    await expect(opening).toBeFocused();
     arrive();
     const dialog = page.getByRole('dialog', { name: 'Add a memory' });
     await expect(dialog.getByLabel('What should be remembered?')).toBeFocused();
@@ -177,9 +213,7 @@ test('quick capture holds the keyboard while it loads and while it is open, and 
     const refresh = page.getByRole('main').getByRole('button', { name: 'Refresh' });
     await refresh.focus();
     for (const name of ['Correct a memory', 'Add a memory', 'Correct a memory']) {
-      await page.keyboard.press('ControlOrMeta+k');
-      await page.keyboard.type(name);
-      await page.keyboard.press('Enter');
+      await fromPalette(page, name);
       await expect(page.getByRole('dialog', { name })).toBeVisible();
       await expect(page.getByRole('dialog').locator(':focus')).toHaveCount(1);
       await escapeTo(page, refresh);
@@ -190,9 +224,7 @@ test('quick capture holds the keyboard while it loads and while it is open, and 
     await addLaunchDate(page);
     await page.getByRole('button', { name: 'Done' }).click();
     await expect(add).toBeFocused();
-    await page.keyboard.press('ControlOrMeta+k');
-    await page.keyboard.type('Correct a memory');
-    await page.keyboard.press('Enter');
+    await fromPalette(page, 'Correct a memory');
     const correct = page.getByRole('dialog', { name: 'Correct a memory' });
     await expect(correct).toBeVisible();
     await page.keyboard.type('launch');
@@ -213,8 +245,14 @@ test('quick capture holds the keyboard while it loads and while it is open, and 
     await expect(line).toHaveCount(0);
     for (const key of ['Shift+Tab', 'Shift+Tab', 'Tab']) {
       await page.keyboard.press(key);
-      // The browser's own controls may have it, never the page.
-      await expect(page.locator('[inert] :focus')).toHaveCount(0);
+      // The browser's own controls may have it (then it is on the body), never the page.
+      await expect(page.locator('[inert] #main')).toHaveCount(1);
+      const at = await page.evaluate(() => {
+        const active = document.activeElement;
+        if (active === document.body) return 'nothing';
+        return active?.closest('[role="dialog"]') ? 'the dialog' : (active?.outerHTML ?? '');
+      });
+      expect(['nothing', 'the dialog'], `after ${key}`).toContain(at);
     }
     await correct.getByRole('button', { name: 'Cancel' }).focus();
     await staysInDialog(page, 'Tab');

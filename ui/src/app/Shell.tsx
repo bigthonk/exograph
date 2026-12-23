@@ -245,6 +245,11 @@ function CaptureLoading({ onCancel }: { onCancel: () => void }) {
   return (
     <div className="fixed inset-0 z-40 flex items-start justify-center px-4 pt-[12vh]">
       <div
+        className={slow ? 'absolute inset-0 bg-overlay' : 'absolute inset-0'}
+        onClick={onCancel}
+        aria-hidden="true"
+      />
+      <div
         ref={panel}
         role="dialog"
         aria-modal="true"
@@ -260,7 +265,7 @@ function CaptureLoading({ onCancel }: { onCancel: () => void }) {
         }}
         className={
           slow
-            ? 'flex w-full max-w-[640px] flex-col gap-4 rounded-lg border border-line bg-surface p-6 shadow-lg'
+            ? 'relative flex w-full max-w-[640px] flex-col gap-4 rounded-lg border border-line bg-surface p-6 shadow-lg'
             : ''
         }
       >
@@ -357,9 +362,10 @@ export function Shell() {
     captureOpenRef.current = captureOpen;
     // Not when something else took focus as it closed, as a view it led to does.
     const back = captureOpener.current;
-    if (closed && document.activeElement === document.body && back instanceof HTMLElement) {
-      back.focus();
-    }
+    if (!closed || document.activeElement !== document.body) return;
+    if (back instanceof HTMLElement && back !== document.body && back.isConnected) back.focus();
+    // The page changed behind it: to the new view's heading, as after any change of view.
+    else document.querySelector<HTMLElement>('#main h1')?.focus();
   }, [captureOpen]);
   useEffect(() => {
     // Quick capture moved on under the palette or the map, so the control to return to is
