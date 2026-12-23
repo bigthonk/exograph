@@ -31,6 +31,7 @@ it('welcome-1: offers three ways to start and a keyboard path back to the Atlas'
   expect(screen.getByRole('button', { name: 'Connect a client' })).toBeVisible();
   expect(screen.getByRole('button', { name: 'Bring notes' })).toBeVisible();
   const calls = client.calls.slice();
+  const graphs = client.graphCalls.slice();
   const sessions = structuredClone(client.sessions);
   sample.focus();
   await user.keyboard('{Enter}');
@@ -47,6 +48,7 @@ it('welcome-1: offers three ways to start and a keyboard path back to the Atlas'
   await user.keyboard('{Escape}');
   expect(sample).toHaveFocus();
   expect(client.calls).toEqual(calls);
+  expect(client.graphCalls).toEqual(graphs);
   expect(client.sessions).toEqual(sessions);
   await user.click(screen.getByRole('button', { name: 'Open Atlas' }));
   expect(screen.getByRole('heading', { name: 'Atlas', level: 1 })).toBeVisible();
@@ -81,6 +83,9 @@ it('waits for a slow local catalog retry without superseding its answer', async 
     tools: { status: fresh },
   });
   renderApp(client);
+  await waitFor(() => expect(attempts).toBe(2));
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
   expect(await screen.findByText('Try the sample', {}, { timeout: 3500 })).toBeVisible();
   expect(attempts).toBe(2);
 });
@@ -238,7 +243,33 @@ it('waits for an open vault to refresh after returning from a past date', async 
   expect(await screen.findByRole('alert')).toHaveTextContent('Refresh refused');
 });
 
-it('honours a status retry delay across Live firing changes', async () => {
+it('recovers an interrupted vault refresh when the server rejects the next date', async () => {
+  let finish: (() => void) | undefined;
+  const client = graphClient({
+    answer: (query) => {
+      if (query.as_of === 'main') throw new ApiError(400, 'invalid_argument', 'Invalid date');
+      if (!query.vault || query.as_of || finish) return empty;
+      return new Promise<typeof empty>((resolve) => {
+        finish = () => resolve(empty);
+      });
+    },
+    tools: { status: fresh },
+  });
+  const router = renderApp(client, '/atlas?vault=eng&as_of=2026-01-01');
+  await waitFor(() =>
+    expect(client.graphCalls).toContainEqual({ vault: 'eng', as_of: '2026-01-01' }),
+  );
+  await screen.findByText('No notes you can read yet.');
+  await act(() => router.navigate('/atlas'));
+  await waitFor(() => expect(finish).toBeDefined());
+  await act(() => router.navigate('/atlas?as_of=main'));
+  const dismiss = await screen.findByRole('button', { name: 'Dismiss' });
+  finish?.();
+  await userEvent.click(dismiss);
+  expect(await screen.findByText('Try the sample')).toBeVisible();
+});
+
+it('honours a status retry delay across Live firing changes and local filters', async () => {
   const client = graphClient({ answer: () => empty, tools: { status: fresh } });
   const call = vi
     .spyOn(client, 'call')
@@ -249,7 +280,12 @@ it('honours a status retry delay across Live firing changes', async () => {
   const retry = await screen.findByRole('button', { name: 'Try again' });
   const toggle = screen.getByRole('button', { name: 'Live firing' });
   await userEvent.click(toggle);
+  expect(screen.queryByText('No notes you can read yet.')).toBeNull();
   await userEvent.click(toggle);
+  const filters = screen.getByRole('region', { name: 'Atlas filters' });
+  await userEvent.click(within(filters).getByRole('checkbox', { name: 'Drifted code anchors' }));
+  expect(screen.queryByText('No notes you can read yet.')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'New note' })).toBeNull();
   expect(call).toHaveBeenCalledTimes(1);
   expect(retry).toBeVisible();
   expect(retry).toHaveAttribute('aria-disabled', 'true');
@@ -261,9 +297,16 @@ it('checks again when the person retries a refused status request', async () => 
     .spyOn(client, 'call')
     .mockRejectedValueOnce(new ApiError(503, 'internal', 'Busy'));
   renderApp(client);
-  await userEvent.click(await screen.findByRole('button', { name: 'Try again' }));
-  expect(await screen.findByText('Try the sample')).toBeVisible();
+  const retry = await screen.findByRole('button', { name: 'Try again' });
+  const toggle = screen.getByRole('button', { name: 'Live firing' });
+  await userEvent.click(toggle);
+  await userEvent.click(retry);
+  expect(await screen.findByText('No notes you can read yet.')).toBeVisible();
+  expect(screen.queryByText('Try the sample')).toBeNull();
   expect(call).toHaveBeenCalledTimes(2);
+  await userEvent.click(toggle);
+  expect(await screen.findByText('Try the sample')).toBeVisible();
+  expect(call).toHaveBeenCalledTimes(3);
 });
 
 it('measures the Atlas at the current window height after leaving Welcome', async () => {

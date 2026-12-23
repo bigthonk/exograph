@@ -100,10 +100,14 @@ test('first run by keyboard, reset leaves real vaults alone, existing memory ope
       'vaults/person/alice/sources/',
     );
     await page.keyboard.press('Escape');
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('button', { name: 'New note' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('button', { name: 'Open Atlas' })).toBeFocused();
     const refreshed = page.waitForResponse(
       (response) => new URL(response.url()).pathname === '/api/graph',
     );
-    await page.getByRole('button', { name: 'Open Atlas' }).press('Enter');
+    await page.keyboard.press('Enter');
     const graph = await refreshed;
     expect(graph.status()).toBe(200);
     await graph.finished();

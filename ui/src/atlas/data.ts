@@ -397,6 +397,13 @@ export class AtlasStore {
         // map yet, the last good date is Now.
         this.set({ pendingAsOf: undefined, asOfError: failure });
         if (!this.snapshot.overview) return this.load(null, true).then(() => false);
+        // Changing the date invalidated any in-flight listings. We kept
+        // the last good map, so finish those listings at its accepted date.
+        for (const [id, state] of this.snapshot.vaults) {
+          if (state.refreshing || state.status === 'loading') {
+            void this.fetchVault(id, state.folder, state.refreshing === true);
+          }
+        }
       } else {
         this.set({
           status: this.snapshot.overview ? 'ready' : 'error',

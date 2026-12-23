@@ -39,26 +39,34 @@ export function useFirstRun(
 
   // The graph counts only derived notes. Check for sources and repositories
   // before replacing the Atlas. Keep it mounted while the check is pending.
-  const check = enabled && empty && !overview?.cut;
-  // Keep the same RetryLater countdown across filters and Live toggles.
-  // Only an explicit retry may repeat a refused request.
-  const [refusal, setRefusal] = useState<ApiError>();
+  // Keep a failed check and its RetryLater countdown across filters and Live
+  // toggles. Allow an explicit retry there without replacing a filtered map.
+  const [retry, setRetry] = useState<ApiError | 'requested'>();
+  const check =
+    empty && !overview?.cut && snapshot.asOf === null && (enabled || retry !== undefined);
+  const failure = retry === 'requested' ? undefined : retry;
   const {
     data,
     loading,
     error: statusError,
     reload,
-  } = useToolQuery('status', check && !refusal ? {} : null);
-  if (statusError?.status === 429 || statusError?.status === 503) setRefusal(statusError);
+  } = useToolQuery('status', check && !failure ? {} : null);
+  if (statusError) setRetry(statusError);
+  else if (retry === 'requested' && !loading) setRetry(undefined);
   useEffect(() => {
     // A disabled query keeps its previous answer. Invalidate it without a
     // request so returning from a deep link waits for fresh counts.
     if (!check) reload();
   }, [check, reload]);
 
-  const preparing = starting && attempt === 0;
+  // After the first automatic attempt, manual retry remains available
+  // between failures, never while the prior request is still in flight.
+  const preparing =
+    (starting && attempt === 0) ||
+    (!overview && snapshot.status === 'loading' && error?.code === 'not_indexed');
   return {
     show:
+      enabled &&
       !loading &&
       data?.vault.notes === 0 &&
       data.vault.skipped.unreadable === 0 &&
@@ -71,9 +79,9 @@ export function useFirstRun(
     preparing,
     loading: preparing || loading,
     check,
-    error: refusal ?? statusError,
+    error: failure,
     reload: () => {
-      setRefusal(undefined);
+      setRetry('requested');
       reload();
     },
   };
