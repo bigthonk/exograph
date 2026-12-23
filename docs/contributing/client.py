@@ -25,7 +25,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", help="run a local Exograph binary instead of replaying")
     binary = parser.parse_args().binary
-    if binary:
+    if binary == "":
+        parser.error("--binary requires a nonempty executable path")
+    if binary is not None:
         with fixture_root(binary) as root:
             with Session(binary, root, ["--as", "person:alice"]) as session:
                 show(session)
