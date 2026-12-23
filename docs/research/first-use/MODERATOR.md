@@ -105,10 +105,10 @@ grep -rh '^harness:' ~/exograph/vaults
 ```
 
 On a Linux without `shasum`, use `sha256sum "$X"`. The last command gives each client
-that wrote, with its version. The search for `Juniper` names the note. Open it to see what was
-really saved: a line with 9 March, and a `[supersedes]` line with 11 March that points
-at the first as `[[...#^...]]`. If they chose another folder, use that one. Read a
-client's version from the client itself when it has written nothing.
+that wrote, with its version. The search for `Juniper` names the note. Open it to see
+what was really saved: a line with 9 March, and a `[supersedes]` line with 11 March that
+points at the first as `[[...#^...]]`. If they chose another folder, use that one. Read
+a client's version from the client itself when it has written nothing.
 
 **A right answer does not prove that Exograph gave it.** Some clients have a memory of
 their own, save the fact there too, and answer from it. For cards 3 and 5, look in the
