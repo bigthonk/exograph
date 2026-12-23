@@ -585,7 +585,13 @@ fn over_every_api_route_a_vault_bob_cannot_read_answers_as_one_that_does_not_exi
     // The last two ask for the graph of the vault itself.
     for (status, answer) in &about_hidden[about_hidden.len() - 2..] {
         assert_eq!(*status, 404, "{answer}");
+        assert!(answer.is_object(), "no JSON error");
     }
+    // Nor is a folder that is there: alice is served it.
+    let runbooks = "vault=team%2Fplatform&folder=runbooks";
+    let (status, answer) = server.get(&bob, "graph", runbooks);
+    assert_eq!(status, 404, "{answer}");
+    assert_eq!(server.get(&alice, "graph", runbooks).0, 200);
     assert_eq!(vault_files(&root), files, "no refused write left anything");
 
     // Questions that name no vault: nothing of alice's comes back.

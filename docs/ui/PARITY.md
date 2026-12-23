@@ -3,7 +3,8 @@
 The rewrite (`rattle/rust/`) replaces the original only when a person can do with it what
 they do in the web UI today (issues 350 and 364). One command holds an installed
 `exograph` against the journeys in `docs/ui/ACCEPTANCE.md`. Its report counts what passed
-in each area and names every journey that failed or is known to be missing.
+in each area, names every journey of the matrix that failed or is known to be missing, and
+counts those the matrix does not list.
 
 ## Run it
 

@@ -73,9 +73,9 @@ test('a shared Atlas reference reopens only what this reader may see', async ({ 
     );
     expect(new URL(reader.url()).searchParams.has('live')).toBe(false);
     await expect(reader.getByText(/Some saved items/)).toBeVisible();
-    await expect(
-      reader.getByRole('list', { name: 'Pinned notes' }).getByRole('listitem'),
-    ).toContainText([HANDBOOK.path]);
+    const pins = reader.getByRole('list', { name: 'Pinned notes' }).getByRole('listitem');
+    await expect(pins).toHaveCount(1);
+    await expect(pins).toContainText(HANDBOOK.path);
     await expect(reader.locator('body')).not.toContainText('Alice vendors');
     await expect(reader.locator('body')).not.toContainText('Private project label');
     await expect(reader.locator('body')).not.toContainText('vendors.md');
