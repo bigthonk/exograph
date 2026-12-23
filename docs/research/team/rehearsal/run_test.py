@@ -265,30 +265,52 @@ class Controls(unittest.TestCase):
         self.damaged_restore(other_mode)
 
     def test_a_credential_list_that_shows_a_token(self):
-        ran = run.Host.run
-
-        def leaky(host, *args, check=True):
-            done = ran(host, *args, check=check)
-            if args[:2] == ("credential", "list"):
-                listed = run.json.loads(done.stdout)
-                with open(os.path.join(host.root, "leak"), encoding="utf-8") as file:
-                    listed[0]["secret"] = file.read()
-                done.stdout = run.json.dumps(listed)
-            return done
-
-        issue = run.Host.issue
+        ran, issue, issued = run.Host.run, run.Host.issue, []
 
         def noted(host, *chain, check=True):
             credential = issue(host, *chain, check=check)
-            if credential and not os.path.exists(os.path.join(host.root, "leak")):
-                with open(os.path.join(host.root, "leak"), "w", encoding="utf-8") as file:
-                    file.write(credential["token"])
+            issued.extend([credential["token"]] if credential else [])
             return credential
+
+        def leaky(host, *args, check=True):
+            done = ran(host, *args, check=check)
+            if args[:2] == ("credential", "list") and issued:
+                listed = run.json.loads(done.stdout)
+                listed[0]["secret"] = issued[0]
+                done.stdout = run.json.dumps(listed)
+            return done
 
         with mock.patch.object(run.Host, "run", leaky), \
                 mock.patch.object(run.Host, "issue", noted):
-            with self.assertRaisesRegex(run.Failed, "tokens kept in the root|any token in it"):
+            with self.assertRaisesRegex(run.Failed, "and any token in it"):
                 self.rehearse()
+
+    def test_a_removal_that_is_written_down_only_after_it_is_done(self):
+        # The host dies between taking the vault out and writing it down: the record
+        # never gets the line, and the older backup comes back whole.
+        move = shutil.move
+
+        def interrupted(source, destination):
+            moved = move(source, destination)
+            record = os.path.join(os.path.dirname(destination), "removals.txt")
+            if os.path.isfile(record):
+                os.remove(record)
+            return moved
+
+        with mock.patch.object(run.shutil, "move", interrupted):
+            with self.assertRaisesRegex(run.Failed, "once the removal is done again"):
+                self.rehearse()
+
+    def test_a_failure_that_is_no_check_is_reported_as_a_failure_too(self):
+        def hangs(self, tool, args):
+            raise TimeoutError("timed out")
+
+        with tempfile.TemporaryDirectory() as work, mock.patch("sys.stderr") as stderr, \
+                mock.patch.object(run.Client, "call", hangs):
+            self.assertEqual(run.main(["--binary", BINARY, "--keep",
+                                       os.path.join(work, "run")]), 1)
+        said = "".join(call.args[0] for call in stderr.write.call_args_list)
+        self.assertIn("FAIL  readiness: TimeoutError: timed out", said)
 
     def test_a_count_that_sees_a_day_too_many(self):
         use = run.measure.use

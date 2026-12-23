@@ -22,7 +22,8 @@ python3 docs/research/team/rehearsal/run.py --binary rattle/rust/target/debug/ex
 It needs Python 3.9 or later, git and an Exograph binary: no network beyond the loopback
 address, no model, no key.
 A run takes a few seconds, prints each thing it checked, and ends with `PASS`; the first
-step that does not go as the kit says ends it with `FAIL` and status 1. `--report
+step that does not go as the kit says, or a server that stops answering, ends it with
+`FAIL` and status 1. `--report
 <file>` writes the checks, the binary's SHA-256 and what the run timed as JSON, marked
 `"kind": "rehearsal"`.
 
@@ -71,12 +72,13 @@ the organisation and not in the team. The root has no repository.
   backups last until those are deleted.
 - **An older backup undoes a removal.** Restored, the backup made before her vault left
   the host had the vault again. The checklist now has a record of removals, kept outside
-  the root and the backups, and a step that does all of them again before any server is
-  started on a restore, whatever the age of the backup.
+  the root and the backups, written before each removal is done, and a step that does
+  all of them again before any server is started on a restore, whatever the age of the
+  backup.
 - **Removing a vault removes its counts.** Counted on the restored root, Mina had two
   writes, not three: the third was in the private vault that had gone. A count is taken
   before a vault is removed, and a count already on the sheet stands.
-- **A search is on the host's disk for a day.** The first draft of the kit told the team
+- **A search is on the host's disk.** The first draft of the kit told the team
   that looking something up leaves no record. It leaves none in a vault; the server
   keeps its recent calls under `index/` (contract 7.8, row 100), and the words Ivo
   searched for were there. The limits and the consent form say so, and the pilot does
@@ -88,8 +90,8 @@ not how a team will behave.
 ## Checking the rehearsal itself
 
 ```sh
-python3 docs/research/team/measure_test.py          # 40 tests, no binary
-python3 docs/research/team/rehearsal/run_test.py    # 23 tests; 12 need a binary
+python3 docs/research/team/measure_test.py          # 43 tests, no binary
+python3 docs/research/team/rehearsal/run_test.py    # 25 tests; 14 need a binary
 ```
 
 `measure_test.py` builds vaults by hand, with author records under the ids the contract
@@ -100,9 +102,10 @@ rehearsal with one step done wrongly each time, and the run must fail at that st
 backup that takes `credentials/` along, a backup made of clones, a restore that drops
 the write log, one that loses a vault's git history and keeps its notes, one that
 changes a file's mode, a restore of the older backup with no removal repeated, a
-departure that leaves the person in the config, a commit that does not come in time, a
-`credential list` that shows a token, a count that sees a day too many, and a count that
-takes private writes for shared ones. It uses the binary named by
+removal written down only after it is done, with the host lost in between, a departure
+that leaves the person in the config, a commit that does not come in time, a `credential
+list` that shows a token, a count that sees a day too many, and a count that takes
+private writes for shared ones. It uses the binary named by
 `EXOGRAPH_BINARY`, else the rewrite's debug build, and skips those tests when there is
 none. CI runs neither file.
 

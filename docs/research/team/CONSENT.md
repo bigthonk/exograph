@@ -91,8 +91,11 @@ leave:
 - until [date, before results are combined] you can ask us to delete the answers and
   counts we hold under your code, and later counts then leave you out; after that date
   your part cannot be taken out of the totals. Every recording you are in is deleted
-  with them, whole. Your judgments of the sampled lines are kept without your code, so
-  they cannot be picked out and stay.
+  with them, whole. Your judgments of the sampled lines stay. They are kept without
+  your name or code, in another order than your team saw them, and the sheet your team
+  filled in is deleted the day it is judged. What is kept of each line is the kind of
+  vault, whether a person or an assistant wrote it, and its tag; in a small team that
+  can still point to you.
 
 **Payment.** [Amount and when, or "None".]
 

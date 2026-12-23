@@ -165,7 +165,9 @@ class Use(Case):
         changes = ({"order": "7"}, {"order": True}, {"order": 2 ** 53 + 1}, {"order": -1},
                    {"author": ["aaaaaaa1"]}, {"before": {"a": 1}}, {"after": 5},
                    {"after": None}, {"after": "sha256:abc"}, {"before": "md5:" + "0" * 64},
+                   {"after": good["after"] + "\n"}, {"before": good["after"] + "\n"},
                    {"lines": ["x", 1]}, {"lines": []}, {"lines": [""]}, {"lines": ["a\nb"]},
+                   {"lines": ["a\rb"]}, {"time": "2027-03-01T09:00:00Z\n"},
                    {"time": "2027-03-01 09:00"}, {"time": "2027-03-01T09:00:00+01:00"},
                    {"time": "2027-02-30T09:00:00Z"}, {"time": None}, {"id": 3}, {"id": ""},
                    {"note": None})
@@ -250,6 +252,22 @@ class Use(Case):
         result = self.use()
         self.assertEqual((self.rows(), result["skipped"]["damaged"]),
                          ({("person:mina", 1): (1, 1, 1, 0)}, 0))
+
+    def test_entries_from_before_the_order_was_logged_go_by_time_as_a_time(self):
+        # The same lines twice with no `order`: the later one is the write. Mina's is
+        # the later by half a second, though as text its time sorts first.
+        first = self.root.write("team/harbour", "a.md", "once", "bbbbbbb1",
+                                "2027-03-01T09:00:00", lands=False)
+        del first["order"]
+        retry = dict(first, id="bbbbbbbbbbbb.1", session="bbbbbbbbbbbb",
+                     author=self.root.ids["aaaaaaa1"], time="2027-03-01T09:00:00.500Z")
+        path = self.root.path("team/harbour", ".exograph", "writes", "2027-03")
+        with open(os.path.join(path, "aaaaaaaaaaaa.jsonl"), "w") as file:
+            file.write(json.dumps(first) + "\n")
+        self.root.log("team/harbour", "bbbbbbbbbbbb", retry)
+        self.root.append("team/harbour", "a.md", first["lines"][0])
+        self.assertEqual(self.rows(), {("person:mina", 1): (1, 1, 1, 0)})
+        self.assertLess("2027-03-01T09:00:00.500Z", "2027-03-01T09:00:00Z")
 
     def test_a_retry_with_the_same_lines_counts_once(self):
         first = self.root.write("team/harbour", "a.md", "once", "aaaaaaa1",
@@ -547,7 +565,8 @@ class Sample(Case):
                        notes="Tomas says he never asked the bot")
         stripped = measure.strip(self.sheet(rows), "pilot-a")
         self.assertEqual(stripped, [{
-            "series": "pilot-a", "week": 2, "week_lines": 1, "row": 1, "vault_kind": "team",
+            "series": "pilot-a", "week": 2, "week_lines": 1, "week_drawn": 1, "row": 1,
+            "vault_kind": "team",
             "actor_kind": "agent", "chain_length": 2, "identity_trust": "credential",
             "provenance": "inferred", "judged_by": "self", "code": "wrong_for",
             "cause": "client_setup"}])
@@ -557,6 +576,42 @@ class Sample(Case):
         self.assertEqual(measure.rate([self.sheet(stripped, measure.SHEET)])["errors"], 1)
         with self.assertRaisesRegex(measure.Problem, "not a sample sheet: it has no column"):
             measure.rate([self.sheet([{"row": "1", "judged_by": "self"}], ["row", "judged_by"])])
+
+    def test_the_rows_that_leave_are_in_another_order_and_numbered_again(self):
+        rows, _ = measure.sample(self.root.dir, START, 1, "pilot-a", 15)
+        for row in rows:
+            row.update(judged_by="self", code="ok")
+        rows[6].update(code="wrong_actor", cause="shared_token")
+        orders = set()
+        for _ in range(20):
+            stripped = measure.strip(self.sheet(rows), "pilot-a")
+            self.assertEqual([row["row"] for row in stripped], list(range(1, 16)))
+            self.assertEqual(sorted(row["code"] for row in stripped),
+                             ["ok"] * 14 + ["wrong_actor"])
+            orders.add(next(row["row"] for row in stripped if row["code"] == "wrong_actor"))
+        self.assertGreater(len(orders), 1)      # row 7 of the team's sheet is not row 7 here
+        # A sheet that lost a row in editing is not a smaller draw.
+        with self.assertRaisesRegex(measure.Problem, "does not hold rows 1 to 15"):
+            measure.strip(self.sheet(rows[:6] + rows[7:]), "pilot-a")
+        stripped = self.sheet(measure.strip(self.sheet(rows), "pilot-a"), measure.SHEET)
+        self.assertEqual(measure.rate([stripped])["errors"], 1)
+        with open(stripped) as file:
+            kept = [line for line in file if ",wrong_actor," not in line]
+        with open(stripped, "w") as file:
+            file.writelines(kept)
+        with self.assertRaisesRegex(measure.Problem, "does not hold rows 1 to 15"):
+            measure.rate([stripped])
+
+    def test_a_logged_line_that_is_no_observation_of_the_note_is_not_drawn(self):
+        entry = self.root.write("team/harbour", "fenced.md", "kept as it was", "aaaaaaa1",
+                                "2027-03-16T09:00:00")
+        other = self.root.write("team/harbour", "fenced.md", "put in a fence by hand",
+                                "aaaaaaa1", "2027-03-16T09:01:00")
+        with open(self.root.path("team/harbour", "fenced.md"), "w") as file:
+            file.write("\n".join([entry["lines"][0], "```", other["lines"][0], "```", ""]))
+        rows, total = measure.sample(self.root.dir, START, 3, "pilot-a", 15)
+        self.assertEqual((total, [row["text"] for row in rows]), (1, entry["lines"]))
+        self.assertEqual(measure.census(self.root.dir)["counts"]["lines"], 33)
 
     def test_an_agent_is_an_agent_whatever_kind_its_table_gives_it(self):
         self.root.author("team/harbour", "reviewer", ["agent:reviewer"], kind="human",
@@ -637,7 +692,8 @@ class Sample(Case):
 
     def week(self, number, lines, codes, name):
         rows = [dict.fromkeys(measure.SHEET, "") | {
-            "series": "pilot-a", "week": number, "week_lines": lines, "row": row,
+            "series": "pilot-a", "week": number, "week_lines": lines,
+            "week_drawn": len(codes), "row": row,
             "identity_trust": "credential", "provenance": "stated", "judged_by": "other",
             "code": code} for row, code in enumerate(codes, 1)]
         path = os.path.join(self.root.dir, name)
@@ -655,15 +711,21 @@ class Sample(Case):
                          [measure.interval(15, 15)] + [measure.interval(0, 15)] * 3)
         self.assertEqual([week["whole"] for week in result["weeks"]], [False, True, True, True])
         with self.assertRaisesRegex(measure.Problem, "more rows than lines"):
-            measure.rate([self.week(6, 2, ["ok"] * 3, "week6.csv")])
+            measure.rate([self.week(4, 2, ["ok"] * 3, "four.csv")])
         self.assertNotIn("interval_95", result)
         nothing = self.week(5, 40, ["cannot_tell", ""], "week5.csv")
-        result = measure.rate([busy, nothing])
+        # A sheet of a week outside the weeks reported would change the rate unseen.
+        with self.assertRaisesRegex(measure.Problem, "week 5 is not one of weeks 1 to 4"):
+            measure.rate([busy] + quiet + [nothing])
+        with self.assertRaisesRegex(measure.Problem, "--weeks is at least 1"):
+            measure.rate([busy], 0)
+        result = measure.rate([busy, nothing], 5)
         self.assertEqual((result["weeks_with_nothing_judged"], result["weighted_rate"],
                           result["weeks"][1]["interval_95"]), ([5], 1.0, None))
         # The estimate says how much of the pilot it rests on, and which weeks gave no row.
         self.assertEqual(result["weighted_covers"], {"lines": 1500, "of_lines": 1540})
         self.assertEqual(measure.rate([busy, nothing], 6)["weeks_without_rows"], [2, 3, 4, 6])
+        self.assertEqual(result["weeks_without_rows"], [2, 3, 4])
 
     def test_sheets_are_of_one_series_and_each_row_is_given_once(self):
         first = self.week(1, 30, ["ok"] * 15, "week1.csv")
@@ -678,7 +740,7 @@ class Sample(Case):
             measure.rate([first, other])
         again = self.week(1, 31, ["ok"], "again.csv")
         with open(again) as file:
-            text = file.read().replace("pilot-a,1,31,1,", "pilot-a,1,31,16,")
+            text = file.read().replace("pilot-a,1,31,1,1,", "pilot-a,1,31,15,16,")
         with open(again, "w") as file:
             file.write(text)
         with self.assertRaisesRegex(measure.Problem, "two numbers of lines"):

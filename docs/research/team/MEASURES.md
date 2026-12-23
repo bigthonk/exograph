@@ -86,7 +86,12 @@ it is neither active nor inactive.
 Every week after the stop is, for every member still in the pilot, `active = n` with the
 reason `team_stopped`, whatever `checkin` holds, and it is a week that counts: `kept` is
 then `n` for everyone, and that is the finding. Nobody has left: `left_week` stays
-empty, and `server_running_week8` of the series is `n`.
+empty, and `server_running_week8` of the series is `n`. **The last run of the counts is
+made on the day of the stop, before the host deletes anything**: `use`, `census`, and
+the sample of that week if it is one of weeks 1 to 4. It stands for the run of week 8,
+and there is no other. A request to delete someone's data that comes after the root is
+gone is met from the sheets: their rows go, and the count of pairs, which can no longer
+be taken again without them, is not reported.
 
 **Weeks 5 to 8 are scored once, at the end of week 8**, since nobody is asked before.
 `write_days` and the other counts come from the script, week by week, as before. For
@@ -100,8 +105,8 @@ names. `probe` stays empty.
 **Looking something up is in no vault.** The write log records writes, so `write_days`
 undercounts use, and by an unknown amount for a member who mostly reads. `read` is there
 for that, and is weaker evidence: say which a count rests on. The server's own record of
-recent calls lasts a day and holds what was searched for. The pilot does not read it:
-that would be the tracking the team was told there is none of.
+recent calls holds what was searched for, until it is pruned or deleted. The pilot does
+not read it: that would be the tracking the team was told there is none of.
 
 **`colleague_notes` is what a session was served, not what it used, and it is about a
 note, not a line.** The log names each note a session got anything from, with the note's
@@ -116,8 +121,10 @@ colleague's, and does not count.
 MCP session was served. A client on protocol `2026-07-28` has no sessions: each request
 is a write-log session of its own (contract 7.4), so its writes carry nothing an earlier
 request was served, and its `colleague_notes` is 0 whatever it read. Note for each
-client in `field/members.csv` whether it keeps a session, and report this measure only
-over the members whose clients do, saying how many that is.
+client in `field/members.csv` whether it keeps a session. The script cannot tell: it
+counts every member, and so does the count of pairs. Report both as "at least", over
+all n members, and say beside them how many members used a sessionless client, for
+whom the measure could only be 0.
 
 ### The four counts that are reported
 
@@ -206,7 +213,10 @@ written with a colleague's token passed it.
 Every week of weeks 1 to 4 the host draws 15 lines written to the shared vaults that
 week, at random, with the series' name as the seed, so the draw can be repeated and
 cannot be chosen. If 15 or fewer were written, all of them are drawn. Session days are
-left out. Each row carries `week_lines`, the number of lines the draw was made from.
+left out, and so is a logged line that is no longer an observation of its note as the
+census reads it, such as one a hand edit has put inside a code fence. Each row carries
+`week_lines`, the number of lines the draw was made from, and `week_drawn`, the number
+drawn.
 
 The team goes through `team-week-<n>.csv` together. Each line is judged by the person it
 was written *for* (the first name in its chain), reading the line and its record. If
@@ -234,11 +244,21 @@ only the kind of vault, whether a person or an agent wrote it (an agent is an ag
 whatever `kind` its table gives it), the length of the chain, the trust label and the
 tag. No name, path, line id or text, and the team's free-text notes are dropped. The
 script stops at any cell of those columns that holds something else than the words and
-numbers it may hold, so that nothing typed into the team's sheet leaves the team. Those
-rows go in `field/attribution.csv`.
+numbers it may hold, so that nothing typed into the team's sheet leaves the team, and at
+a week that does not hold its whole draw, rows 1 to `week_drawn`: a row lost in editing
+is not a smaller sample. The rows of each week come out in a new order and are numbered
+again, so that a row of the supervisor's sheet cannot be matched to a row of the team's
+by its number. Those rows go in `field/attribution.csv`.
 
-**What is reported** comes from `measure.py rate`, which takes the sheets of one series
-and refuses a row given twice:
+**The team's sheet is deleted the day it is judged**, once the stripped sheet is made
+and read: `team-week-<n>.csv` and every copy, by the host. It holds text, names and who
+judged what. While it exists, a judgment can be traced to the person who made it; after
+that, only as far as the kind of vault, the kind of author and the tag narrow it down,
+which in a small team can be far. The consent form says so.
+
+**What is reported** comes from `measure.py rate`, which takes the sheets of one series,
+of weeks 1 to 4 (`--weeks` for another span), and refuses a row given twice, a week
+outside the span, and a week without its whole draw:
 
 - **Each week on its own**: of the lines drawn, how many were judged, and errors over
   the lines judged `ok` or as an error, with a 95% interval (Clopper–Pearson, which

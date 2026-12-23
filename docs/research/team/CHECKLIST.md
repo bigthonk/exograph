@@ -108,7 +108,7 @@ checked against the law where the team works.
 | ☐ | The employer agrees in writing to the pilot, to what may go in the memory, and to the host machine |
 | ☐ | Each member got the form at least two working days before kick-off, from the supervisor and not from their lead, and returned it to the supervisor alone |
 | ☐ | At least three members joined. Who declined is known to the supervisor only |
-| ☐ | Each member has been told, in words and on the form, the five things people most often assume wrongly: the host can read private vaults; the host can read, for a day, what an assistant searched for; what is shared with the team stays after you leave; nothing can be erased; your assistant sends what it reads to the company that runs it |
+| ☐ | Each member has been told, in words and on the form, the five things people most often assume wrongly: the host can read private vaults; the host can read what an assistant searched for; what is shared with the team stays after you leave; nothing can be erased; your assistant sends what it reads to the company that runs it |
 | ☐ | Each member knows how to leave, and that leaving needs no reason (part 4, "A member leaves") |
 | ☐ | Recording, if any, was agreed by everyone in the session, on their own forms |
 | ☐ | The sheets, the list that links names to codes, and any recordings each have a place, a list of people who can open it, and a date of deletion. The list of codes is held by the supervisor and the host, and nobody else |
@@ -150,7 +150,9 @@ it was made: the config table of a member who left, and their private vault. So 
 keeps a short record **outside the root, outside every backup, and off the server's
 machine**, so that it outlives all three. It has a line for each removal: the time in
 UTC, the `[people]` and `[agents]` tables taken out of the config, and the vaults taken
-off the host. A removal that is undone, as for someone removed by mistake, has its line
+off the host. **The line is written first, and the removal done after**: a machine that
+fails in between leaves a line that is done again, and never a removal that nobody
+wrote down. A removal that is undone, as for someone removed by mistake, has its line
 struck out the same day.
 
 After any restore, and before a server is started on it, **every line of the record is
@@ -188,12 +190,16 @@ newer: one that the backup already reflects changes nothing.
    `exograph sync --root "$DEST" --no-fetch`.
 5. Compare with the root, while there is one. The vaults are the same files, which this
    shows without printing any of them, and for a note the host may read the same call
-   on both roots gives the same answer, authors and write ids included:
+   on both roots gives the same answer, authors and write ids included. The call is
+   made as a person the config names and who is there: a member who agreed to it, in
+   the drill, or an invented name on the scratch root. A host who is the team's
+   administrator and no member has no identity to call as. Both calls have to succeed
+   and print the note's lines: two refusals that match show nothing.
 
    ```sh
    diff -rq "$ROOT/vaults" "$DEST/vaults"      # prints nothing
-   exograph call --root "$ROOT" --as person:<host> read '{"vault":"team/<team>","note":"<note>","verbosity":"detailed"}'
-   exograph call --root "$DEST" --as person:<host> read '{"vault":"team/<team>","note":"<note>","verbosity":"detailed"}'
+   exograph call --root "$ROOT" --as person:<member> read '{"vault":"team/<team>","note":"<note>","verbosity":"detailed"}'
+   exograph call --root "$DEST" --as person:<member> read '{"vault":"team/<team>","note":"<note>","verbosity":"detailed"}'
    ```
 
 6. Start a server on the restored root, on another port. An old token is refused there
@@ -203,11 +209,19 @@ newer: one that the backup already reflects changes nothing.
    verified recovery*. A backup that was made and never restored is not one. Delete the
    restored copy, its `index/` included.
 
-**When the root is gone** there is nothing to stop, to copy or to compare with: steps 1,
-2 and 5 fall away. The host does steps 3 and 4 from the newest backup, and what stands
-in for step 5 is the manifest check of step 3, which must print nothing, and two members
-who each find a line of their own and one of the team's on the restored server (the
-`confirmed` step of the drill). Then steps 6 and 7.
+**When the root is gone** the steps above are not the procedure: there is nothing to
+stop, to copy or to compare with, and the restored folder is not a copy to delete
+afterwards. It is the root from then on.
+
+1. Restore the newest backup into a new folder, as in step 3, with its manifest check,
+   which must print nothing.
+2. Do every removal of the record again and index, as in step 4.
+3. Start the server on the restored root. Issue every credential again and give each
+   member their new token: the old ones are dead.
+4. Two members each find a line of their own and one of the team's, and say who wrote
+   the team's. That, with the manifest check, stands in for the comparison of step 5.
+5. Write down the date, how long it took from the loss, how old the backup was, and
+   what was written since the backup and is lost. Tell the team. Keep the root.
 
 | | Check | Rehearsed |
 |---|---|---|
@@ -216,7 +230,8 @@ who each find a line of their own and one of the team's on the restored server (
 | ☐ | The backup is kept like the most private vault: it holds every member's private notes | No |
 | ☐ | Backups are made on a schedule the team was told, and deleted on the date in the consent form | No |
 | ☐ | The backup copies the folders. It is not a `git clone` or a push of each vault | Yes: a clone lost the last write |
-| ☐ | The record of removals exists, outside the root and the backups and off the machine, and the host knows that step 4 comes before any server is started on a restore | A vault removed after the backup, yes: the restore had it again until the removal was repeated, and repeating it on a newer backup changed nothing. A config table, no. Keeping the record off the machine, no |
+| ☐ | The newest backup that was restored and checked, with its manifest, is also kept off the server's machine, as private there as on it. A backup that sits only beside the root is lost with it | No |
+| ☐ | The record of removals exists, outside the root and the backups and off the machine, and the host knows that a line is written before its removal is done, and that step 4 comes before any server is started on a restore | A vault removed after the backup, yes: the restore had it again until the removal was repeated, and repeating it on a newer backup changed nothing. A config table, no. Keeping the record off the machine, no |
 
 ### When something goes wrong
 
@@ -225,7 +240,7 @@ who each find a line of their own and one of the team's on the restored server (
 | The server was killed, or the machine lost power | Start it again. It commits what the kill left uncommitted, at its first tick | Nothing that was answered as written. The lines are in the files; only their commit was pending | Yes |
 | The machine is gone | "When the root is gone", above: restore the newest backup, check it against its manifest, **do every removal of the record again**, then issue every credential again and give members their new tokens | Every write since that backup. Every token | Yes, without the manifest |
 | A token leaked, or may have | `exograph credential revoke --root "$ROOT" <id>`, then issue a new one. Lines written with the old one keep their author. Each write-log entry names the reference of its credential (`ref` in `credential list`), so the host can count what was written with it, and the member says which of those were theirs | Nothing | The revoking, yes |
-| **A member leaves**, or withdraws | Remove their `[people.<name>]` table and their agents, **and** revoke every credential of theirs (`credential list` shows the chains). Both: see below. Run the count and give the supervisor that member's rows ([`MEASURES.md`](MEASURES.md#when-a-member-leaves)). Then, with the server stopped, give them a copy of `vaults/person/<name>` and of the vault of any agent only they owned if they want one, and **remove those vaults from the host whether they want a copy or not**. Write every removal in the record | Their access, at their next request. Nothing they shared | Yes |
+| **A member leaves**, or withdraws | Remove their `[people.<name>]` table and their agents, **and** revoke every credential of theirs (`credential list` shows the chains). Both: see below. Run the count and give the supervisor that member's rows ([`MEASURES.md`](MEASURES.md#when-a-member-leaves)). Write the removals in the record. Then, with the server stopped, give them a copy of `vaults/person/<name>` and of the vault of any agent only they owned if they want one, and **remove those vaults from the host whether they want a copy or not** | Their access, at their next request. Nothing they shared | Yes |
 | Someone was removed by mistake | Put their table back and issue new credentials. Their vault was never touched | Nothing | Yes, as the name returning |
 | A wrong line was shared | Its author, or anyone in the team, writes a line that replaces it by its line id. Both stay | The wrong line cannot be removed | The replacing, yes |
 | A note was edited by hand | Leave the file as it is, tell the team, and write the correction through the server. The weekly census counts such lines | The typed line has no author | Yes |

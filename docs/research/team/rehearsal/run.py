@@ -382,7 +382,7 @@ class Rehearsal:
         return self.servers[-1]
 
     def removed(self, vault):
-        """The host writes down that a vault left the root."""
+        """The host writes down that a vault leaves the root, before taking it out."""
         with open(self.record, "a", encoding="utf-8") as file:
             file.write(vault + "\n")
 
@@ -746,8 +746,8 @@ class Rehearsal:
         told = self.answers(host)
         export = os.path.join(self.work, "export-mina")
         os.mkdir(export, 0o700)
+        self.removed("person/mina")       # written down first: a loss in between is safe
         shutil.move(os.path.join(vaults, "person", "mina"), export)
-        self.removed("person/mina")
         host.sync()
         expect(self.answers(host), told, "what the others are told once her vault is gone")
         self.seen["told at the stop"] = told
@@ -987,6 +987,10 @@ def main(argv=None):
         log = rehearsal.run()
     except (Failed, Refused) as failed:
         print(f"FAIL  {rehearsal.stage}: {failed}", file=sys.stderr)
+        return 1
+    except (OSError, http.client.HTTPException, subprocess.SubprocessError) as broke:
+        # A server that stops answering, a command that hangs, a file that is not there.
+        print(f"FAIL  {rehearsal.stage}: {type(broke).__name__}: {broke}", file=sys.stderr)
         return 1
     finally:
         rehearsal.close()

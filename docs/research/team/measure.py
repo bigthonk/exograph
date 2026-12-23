@@ -34,14 +34,14 @@ import sys
 SHARED_KINDS = ("org", "team")
 VAULT_KINDS = SHARED_KINDS + ("person", "agent")
 NAME = r"[a-z0-9][A-Za-z0-9-]*"
-IDENTITY = re.compile(rf"^(person|agent):{NAME}$")
-MEMBER_CODE = re.compile(r"^[A-Z][0-9]{2,3}$")      # M01, A01: never a name
+IDENTITY = re.compile(rf"(person|agent):{NAME}")
+MEMBER_CODE = re.compile(r"[A-Z][0-9]{2,3}")      # M01, A01: never a name
 LEFT_OUT = "-"                                      # for someone who asked to be left out
-SERIES = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
+SERIES = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 STAMP = re.compile(rf"\(by:({NAME})(?:@([0-9a-f]{{8}}))? \d{{4}}(?:-\d{{2}}(?:-\d{{2}})?)?\)")
 OBSERVATION = re.compile(r"^\s*- \[([^\]]+)\] ")
-CHECKSUM = re.compile(r"^sha256:[0-9a-f]{64}$")
-TIME = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d+)?Z$")
+CHECKSUM = re.compile(r"sha256:[0-9a-f]{64}")
+TIME = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d+)?Z")
 PROVENANCE = re.compile(r"(?<!\S)#(stated|inferred|hunch)\b")
 FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 CHECKBOXES = {" ", "x", "-"}
@@ -53,10 +53,12 @@ CAUSES = ("shared_token", "client_setup", "hand_edit", "assistant", "exograph", 
 JUDGES = ("self", "other")
 DEFECTS = ("unstamped", "no_author_id", "unknown_author", "stamp_mismatch", "unlogged",
            "log_mismatch", "local_identity", "no_provenance")
-TEAM_SHEET = ["series", "week", "week_lines", "row", "vault", "note", "line_id", "write_id",
+TEAM_SHEET = ["series", "week", "week_lines", "week_drawn", "row", "vault", "note", "line_id",
+              "write_id",
               "written", "actor", "chain", "owners", "identity_trust", "kind", "provenance",
               "text", "judged_by", "code", "cause", "notes"]
-SHEET = ["series", "week", "week_lines", "row", "vault_kind", "actor_kind", "chain_length",
+SHEET = ["series", "week", "week_lines", "week_drawn", "row", "vault_kind", "actor_kind",
+         "chain_length",
          "identity_trust", "provenance", "judged_by", "code", "cause"]
 MAX_ORDER = 2 ** 53
 
@@ -168,12 +170,13 @@ def is_write(entry):
         return isinstance(value, int) and not isinstance(value, bool)
 
     def checksum(value):
-        return isinstance(value, str) and bool(CHECKSUM.match(value))
+        return isinstance(value, str) and bool(CHECKSUM.fullmatch(value))
 
     return (isinstance(entry, dict) and text(entry.get("id")) and text(entry.get("note"))
             and text(entry.get("author")) and parse_time(entry.get("time")) is not None
             and isinstance(entry.get("lines"), list) and len(entry["lines"]) > 0
-            and all(text(line) and "\n" not in line for line in entry["lines"])
+            and all(text(line) and "\n" not in line and "\r" not in line
+                    for line in entry["lines"])
             and (entry.get("order") is None
                  or whole(entry["order"]) and 0 <= entry["order"] <= MAX_ORDER)
             and checksum(entry.get("after"))
@@ -201,9 +204,10 @@ class Vault:
             for name in sorted(files):
                 if name.endswith(".jsonl"):
                     self._read_log(os.path.join(folder, name), entries)
-        # Entries follow one another in `order`; those without it come first, by time.
+        # Entries follow one another in `order`; those without it come first, by time,
+        # then session (5.2). The time is compared as a time: as text, `.5Z` sorts before `Z`.
         entries.sort(key=lambda e: (e.get("order") is not None, e.get("order") or 0,
-                                    e["time"], e["id"]))
+                                    instant(e["time"]), str(e.get("session")), e["id"]))
         self.abandoned = 0
         self.landed = self._landed(entries)
 
@@ -264,11 +268,17 @@ class Vault:
 def parse_time(text):
     """A log time (RFC 3339, UTC, with or without a fraction of a second) as a datetime
     to the second, or None."""
-    match = TIME.match(text) if isinstance(text, str) else None
+    match = TIME.fullmatch(text) if isinstance(text, str) else None
     try:
         return datetime.datetime.strptime(match.group(1), "%Y-%m-%dT%H:%M:%S") if match else None
     except ValueError:
         return None
+
+
+def instant(text):
+    """A log time as something that sorts in time, fractions of a second included."""
+    match = TIME.fullmatch(text)
+    return (parse_time(text), float("0" + (match.group(2) or ".0")))
 
 
 def parse_day(text):
@@ -293,7 +303,8 @@ def read_codes(path):
     with open(path, encoding="utf-8", newline="") as file:
         for row in csv.reader(file):
             identity, code = (cell.strip() for cell in row) if len(row) == 2 else ("", "")
-            if not IDENTITY.match(identity) or not (MEMBER_CODE.match(code) or code == LEFT_OUT):
+            if not IDENTITY.fullmatch(identity) or not (MEMBER_CODE.fullmatch(code)
+                                                         or code == LEFT_OUT):
                 raise Problem(f"{path}: every row is `identity,code`, such as person:mina,M01; "
                               "a code is a capital letter and two or three digits, or -")
             if identity in codes or code != LEFT_OUT and code in codes.values():
@@ -535,20 +546,28 @@ def census(root, wanted=None, listed=False):
 def sample(root, start, week, seed, count, wanted=None, session_days=()):
     """`count` lines written to the shared vaults in pilot week `week`, on days with no
     supervised session, drawn at random from every such line with the given seed, as
-    rows of the team's sheet. Each row carries the number of lines it was drawn from."""
-    if not SERIES.match(seed):
+    rows of the team's sheet. A line is one the census would count: an observation of
+    the note as it stands, outside frontmatter and fences, once for each time it is
+    there. Each row carries the number of lines it was drawn from, and how many were
+    drawn."""
+    if not SERIES.fullmatch(seed):
         raise Problem("the seed is the series' name: lowercase letters, digits and -")
     universe = []
     for ident in chosen(root, wanted):
         vault = Vault(root, ident)
+        there = {}
+        for place in observations(vault.dir):
+            there[place] = there.get(place, 0) + 1
         for entry in vault.landed:
-            if (week_of(entry, start, week) != week
-                    or parse_time(entry["time"]).date() in session_days):
-                continue
-            author = vault.authors.get(entry["author"])
             for line in entry["lines"]:
-                if is_observation(line):
-                    universe.append((ident, entry, author, line))
+                # Every landed entry takes its occurrence, whatever its week, so that an
+                # earlier week's line is not counted for a later entry with the same text.
+                if not there.get((entry["note"], line)):
+                    continue
+                there[(entry["note"], line)] -= 1
+                if (week_of(entry, start, week) == week
+                        and parse_time(entry["time"]).date() not in session_days):
+                    universe.append((ident, entry, vault.authors.get(entry["author"]), line))
     universe.sort(key=lambda item: (item[0], item[1]["id"], item[3]))
     drawn = random.Random(f"{seed}/{week}").sample(universe, min(count, len(universe)))
     rows = []
@@ -557,7 +576,8 @@ def sample(root, start, week, seed, count, wanted=None, session_days=()):
                             "identity_trust": ""}
         tag = PROVENANCE.findall(line)
         rows.append({
-            "series": seed, "week": week, "week_lines": len(universe), "row": number,
+            "series": seed, "week": week, "week_lines": len(universe),
+            "week_drawn": len(drawn), "row": number,
             "vault": ident, "note": entry["note"], "line_id": line_id(line),
             "write_id": entry["id"], "written": entry["time"][:10], "actor": author["actor"],
             "chain": " > ".join(author["chain"]), "owners": author["owners"],
@@ -582,14 +602,14 @@ def read_sheet(path):
     with open(path, encoding="utf-8", newline="") as file:
         reader = csv.DictReader(file)
         rows = list(reader)
-    for column in ("series", "week", "week_lines", "row", "identity_trust", "provenance",
-                   "judged_by", "code", "cause"):
+    for column in ("series", "week", "week_lines", "week_drawn", "row", "identity_trust",
+                   "provenance", "judged_by", "code", "cause"):
         if column not in (reader.fieldnames or ()):
             raise Problem(f"{path} is not a sample sheet: it has no column {column}")
     seen = set()
     for row in rows:
         where = f"{path}, row {row['row']}"
-        for column in ("week", "week_lines", "row"):
+        for column in ("week", "week_lines", "week_drawn", "row"):
             if not (row[column] or "").strip().isdigit():
                 raise Problem(f"{where}: {column} is a number")
             row[column] = int(row[column])
@@ -599,7 +619,7 @@ def read_sheet(path):
             if row[column] and row[column] not in allowed:
                 raise Problem(f"{where}: {column} is {', '.join(allowed)} or empty, "
                               f"not {row[column]!r}")
-        if not SERIES.match(row["series"] or ""):
+        if not SERIES.fullmatch(row["series"] or ""):
             raise Problem(f"{where}: the series is lowercase letters, digits and -")
         if row["cause"] and row["code"] not in ERRORS:
             raise Problem(f"{where}: a cause belongs only to an error")
@@ -610,12 +630,32 @@ def read_sheet(path):
     return rows
 
 
+def whole_draws(rows):
+    """The rows by week, once each week is seen to hold its whole draw: rows 1 to
+    `week_drawn`, no more than `week_lines`. A sheet that lost a row in editing would
+    otherwise pass for a smaller draw."""
+    weeks = {}
+    for row in rows:
+        weeks.setdefault(row["week"], []).append(row)
+    for number, found in weeks.items():
+        lines, drawn = found[0]["week_lines"], found[0]["week_drawn"]
+        if any((row["week_lines"], row["week_drawn"]) != (lines, drawn) for row in found):
+            raise Problem(f"week {number} gives two numbers of lines it was drawn from")
+        if drawn > lines:
+            raise Problem(f"week {number} has more rows than lines it was drawn from")
+        if sorted(row["row"] for row in found) != list(range(1, drawn + 1)):
+            raise Problem(f"week {number} does not hold rows 1 to {drawn}: its whole draw")
+    return weeks
+
+
 def strip(path, series):
     """The supervisor's sheet from the team's filled one: the codes, and of each line only
     what kind of vault and author it had. No name, path, id, text or free-text note. The
     series is given by the caller, and every row must carry it: a cell of that column
-    is free text like any other, and is not what goes out."""
-    if not SERIES.match(series):
+    is free text like any other, and is not what goes out. The rows of each week come
+    out in a new order of the system's choosing and are numbered again, so that a row
+    of this sheet cannot be matched to a row of the team's by its number."""
+    if not SERIES.fullmatch(series):
         raise Problem("the series is lowercase letters, digits and -")
     rows = []
     for row in read_sheet(path):
@@ -631,12 +671,16 @@ def strip(path, series):
             raise Problem(f"{where}: the vault or the actor is not one the script wrote")
         rows.append({
             "series": series, "week": row["week"], "week_lines": row["week_lines"],
-            "row": row["row"], "vault_kind": kind, "actor_kind": actor,
-            "chain_length": len(chain), "identity_trust": row["identity_trust"],
-            "provenance": row["provenance"], "judged_by": row["judged_by"],
-            "code": row["code"], "cause": row["cause"],
+            "week_drawn": row["week_drawn"], "row": row["row"], "vault_kind": kind,
+            "actor_kind": actor, "chain_length": len(chain),
+            "identity_trust": row["identity_trust"], "provenance": row["provenance"],
+            "judged_by": row["judged_by"], "code": row["code"], "cause": row["cause"],
         })
-    return rows
+    out = []
+    for _, found in sorted(whole_draws(rows).items()):
+        random.SystemRandom().shuffle(found)
+        out += [dict(row, row=number) for number, row in enumerate(found, 1)]
+    return out
 
 
 def interval(errors, judged, level=0.95):
@@ -668,22 +712,24 @@ def rate(paths, expected_weeks=4):
     line was drawn is `whole`. Weeks differ in how many lines they had: the rate over
     the pilot weighs each week by its lines, covers only the weeks with a line judged
     (`weighted_covers` says how many lines of how many), and has no interval here."""
+    if expected_weeks < 1:
+        raise Problem("--weeks is at least 1")
     rows = [row for path in paths for row in read_sheet(path)]
     if len({row["series"] for row in rows}) > 1:
         raise Problem("the sheets are of more than one series: counts of two are never added")
     if len({(row["week"], row["row"]) for row in rows}) != len(rows):
         raise Problem("a row of one week is in more than one sheet")
+    beyond = sorted({row["week"] for row in rows} - set(range(1, expected_weeks + 1)))
+    if beyond:
+        raise Problem(f"week {beyond[0]} is not one of weeks 1 to {expected_weeks}")
+    whole_draws(rows)
     weeks = {}
     counts, causes = dict.fromkeys(CODES, 0), dict.fromkeys(CAUSES, 0)
     blank = 0
     for row in rows:
-        week = weeks.setdefault(row["week"], {"week_lines": row["week_lines"], "drawn": 0,
-                                              "judged": 0, "errors": 0})
-        if week["week_lines"] != row["week_lines"]:
-            raise Problem(f"week {row['week']} gives two numbers of lines it was drawn from")
-        week["drawn"] += 1
-        if week["drawn"] > week["week_lines"]:
-            raise Problem(f"week {row['week']} has more rows than lines it was drawn from")
+        week = weeks.setdefault(row["week"], {"week_lines": row["week_lines"],
+                                              "drawn": row["week_drawn"], "judged": 0,
+                                              "errors": 0})
         if not row["code"]:
             blank += 1
             continue

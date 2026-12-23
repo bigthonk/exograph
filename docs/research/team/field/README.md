@@ -67,4 +67,4 @@ and `result` as in the protocol, the number of `hints`, and for the recovery dri
 
 `census.csv` has the counts of `measure.py census` as they are printed, and
 `attribution.csv` the rows of `measure.py strip`, with `week_lines`, the number of lines
-that week's sample was drawn from.
+that week's sample was drawn from, and `week_drawn`, the number drawn.
