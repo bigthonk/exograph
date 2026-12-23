@@ -16,7 +16,7 @@ in the product is listed for the owner in [`MANIFEST.md`](MANIFEST.md).
 | [`MANIFEST.md`](MANIFEST.md) | The proposed manifest and receipt, and the decisions they need |
 | [`baseline.py`](baseline.py) | What is open without the prototype, measured with a real binary |
 | [`run.py`](run.py) | The drill: lose the root, recover it, then rehearse each failure |
-| [`recover_test.py`](recover_test.py) | 25 cases that need git and no binary |
+| [`recover_test.py`](recover_test.py) | 28 cases that need git and no binary |
 
 It builds on two evaluations. [`eval/restore`](../../eval/restore/README.md) (#382) showed
 that a full copy of a stopped root restores the uncommitted note, its author and its
@@ -93,7 +93,8 @@ python3 $R restore "$BACKUP" "$DEST" --binary "$EXOGRAPH" --id "$ID"   # 5. for 
    again. Whole means that `git fsck` read every object and missed none. An old commit
    that is there and whose form git dislikes, as in some public repositories, is no damage. Run it after the disk was unplugged and plugged in again, and
    whenever the backup has been moved.
-4. **`rehearse`** restores into a temporary folder, runs `exograph sync --no-fetch` there,
+4. **`rehearse`** restores into a temporary folder (below `TMPDIR`, which needs room for
+   the whole root, mirrors included), runs `exograph sync --no-fetch` there,
    asks about the newest notes as each person of the config, writes a receipt, and
    removes the folder. Do it while the laptop still works: later recoveries are compared
    with its answers.
@@ -248,8 +249,10 @@ is not a root.
   them would not be seen. Stopping the writers stays on the checklist.
 - **A disk that keeps no permission bits.** `backup` sets what the disk lets it and
   keeps the root's modes in the manifest; `verify` counts the entries that differ and
-  does not fail for them, and a restore sets the manifest's. This is tested with a
-  stand-in that refuses every `chmod`, not on such a disk.
+  does not fail for them, and a restore sets the manifest's. Where the copy's modes are
+  not the root's, git is told not to compare them, so a committed file is not counted as
+  changed. This is tested with stand-ins that refuse every `chmod` or show every file as
+  a program, not on such a disk.
 - **What is preserved:** bytes, names, permission bits, links and file times. Owners,
   ACLs, extended attributes, hard links and the times of folders are not. On a file
   system that folds case or changes the form of names, the restore fails its comparison
@@ -270,11 +273,17 @@ is not a root.
 - **Another Exograph may answer otherwise.** Then the comparison with the rehearsal
   fails, which is the point of it, and the files are still verified. The version is in
   the receipt, but two builds of one version are not told apart.
+- **A mirror that was short when it was backed up is not carried.** A repository of the
+  config that was never cloned, or a tracked ref that its mirror lacks, fails every
+  measured recovery of that backup, though the restore is faithful. The backup cannot
+  know it: only Exograph says which refs it wants. Sync the root before the backup.
 - **Notes that the index leaves out are counted, not refused.** A root that had an
   unreadable or oversize note has one after the restore. As many sampled notes as the sync
   says it left out may go unserved.
 - **The receipts travel with the backup.** A copy of the backup shows the recovery that
-  was measured from the original. `status` checks sizes and does not read the files, so
+  was measured from the original. With `--receipts FILE` a new receipt goes to that file,
+  never into a root, and the backup's own receipts are still read: a restore from a disk
+  that can no longer be written to is compared with the rehearsal on it. `status` checks sizes and does not read the files, so
   run `verify` on a copy.
 - **A rehearsal holds every note in the clear** in the temporary directory, in a folder
   of mode 0700, until it is removed.

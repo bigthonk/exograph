@@ -71,7 +71,7 @@ down to four.
 | `skipped` | Sockets, pipes and devices that were found and not copied |
 | `excluded` | Every other name at the top of the root, with the reason. For `credentials`, the number of entries and no name |
 | `cautions` | A shallow or partial clone, links in a vault, or a link where a vault would be: the copy holds what was there, and that may be less than a reader expects. `verify` and `restore` repeat them |
-| `git` | For each git directory in the copy: head, branch, refs, and whether `git fsck` found the history whole: every object there and readable. For a vault, what the working tree holds that no commit does, by kind |
+| `git` | For each git directory in the copy: head, branch, refs, and whether `git fsck` found the history whole: every object there and readable. For a vault, what the working tree holds that no commit does, by kind: `uncommitted`. If git could not say, it is `null` and `unknown` has git's first line. A ref holds the id of what it names, which for an annotated tag is the tag and not its commit |
 | `provenance` | The report of `eval/integrity/check.py` on the copy, without its instructions: verdict, counts for each vault, and what is missing or unexplained |
 
 Rules a reader of the manifest holds it to, before creating anything from it:
@@ -145,8 +145,10 @@ the write logs, then by vault and path, so it depends on the files alone.
 
 A receipt has no name of a machine, a user or a path. The keys of `answers` do hold vault
 names and note paths, and the file sits beside a copy of every note: protect it as the
-backup. `--receipts FILE` keeps it somewhere else, for a backup on a disk that cannot be
-written to.
+backup. `--receipts FILE` writes it somewhere else, for a backup on a disk that cannot be
+written to. That file may not lie inside a root. The backup's own file is read as well,
+so the first measured recovery stays the one all later ones are compared with, and a
+line that both files hold counts once.
 
 `status` shows a last verified recovery only from a line of this format that names the
 manifest's id and its number of files. Lines of another manifest, or lines that do not

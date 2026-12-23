@@ -69,8 +69,12 @@ URL = re.compile(r"([a-z][a-z0-9+.-]*)://([^/\s@\"']+)@", re.IGNORECASE)
 HEADER = re.compile(r"\s*extraheader\s*=", re.IGNORECASE)
 SECRET_KEY = re.compile(r"\s*[a-z0-9.-]*(password|passwd|smtppass|token|secret)[a-z0-9.-]*"
                         r"\s*=\s*\S", re.IGNORECASE)
-# What `git fsck` says of an object whose form it dislikes and that is there and reads.
-FORM = re.compile(r"(error|warning) in (commit|tag|tree|blob) [0-9a-f]{40,64}: \w+: ")
+# What `git fsck` says of a commit or a tag that is there and reads, and whose name or
+# date is not written as git wants it today. Nothing else it says is taken lightly.
+FORM = re.compile(
+    r"(error|warning) in (commit|tag) [0-9a-f]{40,64}: (badDate|badDateOverflow|badEmail|"
+    r"badName|badTimezone|missingEmail|missingNameBeforeEmail|missingSpaceBeforeDate|"
+    r"missingSpaceBeforeEmail|zeroPaddedDate): ")
 # The parts of a `status` answer that depend on the files alone. The rest may tell of the
 # hour or of the build (contract 0, rule 3).
 STEADY = ("agent", "chain", "principal", "role", "vaults", "write_vaults")
@@ -274,15 +278,18 @@ def vault_place(path):
 # Git, run on a copy and never in the root that is backed up
 # ---------------------------------------------------------------------------
 
-def git(gitdir, *args, worktree=None):
+def git(gitdir, *args, worktree=None, settings=()):
     """Run git on one repository, with no configuration of the user or the machine, no
     hook, and no write that it could leave out."""
     env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    # A git before 2.32 does not know GIT_CONFIG_GLOBAL, and finds no home either.
     env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0",
-               LC_ALL="C")
+               LC_ALL="C", HOME=os.devnull, XDG_CONFIG_HOME=os.devnull)
     command = ["git", "--no-optional-locks", "-c", "core.fsmonitor=false",
-               "-c", "core.hooksPath=/dev/null", "-c", "status.renames=false",
-               "--git-dir", gitdir]
+               "-c", "core.hooksPath=/dev/null", "-c", "status.renames=false"]
+    for setting in settings:
+        command += ["-c", setting]
+    command += ["--git-dir", gitdir]
     if worktree:
         command += ["--work-tree", worktree]
     try:
@@ -303,11 +310,12 @@ def repositories(entries):
                   if f"{path}/HEAD" in entries and f"{path}/objects" in entries)
 
 
-def git_state(top, path, uncommitted=False):
+def git_state(top, path, uncommitted=False, modes=True):
     """What git says of the repository at `path` below `top`: its head, its refs and
     whether its history is whole. With `uncommitted`, also what the working tree of a
     vault holds that no commit does. Only that last question reads the working tree; it is
-    asked of a copy that this process has just made."""
+    asked of a copy that this process has just made. Without `modes` the copy does not
+    have the permissions of the root, and git is told not to look at them."""
     gitdir = join(top, path)
     head = git(gitdir, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
     branch = git(gitdir, "symbolic-ref", "--quiet", "HEAD")
@@ -330,11 +338,15 @@ def git_state(top, path, uncommitted=False):
     if uncommitted and path.endswith("/.git"):
         tree_path = join(top, path[:-5])
         status = git(gitdir, "status", "--porcelain=v1", "-z", "--untracked-files=all",
-                     "--ignored=traditional", worktree=tree_path)
+                     "--ignored=traditional", worktree=tree_path,
+                     settings=() if modes else ("core.fileMode=false",))
         if status.returncode:
-            state["whole"] = False
+            # Not a damaged history: `verify` and `restore` do not ask this question, and
+            # must find what the manifest has.
             said = status.stderr.strip() or "git status failed"
-            state.setdefault("error", said.splitlines()[0].replace(os.fspath(top), ""))
+            state["uncommitted"] = None
+            state["unknown"] = said.splitlines()[0].replace(os.fspath(top), "")
+            return state
         counts = Counter()
         for item in filter(None, status.stdout.split("\0")):
             mark, name = item[:2], item[3:]
@@ -349,8 +361,8 @@ def git_state(top, path, uncommitted=False):
     return state
 
 
-def git_states(top, paths, uncommitted=False):
-    return {path: git_state(top, path, uncommitted) for path in paths}
+def git_states(top, paths, uncommitted=False, modes=True):
+    return {path: git_state(top, path, uncommitted, modes) for path in paths}
 
 
 def same_git(was, now):
@@ -618,7 +630,9 @@ def backup(root, target, user_names_ok=False):
     # Git and the provenance check read the copy first, and the copy is described after
     # them. A file that either had added to the copy is in no manifest and shows below as
     # extra. One that either had changed makes the root differ from the manifest.
-    states = git_states(copy, repositories(entries), uncommitted=True)
+    kept = all(octal(os.lstat(join(copy, path)).st_mode) == mode
+               for path, mode in files.items())
+    states = git_states(copy, repositories(entries), uncommitted=True, modes=kept)
     held = provenance(copy)
     manifest = dict(
         format=FORMAT, created=now(), dirs=dirs,
@@ -754,6 +768,11 @@ def measure(binary, root, manifest, max_notes):
         report = json.loads(done.stdout)
         repos, unreadable = report["repos"], report["vault"]["skipped"]["unreadable"]
         skipped = sum(n for n in report["vault"]["skipped"].values() if type(n) is int)
+        if not (isinstance(repos, list) and type(unreadable) is int and all(
+                isinstance(repo, dict) and isinstance(repo.get("refs", []), list)
+                and all(isinstance(ref, dict) for ref in repo.get("refs", []))
+                for repo in repos)):
+            raise TypeError("it is not the report of a sync")
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         raise Failed(f"`{binary} sync --no-fetch` gave no report: {error}") from None
     if done.returncode or report.get("ok") is not True:
@@ -782,8 +801,13 @@ def measure(binary, root, manifest, max_notes):
         if not repo.get("refs"):
             problems.append(f"{name}: the sync indexed no ref of it")
         for ref in repo.get("refs", []):
-            # A ref that the manifest does not have by this name is not at its commit.
-            if ref.get("new_head") and ref["new_head"] == mirror.get(ref.get("ref")):
+            # A ref that the manifest does not have by this name is not at its commit. The
+            # restored mirror was found to be the manifest's, and says which commit an
+            # annotated tag stands for.
+            at = ref.get("ref") in mirror and git(
+                join(root, f"mirrors/{name}.git"), "rev-parse", "--verify", "--quiet",
+                f"{ref['ref']}^{{commit}}").stdout.strip()
+            if at and ref.get("new_head") == at:
                 heads += 1
             else:
                 problems.append(f"{name}: {ref.get('ref')} is not indexed at the commit the "
@@ -878,14 +902,22 @@ def receipts_file(backup, receipts=None):
     return Path(receipts) if receipts else Path(backup) / "recoveries.jsonl"
 
 
-def read_receipts(path, ident, files):
-    """The receipts in `path` that are of the manifest `ident`, oldest first, and the
-    number of other lines. A receipt of another manifest says nothing about this backup."""
-    good, other = [], 0
-    if not path.is_file():
-        return good, other
-    with open(path, "rb") as file:
-        for line in file:
+def read_receipts(backup, receipts, ident, files):
+    """The receipts of the manifest `ident`, oldest first, and the number of other lines.
+    They are read from the backup's own file and from `receipts` when one is named: a
+    backup that can no longer be written to still holds its rehearsal. A receipt of
+    another manifest says nothing about this backup."""
+    good, other, seen = [], 0, set()
+    paths = {os.path.realpath(receipts_file(backup)): None}
+    paths[os.path.realpath(receipts_file(backup, receipts))] = None
+    for path in paths:
+        if not os.path.isfile(path):
+            continue
+        with open(path, "rb") as file:
+            lines = file.readlines()
+        # A line that the other file has too is one recovery, copied.
+        copied, seen = seen, seen | set(lines)
+        for line in lines:
             try:
                 receipt = json.loads(line)
                 datetime.datetime.strptime(receipt["measured"], "%Y-%m-%dT%H:%M:%SZ")
@@ -897,9 +929,9 @@ def read_receipts(path, ident, files):
                       and all(type(receipt["measured_facts"][key]) is int for key in MEASURED))
             except (ValueError, KeyError, TypeError, RecursionError):
                 ok = False
-            if ok:
+            if ok and line not in copied:
                 good.append(receipt)
-            elif line.strip():
+            elif not ok and line.strip():
                 other += 1
     return sorted(good, key=lambda receipt: receipt["measured"]), other
 
@@ -935,6 +967,8 @@ def restore(backup, target, binary=None, expect=None, max_notes=25, receipts=Non
     if binary and max_notes < 1:
         raise Refused("--notes must be at least 1: a recovery that reads no note is not "
                       "measured. Nothing was written.")
+    if receipts:
+        outside_roots(receipts)
     fresh(target, backup)
     manifest, archive = verified(backup, expect)
     ident = archive["id"]
@@ -951,7 +985,13 @@ def restore(backup, target, binary=None, expect=None, max_notes=25, receipts=Non
         raise Failed(f"The restore stopped: {error}. {target} is incomplete and is not a "
                      "root. Keep the backup as it is and restore into another empty "
                      "folder.") from None
-    restored = compare_copy(target, manifest, modes=True)
+    try:
+        restored = compare_copy(target, manifest, modes=True)
+    except OSError as error:
+        with contextlib.suppress(OSError):
+            os.unlink(target / CONFIG)
+        raise Failed(f"The restored files could not be read back: {error}. {target} is "
+                     "not a root: its exograph.toml was taken away again.") from None
     report = dict(ok=restored["ok"], written=True, archive=archive, restored=restored,
                   destination=str(target), id=ident, measured=None, totals=totals(manifest),
                   carried=carried(manifest), git=manifest["git"],
@@ -967,7 +1007,7 @@ def restore(backup, target, binary=None, expect=None, max_notes=25, receipts=Non
         except Failed as error:
             measured, answers, problems = {}, {}, [str(error).rstrip(".")]
         path = receipts_file(backup, receipts)
-        earlier, _ = read_receipts(path, ident, len(manifest["files"]))
+        earlier, _ = read_receipts(backup, receipts, ident, len(manifest["files"]))
         first = earlier[0] if earlier else None
         differ = sorted(key for key in answers.keys() & first["answers"].keys()
                         if answers[key] != first["answers"][key]) if first else []
@@ -1038,7 +1078,7 @@ def status(backup, root=None, receipts=None):
     backup, verifying it and restoring it without asking Exograph are not recoveries
     and are never shown as one."""
     manifest, ident = load(backup)
-    good, other = read_receipts(receipts_file(backup, receipts), ident, len(manifest["files"]))
+    good, other = read_receipts(backup, receipts, ident, len(manifest["files"]))
     top = Path(backup) / "root"
     damage = differences(top, manifest, deep=False) if top.is_dir() else [("root", "missing")]
     damage = [dict(path=path, what=what, kind=kind_of(path)) for path, what in damage
@@ -1110,6 +1150,9 @@ def show_git(states, cautions=()):
             at = f"at commit {state['head'][:12]}" if state["head"] else "with no commit yet"
             print(f"  {name}: {at}.")
             loose = state.get("uncommitted")
+            if "unknown" in state:
+                print("    What is in no commit could not be asked of git "
+                      f"({state['unknown']}). Every file is in the copy all the same.")
             if loose:
                 held = [count(loose[key], LABEL[key]) for key in KINDS if loose[key]]
                 if held:
@@ -1275,7 +1318,7 @@ def show_restore(report):
         print(f"Next: exograph sync --root {report['destination']} --no-fetch")
     elif report["problems"]:
         print("RECOVERY NOT VERIFIED  The files came back as the manifest has them. What "
-              "was then asked of Exograph did not come out as it should:")
+              "followed did not come out as it should:")
         for line in report["problems"]:
             print(f"  {line}.")
         print("No receipt was written.")

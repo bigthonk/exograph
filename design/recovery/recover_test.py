@@ -44,6 +44,12 @@ if args[0] == "sync":
                          new_head="0" * 40 if mode == "head" else os.environ["FAKE_HEAD"])])
     if mode == "no-refs":
         repo["refs"] = []
+    if mode == "tag":
+        # As the real sync does: the commit that an annotated tag stands for.
+        repo["refs"].append(dict(ref="refs/tags/v1", new_head=os.environ["FAKE_HEAD"]))
+    if mode == "shape":
+        print(json.dumps(dict(ok=True, repos=None, vault=dict(skipped=dict(unreadable=0)))))
+        sys.exit(0)
     print(json.dumps(dict(ok=mode != "sync", repos=[] if mode == "no-repo" else [repo],
                           vault=dict(skipped=dict(unreadable=0, oversize=0)))))
     sys.exit(0)
@@ -225,6 +231,24 @@ class RecoverTest(unittest.TestCase):
         self.assertEqual(recover.checklist(self.root)["without_git"], ["person/alex"])
         self.assertIn("vaults/org/draft.tmp", manifest["files"])
 
+    def test_a_question_git_cannot_answer_is_not_damage(self):
+        asked = recover.git
+
+        def no_status(gitdir, *args, **options):
+            if args[0] == "status":
+                return subprocess.CompletedProcess(args, 128, "", f"fatal: bad index in {gitdir}")
+            return asked(gitdir, *args, **options)
+
+        with mock.patch.object(recover, "git", no_status):
+            code, said = self.cli("backup", self.root, self.backup)
+        self.assertEqual(code, 0)
+        self.assertIn("could not be asked of git (fatal: bad index in /vaults/org/.git)", said)
+        state = recover.load(self.backup)[0]["git"]["vaults/org/.git"]
+        self.assertEqual((state["whole"], state["uncommitted"]), (True, None))
+        # The later steps do not ask that question, and find what the manifest has.
+        self.assertTrue(recover.verify(self.backup)["ok"])
+        self.assertTrue(recover.restore(self.backup, self.work / "dest")["ok"])
+
     def test_a_backup_is_refused_where_it_could_mislead_or_leak(self):
         self.assertIn("exists", self.refused(recover.backup, self.root, self.work))
         self.assertIn("apart", self.refused(recover.backup, self.root, self.root / "vaults/b"))
@@ -347,6 +371,18 @@ class RecoverTest(unittest.TestCase):
         self.assertTrue(recover.restore(self.backup, self.work / "dest")["ok"])
         self.assertEqual(stat.S_IMODE((self.work / "dest/vaults/org/plan.md").stat().st_mode),
                          0o640)
+
+        # A disk that shows every file as a program: the committed source is no change.
+        def all_programs(path, mode, **options):
+            under = Path(path).is_relative_to(self.work / "fat")
+            chmod(path, 0o755 if under and not Path(path).is_dir() else mode, **options)
+
+        with mock.patch("os.chmod", all_programs):
+            manifest = recover.backup(self.root, self.work / "fat")["manifest"]
+        self.assertEqual(stat.S_IMODE(
+            (self.work / "fat/root/vaults/org/sources/recipe.md").stat().st_mode), 0o755)
+        loose = manifest["git"]["vaults/org/.git"]["uncommitted"]
+        self.assertEqual((loose["sources"], loose["notes"]), (0, 1))
 
     def test_links_are_kept_as_links_and_pipes_are_named(self):
         outside = self.put("outside.md", "# Outside\n", self.work)
@@ -506,6 +542,7 @@ class RecoverTest(unittest.TestCase):
             self.assertFalse(dest.exists())
 
         broken(lambda m: m["files"].update({"../escaped": entry}))
+        broken(lambda m: m["links"].update({"vaults/org/.git/hooks/x": "/elsewhere"}))
         broken(lambda m: m["files"].update({"vaults/../../escaped": entry}))
         broken(lambda m: m["files"].update({"/tmp/escaped": entry}))
         broken(lambda m: m["files"].update({"credentials/x.json": entry}))
@@ -603,6 +640,21 @@ class RecoverTest(unittest.TestCase):
         self.assertIn("is incomplete and is not a root", str(caught.exception))
         self.assertFalse((other / "exograph.toml").exists())
 
+        # Files that cannot be read back are no root either.
+        third = self.work / "third"
+        compare = recover.compare_copy
+
+        def unreadable(top, manifest, modes):
+            if top == third:
+                raise PermissionError(13, "Permission denied")
+            return compare(top, manifest, modes)
+
+        with mock.patch.object(recover, "compare_copy", unreadable):
+            with self.assertRaises(recover.Failed) as caught:
+                recover.restore(self.backup, third)
+        self.assertIn("could not be read back", str(caught.exception))
+        self.assertEqual(sorted(path.name for path in third.iterdir()), ["mirrors", "vaults"])
+
     # -- a recovery is shown only when it was measured --------------------------------
 
     def test_only_a_measured_recovery_is_shown(self):
@@ -641,6 +693,44 @@ class RecoverTest(unittest.TestCase):
                           receipt["answers_compared"]),
                          (True, "restore", first["receipt"]["measured"], 10))
         self.assertEqual(recover.status(self.backup)["recoveries"], 2)
+
+    def test_a_tracked_tag_is_compared_by_its_commit(self):
+        mirror = self.root / "mirrors/example.test/a.git"
+        git(mirror, "tag", "-a", "v1", "-m", "One", self.head)
+        refs = self.made()["git"]["mirrors/example.test/a.git"]["refs"]
+        self.assertNotEqual(refs["refs/tags/v1"], self.head)
+        report = recover.rehearse(self.backup, self.binary("tag"))
+        self.assertEqual((report["ok"], report["measured"]["heads"]), (True, 2), report)
+
+    def test_a_rehearsal_counts_when_the_backup_can_no_longer_be_written(self):
+        self.made()
+        first = recover.rehearse(self.backup, self.binary())["receipt"]
+        elsewhere = self.work / "receipts.jsonl"
+        os.chmod(self.backup, 0o500)
+        self.addCleanup(os.chmod, self.backup, 0o700)
+        # Another Exograph than at the rehearsal: the answers are compared all the same.
+        report = recover.restore(self.backup, self.work / "other", self.binary("other"),
+                                 receipts=elsewhere)
+        self.assertFalse(report["ok"])
+        self.assertIn("differ from the first measured recovery", report["problems"][0])
+        self.assertFalse(elsewhere.exists())
+        report = recover.restore(self.backup, self.work / "dest", self.binary(),
+                                 receipts=elsewhere)
+        self.assertEqual((report["ok"], report["receipt"]["compared_with"]),
+                         (True, first["measured"]))
+        shown = recover.status(self.backup, receipts=elsewhere)
+        self.assertEqual((shown["recoveries"], shown["last_verified_recovery"]["kind"]),
+                         (2, "restore"))
+        self.assertEqual(recover.status(self.backup)["recoveries"], 1)
+        # A copy of the backup's own receipts is not a second recovery.
+        shutil.copy(self.backup / "recoveries.jsonl", self.work / "copied.jsonl")
+        self.assertEqual(recover.status(self.backup,
+                                        receipts=self.work / "copied.jsonl")["recoveries"], 1)
+        # Receipts are not written into a root either.
+        self.assertIn("inside the root", self.refused(
+            recover.rehearse, self.backup, self.binary(),
+            receipts=self.root / "recoveries.jsonl"))
+        self.assertFalse((self.root / "recoveries.jsonl").exists())
 
     def test_a_root_with_nobody_to_ask_is_not_measured(self):
         config = self.root / "exograph.toml"
@@ -694,6 +784,8 @@ class RecoverTest(unittest.TestCase):
         code, said = self.cli("rehearse", self.backup, "--binary", self.binary("other"))
         self.assertEqual(code, 1)
         self.assertIn("RECOVERY NOT VERIFIED", said)
+        shape = recover.rehearse(self.backup, self.binary("shape"))
+        self.assertIn("it is not the report of a sync", shape["problems"][0])
         report = recover.rehearse(self.backup, self.work / "no-such-binary")
         self.assertEqual((report["ok"], report["restored"]["ok"]), (False, True))
         self.assertIn("gave no report", report["problems"][0])
