@@ -135,6 +135,7 @@ impl<'a> Ctx<'a> {
 /// sessions share to write and commit ([`commits::Hosting`]).
 #[derive(Clone, Default)]
 pub struct Source {
+    git: Option<&'static dyn exo_fetch::Git>,
     /// With it, when this process started, as far as the source knows.
     vault_git: Option<(commits::VaultGit, SystemTime)>,
     /// Every session it opens writes through this one gate.
@@ -146,6 +147,12 @@ pub struct Source {
 impl Source {
     pub fn new() -> Source {
         Source::default()
+    }
+
+    /// Use system Git for both sync and the server's remote checks.
+    pub fn with_git(mut self, git: &'static dyn exo_fetch::Git) -> Source {
+        self.git = Some(git);
+        self
     }
 
     /// The same source, committing hosted writes with `git`. Without it an HTTP server
@@ -397,7 +404,7 @@ impl exo_cli::ToolSource for Source {
     /// Takes the indexer lease when it is free and starts the indexer thread
     /// ([`indexer::start`]).
     fn start_serving(&self, root_dir: &Path, config: &Config) {
-        let started = indexer::start(root_dir, config);
+        let started = indexer::start_with(root_dir, config, sync::Fetcher::with_git(self.git));
         if let Some(earlier) = self.replace(Some(started)) {
             earlier.stop(indexer::SHUTDOWN_GRACE);
         }
@@ -422,7 +429,12 @@ impl exo_cli::ToolSource for Source {
         repo: Option<&str>,
     ) -> Option<core::result::Result<exo_cli::SyncDone, ToolError>> {
         let options = SyncOptions { repo: repo.map(str::to_string), fetch };
-        let report = match sync::sync(root_dir, config, &options) {
+        let report = match sync::sync_with(
+            root_dir,
+            config,
+            &options,
+            sync::Fetcher::with_git(self.git),
+        ) {
             Ok(report) => report,
             Err(e) => return Some(Err(ToolError::new(&e.code, &sync::failure_text(&e)))),
         };
