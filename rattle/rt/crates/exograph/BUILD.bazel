@@ -104,7 +104,7 @@ _STEP = ('  env -i HOME="$T/s/home" USER=dan PATH="$T/s/empty" "$T/s/x/exograph"
 # repository (nothing here can make a mirror), so this is the lease and the vault's
 # pair. `find -printf` is GNU's: the native program is built for Linux only.
 _MODES = '  find r/index -printf "modes: $1: %y%m %p\\n" | LC_ALL=C sort >>"$REPORT"'
-_OPEN_INDEX = "  mkdir -p r/index/rattle-v1"
+_OPEN_INDEX = "  mkdir -p r/index/rattle-v1 && chmod 755 r/index r/index/rattle-v1"
 _MODES_CASES = {
     "sync": [
         "d700 r/index",

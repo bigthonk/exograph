@@ -124,7 +124,8 @@ from one name. Two that both think they hold it (the owner removed `index/` unde
 one) shared a `<name>.tmp` before this, and still do: one may fail, remove the
 other's temporary file after a failed write, or rename what the other has not
 finished, which the checksums of the cache and of the runs catch. Before, both wrote
-into one file and the one that failed removed it.
+into one file, and a save to the cache that failed removed it (the writer of the text
+runs removed nothing, as now).
 
 ## Missing and stale indexes (the decisions)
 

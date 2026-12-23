@@ -97,6 +97,7 @@ fn assert_private(top: &Path, what: &str) -> usize {
 fn under_umask_022_the_index_is_its_owners_alone() {
     let dir = root("fresh");
     let r = dir.join("r");
+    // (Not so where the temporary directory has a default ACL that takes more away.)
     assert_eq!(mode_of(&r), 0o755, "the umask of the shell is in force");
 
     assert!(exograph(&dir, &["sync", "--root", "r", "--no-fetch"]).contains("\"ok\": true"));
