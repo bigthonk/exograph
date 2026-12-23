@@ -5,10 +5,10 @@ import { useId } from 'react';
 
 import { LineText, parseLine } from '../provenance';
 import { plainText } from './plain';
-import { holdsSameWords, replacedMeanwhile } from './note-change';
+import { replaces, saysTheSame } from './note-change';
 import type { DraftChange } from './useComposer';
 
-/** The most changed lines listed under each heading; the rest are counted. */
+/** The most changed lines listed under each heading; the rest unfold. */
 const MAX_SHOWN = 20;
 
 function ChangedLine({ raw, plain }: { raw: string; plain: boolean }) {
@@ -36,20 +36,28 @@ function Changes({
 }) {
   const id = useId();
   if (lines.length === 0) return null;
+  const item = (raw: string, i: number) => (
+    <li key={i} className="border-s-2 border-line-control ps-2 break-words">
+      <ChangedLine raw={raw} plain={plain} />
+    </li>
+  );
   return (
     <div>
       <h4 id={id} className="text-sm font-medium text-fg-muted">
         {label}
       </h4>
       <ul aria-labelledby={id} className="mt-1 flex flex-col gap-2">
-        {lines.slice(0, MAX_SHOWN).map((raw, i) => (
-          <li key={i} className="border-s-2 border-line-control ps-2 break-words">
-            <ChangedLine raw={raw} plain={plain} />
-          </li>
-        ))}
+        {lines.slice(0, MAX_SHOWN).map(item)}
       </ul>
       {lines.length > MAX_SHOWN ? (
-        <p className="mt-1 text-sm text-fg-muted">and {lines.length - MAX_SHOWN} more</p>
+        <details className="mt-1 text-sm text-fg-muted">
+          <summary className="inline-flex min-h-8 cursor-pointer items-center">
+            and {lines.length - MAX_SHOWN} more
+          </summary>
+          <ul className="flex flex-col gap-2 text-md text-fg">
+            {lines.slice(MAX_SHOWN).map(item)}
+          </ul>
+        </details>
       ) : null}
     </div>
   );
@@ -72,8 +80,13 @@ export function StaleComparison({
   plain?: boolean;
 }) {
   const id = useId();
-  const written = holdsSameWords(change, category.trim(), text);
-  const replaced = !written && lineId !== undefined && replacedMeanwhile(change, lineId);
+  const same = change.said.filter((raw) => saysTheSame(raw, category.trim(), text));
+  const rivals = change.said.filter((raw) => lineId !== undefined && replaces(raw, lineId));
+  const written = same.length > 0;
+  // First what this draft would repeat or compete with; then the rest, in note order.
+  const telling = new Set([...same, ...rivals]);
+  const added = [...telling, ...change.added.filter((raw) => !telling.has(raw))];
+  const replaced = !written && rivals.length > 0;
   return (
     <section
       aria-labelledby={id}
@@ -97,7 +110,7 @@ export function StaleComparison({
       ) : null}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div className="flex min-w-0 flex-col gap-3">
-          <Changes label="Added to the note" lines={change.added} plain={plain} />
+          <Changes label="Added to the note" lines={added} plain={plain} />
           <Changes label="No longer in the note" lines={change.removed} plain={plain} />
           {change.added.length + change.removed.length === 0 ? (
             <p className="text-fg-muted">

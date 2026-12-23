@@ -219,7 +219,10 @@ export const ALICE: Session = {
 
 interface MemoryNote {
   title: string;
+  /** The lines above the observations, when they are not the usual ones. */
+  head: string[];
   lines: Array<{ id: string; raw: string }>;
+  renamed?: boolean;
 }
 
 /**
@@ -227,12 +230,18 @@ interface MemoryNote {
  * a checksum that moves with every write, appends that never edit a line, and a search
  * for lines holding every word. `rival` is somebody else's write, behind the page's back.
  */
-export function fakeMemory(seed: Record<string, { title: string; lines: string[] }> = {}) {
+export function fakeMemory(
+  seed: Record<string, { title: string; lines: string[]; head?: string[] }> = {},
+) {
   const notes = new Map<string, MemoryNote>();
   let ids = 0;
-  const add = (vault: string, path: string, title: string, raw: string) => {
+  const add = (vault: string, path: string, title: string, raw: string, head?: string[]) => {
     const key = `${vault}\n${path}`;
-    const note = notes.get(key) ?? { title, lines: [] };
+    const note = notes.get(key) ?? {
+      title,
+      head: head ?? ['---', `title: ${title}`, '---', `# ${title}`, '', '## Observations'],
+      lines: [],
+    };
     ids += 1;
     const id = ids.toString(16).padStart(12, '0');
     note.lines.push({ id, raw });
@@ -241,22 +250,11 @@ export function fakeMemory(seed: Record<string, { title: string; lines: string[]
   };
   for (const [place, note] of Object.entries(seed)) {
     const [vault = '', path = ''] = place.split('\n');
-    for (const raw of note.lines) add(vault, path, note.title, raw);
+    for (const raw of note.lines) add(vault, path, note.title, raw, note.head);
   }
-  const HEAD = 6;
-  const text = (note: MemoryNote) =>
-    [
-      '---',
-      `title: ${note.title}`,
-      '---',
-      `# ${note.title}`,
-      '',
-      '## Observations',
-      ...note.lines.map((l) => l.raw),
-      '',
-    ].join('\n');
+  const text = (note: MemoryNote) => [...note.head, ...note.lines.map((l) => l.raw)];
   const checksum = (key: string) =>
-    `sha256:${String(notes.get(key)?.lines.length ?? 0).padStart(64, '0')}`;
+    `sha256:${notes.get(key)?.renamed ? 'f' : '0'}${String(notes.get(key)?.lines.length ?? 0).padStart(63, '0')}`;
   const find = (vault: string, named: string): [string, MemoryNote] | undefined =>
     [...notes].find(
       ([key, note]) =>
@@ -267,13 +265,14 @@ export function fakeMemory(seed: Record<string, { title: string; lines: string[]
   const obs = (key: string, index: number): ObsLine => {
     const [vault = '', path = ''] = key.split('\n');
     const note = notes.get(key);
+    const head = note?.head.length ?? 0;
     const { id = '', raw = '' } = note?.lines[index] ?? {};
     const parsed = parseLine(raw);
     const loc = (at: number) => ({
       vault,
       note: path,
       checksum: checksum(key),
-      lines: [HEAD + 1 + at, HEAD + 1 + at] as [number, number],
+      lines: [head + 1 + at, head + 1 + at] as [number, number],
       line_id: note?.lines[at]?.id ?? '',
     });
     const by = (note?.lines ?? []).flatMap((l, at) =>
@@ -297,11 +296,31 @@ export function fakeMemory(seed: Record<string, { title: string; lines: string[]
     if (!found) return new ApiError(404, 'not_found', `no note ${args.note ?? ''}`);
     const [key, note] = found;
     const [vault = '', path = ''] = key.split('\n');
+    // A part at a time, as the server: from the span asked for, `max_lines` at most.
+    const all = text(note);
+    const [from, to] = args.lines ?? [1, all.length];
+    const end = Math.min(to, all.length, from + (args.max_lines ?? 400) - 1);
+    const truncated = end < Math.min(to, all.length);
     return {
-      loc: { vault, note: path, checksum: checksum(key) },
-      text: text(note),
-      truncated: false,
-      ...(args.verbosity === 'detailed' ? { lines: note.lines.map((_, i) => obs(key, i)) } : {}),
+      loc: {
+        vault,
+        note: path,
+        checksum: checksum(key),
+        ...(args.lines ? { lines: [from, end] as [number, number] } : {}),
+      },
+      text: `${all.slice(from - 1, end).join('\n')}\n`,
+      truncated,
+      ...(truncated ? { next: [end + 1, to] as [number, number] } : {}),
+      ...(args.verbosity === 'detailed'
+        ? {
+            lines: note.lines
+              .map((_, i) => obs(key, i))
+              .filter((l) => {
+                const at = l.loc.lines?.[0] ?? 0;
+                return at >= from && at <= end;
+              }),
+          }
+        : {}),
     };
   };
   const append = (args: NoteAppendArgs): AppendResult | Error => {
@@ -401,5 +420,13 @@ export function fakeMemory(seed: Record<string, { title: string; lines: string[]
     /** A line somebody else writes, making the note when it is not there. */
     rival: (vault: string, path: string, raw: string, title = 'Launch date') =>
       add(vault, path, title, raw),
+    /** Somebody renames a note, in its frontmatter; its path stays. */
+    rename: (vault: string, path: string, title: string) => {
+      const note = notes.get(`${vault}\n${path}`);
+      if (!note) return;
+      note.head = note.head.map((l) => l.replace(note.title, title));
+      note.title = title;
+      note.renamed = true;
+    },
   };
 }

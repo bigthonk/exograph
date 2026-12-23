@@ -61,3 +61,31 @@ export async function loadComposeRequest(
     `Line ${place.line_id} is not in ${place.note} any more, or not in a part you can read.`,
   );
 }
+
+/** The most replacements followed from an old line to the current one. */
+const MAX_REPLACED = 100;
+
+/**
+ * As `loadComposeRequest`, for the line that holds now: a replacement may itself have been
+ * replaced, so the chain is followed to its end, by its latest line where it branches.
+ */
+export async function loadCurrentRequest(
+  api: ApiClient,
+  kind: Exclude<ComposeKind, 'new'>,
+  place: LinePlace,
+  signal?: AbortSignal,
+): Promise<ComposeRequest> {
+  const been = new Set<string>();
+  let request = await loadComposeRequest(api, kind, place, signal);
+  while (been.size < MAX_REPLACED) {
+    been.add(request.line?.loc.line_id ?? '');
+    const by = (request.line?.superseded_by ?? []).flatMap((l) =>
+      l.line_id !== undefined && !been.has(l.line_id) ? [{ ...l, line_id: l.line_id }] : [],
+    );
+    const latest = by.sort((a, b) => (a.lines?.[0] ?? 0) - (b.lines?.[0] ?? 0)).at(-1);
+    if (!latest) break;
+    const { vault, note, line_id } = latest;
+    request = await loadComposeRequest(api, kind, { vault, note, line_id }, signal);
+  }
+  return request;
+}

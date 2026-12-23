@@ -85,6 +85,8 @@ const CONTROL: Record<DraftField, Control> = {
 interface Problem {
   control: Control;
   message: string;
+  /** For a source: the key of the one it is about. */
+  source?: string | undefined;
 }
 
 /** What the dialog around a form may ask of it, answered at once, not after a render. */
@@ -117,7 +119,7 @@ export function CaptureForm({
   handle,
   asOf,
   onSaved,
-  onCorrect,
+  onCorrectCurrent,
   onCancel,
 }: {
   request: ComposeRequest;
@@ -129,8 +131,8 @@ export function CaptureForm({
   /** The date the page shows: nothing is written while it is a past one. */
   asOf: string | undefined;
   onSaved: (result: AppendResult, from: ComposeRequest, title: string) => void;
-  /** Corrects another line instead: the one that replaced this one. */
-  onCorrect?: (line: LinePlace) => void;
+  /** Corrects the line that holds now instead of this one, which was replaced. */
+  onCorrectCurrent?: (line: LinePlace) => void;
   /** Closes the dialog, unless `handle` says it must stay. */
   onCancel: () => void;
 }) {
@@ -138,7 +140,9 @@ export function CaptureForm({
   const base = useId();
   const id = (part: string) => `${base}-${part}`;
   const isNew = request.kind === 'new';
-  const target = useMemo(() => targetOf(request), [request]);
+  // A correction points at its line by the note's title, as the note has it now.
+  const [noteName, setNoteName] = useState(request.title);
+  const target = useMemo(() => targetOf({ ...request, title: noteName }), [request, noteName]);
   const original = request.raw === undefined ? '' : plainText(request.raw);
   const effective = request.raw === undefined ? undefined : parseLine(request.raw).effective;
   const [words, setWords] = useState(() => (carried.trim() === '' ? original : carried));
@@ -186,6 +190,18 @@ export function CaptureForm({
         : { ...d, note: path, title: topicTitle(named) },
     );
   }, [isNew, path, named, setDraft]);
+  if (!isNew && note.state === 'existing' && note.complete && note.title !== noteName) {
+    setNoteName(note.title);
+  }
+  useEffect(() => {
+    if (!target) return;
+    setDraft((d) => {
+      const text = draftText(words, target);
+      return d.text === text ? d : { ...d, text };
+    });
+    // `phase`: a title read during a save is taken in once that save is over.
+  }, [target, words, phase, setDraft]);
+
   // The path made for this topic was free, or its own, when it was looked up. Somebody
   // may have put another topic there since: the read inside the write session decides.
   const other =
@@ -193,8 +209,10 @@ export function CaptureForm({
     found.made === true &&
     note.state === 'existing' &&
     draft.noteMode === 'existing' &&
-    !sameTitle(note.title, named)
-      ? `Another topic, “${note.title}”, was just given this one's place.`
+    !(note.complete && sameTitle(note.title, named))
+      ? note.complete
+        ? `Another topic, “${note.title}”, was just given this one's place.`
+        : 'The note at this place could not be read whole, so it is not known whose it is.'
       : undefined;
   const looked = useRef(JSON.stringify([draft.vault, draft.note]));
   useEffect(() => {
@@ -208,7 +226,7 @@ export function CaptureForm({
     const list = checkDraft(draft, target).flatMap<Problem>((p) =>
       p.field === 'note' || p.field === 'title'
         ? []
-        : [{ control: CONTROL[p.field], message: plainProblem(p, draft) }],
+        : [{ control: CONTROL[p.field], message: plainProblem(p, draft), source: p.source }],
     );
     if (isNew) {
       const at = checkDraft(draft, target).find((p) => p.field === 'note' || p.field === 'title');
@@ -262,7 +280,7 @@ export function CaptureForm({
     ) : null;
 
   /** The control a problem is fixed at: for how it is known, the field now shown. */
-  const fieldId = (control: Control): string | undefined => {
+  const fieldId = ({ control, source }: Omit<Problem, 'message'>): string | undefined => {
     // A correction stays in its line's note and vault: it has no control for either.
     if (control === 'topic' || control === 'scope') {
       return isNew && (control === 'topic' || session.vaults.write.length > 1)
@@ -271,7 +289,10 @@ export function CaptureForm({
     }
     if (control === 'text') return id('text');
     if (draft.evidence === 'unsourced') return id('where');
-    const cited = draft.sources.findIndex((s) => s.original && s.checked);
+    const about = draft.sources.find((s) => s.key === source);
+    const originals = draft.sources.filter((s) => s.original);
+    const cited = originals.findIndex((s) => (about ? s === about : s.checked));
+    if (about && !about.original && listing.sources.length > 0) return id('source');
     if (draft.evidence === 'sources' && cited >= 0) return id(`source-${String(cited)}`);
     if (draft.evidence === 'sources' && listing.sources.length > 0) return id('source');
     return id('basis');
@@ -303,7 +324,7 @@ export function CaptureForm({
 
   const chosen = chosenSources(draft);
   const anchors = anchorsIn(draft.text).length;
-  const replacedBy = request.line?.superseded_by?.find((l) => l.line_id !== undefined);
+  const replaced = request.line?.superseded_by?.some((l) => l.line_id !== undefined);
   const basis: Array<readonly [EvidenceMode, string]> = [
     ['unsourced', 'I am stating it myself'],
     ['sources', 'It is written in a source'],
@@ -316,7 +337,9 @@ export function CaptureForm({
           opened:
             change.added.length > 0
               ? 'This memory was replaced before you opened it. Compare before you save.'
-              : 'The note changed before you opened it, and part of it could not be read. This memory may have been replaced already.',
+              : change.removed.length > 0
+                ? 'The note changed before you opened it, and no longer holds this memory as you see it. Compare before you save.'
+                : 'The note changed before you opened it, and part of it could not be read. This memory may have been replaced already.',
           stale:
             'The note changed since you opened it, so this was not saved. Your draft is kept: compare, then save again.',
           lost: 'Your earlier try got no answer, and the note has changed since. Nothing more was sent. Your draft is kept: compare before you save again.',
@@ -377,7 +400,7 @@ export function CaptureForm({
             {listed.length > 0 ? (
               <ul className="mt-2 flex list-disc flex-col gap-1 ps-5">
                 {listed.map((p, i) => {
-                  const field = fieldId(p.control);
+                  const field = fieldId(p);
                   return (
                     <li key={i}>
                       {field === undefined ? (
@@ -441,16 +464,16 @@ export function CaptureForm({
                 dates.
               </p>
             ) : null}
-            {replacedBy?.line_id && onCorrect ? (
+            {replaced && onCorrectCurrent ? (
               <div className="flex flex-col items-start gap-2 border-t border-line pt-2">
                 <p className="text-md text-fg">This one was already replaced by a later line.</p>
                 <Button
                   onClick={() => {
                     if (!composer.cancel()) return;
-                    onCorrect({
-                      vault: replacedBy.vault,
-                      note: replacedBy.note,
-                      line_id: replacedBy.line_id ?? '',
+                    onCorrectCurrent({
+                      vault: request.vault,
+                      note: request.note,
+                      line_id: request.line?.loc.line_id ?? '',
                     });
                   }}
                 >

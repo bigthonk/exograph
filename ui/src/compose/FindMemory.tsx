@@ -53,7 +53,8 @@ export function FindMemory({
   const id = useId();
   const [tries, setTries] = useState(0);
   const [found, setFound] = useState<Found | null>(null);
-  const [further, setFurther] = useState(false);
+  // The page a further one was asked of; other words have their own.
+  const [further, setFurther] = useState<Found | null>(null);
   const words = query.trim();
   const key = JSON.stringify([words, tries]);
   const vaults = session.vaults.write;
@@ -106,7 +107,7 @@ export function FindMemory({
   // Many replaced versions can fill a page before the current one, and more words may not
   // tell them apart: the next page is one press away.
   const showMore = (from: Found) => {
-    setFurther(true);
+    setFurther(from);
     void api
       .call('search', {
         query: words,
@@ -130,7 +131,7 @@ export function FindMemory({
         }),
       )
       .then((next) => {
-        setFurther(false);
+        setFurther((now) => (now === from ? null : now));
         // Asked of words typed over since, or of a page already followed: dropped.
         setFound((now) => (now === from ? next : now));
       });
@@ -226,9 +227,9 @@ export function FindMemory({
         {answer?.more && answer.cursor !== undefined && !answer.error ? (
           <div>
             <Button
-              aria-disabled={further || undefined}
+              aria-disabled={further === answer || undefined}
               onClick={() => {
-                if (!further) showMore(answer);
+                if (further !== answer) showMore(answer);
               }}
             >
               Show more

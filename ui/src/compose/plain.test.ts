@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { holdsSameWords, noteChange, replacedMeanwhile, replacementsIn } from './note-change';
+import { noteChange, replacementsIn, replaces, saysTheSame, titleIn } from './note-change';
 import {
   draftText,
   oneLine,
@@ -73,6 +73,7 @@ describe('what changed in a note', () => {
   it('counts lines, so a moved line is no change and a repeated one is', () => {
     expect(noteChange(read('a', 'b'), read('b', '', 'a\r'))).toEqual({
       added: [],
+      said: [],
       removed: [],
       complete: true,
     });
@@ -87,12 +88,14 @@ describe('what changed in a note', () => {
     // The later text stops early: what it lacks is not gone. What it holds is new.
     expect(noteChange(read('a', 'b'), part('a', 'c'))).toEqual({
       added: ['c'],
+      said: ['c'],
       removed: [],
       complete: false,
     });
     // The earlier text stopped early: what it lacked is not new.
     expect(noteChange(part('a', 'c'), read('a', 'b'))).toEqual({
       added: [],
+      said: [],
       removed: ['c'],
       complete: false,
     });
@@ -101,13 +104,23 @@ describe('what changed in a note', () => {
   it('knows the draft’s own line, and a rival replacement', () => {
     const text = draftText('The launch is on Friday', TARGET);
     const mine = noteChange(read('a'), read('a', line(text, 'supersedes')));
-    expect(holdsSameWords(mine, 'supersedes', text)).toBe(true);
-    expect(holdsSameWords(mine, 'decision', text)).toBe(false);
-    expect(replacedMeanwhile(mine, ID)).toBe(true);
-    expect(replacedMeanwhile(mine, '000000000000')).toBe(false);
-    // An example in a code fence replaces nothing.
     const raw = line(text, 'supersedes');
+    expect(mine.said).toEqual([raw]);
+    expect(saysTheSame(raw, 'supersedes', text)).toBe(true);
+    expect(saysTheSame(raw, 'decision', text)).toBe(false);
+    expect(replaces(raw, ID)).toBe(true);
+    expect(replaces(raw, '000000000000')).toBe(false);
+    // An example in a code fence replaces nothing.
     expect(replacementsIn(['# T', raw].join('\n'), ID)).toEqual([raw]);
     expect(replacementsIn(['# T', '```', raw, '```'].join('\n'), ID)).toEqual([]);
+    const fenced = noteChange(read('a'), read('a', '```', raw, '```'));
+    expect(fenced.added).toContain(raw);
+    expect(fenced.said).toEqual([]);
+  });
+
+  it('finds a title however far down its heading is', () => {
+    const far = [...Array.from({ length: 900 }, () => 'words'), '# Release calendar'];
+    expect(titleIn(far.join('\n'), 'notes/launch.md')).toBe('Release calendar');
+    expect(titleIn('words', 'notes/launch.md')).toBe('launch');
   });
 });

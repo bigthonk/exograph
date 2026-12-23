@@ -1,8 +1,8 @@
 // After a save: what was written, as whom, where, and the link that finds it again. For a
 // correction, the earlier version too, which the note still holds.
 
-import { useEffect, useRef, useState, type MouseEvent } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router';
+import { useEffect, useRef, type MouseEvent } from 'react';
+import { Link } from 'react-router';
 
 import type { AppendResult } from '../api/generated';
 import { Button } from '../components/Button';
@@ -10,6 +10,7 @@ import type { AppendedState } from '../inspector/new-note';
 import { identityName, inspectHref, type ComposeRequest } from '../provenance';
 import { plainText, scopeOf } from './plain';
 import type { LinePlace } from './request';
+import type { Reopen } from './useReopen';
 
 const LINK =
   'inline-flex min-h-8 items-center font-medium text-accent underline underline-offset-2';
@@ -18,7 +19,9 @@ export function SavedMemory({
   result,
   from,
   title,
+  reopen,
   onClose,
+  onDone,
   onCorrect,
   onAdd,
 }: {
@@ -26,11 +29,14 @@ export function SavedMemory({
   /** What was asked for: a correction names the line it replaced. */
   from: ComposeRequest;
   title: string;
+  reopen: Reopen;
+  /** Closes the dialog as a link leads away from the page. */
   onClose: () => void;
+  /** Closes the dialog over the page it was opened on. */
+  onDone: () => void;
   onCorrect: (line: LinePlace) => void;
   onAdd: () => void;
 }) {
-  const { pathname, search } = useLocation();
   const status = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     status.current?.focus();
@@ -40,27 +46,18 @@ export function SavedMemory({
   const raw = result.text?.[0];
   const old = from.line?.loc.line_id;
   const state: AppendedState = { appended: result };
-  // The Inspector already on this note read it before the write, and keeps what it read.
-  // It is left first, and the note opened again once it is gone.
-  const navigate = useNavigate();
-  const shown = new URLSearchParams(search).get('note');
-  const [next, setNext] = useState<{ to: string; state: AppendedState | null }>();
   const open = (to: string, given: AppendedState | null) => (event: MouseEvent) => {
-    const elsewhere = event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey;
-    if (elsewhere || event.altKey) return;
-    if (!pathname.startsWith('/inspect') || shown !== note) {
+    // Into another tab, say: this one stays as it is.
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+      return;
+    }
+    if (!reopen.shows(result)) {
       onClose();
       return;
     }
     event.preventDefault();
-    setNext({ to, state: given });
-    void navigate('/inspect');
+    reopen.open(to, given);
   };
-  useEffect(() => {
-    if (!next || shown !== null) return;
-    void navigate(next.to, { replace: true, state: next.state });
-    onClose();
-  }, [next, shown, navigate, onClose]);
   const here = inspectHref({ vault, note, line: lineId });
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -103,7 +100,7 @@ export function SavedMemory({
           </Button>
         ) : null}
         <Button onClick={onAdd}>Add another</Button>
-        <Button variant="primary" onClick={onClose}>
+        <Button variant="primary" onClick={onDone}>
           Done
         </Button>
       </div>

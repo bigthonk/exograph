@@ -16,25 +16,29 @@ import { LoadingState } from '../components/states';
 import { REASON_NOT_A_PERSON, writeGate } from '../inspector/gate';
 import { newNoteBlocked } from '../inspector/new-note';
 import { useAsOf } from '../inspector/useAsOf';
-import type { ComposeRequest } from '../provenance';
+import { inspectHref, type ComposeRequest } from '../provenance';
 import { CaptureForm, type FormHandle } from './CaptureForm';
 import type { CaptureRequest } from './capture-request';
 import { Choice } from './Choice';
 import { FindMemory } from './FindMemory';
-import { loadComposeRequest, type LinePlace } from './request';
+import { loadComposeRequest, loadCurrentRequest, type LinePlace } from './request';
 import { SavedMemory } from './SavedMemory';
+import { useReopen } from './useReopen';
 
 type Step =
   | { at: 'add' }
   /** `kept`: a memory being added waits behind the search. */
   | { at: 'find'; kept: boolean }
-  | { at: 'load'; line: LinePlace }
+  /** `current`: the line that holds now, when this one was replaced. */
+  | { at: 'load'; line: LinePlace; current: boolean }
   | { at: 'correct'; request: ComposeRequest }
   | { at: 'saved'; result: AppendResult; from: ComposeRequest; title: string };
 
 function firstStep(request: CaptureRequest): Step {
   if (request.mode === 'add') return { at: 'add' };
-  return request.line ? { at: 'load', line: request.line } : { at: 'find', kept: false };
+  return request.line
+    ? { at: 'load', line: request.line, current: false }
+    : { at: 'find', kept: false };
 }
 
 /** Why nothing can be captured now: anywhere, or in the vault of the line to correct. */
@@ -79,14 +83,28 @@ export default function QuickCapture({
   // The form shown, or kept behind the search: there is one at a time.
   const form = useRef<FormHandle>(null);
 
+  // The last write to the note the page shows: closing opens it again, to show it too.
+  const reopen = useReopen(onClose);
+  const wrote = useRef<AppendResult>(undefined);
+  const finish = () => {
+    const last = wrote.current;
+    if (!last) onClose();
+    else {
+      const { vault, note } = last;
+      const line = last.written[0]?.line_id;
+      reopen.open(inspectHref({ vault, note, line }), { appended: last });
+    }
+  };
+
   // Every way out asks the form first: once its line was sent, the answer decides.
   const close = () => {
-    if (form.current?.cancel() ?? true) onClose();
+    if (form.current?.cancel() ?? true) finish();
   };
   const choose = (line: LinePlace) => {
-    setStep({ at: 'load', line });
+    setStep({ at: 'load', line, current: false });
   };
   const saved = (result: AppendResult, from: ComposeRequest, title: string) => {
+    if (reopen.shows(result)) wrote.current = result;
     setStep({ at: 'saved', result, from, title });
   };
 
@@ -160,6 +178,7 @@ export default function QuickCapture({
           {step.at === 'load' ? (
             <LoadLine
               line={step.line}
+              current={step.current}
               onLoaded={(loaded) => {
                 setStep({ at: 'correct', request: loaded });
               }}
@@ -175,7 +194,9 @@ export default function QuickCapture({
               first={correctField}
               handle={form}
               asOf={asOf}
-              onCorrect={choose}
+              onCorrectCurrent={(line) => {
+                setStep({ at: 'load', line, current: true });
+              }}
               onSaved={saved}
               onCancel={close}
             />
@@ -185,7 +206,9 @@ export default function QuickCapture({
               result={step.result}
               from={step.from}
               title={step.title}
+              reopen={reopen}
               onClose={onClose}
+              onDone={finish}
               onCorrect={(line) => {
                 setWords('');
                 choose(line);
@@ -205,10 +228,12 @@ export default function QuickCapture({
 /** Reads the line to correct, as the inspector would hand it to a composer. */
 function LoadLine({
   line,
+  current,
   onLoaded,
   onCancel,
 }: {
   line: LinePlace;
+  current: boolean;
   onLoaded: (request: ComposeRequest) => void;
   onCancel: () => void;
 }) {
@@ -226,7 +251,8 @@ function LoadLine({
   }, []);
   useEffect(() => {
     const controller = new AbortController();
-    loadComposeRequest(api, 'replace', line, controller.signal).then(
+    const load = current ? loadCurrentRequest : loadComposeRequest;
+    load(api, 'replace', line, controller.signal).then(
       (request) => {
         if (!controller.signal.aborted) loaded.current(request);
       },
@@ -238,7 +264,7 @@ function LoadLine({
     return () => {
       controller.abort();
     };
-  }, [api, line, tries]);
+  }, [api, line, current, tries]);
   return (
     <div
       ref={box}

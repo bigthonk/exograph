@@ -2,7 +2,7 @@
 // draft went stale compares it with before saving again (design spec 8.4). Lines are
 // counted, not ordered, so a line that only moved is not a change. Pure, no React.
 
-import { lineKinds, parseLine } from '../provenance';
+import { lineKinds, noteTitle, parseLine } from '../provenance';
 
 /** A note's text as a write session read it. */
 export interface NoteText {
@@ -16,65 +16,81 @@ export interface NoteChange {
   added: string[];
   /** Lines the note held and does not any more; none when it is not known. */
   removed: string[];
+  /** The added lines that say something: an example in a code fence does not. */
+  said: string[];
   /** Both texts were read whole; else there may be more changes than these. */
   complete: boolean;
 }
 
-/** The lines that say something, without their line endings. */
-function linesOf(text: string): string[] {
-  return text
-    .split('\n')
-    .map((line) => line.replace(/\r$/, ''))
-    .filter((line) => line.trim() !== '');
+interface Line {
+  raw: string;
+  /** Outside frontmatter and code fences, where the server reads observations. */
+  text: boolean;
+}
+
+/** The lines that are not blank, without their line endings. */
+function linesOf(text: string): Line[] {
+  const lines = text.split('\n').map((line) => line.replace(/\r$/, ''));
+  const kinds = lineKinds(lines);
+  return lines
+    .map((raw, i) => ({ raw, text: kinds[i] === 'text' }))
+    .filter(({ raw }) => raw.trim() !== '');
 }
 
 /** The lines of `text` beyond those `other` holds. */
-function beyond(text: string, other: string): string[] {
+function beyond(text: string, other: string): Line[] {
   const left = new Map<string, number>();
-  for (const line of linesOf(other)) left.set(line, (left.get(line) ?? 0) + 1);
-  return linesOf(text).filter((line) => {
-    const n = left.get(line) ?? 0;
+  for (const { raw } of linesOf(other)) left.set(raw, (left.get(raw) ?? 0) + 1);
+  return linesOf(text).filter(({ raw }) => {
+    const n = left.get(raw) ?? 0;
     if (n === 0) return true;
-    left.set(line, n - 1);
+    left.set(raw, n - 1);
     return false;
   });
 }
+
+const raws = (lines: readonly Line[]) => lines.map(({ raw }) => raw);
 
 /**
  * What changed, as far as the two texts show it: a line is new only when all of the
  * earlier text is known, and gone only when all of the later one is.
  */
 export function noteChange(before: NoteText, after: NoteText): NoteChange {
+  const added = before.complete ? beyond(after.text, before.text) : [];
   return {
-    added: before.complete ? beyond(after.text, before.text) : [],
-    removed: after.complete ? beyond(before.text, after.text) : [],
+    added: raws(added),
+    removed: after.complete ? raws(beyond(before.text, after.text)) : [],
+    said: raws(added.filter((line) => line.text)),
     complete: before.complete && after.complete,
   };
 }
 
-/** Whether an added line says exactly `text` in the same category, whoever wrote it. */
-export function holdsSameWords(change: NoteChange, category: string, text: string): boolean {
-  return change.added.some((raw) => {
-    const line = parseLine(raw);
-    return line.category === category && line.body === text.replace(/\s+/g, ' ').trim();
-  });
+/** Whether a line says exactly `text` in the same category, whoever wrote it. */
+export function saysTheSame(raw: string, category: string, text: string): boolean {
+  const line = parseLine(raw);
+  return line.category === category && line.body === text.replace(/\s+/g, ' ').trim();
 }
 
-function replaces(raw: string, lineId: string): boolean {
+/** Whether a line replaces the line `lineId`. */
+export function replaces(raw: string, lineId: string): boolean {
   return (
     ['supersedes', 'superseded'].includes(parseLine(raw).category ?? '') &&
     raw.includes(`#^${lineId}]]`)
   );
 }
 
-/** Whether an added line replaces the line `lineId`. */
-export function replacedMeanwhile(change: NoteChange, lineId: string): boolean {
-  return change.added.some((raw) => replaces(raw, lineId));
+/** The lines of a note that replace the line `lineId`. */
+export function replacementsIn(text: string, lineId: string): string[] {
+  return linesOf(text).flatMap((l) => (l.text && replaces(l.raw, lineId) ? [l.raw] : []));
 }
 
-/** The lines of a note that replace the line `lineId`; an example in a code fence does not. */
-export function replacementsIn(text: string, lineId: string): string[] {
+/** Whether a note's text holds this line. */
+export function holdsLine(text: string, raw: string): boolean {
+  return linesOf(text).some((line) => line.raw === raw);
+}
+
+/** The title of a note from its text, however far down its heading is. */
+export function titleIn(text: string, path: string): string {
   const lines = text.split('\n').map((line) => line.replace(/\r$/, ''));
-  const kinds = lineKinds(lines);
-  return lines.filter((raw, i) => kinds[i] === 'text' && replaces(raw, lineId));
+  return noteTitle(new Map(lines.map((line, i) => [i + 1, line])), path);
 }
