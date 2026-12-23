@@ -270,7 +270,7 @@ class Check:
             self.problem(key, "the text must be one line of at most 1,800 characters, without pointers, labels, "
                               "stamps or citations", "Name other lines with \"line\" and \"about\", and sources with "
                               "\"sources\": the tool writes the pointers and the server the rest.")
-        elif len(observation(item, {}, title or "")["text"]) > 2000:
+        elif len(observation(item, dict.fromkeys(item["points"], "0" * 12), title or "")["text"]) > 2000:
             self.problem(key, "with its %d pointers the line is longer than the 2,000 characters a line may have"
                          % len(item["points"]), "Shorten the text, or tie fewer parts to it.")
         if len(item["sources"]) > 20 or len(item["sources"]) != len({json.dumps(s, sort_keys=True) for s in item["sources"]}):

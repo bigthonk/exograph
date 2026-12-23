@@ -280,6 +280,16 @@ class Edits(unittest.TestCase):
                                                      "sources": [{"title": "Juniper sync 2026-12-01", "at": "m5"}]}]})
             self.assertEqual([p["problem"] for p in checked["problems"]], ["a draft names the decision its parts belong to"])
 
+    def test_a_line_too_long_with_its_pointers(self):
+        source = [{"title": "Juniper sync 2026-12-01", "at": "m1"}]
+        with written() as where, run.session(BINARY, where, FIRST) as client:
+            checked = draft.check(client, {
+                "vault": "team/juniper", "note": "decisions/other.md", "title": "Other",
+                "options": [{"text": "Option %d" % n, "sources": source} for n in range(12)],
+                "decision": {"text": "x" * 1790, "sources": source}})
+            self.assertEqual([(p["part"], p["problem"]) for p in checked["problems"]], [
+                ("decision", "with its 12 pointers the line is longer than the 2,000 characters a line may have")])
+
     def test_a_place_this_example_cannot_open(self):
         with written() as where, run.session(BINARY, where, FIRST) as client:
             a_draft = {"vault": "team/juniper", "note": "decisions/other.md", "title": "Other",
