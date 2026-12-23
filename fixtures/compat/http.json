@@ -379,15 +379,14 @@
         "headers": ["content-type: application/json","www-authenticate: Bearer",""],
         "json": {"error":{"code":"refused","message":"unauthorized"}},
         "earlier": [
-         "HTTP/1.1 401 Unauthorized",
-         "HTTP/1.1 401 Unauthorized",
-         "HTTP/1.1 401 Unauthorized",
-         "HTTP/1.1 401 Unauthorized",
-         "HTTP/1.1 401 Unauthorized",
-         "HTTP/1.1 401 Unauthorized",
-         "HTTP/1.1 401 Unauthorized",
-         "HTTP/1.1 401 Unauthorized",
-         "HTTP/1.1 401 Unauthorized"
+         {
+          "times": 9,
+          "answer": {
+           "status": "HTTP/1.1 401 Unauthorized",
+           "headers": ["content-type: application/json","www-authenticate: Bearer",""],
+           "json": {"error":{"code":"refused","message":"unauthorized"}}
+          }
+         }
         ]
        }
       },

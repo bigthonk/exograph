@@ -6,9 +6,9 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use exo_json::{ObjectBuilder, Value};
@@ -18,6 +18,10 @@ use super::wire;
 
 /// How long a program may take to say something it owes, or to end.
 const PATIENCE: Duration = Duration::from_secs(60);
+
+/// Begins what is seen when a program did not play its part: it did not answer, or did
+/// not end. It fits no fixture, and `record` refuses it.
+pub const BROKEN: &str = "the harness gave up: ";
 
 /// What was seen, and where in the fixture it belongs: a JSON pointer to the step, the
 /// call or the request.
@@ -310,7 +314,7 @@ impl Player {
 
     // ------------------------------------------------------------ running things
 
-    fn start(&self, args: &[String], stdin: Stdio) -> Child {
+    fn start(&self, args: &[String], stdin: Stdio) -> Running {
         let exe = self.dir.join("x/exograph");
         let mut command = Command::new(&exe);
         command
@@ -332,7 +336,9 @@ impl Player {
                     std::thread::sleep(Duration::from_millis(10));
                 }
                 started => {
-                    return started.unwrap_or_else(|e| panic!("start {}: {e}", exe.display()));
+                    let child =
+                        started.unwrap_or_else(|e| panic!("start {}: {e}", exe.display()));
+                    return Running(child);
                 }
             }
         }
@@ -401,17 +407,17 @@ impl Player {
         let mut args = vec!["serve".to_string()];
         args.extend(self.words(step, "stdio"));
         let mut child = self.start(&args, Stdio::piped());
-        let mut stdin = child.stdin.take();
-        let out = lines_of(child.stdout.take().expect("piped"));
-        let err = lines_of(child.stderr.take().expect("piped"));
+        let stdin = writer(child.0.stdin.take().expect("piped"));
+        let out = lines_of(child.0.stdout.take().expect("piped"));
+        let err = lines_of(child.0.stderr.take().expect("piped"));
         let mut id = 0;
         let mut opened = None;
         if step["open"] != Value::Bool(false) {
             id = 1;
-            say(&mut stdin, INITIALIZE);
+            say(&stdin, INITIALIZE);
             opened = Some(owed(&out));
             say(
-                &mut stdin,
+                &stdin,
                 "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}",
             );
         }
@@ -421,7 +427,7 @@ impl Player {
                 let answers = self.pages(tool, message, &mut |_, request| {
                     id += 1;
                     say(
-                        &mut stdin,
+                        &stdin,
                         &request.replacen("\"id\":0", &format!("\"id\":{id}"), 1),
                     );
                     tool_answer(&owed(&out), id)
@@ -431,7 +437,7 @@ impl Player {
             }
             let line = self.fill(text(message, "line").expect("a line or a call"));
             let line = line.repeat(count(message.get("times"), 1) as usize);
-            say(&mut stdin, &line);
+            say(&stdin, &line);
             let expected = count(message.get("answers"), i64::from(asks(&line)));
             let answers = (0..expected).map(|_| Value::from(owed(&out))).collect();
             self.see(&at, Value::Array(answers));
@@ -496,8 +502,21 @@ impl Player {
             (["--http", "127.0.0.1:0"], "http://127.0.0.1:")
         };
         args.extend(own.map(String::from));
+        // Bit n - 1 stands for signal n; SIGINT is 2. The server would inherit it.
+        let ignored = std::fs::read_to_string("/proc/self/status")
+            .ok()
+            .and_then(|s| {
+                let mask = s.lines().find_map(|l| l.strip_prefix("SigIgn:"))?;
+                u64::from_str_radix(mask.trim(), 16).ok()
+            })
+            .is_some_and(|mask| text(step, "stop") == Some("INT") && mask & 2 != 0);
+        assert!(
+            !ignored,
+            "the suite was started with SIGINT ignored, as a shell without job control starts what it runs in the background: run it in the foreground"
+        );
         let mut child = self.start(&args, Stdio::null());
-        let err = lines_of(child.stderr.take().expect("piped"));
+        let out = lines_of(child.0.stdout.take().expect("piped"));
+        let err = lines_of(child.0.stderr.take().expect("piped"));
         let mut first = Vec::new();
         while let Ok(line) = err.recv_timeout(PATIENCE) {
             first.push(line);
@@ -514,7 +533,8 @@ impl Player {
         let Some(port) = port else {
             // It did not start: the step says why, and no request is sent.
             let exit = end(&mut child);
-            let seen = self.outcome(exit, "", &ended(&first), usage, false);
+            first.extend(drain(&err));
+            let seen = self.outcome(exit, &ended(&drain(&out)), &ended(&first), usage, false);
             self.see(at, seen);
             return;
         };
@@ -535,31 +555,23 @@ impl Player {
         // it serves, is compared. One stopped with a signal has said what it says.
         let seen = match text(step, "stop") {
             None => {
-                let _ = child.kill();
-                let _ = child.wait();
+                let still = child.0.try_wait().expect("wait").is_none();
+                let _ = child.0.kill();
+                let exit = end(&mut child);
+                let printed = drain(&out);
                 ObjectBuilder::new()
                     .field("serves", first.join("\n"))
+                    .field_if(!still, "ended", exit)
+                    .field_if(!printed.is_empty(), "stdout", lines(&ended(&printed)))
                     .build()
             }
             Some(signal) => {
-                // Bit n - 1 stands for signal n; SIGINT is 2. A child inherits this.
-                let ignored = std::fs::read_to_string("/proc/self/status")
-                    .ok()
-                    .and_then(|s| {
-                        let mask = s.lines().find_map(|l| l.strip_prefix("SigIgn:"))?;
-                        u64::from_str_radix(mask.trim(), 16).ok()
-                    })
-                    .is_some_and(|mask| signal == "INT" && mask & 2 != 0);
-                assert!(
-                    !ignored,
-                    "the suite was started with SIGINT ignored, as a shell without job control starts what it runs in the background: run it in the foreground"
-                );
-                let kill = format!("kill -{signal} {}", child.id());
+                let kill = format!("kill -{signal} {}", child.0.id());
                 let sent = Command::new("/bin/sh").arg("-c").arg(kill).status();
                 assert!(sent.is_ok_and(|s| s.success()), "{at}: send {signal}");
                 let exit = end(&mut child);
                 first.extend(drain(&err));
-                self.outcome(exit, "", &ended(&first), usage, false)
+                self.outcome(exit, &ended(&drain(&out)), &ended(&first), usage, false)
             }
         };
         self.see(at, seen);
@@ -603,11 +615,24 @@ impl Player {
         let path = self.fill(text(request, "path").unwrap_or("/mcp"));
         let head = self.head(step, request, method, &path, body.len());
         let ask = || wire::request(port, &head, &body, text(request, "until"));
-        // Of a request sent more than once, the last answer, and the status of the others.
-        let earlier: Vec<Value> = (1..count(request.get("times"), 1))
-            .map(|_| match ask() {
-                Ok(answer) => Value::from(answer.status),
-                Err(e) => Value::from(format!("no answer: {}", e.kind())),
+        // Of a request sent more than once, the last answer, and what the others were:
+        // `{"times", "answer"}` for each run of equal ones.
+        let mut earlier: Vec<(i64, Value)> = Vec::new();
+        for _ in 1..count(request.get("times"), 1) {
+            let seen = self.answered(ask());
+            let seen = self.normal.value(&seen);
+            match earlier.last_mut() {
+                Some((times, last)) if *last == seen => *times += 1,
+                _ => earlier.push((1, seen)),
+            }
+        }
+        let earlier: Vec<Value> = earlier
+            .into_iter()
+            .map(|(times, answer)| {
+                ObjectBuilder::new()
+                    .field("times", times)
+                    .field("answer", answer)
+                    .build()
             })
             .collect();
         let answer = ask();
@@ -642,9 +667,7 @@ impl Player {
         let answer = match answer {
             Ok(answer) => answer,
             Err(e) => {
-                return ObjectBuilder::new()
-                    .field("no answer", e.kind().to_string())
-                    .build();
+                return Value::from(format!("{BROKEN}no answer: {}", e.kind()));
             }
         };
         let body = String::from_utf8_lossy(&answer.body).into_owned();
@@ -655,8 +678,11 @@ impl Player {
                 name.as_str(),
                 "date" | "content-length" | "transfer-encoding"
             ) {
-                // It counts down.
-                let counts = name == "retry-after" && value.parse::<u32>().is_ok_and(|n| n > 0);
+                // It counts down, and the body says the same.
+                let counts = name == "retry-after"
+                    && value.parse::<u32>().is_ok_and(|n| n > 0)
+                    && (!body.contains("again in ")
+                        || body.contains(&format!("again in {value} second")));
                 let value = if counts { "{n}" } else { value };
                 headers.push_str(&format!("{name}: {value}\n"));
             }
@@ -788,12 +814,37 @@ fn asks(line: &str) -> bool {
     exo_json::parse(line).is_ok_and(|m| m.get("id").is_some() && m.get("method").is_some())
 }
 
-fn say(stdin: &mut Option<ChildStdin>, line: &str) {
+fn say(stdin: &Sender<String>, line: &str) {
     // A server that has ended reads nothing; what it answered shows that.
-    if let Some(stdin) = stdin {
-        let _ = stdin
-            .write_all(format!("{line}\n").as_bytes())
-            .and_then(|()| stdin.flush());
+    let _ = stdin.send(format!("{line}\n"));
+}
+
+/// Writes what is sent on a thread, so that a server that stops reading holds up nothing
+/// here: its answer is then overdue. The pipe closes when the sender is dropped.
+fn writer(mut pipe: impl Write + Send + 'static) -> Sender<String> {
+    let (send, receive) = channel::<String>();
+    std::thread::spawn(move || {
+        for text in receive {
+            if pipe
+                .write_all(text.as_bytes())
+                .and_then(|()| pipe.flush())
+                .is_err()
+            {
+                break;
+            }
+        }
+    });
+    send
+}
+
+/// A program that was started. It does not outlive a scenario that fails.
+struct Running(Child);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        // Nothing to do, and no harm, when it has ended and was waited for.
+        let _ = self.0.kill();
+        let _ = self.0.wait();
     }
 }
 
@@ -816,7 +867,7 @@ fn lines_of(pipe: impl Read + Send + 'static) -> Receiver<String> {
 /// The next line of a server that owes one.
 fn owed(out: &Receiver<String>) -> String {
     out.recv_timeout(PATIENCE)
-        .unwrap_or_else(|_| "nothing".to_string())
+        .unwrap_or_else(|_| format!("{BROKEN}no line came"))
 }
 
 /// The lines still to come from a program that has ended.
@@ -828,7 +879,8 @@ fn drain(out: &Receiver<String>) -> Vec<String> {
 
 /// Waits for a program to end: its exit code, or the signal that ended it. One that does
 /// not end is killed, and that is what was seen.
-fn end(child: &mut Child) -> Value {
+fn end(child: &mut Running) -> Value {
+    let child = &mut child.0;
     let until = Instant::now() + PATIENCE;
     loop {
         if let Some(status) = child.try_wait().expect("wait") {
@@ -840,14 +892,14 @@ fn end(child: &mut Child) -> Value {
         if Instant::now() > until {
             let _ = child.kill();
             let _ = child.wait();
-            return Value::from("it did not end");
+            return Value::from(format!("{BROKEN}it did not end"));
         }
         std::thread::sleep(Duration::from_millis(2));
     }
 }
 
 /// How a program ended, and all it printed.
-fn output(mut child: Child) -> (Value, String, String) {
+fn output(mut child: Running) -> (Value, String, String) {
     let all_of = |mut pipe: Box<dyn Read + Send>| {
         let (send, receive) = channel();
         std::thread::spawn(move || {
@@ -857,12 +909,12 @@ fn output(mut child: Child) -> (Value, String, String) {
         });
         receive
     };
-    let out = all_of(Box::new(child.stdout.take().expect("piped")));
-    let err = all_of(Box::new(child.stderr.take().expect("piped")));
+    let out = all_of(Box::new(child.0.stdout.take().expect("piped")));
+    let err = all_of(Box::new(child.0.stderr.take().expect("piped")));
     let exit = end(&mut child);
     let text = |pipe: Receiver<String>| {
         pipe.recv_timeout(PATIENCE)
-            .unwrap_or_else(|_| "its output stays open".to_string())
+            .unwrap_or_else(|_| format!("{BROKEN}its output stays open"))
     };
     (exit, text(out), text(err))
 }

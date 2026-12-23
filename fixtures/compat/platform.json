@@ -515,7 +515,48 @@
      }
     },
     {"git":["log","--all","--oneline"],"in":"work/r/vaults/person/dan","expect":""},
-    {"git":["status","--short"],"in":"work/r/vaults/person/dan","expect":["?? .exograph/","?? a.md",""]}
+    {"git":["status","--short"],"in":"work/r/vaults/person/dan","expect":["?? .exograph/","?? a.md",""]},
+    {
+     "files": "work/r/vaults",
+     "expect": {
+      "person/ (private)": "",
+      "person/dan/ (private)": "",
+      "person/dan/.exograph/ (private)": "",
+      "person/dan/.exograph/authors/ (private)": "",
+      "person/dan/.exograph/authors/d1d35707.md (private)": [
+       "---",
+       "type: author",
+       "id: d1d35707",
+       "kind: human",
+       "actor: person:dan",
+       "chain: person:dan",
+       "identity_trust: local",
+       "created: {today}",
+       "---",
+       ""
+      ],
+      "person/dan/.exograph/writes/ (private)": "",
+      "person/dan/.exograph/writes/{month}/{session1}.jsonl (private)": [
+       "{\"v\":1,\"id\":\"{session1}.1\",\"order\":1,\"time\":\"{now}\",\"session\":\"{session1}\",\"author\":\"d1d35707\",\"vault\":\"person/dan\",\"note\":\"a.md\",\"before\":null,\"after\":\"sha256:{hash of person/dan/a.md}\",\"lines\":[\"- [rule] Commit what is written #stated (by:dan@d1d35707 {today}) (unsourced - owner fiat, owner fiat) (2026-11-30)\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[],\"tools\":{}}}",
+       ""
+      ],
+      "person/dan/a.md (private)": [
+       "---",
+       "title: A",
+       "type: note",
+       "derived: true",
+       "author: dan",
+       "created: {today}",
+       "---",
+       "# A",
+       "",
+       "## Observations",
+       "",
+       "- [rule] Commit what is written #stated (by:dan@d1d35707 {today}) (unsourced - owner fiat, owner fiat) (2026-11-30)",
+       ""
+      ]
+     }
+    }
    ]
   },
   {
@@ -584,7 +625,50 @@
      }
     },
     {"git":["log","--all","--oneline"],"in":"work/r/vaults/person/dan","expect":""},
-    {"git":["status","--short"],"in":"work/r/vaults/person/dan","expect":["?? .exograph/","?? a.md",""]}
+    {"git":["status","--short"],"in":"work/r/vaults/person/dan","expect":["?? .exograph/","?? a.md",""]},
+    {
+     "files": "work/r/vaults",
+     "expect": {
+      "person/ (private)": "",
+      "person/dan/ (private)": "",
+      "person/dan/.exograph/ (private)": "",
+      "person/dan/.exograph/authors/ (private)": "",
+      "person/dan/.exograph/authors/f02431f6.md (private)": [
+       "---",
+       "type: author",
+       "id: f02431f6",
+       "kind: human",
+       "actor: person:dan",
+       "chain: person:dan",
+       "identity_trust: local",
+       "harness: compat 1",
+       "harness_trust: client-reported",
+       "created: {today}",
+       "---",
+       ""
+      ],
+      "person/dan/.exograph/writes/ (private)": "",
+      "person/dan/.exograph/writes/{month}/{session1}.jsonl (private)": [
+       "{\"v\":1,\"id\":\"{session1}.1\",\"order\":1,\"time\":\"{now}\",\"session\":\"{session1}\",\"author\":\"f02431f6\",\"vault\":\"person/dan\",\"note\":\"a.md\",\"before\":null,\"after\":\"sha256:{hash of person/dan/a.md}\",\"lines\":[\"- [rule] Commit what is written #stated (by:dan@f02431f6 {today}) (unsourced - owner fiat, owner fiat) (2026-11-30)\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[],\"tools\":{}}}",
+       ""
+      ],
+      "person/dan/a.md (private)": [
+       "---",
+       "title: A",
+       "type: note",
+       "derived: true",
+       "author: dan",
+       "created: {today}",
+       "---",
+       "# A",
+       "",
+       "## Observations",
+       "",
+       "- [rule] Commit what is written #stated (by:dan@f02431f6 {today}) (unsourced - owner fiat, owner fiat) (2026-11-30)",
+       ""
+      ]
+     }
+    }
    ]
   }
  ]

@@ -32,7 +32,7 @@
   },
   "exo_cli/7": {
    "kind": "deliberate",
-   "what": "A client's JSON config that has a key twice is written back with it once."
+   "what": "A client's JSON config that has a key twice is written back with it once, in the first place and with the last value. The original writes back both."
   },
   "exo_cli/8": {
    "kind": "deliberate",

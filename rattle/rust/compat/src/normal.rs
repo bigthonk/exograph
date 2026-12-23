@@ -10,6 +10,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use exo_json::{Number, Value};
 
+/// In place of the time of a revocation that is not the one seen first.
+const ANOTHER_TIME: &str = "{another time than before}";
+
 pub struct Normal {
     sandbox: PathBuf,
     /// What was seen, and its name; the longest first.
@@ -76,8 +79,12 @@ impl Normal {
             let Some(token) = text.get(at..at + 4 + 12 + 1 + 64) else {
                 continue;
             };
-            let (id, secret) = (&token[4..16], &token[17..]);
-            if !is_hex(id) || !is_hex(secret) || token.as_bytes()[16] != b'_' {
+            let (Some(id), Some("_"), Some(secret)) =
+                (token.get(4..16), token.get(16..17), token.get(17..))
+            else {
+                continue;
+            };
+            if !is_hex(id) || !is_hex(secret) {
                 continue;
             }
             let hash = sha256(token.as_bytes());
@@ -163,7 +170,7 @@ impl Normal {
     }
 
     pub fn text(&self, text: &str) -> String {
-        let mut out = lifetimes(text);
+        let mut out = self.lifetimes(text);
         for (raw, name) in &self.known {
             out = out.replace(raw.as_str(), name);
         }
@@ -194,6 +201,10 @@ impl Normal {
                 Some((from, name, length)) => {
                     out.push_str(&rest[..from]);
                     out.push_str(&name);
+                    // It keeps its form: `{now}ms` has milliseconds.
+                    if length == 24 {
+                        out.push_str("ms");
+                    }
                     rest = &rest[from + length..];
                 }
                 None => {
@@ -220,9 +231,8 @@ impl Normal {
     }
 
     /// Whether a credential that was seen revoked now says it was at another time.
-    fn revoked_anew(&self, credential: &Value) -> bool {
-        let (Some(id), Some(when)) = (credential["id"].as_str(), credential["revoked"].as_str())
-        else {
+    fn revoked_anew(&self, id: Option<&str>, when: Option<&str>) -> bool {
+        let (Some(id), Some(when)) = (id, when) else {
             return false;
         };
         let mut revoked = self.revoked.borrow_mut();
@@ -232,7 +242,36 @@ impl Normal {
             != when
     }
 
-    /// Every string of `value`, keys too, and the seconds a repository is behind.
+    /// What [`Normal::value`] does with the times of a credential, in lines of JSON, as
+    /// credentials are kept on disk.
+    fn lifetimes(&self, text: &str) -> String {
+        let field = |line: &str, key: &str| {
+            let from = line.find(key)? + key.len();
+            let to = from + line[from..].find('"')?;
+            Some(from..to)
+        };
+        let mut out = String::new();
+        for line in text.split_inclusive('\n') {
+            let mut line = line.to_string();
+            let read = |line: &str, key: &str| field(line, key).map(|at| line[at].to_string());
+            let created = read(&line, "\"created\":\"");
+            let (id, revoked) = (read(&line, "\"id\":\""), read(&line, "\"revoked\":\""));
+            if let Some(at) = field(&line, "\"expires\":\"")
+                && let Some(name) = lifetime(created.as_deref(), line.get(at.clone()))
+            {
+                line.replace_range(at, &name);
+            }
+            if let Some(at) = field(&line, "\"revoked\":\"")
+                && self.revoked_anew(id.as_deref(), revoked.as_deref())
+            {
+                line.replace_range(at, ANOTHER_TIME);
+            }
+            out.push_str(&line);
+        }
+        out
+    }
+
+    /// Every string of `value`, keys too, and how long calls took.
     pub fn value(&self, value: &Value) -> Value {
         match value {
             Value::String(s) => Value::from(self.text(s)),
@@ -241,15 +280,15 @@ impl Normal {
                 let mut entries = Vec::new();
                 let expires = lifetime(value["created"].as_str(), value["expires"].as_str());
                 for (key, item) in map.iter() {
-                    let lag = matches!(key, "lag_seconds" | "max_lag_seconds");
                     let item = match item.as_i64() {
-                        Some(n) if lag && n > 0 => Value::from("{seconds}"),
                         Some(_) if key == "ms" => Value::from("{ms}"),
                         _ if key == "expires" && expires.is_some() => {
                             Value::from(expires.as_deref())
                         }
-                        _ if key == "revoked" && self.revoked_anew(value) => {
-                            Value::from("{another time than before}")
+                        _ if key == "revoked"
+                            && self.revoked_anew(value["id"].as_str(), item.as_str()) =>
+                        {
+                            Value::from(ANOTHER_TIME)
                         }
                         _ => self.value(item),
                     };
@@ -266,33 +305,13 @@ impl Normal {
 /// allows for the seconds a run takes.
 fn lifetime(created: Option<&str>, expires: Option<&str>) -> Option<String> {
     let whole = |text: &str| {
+        // To the second, as credentials are written; no other form is taken for it.
         time_at(text)
-            .filter(|(_, length)| *length == text.len())
+            .filter(|(_, length)| *length == text.len() && *length == 20)
             .map(|(unix, _)| unix)
     };
     let seconds = whole(expires?)? - whole(created?)?;
     Some(format!("{{created{seconds:+}}}"))
-}
-
-/// The same in lines of JSON, as credentials are kept on disk.
-fn lifetimes(text: &str) -> String {
-    let field = |line: &str, key: &str| {
-        let from = line.find(key)? + key.len();
-        let to = from + line[from..].find('"')?;
-        Some(from..to)
-    };
-    text.split_inclusive('\n')
-        .map(|line| {
-            let created = field(line, "\"created\":\"").map(|at| &line[at]);
-            let Some(at) = field(line, "\"expires\":\"") else {
-                return line.to_string();
-            };
-            match lifetime(created, Some(&line[at.clone()])) {
-                Some(name) => format!("{}{name}{}", &line[..at.start], &line[at.end..]),
-                None => line.to_string(),
-            }
-        })
-        .collect()
 }
 
 /// "try again in N seconds" count down.
@@ -409,7 +428,10 @@ fn unix_of(text: &str) -> Option<i64> {
     let y = if month <= 2 { year - 1 } else { year };
     let doy = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
     let days = y * 365 + y / 4 - y / 100 + y / 400 + doy - 719_468;
-    Some(days * 86_400 + n(11, 13)? * 3_600 + n(14, 16)? * 60 + n(17, 19)?)
+    let (hour, minute, second) = (n(11, 13)?, n(14, 16)?, n(17, 19)?);
+    // A day no month has comes back as another one.
+    let real = date_of(days * 86_400) == text[..10] && hour < 24 && minute < 60 && second < 60;
+    real.then_some(days * 86_400 + hour * 3_600 + minute * 60 + second)
 }
 
 /// The UTC date of a Unix time.
@@ -475,6 +497,26 @@ mod tests {
     }
 
     #[test]
+    fn what_only_looks_like_a_token_is_none() {
+        let text = format!("exg_{}\u{e9}{}", "a".repeat(11), "b".repeat(64));
+        normal().learn(&text);
+        assert_eq!(normal().text(&text), text);
+    }
+
+    #[test]
+    fn a_time_no_clock_shows_is_none() {
+        assert_eq!(unix_of("1970-01-02T00:00:01Z"), Some(86_401));
+        assert_eq!(unix_of("2024-02-29T23:59:59Z"), Some(1_709_251_199));
+        for text in ["2026-12-23T24:00:00Z", "2026-02-29T00:00:00Z", "2026-13-01T00:00:00Z", "2026-12-23T12:60:00Z", "2026-12-23T12:00:60Z", "2026-00-10T00:00:00Z"] {
+            assert_eq!(unix_of(text), None, "{text}");
+        }
+        assert_eq!(
+            lifetime(Some("2026-12-23T12:00:00Z"), Some("2026-12-24T00:00:00.999Z")),
+            None
+        );
+    }
+
+    #[test]
     fn a_lifetime_is_exact() {
         let line = "{\"created\":\"2026-11-29T08:10:00Z\",\"expires\":\"2026-11-29T20:09:59Z\"}";
         assert!(normal().text(line).contains("\"{created+43199}\""));
@@ -492,5 +534,8 @@ mod tests {
         let first = seen("2026-11-29T08:10:00Z");
         assert_eq!(seen("2026-11-29T08:10:00Z"), first);
         assert!(seen("2026-11-29T08:10:01Z").contains("another time"));
+        let kept = |when: &str| normal.text(&format!("{{\"id\":\"a\",\"revoked\":\"{when}\"}}\n"));
+        assert!(!kept("2026-11-29T08:10:00Z").contains("another time"));
+        assert!(kept("2026-11-29T08:10:01Z").contains("another time"));
     }
 }

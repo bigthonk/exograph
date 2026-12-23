@@ -6776,7 +6776,7 @@
          "",
          "id: {epoch1}-5",
          "event: call",
-         "data: {\"seq\":5,\"t\":\"{now}\",\"session\":\"{session1}\",\"tool\":\"status\",\"ok\":true,\"ms\":{ms},\"transport\":\"http\",\"via\":\"ui\",\"chain\":[\"person:sam\"],\"client\":\"exograph-ui 0.1.0\"}",
+         "data: {\"seq\":5,\"t\":\"{now}ms\",\"session\":\"{session1}\",\"tool\":\"status\",\"ok\":true,\"ms\":{ms},\"transport\":\"http\",\"via\":\"ui\",\"chain\":[\"person:sam\"],\"client\":\"exograph-ui 0.1.0\"}",
          "",
          ""
         ]
@@ -6798,7 +6798,7 @@
            "ok": true,
            "seq": 4,
            "session": "{session2}",
-           "t": "{now}",
+           "t": "{now}ms",
            "tool": "map",
            "touched": [
             {"kind":"note","line_id":"34c4915b48dc","note":"decisions/rounding.md","vault":"team/platform"},
@@ -6837,7 +6837,7 @@
            "ok": true,
            "seq": 4,
            "session": "{session2}",
-           "t": "{now}",
+           "t": "{now}ms",
            "tool": "map",
            "touched": [
             {"kind":"note","line_id":"34c4915b48dc","note":"decisions/rounding.md","vault":"team/platform"},
@@ -6865,7 +6865,7 @@
            "ok": false,
            "seq": 3,
            "session": "{session3}",
-           "t": "{now}",
+           "t": "{now}ms",
            "tool": "read",
            "transport": "http",
            "via": "ui"
@@ -6880,7 +6880,7 @@
            "seq": 2,
            "session": "{session3}",
            "subject": {"kind":"note","note":"journal.md","vault":"person/alex"},
-           "t": "{now}",
+           "t": "{now}ms",
            "tool": "read",
            "transport": "http",
            "via": "ui"
@@ -6894,7 +6894,7 @@
            "ok": true,
            "seq": 1,
            "session": "{session3}",
-           "t": "{now}",
+           "t": "{now}ms",
            "tool": "search",
            "touched": [
             {"kind":"note","note":"sources/docs/refund-policy.md","rank":1,"vault":"team/platform"},
@@ -6984,7 +6984,7 @@
            "ok": true,
            "seq": 4,
            "session": "{session2}",
-           "t": "{now}",
+           "t": "{now}ms",
            "tool": "map",
            "touched": [
             {"kind":"note","line_id":"34c4915b48dc","note":"decisions/rounding.md","vault":"team/platform"},
@@ -7023,7 +7023,7 @@
            "ok": true,
            "seq": 4,
            "session": "{session2}",
-           "t": "{now}",
+           "t": "{now}ms",
            "tool": "map",
            "touched": [
             {"kind":"note","line_id":"34c4915b48dc","note":"decisions/rounding.md","vault":"team/platform"},
@@ -7051,7 +7051,7 @@
            "ok": false,
            "seq": 3,
            "session": "{session3}",
-           "t": "{now}",
+           "t": "{now}ms",
            "tool": "read",
            "transport": "http",
            "via": "ui"
@@ -7066,7 +7066,7 @@
            "seq": 2,
            "session": "{session3}",
            "subject": {"kind":"note","note":"journal.md","vault":"person/alex"},
-           "t": "{now}",
+           "t": "{now}ms",
            "tool": "read",
            "transport": "http",
            "via": "ui"
@@ -7080,7 +7080,7 @@
            "ok": true,
            "seq": 1,
            "session": "{session3}",
-           "t": "{now}",
+           "t": "{now}ms",
            "tool": "search",
            "touched": [
             {"kind":"note","note":"sources/docs/refund-policy.md","rank":1,"vault":"team/platform"},
@@ -7170,7 +7170,7 @@
            "ok": true,
            "seq": 5,
            "session": "{session1}",
-           "t": "{now}",
+           "t": "{now}ms",
            "tool": "status",
            "transport": "http",
            "via": "ui"
@@ -7231,19 +7231,19 @@
          "",
          "id: {epoch1}-1",
          "event: call",
-         "data: {\"seq\":1,\"t\":\"{now}\",\"session\":\"{session3}\",\"tool\":\"search\",\"ok\":true,\"ms\":{ms},\"transport\":\"http\",\"via\":\"ui\",\"chain\":[\"person:alex\"],\"client\":\"exograph-ui 0.1.0\",\"args_summary\":\"refund\",\"counts\":{\"hits\":20},\"touched\":[{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"sources/docs/refund-policy.md\",\"rank\":1},{\"kind\":\"code\",\"rank\":2,\"repo\":\"example.test/acme/ledger\",\"path\":\"src/refund.rs\",\"symbol\":\"refund\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"decisions/refund-window.md\",\"rank\":3},{\"kind\":\"code\",\"rank\":4,\"repo\":\"example.test/acme/ledger\",\"path\":\"tests/balance.rs\",\"symbol\":\"a_refund_brings_the_balance_back\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"decisions/refund-window.md\",\"line_id\":\"d7e2abc9b87a\",\"rank\":5},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"decisions/refund-window.md\",\"line_id\":\"3db758c219f4\",\"rank\":6},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"decisions/refund-window.md\",\"line_id\":\"948c891b30b9\",\"rank\":7},{\"kind\":\"code\",\"rank\":8,\"repo\":\"example.test/acme/ledger\",\"path\":\"src/lib.rs\",\"symbol\":\"refund\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/payments-platform.md\",\"line_id\":\"0f8ab20f2b06\",\"rank\":9},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/payments-platform.md\",\"line_id\":\"2071a90789c5\",\"rank\":10},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger-migration.md\",\"line_id\":\"1e13555ee149\",\"rank\":11},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger-migration.md\",\"line_id\":\"908e975c6f84\",\"rank\":12},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"sources/meetings/payments-sync-2026-09-14.md\",\"rank\":13},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"line_id\":\"4120ee2f33f5\",\"rank\":14}]}",
+         "data: {\"seq\":1,\"t\":\"{now}ms\",\"session\":\"{session3}\",\"tool\":\"search\",\"ok\":true,\"ms\":{ms},\"transport\":\"http\",\"via\":\"ui\",\"chain\":[\"person:alex\"],\"client\":\"exograph-ui 0.1.0\",\"args_summary\":\"refund\",\"counts\":{\"hits\":20},\"touched\":[{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"sources/docs/refund-policy.md\",\"rank\":1},{\"kind\":\"code\",\"rank\":2,\"repo\":\"example.test/acme/ledger\",\"path\":\"src/refund.rs\",\"symbol\":\"refund\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"decisions/refund-window.md\",\"rank\":3},{\"kind\":\"code\",\"rank\":4,\"repo\":\"example.test/acme/ledger\",\"path\":\"tests/balance.rs\",\"symbol\":\"a_refund_brings_the_balance_back\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"decisions/refund-window.md\",\"line_id\":\"d7e2abc9b87a\",\"rank\":5},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"decisions/refund-window.md\",\"line_id\":\"3db758c219f4\",\"rank\":6},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"decisions/refund-window.md\",\"line_id\":\"948c891b30b9\",\"rank\":7},{\"kind\":\"code\",\"rank\":8,\"repo\":\"example.test/acme/ledger\",\"path\":\"src/lib.rs\",\"symbol\":\"refund\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/payments-platform.md\",\"line_id\":\"0f8ab20f2b06\",\"rank\":9},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/payments-platform.md\",\"line_id\":\"2071a90789c5\",\"rank\":10},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger-migration.md\",\"line_id\":\"1e13555ee149\",\"rank\":11},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger-migration.md\",\"line_id\":\"908e975c6f84\",\"rank\":12},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"sources/meetings/payments-sync-2026-09-14.md\",\"rank\":13},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"line_id\":\"4120ee2f33f5\",\"rank\":14}]}",
          "",
          "id: {epoch1}-2",
          "event: call",
-         "data: {\"seq\":2,\"t\":\"{now}\",\"session\":\"{session3}\",\"tool\":\"read\",\"ok\":true,\"ms\":{ms},\"transport\":\"http\",\"via\":\"ui\",\"chain\":[\"person:alex\"],\"client\":\"exograph-ui 0.1.0\",\"args_summary\":\"journal.md\",\"counts\":{\"lines\":8},\"subject\":{\"kind\":\"note\",\"vault\":\"person/alex\",\"note\":\"journal.md\"}}",
+         "data: {\"seq\":2,\"t\":\"{now}ms\",\"session\":\"{session3}\",\"tool\":\"read\",\"ok\":true,\"ms\":{ms},\"transport\":\"http\",\"via\":\"ui\",\"chain\":[\"person:alex\"],\"client\":\"exograph-ui 0.1.0\",\"args_summary\":\"journal.md\",\"counts\":{\"lines\":8},\"subject\":{\"kind\":\"note\",\"vault\":\"person/alex\",\"note\":\"journal.md\"}}",
          "",
          "id: {epoch1}-3",
          "event: call",
-         "data: {\"seq\":3,\"t\":\"{now}\",\"session\":\"{session3}\",\"tool\":\"read\",\"ok\":false,\"ms\":{ms},\"transport\":\"http\",\"via\":\"ui\",\"chain\":[\"person:alex\"],\"client\":\"exograph-ui 0.1.0\",\"error\":{\"code\":\"not_found\",\"message\":\"no note has the path or the title \\\"nosuch.md\\\" (a title is matched whole, with case ignored only when no title matches exactly; frontmatter aliases are not looked at)\"}}",
+         "data: {\"seq\":3,\"t\":\"{now}ms\",\"session\":\"{session3}\",\"tool\":\"read\",\"ok\":false,\"ms\":{ms},\"transport\":\"http\",\"via\":\"ui\",\"chain\":[\"person:alex\"],\"client\":\"exograph-ui 0.1.0\",\"error\":{\"code\":\"not_found\",\"message\":\"no note has the path or the title \\\"nosuch.md\\\" (a title is matched whole, with case ignored only when no title matches exactly; frontmatter aliases are not looked at)\"}}",
          "",
          "id: {epoch1}-4",
          "event: call",
-         "data: {\"seq\":4,\"t\":\"{now}\",\"session\":\"{session2}\",\"tool\":\"map\",\"ok\":true,\"ms\":{ms},\"transport\":\"http\",\"via\":\"ui\",\"chain\":[\"person:alex\",\"agent:alex-assistant\"],\"client\":\"exograph-ui 0.1.0\",\"args_summary\":\"example.test/acme/ledger\",\"touched\":[{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"decisions/rounding.md\",\"line_id\":\"34c4915b48dc\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"line_id\":\"8d040d80f8ee\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"line_id\":\"28ef0047e1d0\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"line_id\":\"4120ee2f33f5\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"line_id\":\"6a611951a808\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"line_id\":\"2ca0a21f8fe2\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"line_id\":\"1a8ddd38dc3c\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"line_id\":\"6b622d269799\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"line_id\":\"7895f18ab1a7\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"line_id\":\"dbbd61ac18d5\"}]}",
+         "data: {\"seq\":4,\"t\":\"{now}ms\",\"session\":\"{session2}\",\"tool\":\"map\",\"ok\":true,\"ms\":{ms},\"transport\":\"http\",\"via\":\"ui\",\"chain\":[\"person:alex\",\"agent:alex-assistant\"],\"client\":\"exograph-ui 0.1.0\",\"args_summary\":\"example.test/acme/ledger\",\"touched\":[{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"decisions/rounding.md\",\"line_id\":\"34c4915b48dc\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"line_id\":\"8d040d80f8ee\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"line_id\":\"28ef0047e1d0\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"line_id\":\"4120ee2f33f5\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"line_id\":\"6a611951a808\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"line_id\":\"2ca0a21f8fe2\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"line_id\":\"1a8ddd38dc3c\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"line_id\":\"6b622d269799\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"line_id\":\"7895f18ab1a7\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"line_id\":\"dbbd61ac18d5\"}]}",
          "",
          ""
         ]
@@ -7269,7 +7269,7 @@
          "",
          "id: {epoch1}-4",
          "event: call",
-         "data: {\"seq\":4,\"t\":\"{now}\",\"session\":\"{session2}\",\"tool\":\"map\",\"ok\":true,\"ms\":{ms},\"transport\":\"http\",\"via\":\"ui\",\"chain\":[\"person:alex\",\"agent:alex-assistant\"],\"client\":\"exograph-ui 0.1.0\",\"args_summary\":\"example.test/acme/ledger\",\"touched\":[{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"decisions/rounding.md\",\"line_id\":\"34c4915b48dc\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"line_id\":\"8d040d80f8ee\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"line_id\":\"28ef0047e1d0\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"line_id\":\"4120ee2f33f5\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"line_id\":\"6a611951a808\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"line_id\":\"2ca0a21f8fe2\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"line_id\":\"1a8ddd38dc3c\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"line_id\":\"6b622d269799\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"line_id\":\"7895f18ab1a7\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"line_id\":\"dbbd61ac18d5\"}]}",
+         "data: {\"seq\":4,\"t\":\"{now}ms\",\"session\":\"{session2}\",\"tool\":\"map\",\"ok\":true,\"ms\":{ms},\"transport\":\"http\",\"via\":\"ui\",\"chain\":[\"person:alex\",\"agent:alex-assistant\"],\"client\":\"exograph-ui 0.1.0\",\"args_summary\":\"example.test/acme/ledger\",\"touched\":[{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"decisions/rounding.md\",\"line_id\":\"34c4915b48dc\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"line_id\":\"8d040d80f8ee\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"line_id\":\"28ef0047e1d0\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"line_id\":\"4120ee2f33f5\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"line_id\":\"6a611951a808\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"line_id\":\"2ca0a21f8fe2\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"line_id\":\"1a8ddd38dc3c\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"line_id\":\"6b622d269799\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"line_id\":\"7895f18ab1a7\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"line_id\":\"dbbd61ac18d5\"}]}",
          "",
          ""
         ]
@@ -7627,15 +7627,15 @@
          "",
          "id: {epoch1}-1",
          "event: call",
-         "data: {\"seq\":1,\"t\":\"{now}\",\"session\":\"{session1}\",\"tool\":\"read\",\"ok\":true,\"ms\":{ms},\"transport\":\"http\",\"via\":\"ui\",\"chain\":[\"person:alex\"],\"client\":\"exograph-ui 0.1.0\",\"args_summary\":\"journal.md\",\"counts\":{\"lines\":8},\"subject\":{\"kind\":\"note\",\"vault\":\"person/alex\",\"note\":\"journal.md\"}}",
+         "data: {\"seq\":1,\"t\":\"{now}ms\",\"session\":\"{session1}\",\"tool\":\"read\",\"ok\":true,\"ms\":{ms},\"transport\":\"http\",\"via\":\"ui\",\"chain\":[\"person:alex\"],\"client\":\"exograph-ui 0.1.0\",\"args_summary\":\"journal.md\",\"counts\":{\"lines\":8},\"subject\":{\"kind\":\"note\",\"vault\":\"person/alex\",\"note\":\"journal.md\"}}",
          "",
          "id: {epoch1}-2",
          "event: call",
-         "data: {\"seq\":2,\"t\":\"{now}\",\"session\":\"{session1}\",\"tool\":\"note_append\",\"ok\":true,\"ms\":{ms},\"transport\":\"http\",\"via\":\"ui\",\"chain\":[\"person:alex\"],\"client\":\"exograph-ui 0.1.0\",\"args_summary\":\"person/alex: local.md\",\"counts\":{\"lines\":1},\"subject\":{\"kind\":\"note\",\"vault\":\"person/alex\",\"note\":\"local.md\"},\"write\":{\"vault\":\"person/alex\",\"note\":\"local.md\",\"line_ids\":[\"{line id of person/alex/local.md:12}\"]}}",
+         "data: {\"seq\":2,\"t\":\"{now}ms\",\"session\":\"{session1}\",\"tool\":\"note_append\",\"ok\":true,\"ms\":{ms},\"transport\":\"http\",\"via\":\"ui\",\"chain\":[\"person:alex\"],\"client\":\"exograph-ui 0.1.0\",\"args_summary\":\"person/alex: local.md\",\"counts\":{\"lines\":1},\"subject\":{\"kind\":\"note\",\"vault\":\"person/alex\",\"note\":\"local.md\"},\"write\":{\"vault\":\"person/alex\",\"note\":\"local.md\",\"line_ids\":[\"{line id of person/alex/local.md:12}\"]}}",
          "",
          "id: {epoch1}-3",
          "event: call",
-         "data: {\"seq\":3,\"t\":\"{now}\",\"session\":\"{session2}\",\"tool\":\"note_append\",\"ok\":true,\"ms\":{ms},\"transport\":\"http\",\"via\":\"ui\",\"chain\":[\"person:alex\"],\"client\":\"exograph-ui 0.1.0\",\"args_summary\":\"person/alex: session.md\",\"counts\":{\"lines\":1},\"subject\":{\"kind\":\"note\",\"vault\":\"person/alex\",\"note\":\"session.md\"},\"write\":{\"vault\":\"person/alex\",\"note\":\"session.md\",\"line_ids\":[\"{line id of person/alex/local.md:12}\"]}}",
+         "data: {\"seq\":3,\"t\":\"{now}ms\",\"session\":\"{session2}\",\"tool\":\"note_append\",\"ok\":true,\"ms\":{ms},\"transport\":\"http\",\"via\":\"ui\",\"chain\":[\"person:alex\"],\"client\":\"exograph-ui 0.1.0\",\"args_summary\":\"person/alex: session.md\",\"counts\":{\"lines\":1},\"subject\":{\"kind\":\"note\",\"vault\":\"person/alex\",\"note\":\"session.md\"},\"write\":{\"vault\":\"person/alex\",\"note\":\"session.md\",\"line_ids\":[\"{line id of person/alex/local.md:12}\"]}}",
          "",
          ""
         ]
@@ -7700,7 +7700,7 @@
            "seq": 3,
            "session": "{session2}",
            "subject": {"kind":"note","note":"session.md","vault":"person/alex"},
-           "t": "{now}",
+           "t": "{now}ms",
            "tool": "note_append",
            "transport": "http",
            "via": "ui",
@@ -7716,7 +7716,7 @@
            "seq": 2,
            "session": "{session1}",
            "subject": {"kind":"note","note":"local.md","vault":"person/alex"},
-           "t": "{now}",
+           "t": "{now}ms",
            "tool": "note_append",
            "transport": "http",
            "via": "ui",
@@ -7732,7 +7732,7 @@
            "seq": 1,
            "session": "{session1}",
            "subject": {"kind":"note","note":"journal.md","vault":"person/alex"},
-           "t": "{now}",
+           "t": "{now}ms",
            "tool": "read",
            "transport": "http",
            "via": "ui"

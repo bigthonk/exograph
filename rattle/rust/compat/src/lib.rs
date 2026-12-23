@@ -45,26 +45,28 @@ pub fn manifest() -> Vec<(String, i64)> {
         .collect()
 }
 
-/// Every place of a fixture that expects something, as JSON pointers.
-pub fn expecting(fixture: &Value) -> Vec<String> {
+/// Every place of a fixture that something is compared at, as JSON pointers: each step
+/// that shows something, and each message and request.
+pub fn places(fixture: &Value) -> Vec<String> {
     let mut found = Vec::new();
     for (s, scenario) in items(fixture, "scenarios").iter().enumerate() {
         for (n, step) in items(scenario, "steps").iter().enumerate() {
             let at = format!("/scenarios/{s}/steps/{n}");
             for part in ["send", "requests"] {
-                for (m, node) in items(step, part).iter().enumerate() {
-                    if node.get("expect").is_some() {
-                        found.push(format!("{at}/{part}/{m}"));
-                    }
+                for m in 0..items(step, part).len() {
+                    found.push(format!("{at}/{part}/{m}"));
                 }
             }
-            if step.get("expect").is_some() {
+            if SHOWING.iter().any(|kind| step.get(kind).is_some()) {
                 found.push(at);
             }
         }
     }
     found
 }
+
+/// The steps with something to compare.
+const SHOWING: &[&str] = &["run", "stdio", "http", "ui", "files", "git"];
 
 /// What a step of each kind may hold beside what it is, and the same for what is sent in
 /// one. A name that is not here is a slip that would leave something unplayed.
@@ -126,6 +128,11 @@ pub fn validate(fixture: &Value, group: &str) {
                 key == *kind || others.contains(&key) || matches!(key, "expect" | "differs"),
                 "{group}.json{at}: {key:?} means nothing there"
             );
+            let value = node.get(key).unwrap_or(&Value::Null);
+            assert!(
+                fits(key, value),
+                "{group}.json{at}: {key:?} cannot be {value}"
+            );
         }
     };
     known(fixture, &[("scenarios", &["about"])], "");
@@ -150,6 +157,35 @@ pub fn validate(fixture: &Value, group: &str) {
                 }
             }
         }
+        let shows = |step: &Value| SHOWING.iter().any(|kind| step.get(kind).is_some());
+        assert!(
+            items(scenario, "steps").iter().any(shows),
+            "{group}.json{at} compares nothing"
+        );
+    }
+}
+
+/// Whether `value` is of the kind that `key` takes: a word where a list belongs would be
+/// played as an empty list, and a call for no page would not be made.
+fn fits(key: &str, value: &Value) -> bool {
+    let words = || {
+        value
+            .as_array()
+            .is_some_and(|w| w.iter().all(|w| w.as_str().is_some()))
+    };
+    match key {
+        // The arguments of a step, or that a scenario has git.
+        "git" => *value == Value::Bool(true) || words(),
+        "hold" | "runs" => *value == Value::Bool(true),
+        "open" => *value == Value::Bool(false),
+        "run" | "stdio" | "http" | "ui" => words(),
+        "send" | "requests" | "steps" | "scenarios" => value.as_array().is_some(),
+        "text" => value.as_str().is_some() || words(),
+        "times" | "pages" | "body_times" => value.as_i64().is_some_and(|n| n >= 1),
+        "answers" | "wait" => value.as_i64().is_some_and(|n| n >= 0),
+        "headers" | "save" | "args" | "differs" => value.as_object().is_some(),
+        "body" | "expect" => true,
+        _ => value.as_str().is_some(),
     }
 }
 
@@ -169,7 +205,7 @@ pub fn compare(binary: &Path, program: Program, group: &str) -> Vec<String> {
     validate(&fixture, group);
     let differences = load("differences.json");
     let mut wrong = Vec::new();
-    let places = expecting(&fixture);
+    let places = places(&fixture);
     let listed = manifest()
         .into_iter()
         .find(|(name, _)| name == group)
@@ -189,17 +225,13 @@ pub fn compare(binary: &Path, program: Program, group: &str) -> Vec<String> {
             &format!("/scenarios/{n}"),
         ));
     }
-    for (at, _) in &seen {
-        if !places.contains(at) {
-            wrong.push(format!(
-                "{}: nothing is recorded for it",
-                describe(&fixture, group, at)
-            ));
-        }
-    }
     for at in &places {
         let node = fixture.pointer(at).expect("it was just found");
         let place = || describe(&fixture, group, at);
+        if node.get("expect").is_none() {
+            wrong.push(format!("{}: nothing is recorded for it", place()));
+            continue;
+        }
         let marked = node.get("differs").filter(|_| program == Program::Rewrite);
         let found = seen.iter().find(|(a, _)| a == at).map(|(_, v)| v);
         let Some(found) = found else {
@@ -255,8 +287,10 @@ fn server_is_marked(fixture: &Value, at: &str) -> bool {
         .rsplit_once("/requests/")
         .and_then(|(step, _)| fixture.pointer(step));
     step.is_some_and(|s| {
-        s.pointer("/differs/rewrite")
-            .is_some_and(|r| r.get("serves").is_none())
+        // It ended by itself; one that was stopped has answered first.
+        s.pointer("/differs/rewrite/exit")
+            .and_then(Value::as_i64)
+            .is_some_and(|exit| exit != 0)
     })
 }
 
@@ -334,6 +368,9 @@ mod tests {
             r#"{"scenarios":[]}"#,
             r#"{"scenarios":{"name":"a"}}"#,
             r#"{"scenarios":[{"name":"a","steps":[]}]}"#,
+            r#"{"scenarios":[{"name":"a","steps":[{"wait":0}]}]}"#,
+            r#"{"scenarios":[{"name":"a","steps":[{"run":"x"}]}]}"#,
+            r#"{"scenarios":[{"name":"a","steps":[{"stdio":[],"send":[{"call":"read","args":{},"pages":0}]}]}]}"#,
             r#"{"scenarios":[{"name":"a","step":[{"run":["x"]}]}]}"#,
             r#"{"scenarios":[{"name":"a","steps":[{"runs":["x"]}]}]}"#,
             r#"{"scenarios":[{"name":"a","steps":[{"stdio":[],"sends":[{"line":"x"}]}]}]}"#,

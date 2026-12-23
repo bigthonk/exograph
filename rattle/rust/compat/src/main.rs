@@ -19,7 +19,7 @@ mod generate;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use exo_compat::{Program, compare, describe, expecting, fixtures, load, manifest, play};
+use exo_compat::{Program, compare, describe, fixtures, load, manifest, places, play};
 use exo_json::{Map, ObjectBuilder, Value};
 
 fn main() -> ExitCode {
@@ -105,9 +105,15 @@ fn record(binary: &Path, mut fixtures: Vec<(String, Value)>) {
     for (group, fixture) in &mut fixtures {
         exo_compat::validate(fixture, group);
         let seen = play_all(binary, fixture);
-        assert!(!seen.is_empty(), "{group}: nothing was seen");
+        for (at, value) in &seen {
+            assert!(
+                !exo_json::to_string(value).contains(play::BROKEN),
+                "{}: {value}",
+                describe(fixture, group, at)
+            );
+        }
         let mut changed = 0;
-        for old in expecting(fixture) {
+        for old in places(fixture) {
             if !seen.iter().any(|(at, _)| *at == old) {
                 println!("{}: no longer seen", describe(fixture, group, &old));
                 object(fixture, &old).remove("expect");
@@ -141,6 +147,9 @@ fn mark(binary: &Path, group: &str, why: &str, only: &str) {
     let mut fixture = load(&format!("{group}.json"));
     for (at, value) in play_all(binary, &fixture) {
         let place = describe(&fixture, group, &at);
+        if !place.contains(only) {
+            continue;
+        }
         let node = object(&mut fixture, &at);
         let theirs = node.get("differs").map(|d| d["why"].as_str() == Some(why));
         let same = node.get("expect").map(exo_json::to_string) == Some(exo_json::to_string(&value));
@@ -150,7 +159,7 @@ fn mark(binary: &Path, group: &str, why: &str, only: &str) {
                 node.remove("differs");
                 println!("{place}: no longer differs");
             }
-            None if same || !place.contains(only) => {}
+            None if same => {}
             _ => {
                 node.insert(
                     "differs",

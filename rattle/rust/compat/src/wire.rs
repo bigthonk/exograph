@@ -20,6 +20,7 @@ pub struct Answer {
 pub fn request(port: u16, head: &str, body: &str, until: Option<&str>) -> std::io::Result<Answer> {
     let mut stream = TcpStream::connect(("127.0.0.1", port))?;
     stream.set_read_timeout(Some(Duration::from_secs(20)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(20)))?;
     // In one write: what a server says when it refuses by the head alone can hang on
     // whether the body is there yet. It may also close before all of it is sent.
     let _ = stream.write_all(format!("{head}{body}").as_bytes());
