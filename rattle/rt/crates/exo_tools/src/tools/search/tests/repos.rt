@@ -34,6 +34,8 @@ id  = "example.test/acme/ant"
 const BEAM: &str = "/// A beam.\npub fn beam(load: i32) -> i32 {\n    load + 1\n}\n\npub fn strut(load: i32) -> i32 {\n    beam(load) + beam(1)\n}\n";
 const ANT_ADD: &str = "pub fn add(beam: i32) -> i32 {\n    beam + beam\n}\n";
 const ANT_README: &str = "# ant\n\nA beam holds the deck.\nNo strut here.\n";
+/// At the path of `BOLT_STRUT`, with other text on the lines that match.
+const ANT_STRUT: &str = "def strut(beam):\n    return beam\n";
 const BOLT_SPAN: &str = "// A beam, a strut and a beam.\npub struct Beam;\n\npub fn span(b: Beam) -> Beam {\n    b\n}\n";
 const BOLT_STRUT: &str = "def strut(n):\n    return n\n\n\ndef add(n):\n    return strut(n) + strut(1)\n\n\ndef brace(n):\n    # a strut and a strut\n    return strut(add(n))\n";
 const BOLT_FEATURE: &str = "pub fn only_on_feature(beam: i32) -> i32 {\n    beam\n}\n";
@@ -74,7 +76,9 @@ fn several(what: &str) -> Several {
     let tree = ant.tree(&[("src", true, src)]);
     let ant_first = ant.commit(tree, &[], ALEX, "Raise a beam");
     let readme = ant.blob(ANT_README.as_bytes());
-    let src = ant.tree(&[("add.rs", false, ant.blob(ANT_ADD.as_bytes())), ("beam.rs", false, beam)]);
+    let add = ant.blob(ANT_ADD.as_bytes());
+    let strut = ant.blob(ANT_STRUT.as_bytes());
+    let src = ant.tree(&[("add.rs", false, add), ("beam.rs", false, beam), ("strut.py", false, strut)]);
     let tree = ant.tree(&[("README.md", false, readme), ("src", true, src)]);
     let head = ant.commit(tree, &[ant_first], BLAKE, "Add to the beam");
     ant.set_ref("refs/heads/main", &head);
@@ -434,7 +438,20 @@ fn code_hits_of_several_repositories_merge_as_the_twins() {
         let bolt = exo_json::parse(&tied[2 * i + 1]).unwrap();
         let (a, b) = (code_place(&ant).unwrap(), code_place(&bolt).unwrap());
         assert!(a.repo == ANT && b.repo == BOLT && a.score == b.score);
-        assert!(ant.get("loc").unwrap().get("lines") == bolt.get("loc").unwrap().get("lines"));
+        let lines = ant.get("loc").unwrap().get("lines");
+        assert!(lines.is_some() && lines == bolt.get("loc").unwrap().get("lines"));
+    }
+
+    // One path and line in both repositories, with the text of each.
+    let texts = pair.merged(r#""query":"strut","scope":["code"],"path":"src/strut.py","verbosity":"detailed""#);
+    for (repo, text) in [(ANT, "def strut(beam):"), (BOLT, "def strut(n):")] {
+        let mut found = false;
+        for hit in texts.iter() {
+            if hit.contains(repo) && hit.contains(&format!("\"text\":[\"{text}\"]")) {
+                found = true;
+            }
+        }
+        assert!(found);
     }
 
     let seen = &pair.seen;
@@ -512,13 +529,6 @@ fn filtered_code_hits_of_several_repositories_merge_as_the_twins() {
     }
     // Both indexes made in memory for a call gave hits to one answer.
     assert!(first_commits > 0);
-    let seen = &pair.seen;
-    let counts = format!("answers {} mixed {} crossed {}\n", seen.answers, seen.mixed, seen.crossed);
-    let enough = seen.mixed > 50 && seen.crossed > 50;
-    pair.report.push_str(&counts);
-    if !enough {
-        pair.fail("the corpus lacks a case of the merge");
-    }
 
     // A group of each repository, and one path counted over two.
     let groups = pair.merged(r#""query":"beam","scope":["code"],"group_by":"repo""#);
@@ -527,6 +537,14 @@ fn filtered_code_hits_of_several_repositories_merge_as_the_twins() {
     let both = pair.merged(r#""query":"beam","scope":["code"],"group_by":"path""#);
     assert!(count_of(&alone, "src/beam.rs") > 0);
     assert!(count_of(&both, "src/beam.rs") == 2 * count_of(&alone, "src/beam.rs"));
+
+    let seen = &pair.seen;
+    let counts = format!("answers {} mixed {} crossed {}\n", seen.answers, seen.mixed, seen.crossed);
+    let enough = seen.mixed > 50 && seen.crossed > 50;
+    pair.report.push_str(&counts);
+    if !enough {
+        pair.fail("the corpus lacks a case of the merge");
+    }
     pair.close();
     let _ = std::fs::remove_dir_all(&s.f.dir);
 }

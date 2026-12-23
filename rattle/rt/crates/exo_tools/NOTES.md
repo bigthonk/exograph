@@ -571,7 +571,8 @@ of 200:
   pages with hits of two repositories, cursors between hits of two, answers that go back
   to a repository after another's hit, equal scores in two repositories next to each
   other, and answers with hits of all three; and that the common file's lines alternate
-  between `ant` and `bolt`.
+  between `ant` and `bolt`, and that a path and line both hold with other text give the
+  text of each.
 - **`filtered_code_hits_of_several_repositories_merge_as_the_twins`.** Three queries with
   each of 26 filters: `repo`, `ref` and `as_of` (a ref only some repositories track, first
   commits indexed in memory for the call, a commit of one repository), `path`, `lang`,
@@ -586,7 +587,8 @@ as shares of each repository's best hit; scores from each repository's own line 
 a page's hits put in the answer repository by repository; a cursor bound to the first
 repository's head only; the first repository's `as_of` commit used for the rest; groups
 counted over the last repository only; a cursor's offset rounded down to a multiple of
-the page's `limit`.
+the page's `limit`; the text of a detailed hit taken from another repository's hit at the
+same path and line.
 
 `sync` and the indexer (`src/indexing/tests.rt`) are compared with the twin's on two
 roots that take the same changes. The reports must be the same, and every file of the
