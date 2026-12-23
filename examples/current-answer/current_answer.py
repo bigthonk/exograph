@@ -279,6 +279,11 @@ def locations(body):
         yield from locations(part)
 
 
+def ends_of(edge):
+    """A link from one place to another."""
+    return edge["name"], places([edge["from"]])[0], places([edge["to"]])[0]
+
+
 def cut(part):
     """Whether anything in a part of an answer was cut short, however deep (contract 3.2)."""
     return '"cut": true' in json.dumps(part)
@@ -349,6 +354,7 @@ class Line:
         self.cites_line = any(at and cites for _, at, cites, _ in links_of(quote))
         out = {"supersedes": [], "contradicts": [], "endorses": []}
         into = {"supersedes": [], "contradicts": [], "endorses": []}
+        self.edges = {ends_of(edge) for edge in edges if "line_id" in edge["from"] and "line_id" in edge["to"]}
         self.about_by_text = False   # another line than an observation replaces or contradicts it
         for edge in edges:
             if "line_id" not in edge["from"]:
@@ -414,9 +420,7 @@ class Reader:
         for loc in locations(body):
             self.same(loc)
         if cut_short(body):
-            what = note_of(body["loc"]) if "loc" in body else len(self.asked)
-            if not self.notes.get(what):
-                self.unread[what] = True
+            self.unread[note_of(body["loc"]) if "loc" in body else len(self.asked)] = True
             return ok, body
         for hit in body.get("hits") or []:
             if "line_id" in hit["loc"]:
@@ -475,7 +479,7 @@ class Reader:
         items = []
         for _ in range(MAX_PAGES):
             body = (self.known if "note" in args or "cursor" in args else self.call)(tool, args)
-            items += body.get(field) or []
+            items += [] if cut_short(body) else body.get(field) or []
             if tool == "search":
                 self.vaults = body.get("vaults")
             if cut_short(body) or body.get("partial") or body.get("unindexed"):
@@ -665,20 +669,17 @@ class Reader:
             if line and said(o) != said(line.obs):
                 raise Moved(line.key)
         self.check_replaced()
-        ends = {(name, line.key): (set(map(key_of, to)), set(map(key_of, back))) for line in self.lines.values()
-                for name, to, back in (("supersedes", line.replaces, line.replaced_by),
-                                       ("contradicts", line.contradicts, line.contradicted_by),
-                                       ("endorses", line.endorses, line.endorsed_by))}
         for edge in self.links.values():
             name, one, by = edge["name"], key_of(edge["from"]), edge.get("by") or {}
-            other = key_of(edge["to"]) if "line_id" in edge["to"] else None
             if name == "src" and one in self.lines and len(each_once(self.lines[one].source_notes + [edge["to"]])) > len(
                     self.lines[one].source_notes):
                 raise Moved(one)
-            if ((name, one) in ends and other and other not in ends[name, one][0]
-                    or (name, other) in ends and one not in ends[name, other][1]
-                    or one in self.lines and by != {k: self.lines[one].obs["author"][k] for k in by}):
+            if one in self.lines and by != {k: self.lines[one].obs["author"][k] for k in by}:
                 raise Moved(one)
+            if "line_id" in edge["to"]:   # the links of either end have it
+                ends = filter(None, map(self.lines.get, (one, key_of(edge["to"]))))
+                if any(ends_of(edge) not in line.edges for line in ends):
+                    raise Moved(one)
 
     def check_replaced(self):
         """What replaces a line must be one thing in every answer: said of any place where the line
@@ -690,8 +691,9 @@ class Reader:
                 key = self.ids.get((note, at))
             if key:
                 told.setdefault(key, []).append(by)
-            for line in filter(None, (self.lines.get(x) for x, _ in by)):
-                if key not in map(key_of, line.replaces):
+            for line in filter(None, map(self.lines.get, dict(by))):   # from each of its places, in order
+                if [x for x in by if x[0] == line.key] != sorted(
+                        {one for name, one, other in line.edges if name == "supersedes" and (one[0], other[0]) == (line.key, key)}):
                     raise Moved(line.key)
         for key, line in self.lines.items():
             if any(by != places(line.obs.get("superseded_by")) for by in told.get(key, [])):
@@ -762,16 +764,18 @@ class Reader:
     def written_title(self, loc):
         """The title as the first lines of the note give it, or None if they do not settle it."""
         if note_of(loc) not in self.written_titles:
-            body = self.known("read", {"vault": loc["vault"], "note": loc["note"], "max_lines": 100})
-            if note_of(body["loc"]) != note_of(loc):   # as for a path that starts with a space
+            target = {"vault": loc["vault"], "note": loc["note"]}
+            body = None if self.notes.get(note_of(loc)) else self.known("read", {**target, "max_lines": 100})
+            if body and note_of(body["loc"]) != note_of(loc):   # as for a path that starts with a space
                 self.written_titles[note_of(loc)] = None
                 return None
-            text, all_ = body["text"], not body["truncated"]
-            if cut(body):   # long lines, which can be read in smaller parts
+            if body and not cut(body):
+                text, all_ = body["text"], not body["truncated"]
+            else:   # it is read whole, or its lines are long and have to be read in smaller parts
                 rows = list((self.whole(loc) or [{}])[0].values())
-                text, all_ = "\n".join(rows[:100]), rows[100:] in ([], [""])
+                text, all_ = "\n".join(rows[:100]), rows != [] and rows[100:] in ([], [""])
             stem = loc["note"].rsplit("/", 1)[-1].removesuffix(".md")
-            self.written_titles[note_of(loc)] = title_in(text, all_, stem) if text or not cut(body) else None
+            self.written_titles[note_of(loc)] = title_in(text, all_, stem)
         title = self.written_titles[note_of(loc)]
         if title and "\ufffd" in title and not self.whole(loc):   # which can stand for bytes that are not UTF-8
             return None   # and no reader of it has read all

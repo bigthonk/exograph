@@ -44,6 +44,12 @@ class Line:
             category, span, words, points, provenance, kind, start, " (%s)" % start if dated else "")
         self.id = hashlib.sha256(self.text.strip().removeprefix("- ").encode()).hexdigest()[:12]   # contract 4.4
 
+    def __eq__(self, other):   # to the server, a line is its id and its note
+        return self.key == other.key
+
+    def __hash__(self):
+        return hash(self.key)
+
     @property
     def key(self):   # two notes can hold the same line
         return "org:%s#^%s" % (self.note, self.id)
@@ -91,7 +97,7 @@ class Model:
         return [row + self.ending for row in self.head(note) + [line.text for line in self.notes[note]]]
 
     def places(self, line):
-        return [at for at, row in enumerate(self.notes[line.note], 1 + len(self.head(line.note))) if row is line]
+        return [at for at, row in enumerate(self.notes[line.note], 1 + len(self.head(line.note))) if row == line]
 
     def loc(self, line, at=None):
         at = at or self.places(line)[0]
@@ -1299,9 +1305,36 @@ class Properties(unittest.TestCase):
                 one.check_ends()
             else:
                 self.assertRaises(ca.Moved, one.check_ends)
-        model.links = lambda args: {"more": False, "vaults": ["org"], "edges": edges[:1]}
-        with self.assertRaises(ca.Moved):
-            ca.Reader(model).line(model.loc(nine))
+        # the links of either line leave one out, and what is told of a line that is not read
+        for lines, less in (((nine,), nine), ((nine, noon), noon)):
+            model.links = lambda args: {"more": False, "vaults": ["org"], "edges": edges[:1 if args["line_id"] == less.id else 2]}
+            with self.assertRaises(ca.Moved):
+                reader = ca.Reader(model)
+                reader.read_all(map(model.loc, lines))
+                reader.check_ends()
+        del model.links
+        third = {**both[0], "lines": [3, 3]}
+        for by, fine in ((both, True), ([*both, third], False), (both[::-1], False), (both[:1], False)):
+            reader = ca.Reader(model)
+            reader.line(model.loc(noon))
+            told = {**model.read({"note": "n.md"}), "superseded": [{"line": 1, "by": by}]}
+            ca.Reader(type("Told", (), {"call": lambda self, tool, args: (True, told)})(), reader).ask("read", {})
+            if fine:
+                reader.check_ends()
+            else:
+                self.assertRaises(ca.Moved, reader.check_ends)
+
+    def test_copies_in_the_model_are_told_by_their_id(self):
+        nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
+        noon = Line("supersedes", "pear", "stated", "ai", "2026-12-02", None, [nine], note="m.md")
+        copies = [copy.copy(nine), copy.copy(noon)]
+        for each in copies:
+            each.text = "  " + each.text
+        model = Model([nine, noon], copies)
+        lines = model.read({"note": "n.md", "verbosity": "detailed"})["lines"]
+        self.assertEqual([[loc["lines"] for loc in line["superseded_by"]] for line in lines], [[[1, 1], [2, 2]]] * 2)
+        answer = ask([nine, noon], "apple", again=copies)
+        self.assertEqual((answer["state"], [len(answer[x][0]["copies"]) for x in ("current", "previous")]), ("current", [1, 1]))
 
     def test_a_title_can_hold_a_letter_in_another_spelling(self):
         for title, letter in (("\u03c2", "\u03c3"), ("\u1c82", "\u043e"), ("\u10d0", "\u1c90")):
@@ -1344,9 +1377,33 @@ class Properties(unittest.TestCase):
             again.whole(note["loc"])   # which holds all that the cut could have hidden in this note
             again.check_ends()
             self.assertEqual(again.full, short and "loc" not in told, told)
-            other.ask("read", {})   # nor does it matter if it is known already
+            other.ask("read", {})   # what points at the note can have changed since then
             again.check_ends()
-            self.assertEqual(again.full, short and "loc" not in told, told)
+            self.assertEqual(again.full, short, told)
+
+    def test_a_search_cut_short_gives_no_lines(self):
+        """The dated search gives the line whole, which would otherwise look like a change."""
+        nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
+
+        class Short(Model):
+            def search(self, args):
+                body = super().search(args)
+                if "as_of" not in args and args.get("mode") != "regex":
+                    for hit in body["hits"]:
+                        hit["line"] = {**hit["line"], "provenance": "sta", "cut": True}
+                return body
+        self.assertEqual(ca.current_answer(Short([nine]), "apple", ON, waits=(), settle=0)["reason"], "incomplete")
+
+    def test_the_title_of_a_note_read_whole_is_not_asked_for(self):
+        nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
+
+        class Titled(Model):
+            titles = {"n.md": "Ferry", "m.md": "m"}
+        model = Titled([nine])
+        reader = ca.Reader(model)
+        reader.whole(model.loc(nine))
+        asked = len(reader.asked)
+        self.assertEqual((reader.written_title(model.loc(nine)), len(reader.asked)), ("Ferry", asked))
 
     def test_a_title_is_read_in_smaller_parts_if_the_lines_are_long(self):
         rest = [Line("fact", "fig %d" % n, "stated", "ai", "2026-12-01", None, []) for n in range(120)]
@@ -1435,10 +1492,7 @@ class Properties(unittest.TestCase):
         again = copy.copy(nine)
         again.text = "  " + nine.text
 
-        class Copies(Model):
-            def places(self, line):   # the line is where it is, and its id is that of both
-                return [at for at, row in enumerate(self.notes[line.note], 1) if row.id == line.id]
-        model = Copies([nine], [again])
+        model = Model([nine], [again])
         one = ca.Reader(model)
         other = ca.Reader(model, one)
         self.assertEqual([reader.line(model.loc(nine, at)).quote for at, reader in ((1, one), (2, other))], [nine.text, again.text])
