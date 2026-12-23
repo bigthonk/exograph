@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import run
 
@@ -24,6 +25,27 @@ class Runner(unittest.TestCase):
     def test_no_default_or_path_lookup(self):
         self.assertIn("--binary", self.invoke().stderr)
         self.assertNotEqual(self.invoke("--binary", "python3").returncode, 0)
+
+    def test_incomplete_suites(self):
+        for name in ("current", "time_axes"):
+            done = subprocess.CompletedProcess([], 0, "incomplete", "")
+            self.assertEqual(run.suite_result(name, done)["status"], "error")
+
+    def test_timeout_and_phase_attribution(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            script = work / "slow.py"
+            script.write_text("import time\ntime.sleep(10)\n")
+            done = run.checked(work, sys.executable, script, timeout=0.1)
+            self.assertEqual(done.returncode, 124)
+            phases = ["setup", "source_read", "write", "rebuild"]
+            for i, name in enumerate(phases):
+                rows = {key: run.skipped("pending") for key in phases}
+                completed = {key: {"status": "pass"} for key in phases[:i]}
+                (work / "session.json").write_text(json.dumps(completed))
+                with patch.object(run, "checked", return_value=done):
+                    run.local(work, sys.executable, rows)
+                self.assertEqual(rows[name]["status"], "error")
 
     def test_no_launch_is_not_a_measurement(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -114,6 +136,8 @@ esac
         self.assertEqual(report["binary"]["path"], str(BINARY))
         self.assertEqual(report["binary"]["revision_as_given"], "test")
         self.assertTrue(report["platform"])
+        self.assertIn("evaluation_revision", report)
+        self.assertEqual(len(report["tools_sha256"]), 64)
         for fixture in ("current/cases.json", "time_axes/root/exograph.toml", "compare/sets/set2-org.json"):
             self.assertEqual(len(report["inputs"][fixture]), 64)
         rows = report["classes"]

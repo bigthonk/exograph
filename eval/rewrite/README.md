@@ -8,15 +8,23 @@ alone cannot answer this question.
 ## Run the checks offline
 
 Use Python 3.9+ (standard library), Git 2.28+ and a trusted local build.
-The measured Linux build used the following commands from the repository
-root. Building may download crates. With a binary already on disk, set
-`bin` to its path and run just the Python commands.
+To build on x86_64 Linux from a clean checkout, run the following at the
+repository root. Building may download crates.
 
 ```sh
+revision=$(git rev-parse HEAD)
 CARGO_TARGET_DIR="$PWD/target" cargo build --manifest-path rattle/rust/Cargo.toml \
   --release --locked --target x86_64-unknown-linux-gnu -p exograph
 bin=target/x86_64-unknown-linux-gnu/release/exograph
-python3 eval/rewrite/run.py --binary "$bin" --revision "$(git rev-parse HEAD)" > rewrite.json
+```
+
+For an existing binary, set `bin` to its path and `revision` to **the commit
+it was built from**. The evaluation checkout can be newer. Run from the
+checkout that contains this runner.
+
+```sh
+mkdir -p target
+python3 eval/rewrite/run.py --binary "$bin" --revision "$revision" > target/rewrite.json
 python3 eval/rewrite/run_test.py --binary "$bin"  # add --original PATH for a negative control
 python3 eval/rewrite/run_test.py                  # runner checks alone
 ```
@@ -45,6 +53,8 @@ Measured on 2026-12-23 with Python 3.12.3 and Git 2.43.0. Portable release
 build of `17560a35cbb21d2a6066e60c64f08545851f4f74`,
 `exograph 0.1.0`, at `target/x86_64-unknown-linux-gnu/release/exograph`
 with SHA-256 `798fa8043d87f59670a0c7e25bb5e631b6434fc0af2baadfa6190436a93f2594`.
+For this measurement the binary had already been built. We ran
+`python3 eval/rewrite/run.py --binary "$bin" --revision "$(git rev-parse 17560a35c)"`.
 
 | Check | Result |
 |---|---|
@@ -59,6 +69,11 @@ with SHA-256 `798fa8043d87f59670a0c7e25bb5e631b6434fc0af2baadfa6190436a93f2594`.
 
 These are direct tool checks. The other 145 set-2 questions are skipped.
 There is no new agent accuracy or token result.
+
+Separate probes of `handoff` (seed 409), `context_cost` and `paraphrase`
+completed on this build. The `restore` drill stopped at the initial clone
+because this build cannot fetch a local path. The runner does not score
+these four standalone drills.
 
 ## What the existing scripts assume
 

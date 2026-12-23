@@ -67,6 +67,14 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
+def passed(root, rows, name, **measurements):
+    # Keep the last completed phase available even on a timeout.
+    rows[name] = dict(status="pass", **measurements)
+    temp = root.parent / "session.tmp"
+    temp.write_text(json.dumps(rows))
+    temp.replace(root.parent / "session.json")
+
+
 def capture(binary, root, commits, source, rows):
     pin, head = commits
     server = mcp.Server(binary, root, setup_root.CALLER)
@@ -84,7 +92,7 @@ def capture(binary, root, commits, source, rows):
         note = s.ask("source", "read", {"vault": "org", "note": "sources/" + source.name})
         require(note["text"].encode() == source.read_bytes(), "source bytes differ")
         require(not s.problems, s.problems)
-        rows["source_read"] = dict(status="pass", source_bytes=source.stat().st_size, pin=pin, head=head)
+        passed(root, rows, "source_read", source_bytes=source.stat().st_size, pin=pin, head=head)
 
         target = dict(vault="org", note="timer.md")
         write = s.ask("write", "note_append", dict(
@@ -123,22 +131,19 @@ def capture(binary, root, commits, source, rows):
         require(not s.problems, s.problems)
     finally:
         require(server.close() == 0, "server failed on shutdown")
-    rows["write"] = dict(status="pass", lines=len(saved["lines"]), known_shape_counts=known)
+    passed(root, rows, "write", lines=len(saved["lines"]), known_shape_counts=known)
     return final
 
 
 def main(binary, work, source_file):
     root = work / "session"
     rows = {}
-    try:
-        commits, source = setup(binary, root, source_file)
-        rows["setup"] = dict(status="pass")
-        final = capture(binary, root, commits, source, rows)
-        (work / "answers.json").write_text(json.dumps({"final": final}))
-        shutil.rmtree(root / "index")
-        sync(binary, root)
-    finally:
-        (work / "session.json").write_text(json.dumps(rows))
+    commits, source = setup(binary, root, source_file)
+    passed(root, rows, "setup")
+    final = capture(binary, root, commits, source, rows)
+    (work / "answers.json").write_text(json.dumps({"final": final}))
+    shutil.rmtree(root / "index")
+    sync(binary, root)
 
 
 if __name__ == "__main__":

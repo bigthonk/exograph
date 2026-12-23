@@ -30,7 +30,7 @@ def main():
                 raise RuntimeError(f"unexpected executable {executable!r}, selected {binary!r}")
 
     sys.addaudithook(check)
-    sys.path.insert(0, str(Path(script).parent))
+    sys.path[0] = str(Path(script).parent)
     sys.argv = [script, *args]
     try:
         runpy.run_path(script, run_name="__main__")

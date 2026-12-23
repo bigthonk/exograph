@@ -3,12 +3,14 @@
 
 import argparse
 from collections import Counter
+from datetime import datetime, timezone
 from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import platform
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -30,17 +32,29 @@ def environment(work):
                 GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file")
 
 
-def checked(work, binary, script, *args):
+def checked(work, binary, script, *args, timeout=600):
     command = [sys.executable, HERE / "checked.py", binary, EVAL / script, *args]
-    try:
-        return subprocess.run(command, cwd=work, env=environment(work),
-                              capture_output=True, text=True, timeout=600)
-    except subprocess.TimeoutExpired:
-        return subprocess.CompletedProcess(command, 124, "", f"{script} timed out after 600 seconds")
+    # Give this check its own process group so a hung server cannot outlive it.
+    with subprocess.Popen(command, cwd=work, env=environment(work), start_new_session=True,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as child:
+        try:
+            out, err = child.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            os.killpg(child.pid, signal.SIGKILL)
+            child.communicate()
+            return subprocess.CompletedProcess(command, 124, "", f"{script} timed out after {timeout} seconds")
+        return subprocess.CompletedProcess(command, child.returncode, out, err)
 
 
 def failure(done):
     return dict(status="error", exit=done.returncode, detail=(done.stdout + done.stderr)[-2000:])
+
+
+def suite_result(name, done):
+    lines = done.stdout.strip().splitlines()
+    if done.returncode or not lines or not lines[-1].startswith("PASS"):
+        return failure(done)
+    return dict(status="pass", output=lines[-2:] if name == "current" else lines)
 
 
 def local(work, binary, rows):
@@ -80,10 +94,13 @@ def access_results(done, counts):
 
 
 def fixture_hashes():
-    files = [SOURCE, EVAL / "current/cases.json", EVAL / "time_axes/case.json",
-             EVAL / "time_axes/expected.py"]
+    files = [SOURCE, EVAL / "current/cases.json", EVAL / "time_axes/case.json"]
     for suite in ("current", "time_axes"):
         files.extend(p for p in (EVAL / suite / "root").rglob("*") if p.is_file())
+    files.extend(EVAL / script for script in (
+        "mcp.py", "oracle.py", "session.py", "setup_root.py", "current/run.py", "time_axes/run.py",
+        "time_axes/expected.py", "compare/seed2.py", "compare/access2.py", "compare/systems.py",
+        "rewrite/run.py", "rewrite/checked.py", "rewrite/local.py", "rewrite/seed.py"))
     return {str(p.relative_to(EVAL)): sha256(p.read_bytes()).hexdigest() for p in files}
 
 
@@ -118,14 +135,20 @@ def evaluate(binary, revision):
     rows["tier1/full"] = skipped("requires eight pinned public mirrors")
     rows["comparison/agent"] = skipped("paid model")
     rows["measure/sizes"] = skipped("legacy SQLite index")
+    for name in ("handoff", "context_cost", "paraphrase", "restore"):
+        rows[name] = skipped("separate drill outside this runner")
     info = dict(path=str(binary), revision_as_given=revision)
     report = dict(binary=info, platform=f"{platform.system()} {platform.machine()}", classes=rows, inputs={})
     try:
+        report["started_utc"] = datetime.now(timezone.utc).isoformat()
+        report["python"] = platform.python_version()
         info["sha256"] = sha256(binary.read_bytes()).hexdigest()
         report["inputs"] = fixture_hashes()
         report["tools_sha256"] = sha256((EVAL.parent / "docs/contract/tools-v2.json").read_bytes()).hexdigest()
         with tempfile.TemporaryDirectory(prefix="rewrite-") as temp:
             work = Path(temp).resolve()
+            report["git"] = subprocess.check_output(
+                ["git", "--version"], cwd=work, env=environment(work), text=True).strip()
             checkout = subprocess.run(["git", "-C", EVAL, "rev-parse", "HEAD"], env=environment(work),
                                       capture_output=True, text=True)
             report["evaluation_revision"] = checkout.stdout.strip() if checkout.returncode == 0 else None
@@ -136,11 +159,7 @@ def evaluate(binary, revision):
             if rows["setup"]["status"] == "pass":
                 for name in ("current", "time_axes"):
                     done = checked(work, binary, name + "/run.py", "--binary", binary)
-                    lines = done.stdout.strip().splitlines()
-                    if done.returncode or not lines or not lines[-1].startswith("PASS"):
-                        rows[name] = failure(done)
-                    else:
-                        rows[name] = dict(status="pass", output=lines[-2:] if name == "current" else lines)
+                    rows[name] = suite_result(name, done)
                 set2(work, binary, rows, counts)
         if sha256(binary.read_bytes()).hexdigest() != info["sha256"]:
             raise RuntimeError("selected binary changed during evaluation")
