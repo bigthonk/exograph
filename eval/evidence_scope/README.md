@@ -44,7 +44,7 @@ What not to conclude:
   recorded whole, by path and checksum, whichever of its lines an answer held.
 - The far end of an `anchor` or `evidence` edge of `links` does not count: it repeats what a
   line or an earlier log says. So looking up what another session was served does not make
-  it served to this one. The note that holds the line asked about does count.
+  it served to this one. The note that a returned edge starts from does count.
 - Every MCP session starts empty, also beside an open session of the same credential in the
   same server.
 
