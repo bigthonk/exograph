@@ -219,6 +219,12 @@ python3 eval/repo_scale/run.py --sizes 8 32 100
 
 `eval/repo_scale/README.md` has the figures and what they leave out. CI does not run it.
 
+## First use, with people
+
+Nothing above says whether a person gets through setup or comes back the next day.
+`docs/research/first-use/` is the kit for a pilot with ten engineers: task cards, scoring,
+blank sheets and a rule for choosing the top blockers. It has not been run with anyone.
+
 ## Comparison set 2: a generated organisation
 
 `eval/compare/` scores systems with one agent loop (stage 3 in
