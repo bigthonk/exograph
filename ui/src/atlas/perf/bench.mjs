@@ -1075,7 +1075,9 @@ for (const notes of sizes) {
         log(`${notes}: ${name} in ${((Date.now() - from) / 1000).toFixed(1)} s`);
       } catch (error) {
         failed = true;
-        scenarios[name] = { failed: String(error?.message ?? error).split('\n')[0] };
+        // A failed navigation names its address: the link's token stays out of the results.
+        const said = String(error?.message ?? error).split('\n')[0];
+        scenarios[name] = { failed: said.replace(/#token=\S+/g, '#token=<redacted>') };
         log(`${notes}: ${name} FAILED: ${scenarios[name].failed}`);
       }
     }
