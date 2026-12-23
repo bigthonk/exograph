@@ -17,6 +17,7 @@ temporary unless --keep names a folder for it.
 import argparse
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -99,9 +100,6 @@ REFUSED = [
 OWNERS = {"agent:alice-assistant": "person:alice", "agent:release-bot": "team:platform"}
 CLIENT = ("simulated-client", "1")
 
-# What the file of Alice's author record must hold in the team's vault (contract 7.5).
-AUTHOR_LINES = ["actor: agent:alice-assistant", "chain: person:alice > agent:alice-assistant",
-                "owners: agent:alice-assistant=person:alice", "identity_trust: local"]
 
 
 def own_vault(chain):
@@ -160,8 +158,8 @@ def refusal(binary, root, chain):
 
 def write(session, chain, vault, note, text, category="decision"):
     """Adds one line to a note, making the note if this caller finds none there."""
-    line = {"category": category, "text": text, "provenance": "stated", "unsourced": "invented for this example"}
-    args = {"note": note, "observations": [line]}
+    entry = {"category": category, "text": text, "provenance": "stated", "unsourced": "invented for this example"}
+    args = {"note": note, "observations": [entry]}
     if vault:
         args["vault"] = vault
     ok, there = session.call("read", note=note, vault=vault or own_vault(chain))
@@ -174,41 +172,43 @@ def write(session, chain, vault, note, text, category="decision"):
 
 def seen(session):
     """What a caller finds by one search of all it may read, what it finds by asking for each
-    note by its vault and path, and the vaults the search names. A note found where no known
-    line is goes by its place."""
+    note by its vault and path, and the vaults the answers name. A line found in the wrong
+    place, and a note found with no known line, go by their place."""
     found = session.must("search", query="deploys", scope=["notes"], limit=50, verbosity="detailed")
     if found["more"] or found.get("partial") or found.get("unindexed") or found.get("cut"):
         raise RuntimeError("the search was not complete")
-    places = {}
-    for name, (_, _, _, vault, note, text) in LINES.items():
-        places.setdefault((vault, note), {})[name] = text
+    places = {known[3:5] for known in LINES.values()}
 
-    def names(vault, note, text):
-        return [n for n, line in places.get((vault, note), {}).items() if line in text] or ["%s in %s" % (note, vault)]
+    def names(place, text):
+        where = "%s in %s" % (place[1], place[0])
+        return {name if known[3:5] == place else "%s, at %s" % (name, where)
+                for name, known in LINES.items() if known[5] in text} or {where}
 
-    by_search, by_read, titles = set(), set(), []
+    by_search, by_read, vaults = set(), set(), set(found["vaults"])
+    lines, titles = [], []
     for hit in found["hits"]:
-        loc = hit["loc"]
-        if "line_id" in loc:
-            by_search.update(names(loc["vault"], loc["note"], hit["text"][0]))
-        else:
-            titles.append((loc["vault"], loc["note"]))
+        (lines if "line_id" in hit["loc"] else titles).append(hit)
+    for hit in lines:
+        by_search |= names((hit["loc"]["vault"], hit["loc"]["note"]), hit["text"][0])
     # A hit on a title alone is right only where the caller finds a line as well.
-    by_search.update("%s in %s" % (note, vault) for vault, note in titles
-                     if not by_search & set(places.get((vault, note), {})))
+    with_lines = {LINES[name][3:5] for name in by_search if name in LINES}
+    for hit in titles:
+        if (hit["loc"]["vault"], hit["loc"]["note"]) not in with_lines:
+            by_search |= names((hit["loc"]["vault"], hit["loc"]["note"]), "")
     for vault, note in places:
         ok, body = session.call("read", vault=vault, note=note)
         if ok:
-            by_read.update(names(vault, note, body["text"]))
+            by_read |= names((vault, note), body["text"])
+            vaults |= set(body.get("vaults", [])) | {body["loc"]["vault"]}
         elif body["error"]["code"] != "not_found":
             by_read.add("%s in %s (%s)" % (note, vault, body["error"]["code"]))
-    return by_search, by_read, set(found["vaults"])
+    return by_search, by_read, vaults
 
 
-def decision(session):
-    """The shared decision as a caller reads it: its line, with the author's whole record.
-    None when it is not where it should be."""
-    _, _, _, vault, note, text = LINES["the decision"]
+def line(session, name="the decision"):
+    """A line as a caller reads it, with its author's whole record. None when it is not where
+    it should be."""
+    _, _, _, vault, note, text = LINES[name]
     body = session.must("read", vault=vault, note=note, verbosity="detailed")
     here = [l for l in body["lines"] if text in body["text"].splitlines()[l["loc"]["lines"][0] - 1]]
     return here[0] if len(here) == 1 else None
@@ -228,12 +228,22 @@ def author(chain):
             "identity_trust": "local", "harness": harness, "harness_trust": "client-reported", "origin": "record"}
 
 
+def record_file(chain):
+    """The file of a writer's record, but for the day it was made (contract 7.5)."""
+    who = author(chain)
+    return "\n".join(["---", "type: author", "id: " + who["id"], "kind: " + who["kind"], "actor: " + who["actor"],
+                      "chain: " + chain, "owners: " + "; ".join("%s=%s" % pair for pair in who["owners"].items()),
+                      "identity_trust: local", "harness: " + who["harness"], "harness_trust: client-reported",
+                      "created: DAY", "---", ""])
+
+
 def on_disk(root):
-    """Every file of every vault but git's own, the server's records included."""
+    """Every folder and file of every vault but git's own, the server's records included."""
     files = {}
     for folder, folders, names in os.walk(os.path.join(root, "vaults")):
         if ".git" in folders:
             folders.remove(".git")
+        files[os.path.relpath(folder, os.path.join(root, "vaults")) + "/"] = b""
         for name in names:
             path = os.path.join(folder, name)
             with open(path, "rb") as f:
@@ -263,7 +273,7 @@ def run(binary, root, say=print):
                             else "%s: got %r, expected %r" % (what, got, expected))
 
     def check_seen(what, found, expected, vaults):
-        for how, got, want in zip(("what it searches and finds", "what it reads", "the vaults it searches"),
+        for how, got, want in zip(("what it searches and finds", "what it reads", "the vaults named to it"),
                                   found, (expected, expected, vaults)):
             check("%s: %s" % (what, how), got, want)
 
@@ -284,12 +294,16 @@ def run(binary, root, say=print):
         for stage, chain, vault in REFUSED:
             if stage != number:
                 continue
-            files = on_disk(root)
+            files, answers = on_disk(root), []
+            nobody = vault.split("/")[0] + "/nobody"        # a vault that is not there at all
             with Session(binary, root, chain) as s:
-                ok, body = s.call("note_append", vault=vault, note="notes/refused.md", title="Refused", observations=[
-                    {"category": "decision", "text": "Deploys", "provenance": "stated", "unsourced": "invented"}])
-            code = "written" if ok else body["error"]["code"]
+                for target in (vault, nobody):
+                    ok, body = s.call("note_append", vault=target, note="notes/refused.md", title="Refused", observations=[
+                        {"category": "decision", "text": "Deploys", "provenance": "stated", "unsourced": "invented"}])
+                    answers.append(("written", "") if ok else (body["error"]["code"], body["error"]["message"].replace(target, "VAULT")))
+            code = answers[0][0]
             check("%s: a write to %s" % (chain, vault), code, "refused")
+            check("%s: the refusal for %s and for a vault that is not there" % (chain, vault), answers[0], answers[1])
             check("%s: files changed by the write to %s" % (chain, vault), changed(files, on_disk(root)), [])
             say("  %-16s %-38s %-12s -> %s" % (code, chain, "vault given", vault))
 
@@ -338,10 +352,11 @@ def run(binary, root, say=print):
     say("\n3. Alice leaves")
     before = on_disk(root)
     record = "team/platform/.exograph/authors/%s.md" % author(ALICES)["id"]
-    kept = before.get(record, b"").decode().splitlines()
-    check("her author record on disk", [l for l in AUTHOR_LINES if l not in kept], [])
+    kept = re.sub(r"(?m)^created: \d{4}-\d\d-\d\d$", "created: DAY", before.get(record, b"").decode())
+    kept = re.sub(r'(?m)^id: "(.*)"$', r"id: \1", kept)      # quoted when YAML would take it for a number
+    check("her author record on disk", kept, record_file(ALICES))
     with Session(binary, root, BOB) as s:
-        shared = decision(s)
+        shared = line(s)
     if not shared:
         return problems + ["the decision is not in the team's note, so the rest was not run"]
     check("the decision's author", shared["author"], author(ALICES))
@@ -355,7 +370,7 @@ def run(binary, root, say=print):
     look(3)
     refuse_stage(3)
     with Session(binary, root, BOB) as s:
-        after = decision(s)
+        after = line(s)
     check("the decision after she left", after, shared)
     check("files changed by her leaving", changed(before, on_disk(root)), [])
     if not after:
@@ -369,13 +384,14 @@ def run(binary, root, say=print):
         return problems + ["bob cannot replace the decision: %s" % body["error"]["message"]]
     check("the replacement's author", body["author"], author(BOB))
     with Session(binary, root, BOT) as s:
-        old = decision(s)
+        old, new = line(s), line(s, "bob's replacement")
         check_seen(BOT, seen(s), BOT_READS | {"bob's replacement"}, REACH[BOT][2])
-    if not old:
-        return problems + ["the replaced decision is gone"]
+    if not old or not new:
+        return problems + ["the decision or its replacement is gone"]
     check("the replaced decision's author", old["author"], author(ALICES))
     check("the replaced decision's line", old["loc"]["line_id"], shared["loc"]["line_id"])
-    check("what replaces it", [l["line_id"] for l in old.get("superseded_by") or []], [body["written"][0]["line_id"]])
+    check("what replaces it", [l["line_id"] for l in old.get("superseded_by") or []], [new["loc"]["line_id"]])
+    check("the replacement's line", body["written"][0]["line_id"], new["loc"]["line_id"])
     check("the file of her author record", on_disk(root).get(record), before.get(record))
     say("  the old line is still there, by %s, owned by %s" % (" > ".join(old["author"]["chain"]),
                                                               ", ".join(old["author"]["owners"].values())))

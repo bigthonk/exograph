@@ -87,29 +87,35 @@ class Broken(Root):
     def test_a_record_that_was_never_kept(self):
         real, record = example.on_disk, "team/platform/.exograph/authors/%s.md" % example.author(ALICES)["id"]
         with mock.patch.object(example, "on_disk", lambda root: {p: t for p, t in real(root).items() if p != record}):
-            self.assertIn("her author record on disk: got ['actor:", self.problems())
+            self.assertIn("her author record on disk: got ''", self.problems())
 
     def test_a_server_that_leaks(self):
-        """Three leaks in one run, each with a message of its own: a search that names a vault
-        out of reach, a read that admits a note it does not show, a refused write that was made."""
+        """Leaks in one run, each with a message of its own: a search that names a vault out of
+        reach, a read that admits a note it does not show, another person's line in a note
+        that may be read, and a refused write that was made and says more than it may."""
         real, notes = Session.call, os.path.join(self.root, "vaults/person/alice/notes")
 
         def call(session, tool, **args):
             ok, body = real(session, tool, **args)
             if tool == "search":
                 body = dict(body, vaults=body["vaults"] + ["agent/alice-assistant"])
-            elif ok or args["vault"] != "person/alice" or not os.path.exists(os.path.join(notes, "plans.md")):
+            elif tool == "read" and ok and args["vault"] == "person/bob":
+                body = dict(body, text=body["text"] + LINES["alice's own"][5])
+            elif ok or args.get("vault") != "person/alice" or not os.path.exists(os.path.join(notes, "plans.md")):
                 pass
             elif tool == "read":
-                ok, body = True, {"text": "", "loc": {"checksum": ""}}
+                ok, body = True, {"text": "", "loc": {"checksum": "", "vault": "person/alice"}}
             else:
                 with open(os.path.join(notes, "refused.md"), "w") as f:
                     f.write("Deploys")
+                body = {"error": dict(body["error"], message="person/alice exists")}
             return ok, body
         with mock.patch.object(Session, "call", call):
             found = self.problems()
-        self.assertRegex(found, "person:bob: the vaults it searches: got .*agent/alice-assistant")
+        self.assertRegex(found, "person:bob: the vaults named to it: got .*agent/alice-assistant")
         self.assertRegex(found, "person:bob: what it reads: got .*notes/plans.md in person/alice")
+        self.assertIn("alice's own, at notes/plans.md in person/bob", found)
+        self.assertIn("person:bob: the refusal for person/alice and for a vault that is not there", found)
         self.assertIn("person:bob: files changed by the write to person/alice: got ['person/alice/notes/refused.md']", found)
 
 
@@ -169,11 +175,12 @@ class Works(Root):
         self.config()
         with Session(BINARY, self.root, ALICES) as s:
             example.configure(self.root, "3-alice-left.toml")
-            for vault in (None, "team/platform"):
-                self.assertTrue(example.write(s, ALICES, vault, "notes/late.md", "Written late")[0])
+            for vault, lands, note in ((None, "person/alice", "notes/late.md"), ("team/platform",) * 2 + ("notes/later.md",)):
+                self.assertTrue(example.write(s, ALICES, vault, note, "Written late")[0])
+                self.assertIn("Written late", s.must("read", vault=lands, note=note)["text"])
         self.assertIn(example.NO_ALICE, example.refusal(BINARY, self.root, ALICES))
         with Session(BINARY, self.root, BOB) as s:
-            self.assertIn("Written late", s.must("read", vault="team/platform", note="notes/late.md")["text"])
+            self.assertIn("Written late", s.must("read", vault="team/platform", note="notes/later.md")["text"])
 
     def test_the_edits_on_a_root_that_init_made(self):
         root = os.path.join(self.root, "mine")

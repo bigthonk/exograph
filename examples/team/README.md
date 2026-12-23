@@ -85,8 +85,8 @@ PASS
 A caller such as `person:alice > agent:alice-assistant` is the agent working for Alice.
 Three things to take from the output:
 
-- **A write is shared with the team only if it says so,** with
-  `"vault": "team/platform"`. Without a `vault`, a line goes to the own vault of whoever
+- **A line goes into the team's vault only if the write says so,** with
+  `"vault": "team/platform"`. Without a `vault`, it goes to the own vault of whoever
   comes first in the caller. A person's vault is read by that person and by agents working
   for them. An agent's vault is also read by its owner, or by everyone in the team that owns
   it. An agent started without `--for` works for nobody, so its lines go to its own vault.
@@ -161,14 +161,14 @@ deployment, and it needs a proxy for TLS. This example does not run it. See the
 
 What each caller must see is written by hand in [run.py](run.py), from the contract. Each
 caller searches everything it may read, and also asks for every note by its place. The
-vaults the server names to it are compared too, and a refused write must leave every file
-as it was. Author records are compared with the ones the contract's rule for ids gives.
+vaults the server names to it are compared too. A refused write must leave every file as it
+was, and read the same as for a vault that does not exist. Author records are compared with the ones the contract's rule for ids gives.
 
 ```sh
 python3 examples/team/run_test.py     # about a minute, on a busy machine
 ```
 
-It breaks the example in nine ways and expects the run to name each one. It also checks
+It breaks the example in eleven ways and expects the run to name each one. It also checks
 the output above, the edits above on a root that `init` made, the server that is still
 running, and the other ways to leave.
 CI does not run either script.
