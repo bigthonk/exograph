@@ -13,6 +13,13 @@ const SVG = 'http://www.w3.org/2000/svg';
 /** The narrowest surface that has room for three columns of cards and the words between. */
 const WIDE = 720;
 const CARD = 184;
+/** Each kind of line, said from its start and from its end. */
+const SAYS = {
+  replaced: ['Replaced later by', 'Replaced'],
+  cites: ['Cites', 'Cited by'],
+  depends: ['Depends on', 'Needed by'],
+  beside: ['In the same note as', 'In the same note as'],
+};
 
 export class GraphView {
   /**
@@ -59,7 +66,13 @@ export class GraphView {
       this.list,
       scene.nodes,
       (n) => n.key,
-      () => h('li', { class: 'card-slot' }, h('button', { type: 'button', class: 'card' })),
+      () =>
+        h(
+          'li',
+          { class: 'card-slot' },
+          h('span', { hidden: true }),
+          h('button', { type: 'button', class: 'card' }),
+        ),
       (li, n) => this.fill(li, n),
     );
     this.layout(move);
@@ -78,6 +91,19 @@ export class GraphView {
     card.onclick = () => {
       if (!gone) this.choose(n.item);
     };
+    // The drawn lines in words, for those who do not see them.
+    const said = /** @type {HTMLElement} */ (li.firstElementChild);
+    said.id = `lines-of-${n.key}`;
+    said.textContent = this.scene.edges
+      .filter((e) => e.from === n.key || e.to === n.key)
+      .map((e) => {
+        const [here, there] = e.from === n.key ? [0, e.to] : [1, e.from];
+        const other = this.scene.nodes.find((o) => o.key === there)?.text ?? '';
+        return `${SAYS[e.kind][here]} “${other}”.`;
+      })
+      .join(' ');
+    if (said.textContent) card.setAttribute('aria-describedby', said.id);
+    else card.removeAttribute('aria-describedby');
     card.replaceChildren(
       ...[
         n.badge && h('span', { class: `badge ${n.badge.state}` }, n.badge.word),

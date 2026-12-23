@@ -31,8 +31,9 @@ Rules for both:
   returning never move it in the plane; a new note can. The open decision's lines and sources
   stand around that place, and follow what replaced what. A card that has grown pushes the
   others of its column apart, never the row of the open decision.
-- Every line in the graph has a word on it once a decision is chosen, and the cards or the
-  panel say the same thing. The drawn lines are hidden from assistive technology.
+- Every line in the graph has a word on it once a decision is chosen. The drawn lines are
+  hidden from assistive technology; each card's description says them instead, such as
+  'Cited by "The launch is Friday."'.
 - One earlier line stands beside what holds: the one that is open, else the latest. When
   others lie between, the drawn line says "2 changes later", not "replaced by".
 - A card shows four lines of text at most, and two of what it was; the panel has the rest. No drawn line runs through
@@ -63,7 +64,8 @@ language first, technical details last and closed.
 - Correct opens the draft inside the panel. It needs words that differ from the line, and a
   source or the person's own word. An error moves focus to its field. Text typed and
   cancelled is kept until the page is left. More than 2,000 characters are refused,
-  counting the pointer at the line that is replaced.
+  counting the pointer at the line that is replaced, and so is what the server writes
+  itself: a provenance tag, a stamp, a citation, `@effective` or a closing date.
 
 ## 3. Empty and in between
 

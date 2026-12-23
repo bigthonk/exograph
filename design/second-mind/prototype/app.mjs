@@ -16,7 +16,7 @@ import {
 } from '../lib/selection.mjs';
 import { h, keyed } from './dom.mjs';
 import { GraphView, duration } from './graph.mjs';
-import { SAID, asWritten, excess, panelContent } from './panel.mjs';
+import { SAID, asWritten, panelContent, problemOf } from './panel.mjs';
 import { sceneOf } from './scene.mjs';
 import { dateWords, stateOf, whoShort } from './words.mjs';
 
@@ -617,15 +617,10 @@ async function append() {
   const draft = composing === null ? undefined : drafts.get(composing);
   if (!old || !draft) return;
   const text = asWritten(draft);
-  draft.error =
-    text === '' || text === memory.words(old) || excess(memory, old, text) > 0
-      ? 'text'
-      : draft.source === ''
-        ? 'source'
-        : null;
+  draft.error = problemOf(memory, old, draft);
   if (draft.error) {
     draw(false);
-    /** @type {HTMLElement} */ (panel.querySelector(`#draft-${draft.error}`)).focus();
+    /** @type {HTMLElement} */ (panel.querySelector(`#draft-${draft.error.field}`)).focus();
     return;
   }
   const c = {

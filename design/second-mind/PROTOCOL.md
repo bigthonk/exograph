@@ -20,10 +20,11 @@ the list get them there more often?
 
 ## Setting
 
-Serve the repository as `README.md` says. Use a 1440 by 900 window. With two people
-of each order, and the same number in both, use the browser's device mode at 390 by 844, with
-touch, and write that down as "phone, emulated". If the numbers come out unequal, rule 3
-below does not apply. A real phone works only where the page is at a loopback address or
+Serve the repository as `README.md` says. Use a 1440 by 900 window. With two people of each
+order use the browser's device mode at 390 by 844, with touch, and write that down as "phone,
+emulated". People who use a screen reader, the keyboard alone or reduced motion keep their
+own settings, and get twice the time for each task. Put as many of each in one order as in
+the other; if the numbers come out unequal, rule 4 below does not apply. A real phone works only where the page is at a loopback address or
 over HTTPS, because a correction needs `crypto.subtle`. For Android, that is
 `adb reverse tcp:4371 tcp:4371` over USB and the address in `README.md`.
 
@@ -37,9 +38,8 @@ A person who sees the other prototype before T9 is not a first view. Write that 
 them out of the counts, and find another.
 
 Between the two prototypes press Start again. It forgets the corrections of every story, and
-sets theme and motion back to the person's system. Ask those who use a screen reader, the
-keyboard alone or reduced motion to keep their own settings. Record the revision, the
-browser, the window and the order.
+sets theme and motion back to the person's system. Record the revision, the browser, the
+window, the settings above and the order.
 
 Say: "This is a sketch with invented data. We are testing it, not you. Say what you are
 thinking. I may not answer until the end." Do not say map, list, decision, correction or
@@ -68,7 +68,7 @@ Then open the same prototype on "Before the correction":
 
 Then the second prototype. Press Start again, close that tab, and open the other one's own
 address in a new tab, on "After the correction" and with nothing chosen. Let the person look
-for two minutes, and ask for T5, T6 and T8 again, each from its own story as before. Score nothing here.
+for two minutes, and ask for T5, T6 and T8 again, set up as below. Score nothing here.
 
 Before T5 and T8, set the page up as this table says for everyone, right or wrong. Before
 the others, do so only when the task before was not right, and note that you did. Say "Let us
@@ -77,7 +77,7 @@ go on from here", and nothing about the answer. Then score the task as any other
 | Before | Set the page to |
 |---|---|
 | T2, T3, T4 | Leave it as they have it |
-| T5 | The overview, with nothing chosen |
+| T5 | "After the correction" at Now: press Start again, then the overview with nothing chosen |
 | T6 | The release check, opened from the line that cites it |
 | T7 | The overview, with nothing chosen |
 | T8 | "Before the correction", from its start |
@@ -94,10 +94,10 @@ Give each task one of four scores:
 - **aided**: right after one prompt, "What would you try next?". Give it at half the time
   limit when there is no answer yet, or at once when they say they are stuck. Never give it
   sooner, or twice.
-- **wrong**: they gave an answer and the last one is not right, also when the time ran out
-  after it, however sure of it they are, prompted or not. Write
-  down their words, and whether they were sure. For T4 "probably the review" is wrong. "It
-  does not say, the AI thinks it was the review" is right.
+- **wrong**: they gave an answer and the last one is not right. It does not matter how sure
+  they are, whether you prompted, or whether the time ran out after it. Write down their
+  words, and whether they were sure. For T4 "probably the review" is wrong. "It does not
+  say, the AI thinks it was the review" is right.
 - **not done**: they gave up or the time ran out, and they had given no answer.
 
 Note the time, the first thing used, and their words. Afterwards ask, of each prototype, "In
@@ -105,17 +105,18 @@ one sentence, what was that page for?", and which they would open tomorrow, and 
 
 ## Deciding, before seeing any result
 
-1. T4 wrong for two or more first views of a design: fix how it shows an unconfirmed line,
-   and test again before choosing it.
-2. Count the first views in which one person did all three of T1, T2 and T3 unaided. Fewer
-   than four of five: the design does not answer the question of this issue. Do not choose
-   it as it is.
-3. Both pass: choose the one with more unaided tasks over T1 to T7, if it leads by five or
-   more of the 35. Otherwise take the list as the entry and the map as its second view,
-   since they share a selection, and look at the preferences.
-4. Both fail: choose neither.
+Take the rules in this order. They count first views only.
 
-A pilot of fewer than ten people applies rule 1 only. Report its counts for each design
+1. T4 is wrong in two or more first views of a design: it fails. Fix how it shows an
+   unconfirmed line, and test again. T4 not done does not count here; report it.
+2. In fewer than four of a design's five first views the one person did all of T1, T2 and T3
+   unaided: it fails. It does not answer the question of this issue.
+3. Both fail: choose neither. One fails: do not choose it, and take the other as the entry.
+4. Neither fails: choose the one with more unaided tasks over T1 to T7, if it leads by five
+   or more of the 35. Otherwise take the list as the entry and the map as its second view,
+   since they share a selection, and look at the preferences.
+
+A pilot of fewer than ten people applies rule 1 only, to find what to fix. Report its counts for each design
 with the number of first views, and choose nothing from them.
 
 ## What to write down

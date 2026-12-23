@@ -359,7 +359,7 @@ for (const view of ['map', 'list']) {
     visit(view, '', {}, async (page) => {
       await surface(page).getByRole('button', { name: FRIDAY }).last().click();
       await panel(page).getByRole('button', { name: FRIDAY }).last().click();
-      const words = 'The launch is Friday. #stated In the afternoon.';
+      const words = 'The launch is Friday, as in [[Release check]] (see there).';
       await correct(page, words, 'Release check');
       await panel(page)
         .getByRole('button', { name: /Back to the decision/ })
@@ -598,6 +598,69 @@ for (const view of ['map', 'list']) {
       assert.equal(await marks.count(), 2);
       await until('both marks go', async () => (await marks.count()) === 0);
       assert.equal(await focused(page), 'panel-heading');
+    }),
+  );
+
+  check(
+    `${view}: what the server writes itself is refused, and an error goes when its field changes`,
+    () =>
+      visit(view, '', {}, async (page) => {
+        await surface(page).getByRole('button', { name: FRIDAY }).last().click();
+        await panel(page).getByRole('button', { name: FRIDAY }).last().click();
+        const correctIt = panel(page).getByRole('button', { name: 'Correct' });
+        const [text, source] = [page.locator('#draft-text'), page.locator('#draft-source')];
+        const appendIt = panel(page).getByRole('button', { name: 'Append' });
+        await correctIt.click();
+        for (const held of [
+          'It is Saturday. #stated Early.',
+          'It is Saturday (by:alice@8f5c015b)',
+          'It is Saturday src:[[Launch plan]]',
+          'It is Saturday (unsourced - said)',
+          'It is Saturday @effective(2026-12-19)',
+          'It is Saturday (2026-12-19)',
+        ]) {
+          await text.fill(held);
+          await appendIt.click();
+          await panel(page)
+            .getByText(/^Leave out .* It is added for you\.$/)
+            .waitFor();
+          assert.equal(await focused(page), 'draft-text');
+        }
+        const clean = async () => {
+          assert.equal(await page.locator('#draft-error, [aria-invalid]').count(), 0);
+          await panel(page).getByRole('button', { name: 'Cancel' }).click();
+          await correctIt.click();
+          assert.equal(await page.locator('#draft-error, [aria-invalid]').count(), 0);
+        };
+        await text.fill('The launch is Saturday.');
+        await clean();
+        await appendIt.click();
+        await panel(page).getByText('Choose a source').waitFor();
+        await source.selectOption({ label: 'Launch plan' });
+        await clean();
+      }),
+  );
+
+  check(`${view}: what the graph's lines show is said on its cards`, () =>
+    visit(view, '', {}, async (page) => {
+      await surface(page).getByRole('button', { name: FRIDAY }).last().click();
+      const said = (item) =>
+        page.locator(`.graph .card${item}`).evaluateAll((cards) =>
+          cards
+            .map((c) => {
+              const of = c.getAttribute('aria-describedby');
+              return `${c.querySelector('.text').textContent}: ${of ? document.getElementById(of).textContent : ''}`;
+            })
+            .join('\n'),
+        );
+      const sources = await said('[data-item^="source:"]');
+      assert.match(sources, /^Launch plan: Cited by “The launch is Thursday\.”\.$/m);
+      assert.match(sources, /^Release check: Cited by “The launch is Friday\.”\.$/m);
+      assert.match(
+        await said(''),
+        /^The launch is Thursday\.: Replaced later by “The launch is Friday\.”/m,
+      );
+      assert.match(await said(''), /^Launch announcement: Depends on “The launch is Friday\.”/m);
     }),
   );
 

@@ -13,7 +13,8 @@ import { dateWords, madeBy, nameOf, stateOf, whoShort } from './words.mjs';
  * @import { Memory } from '../lib/memory.mjs'
  * @import { Shown } from '../lib/selection.mjs'
  *
- * @typedef {{ text: string, source: string, error: string | null }} Draft `source` is a
+ * @typedef {{ field: 'text' | 'source', words: string }} Problem
+ * @typedef {{ text: string, source: string, error: Problem | null }} Draft `source` is a
  *   title, SAID for the person's own word, or '' until they choose.
  *
  * @typedef {object} PanelContext
@@ -33,17 +34,45 @@ import { dateWords, madeBy, nameOf, stateOf, whoShort } from './words.mjs';
 /** The longest line the server takes (docs/ui/DESIGN.md, section 8.4). */
 const LONGEST = 2000;
 
-/**
- * How far a draft is over the limit, in characters rather than UTF-16 units. The limit
- * counts the pointer at the line it replaces.
- *
- * @param {Memory} memory @param {ObsLine} old @param {string} words
- */
-export const excess = (memory, old, words) =>
-  [...words, ...pointerTo(memory.title(old.loc.note), idOf(old))].length - LONGEST;
-
 /** The words as the line will hold them. @param {Draft} draft */
 export const asWritten = (draft) => draft.text.trim().replace(/\s+/g, ' ');
+
+/** What the server writes itself, and refuses in the text (src/vault/append.rs). @type {[RegExp, string][]} */
+const RESERVED = [
+  [/(^|\s)#(stated|inferred|hunch)(?![\w-])/, 'a tag such as #stated'],
+  [/\(by:/, 'a (by:…) stamp'],
+  [/src:\[\[/, 'a src: citation'],
+  [/\(unsourced\b/, 'an (unsourced) marker'],
+  [/@effective/, '@effective'],
+  [/\(\d{4}(-\d\d){0,2}\)$/, 'a date in brackets at the end'],
+];
+
+/**
+ * What keeps a draft from being appended, or null. The limit counts characters, not UTF-16
+ * units, and the pointer at the line that is replaced.
+ *
+ * @param {Memory} memory @param {ObsLine} old @param {Draft} draft @returns {Problem | null}
+ */
+export function problemOf(memory, old, draft) {
+  const words = asWritten(draft);
+  if (words === '' || words === memory.words(old)) {
+    return { field: 'text', words: 'Write what holds now. It has to differ from this line.' };
+  }
+  const pointer = pointerTo(memory.title(old.loc.note), idOf(old));
+  const over = [...words, ...pointer].length - LONGEST;
+  if (over > 0) {
+    const what = `${over.toLocaleString('en')} ${over === 1 ? 'character' : 'characters'}`;
+    return { field: 'text', words: `Shorten it by ${what}.` };
+  }
+  const held = RESERVED.find(([pattern]) => pattern.test(words));
+  if (held) {
+    return { field: 'text', words: `Leave out ${held[1]}. It is added for you.` };
+  }
+  if (draft.source === '') {
+    return { field: 'source', words: 'Choose a source, or say that you state it yourself.' };
+  }
+  return null;
+}
 
 /** The `source` of a draft the person states on their own word. */
 export const SAID = '\u0000said';
@@ -326,16 +355,24 @@ function sourceView(c, path) {
 function composer(c, draft, action) {
   const form = h('form', { class: 'composer', novalidate: true });
   const error = draft.error;
-  const over = c.shown.line ? excess(c.memory, c.shown.line, asWritten(draft)) : 0;
+  // What was wrong with a field is no longer known once it changes.
+  const changed = (/** @type {HTMLElement} */ field) => {
+    if (draft.error === null || field.id !== `draft-${draft.error.field}`) return;
+    draft.error = null;
+    field.removeAttribute('aria-invalid');
+    field.removeAttribute('aria-describedby');
+    form.querySelector('#draft-error')?.remove();
+  };
   const text = h(
     'textarea',
     {
       id: 'draft-text',
       rows: '2',
-      'aria-invalid': error === 'text' ? 'true' : null,
-      'aria-describedby': error === 'text' ? 'draft-error' : null,
+      'aria-invalid': error?.field === 'text' ? 'true' : null,
+      'aria-describedby': error?.field === 'text' ? 'draft-error' : null,
       oninput: () => {
         draft.text = text.value;
+        changed(text);
       },
     },
     draft.text,
@@ -344,10 +381,11 @@ function composer(c, draft, action) {
     'select',
     {
       id: 'draft-source',
-      'aria-invalid': error === 'source' ? 'true' : null,
-      'aria-describedby': error === 'source' ? 'draft-error' : null,
+      'aria-invalid': error?.field === 'source' ? 'true' : null,
+      'aria-describedby': error?.field === 'source' ? 'draft-error' : null,
       onchange: () => {
         draft.source = source.value;
+        changed(source);
       },
     },
     h('option', { value: '' }, 'Choose…'),
@@ -361,17 +399,7 @@ function composer(c, draft, action) {
     text,
     h('label', { for: 'draft-source' }, 'What it rests on'),
     source,
-    error
-      ? h(
-          'p',
-          { class: 'error', role: 'alert', id: 'draft-error' },
-          error === 'text' && over > 0
-            ? `Shorten it by ${over.toLocaleString('en')} ${over === 1 ? 'character' : 'characters'}.`
-            : error === 'text'
-              ? 'Write what holds now. It has to differ from this line.'
-              : 'Choose a source, or say that you state it yourself.',
-        )
-      : '',
+    error ? h('p', { class: 'error', role: 'alert', id: 'draft-error' }, error.words) : '',
     h('p', { class: 'hint' }, 'The old line stays in the note and is marked as replaced.'),
     h(
       'div',
