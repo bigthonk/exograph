@@ -164,7 +164,9 @@ def parts_of(draft, said, problem):
         if old is None:
             continue
         if old["line"]:
-            item.update(line=old["line"], about=old["about"], corrects=old["key"])
+            # The period the part gives is kept (the draft may have changed it); one the part
+            # does not give is taken from the line, when the line is found.
+            item.update(line=old["line"], about=old["about"], corrects=old["key"], effective=old["effective"])
             items.remove(old)
         else:
             if not old["void"]:
@@ -329,6 +331,8 @@ class Check:
                 item["state"] = "there"     # nothing to plan for a line that cannot be found
                 return
             item["there"] = item["named"] = there
+            if item.get("corrects") and item["effective"] is None:
+                item["effective"] = there["effective"]      # said again, for the period the line holds for
             first = self.memory.start(there)
             if first["category"] not in FITS[item["role"]]:
                 self.problem(item["key"], "^%s is a [%s] line, and this part is %s" % (
@@ -563,6 +567,9 @@ class Check:
                     self.stale.append("%s: line %d cites %s, which %s does not have any more" % (key, there["line"], c["target"], self.vault))
                 elif not c["source"]:
                     self.stale.append("%s: line %d cites %s, which is a derived note and no source" % (key, there["line"], c["target"]))
+                elif c.get("twice"):
+                    self.stale.append("%s: line %d cites %s, a number that more than one message of %s has"
+                                      % (key, there["line"], place, c["target"]))
                 elif not c["says"] and (c.get("at") or "").startswith("m"):
                     self.stale.append("%s: line %d cites %s, a message %s does not have" % (key, there["line"], place, c["target"]))
             self.stale += ["%s: line %d is pinned to %s, which cannot be compared here" % (key, there["line"], p["anchor"])

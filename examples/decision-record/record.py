@@ -359,7 +359,8 @@ class Memory:
             author = t["author"]
             # What the server says of a line is joined to the text by the line's number: the
             # text there must be the very line the id names, which its hash says (4.4).
-            if not (0 < number <= len(text) and line_id(text[number - 1]) == t["loc"]["line_id"]):
+            if not (0 < number <= len(text) and text[number - 1].lstrip().startswith("- [")
+                    and line_id(text[number - 1]) == t["loc"]["line_id"]):
                 raise Stop("%s: line %d, as it was served, is not the observation the server lists there"
                            % (loc["note"], number))
             line = {"vault": loc["vault"], "note": loc["note"], "line": number, "line_id": t["loc"]["line_id"],

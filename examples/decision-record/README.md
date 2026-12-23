@@ -169,11 +169,14 @@ for a period of its own (`@effective`) has `effective_from` and, if the period e
   draft at all. Words are matched whole and in a row. The user passes it: `--reason decision="Thursday is the first day the
   support lead is back" --said "call with Alice, 2026-12-02"`. With neither, the preview
   says that no reason is recorded, and that is what a reader is told later. A reason the
-  user gave is corrected the same way, by the user: its words cannot be changed in the
-  draft. Pass the new words in place of it, by the key of that reason in the draft:
+  user gave is corrected the same way, by the user: a draft cannot put other words in
+  its place on the user's word. (Words of a source can replace it in the draft, cited
+  like any reason from a source.) Pass the new words in place of it, by the key of that
+  reason in the draft:
   `--reason reason-1="..." --said "..."` (`reason-1` is the first of the draft's
   `reasons`). The preview plans a `[supersedes]` line on the user's word that points at
-  the reason it replaces, which stays in the record's history.
+  the reason it replaces, which stays in the record's history. The new line holds for
+  the period the first one held for.
 - **A reason stays with its line.** A reason is the reason of the line it points at. Change
   a decision's words and its reason stays with the old line. Change both, and the new
   words of the reason are written as the new line's reason. Change the line's words and

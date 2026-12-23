@@ -193,6 +193,8 @@ def not_the_scenario(root, a_draft=None, scenario=None, seen=None):
         found = line.fullmatch(text)
         if not found or text.count("(by:") != 1 or not (found.group(3) or pinned(found.group(1))):
             return False
+        if "src:[[" in found.group(1) or "@effective" in found.group(1)[1:]:
+            return False    # a citation or a second period in the text: note_append writes neither there
         period = record.EFFECTIVE.match(text)       # a period the line gives itself is one of days too
         if found.group(1).startswith("@effective") and not (period and draft.a_day(period.group(1) or period.group(2)) and (
                 not period.group(3) or draft.a_day(period.group(3))
@@ -397,10 +399,10 @@ def juniper(binary, root, scenario, expected, show, found_out, problems):
         for title in first["reads"]:
             client.must("read", vault=first["draft"]["vault"], note=title)
         checked = draft.check(client, first["draft"], first["said"])
-        show(draft.render(checked, record.Memory(client)) + "\n")
+        with_reason = draft.render(checked, record.Memory(client))
+        show(with_reason + "\n")       # the very text that is compared with the answer key below
         problems += shown("the preview with Alice's reason", draft.render(checked), planned(want["file"]["first"], {}))
-        problems += whole("the preview with Alice's reason", draft.render(checked, record.Memory(client)),
-                          want["shown"]["preview with the reason"], root)
+        problems += whole("the preview with Alice's reason", with_reason, want["shown"]["preview with the reason"], root)
         problems += differ("first write, unknown", checked["missing"], first["unknown_after_asking"])
         done = draft.write(client, checked, first["model"])
         show("wrote %d lines to %s %s in %d calls" % (len(done["written"]), done["vault"], done["note"], len(checked["steps"])))
