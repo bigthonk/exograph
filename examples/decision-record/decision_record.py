@@ -13,10 +13,10 @@ it is not supported and what to do instead. Both only read.
 A reason that no source gives is never taken from FILE. It is passed by the user, in
 their own words, with `--reason` and where they said it with `--said`.
 
-`--write` sends the lines. It is offered only on a root that `run.py --seed` made and that
-still holds exactly its invented config and sources: writing to a root of your own waits
-for a review of the convention (issue #413). On any other root it is refused, and the
-preview still prints.
+`--write` sends the lines. It is offered only for the one note of the invented scenario,
+on a root that holds that scenario's mark, config and sources and nothing else, as
+`run.py --seed` makes it. Writing to a root of your own waits for a review of the
+convention (issue #413): there `--write` is refused, and the preview still prints.
 
 Python 3.9 or later, standard library only. CONVENTION.md has the convention.
 """
@@ -36,40 +36,43 @@ MODEL = re.compile(r"[a-z0-9._-]+/[A-Za-z0-9._:-]+$")     # as the tool's schema
 
 
 def show(client, args):
-    asked, near, notes = args.find, False, []
+    asked, notes, held = args.find, [], []
     if asked:
         places, near = record.find(client, asked)
         notes = [record.read_note(client, vault, path) for vault, path in places]
-        held = [(found, n) for found in notes for n in record.holding(found, asked)]
-        if not held:
-            print("No decision record that %s reads holds all of those words." % " > ".join(client.chain))
-            if not notes:
-                return 1
-            print("The search came nearest in:\n")
-        elif args.draft and len(held) > 1:
-            raise record.Stop("the words are in %d decision records. Name one: %s" % (len(held), "; ".join(
-                "--vault %s --note %s --record %d" % (found["vault"], found["note"], n) for found, n in held)))
-        elif args.draft:
+        # When the server says that nothing held every word, nothing did, however this side splits words.
+        held = [] if near else [(found, n) for found in notes for n in record.holding(found, asked)]
+        if args.draft and len(held) == 1:
             print(record.dump(record.as_draft(*held[0])))
             return 0
-        else:
+        if args.draft and held:
+            raise record.Stop("the words are in %d decision records. Name one: %s" % (len(held), "; ".join(
+                "--vault %s --note %s --record %d" % (found["vault"], found["note"], n) for found, n in held)))
+        if held:
             notes = list({id(found): found for found, _ in held}.values())
     else:
         vault = args.vault
         if vault is None:       # as `read` does: the one vault in reach that has the note
             vault = client.must("read", note=args.note, lines=[1, 1])["loc"]["vault"]
         notes = [record.read_note(client, vault, args.note)]
-        held = []
         if args.draft:
             print(record.dump(record.as_draft(notes[0], args.record or 1)))
             return 0
-    if args.draft:
-        return 1
+    if args.json:       # one document, whatever was found
+        print(record.dump({"holds_the_words": bool(held) if asked else None, "notes": [
+            dict(record.outline(found), vault=found["vault"], note=found["note"],
+                 records_with_the_words=[n for other, n in held if other is found]) for found in notes]}))
+        return 0 if held or not asked else 1
+    if asked and not held:
+        print("No decision record that %s reads holds all of those words." % " > ".join(client.chain))
+        if not notes or args.draft:
+            return 1
+        print("The search came nearest in:\n")
     for n, found in enumerate(notes):
         numbers = [number for other, number in held if other is found]
         if numbers and len(found["records"]) > 1:
             print("%sThe words are in decision record %s of this note." % ("\n" if n else "", ", ".join(map(str, numbers))))
-        print(("\n" if n else "") + (record.dump(record.outline(found)) if args.json else record.render(found)))
+        print(("\n" if n else "") + record.render(found))
     return 0 if held or not asked else 1
 
 
@@ -86,12 +89,15 @@ def said_of(args):
     return out
 
 
-def preview(client, args, root, why_not):
+def load(file):
     try:
-        with open(args.file) as f:
-            a_draft = json.load(f)
+        with open(file) as f:
+            return json.load(f)
     except (OSError, ValueError) as why:
-        raise record.Stop("%s is not a draft to read: %s" % (args.file, why)) from None
+        raise record.Stop("%s is not a draft to read: %s" % (file, why)) from None
+
+
+def preview(client, args, root, a_draft, why_not):
     checked = draft.check(client, a_draft, said_of(args))
     print(draft.render(checked, record.Memory(client)))
     if checked["problems"]:
@@ -99,8 +105,8 @@ def preview(client, args, root, why_not):
     if not args.write:
         return 0
     if not client.may_write:
-        print("\n--write was refused: %s is not the invented scenario of this example (%s). Make one with "
-              "run.py --seed <new folder>. On a root of your own this example previews." % (root, why_not))
+        print("\n--write was refused: it would not go to the invented scenario of this example (%s). Make its root "
+              "with run.py --seed <new folder>. On a root of your own this example previews." % why_not)
         return 2
     done = draft.write(client, checked, args.model)
     print("\nWrote %d lines to %s %s:" % (len(done["written"]), done["vault"], done["note"]))
@@ -126,7 +132,7 @@ def main():
     which.add_argument("--find", metavar="WORDS", help="the decision records that hold every one of the words")
     shown.add_argument("--vault", help="default: the one vault in reach that has the note")
     how = shown.add_mutually_exclusive_group()
-    how.add_argument("--json", action="store_true", help="the records without line numbers, ids and stamp dates")
+    how.add_argument("--json", action="store_true", help="one JSON document: the records without line numbers, ids and stamp dates")
     how.add_argument("--draft", action="store_true", help="one record as a draft to edit")
     shown.add_argument("--record", type=int, metavar="N", help="with --note and --draft: which record of the note")
     drafted.add_argument("file", metavar="FILE", help="the draft, as JSON")
@@ -134,18 +140,20 @@ def main():
                          help="a reason in the user's own words, for the decision or an option by its key")
     drafted.add_argument("--said", metavar="WHERE", help="where and when the user said it")
     drafted.add_argument("--on", metavar="DATE", help="the day they said it; default: today")
-    drafted.add_argument("--write", action="store_true", help="write the lines; only on a root made by run.py --seed")
+    drafted.add_argument("--write", action="store_true", help="write the lines; only to the scenario of run.py --seed")
     drafted.add_argument("--model", help="your model as provider/model, recorded as client-reported")
     args = parser.parse_args()
     root = os.path.abspath(args.root)
     if args.command == "draft" and args.model and not (MODEL.match(args.model) and len(args.model) <= 200):
         parser.error("--model is provider/model, for example example/some-model")
-    # A session is opened to write only on a root that is the scenario, file for file.
-    why_not = not_the_scenario(root) if args.command == "draft" and args.write else "no --write"
     try:
+        a_draft = load(args.file) if args.command == "draft" else None
+        # A session is opened to write only when the write can reach nothing but the scenario's note.
+        why_not = not_the_scenario(root, a_draft if isinstance(a_draft, dict) else {}) \
+            if args.command == "draft" and args.write else "no --write"
         with record.Client(record.find_binary(args.binary), root, args.chain + [args.actor],
                            may_write=why_not is None) as client:
-            return show(client, args) if args.command == "show" else preview(client, args, root, why_not)
+            return show(client, args) if args.command == "show" else preview(client, args, root, a_draft, why_not)
     except (record.Stop, RuntimeError) as why:      # RuntimeError: the server stopped answering
         print("STOPPED: %s" % why)
         return 1

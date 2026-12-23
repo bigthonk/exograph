@@ -1,4 +1,5 @@
 {
+ "today": "2026-12-23",
  "about": "An invented team picks a launch day. Alice's assistant, on one vendor's client, records the decision as a decision record. Bob's assistant, on another vendor's client and with no chat in common, reads it back, and later records Alice's change of plan by editing the record. The story is the handoff of issue #379 (eval/handoff/case.json), written under CONVENTION.md.",
  "config": "schema = 2\norganisation = \"juniper-works\"\n\n[people.alice]\nteams = [\"juniper\"]\n\n[people.bob]\nteams = [\"juniper\"]\n\n[agents.codex]\nkind = \"ai\"\nowner = \"person:alice\"\n\n[agents.claude-code]\nkind = \"ai\"\nowner = \"person:bob\"\n",
  "sources": [
@@ -72,6 +73,7 @@
   "client": ["second-vendor-cli", "7"],
   "model": "example/second-model",
   "find": "Juniper Thursday",
+  "find_other": "Juniper Thursday-Wednesday",
   "edit": {"decision": {"text": "Juniper goes out on Friday", "quote": "Juniper goes out on Friday instead",
    "sources": [{"title": "Juniper thread 2026-12-03", "at": "m1"}], "date": "2026-12-03"}},
   "unknown": ["option-1", "decision"]

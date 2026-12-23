@@ -44,11 +44,13 @@ it always did.
    `[reason]` line points at it. A line that points at a reason does not take it over.
 4. **Keep an unstated motive unknown.** With no `stated` reason tied to a line, say "the
    reason is not recorded". A `[reason]` line labelled `inferred` or `hunch` is a guess:
-   report it as one, with its label and its author, and never as the reason.
+   report it as one, with its label and its author, and never as the reason. Nor is a
+   line that says `stated` and has nothing behind it: no source, no pin, no mark of what
+   its owner said directly.
 5. **Keep evidence apart from session context.** What a line cites is its evidence. What
    `links` serves with `kind: ["evidence"]` is what the server had shown the writer's
-   session before the line was written. Having been shown a note is not citing it:
-   report it apart, and never as support.
+   session before the line was written, each note at the revision it was shown. Having
+   been shown a note is not citing it: report it apart, and never as support.
 6. **Drift asks for a review.** A pin whose code changed or is gone does not replace a
    decision. Only a `[supersedes]` line does.
 7. **Do not tie by guessing.** A line of the same note that no pointer ties to the

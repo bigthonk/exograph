@@ -10,6 +10,7 @@ writer's session had been served.
 
 Python 3.9 or later, standard library only.
 """
+import collections
 import datetime
 import json
 import os
@@ -37,7 +38,7 @@ ANCHOR = re.compile(r"code://\S*@[0-9a-f]{7,64}")
 # The tokens of contract 4.2 that are not a line's text, wherever they are on the line.
 TOKENS = (r"#(?:stated|inferred|hunch)\b", r"\(by:[^)]*\)", r"\(unsourced - owner fiat, [^)]*\)",
           r"src:\[\[[^\]]*\]\](?: @m\d+| @\d{4}(?:-\d\d){0,2}| p\.\d+)?")
-PLACE = re.compile(r"^(m[0-9]+) (.*)$")
+PLACE = re.compile(r"^(m[0-9]{1,9}) (.*)$")
 
 
 class Stop(Exception):
@@ -120,6 +121,24 @@ def key_of(loc):
     return loc["vault"], loc["note"], loc["line_id"]
 
 
+def backed(entry):
+    """Whether a line has what `note_append` asks of one: a source that is there, a pin, or
+    the mark of what its owner said directly."""
+    return bool(entry["unsourced"] or entry["pins"] or any(c["resolved"] for c in entry["cites"]))
+
+
+def was_cut(thing):
+    """Whether any object of an answer says it was shortened to the byte cap."""
+    if isinstance(thing, dict):
+        return thing.get("cut") is True or any(was_cut(v) for v in thing.values())
+    return isinstance(thing, list) and any(was_cut(v) for v in thing)
+
+
+def served(loc):
+    """A location and, for a note, which revision of it."""
+    return where(loc), loc.get("checksum")
+
+
 def at_line(loc):
     """The line an edge starts at. Identical lines share an id and not a place."""
     return loc["lines"][0] if "lines" in loc else loc["line_id"]
@@ -174,27 +193,47 @@ class Memory:
             return None
         if not ok:
             raise Stop("read: %s" % body["error"]["message"])
-        if body.get("cut"):
-            raise Stop("read: the text came shortened")
         return body
 
     def _whole(self, **args):
-        """A whole note: its location, its text by line and its typed lines."""
-        body = self._read(verbosity="detailed", **args)
-        if body is None:
-            return None
-        loc, text, typed = body["loc"], body["text"].splitlines(), list(body.get("lines") or [])
-        while body["truncated"]:
-            body = self._read(vault=loc["vault"], note=loc["note"], verbosity="detailed", lines=body["next"])
-            if body is None or body["loc"]["checksum"] != loc["checksum"]:
+        """A whole note: its location, its text by line and its typed lines.
+
+        A page comes whole or `truncated`, with the span that is `next`. An answer over
+        the byte cap comes `cut` instead (contract 3.2): its span is then asked for again
+        in two halves, down to one line."""
+        loc, text, typed, todo = None, [], [], [None]
+        while todo:
+            span = todo.pop(0)
+            body = self._read(verbosity="detailed", **(args if loc is None else {
+                "vault": loc["vault"], "note": loc["note"], "lines": span}))
+            if body is None and loc is None:
+                return None
+            if body is None or loc is not None and body["loc"]["checksum"] != loc["checksum"]:
                 raise Stop("%s changed while it was read" % loc["note"])
+            loc = loc or body["loc"]
+            later = [body["next"]] if body["truncated"] else []
+            if was_cut(body):
+                first, last = body["loc"]["lines"]
+                if first >= last:
+                    raise Stop("line %d of %s is too long to be served whole" % (first, loc["note"]))
+                middle = (first + last) // 2
+                todo[:0] = [[first, middle], [middle + 1, last]] + later
+                continue
             text, typed = text + body["text"].splitlines(), typed + list(body.get("lines") or [])
+            todo[:0] = later
         return loc, text, typed
 
     def _edges(self, vault, path, kind, direction):
         out, args = [], {"vault": vault, "note": path, "kind": [kind], "direction": direction, "limit": 200}
         while True:
-            body = self.client.must("links", **args)
+            ok, body = self.client.call("links", **args)
+            if not ok:
+                raise Stop("links: %s" % body["error"]["message"])
+            if was_cut(body):       # over the byte cap: the same page again, with fewer edges on it
+                if args["limit"] == 1:
+                    raise Stop("links: one edge of %s is too long to be served whole" % path)
+                args["limit"] //= 2
+                continue
             out += body.get("edges") or []
             if not body.get("more"):
                 return out
@@ -240,7 +279,7 @@ class Memory:
             if "line_id" not in a:
                 continue
             if edge.get("name") == "src" and (a["vault"], a["note"]) == here:
-                note["cited"].setdefault(at_line(a), set()).add(where(b))
+                note["cited"].setdefault(at_line(a), set()).add(served(b))
             if "line_id" not in b:
                 continue
             note["named"].setdefault(key_of(a), set()).add(key_of(b))
@@ -252,10 +291,10 @@ class Memory:
                 note["ties"].setdefault(key_of(b), set()).add(key_of(a))
         for edge in self._edges(loc["vault"], loc["note"], "anchor", "out"):
             if "line_id" in edge["from"]:      # a pin is evidence the line gives, like a source
-                note["cited"].setdefault(at_line(edge["from"]), set()).add(where(edge["to"]))
+                note["cited"].setdefault(at_line(edge["from"]), set()).add(served(edge["to"]))
         for edge in self._edges(loc["vault"], loc["note"], "evidence", "out"):
             if "line_id" in edge["from"]:
-                note["context"].setdefault(at_line(edge["from"]), set()).add(where(edge["to"]))
+                note["context"].setdefault(at_line(edge["from"]), set()).add(served(edge["to"]))
         return note
 
     def line(self, key):
@@ -289,7 +328,7 @@ class Memory:
         ahead = bool(start) and self.today[:len(start)] < start
         over = bool(end) and not self.today[:len(end)] < end
         if line["replaced_by"]:
-            return None if over or ahead else "still in effect until %s, when the line that replaces it starts" % (end or "?")
+            return None if over or ahead else "replaced, and still in effect until %s" % (end or "a day not given")
         if ahead:
             return "not in effect before %s" % start
         return "ended %s, and no line replaces it" % end if over else None
@@ -348,17 +387,32 @@ class Memory:
         # What the server logged as served to the writer's session before this line (5.2),
         # without what the line cites: having been shown a note is not citing it.
         def context(l):     # by the line's place; by its id from a server that gives an edge no place
-            return sorted(set().union(*(note["context"].get(k, set()) for k in (l["line"], l["line_id"])))
-                          - set().union(*(note["cited"].get(k, set()) for k in (l["line"], l["line_id"]))))
+            cited = set().union(*(note["cited"].get(k, set()) for k in (l["line"], l["line_id"])))
+            left = set().union(*(note["context"].get(k, set()) for k in (l["line"], l["line_id"]))) - cited
+            # A note is one revision of it (5.2): another revision of a note the line cites
+            # was still only served, and two revisions served are two things.
+            many = collections.Counter(name for name, _ in left) + collections.Counter({name for name, _ in cited})
+            return sorted(name if many[name] == 1 else "%s at revision %s" % (name, (revision or "unknown")[7:19])
+                          for name, revision in left)
         out["context"] = context(line)
         out["copies"] = [{"line": c["line"], "context": context(c)} for c in line["copies"]]
         if reasons:
             given = [self.part(self.chain(l), claimed, reasons=False)
                      for l in self.tied(line) if l["category"] == "reason" and self.points_at(l, line)]
-            # A reason is one that is stated. Anything else about a motive is a guess, and
-            # stays one however it is worded.
-            out["reasons"] = [p for p in given if p["now"] and all(e["label"] == "stated" for e in p["now"])]
-            out["guesses"] = [p for p in given if p not in out["reasons"]]
+            # A reason is one that is stated, and has something behind it. Anything else
+            # about a motive is a guess, and stays one however it is worded. A stated line
+            # with nothing behind it (a defect the index keeps, 4.2) is shown as that. Each
+            # latest version is taken for what it is itself.
+            out["reasons"], out["guesses"], out["unbacked"] = [], [], []
+            for part in given:
+                stated = [e for e in part["now"] if e["label"] == "stated" and backed(e)]
+                bare = [e for e in part["now"] if e["label"] == "stated" and not backed(e)]
+                other = [e for e in part["now"] if e["label"] != "stated"]
+                history = part["was"]       # shown once, with the first kind the part has
+                for name, now in (("reasons", stated), ("guesses", other), ("unbacked", bare)):
+                    if now or name == "guesses" and not part["now"]:
+                        out[name].append({"now": now, "was": history})
+                        history = []
         return out
 
     def part(self, versions, claimed, reasons=True):
@@ -440,7 +494,7 @@ def entries_of(rec):
     def of(part):
         for entry in part["now"] + part["was"]:
             yield entry
-            for name in ("reasons", "guesses"):
+            for name in ("reasons", "guesses", "unbacked"):
                 for inner in entry.get(name) or []:
                     yield from of(inner)
     yield from of(rec["decision"])
@@ -451,10 +505,13 @@ def entries_of(rec):
 
 def holding(found, query):
     """The records of a note whose lines, together, hold every word asked for: counted
-    from 1. Whole words, whatever their case."""
-    asked = set(re.findall(r"\w+", query.casefold()))
+    from 1. Words are what whitespace separates, as in the server's search (3.1), and are
+    compared whole, whatever their case and the punctuation around them."""
+    def words(text):
+        return {form for word in text.casefold().split() for form in (word, word.strip(".,;:!?\"'()"))}
+    asked = [word for word in query.casefold().split()]
     return [n for n, rec in enumerate(found["records"], 1)
-            if asked <= set(re.findall(r"\w+", " ".join(e["words"] for e in entries_of(rec)).casefold()))]
+            if asked and all(word in words(" ".join(e["words"] for e in entries_of(rec))) for word in asked)]
 
 
 # ---- a record without what changes from day to day
@@ -473,14 +530,15 @@ def brief(entry):
         out["copies"] = [c["context"] for c in entry["copies"]]
     if entry["cites"]:
         out["cites"] = ["%s%s%s" % (c["target"], " %s" % c["at"] if c.get("at") else "",
-                                    ": %s" % c["says"] if c.get("says") else "") for c in entry["cites"]]
+                                    ": %s" % c["says"] if c.get("says") else "" if c["resolved"] else ": NO SUCH SOURCE")
+                        for c in entry["cites"]]
     if entry["unsourced"]:
         out["unsourced"] = entry["unsourced"]
     if entry["pins"]:
         out["pins"] = ["%s %s" % (p["drift"], p["anchor"]) for p in entry["pins"]]
     if entry["context"]:
         out["context"] = entry["context"]
-    for name in ("reasons", "guesses"):
+    for name in ("reasons", "guesses", "unbacked"):
         if entry.get(name):
             out[name] = [outline_part(p) for p in entry[name]]
     return out
@@ -611,10 +669,13 @@ def _part(name, part, motive=None):
                 out.append("  %-8s%s" % ("reason", motive))
             for guess in entry["guesses"]:
                 out += ["  " + l for l in _part("a guess, not the reason", guess)]
+            for bare in entry["unbacked"]:
+                out += ["  " + l for l in _part("stated with nothing behind it, so not taken as the reason", bare)]
     for entry in part["was"]:
         out += ["  " + l for l in _lines("before", entry, ", held until %s" % entry["valid"].get("to", "?"))]
         for name, parts in (("reason", entry.get("reasons") or []),
-                            ("a guess, not the reason", entry.get("guesses") or [])):
+                            ("a guess, not the reason", entry.get("guesses") or []),
+                            ("stated with nothing behind it, so not taken as the reason", entry.get("unbacked") or [])):
             for inner in parts:
                 out += ["    " + l for l in _part(name, inner)]
     return out

@@ -8,9 +8,9 @@ Three temporary roots, removed at the end; no model, no network, no client setti
 
 1. The scenario (scenario.json). The first assistant previews its draft, which writes
    nothing, is refused each draft of expected.json that leans on something unsupported,
-   asks for the reason, and writes. The second assistant, another identity in another
-   process, finds the record, reads it, gets it back as a draft, changes the decision and
-   writes that as a correction. A third session reads the result, and reads it again
+   asks for the reason, and writes. The second assistant, another identity with a server
+   process of its own, finds the record, reads it, gets it back as a draft, changes the
+   decision and writes that as a correction. A third session reads the result, and reads it again
    after the index is deleted and rebuilt.
 2. The case of the handoff evaluation of issue #379 (eval/handoff/case.json), written
    the way that evaluation writes it and read as it is.
@@ -21,8 +21,11 @@ scenario: the note's file, line by line, with each pointer worked out from the f
 the hash of contract 4.4; each record; each refusal and its correction. Exits 1 if
 anything differs. A part that cannot go on is a difference, and the other parts still run.
 
-The assistants are SIMULATED: fixed steps, no model. This shows what the convention and
-the server do with those steps, not how well a model follows CONVENTION.md.
+The assistants are SIMULATED: fixed steps of this one Python process, no model. Each has
+its own server process and identity, and nothing else apart. This shows what the
+convention and the server do with those steps, not how well a model follows CONVENTION.md.
+Records are read as of the scenario's "today", so the answer key does not depend on the
+clock.
 
 Python 3.9 or later and git 2.29 or later; standard library only.
 """
@@ -140,11 +143,17 @@ def seed(binary, root, scenario):
     sync(binary, root)
 
 
-def not_the_scenario(root, scenario=None):
-    """None for a root that is the invented scenario: its mark, its config and its
-    sources, byte for byte, and no other source. Else what is not. The mark alone proves
-    nothing: anyone can put a file of that name in a root of their own."""
-    want = seeded(scenario or load("scenario.json"))
+def not_the_scenario(root, a_draft=None, scenario=None):
+    """None when a write of this draft to this root can only reach the invented scenario.
+    Else what stands in the way.
+
+    That is: the root holds the scenario's mark, its config and its sources, byte for
+    byte; under vaults/ it holds nothing else but the one note the scenario writes; and
+    the draft is for that note. This says what is in the root, not who put it there: the
+    same files copied by hand pass, and they are the same invented people and sources."""
+    scenario = scenario or load("scenario.json")
+    want, target = seeded(scenario), scenario["first"]["draft"]
+    note = os.path.join("vaults", target["vault"], target["note"])
     for path, text in want.items():
         try:
             with open(os.path.join(root, path), newline="") as f:
@@ -153,11 +162,14 @@ def not_the_scenario(root, scenario=None):
             same = False
         if not same:
             return "its %s is not the scenario's" % path
-    for folder, _, files in os.walk(os.path.join(root, "vaults")):
+    for folder, dirs, files in os.walk(os.path.join(root, "vaults")):
+        dirs[:] = [d for d in dirs if not d.startswith(".")]    # the server's own records of authors
         for name in files:
             path = os.path.relpath(os.path.join(folder, name), root)
-            if "sources" in path.split(os.sep) and path not in want:
-                return "%s is not a source of the scenario" % path
+            if path not in want and path != note:
+                return "%s is not part of the scenario" % path
+    if a_draft is not None and (a_draft.get("vault"), a_draft.get("note")) != (target["vault"], target["note"]):
+        return "the draft is not for the scenario's note, %s %s" % (target["vault"], target["note"])
     return None
 
 
@@ -189,11 +201,16 @@ def filled(text, ids):
 
 
 def shown(label, text, has=(), lacks=()):
-    """What a person is shown is checked too, not only what the code holds: each line of
-    `has` must be a line of the text, and nothing of `lacks` may be in it."""
-    lines = [" ".join(l.split()) for l in text.splitlines()]
-    return (["%s, as shown: no line %r" % (label, l) for l in has if l not in lines]
-            + ["%s, as shown: it says %r" % (label, l) for l in lacks if any(l in line for line in lines)])
+    """What a person is shown is checked too, not only what the code holds: the lines of
+    `has` must be lines of the text, in that order, and nothing of `lacks` may be in it.
+    The order is what says which line a reason is shown under."""
+    lines, out, at = [" ".join(l.split()) for l in text.splitlines()], [], 0
+    for line in has:
+        if line in lines[at:]:
+            at = lines.index(line, at) + 1
+        else:
+            out.append("%s, as shown: no line %r%s" % (label, line, " after the lines before it" if line in lines else ""))
+    return out + ["%s, as shown: it says %r" % (label, l) for l in lacks if any(l in line for line in lines)]
 
 
 def planned(templates, ids):
@@ -268,8 +285,9 @@ def juniper(binary, root, scenario, expected, show, found_out, problems):
         checked = draft.check(client, first["draft"])
         text = draft.render(checked, record.Memory(client))
         show(text)
-    problems += shown("first preview", text, planned(want["file"]["first"][:-1], {}) + want["shown"]["first preview"],
+    problems += shown("first preview", text, planned(want["file"]["first"][:-1], {}),
                       [want["file"]["first"][-1][1].split(" [[")[0]])
+    problems += shown("first preview", text, want["shown"]["first preview"])
     problems += differ("first preview, problems", checked["problems"], [])
     problems += differ("first preview, unknown", checked["missing"], first["unknown_before_asking"])
     problems += differ("the files after a preview", on_disk(root), sources)
@@ -298,10 +316,11 @@ def juniper(binary, root, scenario, expected, show, found_out, problems):
         places, near = record.find(client, second["find"])
         problems += differ("found by the second assistant", (places, near),
                            ([[first["draft"]["vault"], first["draft"]["note"]]], False))
-        found = record.read_note(client, *places[0]) if places else None
+        found = record.read_note(client, *places[0], today=scenario["today"]) if places else None
         if found is None:
             return
         problems += differ("the records with the second assistant's words", record.holding(found, second["find"]), [1])
+        problems += differ("words with a hyphen are one word", record.holding(found, second["find_other"]), [])
         show(record.render(found))
         problems += shown("the record as the second assistant reads it", record.render(found), **want["shown"]["written"])
         found_out["written"] = record.outline(found)
@@ -317,7 +336,7 @@ def juniper(binary, root, scenario, expected, show, found_out, problems):
         checked = draft.check(client, edited)
         show("\n== It changes the decision in that draft, and previews ==\n")
         show(draft.render(checked, record.Memory(client)))
-        problems += shown("second preview", draft.render(checked),
+        problems += shown("second preview", draft.render(checked, record.Memory(client)),
                           planned(want["file"]["correction"], ids) + want["shown"]["second preview"])
     problems += differ("second preview, problems", checked["problems"], [])
     problems += differ("second preview, unknown", checked["missing"], second["unknown"])
@@ -338,7 +357,7 @@ def juniper(binary, root, scenario, expected, show, found_out, problems):
         places, near = record.find(client, third["find"])
         problems += differ("found by the later session", (places, near),
                            ([[first["draft"]["vault"], first["draft"]["note"]]], False))
-        before = record.read_note(client, first["draft"]["vault"], first["draft"]["note"])
+        before = record.read_note(client, first["draft"]["vault"], first["draft"]["note"], today=scenario["today"])
         # Words no record holds together: the server answers with what is nearest, and says so.
         problems += differ("words that no decision record holds", (
             record.find(client, third["find_nothing"]), record.holding(before, third["find_nothing"])),
@@ -357,7 +376,7 @@ def juniper(binary, root, scenario, expected, show, found_out, problems):
     shutil.rmtree(index)
     sync(binary, root)
     with session(binary, root, second) as client:
-        after = record.read_note(client, first["draft"]["vault"], first["draft"]["note"])
+        after = record.read_note(client, first["draft"]["vault"], first["draft"]["note"], today=scenario["today"])
     problems += differ("the record after the index was deleted and rebuilt", after, before)
     files = on_disk(root)
     problems += differ("the sources at the end", {p: files.get(p) for p in sources}, sources)
@@ -400,7 +419,7 @@ def handoff(binary, root, scenario, expected, show, found_out, problems):
                 ids.update({l["key"]: w["line_id"] for l, w in zip(write["lines"], done["written"])})
     who = {"chain": case["reader"]["for"] + [case["reader"]["as"]], "client": ["decision-record-example", "1"]}
     with session(binary, root, who) as client:
-        found = record.read_note(client, case["vault"], expected["handoff"]["note"])
+        found = record.read_note(client, case["vault"], expected["handoff"]["note"], today=scenario["today"])
         show(record.render(found))
     found_out["handoff"] = record.outline(found)
     # A search finds the note, not the record: which record has the words is worked out here.
@@ -431,7 +450,7 @@ def retries(binary, root, scenario, expected, show, found_out, problems):
     reader = {"chain": ["person:ines"], "client": ["decision-record-example", "1"]}
     writer = {"chain": ["person:theo"], "client": ["decision-record-example", "1"]}
     with session(binary, root, reader) as client:
-        found = record.read_note(client, want["vault"], want["note"])
+        found = record.read_note(client, want["vault"], want["note"], today=scenario["today"])
         show(record.render(found))
     found_out["retries"] = record.outline(found)
     problems += differ("the pinned decision of #398", found_out["retries"], want["record"])
@@ -439,7 +458,7 @@ def retries(binary, root, scenario, expected, show, found_out, problems):
 
     show("\n== Theo corrects it by editing the record ==\n")
     with session(binary, root, writer, may_write=True) as client:
-        edited = record.as_draft(record.read_note(client, want["vault"], want["note"]))
+        edited = record.as_draft(record.read_note(client, want["vault"], want["note"], today=scenario["today"]))
         edited["decision"].update(want["edit"])
         checked = draft.check(client, edited)
         show(draft.render(checked, record.Memory(client)))
@@ -447,7 +466,7 @@ def retries(binary, root, scenario, expected, show, found_out, problems):
         problems += refusals(binary, root, writer, {"edited": edited}, want["refused"], {}, show)
         draft.write(client, checked)
     with session(binary, root, reader) as client:
-        found = record.read_note(client, want["vault"], want["note"])
+        found = record.read_note(client, want["vault"], want["note"], today=scenario["today"])
         show("")
         show(record.render(found))
     found_out["retries_corrected"] = record.outline(found)

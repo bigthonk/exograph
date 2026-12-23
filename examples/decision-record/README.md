@@ -47,7 +47,7 @@ treats `supersedes` as it always has, and the others as words.
    message each one cites, and says that no reason is recorded for the decision, or for
    turning down Wednesday. Nothing is written: the session that previews cannot send
    `note_append`, and the files are compared before and after.
-2. **Eighteen spoiled drafts are refused**, each for one thing, with what to do instead.
+2. **Twenty-one spoiled drafts are refused**, each for one thing, with what to do instead.
 3. **Alice gives the reason for the decision**, as input of her own, and the assistant
    writes nine lines. She says nothing about Wednesday, so that stays unknown. The
    assistant's own idea about Wednesday goes in as a hunch.
@@ -56,7 +56,7 @@ treats `supersedes` as it always has, and the others as words.
    only the words to search for. It reads the record back, and gets it as a draft that
    says what the first draft said.
 5. **Alice changes her mind, and Bob's assistant edits the record.** It changes the
-   decision's words in that draft. The preview plans one `[supersedes]` line. Six more
+   decision's words in that draft. The preview plans one `[supersedes]` line. Nine more
    spoiled drafts are refused.
 6. **A later session reads the latest record**: Friday, replacing Thursday. Thursday's
    reason stays with Thursday. Friday's is not recorded. Three drafts are refused now:
@@ -88,13 +88,13 @@ from the scenario and not from a run.
 | A decision goes through a second agent and a later correction | Steps 4 to 6. The note's file is compared line by line, each pointer with the id that `run.py` works out from the file by the hash of contract 4.4. The draft the second assistant gets back must say what the first one put in |
 | Unstated motives stay unknown | The reason for Wednesday is never written, and reads as not recorded. The hunch about it reads as a guess. After the correction the new decision has no reason, and Thursday's is not offered as its reason. A reason made up and hung on a true quote, a summary in the assistant's words, and the old reason put under the new decision are refused |
 | Source evidence stays apart from session context | The first assistant's session also read a note about another project, and the calendar its hunch cites. Each line reports what it cites, with the words at that place, and separately what else the session had been served. The draft handed on cites only the former |
-| Unsupported references are refused, with a correction | Thirty-one spoiled drafts: a misspelt source, a message the source does not have, words that are at another message or nowhere, a source of another vault, a derived note offered as a source, a line that is not in the note or was replaced since, a pin to a commit the mirror does not have or to part of a commit id, and so on. Each is refused for that alone, and the correction names what is there |
+| Unsupported references are refused, with a correction | Thirty-seven spoiled drafts: a misspelt source, a message the source does not have, words that are at another message or nowhere, a source of another vault, a derived note offered as a source, a line that is not in the note or was replaced since, a pin to a commit the mirror does not have or to part of a commit id, and so on. Each is refused for that alone, and the correction names what is there |
 | No new required category or indexing model | Nothing in `src/`, `rattle/` or `docs/contract/` changes. The two earlier memories read without being rewritten |
 
 The text a person is shown is checked as well as what the code holds: each preview must
 show the lines of the answer key, and the record as printed must say which message a line
 cites, what was only served to the session, which reason is not recorded and which line
-is a guess.
+is a guess, in the order that puts each under the line it belongs to.
 
 `run_test.py` then turns the rules off one at a time, in the reader, in the check or in
 what is printed, and the run must fail on what the rule protects: a guess taken or shown
@@ -117,6 +117,8 @@ python3 examples/decision-record/decision_record.py draft --root ~/exograph --as
 message it cites, what replaced what, and the lines and pointers tied to nothing.
 `--draft` prints one record as JSON to edit. `draft` checks a draft against the memory and
 prints the lines it would add, or what it refuses and why. Neither writes.
+
+`--json` prints one JSON document, whatever was found.
 
 `--find` asks the server's `search` for `[decision]` lines. That search finds a note whose
 lines hold the words between them, and when nothing holds them all it answers with what
@@ -150,18 +152,21 @@ and may have a `quote`, the words to look for at the place cited:
   "sources": [{"title": ..., "at": "m4"}]}]`. Its text must be at the message cited,
   whatever the case and spacing. A summary in the assistant's words is refused as a
   reason: it goes under `guesses`. A reason that no source gives is not taken from the
-  draft at all. The user passes it: `--reason decision="Thursday is the first day the
+  draft at all. Words are matched whole and in a row. The user passes it: `--reason decision="Thursday is the first day the
   support lead is back" --said "call with Alice, 2026-12-02"`. With neither, the preview
   says that no reason is recorded, and that is what a reader is told later.
 - **A reason stays with its line.** A reason is the reason of the line it points at. Change
   a decision's words and its reason stays with the old line. Change both, and the new
   words of the reason are written as the new line's reason. A draft that puts an old
   reason under another line is refused.
-- **`--write` is for the scenario only.** It sends the lines, on a root that `run.py
-  --seed <new folder>` made: one that holds the scenario's mark, its `exograph.toml` and
-  its sources, byte for byte, and no other source. On any other root it is refused and
-  the preview still prints. Writing to a root of your own waits for a review of the
-  convention (issue #413).
+- **`--write` is for the scenario only.** It sends the lines when they can reach nothing
+  but the invented scenario: the root holds the scenario's mark, its `exograph.toml` and
+  its sources, byte for byte, as `run.py --seed <new folder>` makes them; under `vaults/`
+  it holds nothing else but the one note the scenario writes; and the draft is for that
+  note. Anywhere else it is refused and the preview still prints. The check is on what
+  the root holds, not on who put it there: the same files copied by hand pass, and they
+  are the same invented people and sources. Writing to a root of your own waits for a
+  review of the convention (issue #413).
 
 ## What the server checks, and what only this example does
 
@@ -174,6 +179,7 @@ and may have a `quote`, the words to look for at the place cited:
 | A line that was replaced since the draft was made | the preview only |
 | A reason that is nobody's stated words; a guess labelled `stated`; a reason put under a line it does not point at | the preview only. The server takes any label and any pointer |
 | An anchor that does not resolve, or names part of a commit id | the preview only, by asking `read` |
+| Text of more than 2,000 characters with its pointers, a line of more than 65,536 bytes, a label, stamp, citation or closing date in the text | the server, and the preview before it |
 
 **One thing for the review to decide.** A reason the user states directly is written with
 the unsourced marker, `(unsourced - owner fiat, <where>)`. The contract words that marker
@@ -211,6 +217,13 @@ reason needs another home: the user's words filed under `sources/`, and cited.
 - **The same line twice.** Identical lines share an id, and a pointer names each of them.
   A record shows the first and says where the others are, each with what its own
   writer's session was served.
+- **A line that is in the note already is not checked again.** A draft that leaves a line
+  as it is plans nothing for it. If a source it cites is gone, or a pin cannot be
+  compared here, the preview says so under the lines it plans, and the reader marks the
+  citation. Neither refuses the rest of the draft.
+- **A stated reason needs something behind it to be read as the reason.** A `[reason]`
+  line written by hand that says `stated` and has no source, no pin and no mark of
+  direct input is shown as that, and the reason reads as not recorded.
 - **The preview knows the plain rules of the write, not all of them.** It checks the
   lengths, the places and the note's path as the contract states them. The server's
   look-alike rules for `sources`, and a title that a YAML reader would take differently,
