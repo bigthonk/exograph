@@ -28,7 +28,7 @@ import { AtlasFilters, FilterSummary } from './AtlasFilters';
 import { AtlasToolbar } from './AtlasToolbar';
 import { AtlasTree } from './AtlasTree';
 import { ZOOM_STEP } from './camera';
-import { MEMORY_CAP, sourceFor, useAtlasStore } from './data';
+import { MEMORY_CAP, sourceFor, useAtlasStore, type VaultState } from './data';
 import { asOfDay } from './day';
 import { DecisionFocus } from './DecisionFocus';
 import { noteKey } from './layout';
@@ -61,6 +61,15 @@ import { atlasSearch, inspectorHref, readAtlasLocation, type AtlasLocation } fro
 
 /** The most lines one `read` gives (its schema's `max_lines` maximum). */
 const READ_MAX_LINES = 2000;
+
+function linkedNoteMessage(vault: VaultState, path: string): string {
+  if (vault.sources.some((source) => source.path === path)) return 'This link points to a source.';
+  const message = 'The linked note is not on this map.';
+  if (vault.partial)
+    return `${message} Atlas loads up to ${MEMORY_CAP.toLocaleString()} notes at a time.`;
+  if (vault.folder) return `${message} Only one folder of this vault is loaded.`;
+  return message;
+}
 
 /** Keeps a box as tall as the window allows below its top, less the view's padding. */
 function useFillHeight(hidden: boolean) {
@@ -752,13 +761,22 @@ function LiveAtlas({ restored }: { restored: Restored | null }) {
   const focusedState = focusedVault ? snapshot.vaults.get(focusedVault) : undefined;
   // The map places notes only once the listing settles. A missing disc says
   // nothing about whether the Inspector can still read the linked note.
-  const offMap =
-    loc.note !== null &&
+  const linkedPath = loc.note;
+  const missing =
+    linkedPath !== null &&
     !selected &&
     focusedState?.status === 'ready' &&
     !focusedState.refreshing &&
     snapshot.pendingAsOf === undefined &&
     loc.asOf === asOf;
+  // Focus can refill a partial vault or start a folder listing. Give those
+  // effects a chance to run before filling the live region for this address.
+  const [announceAt, setAnnounceAt] = useState<AtlasLocation | null>(null);
+  useEffect(() => {
+    if (!missing) return;
+    const frame = requestAnimationFrame(() => setAnnounceAt(loc));
+    return () => cancelAnimationFrame(frame);
+  }, [missing, loc]);
   // Every folder of the focused vault, with its count, even past the memory cap (the
   // server's folder_index); else the folders of the notes held.
   const folders = useMemo(
@@ -1027,20 +1045,19 @@ function LiveAtlas({ restored }: { restored: Restored | null }) {
         className="flex min-h-[420px] flex-col overflow-hidden rounded-lg border border-line bg-surface shadow-sm"
       >
         <AsOfBanner asOf={asOf} resolved={resolved} />
-        {offMap ? (
-          <p role="status" className="bg-warning-soft px-4 py-2 text-sm text-fg">
-            The linked note is not on this map.{' '}
-            {focusedState.partial
-              ? `Atlas loads up to ${MEMORY_CAP.toLocaleString()} notes at a time. `
-              : null}
-            <Link
-              className="font-medium underline underline-offset-2"
-              to={`/inspect?${selectionAfter('', location.search, true)}`}
-            >
-              Open in Inspector
-            </Link>
-          </p>
-        ) : null}
+        <div role="status" aria-label="Linked note">
+          {missing && announceAt === loc ? (
+            <p className="bg-warning-soft px-4 py-2 text-sm text-fg">
+              {linkedNoteMessage(focusedState, linkedPath)}{' '}
+              <Link
+                className="font-medium underline underline-offset-2"
+                to={`/inspect?${selectionAfter('', location.search, true)}`}
+              >
+                Open in Inspector
+              </Link>
+            </p>
+          ) : null}
+        </div>
         {restored?.missing && openedAt === location.key && !dismissed ? (
           <div className="flex items-center justify-between gap-2 bg-warning-soft px-4 py-2 text-sm">
             <p role="status">

@@ -141,6 +141,20 @@ beforeEach(() => {
 });
 
 describe('a selected note beside the atlas', () => {
+  it('offers Inspector without blaming the cap when a complete vault lacks the note', async () => {
+    const router = renderApp(graphClient({ world }), '/atlas?vault=eng&note=gone.md');
+    const status = await screen.findByRole('status', { name: 'Linked note' });
+    const link = await within(status).findByRole('link', { name: 'Open in Inspector' });
+    expect(link).toHaveAttribute('href', '/inspect?vault=eng&note=gone.md');
+    expect(status).toHaveTextContent('The linked note is not on this map.');
+    expect(status).not.toHaveTextContent('loads up to');
+
+    const source = must(eng?.sources[0]);
+    await act(() => router.navigate(`/atlas?vault=eng&note=${encodeURIComponent(source.path)}`));
+    expect(await within(status).findByText(/This link points to a source/)).toBeVisible();
+    expect(status).not.toHaveTextContent('not on this map');
+  });
+
   it('shows the replacement in this note with its source, then returns to the map in one click', async () => {
     const user = userEvent.setup();
     const client = withTools(graphClient({ world }));
@@ -712,21 +726,24 @@ describe('a vault past the 2,000-note cap', () => {
     });
     const router = renderApp(client, `/atlas?${selection.toString()}&compare=open`);
     await waitFor(() => expect(release).toBeDefined());
-    expect(screen.queryByText(/The linked note is not on this map/)).toBeNull();
+    const status = screen.getByRole('status', { name: 'Linked note' });
+    expect(status).toBeEmptyDOMElement();
     act(() => release?.());
 
-    const notice = await screen.findByText(/The linked note is not on this map/);
-    expect(notice).toBeVisible();
-    expect(notice).toHaveTextContent(`Atlas loads up to ${MEMORY_CAP.toLocaleString()} notes`);
-    expect(within(notice).getByRole('link', { name: 'Open in Inspector' })).toHaveAttribute(
-      'href',
-      `/inspect?${selection.toString()}`,
+    const link = await within(status).findByRole('link', { name: 'Open in Inspector' });
+    expect(link).toBeVisible();
+    expect(link).toHaveAttribute('href', `/inspect?${selection.toString()}`);
+    expect(status).toHaveTextContent('The linked note is not on this map.');
+    expect(status).toHaveTextContent(`Atlas loads up to ${MEMORY_CAP.toLocaleString()} notes`);
+    expect(status.closest('[data-atlas-held]')).toHaveAttribute(
+      'data-atlas-held',
+      String(MEMORY_CAP),
     );
 
     selection.set('note', inside.path);
     await act(() => router.navigate(`/atlas?${selection.toString()}`));
     expect(await screen.findByRole('heading', { name: inside.title })).toBeVisible();
-    expect(notice).not.toBeInTheDocument();
+    expect(status).toBeEmptyDOMElement();
   });
 
   it('names every folder, with its count, and loads one the cap kept out', async () => {
