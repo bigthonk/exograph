@@ -840,6 +840,12 @@ fn compare_stdio_trace(
     let rest = get(&format!("/api/trace?before={older}"));
     contract.assert_valid("TracePage", &rest, "older page");
     assert_eq!(page["newest"], rest["newest"]);
+    let newest = page["newest"].as_str().expect("newest cursor");
+    let (epoch, seq) = newest.split_once('-').expect("epoch and sequence");
+    assert_eq!(epoch.len(), 16);
+    assert!(epoch.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    assert_eq!(seq.parse::<usize>().unwrap(), calls.len());
+    assert_eq!(page["events"][0]["seq"], calls.len());
     assert!(rest.get("older").is_none());
     let mut events = page["events"].as_array().unwrap().clone();
     assert_eq!(events.len(), 4);

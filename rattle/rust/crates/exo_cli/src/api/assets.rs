@@ -104,7 +104,7 @@ fn header_items<'a>(head: &'a Head, name: &'a str) -> impl Iterator<Item = &'a s
         .entries()
         .iter()
         .filter(move |(k, _)| k.eq_ignore_ascii_case(name))
-        .filter_map(|(_, v)| std::str::from_utf8(v).ok())
+        .filter_map(|(_, v)| exo_http::parse::ascii_text(v))
         .flat_map(|v| v.split(','))
         .map(str::trim)
 }

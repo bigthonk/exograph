@@ -122,9 +122,8 @@ has indexed it is not, and the tools crate answers `status` itself through the s
   }
   ```
 
-  `serve_http` calls `listen` once, before anything else; no other command does, so a
-  signal ends them on the spot. `HttpServer::run`
-  gives `wait` a thread; when it returns a name, the line `<name>: stopping` is logged
+  The HTTP launchers (`serve_http`, `serve --http` and `ui`) call `listen` once
+  before binding and give `wait` a thread. When it returns a name, the line `<name>: stopping` is logged
   and `Hosted::shutdown` runs (refuse new requests, wait up to 35 s for calls in flight,
   with a line that says so, end the accept loop), then `serve` returns and the exit code
   is 0. The program cargo builds has `exo_platform::StopSignals` here, and stops as the
@@ -200,7 +199,7 @@ into three crates, the first two without IO:
 
 ```
 parse_args(&[String], default_root) -> Result<Command, String>     USAGE     utf8_args
-Command::{Serve, ServeHttp, Sync, Call, CredentialIssue, CredentialRevoke, CredentialList, Init, Version, Help}
+Command::{Serve, ServeHttp, Ui, Sync, Call, CredentialIssue, CredentialRevoke, CredentialList, Init, Version, Help}
 Who { agent, as_, for_ }
 clients::{Client, Launch::{serve, shell_line, json_entry}, shell_quote, Env, find_on_path, stable_exe,
           Outcome, Runner, RunOutput, NoRunner, installed, register, command_args, command_outcome,
@@ -300,7 +299,8 @@ in Rattle's library. The tests also use `net::TcpStream` and `sync::mpsc`; the C
 `tests/reference.rs` use `process::Command`.
 
 Recursion: the three walks of `fit` recurse over a JSON value and stop at depth 128
-(`fit::MAX_DEPTH`); everything else is loops. No `unsafe` or `dyn`. Conditional compilation selects tests, embedded assets,
+(`fit::MAX_DEPTH`). The live activity recorder's `Found::walk` also descends through
+nested results with a depth bound. No `unsafe` or `dyn`. Conditional compilation selects tests, embedded assets,
 the Cargo browser adapter and unwind handling. Server threads share state with `Arc`.
 
 ## Workarounds for sibling crates

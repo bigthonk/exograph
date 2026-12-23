@@ -22,6 +22,7 @@ struct Entry<T: ToolSet> {
     id: Option<String>,
     used: Instant,
     active: usize,
+    serving: usize,
     writing: bool,
     closed: bool,
     tools: Arc<Mutex<SessionTools<T>>>,
@@ -35,6 +36,7 @@ impl<T: ToolSet> Entry<T> {
             id,
             used: Instant::now(),
             active: 0,
+            serving: 0,
             writing: false,
             closed: false,
             tools: Arc::new(Mutex::new(tools)),
@@ -44,6 +46,7 @@ impl<T: ToolSet> Entry<T> {
 
 pub(crate) struct Sessions<T: ToolSet> {
     entries: Mutex<Vec<Entry<T>>>,
+    advanced: std::sync::Condvar,
     readers: Slots,
     pub(crate) calls: Arc<CallSlots>,
 }
@@ -118,6 +121,8 @@ impl<T: ToolSet> Drop for Turn<'_, T> {
             .find(|e| Arc::ptr_eq(&e.tools, &self.tools))
         {
             entry.active -= 1;
+            entry.serving = entry.serving.wrapping_add(1);
+            self.sessions.advanced.notify_all();
             if entry.id.is_some() {
                 entry.used = Instant::now();
             }
@@ -140,6 +145,7 @@ impl<T: ToolSet> Sessions<T> {
     pub(crate) fn new() -> Self {
         Self {
             entries: Mutex::new(Vec::new()),
+            advanced: std::sync::Condvar::new(),
             readers: Slots::new(4),
             calls: Arc::new(CallSlots {
                 reads: Slots::new(28),
@@ -149,12 +155,12 @@ impl<T: ToolSet> Sessions<T> {
     }
 
     /// The index-wide read routes have a separate budget of four concurrent calls.
-    pub(super) fn read(&self, run: impl FnOnce() -> ToolResult) -> ToolResult {
+    pub(super) fn read(&self, route: &str, run: impl FnOnce() -> ToolResult) -> ToolResult {
         let _permit = self.readers.take();
         #[cfg(panic = "unwind")]
         {
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(run))
-                .unwrap_or_else(|_| Err(ToolError::internal("API read panicked")))
+                .unwrap_or_else(|_| Err(ToolError::internal(&format!("GET /api/{route} panicked"))))
         }
         #[cfg(not(panic = "unwind"))]
         run()
@@ -226,10 +232,15 @@ impl<T: ToolSet> Sessions<T> {
         owner: &str,
         id: Option<&str>,
         write: bool,
+        checked: Result<(), ToolError>,
         create: impl FnOnce() -> SessionTools<T>,
         call: impl FnOnce(&mut SessionTools<T>) -> ToolResult,
     ) -> Result<Value, (u16, ToolError)> {
-        let mut entries = self.sweep();
+        let mut entries = if id.is_some() {
+            self.sweep()
+        } else {
+            lock(&self.entries)
+        };
         let found = entries
             .iter()
             .position(|e| !e.closed && e.owner == owner && e.id.as_deref() == id);
@@ -267,6 +278,10 @@ impl<T: ToolSet> Sessions<T> {
                 ),
             ));
         }
+        // Session selection and an existing write reservation take precedence
+        // over UI write rules. Refused writes never occupy a place in the queue.
+        entry.used = Instant::now();
+        checked.map_err(|e| (super::status_of(&e.code), e))?;
         if entry.active > MAX_WAITING {
             return Err((
                 403,
@@ -276,14 +291,25 @@ impl<T: ToolSet> Sessions<T> {
             ));
         }
         entry.writing |= writing;
+        let ticket = entry.serving.wrapping_add(entry.active);
         entry.active += 1;
-        entry.used = Instant::now();
         let mut turn = Turn {
             sessions: self,
             tools: entry.tools.clone(),
             writing,
             retry: false,
         };
+        // A queued write must see evidence established by preceding reads.
+        // An active entry cannot be reaped, though its position may change.
+        while entries
+            .iter()
+            .any(|e| Arc::ptr_eq(&e.tools, &turn.tools) && e.serving != ticket)
+        {
+            entries = self
+                .advanced
+                .wait(entries)
+                .unwrap_or_else(|e| e.into_inner());
+        }
         drop(entries);
         let result = call(&mut lock(&turn.tools));
         turn.retry = result.is_err();
@@ -359,14 +385,75 @@ mod tests {
         let opened = sessions.open("one", "line", tools()).unwrap();
         let id = opened["session"].as_str().unwrap();
         lock(&sessions.entries)[0].used = Instant::now() - WRITE_IDLE;
+        sessions
+            .run("one", None, false, Ok(()), tools, |_| Ok(Value::Null))
+            .unwrap();
         sessions.close("one", id).unwrap();
         assert!(sessions.close("one", id).is_err());
     }
 
     #[test]
+    fn a_write_waits_for_evidence_but_a_refusal_does_not_wait() {
+        let sessions = Arc::new(Sessions::new());
+        let first = sessions.clone();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let read = seen.clone();
+        let (ready, started) = std::sync::mpsc::channel();
+        let (release, held) = std::sync::mpsc::channel();
+        let running = std::thread::spawn(move || {
+            first.run("one", None, false, Ok(()), tools, |_| {
+                ready.send(()).unwrap();
+                held.recv().unwrap();
+                Ok(Value::Null)
+            })
+        });
+        started.recv().unwrap();
+        let second = sessions.clone();
+        let evidence = std::thread::spawn(move || {
+            second.run("one", None, false, Ok(()), tools, |_| {
+                lock(&read).push(1);
+                Ok(Value::Null)
+            })
+        });
+        let until = Instant::now() + Duration::from_secs(5);
+        while lock(&sessions.entries)[0].active != 2 {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let invalid = Err(ToolError::invalid("provenance", "must be stated"));
+        assert_eq!(
+            sessions
+                .run("one", None, true, invalid, tools, |_| panic!(
+                    "invalid write"
+                ))
+                .unwrap_err()
+                .0,
+            400
+        );
+        let third = sessions.clone();
+        let write = seen.clone();
+        let writing = std::thread::spawn(move || {
+            third.run("one", None, true, Ok(()), tools, |_| {
+                lock(&write).push(2);
+                Ok(Value::Null)
+            })
+        });
+        while lock(&sessions.entries)[0].active != 3 {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        release.send(()).unwrap();
+        running.join().unwrap().unwrap();
+        evidence.join().unwrap().unwrap();
+        writing.join().unwrap().unwrap();
+        assert_eq!(*lock(&seen), vec![1, 2]);
+    }
+
+    #[test]
     fn browsing_evidence_expires_only_to_admit_another_credential() {
         let sessions = Sessions::new();
-        let browse = |name: &str| sessions.run(name, None, false, tools, |_| Ok(Value::Null));
+        let browse =
+            |name: &str| sessions.run(name, None, false, Ok(()), tools, |_| Ok(Value::Null));
         browse("one").unwrap();
         let original = lock(&sessions.entries)[0].tools.clone();
         lock(&sessions.entries)[0].used = Instant::now() - BROWSE_IDLE;
@@ -387,9 +474,9 @@ mod tests {
         let sessions = Sessions::new();
         let opened = sessions.open("one", "line", tools()).unwrap();
         let id = opened["session"].as_str().unwrap();
-        let write = || sessions.run("one", Some(id), true, tools, |_| Ok(Value::Null));
+        let write = || sessions.run("one", Some(id), true, Ok(()), tools, |_| Ok(Value::Null));
         assert!(sessions.close("other", id).is_err());
-        let refused = sessions.run("one", Some(id), true, tools, |_| {
+        let refused = sessions.run("one", Some(id), true, Ok(()), tools, |_| {
             assert_eq!(write().unwrap_err().0, 403);
             Err(ToolError::refused("try again"))
         });
@@ -399,7 +486,7 @@ mod tests {
         let other = sessions.open("one", "line", tools()).unwrap();
         let id = other["session"].as_str().unwrap();
         sessions
-            .run("one", Some(id), false, tools, |_| {
+            .run("one", Some(id), false, Ok(()), tools, |_| {
                 sessions.close("one", id)?;
                 assert_eq!(sessions.count("line"), (1, 1));
                 Ok(Value::Null)
@@ -412,13 +499,17 @@ mod tests {
     #[test]
     fn unwinding_releases_the_reader_and_closes_an_abandoned_write() {
         let sessions = Sessions::new();
-        let result = sessions.read(|| panic!("interrupted read"));
-        assert_eq!(result.unwrap_err().code, "internal");
+        let result = sessions.read("graph", || panic!("interrupted read"));
+        let error = result.unwrap_err();
+        assert_eq!(error.code, "internal");
+        assert_eq!(error.message, "internal: GET /api/graph panicked");
         assert_eq!(*lock(&sessions.readers.used), 0);
         let opened = sessions.open("one", "line", tools()).unwrap();
         let id = opened["session"].as_str().unwrap();
         let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _ = sessions.run("one", Some(id), true, tools, |_| panic!("abandoned"));
+            let _ = sessions.run("one", Some(id), true, Ok(()), tools, |_| {
+                panic!("abandoned")
+            });
         }));
         assert!(failed.is_err());
         assert_eq!(sessions.count("line"), (0, 0));

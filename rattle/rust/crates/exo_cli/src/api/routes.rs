@@ -71,10 +71,13 @@ pub(super) fn takes_body(head: &Head) -> bool {
     let name = head.path().strip_prefix("/api/").unwrap_or("");
     head.method == "POST"
         && is_json(head)
-        && (name == "session/new" || is_triage(name) || TOOL_NAMES.contains(&name))
+        && (name == "session/new"
+            || ((is_triage(name) || TOOL_NAMES.contains(&name))
+                && (head.headers.get("exograph-session").is_none()
+                    || head.header("exograph-session").is_some())))
 }
 
-fn arguments(bytes: &[u8]) -> ToolResult {
+pub(super) fn arguments(bytes: &[u8]) -> ToolResult {
     if bytes.iter().all(u8::is_ascii_whitespace) {
         return Ok(Value::Object(Map::new()));
     }
@@ -148,7 +151,13 @@ fn percent_decode(text: &str) -> Option<String> {
 }
 
 impl<S: ToolSource, L: Log> Inspector<S, L> {
-    pub(super) fn route(&self, access: Access, request: Request, config: Config) -> Reply<S> {
+    pub(super) fn route(
+        &self,
+        access: Access,
+        request: Request,
+        mut value: Value,
+        config: Config,
+    ) -> Reply<S> {
         let head = &request.head;
         let host = self.server.host();
         let path = head.path();
@@ -179,15 +188,14 @@ impl<S: ToolSource, L: Log> Inspector<S, L> {
                     ),
                 );
             }
-            match arguments(&request.body) {
-                Ok(Value::Object(map)) if map.is_empty() => {}
-                Ok(_) => {
+            match value {
+                Value::Object(map) if map.is_empty() => {}
+                _ => {
                     return error(
                         400,
                         ToolError::invalid("body", "a write session takes no arguments: send {}"),
                     );
                 }
-                Err(e) => return error(400, e),
             }
             return match self.server.open_write_session(&access.line, || {
                 host.api.open(&access.owner, &access.line, create())
@@ -245,7 +253,12 @@ impl<S: ToolSource, L: Log> Inspector<S, L> {
                     };
                 }
                 "trace" => return answer(events::trace(&host.root_dir, caller, token, &args)),
-                _ => return answer(host.api.read(|| run(&mut create(), name, &args, caller))),
+                _ => {
+                    return answer(
+                        host.api
+                            .read(name, || run(&mut create(), name, Ok(&args), caller)),
+                    );
+                }
             }
         }
         let triage = is_triage(name);
@@ -276,27 +289,28 @@ impl<S: ToolSource, L: Log> Inspector<S, L> {
         if id.is_none() && head.headers.get("exograph-session").is_some() {
             return error(404, session::missing());
         }
-        let value = match arguments(&request.body) {
-            Ok(value) => value,
-            Err(e) => return error(400, e),
-        };
         let write = name == "note_append" || (triage && name != "review/draft");
-        let result = host.api.run(&access.owner, id, write, create, |tools| {
-            if name == "note_append" {
-                session::check_writer(caller)?;
-            }
-            let Value::Object(mut args) = value else {
-                return Err(ToolError::invalid(
-                    "arguments",
-                    "tool arguments must be a JSON object",
-                ));
-            };
-            if name == "note_append" {
-                session::ui_write(&mut args)?;
-            }
-            tools.refresh(&config);
-            run(tools, name, &args, caller)
-        });
+        let checked = if name == "note_append" {
+            session::check_writer(caller).and_then(|()| match value.as_object_mut() {
+                Some(args) => session::ui_write(args),
+                None => Ok(()),
+            })
+        } else {
+            Ok(())
+        };
+        let result = host
+            .api
+            .run(&access.owner, id, write, checked, create, |tools| {
+                tools.refresh(&config);
+                match value {
+                    Value::Object(args) => run(tools, name, Ok(&args), caller),
+                    other if triage => run(tools, name, Err(triage_shape(name, &other)), caller),
+                    _ => Err(ToolError::invalid(
+                        "arguments",
+                        "tool arguments must be a JSON object",
+                    )),
+                }
+            });
         match result {
             Ok(body) => json(200, &body),
             Err((status, e)) => error(status, e),
@@ -304,12 +318,42 @@ impl<S: ToolSource, L: Log> Inspector<S, L> {
     }
 }
 
+// The route receives any JSON value. A shape error still belongs to
+// the recorded draft or curation operation, even without a note location.
+fn triage_shape(name: &str, value: &Value) -> ToolError {
+    let request = if name == "review/draft" {
+        "DraftRequest"
+    } else {
+        "TriageRequest"
+    };
+    let found = match value {
+        Value::Null => "null".to_string(),
+        Value::Bool(b) => format!("boolean `{b}`"),
+        Value::Number(n) if n.is_f64() => format!("floating point `{n}`"),
+        Value::Number(n) => format!("integer `{n}`"),
+        Value::String(s) => format!("string {s:?}"),
+        Value::Array(_) => "sequence".to_string(),
+        Value::Object(_) => "map".to_string(),
+    };
+    ToolError::invalid(
+        "arguments",
+        &format!(
+            "the body is not the request this route takes: invalid type: {found}, expected struct {request}"
+        ),
+    )
+}
+
 fn run<T: crate::ToolSet>(
     tools: &mut SessionTools<T>,
     name: &str,
-    args: &Map,
+    input: Result<&Map, ToolError>,
     caller: &Caller,
 ) -> ToolResult {
+    let empty = Map::new();
+    let (args, invalid) = match input {
+        Ok(args) => (args, None),
+        Err(error) => (&empty, Some(error)),
+    };
     let client = ClientInfo {
         name: "exograph-ui".to_string(),
         version: VERSION.to_string(),
@@ -323,7 +367,7 @@ fn run<T: crate::ToolSet>(
     if TOOL_NAMES.contains(&name) {
         exo_mcp::session::run_tool(tools, name, args, Some(caller), &context)
     } else {
-        tools.ui_route(name, args, caller, &context)
+        tools.ui_route(name, args, caller, &context, invalid)
     }
 }
 

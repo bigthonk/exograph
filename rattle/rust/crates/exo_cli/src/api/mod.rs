@@ -182,9 +182,14 @@ impl<S: ToolSource, L: Log> Inspector<S, L> {
     }
 
     fn api(&self, access: Access, request: Request) -> Reply<S> {
-        // Recheck on completion too: reach can change while the body arrives.
+        // Report malformed JSON before rechecking a slow upload. Never
+        // execute a well-formed operation using stale configuration.
+        let body = match routes::arguments(&request.body) {
+            Ok(value) => value,
+            Err(e) => return error(400, e),
+        };
         match self.configuration(&access) {
-            Ok(config) => self.route(access, request, config),
+            Ok(config) => self.route(access, request, body, config),
             Err(response) => *response,
         }
     }
@@ -195,6 +200,9 @@ impl<S: ToolSource, L: Log> Handler for Inspector<S, L> {
     type Stream = Stream<SessionTools<S::Set>>;
 
     fn admit(&self, head: &Head, peer: SocketAddr) -> Admission<Ticket, Self::Stream> {
+        if self.server.is_stopping() {
+            return Admission::Reject(Response::text(503, "the server is stopping"));
+        }
         let path = head.path();
         if under(path, "/mcp") || under(path, "/credential") {
             if self.local.is_some() {

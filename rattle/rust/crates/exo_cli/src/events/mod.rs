@@ -264,7 +264,14 @@ impl Stream {
         };
         let head = file.head.clone();
         let (mut last, mut resume) = match &self.cursor {
-            Some(c) if c.epoch == head.epoch => (c.seq.min(head.seq), true),
+            Some(c) if c.epoch == head.epoch => {
+                if c.seq > head.seq {
+                    // Store the normalized origin too. A later access change
+                    // must not skip arrivals by restoring a future position.
+                    self.delivered = Some(head.clone());
+                }
+                (c.seq.min(head.seq), true)
+            }
             Some(_) => {
                 self.pending.push_back(Pending::Marker("reset", head.id(0)));
                 (0, false)

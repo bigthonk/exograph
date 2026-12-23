@@ -30,6 +30,7 @@ const MAX_BYTES: u64 = IN_ALL as u64 * ROW_BYTES + HEADER as u64;
 const HEADER: usize = 16 + 1 + 20 + 1;
 const EVENTS: &str = "events-v1.rattle";
 const LOCK: &str = "events-v1.lock";
+const NONCE_BYTES: usize = 16;
 
 pub(super) fn millis() -> u64 {
     let elapsed = SystemTime::now()
@@ -319,7 +320,10 @@ fn remove_abandoned(dir: &Path, guard: &File) -> io::Result<()> {
         else {
             continue;
         };
-        if nonce.len() == 16 && exo_hash::is_lower_hex(nonce) && entry.file_type()?.is_file() {
+        if nonce.len() == 2 * NONCE_BYTES
+            && exo_hash::is_lower_hex(nonce)
+            && entry.file_type()?.is_file()
+        {
             if !current(guard, dir)? {
                 return Err(ErrorKind::InvalidData.into());
             }
@@ -338,7 +342,7 @@ fn publish(
     // Give this generation its own staging name. After creation, check that
     // this is still our directory. If it disappears after the check, rename
     // cannot find our source in a replacement directory.
-    let mut nonce = [0; 16];
+    let mut nonce = [0; NONCE_BYTES];
     OsRandom.fill(&mut nonce).map_err(|_| ErrorKind::Other)?;
     let tmp = dir.join(format!("events-v1-{}.tmp", exo_hash::hex_encode(&nonce)));
     let mut file = OpenOptions::new()
@@ -383,10 +387,15 @@ pub(super) fn enqueue(root: &Path, time: u64, session: &str, body: &Value) {
     }
     let Some(tx) = QUEUE.get_or_init(|| {
         let (tx, rx) = sync_channel(4096);
-        std::thread::Builder::new()
-            .spawn(move || run(rx))
-            .ok()
-            .map(|_| tx)
+        match std::thread::Builder::new().spawn(move || run(rx)) {
+            Ok(_) => Some(tx),
+            Err(_) => {
+                let _ = std::io::stderr().lock().write_all(
+                    b"exograph: could not start live activity recorder, dropping events\n",
+                );
+                None
+            }
+        }
     }) else {
         DROPPED.fetch_add(1, Ordering::Relaxed);
         return;
@@ -475,10 +484,13 @@ mod tests {
         assert!(result.is_err());
         assert!(newest(&root).unwrap().is_none());
         drop(guard);
-        let abandoned = dir.join("events-v1-0123456789abcdef.tmp");
+        let abandoned = dir.join("events-v1-0123456789abcdef0123456789abcdef.tmp");
+        let unrelated = dir.join("events-v1-0123456789abcdef.tmp");
+        fs::write(&unrelated, "keep").unwrap();
         fs::write(&abandoned, "interrupted").unwrap();
         append(&root, &[call]).unwrap();
         assert!(!abandoned.exists());
+        assert!(unrelated.exists());
         assert_eq!(newest(&root).unwrap().unwrap().seq, 1);
         fs::remove_dir_all(root).unwrap();
     }

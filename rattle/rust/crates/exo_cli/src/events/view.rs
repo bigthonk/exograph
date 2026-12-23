@@ -70,6 +70,26 @@ impl Viewer {
         }
     }
 
+    fn location(&self, value: &Value, rank: Option<usize>) -> Option<Value> {
+        if !self.place(value) {
+            return None;
+        }
+        let fields = value.as_object()?;
+        Some(
+            ObjectBuilder::new()
+                .field("kind", text(fields, "kind")?)
+                .field_opt("vault", text(fields, "vault"))
+                .field_opt("note", text(fields, "note"))
+                .field_opt("line_id", text(fields, "line_id"))
+                .field_opt("rank", rank)
+                .field_opt("repo", text(fields, "repo"))
+                .field_opt("path", text(fields, "path"))
+                .field_opt("symbol", text(fields, "symbol"))
+                .field_opt("commit", text(fields, "commit"))
+                .build(),
+        )
+    }
+
     fn scope(&self, value: &Value) -> bool {
         value["vaults"]
             .as_array()
@@ -144,30 +164,37 @@ impl Viewer {
                 event.insert("counts", counts);
             }
         }
-        if self.place(&body["subject"]) {
-            event.insert("subject", body["subject"].clone());
+        if let Some(place) = self.location(&body["subject"], None) {
+            event.insert("subject", place);
         }
         let mut touched = Vec::new();
         for p in items(m, "touched").iter().take(record::TOUCHED) {
-            if self.place(p) {
-                let mut visible = p.as_object()?.clone();
-                if tool == "search" {
-                    // Place serializes rank after note fields and before code fields.
-                    visible.insert("rank", touched.len() + 1);
-                    for key in ["repo", "path", "symbol", "commit"] {
-                        if let Some(value) = visible.remove(key) {
-                            visible.insert(key, value);
-                        }
-                    }
-                }
-                touched.push(Value::Object(visible));
+            let rank = if tool == "search" {
+                Some(touched.len() + 1)
+            } else {
+                None
+            };
+            if let Some(place) = self.location(p, rank) {
+                touched.push(place);
             }
         }
         if !touched.is_empty() {
             event.insert("touched", Value::Array(touched));
         }
         if self.reads(&body["write"]["vault"]) {
-            event.insert("write", body["write"].clone());
+            let write = body["write"].as_object()?;
+            let ids: Vec<Value> = items(write, "line_ids")
+                .iter()
+                .filter_map(|v| v.as_str().map(Value::from))
+                .collect();
+            event.insert(
+                "write",
+                ObjectBuilder::new()
+                    .field("vault", text(write, "vault")?)
+                    .field("note", text(write, "note")?)
+                    .field("line_ids", Value::Array(ids))
+                    .build(),
+            );
         }
         if let Some(error) = body["error"].as_object() {
             let mut out = Map::new();

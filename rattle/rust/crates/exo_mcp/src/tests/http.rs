@@ -463,7 +463,7 @@ fn sessions_are_capped_for_a_line_and_for_the_server() {
     assert_eq!(full.status, 429);
     assert_eq!(
         full.json().get("error").unwrap().get("message").unwrap().as_str().unwrap(),
-        "this credential, and those exchanged from the same issued credential, have 2 MCP sessions open, the most they may; end one (DELETE /mcp with its Mcp-Session-Id) or wait until one has had no request for five minutes"
+        "this credential, and those exchanged from the same issued credential, have 2 sessions open (MCP sessions and the web UI's write sessions together), the most they may; end one (DELETE /mcp with its Mcp-Session-Id) or wait until one has had no request for five minutes"
     );
     // A request that would open nothing is refused the same way, before it is read.
     assert_eq!(fixture.post(None, "not json").status, 429);
@@ -476,7 +476,7 @@ fn sessions_are_capped_for_a_line_and_for_the_server() {
     assert_eq!(send(&fixture.hosted, "POST", "/mcp", &headers, super::INIT.as_bytes()).status, 200);
     let server_full = send(&fixture.hosted, "POST", "/mcp", &headers, super::INIT.as_bytes());
     assert_eq!(server_full.status, 503);
-    assert_eq!(server_full.body, r#"{"error":{"code":"refused","message":"the server has 3 MCP sessions open, the most it serves at once; try again later"}}"#);
+    assert_eq!(server_full.body, r#"{"error":{"code":"refused","message":"the server has 3 sessions open (MCP sessions and the web UI's write sessions together), the most it serves at once; try again later"}}"#);
     // Ending one makes room.
     let auth = fixture.auth();
     assert_eq!(send(&fixture.hosted, "DELETE", "/mcp", &[("Authorization", auth.as_str()), ("Mcp-Session-Id", first.as_str())], b"").status, 202);

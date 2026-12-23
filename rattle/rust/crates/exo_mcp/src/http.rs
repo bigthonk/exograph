@@ -795,6 +795,11 @@ impl<H: Host> Hosted<H> {
         Ok((credential, top, org, now))
     }
 
+    /// The Inspector also checks this before serving static assets.
+    pub fn is_stopping(&self) -> bool {
+        self.stopping.load(Ordering::SeqCst)
+    }
+
     /// Count an API call in the same shutdown grace period as MCP.
     pub fn during_call<S>(&self, run: impl FnOnce() -> Response<S>) -> Response<S> {
         let Some(_call) = InFlight::enter(&self.gate, true) else {

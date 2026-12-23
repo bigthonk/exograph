@@ -547,3 +547,46 @@ fn call_does_not_wait_for_the_recorder_lock() {
     assert_eq!(store::newest(&dir).unwrap().unwrap().seq, 1);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_future_cursor_is_clamped_before_access_changes() {
+    let dir = root();
+    call(&dir, "person:alice", "http", "status", "{}", "{}");
+    flush();
+    let last = store::newest(&dir).unwrap().unwrap().id(100);
+    let mut stream = open(&dir, &Map::new(), Some(&last));
+    stream.fill().unwrap();
+    assert!(stream.pending.is_empty());
+    fs::write(
+        dir.join("exograph.toml"),
+        ORG.replace("person:alice", "person:bob"),
+    )
+    .unwrap();
+    call(&dir, "person:alice", "http", "map", "{}", "{}");
+    flush();
+    stream.checked = Instant::now() - RECHECK;
+    assert_eq!(data(next(&mut stream))["tool"].as_str(), Some("map"));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn projection_drops_unknown_fields_even_inside_places_and_writes() {
+    let dir = root();
+    let viewer = Viewer::load(&dir, &caller("person:alice"), None, false).unwrap();
+    let row = store::Row {
+        line: "",
+        seq: 1,
+        time: 1000,
+        session: r#""first""#,
+        body: r#"{"chain":["person:alice"],"tool":"note_append","ok":true,"ms":1,"transport":"http",
+            "subject":{"kind":"repo","repo":"sample","extra":true},
+            "touched":[{"kind":"note","vault":"org","note":"a.md","extra":true}],
+            "write":{"vault":"org","note":"a.md","line_ids":["one"],"extra":true}}"#,
+    };
+    let event = viewer.event(&row).unwrap();
+    assert_eq!(event["subject"]["repo"].as_str(), Some("sample"));
+    assert_eq!(event["touched"][0]["note"].as_str(), Some("a.md"));
+    assert_eq!(event["write"]["line_ids"][0].as_str(), Some("one"));
+    assert!(!event.to_string().contains("extra"));
+    fs::remove_dir_all(dir).unwrap();
+}

@@ -257,9 +257,14 @@ impl<S: ToolSet> SessionTools<S> {
     }
 
     /// Aggregates and curation jobs have their own schemas and answer limits.
-    pub(crate) fn ui_route(&mut self, name: &str, args: &Map, caller: &Caller, context: &CallContext<'_>) -> ToolResult {
+    pub(crate) fn ui_route(
+        &mut self, name: &str, args: &Map, caller: &Caller, context: &CallContext<'_>, invalid: Option<ToolError>,
+    ) -> ToolResult {
         let started = std::time::Instant::now();
-        let outcome = self.run(name, args, Some(caller), context).map_err(|e| public_error(e, &self.roots));
+        let outcome = match invalid {
+            Some(error) => Err(error),
+            None => self.run(name, args, Some(caller), context),
+        }.map_err(|e| public_error(e, &self.roots));
         let tool = match name {
             "review/draft" => "read",
             "review/accept" | "review/correct" | "review/dismiss" => "note_append",
