@@ -11,6 +11,9 @@
 //! exograph credential revoke --root <dir> <id>
 //! exograph credential list --root <dir>
 //! exograph sync  --root <dir> [--no-fetch] [--repo <id>]
+//! exograph repo add --root <dir> <url or path> [--ref <ref>]... [--id <id>]
+//! exograph repo remove --root <dir> <id>
+//! exograph repo list --root <dir>
 //! exograph call  --root <dir> [--as <identity> [--for <identity>]... | --agent <name>] <tool> ['<json arguments>']
 //! exograph --version
 //! ```
@@ -30,6 +33,8 @@ use exograph::access::{Caller, caller_from_agent_flag, caller_from_flags, creden
 use exograph::error::{Error, Result};
 use exograph::mcp;
 use exograph::mcp::clients::{self, Client, Launch, Outcome};
+use exograph::store::config::RepoConfig;
+use exograph::store::edit::{add_repo, remove_repo};
 use exograph::store::init::{self as root_init, NewRoot};
 use exograph::store::{Lease, Root, SyncOptions, SyncReport, sync_all};
 use exograph::util::{format_rfc3339, now_unix};
@@ -82,6 +87,18 @@ Usage:
   exograph sync --root <dir> [--no-fetch] [--repo <id>]
       Fetch the configured repositories and bring the index up to date.
       Prints a JSON report. --no-fetch indexes what the mirrors already hold.
+  exograph repo add [--root <dir>] <url or path> [--ref <ref>]... [--id <id>]
+      Add a repository to exograph.toml, and print its entry. Running servers take it
+      up within seconds, without a restart; with none running, run `exograph sync`.
+      Give a clone URL, or the path of a local repository, such as `.`: its origin is
+      tracked when that is a remote that answers, and otherwise the local repository
+      itself. Standard error says which, and why. Without --ref: the default branch,
+      and the branch a checkout is on when its origin has it. --id names the
+      repository when the id made from the URL is taken or does not suit.
+  exograph repo remove [--root <dir>] <id>
+      Take a repository out of exograph.toml. Its index goes, its mirror stays.
+  exograph repo list [--root <dir>]
+      Print the repositories of exograph.toml. The `status` tool says how far each is.
   exograph call --root <dir> [--as <identity> [--for <identity>]... | --agent <name>] <tool> ['<json arguments>']
       Run one tool and print its JSON result.
   exograph --version
@@ -175,6 +192,22 @@ enum Command {
         /// `--open`.
         open: bool,
     },
+    RepoAdd {
+        root: PathBuf,
+        /// A clone URL or a local path.
+        source: String,
+        /// `--ref`, in order; empty for the default ones.
+        refs: Vec<String>,
+        /// `--id`.
+        id: Option<String>,
+    },
+    RepoRemove {
+        root: PathBuf,
+        id: String,
+    },
+    RepoList {
+        root: PathBuf,
+    },
     CredentialIssue {
         root: PathBuf,
         who: Who,
@@ -240,6 +273,14 @@ fn parse_args(
             Some((sub, _)) => return Err(format!("unknown credential command {sub:?}")),
             None => return Err("`credential` needs issue, revoke or list".to_string()),
         },
+        "repo" => match rest.split_first() {
+            Some((sub, rest)) if matches!(sub.as_str(), "add" | "remove" | "list") => {
+                (format!("repo-{sub}"), rest)
+            }
+            Some((sub, _)) if sub == "--help" || sub == "-h" => return Ok(Command::Help),
+            Some((sub, _)) => return Err(format!("unknown repo command {sub:?}")),
+            None => return Err("`repo` needs add, remove or list".to_string()),
+        },
         other => return Err(format!("unknown command {other:?}")),
     };
     let command = &command;
@@ -260,6 +301,8 @@ fn parse_args(
     let mut init_repos: Vec<String> = Vec::new();
     let mut clients: Vec<String> = Vec::new();
     let mut no_clients = false;
+    let mut refs: Vec<String> = Vec::new();
+    let mut id: Option<String> = None;
     let mut positional: Vec<String> = Vec::new();
     let mut it = rest.iter();
     while let Some(arg) = it.next() {
@@ -302,6 +345,14 @@ fn parse_args(
             "--repo" => {
                 allowed(&["sync"])?;
                 repo = Some(value("--repo")?);
+            }
+            "--ref" => {
+                allowed(&["repo-add"])?;
+                refs.push(value("--ref")?);
+            }
+            "--id" => {
+                allowed(&["repo-add"])?;
+                id = Some(value("--id")?);
             }
             "--name" => {
                 allowed(&["init"])?;
@@ -387,8 +438,10 @@ fn parse_args(
             _ if command == "call" && (!arg.starts_with("--") || !positional.is_empty()) => {
                 positional.push(arg.clone());
             }
-            _ if command == "credential-revoke"
-                && !arg.starts_with('-')
+            _ if matches!(
+                command.as_str(),
+                "credential-revoke" | "repo-add" | "repo-remove"
+            ) && !arg.starts_with('-')
                 && positional.is_empty() =>
             {
                 positional.push(arg.clone());
@@ -465,6 +518,20 @@ fn parse_args(
             None => Err("`credential revoke` needs the credential's id".to_string()),
         },
         "credential-list" => Ok(Command::CredentialList { root }),
+        "repo-add" => match positional.pop() {
+            Some(source) => Ok(Command::RepoAdd {
+                root,
+                source,
+                refs,
+                id,
+            }),
+            None => Err("`repo add` needs a clone URL or a path, such as `.`".to_string()),
+        },
+        "repo-remove" => match positional.pop() {
+            Some(id) => Ok(Command::RepoRemove { root, id }),
+            None => Err("`repo remove` needs the repository's id".to_string()),
+        },
+        "repo-list" => Ok(Command::RepoList { root }),
         _ => {
             let mut positional = positional.into_iter();
             let tool = positional
@@ -532,6 +599,11 @@ fn report_json(report: &SyncReport) -> Value {
         out["catalog_error"] = json!(error);
     }
     out
+}
+
+/// A repository as `exograph repo` prints it.
+fn repo_json(repo: &RepoConfig) -> Value {
+    json!({"id": repo.id, "url": repo.url, "refs": repo.refs})
 }
 
 /// A credential as `exograph credential` prints it. Never the token.
@@ -913,6 +985,37 @@ fn run(command: Command) -> std::result::Result<ExitCode, Failure> {
             } else {
                 ExitCode::FAILURE
             })
+        }
+        Command::RepoAdd {
+            root,
+            source,
+            refs,
+            id,
+        } => {
+            let root = open_root(root)?;
+            let cwd =
+                std::env::current_dir().map_err(|e| Error::io("find the current directory", e))?;
+            let added = add_repo(&root, &source, &refs, id.as_deref(), &cwd)?;
+            for note in &added.notes {
+                print_err(&format!("exograph: {note}\n"));
+            }
+            print_json(&repo_json(&added.repo))?;
+            print_err(
+                "exograph: added; a running server indexes it within seconds, or once a sync \
+                 that is running ends. With none running, run `exograph sync`\n",
+            );
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::RepoRemove { root, id } => {
+            let root = open_root(root)?;
+            print_json(&repo_json(&remove_repo(&root, &id)?))?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::RepoList { root } => {
+            let root = open_root(root)?;
+            let repos: Vec<Value> = root.config.repos.iter().map(repo_json).collect();
+            print_json(&json!({ "repos": repos }))?;
+            Ok(ExitCode::SUCCESS)
         }
         Command::Call {
             root,
@@ -1444,6 +1547,53 @@ mod tests {
         );
         assert!(parse(&["sync", "--root", "/r", "--agent", "x"]).is_err());
         assert!(parse(&["sync", "--root", "/r", "--no-fetch=1"]).is_err());
+    }
+
+    #[test]
+    fn repo() {
+        assert_eq!(
+            parse(&[
+                "repo",
+                "add",
+                ".",
+                "--ref",
+                "HEAD",
+                "--ref=dev",
+                "--id",
+                "a/b",
+                "--root",
+                "/r"
+            ]),
+            Ok(Command::RepoAdd {
+                root: "/r".into(),
+                source: ".".into(),
+                refs: vec!["HEAD".into(), "dev".into()],
+                id: Some("a/b".into()),
+            })
+        );
+        assert_eq!(
+            parse_with(&["repo", "remove", "a/b"], Some("/d")),
+            Ok(Command::RepoRemove {
+                root: "/d".into(),
+                id: "a/b".into()
+            })
+        );
+        assert_eq!(
+            parse_with(&["repo", "list"], Some("/d")),
+            Ok(Command::RepoList { root: "/d".into() })
+        );
+        for bad in [
+            &["repo"][..],
+            &["repo", "rename"],
+            &["repo", "add", "--root", "/r"],
+            &["repo", "add", "a", "b", "--root", "/r"],
+            &["repo", "remove", "--root", "/r"],
+            &["repo", "remove", "a", "--ref", "x", "--root", "/r"],
+            &["repo", "list", "a", "--root", "/r"],
+            &["sync", "--ref", "x", "--root", "/r"],
+        ] {
+            assert!(parse(bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

@@ -1,0 +1,42 @@
+# `exograph repo add`, `remove` and `list`
+
+- Date: 2026-12-23
+- Decided by: the owner, in issue #329 ("Adding a repository to a running root takes a
+  config edit and a restart of every server"); the choices below were made by the pull
+  request that builds it and are open to review there
+- Status: in effect from that merge; contract row 105
+
+## Why
+
+With running servers following `exograph.toml`
+(`2026-12-23-running-servers-follow-repos.md`), adding a repository was still an edit by
+hand, in which the URL, the refs and the id had to be right.
+
+## Decision
+
+1. **`exograph repo add`, `remove` and `list` are commands, not MCP tools.** What is indexed
+   is served to every caller of the root, so adding is the owner's act. An assistant with a
+   shell can run the command under the permissions its client gives it; one without a shell
+   can not, and `docs/contract/tools-v2.json` stays as it is.
+2. **A local path stands for its origin when that is a remote that answers now.** The id is
+   then the same on every machine, and what is indexed is what others can see. Without an
+   origin, with one on the same machine, or with one that does not answer (no credentials,
+   say), the local repository itself is tracked. The command says which, and why.
+   `file://<path>` always means the local repository.
+3. **Default refs:** `HEAD`, and the branch a checkout is on when its origin has it and it is
+   not the default branch.
+4. **No secrets.** A URL with a password is refused, and the user name and password of an
+   http(s) origin are left out: git's credential helper supplies them.
+5. **A path inside the root is refused.** Reach (contract 7.3) covers notes only, so a vault
+   served as code would show its notes to every caller.
+6. **The file stays the owner's.** An entry is appended as text, or its lines are cut out;
+   comments and layout stay. The result must parse to the old config with exactly that
+   change, else the file is left alone and the command says to edit it by hand. The new file
+   is renamed into place, under the root's write lock.
+7. **An entry that cannot be reached now is added all the same,** with a warning: a remote
+   can be away. `status` says so until it answers.
+
+## Where to change it
+
+`src/store/edit.rs` changes the file. `tests/repo_command.rs` runs the scenario of the issue
+with real processes.
