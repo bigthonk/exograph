@@ -26,7 +26,6 @@
 
 mod ui_binary;
 
-use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
@@ -172,6 +171,7 @@ fn write_file(t: &TestRoot, vault: &str, path: &str, body: &str) {
 fn org() -> Org {
     let tmp = tempfile::tempdir().unwrap();
     let mut repo = TestRepo::init(tmp.path().join("up"));
+    repo.write("README.md", "Payment notes\n");
     repo.write("src/lib.rs", "pub fn price() -> u32 {\n    1\n}\n");
     let commit = repo.commit("Add price").to_hex();
     let config = format!(
@@ -961,6 +961,18 @@ fn over_http_a_composers_write_records_what_its_session_served() {
         read.json()["loc"]["checksum"].as_str().unwrap().to_string()
     };
     let first = checksum(&header);
+    // A second composer on the same tab opens an unrelated source. It must
+    // neither contribute evidence to the first nor end when the first writes.
+    let other = server.opened(&token);
+    assert_ne!(id, other);
+    let source = server.api(
+        &token,
+        "read",
+        &json!({"repo": REPO, "path": "README.md"}),
+        &[("Exograph-Session", &other)],
+    );
+    assert_eq!(source.status, 200, "{}", source.body);
+    assert_eq!(source.json()["loc"]["path"], "README.md");
     let append = |checksum: &str, header: &[(&str, &str)]| {
         server.api(
             &token,
@@ -989,17 +1001,53 @@ fn over_http_a_composers_write_records_what_its_session_served() {
     assert_eq!(composed.status, 200, "{}", composed.body);
     let body = composed.json();
     Contract::load().assert_valid("AppendResult", &body, "a write in a session");
-    let served: BTreeSet<String> = served_notes(&body).into_iter().collect();
-    assert_eq!(
-        served,
-        BTreeSet::from(["person/carol/carol.md".to_string()]),
-        "{body}"
-    );
-    assert_eq!(body["served"]["tools"]["read"], 2, "{body}");
     assert_eq!(body["author"]["kind"], "human");
+    assert_eq!(body["author"]["actor"], "person:carol");
+    assert_eq!(body["author"]["chain"], json!(["person:carol"]));
+    assert_eq!(body["author"]["identity_trust"], "credential");
+    assert!(body["author"].get("model").is_none());
+    let expected = json!({
+        "code": [], "commits": [], "tools": {"read": 2},
+        "notes": [
+            {"vault": "person/carol", "path": "carol.md", "checksum": first},
+            {"vault": "person/carol", "path": "carol.md", "checksum": again}
+        ]
+    });
+    assert_eq!(body["served"], expected);
+    // Before the browsing session writes there is exactly one write on disk.
+    let records = root.join("vaults/person/carol/.exograph");
+    let logs = walk_files(&records.join("writes"));
+    assert_eq!(logs.len(), 1);
+    let entry: Value = serde_json::from_slice(&std::fs::read(&logs[0]).unwrap()).unwrap();
+    assert_eq!(entry["id"], body["write_id"]);
+    assert_eq!(entry["author"], body["author"]["id"]);
+    assert_eq!(entry["before"], again);
+    assert_eq!(entry["after"], body["checksum"]);
+    assert_eq!(entry["served"], expected);
+    let author = entry["author"].as_str().unwrap();
+    let record = std::fs::read_to_string(records.join(format!("authors/{author}.md"))).unwrap();
+    for field in [
+        "kind: human",
+        "actor: person:carol",
+        "chain: person:carol",
+        "identity_trust: credential",
+    ] {
+        assert!(
+            record.lines().any(|line| line == field),
+            "{field} in {record}"
+        );
+    }
     // The write ended the session.
     let after = append(body["checksum"].as_str().unwrap(), &header);
     assert_no_session(&after, "after its write");
+    assert_eq!(server.close_write(&token, &other).status, 200);
+    assert_no_session(
+        &append(
+            body["checksum"].as_str().unwrap(),
+            &[("Exograph-Session", &other)],
+        ),
+        "after cancelling the other composer",
+    );
     // Without the header, a write is the credential's API session's, which served the
     // browsed note and nothing the composer read.
     let browsing = server.api(
