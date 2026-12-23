@@ -1,6 +1,8 @@
 -- The twins of src/rows.rt: what a successful `Index::seal` keeps of the parts it is
--- given. `seal` states `i.parts ≡ parts` for every `Ok i`; `SameParts` is that equality
--- read part by part, and `same_parts` proves that the equality gives each part.
+-- given. `seal` states `i.parts ≡ parts` for every `Ok i`; `SameParts` is what follows
+-- from that equality part by part, and `same_parts` proves that it follows. The other
+-- way is not proved: a `Strings` also holds the proof of its rules, so `SameParts a b`
+-- is not shown to give `a ≡ b`.
 
 from RattleGenerated.Prelude use ◌≡◌
 from Rattle.exo_notes_rt.types use rows-Parts as Parts

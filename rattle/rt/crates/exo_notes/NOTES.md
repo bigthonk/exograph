@@ -124,13 +124,15 @@ panic. The proofs show that each one is in bounds. Beyond that, the contracts sa
   count to `u32` because the index invariant bounds it. `take` returns exactly `n`
   bytes when it succeeds.
 - **A successful `seal` keeps the rows it is given.** For every `Ok i` that
-  `Index::seal(parts)` returns, `i.parts ≡ parts` (clause `kept`). Clause `each` says
-  the same part by part, as `rowspec.SameParts i.parts parts` (`specs/Rows.antt`): the
+  `Index::seal(parts)` returns, `i.parts ≡ parts` (clause `kept`). Clause `each` states
+  what follows from it part by part, as `rowspec.SameParts i.parts parts` (`specs/Rows.antt`): the
   string table's text and its ends, and the `vaults`, `notes`, `obs`, `rels`, `links`,
   `authors`, `writes`, `reads` and `oversize` arrays. Each array is equal as a list of
   rows, so sealing adds, drops, moves or changes no row and no field of a row.
   `same_parts` (`specs/Rows.antt`) proves that equal parts are the same part by part,
-  for a proof that goes through the parts one at a time. With `parts`, which returns
+  for a proof that goes through the parts one at a time. The other way is not proved:
+  a `Strings` also holds the proof of its rules, so `SameParts a b` is not shown to
+  give `a ≡ b`. With `parts`, which returns
   the index's own parts, the rows read back from a sealed index are the rows that
   were sealed. The accessors of one array (`strings`, `vaults`, `notes`, `obs`,
   `rels`, `links`, `authors`, `writes`, `reads`, `oversize`) and `str` have no
@@ -149,8 +151,12 @@ panic. The proofs show that each one is in bounds. Beyond that, the contracts sa
   row's `line` set to 0 or the first `authors` row's `kind` set to 255 (each
   under a test that the array has a row), with the last `notes` row popped, and
   with `Strings::new()` put in place of the given table, the proved build fails
-  at `kept` and `each`. With an entry pushed onto `rels_in` and onto `vault_notes`
-  it passes, because the derived arrays are outside the equality. No test in the
+  at `kept` and `each`. Each of the four changes a value, so the clauses are false
+  of the changed code. The popped row also leaves the goal `invariant_of-result`
+  (the bound on each row count) open, though a shorter array still keeps the bound:
+  an open goal is what the default tactic could not prove, and stops the build
+  either way. With an entry pushed onto `rels_in` and onto `vault_notes`
+  the build passes, because the derived arrays are outside the equality. No test in the
   build repeats these runs.
 - **Drift.** `symbol_bytes` returns `drift.symbol` (the first span with that name,
   clipped to the content), and returns `None` exactly when no span has the name.
@@ -360,8 +366,9 @@ differential tests against `//rust/crates/exo_notes`:
   same rows.
 - Crafted string sections (bad UTF-8, ends out of order, past the text, inside a
   character, strings not ascending) are refused alike.
-- The twin's `rows_that_break_a_rule_are_refused`: each broken row rule is refused by
-  both seals, and the two messages are the same bytes. The index used here has writes,
+- The twin's `rows_that_break_a_rule_are_refused`: each row rule that the test breaks
+  (24 cases, not every rule) is refused by both seals, and the two messages are the
+  same bytes. The index used here has writes,
   reads and an oversize note, and each of those cases asserts that the rows are there
   before it breaks them. The first relation is in `person/alex` and note 0 is the org
   handbook, so the cross-vault relation case names note 0. An oversize row whose vault
