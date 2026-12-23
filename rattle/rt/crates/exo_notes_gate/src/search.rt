@@ -858,8 +858,9 @@ impl Ranking {
         self.hits.truncate(n);
     }
 
-    /// Take up to `limit` ranked rows starting at `offset`, then build every eligible
-    /// hit in that order. Skips consume a slot. More means another ranked row follows.
+    /// Pass the same gate used to rank. Take up to `limit` ranked rows from `offset`
+    /// and build every eligible hit in order. Skips consume a slot. More means another
+    /// ranked row follows, even when the page is empty.
     pub fn page(&self, gate: &Gate, detailed: bool, offset: usize, limit: usize) -> Result<(Vec<Hit>, bool), Error>
         ensures { (p : _) → result ≡ Ok p → specs.all (λ h. specs.HitOf gate.now h) p.0 }
         ensures projection {

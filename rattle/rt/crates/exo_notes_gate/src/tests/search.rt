@@ -271,6 +271,14 @@ fn searches_are_the_twins() {
                             let a: Vec<(u64, u32, u32)> = r.hits().iter().map(|h| (h.score.to_bits(), h.line, h.words)).collect();
                             let b: Vec<(u64, u32, u32)> = r_rs.hits().iter().map(|h| (h.score.to_bits(), h.line, h.words)).collect();
                             assert_eq!(a, b, "{what} {any} {max} shares");
+                            // A zero-sized page consumes no rows, even when the ranking is nonempty.
+                            for offset in [0, 1] {
+                                let (hs, more) = r.page(&gate, detailed, offset, 0).unwrap();
+                                let (hs_rs, more_rs) = r_rs.page(&rs, detailed, offset, 0).unwrap();
+                                assert!(hs.is_empty() && hs_rs.is_empty(), "{what} {offset} 0");
+                                assert_eq!(more, more_rs, "{what} {offset} 0");
+                                assert_eq!(more, offset < r.len(), "{what} {offset} 0");
+                            }
                             for (offset, limit) in [(0, 2), (1, 3), (5, 100), (usize::MAX, 1), (2, usize::MAX)] {
                                 let page = r.page(&gate, detailed, offset, limit);
                                 let page_rs = r_rs.page(&rs, detailed, offset, limit);

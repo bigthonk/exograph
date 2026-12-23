@@ -314,6 +314,9 @@ module, no axiom.
    The hit carries the ranked note's place, line range and score, and its word count
    when `any` is set. Skips consume slots. Even an empty page has `more` when
    ranked rows remain beyond the slice. The proof covers successful pages only.
+   For a derived line, the line ID must come from a matching observation.
+   The seal check in `exo_notes_rt` rejects duplicate (note, line) pairs, so at
+   most one can match. The paging proof does not itself establish uniqueness.
 
    Every key `search_groups` and `search_groups_with` give is a `SearchKey`: an
    `AuthorKey` (empty, or a run of a visible author row's actor, `@` and its id), a
@@ -854,8 +857,9 @@ vaults one of which is not in the index, path globs), with the line filters of
 the same hits (every field, the score to the bit) or the same error. For a third of
 the asks, `rank_with` with budgets of 0 and 3 without partial matches, 7 with, and
 100,000 with and without gives the same `stopped` and count, `sort` and then `sort_by_share` the same
-scores and order, and `page` at five
-offsets and limits the same hits and `more`. For a third of the asks, both crates' `matchers` agree, or fail
+scores and order, and `page` the same hits and `more` at five positive-limit cases.
+At offsets 0 and 1 a zero limit returns no hits and leaves `more` true exactly
+when that offset names a row in both crates. For a third of the asks, both crates' `matchers` agree, or fail
 with the same error. A second test compares `Literal` with the twin's on needles and texts past ASCII
 (the long s, the sharp s, the Kelvin sign, accents, a replacement character), in
 both cases, and `partial_floor` from 0 to 6. A third hands `search_with` and
@@ -864,7 +868,7 @@ word index, with `regex`, `literal` and `words` patterns (so that the caller's
 matchers meet the ranking by terms and the partial rescoring). 546 searches have hits: 11,500 hits (242 on titles, 568 on source lines,
 10,690 on observation lines), 11,176 texts, 10,608 lines in full and 10,690 authors;
 12,162 partial hits, 462 errors, 6,366 groups, 412 scans stopped at their budget and
-908 pages with more; the caller's matchers give 812 hits and 892 groups. Planted bugs caught: a line's score with half the weight of its words, lines of
+908 positive-limit pages with more; the caller's matchers give 812 hits and 892 groups. Planted bugs caught: a line's score with half the weight of its words, lines of
 equal score ordered backwards, a partial floor rounded down, the raw-text pre-check
 run on a note with carriage returns, or on one that is not UTF-8 (the test root has one
 of each, `misc/crlf.md` and `misc/latin-lf.md`, beside `misc/latin.md`, which is both).
@@ -900,8 +904,8 @@ its codec against the twin's.
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without tests) | 6,360 |
-| Tests (`src/tests.rt`, `src/tests/*.rt`) | 3,778 |
+| Code (`src/*.rt` without tests) | 6,361 |
+| Tests (`src/tests.rt`, `src/tests/*.rt`) | 3,786 |
 | Specs (`specs/*.antt`) | 666 |
 | Proofs (`proofs/*.antt`) | 1,323 |
 
@@ -910,7 +914,7 @@ The proved `bazel build` of the crate took 5 to 25 s after an edit, with `exo_no
 //rt/crates/exo_notes_gate:exo_notes_gate_rt_test` about 20 s; `.dev` checks about 20 s.
 
 The code is past the conventions' thousand lines, in sixteen modules; `links.rt` is
-1,349, `search.rt` 1,076, `gate.rt` 1,041 and `lines.rt` 894. If it grows, the clean split is a crate for `snapshot.rt` and `gate.rt` (the
+1,349, `search.rt` 1,077, `gate.rt` 1,041 and `lines.rt` 894. If it grows, the clean split is a crate for `snapshot.rt` and `gate.rt` (the
 views) and one for the rest: `lookups.rt`, `words.rt` and the query modules (`read.rt`, `links.rt` and `search.rt` among them). That split needs the gate's `pub(crate)` items that `lookups.rt` uses made
 public to it: the fields `snap` and `read`, `VNote`'s `id`, and `note`, `row`, `obs_at`,
 `write`, `admit_v`, `admit_note`, `admits`, `copy_bytes`, `put_bytes` and the `READ_*` kinds,
