@@ -12,6 +12,7 @@ import { SearchIcon } from '../components/icons';
 import { Page } from '../components/Page';
 import { ServerError } from '../components/RetryLater';
 import { EmptyState, LoadingState } from '../components/states';
+import { useMemoryRefresh } from '../live/useMemoryRefresh';
 import { CodeReader } from './CodeReader';
 import { HitRow } from './HitRow';
 import {
@@ -48,6 +49,9 @@ export default function SearchPage() {
   const searching = hasSearch(state) && state.q.trim().length > 0;
   const search = useFacetedSearch(searching ? state : null);
   const hits = search.hits;
+  // A write made elsewhere while the results are open: the search is run again and the
+  // hits stay until its answer. The field and what is typed in it are not touched.
+  useMemoryRefresh(search.refresh);
   const selected = Math.min(cursor, Math.max(hits.length - 1, 0));
 
   if (params.toString() !== seenParams) {

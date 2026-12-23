@@ -393,6 +393,212 @@ describe('the atlas data', () => {
   });
 });
 
+describe('a memory that changed under the open map', () => {
+  /** A map of two vaults with `eng` drawn, and a source whose world the test can swap. */
+  async function drawn() {
+    const state = { world: makeFixtureWorld(['eng', 'shared'], 40), fail: false };
+    const source = recordingSource((q) => {
+      if (state.fail) throw new ApiError(503, 'internal', 'The server is busy.');
+      return answerFromWorld(state.world, q);
+    });
+    const store = new AtlasStore(source, ['eng', 'shared']);
+    await store.load();
+    store.ensureVault('eng');
+    await settle(store);
+    return { state, source, store };
+  }
+  const notesOf = (store: AtlasStore, id: string) =>
+    store.getSnapshot().overview?.vaults.find((v) => v.id === id)?.notes;
+  /** Every snapshot the store shows from now on. */
+  function watch(store: AtlasStore) {
+    const seen: Array<ReturnType<AtlasStore['getSnapshot']>> = [];
+    store.subscribe(() => seen.push(store.getSnapshot()));
+    return seen;
+  }
+  /** Until the store has asked `source` for `n` more answers and they have arrived. */
+  async function answered(source: ReturnType<typeof recordingSource>, n: number) {
+    await until(() => source.queries.length >= n && source.inFlight() === 0);
+    await new Promise((r) => setTimeout(r, 5));
+  }
+
+  it('reads the overview and the vaults drawn again, and no vault that is not drawn', async () => {
+    const { state, source, store } = await drawn();
+    const asked = source.queries.length;
+    state.world = makeFixtureWorld(['eng', 'shared'], 80);
+    await store.refresh();
+    await answered(source, asked + 2);
+    expect(source.queries.slice(asked)).toEqual([{}, { vault: 'eng' }]);
+    const eng = state.world.vaults.find((v) => v.id === 'eng')?.notes.length;
+    expect(notesOf(store, 'eng')).toBe(eng);
+    expect(store.getSnapshot().vaults.get('eng')).toMatchObject({ status: 'ready', loaded: eng });
+    expect(store.getSnapshot().vaults.has('shared')).toBe(false);
+  });
+
+  it('never says it is reading: the map and the notes drawn stay until the new ones are whole', async () => {
+    const { state, source, store } = await drawn();
+    const before = store.getSnapshot();
+    const asked = source.queries.length;
+    const seen = watch(store);
+    state.world = makeFixtureWorld(['eng', 'shared'], 80);
+    await store.refresh();
+    await answered(source, asked + 2);
+    // Two changes, each a whole answer put in place: the overview, then the vault.
+    expect(seen).toHaveLength(2);
+    for (const s of seen) {
+      expect(s.status).toBe('ready');
+      expect(s.pendingAsOf).toBeUndefined();
+      expect(s.error).toBeNull();
+      expect(s.vaults.get('eng')?.status).toBe('ready');
+      expect(s.vaults.get('eng')?.refreshing).toBeFalsy();
+    }
+    expect(seen[0]?.overview).not.toBe(before.overview);
+    expect(seen[0]?.vaults.get('eng')).toBe(before.vaults.get('eng'));
+    expect(seen[1]?.vaults.get('eng')?.loaded).toBeGreaterThan(
+      before.vaults.get('eng')?.loaded ?? 0,
+    );
+  });
+
+  it('changes nothing at all when the memory is as it was, so the page is not drawn again', async () => {
+    const { source, store } = await drawn();
+    const before = store.getSnapshot();
+    const asked = source.queries.length;
+    const seen = watch(store);
+    await store.refresh();
+    await answered(source, asked + 2);
+    expect(source.queries.slice(asked)).toEqual([{}, { vault: 'eng' }]);
+    expect(seen).toHaveLength(0);
+    expect(store.getSnapshot()).toBe(before);
+  });
+
+  it('changes nothing when the overview cannot be read', async () => {
+    const { state, source, store } = await drawn();
+    const before = store.getSnapshot();
+    const seen = watch(store);
+    state.fail = true;
+    await store.refresh();
+    expect(seen).toHaveLength(0);
+    expect(store.getSnapshot()).toBe(before);
+    // The next change asks again.
+    state.fail = false;
+    state.world = makeFixtureWorld(['eng', 'shared'], 80);
+    const asked = source.queries.length;
+    await store.refresh();
+    await answered(source, asked + 2);
+    expect(notesOf(store, 'eng')).not.toBe(before.overview?.vaults[0]?.notes);
+  });
+
+  it('changes nothing when a vault’s new listing fails, and lists it at the next change', async () => {
+    const world = makeFixtureWorld(['eng'], 40);
+    let fail = false;
+    const source = recordingSource((q) => {
+      if (q.vault && fail) throw new ApiError(503, 'internal', 'The server is busy.');
+      return answerFromWorld(world, q);
+    });
+    const store = new AtlasStore(source, ['eng']);
+    await store.load();
+    store.ensureVault('eng');
+    await settle(store);
+    const before = store.getSnapshot();
+    const seen = watch(store);
+    fail = true;
+    let asked = source.queries.length;
+    await store.refresh();
+    await answered(source, asked + 2);
+    expect(seen).toHaveLength(0);
+    expect(store.getSnapshot()).toBe(before);
+    fail = false;
+    asked = source.queries.length;
+    await store.refresh();
+    await answered(source, asked + 2);
+    expect(source.queries.slice(asked)).toEqual([{}, { vault: 'eng' }]);
+  });
+
+  it('asks nothing while there is no map, a date on its way, or a failure shown', async () => {
+    const world = makeFixtureWorld(['eng'], 40);
+    let fail = false;
+    const source = recordingSource((q) => {
+      if (fail) throw new ApiError(503, 'internal', 'The server is busy.');
+      return answerFromWorld(world, q);
+    });
+    const store = new AtlasStore(source, ['eng']);
+    await store.refresh();
+    expect(source.queries).toHaveLength(0);
+
+    await store.load();
+    const date = store.setAsOf('2025-01-06');
+    const asked = source.queries.length;
+    await store.refresh();
+    expect(source.queries).toHaveLength(asked);
+    await date;
+    // The date shown is the one read again.
+    await store.refresh();
+    expect(source.queries.at(-1)).toEqual({ as_of: '2025-01-06' });
+
+    fail = true;
+    await store.load();
+    expect(store.getSnapshot().error).not.toBeNull();
+    const failed = source.queries.length;
+    fail = false;
+    await store.refresh();
+    expect(source.queries).toHaveLength(failed);
+  });
+
+  it('reads the overview once at a time, and a vault once at a time', async () => {
+    const world = makeFixtureWorld(['eng'], 40);
+    let release: (() => void) | undefined;
+    let hold = false;
+    const source = recordingSource((q) => {
+      if (!q.vault || !hold) return answerFromWorld(world, q);
+      return new Promise<Graph>((resolve) => {
+        release = () => resolve(answerFromWorld(world, q));
+      });
+    });
+    const store = new AtlasStore(source, ['eng']);
+    await store.load();
+    store.ensureVault('eng');
+    await settle(store);
+    const asked = source.queries.length;
+    await Promise.all([store.refresh(), store.refresh()]);
+    await answered(source, asked + 2);
+    expect(source.queries.slice(asked)).toEqual([{}, { vault: 'eng' }]);
+
+    // A listing a refresh started is not started again while it runs.
+    hold = true;
+    const held = source.queries.length;
+    await store.refresh();
+    await until(() => !!release);
+    await store.refresh();
+    expect(source.queries.slice(held)).toEqual([{}, { vault: 'eng' }, {}]);
+    release?.();
+    await answered(source, held + 3);
+    hold = false;
+    const after = source.queries.length;
+    await store.refresh();
+    await answered(source, after + 2);
+    expect(source.queries.slice(after)).toEqual([{}, { vault: 'eng' }]);
+  });
+
+  it('leaves a listing under way alone', async () => {
+    const world = makeFixtureWorld(['eng'], 40);
+    let release: (() => void) | undefined;
+    const source = recordingSource((q) => {
+      if (!q.vault) return answerFromWorld(world, q);
+      return new Promise<Graph>((resolve) => {
+        release = () => resolve(answerFromWorld(world, q));
+      });
+    });
+    const store = new AtlasStore(source, ['eng']);
+    await store.load();
+    store.ensureVault('eng');
+    await until(() => !!release);
+    await store.refresh();
+    expect(source.queries.filter((q) => q.vault === 'eng')).toHaveLength(1);
+    release?.();
+    await settle(store);
+    expect(store.getSnapshot().vaults.get('eng')?.status).toBe('ready');
+  });
+});
+
 describe('when the server asks for time', () => {
   afterEach(() => {
     vi.useRealTimers();

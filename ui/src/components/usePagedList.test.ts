@@ -158,4 +158,114 @@ describe('usePagedList', () => {
     });
     expect(calls[3]?.page).toEqual({ cursor: 'c2' });
   });
+
+  describe('a quiet refresh, for a memory that changed under the page', () => {
+    async function shown() {
+      const { calls, fetch } = manual();
+      const hook = renderHook(() => usePagedList(QUERY, fetch));
+      await act(async () => {
+        calls[0]?.resolve({ items: [1, 2], more: false, total: 2 });
+        await Promise.resolve();
+      });
+      return { calls, result: hook.result };
+    }
+
+    it('reads as many items as are shown, with no loading state', async () => {
+      const { calls, result } = await shown();
+      act(() => {
+        result.current.refreshQuietly();
+      });
+      expect(calls[1]?.page).toEqual({ limit: 2 });
+      expect(result.current).toMatchObject({ loading: false, loadingMore: false, items: [1, 2] });
+      await act(async () => {
+        calls[1]?.resolve({ items: [0, 1, 2], more: false, total: 3 });
+        await Promise.resolve();
+      });
+      expect(result.current).toMatchObject({ items: [0, 1, 2], total: 3, error: undefined });
+    });
+
+    it('shows no error when it fails, and asks again the next time', async () => {
+      const { calls, result } = await shown();
+      act(() => {
+        result.current.refreshQuietly();
+      });
+      await act(async () => {
+        calls[1]?.reject(new ApiError(503, 'internal', 'busy'));
+        await Promise.resolve();
+      });
+      expect(result.current).toMatchObject({ items: [1, 2], total: 2, error: undefined });
+      act(() => {
+        result.current.refreshQuietly();
+      });
+      expect(calls).toHaveLength(3);
+      // The same failure of a refresh the page asked for is shown, as before.
+      await act(async () => {
+        calls[2]?.resolve({ items: [1, 2], more: false, total: 2 });
+        await Promise.resolve();
+      });
+      act(() => {
+        result.current.refresh();
+      });
+      const busy = new ApiError(503, 'internal', 'busy');
+      await act(async () => {
+        calls[3]?.reject(busy);
+        await Promise.resolve();
+      });
+      expect(result.current).toMatchObject({ items: [1, 2], error: busy });
+    });
+
+    it('asks nothing before the first page, over More or another refresh, or while a failure is shown', async () => {
+      const { calls, fetch } = manual();
+      const { result } = renderHook(() => usePagedList(QUERY, fetch));
+      act(() => {
+        result.current.refreshQuietly();
+      });
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.signal.aborted).toBe(false);
+      await act(async () => {
+        calls[0]?.resolve({ items: [1, 2], more: true, cursor: 'c1' });
+        await Promise.resolve();
+      });
+
+      act(() => {
+        result.current.loadMore();
+      });
+      act(() => {
+        result.current.refreshQuietly();
+      });
+      expect(calls).toHaveLength(2);
+      expect(calls[1]?.signal.aborted).toBe(false);
+      await act(async () => {
+        calls[1]?.resolve({ items: [3], more: false });
+        await Promise.resolve();
+      });
+
+      act(() => {
+        result.current.refreshQuietly();
+      });
+      act(() => {
+        result.current.refreshQuietly();
+      });
+      expect(calls).toHaveLength(3);
+      await act(async () => {
+        calls[2]?.resolve({ items: [1, 2, 3], more: false });
+        await Promise.resolve();
+      });
+
+      // A failure the page shows waits for Retry.
+      act(() => {
+        result.current.reload();
+      });
+      const later = new ApiError(429, 'refused', 'later', undefined, undefined, 30);
+      await act(async () => {
+        calls[3]?.reject(later);
+        await Promise.resolve();
+      });
+      expect(result.current.error).toBe(later);
+      act(() => {
+        result.current.refreshQuietly();
+      });
+      expect(calls).toHaveLength(4);
+    });
+  });
 });

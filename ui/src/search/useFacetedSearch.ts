@@ -1,5 +1,7 @@
 // Runs search for the faceted view: paging continues until 20 client-filtered hits or
-// 5 pages (design spec section 8.2). cursor_expired restarts from the first page.
+// 5 pages (design spec section 8.2). cursor_expired restarts from the first page. A
+// refresh, for a memory that changed under the open page, runs the search shown again
+// without the loading state.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
@@ -21,6 +23,12 @@ export interface FacetedSearch {
   loading: boolean;
   restarted: boolean;
   reload: () => void;
+  /**
+   * Runs the search shown again, as many pages as were read, and puts the answer in
+   * place of the hits when it arrives. The hits stay meanwhile, and stay if it fails.
+   * Nothing while a search is under way or failed: that one answers, or the person asks.
+   */
+  refresh: () => void;
   more: () => void;
 }
 
@@ -141,6 +149,7 @@ export function useFacetedSearch(state: SearchState | null): FacetedSearch {
   const requestRef = useRef(request);
   const restartedRef = useRef(false);
   const moreAbort = useRef<AbortController | null>(null);
+  const refreshAbort = useRef<AbortController | null>(null);
 
   if (stateKey !== seenState) {
     setSeenState(stateKey);
@@ -158,6 +167,8 @@ export function useFacetedSearch(state: SearchState | null): FacetedSearch {
   useEffect(() => {
     moreAbort.current?.abort();
     moreAbort.current = null;
+    refreshAbort.current?.abort();
+    refreshAbort.current = null;
     if (request === null || state === null) return;
     const controller = new AbortController();
     void fetchPages(api, state, EMPTY_ACC, controller.signal).then(
@@ -198,6 +209,9 @@ export function useFacetedSearch(state: SearchState | null): FacetedSearch {
     const current = settled?.key === request ? settled.acc : null;
     if (!current?.cursor) return;
     moreAbort.current?.abort();
+    // More goes on from the hits shown: a refresh of them would be put under it.
+    refreshAbort.current?.abort();
+    refreshAbort.current = null;
     const controller = new AbortController();
     moreAbort.current = controller;
     const started = request;
@@ -225,6 +239,36 @@ export function useFacetedSearch(state: SearchState | null): FacetedSearch {
     );
   }, [api, request, settled, state]);
 
+  const refresh = useCallback(() => {
+    if (request === null || state === null) return;
+    const shown = settled?.key === request && settled.error === undefined ? settled.acc : null;
+    if (shown === null) return;
+    refreshAbort.current?.abort();
+    const controller = new AbortController();
+    refreshAbort.current = controller;
+    const started = request;
+    void (async () => {
+      let acc = await fetchPages(api, state, EMPTY_ACC, controller.signal);
+      while (acc.cursor && acc.pages < shown.pages && !controller.signal.aborted) {
+        acc = await fetchPages(api, state, acc, controller.signal);
+      }
+      return acc;
+    })().then(
+      (acc) => {
+        if (controller.signal.aborted || requestRef.current !== started) return;
+        // Only over the hits it was asked for: More may have added to them since.
+        setSettled((prev) =>
+          prev?.key === started && prev.acc === shown
+            ? { key: started, acc, error: undefined }
+            : prev,
+        );
+      },
+      () => {
+        // The hits shown stay; the next change, or the person, asks again.
+      },
+    );
+  }, [api, request, settled, state]);
+
   if (request === null) {
     return {
       hits: [],
@@ -234,6 +278,7 @@ export function useFacetedSearch(state: SearchState | null): FacetedSearch {
       loading: false,
       restarted: false,
       reload,
+      refresh,
       more,
     };
   }
@@ -246,6 +291,7 @@ export function useFacetedSearch(state: SearchState | null): FacetedSearch {
     loading: current === null,
     restarted,
     reload,
+    refresh,
     more,
   };
 }

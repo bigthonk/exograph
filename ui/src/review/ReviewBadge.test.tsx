@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { Review } from '../api/generated';
 import { ROUTES } from '../app/router';
 import { SessionProvider } from '../app/session';
+import { publishMemoryChange } from '../live/changes';
 import { STATUS, fakeClient } from '../test/fixtures';
 import { ThemeProvider } from '../theme/theme';
 import { REVIEW_CHANGED } from './data';
@@ -58,5 +59,26 @@ describe('the Review badge', () => {
     await waitFor(() => {
       expect(screen.getAllByRole('link', { name: 'Review, 3 to review' })).toHaveLength(2);
     });
+  });
+
+  it.each([
+    ['an assistant writes while the page is open', () => publishMemoryChange('write')],
+    ['the window gets the focus', () => window.dispatchEvent(new Event('focus'))],
+  ])('reads the queue again when %s', async (_, change) => {
+    const answers: Record<string, unknown> = { status: STATUS, review: queue(0) };
+    const client = renderApp(answers);
+    await waitFor(() => {
+      expect(client.calls.filter((c) => c.tool === 'review').length).toBeGreaterThan(0);
+    });
+    answers['review'] = queue(4);
+    act(() => {
+      change();
+    });
+    await waitFor(
+      () => {
+        expect(screen.getAllByRole('link', { name: 'Review, 4 to review' })).toHaveLength(2);
+      },
+      { timeout: 3000 },
+    );
   });
 });

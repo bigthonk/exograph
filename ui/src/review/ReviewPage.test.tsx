@@ -26,6 +26,7 @@ import {
   VAULT,
 } from '../provenance/testing';
 import { SESSION_REFRESH_MS } from '../compose/useComposer';
+import { publishMemoryChange } from '../live/changes';
 import ReviewPage, { INDEX_POLL_MS, INDEX_WAIT_MS } from './ReviewPage';
 
 const RAW = NOTE_TEXT.split('\n');
@@ -705,6 +706,73 @@ describe('the inbox states', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('starts again from the first page');
     await waitFor(() => {
       expect(items()).toHaveLength(2);
+    });
+  });
+});
+
+describe('the inbox left open while the memory is written to elsewhere', () => {
+  it('reads the queue and its counts again, with the items shown kept meanwhile', async () => {
+    let queue = [DEFECT, DRIFT];
+    const { api } = renderInbox({ api: inboxApi(() => review(queue)) });
+    await screen.findByRole('list', { name: 'Review inbox' });
+    expect(items()).toHaveLength(2);
+    const loading = vi.fn();
+    const observer = new MutationObserver(() => {
+      if (screen.queryByRole('status')?.textContent.includes('Loading')) loading();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    const asked = api.calls.filter((c) => c.tool === 'review').length;
+
+    // An assistant's new inference joins the queue.
+    queue = [DEFECT, DRIFT, INFERENCE];
+    act(() => {
+      publishMemoryChange('write');
+    });
+    await waitFor(
+      () => {
+        expect(items()).toHaveLength(3);
+      },
+      { timeout: 3000 },
+    );
+    observer.disconnect();
+    expect(loading).not.toHaveBeenCalled();
+    // The list, as many items as were shown, and each kind's count.
+    const again = api.calls.filter((c) => c.tool === 'review').slice(asked);
+    expect(again.map((c) => c.args)).toEqual(
+      expect.arrayContaining([
+        { limit: 2 },
+        { kind: 'defect', limit: 1 },
+        { kind: 'drift', limit: 1 },
+        { kind: 'inference', limit: 1 },
+      ]),
+    );
+  });
+
+  it('reads nothing under an open composer, and once when it closes', async () => {
+    let queue = [DEFECT, DRIFT];
+    const { user, api } = renderInbox({ api: inboxApi(() => review(queue)) });
+    await screen.findByRole('list', { name: 'Review inbox' });
+    await user.click(within(items()[0] ?? document.body).getByRole('button', { name: 'Dismiss' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Dismiss line 0f1e2d3c4b5a' });
+    await user.click(within(dialog).getByRole('radio', { name: 'Unsourced' }));
+    const where = within(dialog).getByLabelText('Where the owner stated it');
+    await user.type(where, 'support review');
+    const asked = api.calls.filter((c) => c.tool === 'review').length;
+
+    queue = [DEFECT, DRIFT, INFERENCE];
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1400));
+    });
+    expect(api.calls.filter((c) => c.tool === 'review')).toHaveLength(asked);
+    expect(items()).toHaveLength(2);
+    expect(where).toHaveValue('support review');
+
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => {
+      expect(items()).toHaveLength(3);
     });
   });
 });

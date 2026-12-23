@@ -16,6 +16,13 @@ export interface ToolQuery<T> {
   loading: boolean;
   /** Calls again with the same arguments. */
   reload: () => void;
+  /**
+   * Calls again without the loading state: the answer shown stays until the new one
+   * arrives, and stays if that call fails. For a memory that changed under the page.
+   * It asks nothing while the call is not answered yet, which brings the news itself and
+   * would only start over, or while its failure is shown: trying again is `reload`.
+   */
+  refresh: () => void;
 }
 
 interface Settled<T> {
@@ -39,6 +46,8 @@ export function useToolQuery<K extends ToolName>(
   const [generation, setGeneration] = useState(0);
   const request = key === null ? null : `${tool}\n${String(generation)}\n${key}`;
   const [settled, setSettled] = useState<Settled<ToolResult[K]> | null>(null);
+  // Each quiet call: the same request, asked once more.
+  const [again, setAgain] = useState(0);
 
   useEffect(() => {
     if (request === null || key === null) return;
@@ -50,24 +59,36 @@ export function useToolQuery<K extends ToolName>(
       },
       (error: unknown) => {
         if (controller.signal.aborted) return;
-        setSettled({ request, data: undefined, error: error as ApiError });
+        // A request that already has its answer was asked again quietly: the answer stays.
+        setSettled((prev) =>
+          prev?.request === request && prev.error === undefined
+            ? prev
+            : { request, data: undefined, error: error as ApiError },
+        );
       },
     );
     return () => {
       controller.abort();
     };
-  }, [api, tool, key, request]);
+  }, [api, tool, key, request, again]);
 
   const reload = useCallback(() => {
     setGeneration((g) => g + 1);
   }, []);
+  const answered = settled?.request === request && settled.error === undefined;
+  const refresh = useCallback(() => {
+    if (answered) setAgain((n) => n + 1);
+  }, [answered]);
 
-  if (request === null) return { data: undefined, error: undefined, loading: false, reload };
+  if (request === null) {
+    return { data: undefined, error: undefined, loading: false, reload, refresh };
+  }
   const current = settled?.request === request ? settled : null;
   return {
     data: current ? current.data : settled?.data,
     error: current?.error,
     loading: current === null,
     reload,
+    refresh,
   };
 }

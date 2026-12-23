@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 
 import { Button } from '../components/Button';
 import type { NoteView } from '../provenance';
@@ -13,10 +13,26 @@ interface Props {
   ready: boolean;
 }
 
-export function Resume(props: Props) {
+export function Resume({
+  onUse,
+  ...props
+}: Props & {
+  /**
+   * Whether the draft is in use: unfolded, or edited. A new revision of the note clears
+   * it, so the inspector reads no new revision by itself meanwhile.
+   */
+  onUse?: (inUse: boolean) => void;
+}) {
   const { ready } = props;
   // Defer generation until first use, then keep edits when folded.
   const [open, setOpen] = useState<boolean>();
+  const [edited, setEdited] = useState(false);
+  const inUse = open === true || edited;
+  useEffect(() => {
+    onUse?.(inUse);
+  }, [onUse, inUse]);
+  // A draft that goes away with its note is no longer in use.
+  useEffect(() => () => onUse?.(false), [onUse]);
   const id = useId();
   return (
     <div className="border-b border-line p-4">
@@ -39,16 +55,26 @@ export function Resume(props: Props) {
         </span>
       </div>
       <div id={id} hidden={!open || !ready}>
-        {open !== undefined ? <Editor {...props} /> : null}
+        {open !== undefined ? <Editor {...props} onEdited={setEdited} /> : null}
       </div>
     </div>
   );
 }
 
-function Editor({ note, day, historical, ready }: Props) {
+function Editor({
+  note,
+  day,
+  historical,
+  ready,
+  onEdited,
+}: Props & { onEdited: (edited: boolean) => void }) {
   const [limit, setLimit] = useState('4096');
   const [filter, setFilter] = useState('');
   const [edit, setEdit] = useState<string>();
+  const edited = edit !== undefined;
+  useEffect(() => {
+    onEdited(edited);
+  }, [onEdited, edited]);
   const [status, setStatus] = useState('');
   const budget = Number(limit);
   const valid = Number.isInteger(budget) && budget >= 256 && budget <= 65536;

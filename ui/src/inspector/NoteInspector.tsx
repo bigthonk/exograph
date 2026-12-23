@@ -14,6 +14,7 @@ import { ServerError } from '../components/RetryLater';
 import { EmptyState, LoadingState } from '../components/states';
 import { InspectorIcon, LockIcon } from '../components/icons';
 import { useKeyboard } from '../keyboard/context';
+import { useMemoryRefresh } from '../live/useMemoryRefresh';
 import { useCharacterKeys } from '../keyboard/useCharacterKeys';
 import {
   buildNote,
@@ -441,6 +442,13 @@ export function NoteInspector({
     };
   }, [waiting]);
 
+  // A write made elsewhere while the note is open (an assistant's, say) is read in the
+  // background, so a line it replaced is not called current. Not under a composer or
+  // a Resume draft in use: the composer reads the note itself, and a new revision
+  // clears the draft. One reading follows when they close.
+  const [resumeInUse, setResumeInUse] = useState(false);
+  useMemoryRefresh(query.refresh, compose !== undefined || resumeInUse);
+
   // After an append, the provisional row takes the focus (spec 7).
   useEffect(() => {
     if (focusedProvisional === undefined) return;
@@ -734,6 +742,7 @@ export function NoteInspector({
             note={note}
             day={day.slice(0, 10)}
             historical={!!asOf}
+            onUse={setResumeInUse}
             ready={
               !query.busy &&
               !query.error &&

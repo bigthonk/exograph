@@ -1,11 +1,13 @@
 // The Review entry's sidebar badge (design spec 8.5): the length of the review queue,
 // from GET /api/review, not `status.vault.drifted`. Nothing at zero. Read again on every
-// navigation, when the window gets focus, and when the inbox says it changed.
+// navigation, when the inbox says it changed, and when the memory changed or may have
+// (live/changes.ts): a write the live stream delivered, or the window coming back.
 
 import { useEffect, useState } from 'react';
 import { useLocation } from 'react-router';
 
 import { useApi } from '../app/session-context';
+import { useMemoryRefresh } from '../live/useMemoryRefresh';
 import { REVIEW_CHANGED } from './data';
 
 export function ReviewBadge() {
@@ -18,13 +20,14 @@ export function ReviewBadge() {
     const again = () => {
       setAsked((n) => n + 1);
     };
-    window.addEventListener('focus', again);
     window.addEventListener(REVIEW_CHANGED, again);
     return () => {
-      window.removeEventListener('focus', again);
       window.removeEventListener(REVIEW_CHANGED, again);
     };
   }, []);
+  useMemoryRefresh(() => {
+    setAsked((n) => n + 1);
+  });
 
   useEffect(() => {
     const controller = new AbortController();

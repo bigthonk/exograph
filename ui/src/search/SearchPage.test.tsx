@@ -7,6 +7,7 @@ import { ApiError } from '../api/client';
 import type { Hit, SearchResult } from '../api/generated';
 import { ROUTES } from '../app/router';
 import { SessionProvider } from '../app/session';
+import { publishMemoryChange } from '../live/changes';
 import { fakeClient } from '../test/fixtures';
 import { ThemeProvider } from '../theme/theme';
 
@@ -511,5 +512,119 @@ describe('the Search view', () => {
       expect(router.state.location.search).toContain('cat=decision%2Cfact');
     });
     expect(screen.getByLabelText('Category')).toHaveValue('decision,fact');
+  });
+});
+
+describe('results left open while the memory is written to elsewhere', () => {
+  const LATER: Hit = {
+    ...NOTE,
+    loc: { ...NOTE.loc, line_id: 'bbbbbbbbbbbb' },
+    text: ['The refund window becomes 45 days'],
+    ...(NOTE.line
+      ? { line: { ...NOTE.line, loc: { ...NOTE.line.loc, line_id: 'bbbbbbbbbbbb' } } }
+      : {}),
+  };
+  /** A reading follows a change within a second and a quarter (live/changes.ts). */
+  const SOON = { timeout: 3000 };
+
+  /** Counts each time the page says it is searching. */
+  function watchSearching() {
+    const seen = vi.fn();
+    const observer = new MutationObserver(() => {
+      if (screen.queryByText('Searching')) seen();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    return { seen, stop: () => observer.disconnect() };
+  }
+
+  it('shows the new hit without a searching state, and leaves the field and its focus alone', async () => {
+    const answers: Record<string, unknown> = { search: result([NOTE]) };
+    const client = fakeClient(answers);
+    renderApp(client, '/search?q=refund');
+    const results = await screen.findByRole('list', { name: 'Search results' });
+    expect(within(results).getAllByRole('link', { name: /refund/i })).toHaveLength(1);
+    const field = screen.getByPlaceholderText('Search notes, code and history');
+    field.focus();
+    const asked = client.calls.filter((c) => c.tool === 'search');
+    const watch = watchSearching();
+
+    answers['search'] = result([NOTE, LATER]);
+    act(() => {
+      publishMemoryChange('look');
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText(/becomes 45 days/)).toBeInTheDocument();
+    }, SOON);
+    watch.stop();
+    expect(watch.seen).not.toHaveBeenCalled();
+    expect(field).toHaveFocus();
+    expect(field).toHaveValue('refund');
+    // The same search, asked once more.
+    const again = client.calls.filter((c) => c.tool === 'search');
+    expect(again).toHaveLength(asked.length + 1);
+    expect(again.at(-1)).toEqual(asked[0]);
+  });
+
+  it('keeps the hits, with no error, when that search fails', async () => {
+    const answers: Record<string, unknown> = { search: result([NOTE]) };
+    const client = fakeClient(answers);
+    renderApp(client, '/search?q=refund');
+    await screen.findByRole('list', { name: 'Search results' });
+    const asked = client.calls.filter((c) => c.tool === 'search').length;
+    delete answers['search'];
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await waitFor(() => {
+      expect(client.calls.filter((c) => c.tool === 'search')).toHaveLength(asked + 1);
+    }, SOON);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    const results = screen.getByRole('list', { name: 'Search results' });
+    expect(within(results).getAllByRole('link', { name: /refund/i })).toHaveLength(1);
+  });
+
+  it('reads every page shown again, so More does not have to be pressed twice', async () => {
+    const user = userEvent.setup();
+    const pages = {
+      first: result([NOTE], { more: true, cursor: 'c1' }),
+      second: result([CODE]),
+    };
+    const client = fakeClient();
+    client.call = ((tool: string, args: { cursor?: string }) => {
+      client.calls.push({ tool: tool as 'search', args });
+      if (tool !== 'search') return Promise.reject(new Error(`no answer for ${tool}`));
+      return Promise.resolve(args.cursor ? pages.second : pages.first);
+    }) as typeof client.call;
+    renderApp(client, '/search?q=refund');
+    await user.click(await screen.findByRole('button', { name: 'More' }));
+    await screen.findByText(/check_window/);
+
+    pages.first = result([NOTE, LATER], { more: true, cursor: 'c1' });
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await waitFor(() => {
+      expect(screen.getByText(/becomes 45 days/)).toBeInTheDocument();
+    }, SOON);
+    // The second page is still there.
+    expect(screen.getByText(/check_window/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'More' })).not.toBeInTheDocument();
+  });
+
+  it('searches nothing while no query is shown', async () => {
+    const client = fakeClient();
+    renderApp(client, '/search');
+    await screen.findByText('Search notes, code and history.');
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1300));
+    });
+    expect(client.calls.filter((c) => c.tool === 'search')).toHaveLength(0);
   });
 });

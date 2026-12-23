@@ -1,0 +1,357 @@
+// A note left open in the inspector while it is written to elsewhere (issue 550): an
+// assistant in another window, say. The page reads the note again by itself, so a line
+// just replaced is not called current, and it does so without disturbing the person:
+// no loading state, the selection kept, a stopped note still stopped, a failure not
+// shown, and nothing read under a composer or a Resume draft in use.
+
+import { act, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { RouterProvider, createMemoryRouter } from 'react-router';
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import { ApiError } from '../api/client';
+import type { ApiClient } from '../api/client';
+import type { ReadResult, Session } from '../api/generated';
+import { ROUTES } from '../app/router';
+import { SessionProvider } from '../app/session';
+import { WriteTransportContext, type WriteTransport } from '../compose';
+import { fakeTransport } from '../compose/testing';
+import { publishMemoryChange } from '../live/changes';
+import {
+  ADA,
+  CHECKSUM,
+  LINES,
+  NOTE,
+  NOTE_READ,
+  NOTE_TEXT,
+  VAULT,
+  noteLoc,
+  obsLine,
+  scriptedClient,
+} from '../provenance/testing';
+import { SESSION } from '../test/fixtures';
+import { ThemeProvider } from '../theme/theme';
+import { setViewportWidth } from './viewport';
+
+const ADA_SESSION: Session = {
+  ...SESSION,
+  caller: { actor: 'person:ada', chain: ['person:ada'], identity_trust: 'local' },
+  vaults: { read: [VAULT, 'org'], write: [VAULT] },
+};
+
+const HREF = `/inspect?vault=${encodeURIComponent(VAULT)}&note=${encodeURIComponent(NOTE)}`;
+/** The fixture's line an assistant inferred, current since 2026-11-20. */
+const LINE = '7eb7bae91f7a';
+/** A reading follows a change within a second and a quarter (live/changes.ts). */
+const SOON = { timeout: 3000 };
+
+const NEW_CHECKSUM = `sha256:ef56ab78${'0'.repeat(56)}`;
+const REPLACEMENT =
+  '- [supersedes] Refunds go through the ledger service, replacing [[Refund window#^7eb7bae91f7a]] #stated (by:ada@1a2b3c4d 2026-12-01) (2026-12-01)';
+
+/** The note after a write made elsewhere: a new line replaces LINE from 2026-12-01. */
+const REPLACED_READ: ReadResult = (() => {
+  const text = NOTE_TEXT.split('\n');
+  // After the last observation (line 11), before the blank line and the relations.
+  text.splice(11, 0, REPLACEMENT);
+  const at = (line: number, id: string) => ({ ...noteLoc(line, id), checksum: NEW_CHECKSUM });
+  const lines = LINES.map((line) => ({
+    ...line,
+    loc: { ...line.loc, checksum: NEW_CHECKSUM },
+    ...(line.loc.line_id === LINE
+      ? { valid: { from: '2026-11-20', to: '2026-12-01' }, superseded_by: [at(12, 'c0ffee123456')] }
+      : {}),
+  }));
+  return {
+    loc: { vault: VAULT, note: NOTE, checksum: NEW_CHECKSUM },
+    text: text.join('\n'),
+    truncated: false,
+    lines: [
+      ...lines,
+      obsLine({
+        loc: at(12, 'c0ffee123456'),
+        category: 'supersedes',
+        provenance: 'stated',
+        author: ADA,
+        written: '2026-12-01',
+        date: '2026-12-01',
+        valid: { from: '2026-12-01' },
+        pointers: [{ type: 'supersedes', target: 'Refund window', line_id: LINE, resolved: true }],
+        write_id: 'w-0004',
+      }),
+    ],
+  };
+})();
+
+function renderApp(client: ApiClient, path: string, transport?: WriteTransport) {
+  const router = createMemoryRouter(ROUTES, { initialEntries: [path] });
+  const routed = <RouterProvider router={router} />;
+  render(
+    <ThemeProvider>
+      <SessionProvider client={client}>
+        {transport ? (
+          <WriteTransportContext.Provider value={transport}>
+            {routed}
+          </WriteTransportContext.Provider>
+        ) : (
+          routed
+        )}
+      </SessionProvider>
+    </ThemeProvider>,
+  );
+  return router;
+}
+
+/** A server whose answer to `read` the test can change, as a write elsewhere would. */
+function server(first: (args: Record<string, unknown>) => unknown = () => NOTE_READ) {
+  const state = { read: first };
+  const client = scriptedClient((tool, args) => {
+    if (tool === 'read') return state.read(args);
+    if (tool === 'links') return { more: false, edges: [] };
+    throw new Error(`unexpected ${tool}`);
+  });
+  return Object.assign(client, {
+    session: () => Promise.resolve(ADA_SESSION),
+    /** What `read` answers from now on. */
+    now(read: (args: Record<string, unknown>) => unknown) {
+      state.read = read;
+    },
+    /** Each `read` of the note from its start (the lineage reads single lines of it too). */
+    reads: () =>
+      client.calls.filter(
+        (c) => c.tool === 'read' && c.args['note'] === NOTE && c.args['lines'] === undefined,
+      ),
+  });
+}
+
+/** The memory changed, or may have: what the live stream and the window's focus say. */
+function changed() {
+  act(() => {
+    publishMemoryChange('look');
+  });
+}
+
+async function listbox() {
+  return screen.findByRole('listbox', { name: 'Lines of Refund window' });
+}
+
+function why() {
+  return screen.getByRole('complementary', { name: 'Why this line' });
+}
+
+describe('a note left open while it is written to elsewhere', () => {
+  beforeEach(() => {
+    setViewportWidth(1280);
+  });
+
+  it('lists the new line and stops calling the replaced line current, with the selection kept', async () => {
+    const client = server();
+    const router = renderApp(client, `${HREF}&line=${LINE}`);
+    const list = await listbox();
+    expect(within(list).getAllByRole('option')).toHaveLength(5);
+    expect(why()).toHaveTextContent('Current since 2026-11-20.');
+    expect(client.reads()).toHaveLength(1);
+
+    client.now(() => REPLACED_READ);
+    changed();
+
+    await waitFor(() => {
+      expect(why()).toHaveTextContent('Replaced on 2026-12-01');
+    }, SOON);
+    expect(why()).not.toHaveTextContent('Current since');
+    const options = within(await listbox()).getAllByRole('option');
+    expect(options).toHaveLength(6);
+    expect(options[4]).toHaveTextContent('Refunds go through the ledger service');
+    // The line the person had selected is still the selected one, here and in the address.
+    expect(options[1]).toHaveAttribute('aria-selected', 'true');
+    expect(new URLSearchParams(router.state.location.search).get('line')).toBe(LINE);
+    expect(client.reads()).toHaveLength(2);
+  });
+
+  it('keeps the note on screen while it reads again, with no loading state', async () => {
+    let release: () => void = () => undefined;
+    const client = server();
+    renderApp(client, `${HREF}&line=${LINE}`);
+    await listbox();
+    client.now(() => new Promise((resolve) => (release = () => resolve(REPLACED_READ))));
+    changed();
+    await waitFor(() => {
+      expect(client.reads()).toHaveLength(2);
+    }, SOON);
+    // The answer is still on its way: the note, its selection and Resume are as they were.
+    expect(within(await listbox()).getAllByRole('option')).toHaveLength(5);
+    expect(why()).toHaveTextContent('Current since 2026-11-20.');
+    expect(screen.queryByText('Loading the note')).not.toBeInTheDocument();
+    expect(screen.queryByText('Loading more of the note')).not.toBeInTheDocument();
+    expect(screen.getByText('Create a handoff from this note')).toBeInTheDocument();
+    act(() => {
+      release();
+    });
+    await waitFor(() => {
+      expect(why()).toHaveTextContent('Replaced on 2026-12-01');
+    });
+  });
+
+  it('shows no error when that reading fails, and reads again at the next change', async () => {
+    const client = server();
+    renderApp(client, `${HREF}&line=${LINE}`);
+    await listbox();
+    client.now(() => {
+      throw new ApiError(503, 'internal', 'The server is busy.');
+    });
+    changed();
+    await waitFor(() => {
+      expect(client.reads()).toHaveLength(2);
+    }, SOON);
+    // Let the failure land.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByText('The server is busy.')).not.toBeInTheDocument();
+    expect(within(await listbox()).getAllByRole('option')).toHaveLength(5);
+    expect(why()).toHaveTextContent('Current since 2026-11-20.');
+
+    client.now(() => REPLACED_READ);
+    changed();
+    await waitFor(() => {
+      expect(why()).toHaveTextContent('Replaced on 2026-12-01');
+    }, SOON);
+  });
+
+  it('reads a note the person stopped only as far as it was read, and leaves it stopped', async () => {
+    const user = userEvent.setup();
+    let release: () => void = () => undefined;
+    let held = false;
+    const span = (from: number): ReadResult => ({
+      loc: { vault: VAULT, note: NOTE, checksum: CHECKSUM, lines: [from, from] },
+      text: from === 1 ? '# Refund window\n' : 'x\n',
+      truncated: from < 3,
+      ...(from < 3 ? { next: [from + 1, from + 1] as [number, number] } : {}),
+      lines: [],
+    });
+    const client = server((args) => {
+      const from = (args['lines'] as number[] | undefined)?.[0] ?? 1;
+      // The second span, the first time it is asked for, waits until released.
+      if (from !== 2 || held) return span(from);
+      held = true;
+      return new Promise((resolve) => (release = () => resolve(span(from))));
+    });
+    const asked = () => client.calls.filter((c) => c.tool === 'read').map((c) => c.args['lines']);
+    renderApp(client, HREF);
+    await user.click(await screen.findByRole('button', { name: 'Stop' }));
+    act(() => {
+      release();
+    });
+    expect(await screen.findByText('The note goes on from line 2.')).toBeInTheDocument();
+    expect(asked()).toEqual([undefined, [2, 2]]);
+
+    changed();
+    await waitFor(() => {
+      expect(asked()).toEqual([undefined, [2, 2], undefined]);
+    }, SOON);
+    // Once that span is back nothing more is asked for, and the note is still stopped.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(asked()).toEqual([undefined, [2, 2], undefined]);
+    expect(screen.getByText('The note goes on from line 2.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument();
+
+    // Load the rest still reads on to the end.
+    await user.click(screen.getByRole('button', { name: 'Load the rest' }));
+    await waitFor(() => {
+      expect(asked()).toEqual([undefined, [2, 2], undefined, [2, 2], [3, 3]]);
+    });
+    expect(screen.queryByRole('button', { name: 'Load the rest' })).not.toBeInTheDocument();
+  });
+
+  it('reads nothing under an open composer, and once when it closes', async () => {
+    const user = userEvent.setup();
+    const client = server();
+    renderApp(client, `${HREF}&line=${LINE}`, fakeTransport());
+    (await listbox()).focus();
+    await user.keyboard('c');
+    const dialog = await screen.findByRole('dialog');
+    const field = within(dialog).getAllByRole('textbox')[0];
+    if (!field) throw new Error('the composer has no field');
+    await user.clear(field);
+    await user.type(field, 'Refunds go through the ledger');
+    const reads = client.reads().length;
+
+    client.now(() => REPLACED_READ);
+    changed();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1300));
+    });
+    expect(client.reads()).toHaveLength(reads);
+    // What the person typed is still in the field.
+    expect(within(screen.getByRole('dialog')).getAllByRole('textbox')[0]).toHaveValue(
+      'Refunds go through the ledger',
+    );
+
+    await user.keyboard('{Escape}');
+    const discard = screen.queryByRole('button', { name: /discard/i });
+    if (discard) await user.click(discard);
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    await waitFor(() => {
+      expect(why()).toHaveTextContent('Replaced on 2026-12-01');
+    }, SOON);
+    expect(client.reads()).toHaveLength(reads + 1);
+  });
+
+  it('reads nothing under a Resume draft in use, and once when it is folded', async () => {
+    const user = userEvent.setup();
+    const client = server();
+    renderApp(client, `${HREF}&line=${LINE}`);
+    await listbox();
+    await user.click(screen.getByRole('button', { name: 'Resume' }));
+    const draft = await screen.findByLabelText('Handoff Markdown');
+    expect(client.reads()).toHaveLength(1);
+
+    client.now(() => REPLACED_READ);
+    changed();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1300));
+    });
+    expect(client.reads()).toHaveLength(1);
+    expect(draft).toBeVisible();
+    expect(why()).toHaveTextContent('Current since 2026-11-20.');
+
+    await user.click(screen.getByRole('button', { name: 'Resume' }));
+    await waitFor(() => {
+      expect(why()).toHaveTextContent('Replaced on 2026-12-01');
+    }, SOON);
+    expect(client.reads()).toHaveLength(2);
+  });
+
+  it('keeps an edited Resume draft, folded or not, until the person resets it', async () => {
+    const user = userEvent.setup();
+    const client = server();
+    renderApp(client, `${HREF}&line=${LINE}`);
+    await listbox();
+    await user.click(screen.getByRole('button', { name: 'Resume' }));
+    const draft = await screen.findByLabelText('Handoff Markdown');
+    await user.type(draft, ' Ask Ada first.');
+    await user.click(screen.getByRole('button', { name: 'Resume' }));
+
+    client.now(() => REPLACED_READ);
+    changed();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1300));
+    });
+    // A new revision would clear the draft, so none is read while it holds edits.
+    expect(client.reads()).toHaveLength(1);
+    await user.click(screen.getByRole('button', { name: 'Resume' }));
+    const kept = await screen.findByLabelText<HTMLTextAreaElement>('Handoff Markdown');
+    expect(kept.value).toContain('Ask Ada first.');
+
+    await user.click(screen.getByRole('button', { name: 'Reset draft' }));
+    await user.click(screen.getByRole('button', { name: 'Resume' }));
+    await waitFor(() => {
+      expect(why()).toHaveTextContent('Replaced on 2026-12-01');
+    }, SOON);
+  });
+});

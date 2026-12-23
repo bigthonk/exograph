@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { ApiClient } from '../api/client';
 import { ApiError } from '../api/client';
+import { publishMemoryChange } from '../live/changes';
 import { SESSION, STATUS, fakeClient } from '../test/fixtures';
 import { ThemeProvider } from '../theme/theme';
 import { ROUTES } from './router';
@@ -518,5 +519,36 @@ describe('the session', () => {
     expect(window.sessionStorage.getItem('exograph.token')).toBe('exgui_new');
     expect(screen.queryByRole('heading', { name: 'Sign in to the inspector' })).toBeNull();
     vi.unstubAllGlobals();
+  });
+});
+
+describe('the Status page left open while the memory is written to elsewhere', () => {
+  it('follows the counts, with Refresh never disabled for it', async () => {
+    const answers: Record<string, unknown> = { status: STATUS };
+    renderApp(fakeClient(answers), '/status');
+    const refresh = await screen.findByRole('button', { name: 'Refresh' });
+    await waitFor(() => {
+      expect(refresh).toBeEnabled();
+    });
+    const main = screen.getByRole('main');
+    expect(main).not.toHaveTextContent(/4,?321/);
+    const disabled = vi.fn();
+    const observer = new MutationObserver(() => {
+      if (refresh.hasAttribute('disabled')) disabled();
+    });
+    observer.observe(refresh, { attributes: true });
+
+    answers['status'] = { ...STATUS, vault: { ...STATUS.vault, notes: 4321 } };
+    act(() => {
+      publishMemoryChange('write');
+    });
+    await waitFor(
+      () => {
+        expect(main).toHaveTextContent(/4,?321/);
+      },
+      { timeout: 3000 },
+    );
+    observer.disconnect();
+    expect(disabled).not.toHaveBeenCalled();
   });
 });

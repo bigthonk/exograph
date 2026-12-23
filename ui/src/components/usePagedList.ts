@@ -44,6 +44,12 @@ export interface PagedList<T> {
   reload: () => void;
   /** Fetches again as many items as are shown, keeping them on screen meanwhile. */
   refresh: () => void;
+  /**
+   * The same for a memory that changed under the page (live/changes.ts): a failure is
+   * not shown and changes nothing, and nothing is asked while a failure is shown, which
+   * Retry answers, or before the first page.
+   */
+  refreshQuietly: () => void;
 }
 
 interface Ask {
@@ -52,6 +58,8 @@ interface Ask {
   mode: 'first' | 'more' | 'refresh';
   cursor?: string | undefined;
   limit?: number | undefined;
+  /** A refresh whose failure is not shown. */
+  quiet?: boolean;
 }
 
 interface Settled<T> {
@@ -149,6 +157,11 @@ export function usePagedList<Q, T>(
           setAsk((a) => ({ key: a.key, n: a.n + 1, mode: 'first' }));
           return;
         }
+        if (ask.quiet) {
+          // The list stays as it is shown; only the asking is over.
+          setSettled((prev) => (prev?.key === askKey ? { ...prev, n: ask.n } : prev));
+          return;
+        }
         setSettled((prev) => ({
           key: askKey,
           n: ask.n,
@@ -189,6 +202,17 @@ export function usePagedList<Q, T>(
       limit: Math.min(Math.max(shown, 1), maxLimit),
     }));
   }, [pending, shown, maxLimit]);
+  const quietly = !pending && current !== null && current.error === undefined;
+  const refreshQuietly = useCallback(() => {
+    if (!quietly) return;
+    setAsk((a) => ({
+      key: a.key,
+      n: a.n + 1,
+      mode: 'refresh',
+      limit: Math.min(Math.max(shown, 1), maxLimit),
+      quiet: true,
+    }));
+  }, [quietly, shown, maxLimit]);
 
   return {
     items: current?.items ?? [],
@@ -202,5 +226,6 @@ export function usePagedList<Q, T>(
     loadMore,
     reload,
     refresh,
+    refreshQuietly,
   };
 }

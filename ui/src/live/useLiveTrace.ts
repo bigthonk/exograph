@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { isEvidenceLookup } from '../atlas/live/evidence';
 import { publishLiveEvent } from './bus';
+import { publishMemoryChange, WRITE_SETTLE_MS } from './changes';
 import { agentName, spokenSummary } from './format';
 import { isOwnCall } from './own';
 import { resolveLiveSource } from './source';
@@ -189,6 +190,8 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
     setSession(latestEvent ? latestEvent.session : null);
   }, []);
   const opened = useRef(false);
+  // The stream has been open before: opening again may follow events nobody received.
+  const openedBefore = useRef(false);
   const seen = useRef(new Set<string>());
   const lastSpoken = useRef(0);
   const replayTimer = useRef<number | null>(null);
@@ -212,6 +215,10 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
         onOpen: () => {
           if (!cancelled) {
             opened.current = true;
+            // A stream that opens again resumes where it stopped when it can; a write it
+            // could not resume over is read by looking again (changes.ts).
+            if (openedBefore.current) publishMemoryChange('look');
+            openedBefore.current = true;
             setStatus('live');
             setAssertive('');
           }
@@ -223,6 +230,18 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
           seen.current.add(key);
           if (seen.current.size > MAX_EVENTS * 2) {
             seen.current = new Set([...seen.current].slice(seen.current.size - MAX_EVENTS));
+          }
+          // A write that lands while the page is open: every view reads again, whatever
+          // the drawer lists (a paused list, a chosen session, the viewer's own calls).
+          // The history loaded before the stream opened is older than what the views
+          // read, but the index may not have shown them a write of its last seconds: a
+          // page opened just after an assistant wrote reads again too.
+          if (
+            event.ok &&
+            (event.write !== undefined || event.tool === 'note_append') &&
+            (opened.current || Math.abs(Date.now() - Date.parse(event.t)) <= WRITE_SETTLE_MS)
+          ) {
+            publishMemoryChange('write');
           }
           const sorted = [...eventsRef.current, event].sort((a, b) => {
             if (a.t !== b.t) return a.t < b.t ? -1 : 1;
@@ -273,9 +292,14 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
           setHeld(0);
           setEvents([]);
           setGap(false);
+          // The events of the old file are gone, and with them any write not yet seen.
+          publishMemoryChange('look');
         },
         onGap: () => {
-          if (!cancelled) setGap(true);
+          if (cancelled) return;
+          setGap(true);
+          // Among the events pruned unread there may have been a write.
+          publishMemoryChange('look');
         },
         onLost: (message) => {
           if (cancelled) return;

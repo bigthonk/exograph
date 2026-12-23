@@ -15,6 +15,7 @@ import { Page } from '../components/Page';
 import { EmptyState, ErrorState, LoadingState } from '../components/states';
 import { usePagedList } from '../components/usePagedList';
 import { useCharacterKeys } from '../keyboard/useCharacterKeys';
+import { useMemoryRefresh } from '../live/useMemoryRefresh';
 import {
   AuthorChip,
   CategoryTag,
@@ -306,6 +307,9 @@ export default function ActivityPage() {
   const filters = useMemo(() => filtersFrom(params, vaults), [params, vaults]);
   const source = useActivitySource();
   const list = usePagedList(filters, source);
+  // A write made while the page is open joins the list (spec 8.5): the rows shown are
+  // read again and stay meanwhile, so the list neither empties nor loses its place.
+  useMemoryRefresh(list.refreshQuietly);
   const [active, setActive] = useState(0);
   const links = useRef<Array<HTMLAnchorElement | null>>([]);
   const [now] = useState(() => new Date());

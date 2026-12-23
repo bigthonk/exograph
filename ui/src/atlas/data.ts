@@ -212,6 +212,10 @@ export class AtlasStore {
    */
   private allTicks: readonly string[] | null = null;
   private askingTicks = false;
+  /** A refresh is reading the overview: another one waits for the next change. */
+  private refreshingOverview = false;
+  /** Vaults a refresh is listing again, unseen: no state of theirs says so. */
+  private readonly quietListings = new Set<string>();
   /** Vaults by last use, most recent last, for making room. */
   private readonly recent: string[] = [];
   /** Vaults dropped to stay under the cap. */
@@ -363,16 +367,7 @@ export class AtlasStore {
       );
       if (generation !== this.generation) return false;
       if (asOf === null) this.allTicks = graph.ticks;
-      const overview: Overview = {
-        // Only vaults the session reads, even if an answer named another (spec 8.1).
-        vaults: graph.vaults
-          .filter((v) => this.readable.has(v.id))
-          .map((v) => ({ id: v.id, notes: v.notes })),
-        reefs: graph.reefs.map((r) => r.repo),
-        ticks: this.allTicks ?? mergeTicks(this.snapshot.overview?.ticks ?? [], graph.ticks),
-        resolved: graph.resolved ?? null,
-        cut: graph.cut === true,
-      };
+      const overview = this.overviewOf(graph);
       const reload = [...this.snapshot.vaults.entries()];
       this.set({
         status: 'ready',
@@ -415,6 +410,62 @@ export class AtlasStore {
       }
       return false;
     }
+  }
+
+  /**
+   * Reads the map again at the date shown, for a memory that changed under the open
+   * page: the overview, then each vault drawn, which stays on screen until its new
+   * listing has arrived. Nothing says that it is being read: no loading state, no
+   * `refreshing`, and an answer that says what is shown already changes nothing, so the
+   * page is not drawn again for it. A failure changes nothing either: the map shown
+   * stays, and the next change asks again. Nothing is asked while there is no map yet,
+   * while another date is on its way or while an overview's failure is shown: those are
+   * answered by the load under way, or by the person's Try again.
+   */
+  async refresh(): Promise<void> {
+    const { overview: shown, asOf } = this.snapshot;
+    if (!shown || this.snapshot.pendingAsOf !== undefined || this.snapshot.error) return;
+    if (this.refreshingOverview) return;
+    const generation = this.generation;
+    const stale = () => generation !== this.generation;
+    this.refreshingOverview = true;
+    try {
+      const graph = await this.fetch(asOf === null ? {} : { as_of: asOf }, stale);
+      if (stale()) return;
+      if (asOf === null) this.allTicks = graph.ticks;
+      const overview = this.overviewOf(graph);
+      // The same map keeps its object, so nothing that depends on it is worked out again.
+      if (JSON.stringify(overview) !== JSON.stringify(this.snapshot.overview)) {
+        this.set({ overview });
+      }
+      for (const [id, state] of this.snapshot.vaults) {
+        // A listing under way brings the vault itself; a failed one waits for Try again.
+        if (state.status !== 'ready' || state.refreshing || this.quietListings.has(id)) continue;
+        if (!overview.vaults.some((v) => v.id === id)) continue;
+        this.quietListings.add(id);
+        void this.fetchVault(id, state.folder, true, true).finally(() =>
+          this.quietListings.delete(id),
+        );
+      }
+    } catch {
+      // The map shown stays.
+    } finally {
+      this.refreshingOverview = false;
+    }
+  }
+
+  /** The overview an answer of the whole map gives. */
+  private overviewOf(graph: Graph): Overview {
+    return {
+      // Only vaults the session reads, even if an answer named another (spec 8.1).
+      vaults: graph.vaults
+        .filter((v) => this.readable.has(v.id))
+        .map((v) => ({ id: v.id, notes: v.notes })),
+      reefs: graph.reefs.map((r) => r.repo),
+      ticks: this.allTicks ?? mergeTicks(this.snapshot.overview?.ticks ?? [], graph.ticks),
+      resolved: graph.resolved ?? null,
+      cut: graph.cut === true,
+    };
   }
 
   /** The ticks of the overview at Now, for a map opened at a past date. */
@@ -530,7 +581,12 @@ export class AtlasStore {
     this.set({ vaults });
   }
 
-  private async fetchVault(id: string, folder: string | null, refresh: boolean) {
+  /**
+   * Lists a vault's notes. `refresh` keeps the notes drawn until the new listing is
+   * whole. `quiet`, with it, is store.refresh's listing: the vault's state changes only
+   * when the new listing is whole and differs from the one drawn, and not when it fails.
+   */
+  private async fetchVault(id: string, folder: string | null, refresh: boolean, quiet = false) {
     const generation = this.generation;
     const listing = (this.listings.get(id) ?? 0) + 1;
     this.listings.set(id, listing);
@@ -542,7 +598,7 @@ export class AtlasStore {
     let folderIndex = previous?.folderIndex ?? null;
     // A refresh keeps the old notes on screen until the new ones arrive.
     if (!refresh || !previous) this.putVault(id, emptyVault(total, folder, folderIndex));
-    else this.putVault(id, { ...previous, refreshing: true });
+    else if (!quiet) this.putVault(id, { ...previous, refreshing: true });
     const folders = new Map<string, GraphFolder>();
     let sources: VaultState['sources'] = [];
     const edges: GraphEdge[] = [];
@@ -607,7 +663,7 @@ export class AtlasStore {
         // A page that says there is more but gives no cursor ends the listing.
         const done = !page.more || partial || page.cursor === undefined;
         if (done || !refresh) {
-          this.putVault(id, {
+          const next: VaultState = {
             status: done ? 'ready' : 'loading',
             folders: [...folders.values()].sort((a, b) =>
               a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
@@ -622,7 +678,10 @@ export class AtlasStore {
             cut,
             error: null,
             notice,
-          });
+          };
+          const drawn = this.snapshot.vaults.get(id);
+          // The same listing keeps its object, so the map is not laid out again.
+          if (!quiet || !drawn || !sameListing(drawn, next)) this.putVault(id, next);
         }
         if (done) return;
         cursor = page.cursor;
@@ -631,6 +690,8 @@ export class AtlasStore {
       if (isAbort(error) || stale()) return;
       const failure = toApiError(error);
       const current = this.snapshot.vaults.get(id);
+      // Nothing of the vault was changed for a quiet listing: it stays as drawn.
+      if (quiet && current?.status === 'ready') return;
       this.putVault(id, {
         ...(current ?? emptyVault(total, folder, folderIndex)),
         status: 'error',
@@ -639,6 +700,12 @@ export class AtlasStore {
       });
     }
   }
+}
+
+/** Whether two states of a vault say the same: `refreshing`, never set by one, aside. */
+function sameListing(a: VaultState, b: VaultState): boolean {
+  const told = (state: VaultState) => JSON.stringify({ ...state, refreshing: undefined });
+  return told(a) === told(b);
 }
 
 /** The dates of both lists, once each, oldest first. */

@@ -17,6 +17,7 @@ import { EmptyState, ErrorState, LoadingState } from '../components/states';
 import { usePagedList } from '../components/usePagedList';
 import { canWriteTo } from '../compose/access';
 import { useCharacterKeys } from '../keyboard/useCharacterKeys';
+import { useMemoryRefresh } from '../live/useMemoryRefresh';
 import {
   CategoryTag,
   DriftChip,
@@ -290,6 +291,15 @@ export default function ReviewPage() {
       controller.abort();
     };
   }, [waiting, api, refreshCounts]);
+
+  // A write made elsewhere while the inbox is open: an assistant's new inference joins
+  // the queue, and a line it replaced leaves. The badge follows the same signal itself.
+  // Not under an open composer: the queue stays as the person saw it when they chose
+  // the item, and is read once when the composer closes.
+  useMemoryRefresh(() => {
+    queue.refreshQuietly();
+    refreshCounts();
+  }, triage !== null);
 
   const move = (step: number) => {
     if (items.length === 0) return;

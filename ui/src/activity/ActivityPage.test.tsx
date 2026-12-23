@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../api/client';
 import type { ListPage } from '../components/usePagedList';
 import { fakeApi, signedIn, WRITER } from '../compose/testing';
+import { publishMemoryChange } from '../live/changes';
 import { ADA, CURSOR, VAULT } from '../provenance/testing';
 import ActivityPage from './ActivityPage';
 import {
@@ -334,5 +335,83 @@ describe('the activity states', () => {
       expect(api.calls).toEqual([]);
     }
     vi.restoreAllMocks();
+  });
+});
+
+describe('agent activity left open while an agent writes', () => {
+  const NEW: ActivityWrite = {
+    t: at(0),
+    write_id: 'w-0013',
+    author: CURSOR,
+    vault: VAULT,
+    note: 'decisions/kestrel.md',
+    lines: [
+      {
+        line_id: '0123456789ab',
+        category: 'decision',
+        provenance: 'stated',
+        text: '- [decision] Kestrel launches on Thursday #stated (by:cursor-ada@5e6f7a8b 2026-12-23) (2026-12-23)',
+      },
+    ],
+  };
+
+  it('adds the write to the list, with the rows shown kept on screen meanwhile', async () => {
+    let writes = WRITES;
+    let release: (() => void) | undefined;
+    const { asks } = renderActivity((_, page) => {
+      // The reading after the change waits, to see what the page shows meanwhile.
+      if (page.limit === undefined) return { items: writes, more: false };
+      return new Promise((resolve) => {
+        release = () => resolve({ items: writes, more: false });
+      });
+    });
+    await screen.findByRole('list', { name: 'Agent writes' });
+    expect(rows()).toHaveLength(2);
+
+    writes = [NEW, ...WRITES];
+    act(() => {
+      publishMemoryChange('write');
+    });
+    await waitFor(
+      () => {
+        expect(release).toBeDefined();
+      },
+      { timeout: 3000 },
+    );
+    // As many rows as are shown are asked for again, and they stay while the answer comes.
+    expect(asks.at(-1)).toEqual({ filters: {}, page: { limit: 2 } });
+    expect(rows()).toHaveLength(2);
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    act(() => {
+      release?.();
+    });
+    await waitFor(() => {
+      expect(rows()).toHaveLength(3);
+    });
+    expect(rows()[0]).toHaveTextContent('Kestrel launches on Thursday');
+  });
+
+  it('shows no error when that reading fails, and keeps the list', async () => {
+    let fail = false;
+    const { asks } = renderActivity(() =>
+      fail ? new ApiError(503, 'internal', 'The server is busy.') : { items: WRITES, more: false },
+    );
+    await screen.findByRole('list', { name: 'Agent writes' });
+    fail = true;
+    const asked = asks.length;
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await waitFor(
+      () => {
+        expect(asks).toHaveLength(asked + 1);
+      },
+      { timeout: 3000 },
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(rows()).toHaveLength(2);
   });
 });
