@@ -17,7 +17,8 @@ cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
 python3 eval/forge_sources/run.py             # or --binary target/debug/exograph, the original
 ```
 
-It needs Python 3.9 and Git 2.29 or later. A scored run ends with the line `PASS` or `FAIL`,
+It needs Python 3.9 and Git 2.32 or later. Git is run without the configuration of the
+person or the machine, so that what it prints depends on the fixture alone. A scored run ends with the line `PASS` or `FAIL`,
 and anything but `PASS` exits 1. Both implementations pass.
 
 There is no connector here and nothing reaches a forge. What a connector would be allowed
@@ -140,9 +141,11 @@ figure she corrected must be in the replaced line and its source and nowhere els
 correction that cited the edited comment and repeated the old figure would fail, and the
 case is refused before anything runs if its own lines say so.
 
-Each line of the case also names a phrase it rests on, which must be in the line and in
-the forge's own words of a source that line cites. Two proposals with their sources
-exchanged, or a first rejection with another figure than its comment, are refused. A
+Each line of the case also names the phrases it rests on, which must be in the line and
+in the forge's own words of a source that line cites: for a proposal, in what somebody
+wrote in the thread, not in a commit or an event. No line may be dated before a source
+it cites. Two proposals with their sources exchanged, a first rejection with another
+figure than its comment, and a proposal that cites the later merge are refused. A
 decision rests on an approval and a merge instead.
 
 The engineer takes no answer that says it is not whole: a search that names a scope it
@@ -202,6 +205,10 @@ expects of Git is what `git` finds.
 
 ## What it does not show
 
+- **The lines are a person's paraphrase.** The phrases above tie each line to its source
+  where it matters here: the figure, the deadline, the proposal. A word of a line that no
+  phrase covers is not checked against the comment, and no program could check that a
+  paraphrase is fair.
 - **No model reads the comments.** The lines are planned in `case.json`, as a person or an
   assistant would write them after reading the sources. Whether a model words them well,
   or notices that a comment was edited, is not measured.
@@ -213,6 +220,10 @@ expects of Git is what `git` finds.
   evaluation. The server does not know that two source files are wordings of one comment:
   the engineer finds the later one by the files' names. And it does not flag a line whose
   source was edited later, as it flags code that drifted.
+- **Around midnight the control can come out one short.** A line's id holds the day it was
+  recorded. If the day changes between the run and its control, the control's correction
+  points at another id, and five lines are found twice instead of six. The run then fails
+  and says so; run it again.
 - **One small repository.** Rate limits, paging, large threads, attachments and renamed
   repositories are not here.
 

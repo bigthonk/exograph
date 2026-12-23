@@ -137,6 +137,18 @@ class Fixture(unittest.TestCase):
             for k, v in before.items():
                 os.environ.pop(k) if v is None else os.environ.update({k: v})
 
+    def test_a_commit_is_absent_only_when_git_says_so(self):
+        self.assertTrue(run.has(self.repo, self.ids["first"]))
+        self.assertFalse(run.has(self.repo, "0" * 40))
+        tree = run.git(self.repo, "rev-parse", self.ids["first"] + "^{tree}").strip()
+        self.assertFalse(run.has(self.repo, tree))                 # there, and no commit
+        for broken in (os.path.join(self.work, "no-such.git"), self.work):
+            with self.assertRaisesRegex(RuntimeError, "could not say"):
+                run.has(broken, self.ids["first"])
+        with self.assertRaisesRegex(RuntimeError, "status"):
+            run.git(os.path.join(self.work, "no-such.git"), "log")
+        self.assertGreaterEqual(run.git_version(), run.GIT_NEEDED)
+
     def test_a_mirror_has_only_what_the_main_branch_reached_at_each_reading(self):
         mirror = os.path.join(self.work, "mirror.git")
         os.makedirs(mirror)
@@ -423,6 +435,12 @@ class Link(unittest.TestCase):
             self.assertEqual(note.appends, 0)
         self.assertEqual(link.link(Failing({"error": {"code": "not_found", "message": ""}}), CASE, staged(0)), 3)
 
+    def test_the_writer_is_held_to_the_contract_but_for_what_is_written_down(self):
+        known = 'note_append {"note": "decisions/webhook-retries.md"}: note_append: unknown field \'vault\''
+        self.assertEqual(run.unlisted([known]), [])
+        other = 'note_append {"note": "decisions/webhook-retries.md"}: note_append: missing field \'write_id\''
+        self.assertEqual(run.unlisted([known, other, known]), [other])
+
     def test_a_line_already_there_is_found_whoever_stamped_it(self):
         note = Note()
         link.link(note, CASE, staged(0))
@@ -500,10 +518,25 @@ class Key(unittest.TestCase):
         unfit(lambda c: first(c)["lines"][2].update(text=first(c)["lines"][2]["text"].replace("fifteen", "fifty")),
               "rejected-first: 'fifteen minutes' is not both in the line and in a source it cites")
         unfit(lambda c: first(c)["lines"][2].update(text=first(c)["lines"][2]["text"].replace("fifteen", "fifty"),
-                                                    rests_on="fifty minutes"),
+                                                    rests_on=["fifty minutes"]),
               "rejected-first: 'fifty minutes' is not both in the line and in a source it cites")
         unfit(lambda c: first(c)["lines"][0].pop("rests_on"), "proposal-once: no phrase says what it rests on")
-        unfit(lambda c: second(c)["lines"][1].update(rests_on="Retry a failed webhook"), "proposal-fixed: 'Retry a failed webhook' is not both")
+        unfit(lambda c: first(c)["lines"][0].update(rests_on=[]), "proposal-once: no phrase says what it rests on")
+        # The deadline the reviewer gave is part of the reason, in both wordings of the rejection.
+        for stage, line in ((first, 2), (second, 0)):
+            unfit(lambda c: stage(c)["lines"][line].update(text=stage(c)["lines"][line]["text"].replace(
+                "a job waits only five", "a job waits only ten")), "'a job waits only five' is not both in the line")
+        # What was proposed is what somebody wrote in the thread, before the line was recorded.
+        merged = "commits/" + CASE["commits"]["merged"]
+        unfit(lambda c: second(c)["lines"][1].update(sources=[merged]),
+              "proposal-fixed: 'every 30 seconds' is not both in the line and in a source it cites")
+        unfit(lambda c: second(c)["lines"][1].update(sources=[merged]), "proposal-fixed is dated 2026-03-03, before")
+        unfit(lambda c: second(c)["lines"][1].update(sources=["pull-14/description", merged]),
+              "proposal-fixed is dated 2026-03-03, before ['commits/b23fa38e")
+        unfit(lambda c: second(c)["lines"][2].update(date="2026-03-03"), "decision is dated 2026-03-03, before")
+        unfit(lambda c: first(c)["lines"][0].update(date="2026-02-28"), "proposal-once is dated 2026-02-28, before")
+        unfit(lambda c: second(c)["lines"][1].update(rests_on=["Retry a failed webhook"]), "proposal-fixed: 'Retry a failed webhook' is not both")
+        unfit(lambda c: second(c)["lines"][1].update(rests_on="every 30 seconds"), "rests_on is a list of phrases")
         unfit(lambda c: c["facts"].pop(5), "no fact is only in what was replaced")
         unfit(lambda c: c["facts"][5].update({"in": ["replaced_source"]}), "is in ['replaced', 'replaced_source'] of the answer")
         unfit(lambda c: [c["facts"].pop(i) for i in (6, 4, 2)], "no fact is in the line that holds now and its source")

@@ -56,6 +56,10 @@ def holding(case, upto, question):
     return [l["key"] for l in lines_of(case, upto) if handoff.holds(verbatim(l), question)]
 
 
+# The items a person wrote in a thread: a description, a comment, a review, a review comment.
+WRITTEN = re.compile(r"/(description|comment-[0-9]+|review-[0-9]+|review-comment-[0-9]+)$")
+
+
 def threads_of(export, ref):
     """(the thread a reference is in, its kind, its URL), or None when the export lacks it."""
     kind, _, number = ref.partition("/")[0].partition("-")
@@ -377,15 +381,24 @@ def check_case(case, exports):
                     problems.append("%s cites %s, which %s does not have" % (l["key"], ref, stage["export"]))
             if not l["sources"]:
                 problems.append("%s cites nothing" % l["key"])
-            # A line must say what its own source says: a phrase of the line that is in the
-            # forge's own words of an item it cites. A decision rests on an approval and a
-            # merge instead, which `unsupported` checks.
-            if "rests_on" in l:
-                said = [t for ref in l["sources"] for t in (item_of(exports[stage["export"]], ref) or {"texts": []})["texts"]]
-                if l["rests_on"].lower() not in l["text"].lower() or not any(l["rests_on"].lower() in t.lower() for t in said):
-                    problems.append("%s: %r is not both in the line and in a source it cites" % (l["key"], l["rests_on"]))
-            elif l["category"] != "decision":
+            # A line must say what its own source says: phrases of the line that are in the
+            # forge's own words of an item it cites. What somebody proposed is in what they
+            # wrote in the thread, not in a commit or an event. A decision rests on an
+            # approval and a merge instead, which `unsupported` checks.
+            cited = [(ref, item_of(exports[stage["export"]], ref)) for ref in l["sources"]]
+            said = [t for ref, item in cited if item is not None for t in item["texts"]
+                    if l["category"] != "proposal" or WRITTEN.search(ref)]
+            if not isinstance(l.get("rests_on", []), list):
+                return ["%s: rests_on is a list of phrases" % l["key"]]
+            for phrase in l.get("rests_on", []):
+                if phrase.lower() not in l["text"].lower() or not any(phrase.lower() in t.lower() for t in said):
+                    problems.append("%s: %r is not both in the line and in a source it cites" % (l["key"], phrase))
+            if not l.get("rests_on") and l["category"] != "decision":
                 problems.append("%s: no phrase says what it rests on in its source" % l["key"])
+            # Nothing is recorded on the strength of what was written later.
+            late = sorted(ref for ref, item in cited if item is not None and item["time"][:10] > l["date"])
+            if late:
+                problems.append("%s is dated %s, before %r that it cites" % (l["key"], l["date"], late))
             if sorted(a["anchor"] for a in l.get("anchors", [])) != sorted(ANCHOR.findall(l["text"])):
                 problems.append("%s: its anchors are not the ones in its text" % l["key"])
             for a in l.get("anchors", []):

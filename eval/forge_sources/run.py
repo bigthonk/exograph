@@ -40,6 +40,7 @@ import datetime
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -54,18 +55,36 @@ import link  # noqa: E402
 import render  # noqa: E402
 
 REPO_ROOT = os.path.dirname(os.path.dirname(HERE))
-handoff, mcp = engineer.handoff, engineer.mcp
+handoff, mcp, session = engineer.handoff, engineer.mcp, expected.session
 # Where the commits the case names are in fixture/history.fi.
 REFS = {"start": "refs/heads/main~1", "first": "refs/pull/14/first", "head": "refs/pull/14/head",
         "merged": "refs/heads/main"}
 
 
-def git(directory, *args, **kwargs):
-    """Git as it is with no configuration of the person's or the machine's: what it prints
-    must depend on the repository alone."""
+GIT_NEEDED = (2, 32)       # the first Git that can be told to read no configuration but the repository's
+
+
+def git_process(directory, *args, **kwargs):
+    """Git as it is with no configuration of the person's or the machine's: what it does
+    must depend on the repository alone. `directory` is the repository itself, named
+    outright, so that no setting about finding one applies."""
     env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull, GIT_CONFIG_NOSYSTEM="1")
-    return subprocess.run(["git", "-C", directory, *args], check=True, stdout=subprocess.PIPE,
-                          stderr=subprocess.PIPE, env=env, **kwargs).stdout.decode()
+    return subprocess.run(["git", "--git-dir=" + directory, *args], stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, env=env, **kwargs)
+
+
+def git(directory, *args, **kwargs):
+    done = git_process(directory, *args, **kwargs)
+    if done.returncode != 0:
+        raise RuntimeError("git %s: status %d: %s" % (" ".join(args), done.returncode, done.stderr.decode()[-500:]))
+    return done.stdout.decode()
+
+
+def git_version():
+    """The version of Git as a tuple of numbers, or None when it cannot be read."""
+    found = re.match(r"git version (\d+)\.(\d+)", subprocess.run(
+        ["git", "--version"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout.decode())
+    return tuple(int(n) for n in found.groups()) if found else None
 
 
 def load():
@@ -214,16 +233,28 @@ def refresh(tools, case, export, collection, vault):
 def write(binary, root, case, stages, blind=False):
     """One session of the linker, as the assistant of the person it records for."""
     who = case["writer"]
-    server = mcp.Server(binary, root, ["--as", who["as"]] + [x for f in who["for"] for x in ("--for", f)])
+    server = mcp.Server(binary, root, ["--as", who["as"]] + [x for f in who["for"] for x in ("--for", f)],
+                        check_shapes=True)
     timer = handoff.kill_after(handoff.LIMIT, server)
     try:
         server.handshake(who["client"]["name"], who["client"]["version"])
-        return link.link(server, case, stages, blind)
+        wrote = link.link(server, case, stages, blind)
     finally:
         code = server.close()
         timer.cancel()
         if code != 0:
             raise RuntimeError("the linker's server exited with status %r" % code)
+    unknown = unlisted(server.violations)
+    if unknown:
+        raise RuntimeError("the linker's server answered against the contract: %s" % "; ".join(unknown))
+    return wrote
+
+
+def unlisted(violations):
+    """The answers against the contract that are not a difference already written down
+    (`eval/session.py`, KNOWN: `note_append` answers with a `vault` field)."""
+    known = [message for _, message, _ in session.KNOWN]
+    return [v for v in violations if not any(v.endswith(": " + message) for message in known)]
 
 
 def engineer_process(binary, root, task):
@@ -290,8 +321,15 @@ def in_git(mirror, phrase):
 
 
 def has(mirror, commit):
-    return subprocess.run(["git", "-C", mirror, "cat-file", "-e", commit + "^{commit}"],
-                          capture_output=True).returncode == 0
+    """Does a repository have a commit? Git is asked what the object is and answers
+    `<id> commit <size>` or `<id> missing`. A Git that fails says neither, and that is a
+    failure, not an absent commit."""
+    done = git_process(mirror, "cat-file", "--batch-check", input=(commit + "\n").encode())
+    said = done.stdout.decode().split()
+    if done.returncode != 0 or done.stderr or len(said) < 2 or said[0] != commit:
+        raise RuntimeError("git could not say whether %s has %s: status %d: %s %s" % (
+            mirror, commit, done.returncode, done.stdout.decode()[-200:], done.stderr.decode()[-500:]))
+    return said[1] == "commit"
 
 
 def judge(root, mirror, case, exports, at, days, out):
@@ -527,6 +565,8 @@ def main():
     for needed in (binary, os.path.join(tools, "import"), os.path.join(tools, "import-apply")):
         if not os.path.exists(needed):
             sys.exit("%s is not built; README.md has the two build commands" % needed)
+    if (git_version() or (0, 0)) < GIT_NEEDED:
+        sys.exit("Git %d.%d or later is needed, to run it without the configuration of this machine" % GIT_NEEDED)
     version = subprocess.run([binary, "--version"], capture_output=True, text=True, check=True).stdout.strip()
     print(version)
     work = os.path.realpath(args.keep) if args.keep else os.path.realpath(tempfile.mkdtemp(prefix="exograph-forge-"))
