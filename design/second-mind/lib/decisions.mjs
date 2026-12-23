@@ -11,7 +11,7 @@
  * @typedef {object} Decision
  * @property {string} id       The line id of its first line. A correction never changes it;
  *   being made one with another decision can, and `firsts` still holds the old one.
- * @property {string[]} firsts The ids of every decision it began from: more than one when
+ * @property {{ note: string, id: string }[]} firsts The ids of every decision it began from: more than one when
  *   a line replaced two decisions and so made them one. `id` is the first of them.
  * @property {string} vault
  * @property {string} note     The note of its first line. A later line can be in another.
@@ -97,7 +97,7 @@ export function decisionsOf(lines) {
     }
     out.push({
       id: idOf(first),
-      firsts: firsts.map(idOf),
+      firsts: firsts.map((l) => ({ note: l.loc.note, id: idOf(l) })),
       vault: first.loc.vault,
       note: first.loc.note,
       lines: ordered,

@@ -44,8 +44,9 @@ import { idOf, sameLine } from './decisions.mjs';
  *
  * @typedef {{ to: 'stay' }
  *   | { to: 'panel', when: 'covering' | 'always' }
- *   | { to: 'item', level: 'note' | 'decision' | 'line' | 'source', id: string, note: string }} Focus
- *   `note` tells apart two items with one id. A decision's is the note it began in.
+ *   | { to: 'item', level: 'note' | 'decision' | 'line' | 'source', id: string,
+ *       vault: string | null, note: string }} Focus
+ *   `vault` and `note` tell apart two items with one id. A decision's is the note it began in.
  *
  * @typedef {{ from: Decision | null, to: Decision | null }} Decided
  */
@@ -149,31 +150,34 @@ export function show(s, data) {
   const inNote = data.decisions.filter((d) =>
     d.lines.some((l) => l.loc.vault === at.vault && l.loc.note === at.note),
   );
-  // The same id in two notes: the decision that began in the note of the address.
-  const naming = inNote.filter((d) => s.decision !== null && d.firsts.includes(s.decision));
-  const named = naming.find((d) => d.note === at.note) ?? naming[0];
+  // The same id in two notes: the decision with that line in the note of the address.
+  /** @param {Decision} d @param {string} [note] */
+  const names = (d, note) =>
+    d.firsts.some((f) => f.id === s.decision && (note === undefined || f.note === note));
+  const named = inNote.find((d) => names(d, at.note)) ?? inNote.find((d) => names(d));
   const line =
     data.lines.find(
       (l) => l.loc.vault === at.vault && l.loc.note === at.note && idOf(l) === s.line,
     ) ?? null;
   // A line's own decision; else the one named, for a line beside it; else the only one the
   // note holds, so an address with just `note` opens on it.
-  const decision =
-    data.decisions.find((d) => line !== null && d.lines.some((l) => sameLine(l, line))) ??
-    named ??
-    (inNote.length === 1 ? (inNote[0] ?? null) : null);
+  const own = data.decisions.find((d) => line && d.lines.some((l) => sameLine(l, line)));
+  const decision = own ?? named ?? (inNote.length === 1 ? (inNote[0] ?? null) : null);
   if (s.decision !== null && !named && !line) {
     return { selection: top, level: 'overview', missing: true, decision: null, line: null };
   }
   const cited = line?.sources.some(
     (c) => c.resolved && data.sourcePath(at.vault, c.target) === s.source,
   );
+  // Beside a line, which keeps its own note, the id of the decision's line in that note tells
+  // it from another decision there.
+  const alias = line && !own ? decision?.firsts.find((f) => f.note === at.note) : undefined;
   /** @type {Selection} */
   const selection = {
     vault: at.vault,
     // Its id is that of a line in the note it began in, so the two go together.
     note: line || !decision ? at.note : decision.note,
-    decision: decision?.id ?? null,
+    decision: alias?.id ?? decision?.id ?? null,
     line: line ? s.line : null,
     source: cited ? s.source : null,
     asOf: s.asOf,
@@ -216,7 +220,14 @@ export function step(s, action, decision = null) {
       return { ...s, decision: action.decision, line: action.line, source: null };
     case 'up':
       if (s.source !== null) return { ...s, source: null };
-      if (s.line !== null) return { ...s, note: decision?.note ?? s.note, line: null };
+      if (s.line !== null) {
+        return {
+          ...s,
+          note: decision?.note ?? s.note,
+          decision: decision?.id ?? s.decision,
+          line: null,
+        };
+      }
       return top;
     case 'overview':
       // The vault, the folder and the day are filters, not selection: they stay.
@@ -247,12 +258,10 @@ function isAbove(from, to, decided) {
     case 'note':
       return from.line !== null && from.vault === to.vault && from.note === to.note;
     case 'decision':
-      if (from.line === null || from.vault !== to.vault || from.decision !== to.decision) {
-        return false;
-      }
+      if (from.line === null || from.vault !== to.vault) return false;
       return decided.from && decided.to
-        ? decided.from.note === decided.to.note
-        : from.note === to.note;
+        ? decided.from.note === decided.to.note && decided.from.id === decided.to.id
+        : from.note === to.note && from.decision === to.decision;
     case 'line':
       return sameSelection({ ...from, source: null, asOf: to.asOf }, to) && from.source !== null;
     case 'source':
@@ -280,12 +289,17 @@ export function focusFor(from, to, action, decided = { from: null, to: null }) {
   const chose = action && ['note', 'decision', 'line', 'source'].includes(action);
   if (!chose && isAbove(from, to, decided)) {
     const level = levelOf(to);
+    const { vault } = from;
     const note = from.note ?? '';
-    if (level === 'line') return { to: 'item', level: 'source', id: from.source ?? '', note };
-    if (level !== 'overview') return { to: 'item', level: 'line', id: from.line ?? '', note };
-    return from.decision !== null
-      ? { to: 'item', level: 'decision', id: from.decision, note: decided.from?.note ?? note }
-      : { to: 'item', level: 'note', id: note, note };
+    if (level === 'line') {
+      return { to: 'item', level: 'source', id: from.source ?? '', vault, note };
+    }
+    if (level !== 'overview') {
+      return { to: 'item', level: 'line', id: from.line ?? '', vault, note };
+    }
+    if (from.decision === null) return { to: 'item', level: 'note', id: note, vault, note };
+    const at = decided.from ?? { id: from.decision, note };
+    return { to: 'item', level: 'decision', id: at.id, vault, note: at.note };
   }
   if (sameSelection(from, { ...to, asOf: from.asOf })) {
     return chose ? { to: 'panel', when: 'always' } : { to: 'stay' };

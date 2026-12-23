@@ -34,11 +34,12 @@ const QUESTIONS = [
 /** The visible text of each block of the page: that of its own, not of blocks inside it. */
 const blocks = () => {
   const kinds = 'li, [role=option], article, section, aside, pre';
-  // Whether some of the text is left after what cuts it off. What a list or a panel can
+  // Whether some of the word is left after what cuts it off. What a list or a panel can
   // scroll to counts; the page is not scrolled here.
-  const onScreen = (text, parent) => {
+  const onScreen = (text, word, parent) => {
     const range = document.createRange();
-    range.selectNodeContents(text);
+    range.setStart(text, word.index);
+    range.setEnd(text, word.index + word[0].length);
     return [...range.getClientRects()].some((rect) => {
       let { left, top, right, bottom } = rect;
       const middle = [(left + right) / 2, (top + bottom) / 2];
@@ -67,8 +68,9 @@ const blocks = () => {
     const block = parent?.closest(kinds);
     if (!block || !parent.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
       continue;
-    if (!onScreen(walk.currentNode, parent)) continue;
-    texts.set(block, `${texts.get(block) ?? ''} ${walk.currentNode.data}`);
+    const text = walk.currentNode;
+    const words = [...text.data.matchAll(/\S+/g)].filter((word) => onScreen(text, word, parent));
+    texts.set(block, [texts.get(block) ?? '', ...words.map(([word]) => word)].join(' '));
   }
   return [...texts.values()].map((text) => text.replace(/\s+/g, ' '));
 };
@@ -95,12 +97,13 @@ async function checkBlocks(browser) {
       item(
         '<div style="height:20px;overflow:hidden"><div style="transform:translateY(40px)">Alice</div></div>',
       ) +
+      '<li style="white-space:pre;line-height:20px;height:20px;overflow:hidden">Friday\nAlice</li>' +
       seen.map(item).join(''),
   );
   const read = (await page.evaluate(blocks)).map((text) => text.trim()).filter(Boolean);
   assert.deepEqual(
     read.map((text) => /Alice/.test(text)),
-    [true, false, ...hidden.map(() => false), false, ...seen.map(() => true)],
+    [true, false, ...hidden.map(() => false), false, false, ...seen.map(() => true)],
   );
   await page.close();
 }
