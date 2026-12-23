@@ -7,6 +7,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { ApiError } from '../api/client';
 import { Button } from '../components/Button';
 import { AlertIcon } from '../components/icons';
+import { CompareToggle, ComparisonPanel } from '../timeline';
 import { tickIndex } from './scrub';
 
 export interface ScrubberProps {
@@ -62,7 +63,7 @@ export function Scrubber(props: ScrubberProps) {
   };
 
   return (
-    <div className="shrink-0 border-t border-line bg-surface">
+    <div className="relative shrink-0 border-t border-line bg-surface">
       {props.error ? (
         <div
           role="alert"
@@ -80,7 +81,10 @@ export function Scrubber(props: ScrubberProps) {
           </Button>
         </div>
       ) : null}
-      <div className="flex h-12 items-center gap-4 px-4">
+      {/* The before and after of one change, on the day shown: a sheet above this bar. */}
+      <ComparisonPanel asOf={asOf} resolved={resolved} onChange={props.onChange} />
+      {/* 48px tall; below 768px the controls take a second row, so none is cut off. */}
+      <div className="flex min-h-12 items-center gap-x-4 gap-y-2 px-4 max-md:flex-wrap max-md:py-2 md:h-12">
         <p className="flex w-44 shrink-0 items-baseline gap-2 whitespace-nowrap">
           <span className="text-xs text-fg-subtle uppercase">As of</span>
           <span
@@ -90,7 +94,7 @@ export function Scrubber(props: ScrubberProps) {
             {label}
           </span>
         </p>
-        <div className="relative flex min-w-0 flex-1 items-center">
+        <div className="relative flex min-w-0 flex-1 items-center max-md:min-w-24">
           <input
             type="range"
             min={0}
@@ -136,7 +140,8 @@ export function Scrubber(props: ScrubberProps) {
             </span>
           ) : null}
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2 max-md:w-full max-md:justify-end">
+          <CompareToggle />
           <DateField key={asOf ?? 'now'} asOf={asOf} onChange={props.onChange} />
           <Button
             variant={asOf === null ? 'secondary' : 'primary'}

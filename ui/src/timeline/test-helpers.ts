@@ -81,8 +81,14 @@ export interface HarborClient extends GraphClient {
   reads: string[];
 }
 
-/** A signed-in client over the Harbor vault; `note` answers the decision note's `read`. */
-export function harborClient(note: ReadResult = HARBOR_READ): HarborClient {
+/**
+ * A signed-in client over the Harbor vault; `note` answers the decision note's `read`,
+ * and `others` the `read` of further notes, by path.
+ */
+export function harborClient(
+  note: ReadResult = HARBOR_READ,
+  others: Readonly<Record<string, ReadResult>> = {},
+): HarborClient {
   const client = graphClient({ world: WORLD, session: HARBOR_SESSION });
   const reads: string[] = [];
   return {
@@ -95,6 +101,8 @@ export function harborClient(note: ReadResult = HARBOR_READ): HarborClient {
       reads.push(asked);
       if (asked === HARBOR_NOTE) return Promise.resolve(note);
       if (asked === SHIPPING_NOTE) return Promise.resolve(SHIPPING_READ);
+      const other = others[asked];
+      if (other) return Promise.resolve(other);
       // A source answers to its path and to its title, as the server resolves both.
       const source = SOURCES.find((s) => s.title === asked || pathOf(s.read) === asked);
       return source

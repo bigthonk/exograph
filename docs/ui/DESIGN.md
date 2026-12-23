@@ -66,7 +66,7 @@ read. The composers are hidden. Live follows the chain rule in section
 
 Query strings are part of the view and are restored by Back:
 
-- `/atlas?vault=<id>&folder=<path>&note=<path>&line=<line_id>&as_of=<when>&live=1`
+- `/atlas?vault=<id>&folder=<path>&note=<path>&line=<line_id>&compare=<pair>&source=<path>&as_of=<when>&live=1`
 - `/search?q=<query>&scope=notes,code&prov=stated&author=<id>&vault=<id>&since=&until=&as_of=&drift=1&defect=1`
 - `/inspect?vault=<id>&note=<path>&line=<line_id>&as_of=<when>`
 - `/activity?session=<id>&event=<seq>`
@@ -673,6 +673,20 @@ the replacement action, and Endorse are disabled until the person returns
 to Now. An `as_of` the server rejects as `invalid_argument` leaves the last
 good date in place and shows the server's message. The scrubber ticks
 come from `ticks` on the graph answer.
+
+**Compare** (#417), in the scrubber, opens the selected note's changes as a
+sheet over the map: a line and the line that replaced it, side by side, each
+with its author, its evidence and three dates kept apart: when it applies
+(`valid`), when it was said (`date`) and when its stamp says it was written
+down (`written`). A date that is missing is said to be unknown. On the
+scrubber's day each side says whether it applies and whether it had been
+written by then, and a line that applies on a day before its stamp is called
+out: the view shows what is now recorded as applying then, not what had been
+written. The pair is `compare=<before line id>..<after line id>` in the
+address (`open` until a pair is named), and `source` names the cited source
+whose text is open, so Back and a reload restore both. The sheet reads today's
+lines and claims nothing about what a note said on an earlier day
+(`ui/src/timeline/README.md`).
 
 **Loading the graph**
 

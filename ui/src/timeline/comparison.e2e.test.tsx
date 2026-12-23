@@ -360,3 +360,107 @@ it('takes the place of the map while open: nothing under the sheet takes focus',
   });
   expect(screen.getByRole('button', { name: 'Compare' })).toHaveFocus();
 });
+
+/** The correction's line, to build further lines from. */
+function lateLine() {
+  const line = (HARBOR_READ.lines ?? []).find((l) => l.loc.line_id === HARBOR_LINES.late);
+  if (!line) throw new Error('the fixture has no late line');
+  return line;
+}
+
+it('steps through the changes of a note that records several', async () => {
+  const user = userEvent.setup();
+  // A third line, in force from 1 April, replaces the correction.
+  const third = {
+    ...without(lateLine(), 'superseded_by'),
+    loc: { ...lateLine().loc, line_id: 'aaaaaaaaaaaa', lines: [16, 16] as [number, number] },
+    date: '2026-04-01',
+    written: '2026-04-01',
+    valid: { from: '2026-04-01' },
+    pointers: [],
+  };
+  const chain: ReadResult = {
+    ...HARBOR_READ,
+    text: `${HARBOR_READ.text}- [supersedes] The Harbor refund limit is 100 euros #stated (by:alice 2026-04-01) src:[[Harbor call 2026-02-13]] (2026-04-01)\n`,
+    lines: [
+      ...(HARBOR_READ.lines ?? []).map((line) =>
+        line.loc.line_id === HARBOR_LINES.late
+          ? { ...line, valid: { from: '2026-02-16', to: '2026-04-01' }, superseded_by: [third.loc] }
+          : line,
+      ),
+      third,
+    ],
+  };
+  const router = renderApp(harborClient(chain), `/atlas?${NOTE}&compare=open`);
+  const panel = await comparison();
+  expect(await panel.findByText('Change 1 of 2')).toBeVisible();
+  expect(panel.getByRole('button', { name: 'Previous change' })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
+  await user.click(panel.getByRole('button', { name: 'Next change' }));
+  await waitFor(() => {
+    expect(address(router)['compare']).toBe(`${HARBOR_LINES.late}..aaaaaaaaaaaa`);
+  });
+  expect(panel.getByText('Change 2 of 2')).toBeVisible();
+  // The correction is now the earlier line, still marked as written late.
+  const before = await side(/^Before/);
+  expect(before.getByText('80', { selector: 'mark' })).toBeVisible();
+  expect(before.getByText('Backdated')).toBeVisible();
+  expect((await side(/^After/)).getByText('100', { selector: 'mark' })).toBeVisible();
+  expect(panel.getByRole('button', { name: 'Next change' })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
+  // The selected line's own change is the one shown when no pair is named.
+  await router.navigate(`/atlas?${NOTE}&line=aaaaaaaaaaaa&compare=open`);
+  expect(await panel.findByText('Change 2 of 2')).toBeVisible();
+});
+
+it('reads a replacement that is in another note of the vault', async () => {
+  const LIMITS = 'decisions/harbor-limits.md';
+  const moved = {
+    ...lateLine(),
+    loc: { ...lateLine().loc, note: LIMITS, lines: [3, 3] as [number, number] },
+  };
+  const here: ReadResult = {
+    ...HARBOR_READ,
+    lines: (HARBOR_READ.lines ?? [])
+      .filter((line) => line.loc.line_id !== HARBOR_LINES.late)
+      .map((line) =>
+        line.loc.line_id === HARBOR_LINES.first ? { ...line, superseded_by: [moved.loc] } : line,
+      ),
+  };
+  const there: ReadResult = {
+    loc: { vault: 'team/harbor', note: LIMITS, checksum: moved.loc.checksum, lines: [3, 3] },
+    text: '- [supersedes] @effective:2026-02-16 The Harbor refund limit is 80 euros #stated (by:alice 2026-03-10) src:[[Harbor call 2026-02-13]] @m1 (2026-02-13)\n',
+    truncated: false,
+    lines: [moved],
+  };
+  const client = harborClient(here, { [LIMITS]: there });
+  renderApp(client, `/atlas?${NOTE}&compare=open&as_of=2026-02-20`);
+  const after = await side(/^After/);
+  expect(await after.findByText('80', { selector: 'mark' })).toBeVisible();
+  expect(after.getByText('Backdated')).toBeVisible();
+  expect(after.getByText('Not yet written on 2026-02-20')).toBeVisible();
+  expect(client.reads).toContain(LIMITS);
+});
+
+it('says so when the replacement cannot be read, and keeps the earlier line', async () => {
+  const gone = { ...lateLine().loc, note: 'decisions/harbor-gone.md' };
+  const here: ReadResult = {
+    ...HARBOR_READ,
+    lines: (HARBOR_READ.lines ?? [])
+      .filter((line) => line.loc.line_id !== HARBOR_LINES.late)
+      .map((line) =>
+        line.loc.line_id === HARBOR_LINES.first ? { ...line, superseded_by: [gone] } : line,
+      ),
+  };
+  renderApp(harborClient(here), `/atlas?${NOTE}&compare=open&as_of=2026-02-20`);
+  const panel = await comparison();
+  expect(await panel.findByRole('alert')).toHaveTextContent(/harbor-gone/);
+  expect((await side(/^Before/)).getByText(/The Harbor refund limit is 50 euros/)).toBeVisible();
+  // Nothing is said about a line that was not read.
+  expect(screen.queryByText(/The replacement took effect/)).toBeNull();
+  expect(screen.queryByText('Backdated')).toBeNull();
+});

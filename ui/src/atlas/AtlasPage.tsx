@@ -49,6 +49,7 @@ import {
   type LoadedVault,
 } from './model';
 import { liveBackendServed } from '../live/source';
+import { COMPARE_OPEN } from '../timeline';
 import { isTraceStepState } from './live/pulse';
 import { useLiveFiring } from './live/useLiveFiring';
 import { AsOfBanner, Scrubber } from './Scrubber';
@@ -129,6 +130,16 @@ function LiveAtlas() {
         patch.folder === undefined
       ) {
         next.folder = null;
+      }
+      // An open comparison (src/timeline) stays open while a note is selected, but its
+      // pair and its open source belong to the note and line they were chosen on.
+      if (
+        current.compare !== null &&
+        patch.compare === undefined &&
+        (next.vault !== current.vault || next.note !== current.note || next.line !== current.line)
+      ) {
+        next.compare = next.note === null ? null : COMPARE_OPEN;
+        next.source = null;
       }
       const search = atlasSearch(next);
       locRef.current = next;
