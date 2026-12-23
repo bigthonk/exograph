@@ -12,6 +12,7 @@ import argparse
 import datetime
 import functools
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -133,8 +134,11 @@ def said(obs):
             obs.get("valid"), obs.get("superseded_by"), obs["pointers"], obs["sources"], [(a["anchor"], a["drift"]) for a in obs["anchors"]])
 
 
-# Pairs that Python's case mappings do not join, or not before Unicode 16.
-FOLDED = {"\u1fd3": "\u0390", "\u1fe3": "\u03b0", "\ufb05": "\ufb06", "\ua7cb": "\u0264", "\ua7dc": "\u019b"}
+SPACE = "".join(c for c in map(chr, range(0x3001)) if c.isspace() and c not in "\x1c\x1d\x1e\x1f")   # to the server
+# The pairs that Python's case mappings do not join, and the letters that got another case in
+# Unicode 16 or 17, which this Python or the server may not know yet.
+FOLDED = {"\u1fd3": "\u0390", "\u1fe3": "\u03b0", "\ufb05": "\ufb06"}
+LATE = "[\u019b\u0264\u1c89\u1c8a\ua7cb-\ua7cf\ua7d2-\ua7d5\ua7da-\ua7dc\U00010d50-\U00010d85\U00016ea0-\U00016ed3]"
 
 
 def fold(text):
@@ -145,8 +149,9 @@ def fold(text):
 
 
 def uncased(text):
-    """True if `text` holds a letter newer than this Python, whose other case it does not know."""
-    return any(unicodedata.category(c) == "Cn" for c in text)
+    """True if `text` holds a letter whose other case is not sure: this Python does not know it,
+    or the server may not."""
+    return bool(re.search(LATE, text)) or any(unicodedata.category(c) == "Cn" for c in text)
 
 
 @functools.lru_cache(None)
@@ -198,23 +203,34 @@ def other_spellings(words):
     return out
 
 
+def anchors_in(row):
+    """Where the server can read a code:// anchor, at most one span for each run of characters
+    without a space, and whether it surely does. An anchor goes on to the last `@` with a commit
+    in the run, and is none if that is too long, after a letter, or if a part of its path is empty."""
+    for run in re.finditer("[^%s]+" % SPACE, row):
+        first, ends = run[0].find("code://"), [x.end() for x in re.finditer("@[0-9a-f]{7}", run[0])]
+        if first >= 0 and ends:
+            place, _, commit = run[0][first:].rpartition("@")
+            sure = (re.fullmatch(r"code://[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*", place)
+                    and re.match(r"[0-9a-f]{7,64}(?![0-9a-f])", commit) and re.fullmatch(r"|[^\w\x80-\U0010ffff]", run[0][:first][-1:]))
+            yield run.start() + first, run.start() + ends[-1], bool(sure)
+
+
 def links_of(row):
     """Each link of a line that the server reads as one: its name, its line id or None, whether it
     is a citation, and whether all this is sure. The text after a bar is no part of the target. A
-    link without a name is none, nor is one that a code:// anchor overlaps."""
-    # An anchor goes on to the last `@` with a commit before a space, and is none if that one is
-    # too long. After a letter there is no anchor and no citation, and the server takes more
-    # characters for letters than Python does.
-    surely = r"(?<![^\x00-\x7f])(?<!\w)code://[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*@[0-9a-f]{7,64}(?![0-9a-f]|(?:\S|[\x1c-\x1f])*@)"
-    perhaps = r"code://(?:\S|[\x1c-\x1f])*@[0-9a-f]{7}"
+    link without a name is none, nor is one that an anchor overlaps."""
+    anchors, at = list(anchors_in(row)), 0
     for link in re.finditer(r"\[\[([^\[\]]+)\]\]", row):
-        target = re.fullmatch(r"(.*?)(?:#\^([0-9a-f]{12}))?", link[1].split("|")[0].strip())
-        anchored, doubtful = (any(x.start() < link.end() and link.start() < x.end() for x in re.finditer(form, row))
-                              for form in (surely, perhaps))
-        before = row[:link.start()]
+        while at < len(anchors) and anchors[at][1] <= link.start():
+            at += 1
+        over = [sure for start, _, sure in itertools.takewhile(lambda x: x[0] < link.end(), anchors[at:at + len(link[0])])]
+        target = re.fullmatch(r"(.*?)(?:#\^([0-9a-f]{12}))?", link[1].split("|")[0].strip(SPACE), re.DOTALL)
+        before = row[max(0, link.start() - 5):link.start()]
         cites = bool(re.search(r"(?<!\w)src:$", before))
-        doubtful |= cites and not before[-5:-4].isascii()
-        if target[1].strip() and not anchored:
+        # the server takes more characters for letters than Python does, and after one `src:` is none
+        doubtful = bool(over) or cites and not before[:-4].isascii()
+        if target[1].strip(SPACE) and not any(over):
             yield target[1], target[2], cites, not doubtful
 
 
@@ -597,9 +613,9 @@ class Reader:
     def has_name(self, loc, name):
         """Whether a link can mean this note by `name`: its path, title or file name. None if
         its title is not settled."""
-        target = name.strip().removeprefix("./").removeprefix("/")
+        target = name.strip(SPACE).removeprefix("./").removeprefix("/")
         path, title = loc["note"].removesuffix(".md"), self.written_title(loc)
-        if {target, target.split("#")[0].strip()} & {loc["note"], path, path.rsplit("/", 1)[-1], title}:
+        if {target, target.split("#")[0].strip(SPACE)} & {loc["note"], path, path.rsplit("/", 1)[-1], title}:
             return True
         return None if title is None else False
 

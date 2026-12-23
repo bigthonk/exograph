@@ -21,7 +21,7 @@ import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from current_answer import Reader, fold, kept_apart, spellings
+from current_answer import Reader, fold, kept_apart, spellings, uncased
 from fixture_root import FIXTURE, fixture_root
 from tool_client import Session
 
@@ -53,20 +53,20 @@ def groups():
 
 
 def words():
-    """Lists of words that are one to the server: a word in every spelling, and with just one
-    letter of another. Where a letter has more than two spellings each pair is a list, for one
-    spelling must not make up for another that is missed."""
-    out, batches = [], {}
+    """Lists of words that are one to the server. Where the client searches beyond the index, that
+    must not be for another letter or a third spelling, so there each pair of spellings is a list
+    by itself. The other pairs are put together, for a word is in the index only as a whole: a
+    word in both spellings, and with just one letter of the other."""
+    out, together = [], []
     for same in spellings().values():
-        if len(same) == 2 and all(unicodedata.category(c).startswith("L") for c in same):
-            batches.setdefault(tuple(len(kept_apart(c)) for c in same), []).append(same)
-        elif len(same) > 1:
-            for pair in itertools.combinations(same, 2):
+        for pair in itertools.combinations(same, 2):
+            if any(map(kept_apart, same)):
                 out += [pair, ["q%sq" % c for c in pair]]
-    for pairs in batches.values():
-        for some in parts(pairs, TOGETHER):
-            one, other = map("".join, zip(*some))
-            out.append([one, other] + [one[:n] + other[n] + one[n + 1:] for n in range(len(one)) if len(one) > 1])
+            else:
+                together.append(pair)
+    for some in parts(together, TOGETHER):
+        one, other = map("".join, zip(*some))
+        out.append([one, other] + [one[:n] + other[n] + one[n + 1:] for n in range(len(one)) if len(one) > 1])
     return list(enumerate(out))
 
 
@@ -83,7 +83,8 @@ def fill(notes):
         write(notes / "sources" / ("group%d.md" % n), [c for same in some for c in same])
     for n, same in words():
         for at, word in enumerate(same):
-            write(notes / "words" / str(n) / ("%d.md" % at), ["# T", "- [fact] %s #stated (2026-12-01)" % word])
+            write(notes / "words" / str(n) / ("%d.md" % at), [
+                "- [fact] %s #stated (2026-12-01)" % word, "- [fact] %s, over @effective[2026-11-01,2026-11-02) #stated" % word])
 
 
 def check_groups(live):
@@ -101,7 +102,7 @@ def check_groups(live):
             sys.exit("letters_replay: %s: %s" % (problem, ascii(found)[:300]))
     for name, asked, others in halves():
         none([c for c in (others[0], others[-1]) if not lines(c, name)], "not searched in " + name)
-        for some in parts([c for c in asked if unicodedata.category(c) != "Cn"], 1000):   # the client refuses the others
+        for some in parts([c for c in asked if not uncased(c)], 1000):   # the client refuses the others
             none(lines(some, name), "one to the server and not to the client")
     for n, some in enumerate(groups()):
         name, firsts = "group%d" % n, [same[0] for same in some]
@@ -113,11 +114,12 @@ def check_words(live, some):
     asked = 0
     for n, same in some:
         for word in same:
-            for hits in Reader(live).find(word, {"path": "words/%d" % n}, DAY):
-                found = {hit["loc"]["note"] for hit in hits if "matched" not in hit}
-                missed = [other for at, other in enumerate(same) if "words/%d/%d.md" % (n, at) not in found]
-                if missed:
-                    sys.exit("letters_replay: %s does not find %s" % (ascii(word), ascii(missed)))
+            reader = Reader(live)
+            for hits, rows in zip(reader.find(word, {"path": "words/%d" % n}, DAY), ([1, 2], [1])):   # one is over by then
+                found = sorted((hit["loc"]["note"], *hit["loc"]["lines"]) for hit in hits if "matched" not in hit)
+                want = sorted(("words/%d/%d.md" % (n, at), row, row) for at in range(len(same)) for row in rows)
+                if found != want or reader.full:
+                    sys.exit("letters_replay: %s among %s: found %s" % (ascii(word), ascii(same), found))
             asked += 1
     return asked
 

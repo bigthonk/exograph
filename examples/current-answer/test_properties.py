@@ -13,6 +13,7 @@ import json
 import random
 import re
 import sys
+import time
 import unicodedata
 import unittest
 
@@ -677,7 +678,7 @@ class Properties(unittest.TestCase):
         """The two notes hold the same word to the comparison, and not to the index."""
         for one, other in (("\ufb05op", "\ufb06op"), ("\u10d0", "\u1c90"), ("\u13ad\u13a0", "\uab7d\uab70"),
                            ("\u10d0b\u10d1", "\u10d0b\u1c91"), ("stop", "\u017ftop"), ("\u0432\u043e\u0434\u0430", "\u0432\u1c82\u0434\u0430"),
-                           ("\u03c3\u03bf\u03c6\u03bf\u03c2", "\u03a3\u039f\u03a6\u039f\u03a3"), ("\u0264", "\ua7cb"), ("\u019b", "\ua7dc")):
+                           ("\u03c3\u03bf\u03c6\u03bf\u03c2", "\u03a3\u039f\u03a6\u039f\u03a3"), ("\u0264", "\ua7cb"), ("\ua7d2", "\ua7d3")):
             nine = Line("fact", one + " nine", "stated", "ai", "2026-12-01", None, [])
             ten = Line("fact", other + " ten", "stated", "ai", "2026-12-02", None, [], note="m.md")
             self.assertFalse(indexed(one, ten.text) and indexed(other, nine.text), one)
@@ -742,7 +743,7 @@ class Properties(unittest.TestCase):
         another note, or a note there never was, and those do not matter."""
         nine = Line("fact", "apple ferry", "stated", "ai", "2026-12-01", None, [])
         for note, words in (("n.md", "pear"), ("m.md", "apple")):   # seen in the whole note, and in a search hit
-            for target, state in (("New", "unknown"), ("Newer", "current"), ("n", "unknown"), (" New\x1c", "unknown")):
+            for target, state in (("New", "unknown"), ("Newer", "current"), ("n", "unknown"), (" New\x85", "unknown"), ("New\x1c", "current")):
                 noon = Line("supersedes", words, "stated", "ai", "2026-12-02", None, [], note=note)
                 prose = Line("fact", "ferry", "hunch", "ai", "2026-12-30", None, [], note="m.md")
 
@@ -984,6 +985,24 @@ class Properties(unittest.TestCase):
                 return True, {"hits": [{"loc": {**loc, "note": name}} for name in names], "more": False, "vaults": ["org"]}
         for names, want in ((["ab.md"], False), (["ab.md", "a*.md"], True)):
             self.assertIs(ca.Reader(Both()).in_title(loc, "north"), want)
+
+    def test_a_line_of_many_links_is_read_at_once(self):
+        """Time grows with the length of the line, not with its square."""
+        for part, count in (("[[t]]", 13000), ("[[t]] code://a/b@abcdef0 ", 2600), ("code://", 9000), ("code://a@abcdef0", 4000), ("src:[[t#^", 7000)):
+            before = time.process_time()
+            links = list(ca.links_of("- [fact] " + part * count))
+            self.assertEqual(len(links), count if "[[t]]" in part else 0)
+            self.assertLess(time.process_time() - before, 2, part)
+
+    def test_a_name_is_trimmed_as_the_server_trims_it(self):
+        links = [(name, at) for name, at, _, _ in ca.links_of("[[\x1cn#^0123456789ab]] [[\u2003n\x85|x]] [[\x1c]] [[\u3000]]")]
+        self.assertEqual(links, [("\x1cn", "0123456789ab"), ("n", None), ("\x1c", None)])
+        loc = {"vault": "org", "note": "dir/\x1cn.md", "checksum": "x"}
+
+        class One:
+            def call(self, tool, args):
+                return True, {"loc": {**loc, "lines": [1, 1]}, "text": "# Dispatch\n", "truncated": False}
+        self.assertEqual([ca.Reader(One()).may_mean(name, loc) for name in ("\x1cn", "n", " \x1cn ")], [True, False, True])
 
     def test_a_note_whose_title_is_not_settled_can_be_the_one_a_pointer_names(self):
         for text, want in (("# New\n", False), ("```\n# New\n", True)):
