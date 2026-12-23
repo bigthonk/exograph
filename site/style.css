@@ -1,5 +1,6 @@
 /* One idea: a yellow thread on the product's own indigo. No web fonts, no images but the
-   favicon. Every colour is a token below; tests/site.rs checks the contrast of each pair. */
+   favicon. Every colour is a token below; a pair used for
+   text goes in the list in tests/site.rs, which checks its contrast. */
 
 :root {
   color-scheme: light dark;
@@ -27,7 +28,7 @@
     --bg: #100d26;
     --ink: #f1f0fb;
     --muted: #bdb9dc;
-      --code: #1d1940;
+    --code: #1d1940;
     --link: #b3adff;
   }
 }
@@ -149,6 +150,10 @@ pre {
   line-height: 1.8;
 }
 
+pre code {
+  font-size: inherit;
+}
+
 mark {
   padding: 2px 4px;
   border-radius: 4px;
@@ -168,6 +173,10 @@ mark {
 
 .skip:focus {
   top: 12px;
+}
+
+.skip:focus-visible {
+  outline-color: var(--on-field);
 }
 
 /* Indigo ground: the header, the first screen and the footer. */

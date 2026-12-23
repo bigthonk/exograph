@@ -413,8 +413,8 @@ fn search_and_social_previews_are_filled_in() {
     assert_eq!(data["name"], "Exograph");
 }
 
-/// WCAG 2.2 AA for text, 4.5 to 1, for each pair of colours the style sheet sets text in,
-/// in both themes. A colour outside the tokens would escape the check, so there is none.
+/// WCAG 2.2 AA for text, 4.5 to 1, in both themes, for the pairs of colours listed here.
+/// Text and grounds take their colours from the tokens, so that the list can cover them.
 #[test]
 fn text_has_enough_contrast() {
     let css = read("site/style.css");
