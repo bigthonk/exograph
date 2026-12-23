@@ -141,7 +141,7 @@ export function writeFixtureRoot(root: string, opts: { atlasNotes?: number } = {
     HANDBOOK.path,
     note(HANDBOOK.title, [
       `- [rule] ${HANDBOOK.line} #stated src:[[Release notes]] (2026-12-01)`,
-      '- [fact] A deploy needs one approving review #stated src:[[Release notes]] (2026-12-01)',
+      '- [fact] A deploy needs one approving review #stated src:[[Release notes]] p.2 (2026-12-01)',
     ]),
   );
   write(

@@ -968,7 +968,7 @@ fn a_stdio_session_in_process() {
     );
     let mut output = Vec::new();
     let mut log = Vec::new();
-    serve_stdio(&opened.dir, opened.config.clone(), Some(caller), &NoTools, input.as_bytes(), &mut output, &mut log).unwrap();
+    serve_stdio(&opened.dir, opened.config.clone(), Some(caller), Arc::new(NoTools), input.as_bytes(), &mut output, &mut log, NoSignals).unwrap();
     assert_eq!(String::from_utf8(log).unwrap(), format!("exograph: serving {} as reader\n", root.display()));
     let answers = lines(&output);
     assert_eq!(answers.len(), 5);
@@ -1069,6 +1069,10 @@ impl ToolSource for HookSource {
     fn stop_serving(&self) {
         self.note("stop");
     }
+
+    fn end_writes(&self, _root_dir: &Path, _config: &exo_config::Config) {
+        self.note("end writes");
+    }
 }
 
 /// Stops a server as soon as it starts.
@@ -1091,7 +1095,7 @@ fn a_server_starts_the_sources_background_work_first_and_stops_it_last() {
     let input = format!("{INITIALIZE}\n{INITIALIZED}\n{}\n", call_line(2, "status", "{}"));
     let mut output = Vec::new();
     let mut log = Vec::new();
-    serve_stdio(&opened.dir, opened.config.clone(), None, &source, input.as_bytes(), &mut output, &mut log).unwrap();
+    serve_stdio(&opened.dir, opened.config.clone(), None, Arc::new(source.clone()), input.as_bytes(), &mut output, &mut log, NoSignals).unwrap();
     assert_eq!(source.events(), vec!["start", "open", "stop"]);
     assert_eq!(String::from_utf8(log).unwrap(), format!("exograph: serving {shown} as indexer\n"));
     let answers = lines(&output);
@@ -1120,6 +1124,186 @@ fn a_server_starts_the_sources_background_work_first_and_stops_it_last() {
     assert!(said[0].starts_with(&format!("serving {shown} as indexer over HTTP at http://127.0.0.1:")), "{said:?}");
 }
 
+/// Input that stays open: a read blocks until the test sends something, or drops it.
+struct OpenInput(std::sync::mpsc::Receiver<Vec<u8>>);
+
+impl Read for OpenInput {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let Ok(bytes) = self.0.recv() else { return Ok(0) };
+        buf[..bytes.len()].copy_from_slice(&bytes);
+        Ok(bytes.len())
+    }
+}
+
+/// Stops a server when the test says so, and tells it when the process would end.
+struct StopWhenTold {
+    told: std::sync::mpsc::Receiver<()>,
+    ended: std::sync::mpsc::Sender<()>,
+}
+
+impl Shutdown for StopWhenTold {
+    fn wait(&mut self) -> Option<String> {
+        self.told.recv().ok().map(|()| "SIGTERM".to_string())
+    }
+
+    fn exit(&self) {
+        let _ = self.ended.send(());
+    }
+}
+
+/// A server that waits for input is ended by the thread that was told to stop. One that
+/// handles a message finishes it, reads no more, and returns.
+#[test]
+fn a_stop_ends_a_stdio_server_that_waits_for_input_and_one_that_works() {
+    let root = new_root(&[]);
+    let opened = open_root(&root).unwrap();
+    let patience = std::time::Duration::from_secs(20);
+    for busy in [false, true] {
+        let (say, input) = std::sync::mpsc::channel();
+        let (tell, told) = std::sync::mpsc::channel();
+        let (ended, exits) = std::sync::mpsc::channel();
+        let (answer, answers) = std::sync::mpsc::channel();
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let source = HookSource::default();
+        let (dir, config, tools) = (opened.dir.clone(), opened.config.clone(), Arc::new(source.clone()));
+        let serving = std::thread::spawn(move || {
+            let mut output = HeldOutput { answer, wait, hold: busy };
+            serve_stdio(&dir, config, None, tools, OpenInput(input), &mut output, &mut Vec::new(), StopWhenTold { told, ended })
+        });
+        say.send(format!("{INITIALIZE}\n").into_bytes()).unwrap();
+        answers.recv_timeout(patience).unwrap();
+        if !busy {
+            // Until the server waits for the next message.
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        tell.send(()).unwrap();
+        if busy {
+            assert!(exits.recv_timeout(std::time::Duration::from_millis(100)).is_err(), "it still works");
+            go.send(()).unwrap();
+            // Its next read finds the stop, or, if that came late, the end of the input.
+            drop(say);
+            serving.join().unwrap().unwrap();
+            assert!(exits.try_recv().is_err(), "it ends by returning");
+        } else {
+            exits.recv_timeout(patience).unwrap();
+            drop(say);
+            serving.join().unwrap().unwrap();
+        }
+        assert_eq!(source.events()[..3], ["start", "open", "stop"], "{busy}");
+    }
+}
+
+/// After the grace what the server still does is left behind: writes are closed, then the
+/// background work ends, then the process.
+#[test]
+fn a_stdio_server_whose_work_outlasts_the_grace_is_ended_all_the_same() {
+    let root = new_root(&[]);
+    let opened = open_root(&root).unwrap();
+    let patience = std::time::Duration::from_secs(20);
+    let (say, input) = std::sync::mpsc::channel();
+    let (tell, told) = std::sync::mpsc::channel();
+    let (ended, exits) = std::sync::mpsc::channel();
+    let (answer, answers) = std::sync::mpsc::channel();
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    let source = HookSource::default();
+    let tools = Arc::new(source.clone());
+    let (dir, config) = (opened.dir.clone(), opened.config.clone());
+    let serving = std::thread::spawn(move || {
+        let mut output = HeldOutput { answer, wait, hold: true };
+        let grace = std::time::Duration::from_millis(20);
+        crate::serve::serve_stdio_within(&dir, config, None, tools, OpenInput(input), &mut output, &mut Vec::new(), StopWhenTold { told, ended }, grace)
+    });
+    say.send(format!("{INITIALIZE}\n").into_bytes()).unwrap();
+    answers.recv_timeout(patience).unwrap();
+    tell.send(()).unwrap();
+    exits.recv_timeout(patience).unwrap();
+    assert_eq!(source.events(), ["start", "open", "end writes", "stop"]);
+    go.send(()).unwrap();
+    serving.join().unwrap().unwrap();
+}
+
+/// The input may close, or a message that outlasted the grace be done, while the thread
+/// that stops the server still ends the background work: the server must not return, and
+/// so end the process, before that is done.
+#[test]
+fn a_stdio_server_that_is_over_during_a_stop_waits_for_the_stop() {
+    /// Its background work takes until the test lets it end.
+    struct Slow {
+        inner: HookSource,
+        stopping: Mutex<std::sync::mpsc::Sender<()>>,
+        go: Mutex<std::sync::mpsc::Receiver<()>>,
+    }
+    impl ToolSource for Slow {
+        type Set = HookSet;
+
+        fn open(&self, root_dir: &Path, config: &exo_config::Config) -> HookSet {
+            self.inner.open(root_dir, config)
+        }
+
+        fn stop_serving(&self) {
+            // The server's own thread finds the work ended already.
+            if self.stopping.lock().unwrap().send(()).is_ok() && self.inner.events().last() == Some(&"open") {
+                let _ = self.go.lock().unwrap().recv();
+                self.inner.stop_serving();
+            }
+        }
+    }
+    let root = new_root(&[]);
+    let opened = open_root(&root).unwrap();
+    let patience = std::time::Duration::from_secs(20);
+    for busy in [false, true] {
+        let (say, input) = std::sync::mpsc::channel();
+        let (tell, told) = std::sync::mpsc::channel();
+        let (ended, exits) = std::sync::mpsc::channel();
+        let (answer, answers) = std::sync::mpsc::channel();
+        let (held, wait) = std::sync::mpsc::channel::<()>();
+        let (stops, stopping) = std::sync::mpsc::channel();
+        let (go, gone) = std::sync::mpsc::channel();
+        let source = Arc::new(Slow { inner: HookSource::default(), stopping: Mutex::new(stops), go: Mutex::new(gone) });
+        let (dir, config) = (opened.dir.clone(), opened.config.clone());
+        let serving = std::thread::spawn(move || {
+            let mut output = HeldOutput { answer, wait, hold: busy };
+            let grace = if busy { std::time::Duration::from_millis(20) } else { patience };
+            crate::serve::serve_stdio_within(&dir, config, None, source, OpenInput(input), &mut output, &mut Vec::new(), StopWhenTold { told, ended }, grace)
+        });
+        say.send(format!("{INITIALIZE}\n").into_bytes()).unwrap();
+        answers.recv_timeout(patience).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        tell.send(()).unwrap();
+        stopping.recv_timeout(patience).unwrap();
+        if busy {
+            held.send(()).unwrap();
+        }
+        drop(say);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(!serving.is_finished(), "the background work has not ended");
+        go.send(()).unwrap();
+        serving.join().unwrap().unwrap();
+        exits.recv_timeout(patience).unwrap();
+    }
+}
+
+/// Output whose first line, once passed on, is held back until the test lets it go.
+struct HeldOutput {
+    answer: std::sync::mpsc::Sender<()>,
+    wait: std::sync::mpsc::Receiver<()>,
+    hold: bool,
+}
+
+impl Write for HeldOutput {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let _ = self.answer.send(());
+        if self.hold {
+            let _ = self.wait.recv();
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 #[test]
 fn a_tools_crate_plugs_in_through_the_seam() {
     let root = new_root(&[]);
@@ -1133,7 +1317,7 @@ fn a_tools_crate_plugs_in_through_the_seam() {
     );
     let mut output = Vec::new();
     let mut log = Vec::new();
-    serve_stdio(&opened.dir, opened.config.clone(), None, &OneSource, input.as_bytes(), &mut output, &mut log).unwrap();
+    serve_stdio(&opened.dir, opened.config.clone(), None, Arc::new(OneSource), input.as_bytes(), &mut output, &mut log, NoSignals).unwrap();
     assert_eq!(String::from_utf8(log).unwrap(), format!("exograph: serving {} as indexer\n", root.display()));
     let answers = lines(&output);
     assert_eq!(answers.len(), 5);

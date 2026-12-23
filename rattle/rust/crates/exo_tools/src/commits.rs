@@ -381,6 +381,23 @@ pub fn start(root_dir: &Path, config: &Config, git: Option<(VaultGit, SystemTime
     hosting
 }
 
+/// Closes the writes through `state`: one that has not begun refuses before it writes
+/// anything, and one under way is waited for up to `grace`.
+pub fn end_writes(root_dir: &Path, config: &exo_write::Config, state: &RootState, grace: Duration, log: fn(&str)) {
+    match Root::open(root_dir, config, state) {
+        Ok(root) => {
+            let writing = root.writes().close(grace);
+            if writing > 0 {
+                log(&format!(
+                    "{writing} write(s) still under way after {} seconds; exiting anyway",
+                    grace.as_secs()
+                ));
+            }
+        }
+        Err(e) => log(&format!("could not end the writes of this server: {e}")),
+    }
+}
+
 impl Hosting {
     /// Stops hosting, once the server has waited for its calls: closes the writes, so
     /// that one that has not begun refuses before it writes anything, waits up to
@@ -388,18 +405,7 @@ impl Hosting {
     /// Afterwards the writes the server has answered are in the vaults' history, and,
     /// unless one took longer than `grace`, no write is left half made.
     pub fn stop(&self, grace: Duration) {
-        match Root::open(&self.root_dir, &self.config, &self.root_state) {
-            Ok(root) => {
-                let writing = root.writes().close(grace);
-                if writing > 0 {
-                    (self.log)(&format!(
-                        "{writing} write(s) still under way after {} seconds; exiting anyway",
-                        grace.as_secs()
-                    ));
-                }
-            }
-            Err(e) => (self.log)(&format!("could not end the writes of this server: {e}")),
-        }
+        end_writes(&self.root_dir, &self.config, &self.root_state, grace, self.log);
         self.stop.ask();
         let thread = lock(&self.thread).take();
         if let Some(thread) = thread {
