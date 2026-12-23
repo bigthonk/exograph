@@ -7,7 +7,6 @@
 import { screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { HOME } from '../app/features';
 import { quietCanvas, renderApp } from '../atlas/test-helpers';
 import { harborClient } from './testing';
 
@@ -32,12 +31,9 @@ afterEach(() => {
 });
 
 describe('the Atlas home, for a person who returns', () => {
-  it('is where the app opens today', () => {
-    expect(HOME).toBe('/atlas');
-  });
-
   it('shows the vaults and their note counts, and none of what changed', async () => {
-    const router = renderApp(client(), '/');
+    // The Atlas by its own address, wherever `/` leads once the shell registers the briefing.
+    const router = renderApp(client(), '/atlas');
     await screen.findByRole('heading', { name: 'Atlas', level: 1 });
     const tree = await screen.findByRole('tree', { name: 'Vaults you can read' });
     await within(tree).findByRole('treeitem', { name: /^team\/harbor, / });
@@ -53,10 +49,13 @@ describe('the Atlas home, for a person who returns', () => {
     expect(screen.queryByText(/2026-02-16/)).not.toBeInTheDocument();
     // briefing-3: nothing says how much of the memory the page read.
     expect(screen.queryByText(/Incomplete|Complete for what/)).not.toBeInTheDocument();
+    // briefing-4: nothing to mark as seen, and no way back to where the person was.
+    expect(screen.queryByRole('button', { name: /seen/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/left off/i)).not.toBeInTheDocument();
   });
 
   it('says of each vault only its name and how many notes it holds', async () => {
-    renderApp(client(), '/');
+    renderApp(client(), '/atlas');
     const tree = await screen.findByRole('tree', { name: 'Vaults you can read' });
     await within(tree).findByRole('treeitem', { name: /^team\/harbor, / });
     // To reach yesterday's correction from here, a person picks the vault, then a folder,

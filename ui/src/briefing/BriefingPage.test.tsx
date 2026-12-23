@@ -30,6 +30,8 @@ import {
 const ALICE = 'person:alice';
 const HERE = '/briefing?vault=team%2Fharbor&folder=decisions';
 const LATE = 'The Harbor refund limit is 80 euros; replaces [[Harbor refunds#^0ca6a6b41913]]';
+/** As a control names it: the link by its title. */
+const LATE_SAID = 'The Harbor refund limit is 80 euros; replaces Harbor refunds';
 const SATURDAYS = 'Harbor ships on Saturdays too';
 const QUAY = 'Harbor parcels leave from the Quay warehouse';
 
@@ -77,7 +79,7 @@ function remember(memory: Partial<Memory>) {
     STORAGE_KEY,
     JSON.stringify({
       v: 1,
-      callers: { [ALICE]: { last: null, visits: {}, vaults: {}, ...memory } },
+      callers: { [ALICE]: { last: null, visits: {}, unfinished: {}, vaults: {}, ...memory } },
     }),
   );
   resetMemory();
@@ -92,8 +94,14 @@ function kept(): Memory | undefined {
 
 /** Alice was last here on 9 March. */
 function returning(more: Partial<Memory> = {}) {
-  remember({ visits: { [scopeKey(PROJECT)]: { day: LAST_VISIT, previous: null } }, ...more });
+  remember({
+    visits: { [scopeKey(PROJECT)]: { day: LAST_VISIT, previous: null, since: null } },
+    ...more,
+  });
 }
+
+/** The visit as `returning` left it: no briefing has moved it on. */
+const UNMOVED = { day: LAST_VISIT, previous: null, since: null };
 
 const group = (name: string) => screen.findByRole('list', { name });
 const cardOf = (words: string) => {
@@ -198,6 +206,7 @@ describe('what needs my attention since my last visit (eval/briefing)', () => {
     const coverage = within(await screen.findByRole('region', { name: 'Coverage' }));
     expect(coverage.getByRole('status')).toHaveAttribute('data-coverage', 'incomplete');
     expect(coverage.getByText('Incomplete.')).toBeInTheDocument();
+    expect(coverage.getByText(/1 of 2 listed notes were read to the end\./)).toBeInTheDocument();
     expect(
       coverage.getByText(
         '“Harbor shipping” could not be read to its end: the note could not be opened',
@@ -217,7 +226,10 @@ describe('what needs my attention since my last visit (eval/briefing)', () => {
     const inferences = within(screen.getByRole('region', { name: /^Unreviewed inferences/ }));
     expect(inferences.queryByText(/may be incomplete/)).not.toBeInTheDocument();
     // The next visit starts from the same day again.
-    expect(kept()?.visits[scopeKey(PROJECT)]).toEqual({ day: LAST_VISIT, previous: null });
+    expect(kept()?.visits[scopeKey(PROJECT)]).toEqual(UNMOVED);
+    await waitFor(() => {
+      expect(kept()?.unfinished).toEqual({ [scopeKey(PROJECT)]: LAST_VISIT });
+    });
   });
 
   it('briefing-4: review one item, open its evidence, and come back to it without a search', async () => {
@@ -227,11 +239,13 @@ describe('what needs my attention since my last visit (eval/briefing)', () => {
     const first = open(HERE, { api });
     await group('Changes');
     // Review one item.
-    await user.click(within(cardOf(LATE)).getByRole('button', { name: `Mark seen: ${LATE}` }));
+    await user.click(within(cardOf(LATE)).getByRole('button', { name: `Mark seen: ${LATE_SAID}` }));
     expect(headings(await group('Changes'))).toEqual([SATURDAYS, QUAY]);
     expect(headings(screen.getByRole('list', { name: 'Changes, seen' }))).toEqual([LATE]);
     // Open its evidence: the Inspector, on that line of that note.
-    const evidence = within(cardOf(LATE)).getByRole('link', { name: `Open evidence: ${LATE}` });
+    const evidence = within(cardOf(LATE)).getByRole('link', {
+      name: `Open evidence: ${LATE_SAID}`,
+    });
     expect(evidence).toHaveAttribute(
       'href',
       '/inspect?vault=team%2Fharbor&note=decisions%2Fharbor-refunds.md&line=c850201323f6',
@@ -262,6 +276,90 @@ describe('what needs my attention since my last visit (eval/briefing)', () => {
 });
 
 describe('the window', () => {
+  it('starts where an unfinished briefing did, however long ago, until one is read whole', async () => {
+    // Tuesday the 10th, in a browser that remembers nothing: one note cannot be read.
+    vi.setSystemTime(new Date(2026, 2, 10, 9, 0));
+    let down = true;
+    const api = harborClient({
+      override: ({ route, args }) =>
+        down && route === 'read' && (args as { note: string }).note === SHIPPING
+          ? new ApiError(500, 'internal', 'the note could not be opened')
+          : undefined,
+    });
+    const tuesday = open(HERE, { api });
+    await screen.findByText('Incomplete.');
+    expect(
+      screen.getByText(/^From yesterday, 2026-03-09, to today, 2026-03-10\./),
+    ).toBeInTheDocument();
+    await waitFor(() => {
+      expect(kept()?.unfinished).toEqual({ [scopeKey(PROJECT)]: '2026-03-09' });
+    });
+    expect(kept()?.visits).toEqual({});
+    tuesday.unmount();
+
+    // Friday the 13th. Falling back to yesterday would start on the 12th and pass over
+    // the correction written down on the 10th.
+    vi.setSystemTime(new Date(2026, 2, 13, 9, 0));
+    resetMemory();
+    down = false;
+    open(HERE, { api });
+    expect(headings(await group('Changes'))).toEqual([SATURDAYS, LATE, QUAY]);
+    expect(
+      screen.getByText(
+        'From 2026-03-09 to today, 2026-03-13. An earlier briefing of this project could not be read whole, so this one starts where that one did.',
+      ),
+    ).toBeInTheDocument();
+    // Read whole now: the visit moves on, and nothing is unfinished.
+    await waitFor(() => {
+      expect(kept()?.visits[scopeKey(PROJECT)]).toEqual({
+        day: '2026-03-13',
+        previous: null,
+        since: '2026-03-09',
+      });
+    });
+    expect(kept()?.unfinished).toEqual({});
+    // The window on the page stays as it was.
+    expect(screen.getByText(/^From 2026-03-09 to today, 2026-03-13\./)).toBeInTheDocument();
+  });
+
+  it('keeps the start of the window when the project could not be read at all', async () => {
+    const api = harborClient({
+      override: ({ route }) =>
+        route === 'graph'
+          ? new ApiError(409, 'not_indexed', 'the index is not built yet')
+          : undefined,
+    });
+    open(HERE, { api });
+    expect(await screen.findByRole('alert')).toHaveTextContent('the index is not built yet');
+    await waitFor(() => {
+      expect(kept()?.unfinished).toEqual({ [scopeKey(PROJECT)]: '2026-03-10' });
+    });
+    expect(kept()?.visits).toEqual({});
+  });
+
+  it('starts a day before the last visit on a hosted server, whose day may be behind', async () => {
+    returning();
+    const session: Session = { ...HARBOR.session, mode: 'hosted' };
+    open(HERE, { session });
+    await group('Changes');
+    expect(
+      screen.getByText(
+        'From 2026-03-08, the day before your last visit on 2026-03-09, to today, 2026-03-11. The server’s day may be behind this browser’s, and write time is known only to the day.',
+      ),
+    ).toBeInTheDocument();
+    await waitFor(() => {
+      expect(kept()?.visits[scopeKey(PROJECT)]).toEqual({
+        day: TODAY,
+        previous: LAST_VISIT,
+        since: '2026-03-08',
+      });
+    });
+    // Recorded, and still the same window.
+    expect(
+      screen.getByText(/^From 2026-03-08, the day before your last visit/),
+    ).toBeInTheDocument();
+  });
+
   it('moves the visit on once the briefing was read whole', async () => {
     returning();
     open();
@@ -269,7 +367,11 @@ describe('the window', () => {
     expect(coverage.getByRole('status')).toHaveAttribute('data-coverage', 'complete');
     expect(coverage.getByText('Complete for what the server can tell.')).toBeInTheDocument();
     await waitFor(() => {
-      expect(kept()?.visits[scopeKey(PROJECT)]).toEqual({ day: TODAY, previous: LAST_VISIT });
+      expect(kept()?.visits[scopeKey(PROJECT)]).toEqual({
+        day: TODAY,
+        previous: LAST_VISIT,
+        since: LAST_VISIT,
+      });
     });
     // The window stays as it was for the rest of the day.
     expect(screen.getByText(/^From 2026-03-09, the day of your last visit/)).toBeInTheDocument();
@@ -316,7 +418,7 @@ describe('the window', () => {
         'It was written down on 2026-02-05. No date says when it applies.',
       ),
     ).toBeInTheDocument();
-    expect(kept()?.visits[scopeKey(PROJECT)]).toEqual({ day: LAST_VISIT, previous: null });
+    expect(kept()?.visits[scopeKey(PROJECT)]).toEqual(UNMOVED);
   });
 
   it('says when the day in the address is none', async () => {
@@ -402,7 +504,7 @@ describe('the project', () => {
       '/atlas?vault=team%2Fharbor&folder=decisions',
     );
     expect(
-      within(cardOf(SATURDAYS)).getByRole('link', { name: `Show on the Atlas: ${SATURDAYS}` }),
+      within(cardOf(SATURDAYS)).getByRole('link', { name: `Show on Atlas: ${SATURDAYS}` }),
     ).toHaveAttribute(
       'href',
       '/atlas?vault=team%2Fharbor&folder=decisions&note=decisions%2Fharbor-shipping.md&line=89df43cd94f4',
@@ -410,7 +512,7 @@ describe('the project', () => {
     // What waits in the Review queue leads there too.
     expect(
       within(cardOf('Saturday parcels need a second driver')).getByRole('link', {
-        name: /^Open the Review queue/,
+        name: 'Open in Review: Saturday parcels need a second driver',
       }),
     ).toHaveAttribute('href', '/review?kind=inference');
   });
@@ -434,6 +536,72 @@ describe('pins, and what the browser keeps', () => {
     await waitFor(() => {
       expect(screen.queryByRole('list', { name: 'Pinned' })).not.toBeInTheDocument();
     });
+  });
+
+  it('shows a pinned line as its group does, and one in no group by itself', async () => {
+    const user = userEvent.setup();
+    const QUESTION = 'Who signs a refund above the limit while Alice is away?';
+    const SUPPLIER = 'The Harbor box supplier is Oak and Sons';
+    returning({
+      vaults: {
+        [VAULT]: {
+          pins: [
+            { note: SHIPPING, line: LINE.question },
+            { note: REFUNDS, line: LINE.late },
+            { note: SHIPPING, line: LINE.inference },
+            { note: REFUNDS, line: LINE.undated },
+          ],
+          seen: [],
+          opened: null,
+        },
+      },
+    });
+    open();
+    const pinned = await group('Pinned');
+    const card = (words: string) => {
+      const found = within(pinned)
+        .getAllByRole('article')
+        .find((a) => within(a).getByRole('heading', { level: 3 }).textContent === words);
+      if (!found) throw new Error(`no pin “${words}”`);
+      return within(found);
+    };
+    // A question is not badged as a change, and a late correction keeps saying so.
+    expect(card(QUESTION).getByText('Open')).toBeInTheDocument();
+    expect(card(QUESTION).queryByText('Change')).not.toBeInTheDocument();
+    expect(card(LATE).getByText('Added late')).toBeInTheDocument();
+    expect(
+      card(LATE).getByText(/^Added late: it has applied since 2026-02-16/),
+    ).toBeInTheDocument();
+    // A pinned inference still leads to the Review queue.
+    expect(
+      card('Saturday parcels need a second driver').getByRole('link', {
+        name: /^Open in Review: /,
+      }),
+    ).toHaveAttribute('href', '/review?kind=inference');
+    // The supplier is old and in no group: its pin is the line, with no group's badge.
+    expect(card(SUPPLIER).getByText('Pinned')).toBeInTheDocument();
+    expect(card(SUPPLIER).queryByText('Change')).not.toBeInTheDocument();
+    // Opened from its pin, it is where the person left off, and the page still finds it.
+    await user.click(card(SUPPLIER).getByRole('link', { name: `Show on Atlas: ${SUPPLIER}` }));
+    expect(kept()?.vaults[VAULT]?.opened).toMatchObject({ note: REFUNDS, line: LINE.undated });
+  });
+
+  it('finds where the person left off among the pins', async () => {
+    returning({
+      vaults: {
+        [VAULT]: {
+          pins: [{ note: REFUNDS, line: LINE.undated }],
+          seen: [],
+          opened: { note: REFUNDS, line: LINE.undated, group: 'change' },
+        },
+      },
+    });
+    open();
+    const left = within(await screen.findByRole('region', { name: 'Where you left off' }));
+    expect(left.getByRole('paragraph')).toHaveTextContent(
+      'The Harbor box supplier is Oak and Sons',
+    );
+    expect(left.queryByText(/not in this briefing any more/)).not.toBeInTheDocument();
   });
 
   it('says what became of a pin whose line or note is gone, and lets it go', async () => {
@@ -473,11 +641,11 @@ describe('pins, and what the browser keeps', () => {
     const user = userEvent.setup();
     open();
     await group('Changes');
-    await user.click(within(cardOf(LATE)).getByRole('button', { name: `Mark seen: ${LATE}` }));
+    await user.click(within(cardOf(LATE)).getByRole('button', { name: `Mark seen: ${LATE_SAID}` }));
     await user.click(within(cardOf(QUAY)).getByRole('button', { name: `Pin: ${QUAY}` }));
     const stored = window.localStorage.getItem(STORAGE_KEY) ?? '';
     expect(kept()?.vaults[VAULT]?.seen).toEqual([
-      seenKey('change', { note: REFUNDS, line: LINE.late }),
+      seenKey('change:late', { note: REFUNDS, line: LINE.late }),
     ]);
     // No words of a note, no title, and no token.
     expect(stored).not.toMatch(/euros|Quay|Harbor refunds|Harbor shipping/);
@@ -526,7 +694,7 @@ describe('reading', () => {
     expect(screen.queryByRole('region', { name: 'Coverage' })).not.toBeInTheDocument();
     // Nothing was read, so nothing is said about what changed, and the visit stays.
     expect(screen.queryByText(/No decision or replacement/)).not.toBeInTheDocument();
-    expect(kept()?.visits[scopeKey(PROJECT)]).toEqual({ day: LAST_VISIT, previous: null });
+    expect(kept()?.visits[scopeKey(PROJECT)]).toEqual(UNMOVED);
     down = false;
     await user.click(screen.getByRole('button', { name: 'Try again' }));
     expect(headings(await group('Changes'))).toEqual([SATURDAYS, LATE, QUAY]);
@@ -609,6 +777,12 @@ describe('reading', () => {
         /may be incomplete/,
       ),
     ).toBeInTheDocument();
+    // Every note with a decision was read, so Changes is whole and the visit moves on: a
+    // project over the budget does not stay on its first window for ever.
+    await waitFor(() => {
+      expect(kept()?.visits[scopeKey(PROJECT)]?.day).toBe(TODAY);
+    });
+    expect(kept()?.unfinished).toEqual({});
     await user.click(coverage.getByRole('button', { name: 'Read every note' }));
     expect(await coverage.findByText('Complete for what the server can tell.')).toBeInTheDocument();
     expect(api.calls.filter((c) => c.route === 'read').length).toBe(60 + 62);
@@ -622,7 +796,7 @@ describe('reading', () => {
     await user.keyboard('j');
     expect(document.activeElement).toHaveAccessibleName(`Open evidence: ${SATURDAYS}`);
     await user.keyboard('j');
-    expect(document.activeElement).toHaveAccessibleName(`Open evidence: ${LATE}`);
+    expect(document.activeElement).toHaveAccessibleName(`Open evidence: ${LATE_SAID}`);
     await user.keyboard('k');
     expect(document.activeElement).toHaveAccessibleName(`Open evidence: ${SATURDAYS}`);
   });

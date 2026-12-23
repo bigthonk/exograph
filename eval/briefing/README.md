@@ -43,10 +43,11 @@ personal vault, and a decision that cites a source note that does not exist.
 
 The app opens on the Atlas. For this root it lists four vaults with their note counts. It
 shows no line, no date, no sign of which vault or folder holds yesterday's correction, and
-nothing about how much it read. A person has to pick the vault, the folder and the note,
-and then compare stamps by eye. All four questions are unmet;
-`ui/src/briefing/baseline.test.tsx` pins that against the same server answers, and keeps
-passing because the Atlas is not changed.
+nothing about how much it read, and it has nothing to mark as seen or to come back to. A
+person has to pick the vault, the folder and the note, and then compare stamps by eye. All
+four questions are unmet; `ui/src/briefing/baseline.test.tsx` pins that against the same
+server answers. It opens the Atlas by its own address, so it keeps passing when the
+briefing becomes Home.
 
 ## After: the briefing
 
@@ -61,8 +62,8 @@ cd ui && npm test -- src/briefing            # about three seconds; no server, n
 ## The captured answers
 
 The tests do not type the server's answers by hand. `capture.py` copies `root/`, indexes
-it, starts `exograph ui` as Alice and stores what the server answers (session, graph,
-every note read `detailed`, the two review queues) in
+it, starts `exograph ui` as Alice and stores what the server answers (session, the graph
+of each vault and of each folder, every note read `detailed`, the two review queues) in
 `ui/src/briefing/fixture/harbor.json`.
 
 ```sh
@@ -80,7 +81,12 @@ touches the graph, read or review answers.
 - No browser run: the view is not registered in the shell yet (`ui/src/briefing/README.md`),
   so no address of the built app reaches it. The whole-app test runs in jsdom.
 - The time of day. Write time is a day, in the server's time zone, so the window includes
-  the whole day of the last visit and may show again what was read that day.
+  the whole day of the last visit and may show again what was read that day. On a hosted
+  server, whose day may be behind the browser's, it starts one day earlier still. That
+  rule is tested with a session in hosted mode, not with a server in another time zone.
+- Drifted code anchors. The root has no code repository, so the review queue's drift
+  items are tested with an item typed as the server words it (`<drift> <anchor>`, joined
+  by `; `), not with a captured one.
 - A second person. What one browser keeps is per identity, and tested with two identities,
   but the root has one person.
 - Vaults of many hundred notes. The budgets and each kind of gap are tested with altered

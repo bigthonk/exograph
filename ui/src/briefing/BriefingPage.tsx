@@ -15,7 +15,7 @@ import { EmptyState, ErrorState, LoadingState } from '../components/states';
 import { useCharacterKeys } from '../keyboard/useCharacterKeys';
 import { LINK, LineText, currentDay } from '../provenance';
 import { Coverage } from './Coverage';
-import { buildDigest, isPinned, isSeen, type Digest, type Item } from './digest';
+import { buildDigest, isPinned, isSeen, markOf, type Digest, type Item } from './digest';
 import { BriefingIcon } from './icon';
 import { ItemCard } from './ItemCard';
 import { atlasHref, evidenceHref } from './links';
@@ -23,6 +23,7 @@ import {
   GROUPS,
   rememberOpened,
   rememberScope,
+  rememberUnfinished,
   rememberVisit,
   sameRef,
   togglePin,
@@ -264,7 +265,14 @@ export default function BriefingPage() {
     [loaded],
   );
   const visit = key === null ? undefined : memory.visits[key];
-  const auto = visitWindow(visit, today);
+  // A hosted server's day may be behind this browser's: it then goes on stamping lines
+  // with the day before the visit, so the window starts a day earlier. `exograph ui` runs
+  // beside the browser and shares its clock.
+  const margin = session.mode === 'hosted' ? 1 : 0;
+  const auto = visitWindow(visit, today, {
+    unfinished: key === null ? null : (memory.unfinished[key] ?? null),
+    margin,
+  });
   const asked = location.since;
   const explicit = asked !== null && isDay(asked) && asked <= today ? asked : null;
   const since = explicit ?? auto.since;
@@ -273,20 +281,45 @@ export default function BriefingPage() {
     [loaded, since, today, memory],
   );
   const stale = project.error !== undefined && loaded !== undefined;
-  const complete = digest !== null && digest.gaps.length === 0 && !stale && !project.loading;
+  // Whether this reading settles the window: only Changes depends on it, so a gap that
+  // cannot shorten Changes does not hold the visit back.
+  const settled = !project.loading && (digest !== null || project.error !== undefined);
+  const changesWhole = digest !== null && !digest.incomplete.change && !stale;
+  const visitedToday = visit !== undefined && visit.day >= today;
 
   const vault = scope?.vault ?? null;
   const folder = scope?.folder ?? null;
   useEffect(() => {
     if (vault !== null && !forgotten) update((m) => rememberScope(m, { vault, folder }));
   }, [vault, folder, forgotten, update]);
-  // The visit moves on only when the briefing was read whole, on its own window: after a
-  // partial reading, the next visit starts from the same day again and misses nothing.
-  const { day: nextDay, previous: nextPrevious } = auto.next;
+  // The visit moves on only when the changes were read whole, on the page's own window.
+  // After a reading that was short of them, or that failed, the start of this window is
+  // kept instead, and no later window starts after it: nothing written meanwhile is lost
+  // to a window that fell back to yesterday.
+  const { day: nextDay, previous: nextPrevious, since: nextSince } = auto.next;
+  const autoSince = auto.since;
   useEffect(() => {
-    if (vault === null || !complete || asked !== null || forgotten) return;
-    update((m) => rememberVisit(m, { vault, folder }, { day: nextDay, previous: nextPrevious }));
-  }, [vault, folder, complete, asked, forgotten, nextDay, nextPrevious, update]);
+    if (vault === null || !settled || asked !== null || forgotten) return;
+    if (changesWhole) {
+      const next = { day: nextDay, previous: nextPrevious, since: nextSince };
+      update((m) => rememberVisit(m, { vault, folder }, next));
+    } else if (!visitedToday) {
+      update((m) => rememberUnfinished(m, { vault, folder }, autoSince));
+    }
+  }, [
+    vault,
+    folder,
+    settled,
+    changesWhole,
+    visitedToday,
+    asked,
+    forgotten,
+    nextDay,
+    nextPrevious,
+    nextSince,
+    autoSince,
+    update,
+  ]);
 
   const body = useRef<HTMLDivElement>(null);
   const move = (step: number) => {
@@ -309,14 +342,14 @@ export default function BriefingPage() {
 
   if (!scope) return <Chooser vaults={readable} refused={refused} />;
 
-  const go = (next: Scope, day: string | null) => {
-    void navigate(briefingHref(next, day));
+  const go = (next: Scope, day: string | null, replace = false) => {
+    void navigate(briefingHref(next, day), { replace });
   };
   const onPin = (item: Item) => {
     update((m) => togglePin(m, item.vault, item));
   };
   const onSeen = (item: Item) => {
-    update((m) => toggleSeen(m, item.vault, item.group, item));
+    update((m) => toggleSeen(m, item.vault, markOf(item), item));
   };
   const onOpen = (item: Item) => {
     update((m) => rememberOpened(m, item.vault, item.group, item));
@@ -334,7 +367,10 @@ export default function BriefingPage() {
           ref: opened,
           item:
             digest?.groups[opened.group].find((item) => sameRef(item, opened)) ??
-            GROUPS.flatMap((g) => digest?.groups[g] ?? []).find((item) => sameRef(item, opened)),
+            GROUPS.flatMap((g) => digest?.groups[g] ?? []).find((item) => sameRef(item, opened)) ??
+            digest?.pins
+              .flatMap((pin) => (pin.state === 'shown' ? [pin.item] : []))
+              .find((item) => sameRef(item, opened)),
         }
       : null;
   const pinCount = vaultMemory(memory, scope.vault).pins.length;
@@ -404,7 +440,8 @@ export default function BriefingPage() {
               max={today}
               onChange={(event) => {
                 const day = event.target.value;
-                if (isDay(day) && day <= today) go(scope, day);
+                // Each day typed on the way is not a step of Back.
+                if (isDay(day) && day <= today) go(scope, day, true);
               }}
             />
           </label>
@@ -424,9 +461,13 @@ export default function BriefingPage() {
             : null}
           {explicit !== null
             ? `From ${since}, the day in the address, to today, ${today}.`
-            : auto.basis === 'last-visit'
-              ? `From ${since}, the day of your last visit, to today, ${today}. That day is included, because write time is known only to the day.`
-              : `From yesterday, ${since}, to today, ${today}. This browser remembers no earlier visit to this project.`}
+            : auto.basis === 'unfinished'
+              ? `From ${since} to today, ${today}. An earlier briefing of this project could not be read whole, so this one starts where that one did.`
+              : auto.basis === 'yesterday'
+                ? `From yesterday, ${since}, to today, ${today}. This browser remembers no earlier visit to this project.`
+                : auto.visited !== null && since < auto.visited
+                  ? `From ${since}, the day before your last visit on ${auto.visited}, to today, ${today}. The server’s day may be behind this browser’s, and write time is known only to the day.`
+                  : `From ${since}, the day of your last visit, to today, ${today}. That day is included, because write time is known only to the day.`}
         </p>
 
         {project.error ? (
@@ -459,7 +500,8 @@ export default function BriefingPage() {
                   {pinCount === 1 ? 'pin' : 'pins'} and {String(seenCount)} seen{' '}
                   {seenCount === 1 ? 'mark' : 'marks'} for this vault, and the item you last opened:
                   as vault, note path and line id, for {actor}. No note text and no token. The
-                  server keeps none of it, and another browser starts from yesterday.
+                  server keeps none of it, and another browser starts from yesterday. It stays here
+                  after you sign out, until you forget it.
                   {kept
                     ? ''
                     : ' This browser refused to store it, so it lasts only as long as this page.'}
@@ -518,6 +560,7 @@ export default function BriefingPage() {
                           headingId={`briefing-pin-${String(i)}`}
                           seen={false}
                           pinned
+                          plain={!pin.grouped}
                           canSee={false}
                           onPin={() => {
                             onPin(pin.item);

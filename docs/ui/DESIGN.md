@@ -1178,8 +1178,10 @@ them falls in the window:
 Write time decides first. A line with no stamp whose effective range does not
 touch the window is not placed: it is counted under "cannot be placed in
 time", neither listed as new nor passed over as old. The window starts on the
-day of the last visit, that day included, because write time is a day. With no
-remembered visit it starts yesterday. `since` in the address overrides it.
+day of the last visit, that day included, because write time is a day. On a
+hosted server, whose day may be behind the browser's, it starts a day earlier.
+With no remembered visit it starts yesterday. `since` in the address overrides
+it.
 
 **Coverage is stated.** The page reads the project's notes whole, within
 budgets, because no route selects by write time. Whatever it did not read (a
@@ -1194,11 +1196,16 @@ header links to the Atlas on the project. The last item opened is shown first
 on the next visit ("Where you left off"), with the same links.
 
 **Pins and seen marks.** A person pins a line to keep it at the top, and marks
-an item as seen to fold it away. These, the day of the last visit and the last
-item opened are kept in the browser's `localStorage`, per signed-in identity,
-as references only: vault ids, note paths, line ids and days. No note text and
-no token is stored. The page says what it keeps and has a button that removes
-it. The visit day moves on only after a complete reading.
+an item as seen to fold it away. A seen mark on a change is for the kind it had,
+so a line seen as "starts later" is listed again when it takes effect. These,
+the day of the last visit and the last item opened are kept in the browser's
+`localStorage`, per signed-in identity, as references only: vault ids, note
+paths, line ids and days. No note text and no token is stored. The page says
+what it keeps and has a button that removes it.
+
+The visit day moves on once Changes was read whole. After a reading that was
+short of changes, or that failed, the start of its window is kept, and no later
+window starts after it until one is read whole.
 
 Keys: `j` and `k` move through the items, `Enter` opens the focused item's
 evidence.

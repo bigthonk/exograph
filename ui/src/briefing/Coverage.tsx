@@ -32,25 +32,29 @@ export function Coverage({
         Coverage
       </h2>
       <div
-        role="status"
-        data-coverage={complete ? 'complete' : 'incomplete'}
         className={`rounded-lg border p-4 text-md ${
           complete ? 'border-line bg-surface text-fg' : 'border-warning bg-warning-soft text-fg'
         }`}
       >
         {complete ? (
-          <p>
-            <strong className="font-semibold">Complete for what the server can tell.</strong> All{' '}
-            {String(notes.listed)} {notes.listed === 1 ? 'note' : 'notes'} of the project were read,
-            and both review queues to their end.
-          </p>
+          <>
+            {/* Only the verdict is a live region: the list and the buttons are not read out again. */}
+            <p role="status" data-coverage="complete">
+              <strong className="font-semibold">Complete for what the server can tell.</strong> All{' '}
+              {String(notes.listed)} {notes.listed === 1 ? 'note' : 'notes'} of the project were
+              read, and both review queues to their end.
+            </p>
+            <div className="mt-3">
+              <Button onClick={onReload}>Read again</Button>
+            </div>
+          </>
         ) : (
           <>
-            <p>
+            <p role="status" data-coverage="incomplete">
               <strong className="font-semibold">Incomplete.</strong> {String(notes.read)} of{' '}
-              {String(notes.listed)} listed {notes.listed === 1 ? 'note was' : 'notes were'} read.
-              Items may be missing from the groups marked below, and an empty group does not mean
-              that nothing is there.
+              {String(notes.listed)} listed {notes.listed === 1 ? 'note was' : 'notes were'} read to
+              the end. Items may be missing from the groups marked below, and an empty group does
+              not mean that nothing is there.
             </p>
             <ul className="mt-2 list-disc pl-5">
               {stale ? (

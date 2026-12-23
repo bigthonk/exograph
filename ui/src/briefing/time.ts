@@ -66,7 +66,7 @@ export type ChangeKind =
   | 'new'
   /** Written down in the window; it starts to apply after today. */
   | 'scheduled'
-  /** Written down in the window; no date says when it applies. */
+  /** Written down in the window; no date says to the day when it applies. */
   | 'recorded'
   /** It started to apply in the window; it was written down before, or nothing says when. */
   | 'effective'
@@ -135,7 +135,11 @@ export function changeText(kind: ChangeKind, line: Timed, window: Window): strin
     case 'scheduled':
       return `Not in effect yet: it starts on ${from ?? 'a later day'}. ${noted}`;
     case 'recorded':
-      return `${noted} No date says when it applies.`;
+      // A month or a year around the window's edge is a date, but not one that tells
+      // whether the line started to apply in the window.
+      return from === undefined
+        ? `${noted} No date says when it applies.`
+        : `${noted} It applies from ${from}, which does not say to the day whether that is in this window.`;
     case 'effective':
       return from === window.today
         ? `In effect from today. ${written ? `It was written down earlier, on ${written}.` : noted}`

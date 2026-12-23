@@ -175,7 +175,9 @@ describe('what was not read is a gap', () => {
     });
     const loaded = await loadProject(api, WHOLE, { budget: { graphPages: 2 } });
     expect(api.calls.filter((c) => c.route === 'graph')).toHaveLength(2);
-    expect(loaded.gaps[0]).toEqual({ kind: 'listing', listed: 6, total: 3 });
+    // The same page twice lists each note once.
+    expect(loaded.gaps[0]).toEqual({ kind: 'listing', listed: 3, total: 3 });
+    expect(loaded.listed.map((n) => n.path)).toEqual([REFUNDS, SHIPPING, DESK]);
   });
 
   it('says when the review queue has more than it read', async () => {

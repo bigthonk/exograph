@@ -37,13 +37,14 @@ const GROUP_WORDS: Record<Group, string> = {
   stale: 'Stale evidence',
 };
 
-function badgeOf(item: Item): { words: string; tone: string } {
+function badgeOf(item: Item, plain: boolean): { words: string; tone: string } {
+  if (plain) return { words: 'Pinned', tone: 'border-line bg-surface-2 text-fg' };
   if (item.change) {
     return {
       words: CHANGE_WORDS[item.change.kind],
       tone:
         item.change.kind === 'late'
-          ? 'border-warning bg-warning-soft text-warning'
+          ? 'border-warning bg-warning-soft text-fg'
           : 'border-line bg-surface-2 text-fg',
     };
   }
@@ -114,11 +115,20 @@ function Evidence({ item }: { item: Item }) {
   );
 }
 
+/** A line's words for a control's name: a link as its title, not as `[[Title#^id]]`. */
+function spoken(words: string): string {
+  return words.replace(
+    /\[\[([^\]|#]*)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]/g,
+    (_, title: string, alias: string | undefined) => alias ?? title,
+  );
+}
+
 export function ItemCard({
   item,
   headingId,
   seen,
   pinned,
+  plain = false,
   canSee = true,
   onPin,
   onSeen,
@@ -128,6 +138,8 @@ export function ItemCard({
   headingId: string;
   seen: boolean;
   pinned: boolean;
+  /** A pinned line that no group lists: it carries no group's badge. */
+  plain?: boolean;
   /** False for a pin's card, which has no seen mark. */
   canSee?: boolean;
   onPin: () => void;
@@ -135,9 +147,18 @@ export function ItemCard({
   /** A way on was taken: the briefing remembers the item, to lead back to it. */
   onOpen: () => void;
 }) {
-  const badge = badgeOf(item);
+  const badge = badgeOf(item, plain);
   const name = item.title || noteName(item.note);
-  const queue = item.group === 'inference' ? 'inference' : item.drift ? 'drift' : null;
+  const said = spoken(item.words);
+  // The queue an item came from; a line that is stale for a missing source came from none.
+  const queue =
+    plain || item.reason === undefined
+      ? null
+      : item.group === 'inference'
+        ? 'inference'
+        : item.group === 'stale'
+          ? 'drift'
+          : null;
   return (
     <article
       aria-labelledby={headingId}
@@ -159,8 +180,13 @@ export function ItemCard({
         {name} · {item.vault} · {item.note}
       </p>
       {item.change ? <p className="text-md text-fg">{item.change.text}</p> : null}
-      {item.reason && !item.drift ? (
+      {queue === 'inference' ? (
         <p className="text-md text-fg">In the review queue: {item.reason}.</p>
+      ) : null}
+      {queue === 'drift' ? (
+        <p className="min-w-0 text-md break-words text-fg">
+          Code it cites has drifted: {item.reason}.
+        </p>
       ) : null}
       {item.missingSources.length > 0 ? (
         <p className="text-md text-fg">
@@ -199,7 +225,7 @@ export function ItemCard({
           to={evidenceHref(item)}
           data-briefing-open
           className={PRIMARY}
-          aria-label={`Open evidence: ${item.words}`}
+          aria-label={`Open evidence: ${said}`}
           onClick={onOpen}
         >
           Open evidence
@@ -207,7 +233,7 @@ export function ItemCard({
         <Link
           to={atlasHref(item)}
           className={ACTION}
-          aria-label={`Show on the Atlas: ${item.words}`}
+          aria-label={`Show on Atlas: ${said}`}
           onClick={onOpen}
         >
           Show on Atlas
@@ -216,28 +242,22 @@ export function ItemCard({
           <Link
             to={`/review?kind=${queue}`}
             className={ACTION}
-            aria-label={`Open the Review queue this line waits in: ${item.words}`}
+            aria-label={`Open in Review: ${said}`}
             onClick={onOpen}
           >
             Open in Review
           </Link>
         ) : null}
-        <Button
-          variant="ghost"
-          aria-pressed={pinned}
-          aria-label={`${pinned ? 'Unpin' : 'Pin'}: ${item.words}`}
-          onClick={onPin}
-        >
+        <Button variant="ghost" aria-label={`${pinned ? 'Unpin' : 'Pin'}: ${said}`} onClick={onPin}>
           {pinned ? 'Unpin' : 'Pin'}
         </Button>
         {canSee ? (
           <Button
             variant="ghost"
-            aria-pressed={seen}
-            aria-label={`${seen ? 'Seen, mark as new' : 'Mark seen'}: ${item.words}`}
+            aria-label={`${seen ? 'Mark as not seen' : 'Mark seen'}: ${said}`}
             onClick={onSeen}
           >
-            {seen ? 'Seen, mark as new' : 'Mark seen'}
+            {seen ? 'Mark as not seen' : 'Mark seen'}
           </Button>
         ) : null}
       </div>

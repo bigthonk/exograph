@@ -19,6 +19,8 @@ vi.mock('../app/features', async (original) => {
 });
 
 const LATE = 'The Harbor refund limit is 80 euros; replaces [[Harbor refunds#^0ca6a6b41913]]';
+/** As a control names it: the link by its title. */
+const LATE_SAID = 'The Harbor refund limit is 80 euros; replaces Harbor refunds';
 
 /** The Harbor server, with what the frame and the Inspector ask besides. */
 function client() {
@@ -41,7 +43,7 @@ function returning() {
       callers: {
         'person:alice': {
           last: PROJECT,
-          visits: { [scopeKey(PROJECT)]: { day: LAST_VISIT, previous: null } },
+          visits: { [scopeKey(PROJECT)]: { day: LAST_VISIT, previous: null, since: null } },
           vaults: {},
         },
       },
@@ -92,7 +94,7 @@ describe('the briefing as Home', () => {
     const user = userEvent.setup();
     const router = renderApp(client(), '/');
     const changes = await screen.findByRole('list', { name: 'Changes' });
-    await user.click(within(changes).getByRole('link', { name: `Open evidence: ${LATE}` }));
+    await user.click(within(changes).getByRole('link', { name: `Open evidence: ${LATE_SAID}` }));
     // The Inspector, on the note and the line: the line is the one selected.
     expect(await screen.findByRole('heading', { name: 'Inspector', level: 1 })).toBeInTheDocument();
     expect(router.state.location.search).toBe(

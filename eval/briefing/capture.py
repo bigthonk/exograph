@@ -17,11 +17,13 @@ same on every run and no model, network or key is needed.
 import argparse
 import json
 import os
+import queue
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -62,17 +64,31 @@ def start(binary, root):
     """`exograph ui` on a free port; the link it prints holds the token of this run."""
     proc = subprocess.Popen([binary, "ui", "--root", root, "--as", CALLER, "--port", "0"],
                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    # A thread reads what the server prints, to its end: the wait for the link is then
+    # bounded whatever the server does, and the server never blocks on a full pipe.
+    lines = queue.Queue()
+
+    def drain():
+        for line in proc.stderr:
+            lines.put(line)
+        lines.put(None)
+
+    threading.Thread(target=drain, daemon=True).start()
     deadline = time.time() + LIMIT
     seen = []
-    while time.time() < deadline:
-        line = proc.stderr.readline()
-        if not line:
+    while True:
+        try:
+            line = lines.get(timeout=max(0.0, deadline - time.time()))
+        except queue.Empty:
+            break
+        if line is None:
             break
         seen.append(line)
         link = LINK.search(line)
         if link:
             return proc, Api(link.group(1), link.group(2))
     proc.kill()
+    proc.wait()
     raise RuntimeError("exograph ui printed no link: %s" % "".join(seen))
 
 
@@ -100,11 +116,19 @@ def capture(binary):
         proc, api = start(binary, root)
         session = api.get("session")
         overview = api.get("graph")
-        vaults, reads = {}, {}
+        vaults, folders, reads = {}, {}, {}
         for entry in overview["vaults"]:
             vault = entry["id"]
             listed = pages(api, "graph", vault=vault)
             vaults[vault] = listed
+            # A project can be one folder: what the server answers for each, as asked.
+            folders[vault] = {}
+            for page in listed:
+                for shown in page["vaults"]:
+                    for folder in shown.get("folder_index", []):
+                        if folder["path"] and folder["path"] not in folders[vault]:
+                            folders[vault][folder["path"]] = pages(
+                                api, "graph", vault=vault, folder=folder["path"])
             for page in listed:
                 for shown in page["vaults"]:
                     for folder in shown.get("folders", []):
@@ -118,6 +142,7 @@ def capture(binary):
             "session": session,
             "overview": overview,
             "vaults": vaults,
+            "folders": folders,
             "reads": reads,
             "review": review,
         }

@@ -1,6 +1,6 @@
 // What the briefing remembers between visits, in this browser only: the day of the last
-// visit to each project, the lines a person pinned, the items they marked as seen, and
-// the item they last opened. The server keeps none of it: its only write is
+// visit to each project (and where a briefing that could not be read whole started), the
+// lines a person pinned, the items they marked as seen, and the item they last opened. The server keeps none of it: its only write is
 // `note_append`, and none of this belongs in a note.
 //
 // It is kept as references, never as content: an identity, vault ids, note paths, line
@@ -29,10 +29,14 @@ export interface LineRef {
   line: string;
 }
 
-/** The latest day the briefing of a project was opened, and the visit day before it. */
+/**
+ * The latest day a briefing of a project was read with its changes whole, the visit day
+ * before it, and the day that briefing's window started on.
+ */
 export interface Visit {
   day: string;
   previous: string | null;
+  since: string | null;
 }
 
 export interface VaultMemory {
@@ -48,6 +52,11 @@ export interface Memory {
   last: Scope | null;
   /** By `scopeKey`. */
   visits: Record<string, Visit>;
+  /**
+   * By `scopeKey`: the day the window started on when the changes of a project could not
+   * be read whole. Until they are, no later window starts after it.
+   */
+  unfinished: Record<string, string>;
   /** By vault id. */
   vaults: Record<string, VaultMemory>;
 }
@@ -56,11 +65,15 @@ export interface Memory {
 export const MAX_PINS = 100;
 export const MAX_SEEN = 500;
 
-export const EMPTY: Memory = { last: null, visits: {}, vaults: {} };
+export const EMPTY: Memory = { last: null, visits: {}, unfinished: {}, vaults: {} };
 const NO_VAULT: VaultMemory = { pins: [], seen: [], opened: null };
 
-export function seenKey(group: Group, ref: LineRef): string {
-  return JSON.stringify([group, ref.note, ref.line]);
+/**
+ * What a seen mark is kept under. `mark` is the group, and for a change also its kind
+ * (`change:scheduled`): a line seen as "starts later" is news again once it is in effect.
+ */
+export function seenKey(mark: string, ref: LineRef): string {
+  return JSON.stringify([mark, ref.note, ref.line]);
 }
 
 export function sameRef(a: LineRef, b: LineRef): boolean {
@@ -94,7 +107,8 @@ function visitOf(value: unknown): Visit | undefined {
   if (!isRecord(value)) return undefined;
   const { day, previous } = value;
   if (typeof day !== 'string' || !isDay(day)) return undefined;
-  return { day, previous: typeof previous === 'string' && isDay(previous) ? previous : null };
+  const dayOr = (text: unknown) => (typeof text === 'string' && isDay(text) ? text : null);
+  return { day, previous: dayOr(previous), since: dayOr(value['since']) };
 }
 
 function vaultOf(value: unknown): VaultMemory {
@@ -122,11 +136,17 @@ export function parseMemory(value: unknown): Memory {
       if (parsed) visits[key] = parsed;
     }
   }
+  const unfinished: Record<string, string> = {};
+  if (isRecord(value['unfinished'])) {
+    for (const [key, day] of Object.entries(value['unfinished'])) {
+      if (typeof day === 'string' && isDay(day)) unfinished[key] = day;
+    }
+  }
   const vaults: Record<string, VaultMemory> = {};
   if (isRecord(value['vaults'])) {
     for (const [vault, kept] of Object.entries(value['vaults'])) vaults[vault] = vaultOf(kept);
   }
-  return { last: scopeOf(value['last']), visits, vaults };
+  return { last: scopeOf(value['last']), visits, unfinished, vaults };
 }
 
 // ---- the store ----
@@ -204,6 +224,7 @@ export function updateMemory(actor: string, change: (memory: Memory) => Memory):
   const empty =
     after.last === null &&
     Object.keys(after.visits).length === 0 &&
+    Object.keys(after.unfinished).length === 0 &&
     Object.keys(after.vaults).length === 0;
   if (empty)
     stored.callers = Object.fromEntries(
@@ -268,9 +289,9 @@ export function togglePin(memory: Memory, vault: string, ref: LineRef): Memory {
   }));
 }
 
-/** Marks an item as seen, or takes the mark away. */
-export function toggleSeen(memory: Memory, vault: string, group: Group, ref: LineRef): Memory {
-  const key = seenKey(group, ref);
+/** Marks an item as seen, or takes the mark away. `mark` is as `seenKey` takes it. */
+export function toggleSeen(memory: Memory, vault: string, mark: string, ref: LineRef): Memory {
+  const key = seenKey(mark, ref);
   return withVault(memory, vault, (v) => ({
     ...v,
     seen: v.seen.includes(key)
@@ -295,31 +316,92 @@ export function rememberScope(memory: Memory, scope: Scope): Memory {
     : { ...memory, last: { vault: scope.vault, folder: scope.folder } };
 }
 
+/** Why a window starts where it does. */
+export type Basis =
+  /** On the day of the last visit (or the day before, with a margin). */
+  | 'last-visit'
+  /** Nothing is remembered: yesterday. */
+  | 'yesterday'
+  /** Where an earlier briefing, whose changes could not be read whole, started. */
+  | 'unfinished';
+
+export interface VisitWindow {
+  since: string;
+  basis: Basis;
+  /** The day of the visit before this one, when one is remembered. */
+  visited: string | null;
+  /** The visit to remember once the changes of this briefing were read whole. */
+  next: Visit;
+}
+
 /**
- * The window a visit opens on, and the visit to remember once the briefing was read
- * whole. A visit is a day, because a line's write time is a day: on the day of the last
- * visit nothing tells what was written before it from what was written after, so the
- * window starts on that day, included. Opening it again the same day keeps the window.
+ * The window a visit opens on. A visit is a day, because a line's write time is a day:
+ * on the day of the last visit nothing tells what was written before it from what was
+ * written after, so the window starts on that day, included. Opening the briefing again
+ * the same day keeps the window it had.
+ *
+ * `margin` is a number of days to start earlier than the last visit: the stamp is the
+ * server's day, and a server whose day is behind this browser's goes on stamping
+ * "yesterday" after a visit. `unfinished` is where an earlier briefing that could not be
+ * read whole started: the window never starts after it.
  */
 export function visitWindow(
   visit: Visit | undefined,
   today: string,
-): { since: string; basis: 'last-visit' | 'yesterday'; next: Visit } {
+  { unfinished = null, margin = 0 }: { unfinished?: string | null; margin?: number } = {},
+): VisitWindow {
   const yesterday = addDays(today, -1);
-  if (!visit) return { since: yesterday, basis: 'yesterday', next: { day: today, previous: null } };
-  if (visit.day < today) {
-    return { since: visit.day, basis: 'last-visit', next: { day: today, previous: visit.day } };
+  const basisOf = (since: string, lastStart: string | null): Basis =>
+    lastStart === null
+      ? since < yesterday
+        ? 'unfinished'
+        : 'yesterday'
+      : since < lastStart
+        ? 'unfinished'
+        : 'last-visit';
+  if (visit && visit.day >= today) {
+    // Today's visit, opened again (or a clock that went back): the window it had.
+    const visited = visit.previous !== null && visit.previous < today ? visit.previous : null;
+    const lastStart = visited === null ? null : addDays(visited, -margin);
+    const since =
+      visit.since !== null && visit.since < today ? visit.since : (lastStart ?? yesterday);
+    return { since, basis: basisOf(since, lastStart), visited, next: visit };
   }
-  // Today's visit, opened again (or a clock that went back): the window it had.
-  return visit.previous !== null && visit.previous < today
-    ? { since: visit.previous, basis: 'last-visit', next: visit }
-    : { since: yesterday, basis: 'yesterday', next: visit };
+  const visited = visit?.day ?? null;
+  const lastStart = visited === null ? null : addDays(visited, -margin);
+  const usual = lastStart ?? yesterday;
+  const since = unfinished !== null && unfinished < usual ? unfinished : usual;
+  return {
+    since,
+    basis: basisOf(since, lastStart),
+    visited,
+    next: { day: today, previous: visited, since },
+  };
 }
 
-/** Records the visit a complete briefing was read on. */
+/** Records the visit of a briefing whose changes were read whole; nothing is unfinished then. */
 export function rememberVisit(memory: Memory, scope: Scope, next: Visit): Memory {
   const key = scopeKey(scope);
   const before = memory.visits[key];
-  if (before && before.day === next.day && before.previous === next.previous) return memory;
-  return { ...memory, visits: { ...memory.visits, [key]: next } };
+  const same =
+    before !== undefined &&
+    before.day === next.day &&
+    before.previous === next.previous &&
+    before.since === next.since;
+  if (same && memory.unfinished[key] === undefined) return memory;
+  const unfinished = Object.fromEntries(
+    Object.entries(memory.unfinished).filter(([k]) => k !== key),
+  );
+  return { ...memory, visits: { ...memory.visits, [key]: next }, unfinished };
+}
+
+/**
+ * Records where the window of a briefing started whose changes could not be read whole.
+ * An earlier start already remembered stays.
+ */
+export function rememberUnfinished(memory: Memory, scope: Scope, since: string): Memory {
+  const key = scopeKey(scope);
+  const before = memory.unfinished[key];
+  if (before !== undefined && before <= since) return memory;
+  return { ...memory, unfinished: { ...memory.unfinished, [key]: since } };
 }

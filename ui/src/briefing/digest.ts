@@ -68,14 +68,20 @@ export interface Item {
   disputes: Other[];
   /** For the review queue's items: the queue's reason. */
   reason: string | undefined;
-  /** For stale evidence: the drift of its anchors, and the sources that are not there. */
+  /**
+   * For stale evidence: the worst drift among its anchors as the review queue reports
+   * them, and the sources that are not there.
+   */
   drift: DriftState | undefined;
   missingSources: string[];
 }
 
 export type PinState =
-  /** The line, as it is now. */
-  | { state: 'shown'; ref: LineRef; item: Item }
+  /**
+   * The line, as it is now: the item of the group that lists it, or, when no group does
+   * (`grouped` false), the line by itself.
+   */
+  | { state: 'shown'; ref: LineRef; item: Item; grouped: boolean }
   /** Its note is not among the project's notes: removed, moved or out of reach. */
   | { state: 'gone'; ref: LineRef }
   /** Its note is there and was not read. */
@@ -94,6 +100,7 @@ export interface Digest {
   /** Which groups may be missing items, because of a gap. */
   incomplete: Record<Group, boolean>;
   gaps: Gap[];
+  /** Notes of the project: those listed, and those of them read to their end. */
   notes: { listed: number; read: number };
 }
 
@@ -123,6 +130,16 @@ function other(entry: Indexed): Other {
 
 function isEnded(line: Pick<ObsLine, 'valid'>, today: string): boolean {
   return line.valid?.to !== undefined && line.valid.to <= today;
+}
+
+/**
+ * The worst drift a review item names. The queue's reason for a drifted line is its
+ * anchors, each as `<drift> <anchor>`, joined by `; ` (src/mcp/api/review.rs).
+ */
+const DRIFTS = ['gone', 'changed', 'unresolved'] as const;
+export function driftOf(reason: string): DriftState | undefined {
+  const named = new Set(reason.split('; ').map((part) => part.split(' ', 1)[0]));
+  return DRIFTS.find((drift) => named.has(drift));
 }
 
 function isReplaced(line: Pick<ObsLine, 'superseded_by'>): boolean {
@@ -321,8 +338,8 @@ export function buildDigest(loaded: Loaded, window: Window, memory: Memory): Dig
   const stale = new Map<string, Item>();
   for (const queue of loaded.review.drift) {
     const item = queued('stale', queue);
-    const drift = (['changed', 'gone', 'unresolved'] as const).find((d) => d === queue.reason);
-    stale.set(item.key, { ...item, drift });
+    // Identical lines of a note share an id: the first of the queue stands for them.
+    if (!stale.has(item.key)) stale.set(item.key, { ...item, drift: driftOf(queue.reason) });
   }
   for (const entry of index.values()) {
     const { line } = entry;
@@ -333,9 +350,15 @@ export function buildDigest(loaded: Loaded, window: Window, memory: Memory): Dig
     stale.set(item.key, listed ? { ...listed, missingSources: item.missingSources } : item);
   }
 
+  const inferences = new Map<string, Item>();
+  for (const queue of loaded.review.inference) {
+    const item = queued('inference', queue);
+    if (!inferences.has(item.key)) inferences.set(item.key, item);
+  }
+
   const groups: Record<Group, Item[]> = {
     change: changes,
-    inference: loaded.review.inference.map((queue) => queued('inference', queue)).sort(freshFirst),
+    inference: [...inferences.values()].sort(freshFirst),
     question: questions,
     stale: [...stale.values()].sort(byNote),
   };
@@ -357,8 +380,13 @@ export function buildDigest(loaded: Loaded, window: Window, memory: Memory): Dig
   const pins = kept
     .filter((pin) => inFolder(pin.note, scope.folder))
     .map<PinState>((ref) => {
+      // A pin shows what the briefing says of its line, where a group lists it.
+      const listed = GROUPS.flatMap((g) => groups[g]).find(
+        (item) => item.note === ref.note && item.line === ref.line,
+      );
+      if (listed) return { state: 'shown', ref, item: listed, grouped: true };
       const entry = index.get(lineKey(ref.note, ref.line));
-      if (entry) return { state: 'shown', ref, item: itemOf('change', entry) };
+      if (entry) return { state: 'shown', ref, item: itemOf('change', entry), grouped: false };
       const read = readNotes.get(ref.note);
       if (read && !partly.has(ref.note)) return { state: 'changed', ref, title: read.title };
       const maybe = read !== undefined || listedPaths.has(ref.note) || listingShort;
@@ -376,13 +404,27 @@ export function buildDigest(loaded: Loaded, window: Window, memory: Memory): Dig
     unplaced: cannotPlace.sort(byNote),
     incomplete,
     gaps: loaded.gaps,
-    notes: { listed: loaded.listed.length, read: loaded.notes.length },
+    notes: {
+      listed: loaded.listed.length,
+      read: loaded.notes.filter((n) => !partly.has(n.path)).length,
+    },
   };
 }
 
+/**
+ * What a seen mark on an item is kept under: its group, and for a change its kind too. A
+ * line seen as "starts later" comes back as news on the day it takes effect.
+ */
+export function markOf(item: Pick<Item, 'group' | 'change'>): string {
+  return item.change ? `${item.group}:${item.change.kind}` : item.group;
+}
+
 /** Whether a person marked an item as seen. */
-export function isSeen(memory: Memory, item: Pick<Item, 'group' | 'vault' | 'note' | 'line'>) {
-  return vaultMemory(memory, item.vault).seen.includes(seenKey(item.group, item));
+export function isSeen(
+  memory: Memory,
+  item: Pick<Item, 'group' | 'change' | 'vault' | 'note' | 'line'>,
+): boolean {
+  return vaultMemory(memory, item.vault).seen.includes(seenKey(markOf(item), item));
 }
 
 /** Whether a line is pinned. */

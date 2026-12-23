@@ -106,6 +106,19 @@ describe('why a line is in the window', () => {
     expect(unplaced(unstamped, WINDOW)).toBe(true);
   });
 
+  it('does not say a line has no effective date when its date is only coarse', () => {
+    const coarse = { written: '2026-03-10', valid: { from: '2026-03' } };
+    expect(changeKind(coarse, WINDOW)).toBe('recorded');
+    expect(changeText('recorded', coarse, WINDOW)).toBe(
+      'It was written down on 2026-03-10. It applies from 2026-03, which does not say to the day whether that is in this window.',
+    );
+    // A month wholly before the window is a date that can be placed.
+    expect(changeKind({ written: '2026-03-10', valid: { from: '2026-02' } }, WINDOW)).toBe('late');
+    expect(changeText('recorded', { written: '2026-03-10' }, WINDOW)).toBe(
+      'It was written down on 2026-03-10. No date says when it applies.',
+    );
+  });
+
   it('covers every combination of the two times', () => {
     const at = (written: string | undefined, from?: string, to?: string) =>
       changeKind(

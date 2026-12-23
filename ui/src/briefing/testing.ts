@@ -27,6 +27,8 @@ interface Capture {
   overview: Graph;
   /** The pages of `GET /api/graph?vault=`, by vault. */
   vaults: Record<string, Graph[]>;
+  /** The pages of `GET /api/graph?vault=&folder=`, by vault and folder. */
+  folders: Record<string, Record<string, Graph[]>>;
   /** `read` at `detailed`, by vault, a line feed and the note's path. */
   reads: Record<string, ReadResult>;
   review: { inference: Review[]; drift: Review[] };
@@ -86,23 +88,15 @@ function refuse(code: 'not_found' | 'invalid_argument', message: string): ApiErr
   return new ApiError(code === 'not_found' ? 404 : 400, code, message);
 }
 
-/** `GET /api/graph` from the capture: a vault whole, or its notes at or below a folder. */
+/** `GET /api/graph` from the capture: every vault, one vault, or one folder of a vault. */
 function graphOf(query: GetQuery['graph']): Graph {
   if (query.vault === undefined) return HARBOR.overview;
-  const [page] = HARBOR.vaults[query.vault] ?? [];
-  if (!page) throw refuse('not_found', `no vault ${query.vault}`);
-  const { folder } = query;
-  if (folder === undefined) return page;
-  // As the server answers for a folder: the notes at or below it, the vault's whole
-  // folder index, and the count of the notes listed.
-  const vaults = page.vaults.map((vault) => {
-    const folders = (vault.folders ?? [])
-      .map((f) => ({ ...f, notes: f.notes.filter((n) => n.path.startsWith(`${folder}/`)) }))
-      .filter((f) => f.notes.length > 0);
-    return { ...vault, folders, notes: folders.reduce((n, f) => n + f.notes.length, 0) };
-  });
-  const edges = page.edges.filter((edge) => edge.from.note.startsWith(`${folder}/`));
-  return { ...page, vaults, edges };
+  const { vault, folder } = query;
+  const [page] =
+    (folder === undefined ? HARBOR.vaults[vault] : HARBOR.folders[vault]?.[folder]) ?? [];
+  // A test that asks for what was not captured has to say what the server would answer.
+  if (!page) throw new Error(`no captured graph of ${vault}${folder ? `, ${folder}` : ''}`);
+  return page;
 }
 
 /**

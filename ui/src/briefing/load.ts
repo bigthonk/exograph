@@ -117,6 +117,7 @@ async function listNotes(
   signal: AbortSignal | undefined,
 ): Promise<Listing> {
   const listed: GraphNote[] = [];
+  const paths = new Set<string>();
   const gaps: Gap[] = [];
   let folders: Loaded['folders'] = null;
   let total = 0;
@@ -151,7 +152,12 @@ async function listNotes(
       for (const folder of vault.folders ?? []) {
         cut ||= folder.cut === true;
         // The server lists what the query names; a note of another place is not kept.
-        listed.push(...folder.notes.filter((note) => inScope(scope, note.vault, note.path)));
+        // And a note is listed once, whatever a page repeats.
+        for (const note of folder.notes) {
+          if (!inScope(scope, note.vault, note.path) || paths.has(note.path)) continue;
+          paths.add(note.path);
+          listed.push(note);
+        }
       }
     }
     if (!graph.more) break;

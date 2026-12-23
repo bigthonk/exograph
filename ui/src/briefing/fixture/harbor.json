@@ -328,6 +328,297 @@
       }
     ]
   },
+  "folders": {
+    "agent/scout": {},
+    "org": {},
+    "person/alice": {
+      "notes": [
+        {
+          "edges": [],
+          "more": false,
+          "reefs": [],
+          "ticks": ["2026-03-10"],
+          "vaults": [
+            {
+              "folder_index": [
+                {
+                  "notes": 1,
+                  "path": "notes"
+                }
+              ],
+              "folders": [
+                {
+                  "notes": [
+                    {
+                      "anchored": false,
+                      "categories": ["idea"],
+                      "cites": false,
+                      "drifted": 0,
+                      "kinds": {
+                        "ai": 0,
+                        "human": 0
+                      },
+                      "lines": 1,
+                      "path": "notes/ideas.md",
+                      "prov": {
+                        "hunch": 1,
+                        "inferred": 0,
+                        "none": 0,
+                        "stated": 0
+                      },
+                      "superseded": 0,
+                      "title": "Ideas",
+                      "valid_lines": 1,
+                      "vault": "person/alice"
+                    }
+                  ],
+                  "path": "notes"
+                }
+              ],
+              "id": "person/alice",
+              "notes": 1,
+              "sources": []
+            }
+          ]
+        }
+      ]
+    },
+    "team/harbor": {
+      "decisions": [
+        {
+          "edges": [
+            {
+              "from": {
+                "note": "decisions/harbor-refunds.md",
+                "vault": "team/harbor"
+              },
+              "kind": "citation",
+              "to": {
+                "note": "sources/meetings/harbor-sync-2026-02-02.md",
+                "vault": "team/harbor"
+              }
+            },
+            {
+              "from": {
+                "note": "decisions/harbor-refunds.md",
+                "vault": "team/harbor"
+              },
+              "kind": "citation",
+              "to": {
+                "note": "sources/meetings/harbor-call-2026-02-13.md",
+                "vault": "team/harbor"
+              }
+            },
+            {
+              "from": {
+                "note": "decisions/harbor-shipping.md",
+                "vault": "team/harbor"
+              },
+              "kind": "citation",
+              "to": {
+                "note": "sources/meetings/harbor-sync-2026-03-02.md",
+                "vault": "team/harbor"
+              }
+            },
+            {
+              "from": {
+                "note": "decisions/harbor-shipping.md",
+                "vault": "team/harbor"
+              },
+              "kind": "citation",
+              "to": {
+                "note": "sources/meetings/harbor-call-2026-02-13.md",
+                "vault": "team/harbor"
+              }
+            },
+            {
+              "from": {
+                "note": "decisions/harbor-shipping.md",
+                "vault": "team/harbor"
+              },
+              "kind": "relation",
+              "name": "contradicts",
+              "to": {
+                "note": "decisions/harbor-refunds.md",
+                "vault": "team/harbor"
+              }
+            }
+          ],
+          "more": false,
+          "reefs": [],
+          "ticks": [
+            "2026-02-02",
+            "2026-02-16",
+            "2026-02-20",
+            "2026-03-09",
+            "2026-03-10",
+            "2026-03-11",
+            "2026-04-01"
+          ],
+          "vaults": [
+            {
+              "folder_index": [
+                {
+                  "notes": 2,
+                  "path": "decisions"
+                },
+                {
+                  "notes": 1,
+                  "path": "ops"
+                }
+              ],
+              "folders": [
+                {
+                  "notes": [
+                    {
+                      "anchored": false,
+                      "categories": ["decision", "supersedes"],
+                      "cites": true,
+                      "drifted": 0,
+                      "kinds": {
+                        "ai": 0,
+                        "human": 0
+                      },
+                      "lines": 4,
+                      "path": "decisions/harbor-refunds.md",
+                      "prov": {
+                        "hunch": 0,
+                        "inferred": 0,
+                        "none": 0,
+                        "stated": 4
+                      },
+                      "superseded": 1,
+                      "title": "Harbor refunds",
+                      "valid_lines": 3,
+                      "vault": "team/harbor"
+                    },
+                    {
+                      "anchored": false,
+                      "categories": ["contradiction", "decision", "fact", "question"],
+                      "cites": true,
+                      "drifted": 0,
+                      "kinds": {
+                        "ai": 1,
+                        "human": 5
+                      },
+                      "lines": 6,
+                      "path": "decisions/harbor-shipping.md",
+                      "prov": {
+                        "hunch": 0,
+                        "inferred": 1,
+                        "none": 0,
+                        "stated": 5
+                      },
+                      "superseded": 0,
+                      "title": "Harbor shipping",
+                      "valid_lines": 6,
+                      "vault": "team/harbor"
+                    }
+                  ],
+                  "path": "decisions"
+                }
+              ],
+              "id": "team/harbor",
+              "notes": 2,
+              "sources": [
+                {
+                  "path": "sources/meetings/harbor-call-2026-02-13.md",
+                  "title": "Harbor call 2026-02-13"
+                },
+                {
+                  "path": "sources/meetings/harbor-sync-2026-02-02.md",
+                  "title": "Harbor sync 2026-02-02"
+                },
+                {
+                  "path": "sources/meetings/harbor-sync-2026-03-02.md",
+                  "title": "Harbor sync 2026-03-02"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "ops": [
+        {
+          "edges": [
+            {
+              "from": {
+                "note": "ops/harbor-desk.md",
+                "vault": "team/harbor"
+              },
+              "kind": "citation",
+              "to": {
+                "note": "sources/meetings/harbor-sync-2026-03-02.md",
+                "vault": "team/harbor"
+              }
+            }
+          ],
+          "more": false,
+          "reefs": [],
+          "ticks": ["2026-03-10"],
+          "vaults": [
+            {
+              "folder_index": [
+                {
+                  "notes": 2,
+                  "path": "decisions"
+                },
+                {
+                  "notes": 1,
+                  "path": "ops"
+                }
+              ],
+              "folders": [
+                {
+                  "notes": [
+                    {
+                      "anchored": false,
+                      "categories": ["decision", "fact"],
+                      "cites": true,
+                      "drifted": 0,
+                      "kinds": {
+                        "ai": 1,
+                        "human": 1
+                      },
+                      "lines": 2,
+                      "path": "ops/harbor-desk.md",
+                      "prov": {
+                        "hunch": 1,
+                        "inferred": 0,
+                        "none": 0,
+                        "stated": 1
+                      },
+                      "superseded": 0,
+                      "title": "Harbor desk",
+                      "valid_lines": 2,
+                      "vault": "team/harbor"
+                    }
+                  ],
+                  "path": "ops"
+                }
+              ],
+              "id": "team/harbor",
+              "notes": 1,
+              "sources": [
+                {
+                  "path": "sources/meetings/harbor-call-2026-02-13.md",
+                  "title": "Harbor call 2026-02-13"
+                },
+                {
+                  "path": "sources/meetings/harbor-sync-2026-02-02.md",
+                  "title": "Harbor sync 2026-02-02"
+                },
+                {
+                  "path": "sources/meetings/harbor-sync-2026-03-02.md",
+                  "title": "Harbor sync 2026-03-02"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
   "reads": {
     "person/alice\nnotes/ideas.md": {
       "drift": [],

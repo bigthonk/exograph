@@ -4,7 +4,7 @@
 // A project is a vault, or one folder of it: the two things `GET /api/graph` can list
 // and the Atlas can open. No tool or route knows a project by another name, so the
 // briefing claims none. `since` is the first day of the window it reports on; absent, the
-// day of the last visit this browser remembers, else yesterday (visit.ts).
+// day of the last visit this browser remembers, else yesterday (memory.ts).
 
 /** What the briefing reports on. `folder` null means the whole vault. */
 export interface Scope {

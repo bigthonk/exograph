@@ -39,7 +39,8 @@ export const FEATURES: readonly Feature[] = [
 and, to make it Home, `export const HOME = briefing.path;`. Nothing else is needed: the
 chord is `g b` (unused today), the palette command is `briefing.open`, and with no query
 the page opens the project it showed last, or asks which. `home.test.tsx` runs the whole
-app with exactly these two changes.
+app with exactly these two changes. No test here depends on where `/` leads:
+`baseline.test.tsx` opens the Atlas by its own address.
 
 A link to a briefing is `briefingHref(scope, since)` from `scope.ts`:
 `/briefing?vault=<id>&folder=<path>&since=<YYYY-MM-DD>`.
@@ -50,14 +51,17 @@ A link to a briefing is `briefingHref(scope, since)` from `scope.ts`:
 `written` (the stamp: when it was recorded) and `valid` (when it applies). Write time
 decides first, so a line written in the window that started to apply before it is "added
 late" and never "new". A line with no stamp, whose effective range does not touch the
-window either, is not guessed at: it is counted under "cannot be placed in time".
+window either, is not guessed at: it is counted under "cannot be placed in time". An
+effective date that names only a month or a year around the window's edge is shown as it
+is, and the item says that it does not tell to the day.
 
 ## What it reads, and what it leaves out
 
 `load.ts` lists the project's notes, reads them whole, and reads the two review queues. It
 does not use `search` with `since`: that selects by the date a line gives for itself and
 would miss the late correction. Reading has budgets (60 notes, pinned and decision-bearing
-ones first; 2,000 listed notes; 2,000 lines of a note; 1,000 items of a queue). Whatever a
+ones first; 10 pages of the list of notes; 5 spans of a note, 2,000 lines at the server's
+400 a span; 5 pages of a queue, 1,000 items). Whatever a
 budget, a failed call or a shortened answer left out becomes a `Gap`. A gap marks the
 groups it can shorten as incomplete, the Coverage box lists it, and "Read every note"
 lifts the note budget. A group that may be short never says it is empty.
@@ -74,10 +78,26 @@ project, the last project shown, pins, seen marks and the last item opened. Thes
 references only (vault ids, note paths, line ids, days). No text of a note and no token
 is stored, and "Forget what this browser keeps" removes it. It does not follow the person
 to another browser. A line's id changes when its words change, so a pin or a seen mark on
-an edited line lapses, and the page says so for a pin.
+an edited line lapses, and the page says so for a pin. A seen mark on a change is for the
+kind it had: a line seen as "starts later" is listed again on the day it takes effect.
 
-The visit day moves on only after a complete reading with no `since` in the address, so a
-partial briefing is offered again in full.
+Each identity's entry stays in that browser profile after sign-out, until that person
+uses Forget. Anyone who can read the profile's storage can read these references.
+
+## The window
+
+It starts on the day of the last visit, that day included, because write time is a day. On
+a hosted server it starts a day earlier: the stamp is the server's day, which may be
+behind the browser's, and a visit remembered as "the 11th" must not hide a line the server
+stamped "the 10th" an hour later. `exograph ui` runs beside the browser, so there the two
+days are the same.
+
+The visit day moves on once Changes was read whole (no gap that could shorten it) with no
+`since` in the address. Only Changes depends on the window, so a gap that concerns another
+group, such as notes without decisions left unread, does not hold it back. After a
+reading that was short of changes, or that failed, the start of its window is kept
+instead, and no later window starts after it until one is read whole. So a briefing that
+could not be finished is offered again in full, however many days pass.
 
 ## Files
 

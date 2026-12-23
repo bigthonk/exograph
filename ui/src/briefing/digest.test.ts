@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ObsLine, ReviewItem } from '../api/generated';
-import { buildDigest, isPinned, isSeen, type Digest } from './digest';
+import { buildDigest, driftOf, isPinned, isSeen, markOf, type Digest } from './digest';
 import { loadProject, type Loaded } from './load';
 import { EMPTY, togglePin, toggleSeen, type Memory } from './memory';
 import { DESK, LINE, PROJECT, REFUNDS, SHIPPING, VAULT, WINDOW, harborClient } from './testing';
 
 const WHOLE = { vault: VAULT, folder: null };
+const ANCHOR = 'code://example.test/harbor/labels/src/print.rs#print_label';
 
 async function digestOf(
   scope: { vault: string; folder: string | null } = PROJECT,
@@ -157,7 +158,8 @@ describe('the briefing of the Harbor decisions', () => {
       vault: VAULT,
       note: SHIPPING,
       line_id: LINE.missingSource,
-      reason: 'changed',
+      // As the server words it: each drifted anchor, `<drift> <anchor>`, joined by `; `.
+      reason: `changed ${ANCHOR}@1a2b3c4; gone ${ANCHOR}@5d6e7f8`,
       text: '- [decision] Harbor prints its labels from the price list #stated',
       provenance: 'stated',
     };
@@ -167,11 +169,25 @@ describe('the briefing of the Harbor decisions', () => {
       review: { ...loaded.review, drift: [drifted] },
     }));
     expect(ids(digest, 'stale')).toEqual([LINE.missingSource]);
+    // The worst of its anchors' drifts, and the queue's own words beside it.
     expect(digest.groups.stale[0]).toMatchObject({
-      drift: 'changed',
-      reason: 'changed',
+      drift: 'gone',
+      reason: drifted.reason,
       missingSources: ['Harbor price list'],
     });
+    expect(driftOf(`changed ${ANCHOR}@1a2b3c4`)).toBe('changed');
+    expect(driftOf(`unresolved ${ANCHOR}@1a2b3c4; changed ${ANCHOR}@5d6e7f8`)).toBe('changed');
+    expect(driftOf('a reason worded some other way')).toBeUndefined();
+    // The same line twice in the queue (identical lines share an id) is one item.
+    const twice = await digestOf(PROJECT, EMPTY, (loaded) => ({
+      ...loaded,
+      review: {
+        inference: [...loaded.review.inference, ...loaded.review.inference],
+        drift: [drifted, drifted],
+      },
+    }));
+    expect(ids(twice, 'stale')).toEqual([LINE.missingSource]);
+    expect(ids(twice, 'inference')).toEqual([LINE.inference]);
     // An item of the queue whose note was not read keeps the queue's own text.
     const unread = await digestOf(WHOLE, EMPTY, (loaded) => ({
       ...loaded,
@@ -181,7 +197,7 @@ describe('the briefing of the Harbor decisions', () => {
       words: 'Harbor prints its labels from the price list',
       record: undefined,
       standing: undefined,
-      drift: 'changed',
+      drift: 'gone',
     });
   });
 
@@ -269,8 +285,28 @@ describe('pins and seen marks', () => {
   it('shows a pinned line as it is now', async () => {
     const digest = await digestOf(PROJECT, togglePin(EMPTY, VAULT, late));
     expect(digest.pins).toHaveLength(1);
-    expect(digest.pins[0]).toMatchObject({ state: 'shown', ref: late });
+    expect(digest.pins[0]).toMatchObject({ state: 'shown', ref: late, grouped: true });
     expect(digest.pinsElsewhere).toBe(0);
+  });
+
+  it('shows a pin as the group that lists its line shows it', async () => {
+    let memory = togglePin(EMPTY, VAULT, late);
+    memory = togglePin(memory, VAULT, { note: SHIPPING, line: LINE.question });
+    memory = togglePin(memory, VAULT, { note: SHIPPING, line: LINE.inference });
+    memory = togglePin(memory, VAULT, { note: REFUNDS, line: LINE.undated });
+    const digest = await digestOf(PROJECT, memory);
+    const shown = digest.pins.flatMap((pin) => (pin.state === 'shown' ? [pin] : []));
+    expect(shown.map((pin) => [pin.item.group, pin.grouped])).toEqual([
+      ['change', true],
+      ['question', true],
+      ['inference', true],
+      // The supplier line is in no group: the pin shows the line by itself.
+      ['change', false],
+    ]);
+    // The late correction keeps its kind, and the inference the queue's reason.
+    expect(shown[0]?.item.change?.kind).toBe('late');
+    expect(shown[2]?.item.reason).toBe('unreviewed #inferred');
+    expect(shown[3]?.item.change).toBeUndefined();
   });
 
   it('says what became of a pin it cannot show', async () => {
@@ -303,6 +339,7 @@ describe('pins and seen marks', () => {
       gaps: [{ kind: 'note', note: REFUNDS, title: 'Harbor refunds' }],
     }));
     expect(part.pins.map((pin) => pin.state)).toEqual(['unread', 'gone']);
+    expect(part.notes).toEqual({ listed: 2, read: 1 });
     const cut = await digestOf(PROJECT, memory, (loaded) => ({
       ...loaded,
       gaps: [{ kind: 'cut', what: 'note', note: REFUNDS }],
@@ -322,8 +359,29 @@ describe('pins and seen marks', () => {
     if (!item) throw new Error('no late item');
     expect(isPinned(EMPTY, item)).toBe(false);
     expect(isPinned(togglePin(EMPTY, VAULT, late), item)).toBe(true);
-    expect(isSeen(toggleSeen(EMPTY, VAULT, 'change', late), item)).toBe(true);
+    expect(markOf(item)).toBe('change:late');
+    expect(isSeen(toggleSeen(EMPTY, VAULT, markOf(item), late), item)).toBe(true);
     // Seen as stale evidence is not seen as a change.
     expect(isSeen(toggleSeen(EMPTY, VAULT, 'stale', late), item)).toBe(false);
+  });
+
+  it('shows a change again when it moves on to its next kind', async () => {
+    // On 11 March the Quay warehouse "starts later", and Alice marks it as seen.
+    const quay = { note: SHIPPING, line: LINE.scheduled };
+    const march = await digestOf();
+    const before = march.groups.change.find((item) => item.line === LINE.scheduled);
+    if (!before) throw new Error('no scheduled item');
+    expect(before.change?.kind).toBe('scheduled');
+    const memory = toggleSeen(EMPTY, VAULT, markOf(before), quay);
+    expect(isSeen(memory, before)).toBe(true);
+    // On 1 April it is in effect: that is news, and the mark does not hide it.
+    const april = buildDigest(
+      await loadProject(harborClient(), PROJECT),
+      { since: '2026-03-30', today: '2026-04-01' },
+      memory,
+    );
+    const after = april.groups.change.find((item) => item.line === LINE.scheduled);
+    expect(after?.change?.kind).toBe('effective');
+    expect(after && isSeen(memory, after)).toBe(false);
   });
 });
