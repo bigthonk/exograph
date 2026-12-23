@@ -89,7 +89,8 @@ Usage:
       Prints a JSON report. --no-fetch indexes what the mirrors already hold.
   exograph repo add [--root <dir>] <url or path> [--ref <ref>]... [--id <id>]
       Add a repository to exograph.toml, and print its entry. Running servers take it
-      up within seconds, without a restart; with none running, run `exograph sync`.
+      up without a restart, within seconds or after the sync they are in; with none
+      running, run `exograph sync`.
       Give a clone URL, or the path of a local repository, such as `.`: its origin is
       tracked when that is a remote that answers, and otherwise the local repository
       itself. Standard error says which, and why. Without --ref: the default branch,

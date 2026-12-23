@@ -125,6 +125,8 @@ fn source(root: &Root, value: &str, follow_defaults: bool, cwd: &Path) -> Result
     let head = || vec!["HEAD".to_string()];
     let url = repo_url(value, cwd)?;
     if let Some(path) = local_dir(&url)? {
+        // git's word for it: a directory may have an empty `.git`, or a file named HEAD.
+        git::run_git(Some(&path), ["rev-parse", "--git-dir"], None, LOCAL_LIMIT)?;
         let inside = |dir: &Path| std::fs::canonicalize(dir).is_ok_and(|dir| path.starts_with(dir));
         if inside(root.dir()) {
             // A vault served as code would show its notes to every caller.
@@ -707,7 +709,11 @@ mod tests {
         let encoded = format!("file://{}", vault.display()).replace("/org", "%2Forg");
         let missing = format!("file://{}/no", vault.display());
         let plain = format!("file://{}", tmp.path().display());
-        for value in [encoded, missing, plain] {
+        let hollow = tmp.path().join("hollow");
+        std::fs::create_dir_all(hollow.join(".git")).unwrap();
+        let hollow_url = format!("file://{}", hollow.display());
+        let hollow = hollow.to_str().unwrap().to_string();
+        for value in [encoded, missing, plain, hollow_url, hollow] {
             assert!(
                 add_repo(&root, &value, &[], None, tmp.path()).is_err(),
                 "{value}"

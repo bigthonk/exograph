@@ -76,6 +76,9 @@ exograph repo remove github.com/BurntSushi/memchr
   commits included. The command says which it chose and why; `file://` before an absolute
   path always means the local one (not for a path with `%` and two hex digits in it, which
   git would decode).
+- **A URL that may hold a secret is refused:** one with a password, or an http(s) one with a
+  `?`. That goes for a checkout's origin with a `?` as well: give a clean URL, or `file://`
+  for the local repository. A password in the origin is left out.
 - **Without `--ref`** it follows the default branch, and the branch your checkout is on when
   the origin has it.
 - **An id that is there already is refused.** `--id` gives the repository another one.
