@@ -886,13 +886,9 @@ fn writer_call(writer: &mut Pair, native: bool, tool: &str, text: &str) -> Value
     let full = writer.catalog.validate_arguments(tool, &Value::Object(args.clone())).unwrap();
     let full = full.as_object().unwrap();
     let answer = if native { writer.native(tool, &args, full) } else { writer.dialect(tool, &args, full) };
-    match exo_json::parse(&answer) {
-        Ok(value) => value,
-        Err(_) => {
-            keep(&writer.file, &format!("{tool} {text}: {answer}"));
-            panic!("writer call failed")
-        }
-    }
+    writer.report.push_str(&format!("{tool} {text}: {answer}\n"));
+    keep(&writer.file, &writer.report);
+    exo_json::parse(&answer).unwrap()
 }
 
 /// Read the ledger twice in the same session. Take the expected checksum from the
@@ -915,8 +911,8 @@ fn read_ledger(writer: &mut Pair, native: bool, vault: &str) -> String {
 /// expected number of edges so a repeated page or a premature end fails too.
 #[unconfined]
 #[partial]
-fn ledger_evidence(pair: &mut Pair, limit: usize, count: usize) -> Vec<Value> {
-    let mut args = object(r#"{"vault":"org","note":"decisions/review.md","direction":"out","kind":["evidence"]}"#);
+fn ledger_evidence(pair: &mut Pair, request: &str, limit: usize, count: usize) -> Vec<Value> {
+    let mut args = object(request);
     args.insert("limit", Value::from(limit));
     let mut edges = Vec::new();
     while edges.len() < count {
@@ -945,9 +941,9 @@ fn check_ledger_versions(native: bool) {
     let dir = root(&format!("versions-{side}"));
     put(&dir, "org", "decisions/ledger.md", &note("Ledger", "decision", "- [fact] Reconcile weekly. #stated\n"));
     put(&dir, "person/alex", "decisions/ledger.md", &note("Ledger", "decision", "- [fact] Private draft. #hunch\n"));
-    let mut writer = Pair::open(&dir, Some("person:alex"), "links-writer.txt");
+    let mut writer = Pair::open(&dir, Some("person:alex"), &format!("links-writer-{side}.txt"));
     let before = read_ledger(&mut writer, native, "org");
-    let mut other = Pair::open(&dir, Some("person:blake"), "links-editor.txt");
+    let mut other = Pair::open(&dir, Some("person:blake"), &format!("links-editor-{side}.txt"));
     let change = format!(
         r#"{{"vault":"org","note":"decisions/ledger.md","expected_checksum":"{before}","observations":[{{"category":"fact","text":"The ledger is reconciled daily.","provenance":"stated","unsourced":"policy"}}]}}"#
     );
@@ -970,9 +966,11 @@ fn check_ledger_versions(native: bool) {
     let mut versions = vec![before, after];
     versions.sort();
     let expected = [("org", &versions[0]), ("org", &versions[1]), ("person/alex", &private)];
+    let outgoing = r#"{"vault":"org","note":"decisions/review.md","direction":"out","kind":["evidence"]}"#;
+    let incoming = r#"{"vault":"org","note":"decisions/ledger.md","direction":"in","kind":["evidence"]}"#;
     for (reader, count) in [("person:alex", 3), ("person:blake", 2)] {
         let mut pair = Pair::open(&dir, Some(reader), &format!("links-versions-{side}-{count}.txt"));
-        let all = ledger_evidence(&mut pair, 10, count);
+        let all = ledger_evidence(&mut pair, outgoing, 10, count);
         for (i, edge) in all.iter().enumerate() {
             let (vault, checksum) = expected[i];
             assert_eq!(edge["kind"].as_str(), Some("evidence"));
@@ -984,8 +982,10 @@ fn check_ledger_versions(native: bool) {
             assert_eq!(edge["to"]["checksum"].as_str(), Some(checksum.as_str()));
         }
         for limit in [1, 2] {
-            assert_eq!(ledger_evidence(&mut pair, limit, count), all);
+            assert_eq!(ledger_evidence(&mut pair, outgoing, limit, count), all);
         }
+        // Starting at the shared ledger must also find the old version.
+        assert_eq!(ledger_evidence(&mut pair, incoming, 1, 2).as_slice(), &all[..2]);
         let report = pair.close();
         if reader == "person:blake" {
             assert!(!report.contains(private.as_str()) && !report.contains("person/alex"));
