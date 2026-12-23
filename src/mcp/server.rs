@@ -1114,9 +1114,8 @@ struct Indexer {
     /// True once every repository and the catalog went through a first pass.
     synced: bool,
     last_poll: Option<Instant>,
-    /// Repositories whose last sync or remote check failed: how often in a row, and
-    /// when to try again.
-    failing: HashMap<String, (u32, Instant)>,
+    /// Repositories whose last sync or remote check failed.
+    failing: HashMap<String, Failing>,
     /// The failing repository that is being tried again right now, on a thread of its
     /// own, and where its result will arrive.
     retrying: Option<(String, std::sync::mpsc::Receiver<RepoSync>)>,
@@ -1128,6 +1127,17 @@ struct Indexer {
     /// True when `exograph.toml` stopped listing a repository whose rows and shard may
     /// still be in the index.
     unlisted: bool,
+}
+
+/// What is known of a repository that failed.
+#[derive(Debug)]
+struct Failing {
+    /// How often in a row.
+    times: u32,
+    /// When to try again.
+    retry_at: Instant,
+    /// What went wrong the last time.
+    error: String,
 }
 
 /// The longest a repository that keeps failing waits for its next try.
@@ -1202,8 +1212,10 @@ impl Indexer {
             self.lease = None;
             self.synced = false;
             self.last_poll = None;
-            // What a retry finds now is the new holder's to index.
+            // What a retry finds now is the new holder's to index. Should that be this
+            // process, it builds everything again, whatever failed before.
             self.given_up.give_up();
+            self.failing.clear();
         }
         self.follow_config();
         if self.signal.take_damage()
@@ -1344,7 +1356,7 @@ impl Indexer {
         let mut due: Vec<&String> = self
             .failing
             .iter()
-            .filter(|(_, (_, retry_at))| *retry_at <= now)
+            .filter(|(_, failing)| failing.retry_at <= now)
             .map(|(id, _)| id)
             .collect();
         due.sort();
@@ -1392,7 +1404,7 @@ impl Indexer {
             },
         };
         self.retrying = None;
-        if self.given_up.given_up() {
+        if self.given_up.given_up() || !lease.still_held() {
             // The config dropped or replaced its entry, or the lease was lost: the
             // result counts for nothing, and the passes after this see to what is
             // listed now, a full pass that is owed at once.
@@ -1406,7 +1418,7 @@ impl Indexer {
             }
             return;
         }
-        self.note_outcome(&done.repo_id, done.error.is_some());
+        self.note_outcome(&done.repo_id, done.error.as_deref());
         if let Err(e) = sync_catalog(&self.root, lease, std::slice::from_ref(&done)) {
             log(format!("could not update the catalog: {e}"));
             // The poll finds a repository whose shard is current in order, so a full
@@ -1461,22 +1473,22 @@ impl Indexer {
     /// Notes which repositories failed and which recovered. A repository that keeps
     /// failing is tried less and less often, so that one remote which stalls every
     /// time does not take a share of every pass.
-    fn note_outcome(&mut self, repo_id: &str, failed: bool) {
-        if !failed {
+    fn note_outcome(&mut self, repo_id: &str, error: Option<&str>) {
+        let Some(error) = error else {
             self.failing.remove(repo_id);
             return;
-        }
+        };
         let poll = Duration::from_secs(self.root.config.poll_seconds.max(1));
-        let (count, _) = self
-            .failing
-            .get(repo_id)
-            .copied()
-            .unwrap_or((0, Instant::now()));
+        let count = self.failing.get(repo_id).map_or(0, |failing| failing.times);
         let wait = poll
             .saturating_mul(1u32 << count.min(10))
             .min(LONGEST_BACKOFF.max(poll));
-        self.failing
-            .insert(repo_id.to_string(), (count + 1, Instant::now() + wait));
+        let failing = Failing {
+            times: count + 1,
+            retry_at: Instant::now() + wait,
+            error: error.to_string(),
+        };
+        self.failing.insert(repo_id.to_string(), failing);
     }
 
     /// Repositories that failed lately and are not due for another try yet.
@@ -1485,7 +1497,7 @@ impl Indexer {
         let now = Instant::now();
         self.failing
             .iter()
-            .filter(|(_, (_, retry_at))| *retry_at > now)
+            .filter(|(_, failing)| failing.retry_at > now)
             .map(|(id, _)| id.clone())
             .collect()
     }
@@ -1512,11 +1524,26 @@ impl Indexer {
             }
             synced
         });
-        let Some(synced) = synced else {
+        let Some(mut synced) = synced else {
             return false;
         };
+        if !lease.still_held() {
+            // What failed may have failed for that alone: the next tick starts over.
+            return false;
+        }
         for done in &synced {
-            self.note_outcome(&done.repo_id, done.error.is_some());
+            self.note_outcome(&done.repo_id, done.error.as_deref());
+        }
+        // The catalog is told of every failure that lasts, not only of this pass's: the
+        // pass that met one may have been unable to write it down.
+        for (repo_id, failing) in &self.failing {
+            if synced.iter().all(|done| done.repo_id != *repo_id) {
+                synced.push(RepoSync {
+                    repo_id: repo_id.clone(),
+                    error: Some(failing.error.clone()),
+                    ..Default::default()
+                });
+            }
         }
         if self.signal.stopped() {
             return false;
@@ -1547,6 +1574,8 @@ impl Indexer {
                     log("the catalog was damaged; it was deleted and is being rebuilt");
                 }
                 for repo_id in &removed.shards {
+                    // Not left out of that pass, even if it failed lately.
+                    self.failing.remove(repo_id);
                     log(format!(
                         "the index of {repo_id} was damaged; it was deleted and is being rebuilt"
                     ));
@@ -1562,12 +1591,18 @@ impl Indexer {
     fn first_sync(&mut self, lease: &Lease) {
         self.last_poll = Some(Instant::now());
         let root = self.root.clone();
-        // One that failed before is left to [`Indexer::start_retry`], as in a poll.
+        // One that failed lately waits for its turn, so that a remote which stalls does
+        // not hold up a pass that is owed for another reason. It is not left to
+        // [`Indexer::start_retry`] alone, which runs only once a full pass is done.
+        let now = Instant::now();
         let repos: Vec<&RepoConfig> = root
             .config
             .repos
             .iter()
-            .filter(|repo| !self.failing.contains_key(&repo.id))
+            .filter(|repo| {
+                let failing = self.failing.get(&repo.id);
+                failing.is_none_or(|failing| failing.retry_at <= now)
+            })
             .collect();
         if self.sync(lease, &repos) {
             self.caught_up();
@@ -1596,7 +1631,7 @@ impl Indexer {
         };
         for (repo_id, message) in &failed {
             log(format!("could not ask the remote of {repo_id}: {message}"));
-            self.note_outcome(repo_id, true);
+            self.note_outcome(repo_id, Some(message));
         }
         if behind.is_empty() {
             return;
@@ -2717,12 +2752,12 @@ mod tests {
         // While it backs off, a poll leaves it alone.
         indexer.last_poll = None;
         indexer.tick();
-        assert_eq!(indexer.failing[id].0, 1);
+        assert_eq!(indexer.failing[id].times, 1);
 
         // It comes back, and its turn comes round: it is tried again on a thread of its
         // own, and a later tick picks the result up.
         std::fs::rename(tmp.path().join("gone"), tmp.path().join("upstream")).unwrap();
-        indexer.failing.get_mut(id).unwrap().1 = Instant::now();
+        indexer.failing.get_mut(id).unwrap().retry_at = Instant::now();
         indexer.last_poll = None;
         for _ in 0..3000 {
             indexer.tick();
@@ -2833,7 +2868,10 @@ mod tests {
         done_tx.send(done).unwrap();
         indexer.tick();
         assert_eq!(refs("x/two"), 0);
-        assert_eq!(indexer.failing["x/two"].0, 1, "only the new entry failed");
+        assert_eq!(
+            indexer.failing["x/two"].times, 1,
+            "only the new entry failed"
+        );
 
         // One is removed when the catalog cannot be written. That pass waits for the
         // poll, unless the list changes again. A retry that ends meanwhile is seen.
@@ -2896,11 +2934,15 @@ mod tests {
         std::fs::remove_dir(&catalog).unwrap();
         std::fs::rename(&aside, &catalog).unwrap();
         // The full pass leaves out a repository that is backing off.
-        let later = Instant::now() + Duration::from_secs(3600);
-        indexer.failing.insert("x/one".into(), (3, later));
+        let backing_off = Failing {
+            times: 3,
+            retry_at: Instant::now() + Duration::from_secs(3600),
+            error: "it stalls".into(),
+        };
+        indexer.failing.insert("x/one".into(), backing_off);
         write(format!("{head}{more}"));
         indexer.tick();
-        assert_eq!(indexer.failing.remove("x/one"), Some((3, later)));
+        assert_eq!(indexer.failing.remove("x/one").unwrap().times, 3);
         assert!(indexer.synced && indexer.failing.is_empty());
         assert_eq!(refs("x/two"), 0);
 
@@ -2920,7 +2962,10 @@ mod tests {
             })
             .unwrap();
         indexer.tick();
-        assert_eq!(indexer.failing["x/one"].0, 1, "only the new entry failed");
+        assert_eq!(
+            indexer.failing["x/one"].times, 1,
+            "only the new entry failed"
+        );
         // Until the new entry has been synced, the index of the old one is served, with
         // the refs that one had.
         let now = Root::open(t.root.dir()).unwrap();
@@ -2933,6 +2978,81 @@ mod tests {
         indexer.tick();
         assert!(indexer.failing.is_empty());
         assert_eq!(indexed_head(&t.root, "x/one"), Some(two.head()));
+    }
+
+    /// A repository that failed while the catalog could not be written: the next pass that
+    /// can write it says so, and the repository is tried again when its turn comes.
+    #[test]
+    fn a_failure_the_catalog_missed_is_neither_forgotten_nor_final() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut repo = TestRepo::init(tmp.path().join("upstream"));
+        repo.write("a.txt", "a\n");
+        repo.commit("Add a");
+        let id = "example.test/acme/payments";
+        let t = TestRoot::new(tmp.path().join("root"), &[(id, &repo)]);
+        drop(t.lease());
+        let (mut indexer, _shared, _signal) = leased_indexer(&t.root);
+        let (catalog, aside) = (t.root.catalog_path(), tmp.path().join("aside"));
+        let (upstream, gone) = (tmp.path().join("upstream"), tmp.path().join("gone"));
+        indexer.tick();
+        assert!(indexer.synced);
+        let full_pass = |indexer: &mut Indexer| {
+            indexer.synced = false;
+            indexer.last_poll = None;
+            indexer.tick();
+        };
+
+        std::fs::rename(&upstream, &gone).unwrap();
+        std::fs::rename(&catalog, &aside).unwrap();
+        std::fs::create_dir(&catalog).unwrap();
+        full_pass(&mut indexer);
+        assert!(!indexer.synced);
+        std::fs::remove_dir(&catalog).unwrap();
+        std::fs::rename(&aside, &catalog).unwrap();
+        full_pass(&mut indexer);
+        assert!(indexer.synced);
+        assert_eq!(indexer.failing[id].times, 1, "it was not tried again yet");
+        let conn = crate::store::Catalog::open_ro(&t.root).unwrap().conn;
+        let recorded = crate::store::db::sync_errors(&conn).unwrap();
+        assert!(recorded.contains_key(id), "{recorded:?}");
+        drop(conn);
+
+        // Its turn comes while the catalog still, or again, cannot be written.
+        std::fs::rename(&gone, &upstream).unwrap();
+        std::fs::rename(&catalog, &aside).unwrap();
+        std::fs::create_dir(&catalog).unwrap();
+        repo.write("b.txt", "b\n");
+        repo.commit("Add b");
+        indexer.failing.get_mut(id).unwrap().retry_at = Instant::now();
+        full_pass(&mut indexer);
+        assert!(!indexer.synced && indexer.failing.is_empty());
+        let shard = Shard::open_ro(&t.root, id).unwrap();
+        assert_eq!(heads(&shard.conn).unwrap()[0].commit, repo.head());
+    }
+
+    /// A pass that lost its lease says nothing about the repositories it was to sync, and
+    /// the pass of the next lease leaves none of them out.
+    #[test]
+    fn a_lost_lease_makes_no_repository_wait() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut repo = TestRepo::init(tmp.path().join("upstream"));
+        repo.write("a.txt", "a\n");
+        repo.commit("Add a");
+        let id = "example.test/acme/payments";
+        let t = TestRoot::new(tmp.path().join("root"), &[(id, &repo)]);
+        drop(t.lease());
+        let (mut indexer, _shared, _signal) = leased_indexer(&t.root);
+        indexer.tick();
+        let lease = indexer.lease.clone().unwrap();
+        let entry = t.root.config.repo(id).unwrap();
+        std::fs::remove_dir_all(t.root.index_dir()).unwrap();
+        assert!(!indexer.sync(&lease, &[entry]));
+        assert!(indexer.failing.is_empty());
+        // Nor does one that failed before.
+        indexer.note_outcome(id, Some("it stalls"));
+        indexer.tick();
+        assert!(indexer.synced && indexer.failing.is_empty());
+        assert_eq!(indexed_head(&t.root, id), Some(repo.head()));
     }
 
     /// A process without the lease keeps no list of what to catch up with.
