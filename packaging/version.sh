@@ -37,7 +37,10 @@ case "${1:-}" in
         [ $# -eq 2 ] || { echo "usage: $0 --check <name>" >&2; exit 2; }
         [ "$2" = "v$version" ] && exit 0
         commit=${2#"v$version-dev."}
-        if [ "$commit" = "$2" ] || ! printf '%s\n' "$commit" | grep -Eqx '[0-9a-f]{12}'; then
+        ok=yes
+        [ "$commit" != "$2" ] && [ ${#commit} -eq 12 ] || ok=
+        case "$commit" in *[!0123456789abcdef]*) ok= ;; esac
+        if [ -z "$ok" ]; then
             echo "$0: $2 is not a name for a build of version $version" >&2
             exit 1
         fi

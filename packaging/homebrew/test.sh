@@ -17,6 +17,7 @@ dir=$(cd "$2" && pwd)
 here=$(cd "$(dirname "$0")" && pwd)
 tap="exograph-test/run-$$"
 version=$("$here/../version.sh")
+"$here/../version.sh" --check "$name"
 
 export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_ANALYTICS=1
 have=$(brew list --formula)
@@ -51,7 +52,8 @@ ln -s "$dir" "$tmp/download/$name"
 brew tap-new --no-git "$tap"
 tapped=yes
 formula="$(brew --repository "$tap")/Formula/exograph.rb"
-EXOGRAPH_DOWNLOAD_URL="file://$tmp" "$here/formula.sh" "$name" "$dir/SHA256SUMS" "$version" > "$formula"
+url=$(python3 -c 'import pathlib, sys; print(pathlib.Path(sys.argv[1]).resolve().as_uri())' "$tmp")
+EXOGRAPH_DOWNLOAD_URL="$url" "$here/formula.sh" "$name" "$dir/SHA256SUMS" "$version" > "$formula"
 installed=yes
 brew install --formula "$tap/exograph"
 brew test --verbose "$tap/exograph"

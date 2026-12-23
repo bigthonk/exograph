@@ -5,28 +5,24 @@
 
 use std::path::Path;
 
-/// The text between `before` and the next `"`, in the one place where the file has `before`.
-fn quoted(file: &str, before: &str) -> String {
+/// The text between `before` and `after`, in the one place where the file has `before`.
+fn between(file: &str, before: &str, after: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..").join(file);
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let parts: Vec<&str> = text.split(before).collect();
     assert_eq!(parts.len(), 2, "{file} should have `{before}` once");
-    let (value, rest) = parts[1].split_once('"').unwrap();
-    // Nothing is added to the literal: the statement ends here.
-    let end = rest.lines().next().unwrap();
-    assert!(["", ";", "},"].contains(&end), "{file}: `{before}{value}\"` goes on with `{end}`");
-    value.to_string()
+    parts[1].split_once(after).unwrap_or_else(|| panic!("{file}: no `{after}`")).0.to_string()
 }
 
 #[test]
 fn every_copy_of_the_version_is_the_workspaces() {
     let version = env!("CARGO_PKG_VERSION");
     assert_eq!(exo_cli::VERSION, version);
-    for (file, before) in [
-        ("rust/Cargo.toml", "[workspace.package]\nversion = \""),
-        ("rust/crates/exo_cli/BUILD.bazel", "\n    crate_env = {\"CARGO_PKG_VERSION\": \""),
-        ("rt/crates/exo_cli/src/status_plan.rt", "pub const VERSION: &str = \""),
+    for (file, before, after) in [
+        ("rust/Cargo.toml", "[workspace.package]\nversion = \"", "\"\n"),
+        ("rust/crates/exo_cli/BUILD.bazel", "\n    crate_env = {\"CARGO_PKG_VERSION\": \"", "\"},\n"),
+        ("rt/crates/exo_cli/src/status_plan.rt", "pub const VERSION: &str = \"", "\";\n"),
     ] {
-        assert_eq!(quoted(file, before), version, "{file} should have the version of rust/Cargo.toml");
+        assert_eq!(between(file, before, after), version, "{file} should have the version of rust/Cargo.toml");
     }
 }

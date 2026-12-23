@@ -83,7 +83,7 @@ def main():
         out.append("=" * 78)
         if not files:
             bare.append(p["name"])
-            out.append("(The published crate ships no licence file. Its licence expression is above.)\n")
+            out.append("(No licence file was found at the top of the published crate. Its licence expression is above.)\n")
         for f in files:
             with open(os.path.join(d, f), encoding="utf-8", errors="replace") as fh:
                 out.append("--- %s\n" % f)

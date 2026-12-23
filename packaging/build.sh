@@ -53,11 +53,11 @@ case "$target" in
         # The binary holds a copy of musl, whose MIT licence asks for its notice in copies.
         # EXOGRAPH_MUSL_NOTICE names the file, by default the one of Debian's package musl.
         notice="${EXOGRAPH_MUSL_NOTICE:-/usr/share/doc/musl/copyright}"
-        grep -q "Permission is hereby granted" "$notice" ||
+        { grep -q "Permission is hereby granted" "$notice" && grep -q "Rich Felker" "$notice"; } ||
             fail "no musl licence at $notice (apt-get install musl, or set EXOGRAPH_MUSL_NOTICE)"
         {
             printf '\n%s\n' "=============================================================================="
-            printf '%s\n\n' "musl libc, statically linked into this build (https://musl.libc.org), as packaged by Debian and Ubuntu:"
+            printf '%s\n\n' "musl libc, statically linked into this build (https://musl.libc.org):"
             cat "$notice"
         } >> "$licences"
         ;;

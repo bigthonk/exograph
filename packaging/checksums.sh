@@ -40,9 +40,17 @@ done
     echo "$0: install.sh should have __EXOGRAPH_VERSION__ on one line" >&2
     exit 1
 }
-sed "s/__EXOGRAPH_VERSION__/$name/" "$script" > install.sh
+# Each file is written beside its name and renamed: a link already there is replaced, and
+# what it points to is left alone.
+new=$(mktemp ./.new.XXXXXX)
+trap 'rm -f "$new"' EXIT
+sed "s/__EXOGRAPH_VERSION__/$name/" "$script" > "$new"
+chmod 644 "$new"
+mv -f "$new" install.sh
 grep -n '^SCRIPT_VERSION=' install.sh
 
-sha256 "exograph-$name-"*.tar.gz install.sh > SHA256SUMS
+sha256 "exograph-$name-"*.tar.gz install.sh > "$new"
+chmod 644 "$new"
+mv -f "$new" SHA256SUMS
 sha256 -c SHA256SUMS
 cat SHA256SUMS

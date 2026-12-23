@@ -35,6 +35,9 @@ ORIGINAL_SUMS = {
     "x86_64-unknown-linux-musl": "818dbeb7da3e01b9429b8432844cfff0cabf5f85afd4a42a1b214e3672bdadd0",
 }
 
+# The line of the note that both tests write.
+TEAL = "The harbour crane is painted teal."
+
 
 def check(ok, *said):
     """Not `assert`, which PYTHONOPTIMIZE switches off."""
@@ -47,7 +50,8 @@ def this_target():
     system, machine = os.uname().sysname, os.uname().machine
     if system == "Darwin" and machine == "x86_64":
         # Under Rosetta, on Apple silicon, install.sh takes the native build.
-        r = subprocess.run(["sysctl", "-n", "sysctl.proc_translated"], capture_output=True, text=True)
+        r = subprocess.run(["sh", "-c", "sysctl -n sysctl.proc_translated 2>/dev/null || true"],
+                           capture_output=True, text=True)
         machine = "arm64" if r.stdout.strip() == "1" else machine
     arch = {"arm64": "aarch64", "amd64": "x86_64"}.get(machine, machine)
     return arch + {"Darwin": "-apple-darwin", "Linux": "-unknown-linux-musl"}[system]
@@ -132,7 +136,7 @@ def clean_install(base, new):
     m.install(new)
     m.run("exograph", "init", "--name", "alice", "--no-clients")
     check(m.call("status")["server"]["version"] == new.version, "status reports another version")
-    m.write("harbour.md", "Harbour", "The harbour crane is painted teal.")
+    m.write("harbour.md", "Harbour", TEAL)
     m.sync()
     m.must_find("teal", "notes", "harbour.md")
 
@@ -148,7 +152,7 @@ def upgrade(base, old, new):
     m.git(code, "add", "lib.rs")
     m.git(code, "commit", "--quiet", "--message=Add larkspur_total")
     m.run("exograph", "init", "--name", "alice", "--no-clients", "--repo", code)
-    m.write("harbour.md", "Harbour", "The harbour crane is painted teal.")
+    m.write("harbour.md", "Harbour", TEAL)
     m.sync()
     m.must_find("teal", "notes", "harbour.md")
     m.must_find("larkspur_total", "code", "lib.rs")
@@ -163,13 +167,15 @@ def upgrade(base, old, new):
     # keeps an index of its own beside the original's, so notes are read at once and
     # searches wait for the first index, which `sync` or a running server makes.
     check(m.call("status")["server"]["version"] == new.version, "status reports another version")
-    check("teal" in json.dumps(m.call("read", note="harbour.md")), "the original's note is not read")
+    check(TEAL in json.dumps(m.call("read", note="harbour.md")), "the original's note is not read")
     m.sync("--no-fetch")
     m.must_find("teal", "notes", "harbour.md")
     m.must_find("larkspur_total", "code", "lib.rs")
     m.write("quay.md", "Quay", "The quay is closed on Mondays.")
     m.sync("--no-fetch")
     m.must_find("Mondays", "notes", "quay.md")
+    m.must_find("teal", "notes", "harbour.md")
+    m.must_find("larkspur_total", "code", "lib.rs")
     check([p.read_bytes() for p in kept] == before, "the new version changed the original's files")
 
 
