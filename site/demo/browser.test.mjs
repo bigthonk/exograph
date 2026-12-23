@@ -15,8 +15,11 @@ const assets = new Set([
 ].map(file => new URL(file, demo).href));
 
 async function identity(page) {
+  const mark = page.locator('header img');
+  assert.ok(await mark.isVisible());
+  assert.ok(await mark.evaluate(img => img.naturalWidth > 0));
   return page.evaluate(() => ({
-    mark: document.querySelector('header img')?.src,
+    mark: document.querySelector('header img').src,
     header: getComputedStyle(document.querySelector('header')).backgroundColor,
     background: getComputedStyle(document.body).backgroundColor,
     action: getComputedStyle(document.querySelector('main .button')).backgroundColor,
@@ -46,7 +49,13 @@ for (const [width, height, colorScheme] of [
     await homeLink.click();
     assert.equal(page.url(), home.href);
     assert.deepEqual(brand, await identity(page));
-    await page.getByRole('link', { name: 'Try it in your browser' }).first().click();
+    await homeLink.click();
+    assert.equal(page.url(), home.href);
+    const tryDemo = page.getByRole('link', { name: 'Try it in your browser' });
+    for (const link of await tryDemo.all()) {
+      assert.equal(await link.evaluate(a => a.href), demo.href);
+    }
+    await tryDemo.first().click();
     assert.equal(page.url(), demo.href);
     const button = name => page.getByRole('button', { name });
     const answer = page.locator('#answer');
