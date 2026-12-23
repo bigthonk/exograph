@@ -39,12 +39,22 @@ class ReviewTest(unittest.TestCase):
 
     def test_history(self):
         want = EXPECTED["decision"]
+        notes = {"delivery.md": HERE / "delivery.md",
+                 "retries.md": sample.PROJECT / "demo/decision/root/vaults/org/retries.md"}
+        originals = {name: path.read_text(encoding="utf-8").splitlines()
+                     for name, path in notes.items()}
         for name, rev in sample.REVISIONS.items():
             with self.subTest(name=name):
                 self.root.move_to(rev)
                 report = self.report()
                 self.assertFalse(report["incomplete"], report["reasons"])
                 groups = report["groups"]
+                for group in groups.values():
+                    for row in group:
+                        loc = row["decision"]
+                        source = originals[loc["note"]][loc["lines"][0] - 1]
+                        self.assertEqual(row["text"], source)
+                        self.assertIn(row["pin"]["anchor"], source)
                 unknown = groups["unresolved"]
                 self.assertEqual([(row["pin"]["anchor"], "head" in row["pin"]) for row in unknown],
                                  [(p["anchor"], p["has_head"]) for p in EXPECTED["unresolved"]])
@@ -155,7 +165,7 @@ class ReviewTest(unittest.TestCase):
         self.assertEqual(self.report(), result)
 
     def test_bounds(self):
-        args = argparse.Namespace(vault=None, path=None, cursor=None, limit=2,
+        args = argparse.Namespace(vault=None, path=None, cursor=None, limit=2, allow_skip=False,
                                   binary=BINARY, root=self.root.path, identity="person:ines")
         with patch.object(review, "MAX_ANCHORS", 1), patch.object(review, "MAX_LINES", 1):
             result = review.review(args)
@@ -165,10 +175,32 @@ class ReviewTest(unittest.TestCase):
         self.assertEqual(sum(map(len, result["groups"].values())), 1)
         self.assertIn("code excerpt shortened", result["reasons"])
         self.assertIn("anchor limit", " ".join(result["reasons"]))
-        for extra in ({"partial": [{}]}, {"unindexed": {"notes": True}},
-                      {"hits": [{"line": {"cut": True, "category": "decision", "anchors": []}}]}):
+        for extra in ({"partial": [{}]}, {"unindexed": {"notes": True}}):
             with patch.object(review, "call", return_value={"more": False, "hits": [], **extra}):
                 self.assertTrue(review.review(args)["incomplete"])
+        cut = {"more": True, "cursor": "next", "hits": [
+            {"line": {"cut": True, "category": "decision", "anchors": []}}]}
+        with patch.object(review, "call", return_value=cut):
+            result = review.review(args)
+        self.assertIsNone(result["cursor"])
+        self.assertIn("search cut", " ".join(result["reasons"]))
+
+    def test_oversized_decision(self):
+        # The second hit alone exceeds a one-anchor budget.
+        args = argparse.Namespace(vault=None, path=None, cursor=self.report("--limit", "1")["cursor"],
+                                  limit=1, allow_skip=False, binary=BINARY, root=self.root.path,
+                                  identity="person:ines")
+        with patch.object(review, "MAX_ANCHORS", 1):
+            blocked = review.review(args)
+            self.assertTrue(blocked["more"])
+            self.assertIsNone(blocked["cursor"])
+            args.allow_skip = True
+            partial = review.review(args)
+        self.assertTrue(partial["incomplete"])
+        self.assertIn("anchor limit", " ".join(partial["reasons"]))
+        self.assertEqual(len(partial["groups"]["unresolved"]), 1)
+        last = self.report("--limit", "1", "--cursor", partial["cursor"])
+        self.assertEqual(last["groups"]["changed"][0]["decision"]["note"], "retries.md")
 
     def test_explicit_arguments(self):
         # A leading ./ must select this file even if it isn't on PATH.
@@ -176,7 +208,7 @@ class ReviewTest(unittest.TestCase):
         binary.symlink_to(BINARY)
         cmd = [sys.executable, HERE / "review.py", "--root", self.root.path,
                "--as", "person:ines", "--binary", "./local-exograph"]
-        for flag in ("--vault", "--path", "--cursor"):
+        for flag in ("--vault", "--path", "--cursor", "--root", "--as", "--binary"):
             result = subprocess.run([*cmd, flag, ""], cwd=self.root.path, capture_output=True)
             self.assertEqual(result.returncode, 2)
             self.assertIn(f"{flag} cannot be empty".encode(), result.stderr)

@@ -98,6 +98,12 @@ def review(args):
                 "valid": line.get("valid"), "superseded_by": line.get("superseded_by", []),
                 "pin": pin, "pinned": pinned, "current": current,
             })
+    if cursor is None and page.get("cursor") and args.limit == 1:
+        if args.allow_skip:
+            cursor = page["cursor"]
+            reasons.add("continuing skips omitted details of this decision")
+        else:
+            reasons.add("inspect the note, then retry with --allow-skip to skip omitted details")
     return {"incomplete": bool(reasons), "reasons": sorted(reasons),
             "more": page["more"], "cursor": cursor, "groups": groups}
 
@@ -151,27 +157,32 @@ def show(report):
             for loc in row["superseded_by"]:
                 print("  superseded by " + display(location(loc)))
     if report["cursor"]:
-        print("\nContinue with the same options and --cursor " + display(report["cursor"]))
+        print("\nKeep the same scope, omit --allow-skip and use --cursor "
+              + display(report["cursor"]))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", type=Path, default=BINARY)
-    parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument("--binary", default=BINARY)
+    parser.add_argument("--root", required=True)
     parser.add_argument("--as", dest="identity", required=True)
     parser.add_argument("--vault", help="restrict the notes to this vault")
     parser.add_argument("--path", help="note path or glob within each vault")
     parser.add_argument("--limit", type=int, default=20, help="decision hits per page (1–50)")
     parser.add_argument("--cursor", help="resume a previous search")
+    parser.add_argument("--allow-skip", action="store_true",
+                        help="with --limit 1, allow advancing past an incomplete decision")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
-    for flag in ("vault", "path", "cursor"):
-        if getattr(args, flag) == "":
+    for flag in ("vault", "path", "cursor", "root", "binary", "as"):
+        if getattr(args, "identity" if flag == "as" else flag) == "":
             parser.error(f"--{flag} cannot be empty")
     if not 1 <= args.limit <= 50:
         parser.error("--limit must be between 1 and 50")
+    if args.allow_skip and args.limit != 1:
+        parser.error("--allow-skip requires --limit 1")
     try:
-        args.binary = args.binary.resolve()
+        args.binary = Path(args.binary).resolve()
         report = review(args)
     except (OSError, RuntimeError, ValueError) as error:
         parser.error(display(str(error)))

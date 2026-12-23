@@ -84,8 +84,11 @@ python3 examples/drift-review/review.py --root myroot --as person:alex --limit 1
 - A page shows at most 50 drifted anchors and 40 lines per read.
   A cut search or anchor limit can omit entries within a page. The client
   withholds the next cursor in that case. Retry with fewer hits or a
-  narrower scope before advancing. For a very long decision or excerpt,
-  inspect the cited note or code directly.
+  narrower scope before advancing. If a single decision still exceeds
+  the budget at `--limit 1`, inspect the cited note directly. To move
+  past it, repeat that page with `--allow-skip`. This returns the next
+  cursor while still marking the omitted details as incomplete. Leave
+  the flag off when following the cursor.
 
 Run the [evaluation](../../eval/drift_review.md), including paging,
 explicit correction and a clean index rebuild, with
