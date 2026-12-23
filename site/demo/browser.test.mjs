@@ -35,7 +35,8 @@ for (const [width, height] of [[375, 812], [1280, 800]]) {
     assert.match(await answer.innerText(), /Thursday/);
     const initial = await page.locator('main').innerText();
     await checkLayout();
-    await button(/move launch to friday/i).click();
+    await button(/move launch to friday/i).dblclick();
+    assert.equal(await button('Scout').getAttribute('aria-pressed'), 'true');
     assert.match(await answer.innerText(), /Friday/);
     await checkLayout();
     await button(/switch reader/i).dblclick();
@@ -70,6 +71,8 @@ for (const [width, height] of [[375, 812], [1280, 800]]) {
     await button(/before correction/i).click();
     await button(/return to friday/i).click();
     assert.match(await answer.innerText(), /Friday/);
+    await button('Relay').press('Enter');
+    assert.match(await page.getByRole('status').innerText(), /Handoff complete/);
 
     await button(/reset/i).click();
     assert.equal(await page.locator('main').innerText(), initial);

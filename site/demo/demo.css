@@ -88,8 +88,7 @@ section { min-width: 0; padding: clamp(20px, 3vw, 32px); }
 }
 .action:hover { background: #cbffdc; }
 #complete { padding: 14px 0; font-weight: 600; color: #adf1cf; }
-#complete::before { content: "✓  " / ""; }
-#next::after { content: "→" / ""; }
+#next::after { content: "→"; content: "→" / ""; }
 .memory h2 { font-size: 20px; letter-spacing: -.03em; }
 ol { list-style: none; padding: 0; margin-top: 24px; }
 li { position: relative; padding: 0 0 22px 28px; }

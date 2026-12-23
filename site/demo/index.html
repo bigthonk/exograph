@@ -28,8 +28,8 @@
     <h1>When do we launch?</h1>
     <p class="intro">Apply Alice’s correction. See what a new reader knows without the chat.</p>
 
-    <noscript>Enable JavaScript to try this local replay.</noscript>
-    <div class="replay" id="replay" hidden>
+    <p id="fallback">Enable JavaScript and keep replay.js and demo.js beside this page to try the sample.</p>
+    <div class="replay" id="story" hidden>
       <section class="reader" aria-label="Reader">
         <div class="switch" role="group" aria-label="Simulated clients">
           <button id="original" aria-pressed="true"></button>
@@ -40,9 +40,9 @@
           <h2 id="day" tabindex="-1"></h2>
           <p id="credit"></p>
           <p class="reason"><strong id="reason"></strong> <span id="guess"></span></p>
+          <p id="complete" hidden><span aria-hidden="true">✓</span> Handoff complete</p>
         </div>
         <button class="action" id="next"></button>
-        <p id="complete" hidden>Handoff complete</p>
         <a class="action" id="install" href="https://github.com/bigthonk/exograph#install" hidden>Install Exograph <span aria-hidden="true">↗</span></a>
       </section>
       <section class="memory" aria-labelledby="trail">
