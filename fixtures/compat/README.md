@@ -63,13 +63,23 @@ git worktree add ../exograph-original legacy-rust-final
 cd rattle/rust
 original=../../../exograph-original/target/release/exograph
 cargo run --release -p exo_compat -- check --original --binary $original
-cargo run --release -p exo_compat -- record --binary $original [<group>]...
+cargo run --release -p exo_compat -- record --binary $original          # every group
+cargo run --release -p exo_compat -- record --binary $original init     # or one
 ```
 
 `check --original` says where the original does not do what is recorded, and should say
-nothing. `record` fills in what a scenario expects: to add one, write its steps without
-`expect` and record its group. `generate` makes the `tools-*.json` files again: the same
-seed gives the same calls, so what changes is what changed in `generate.rs`.
+`0 differ` for every group. `record` fills in what a scenario expects: to add one, write its steps without
+`expect` and record its group. Nothing is written until every group asked for was
+played, and a step with a name the harness does not know is refused. `generate` makes the `tools-*.json` files again: the same
+seed gives the same calls, so what changes is what changed in `generate.rs`. It leaves out the marks; there are none in
+these groups so far.
+
+A fixture must say the same on any later day. Dates in the inputs are long past or in
+2099, so none is ever today's, and no scenario asks for a page (a cursor) of notes it
+wrote itself: a cursor holds a digest of the notes, and with them of the date.
+
+Run the suite in the foreground. A shell without job control starts what it runs in the
+background with SIGINT ignored, and then the SIGINT scenario fails and says so.
 
 After a change to the rewrite that is meant to close a gap:
 
@@ -93,26 +103,28 @@ directory `work/`. A scenario has a `name`, its `steps`, and may have `user` (de
 | Step | What it does | What is compared |
 |---|---|---|
 | `run`: arguments | runs the program | exit code, stdout, stderr (`json` in place of `stdout` when it is JSON) |
-| `stdio`: arguments of `serve` | a session; `send` holds the messages | each answer, then the exit code and stderr |
+| `stdio`: arguments of `serve` | a session; `send` holds the messages | the answer to the handshake (`opened`), each answer, then the exit code (or `signal 15`) and stderr |
 | `http`: arguments of `serve` | a server; `headers` for every request, and `requests` | each answer; then its first line, or with `stop` (a signal) its exit code and stderr |
 | `ui`: arguments of `ui` | the same for `exograph ui`; `{UI}` is the token in its link | the same |
-| `files`: a directory | | every file under it, but `index/`, `mirrors/` and `.git/` |
+| `files`: a directory | | everything under it: files with their text, directories (`name/`), links, and what only its owner may read (`(private)`); not `index/`, `mirrors/` and `.git/`, nor the names of the months under `writes/` |
 | `git`: arguments, `in` | runs git there | its output |
 | `file` and `text`, `dir`, `remove` | writes, makes, removes; `runs: true` makes a program | |
 | `upstream`: a repository, `at` | puts it up for fetching, at `{git}/<at>.git`; one under `private/` wants a password | |
+| `wait`: milliseconds | waits | |
 | `hold: true` | takes the lock of each implementation's indexer, so that a server only reads | |
 
 A message of `send` is a `line`, sent as it is (`times` repeats its text; `answers` is
 how many lines come back, when that is not one for a request and none for the rest), or
 a tool `call` with `args`, of which only the answer or error is kept when its envelope is
-the usual one. A stdio step does the handshake first unless `open` is false. A request
+the usual one: the id asked with, the same body as text and as a value and, over HTTP,
+the usual status, headers and two events, whose ids are kept in `events`. A stdio step does the handshake first unless `open` is false. A request
 has `method`, `path`, `headers` (null takes one away), `body` (`body_times` repeats it),
-`times`, and `until`, the text that ends the reading of a stream; or it is a `call` too.
+`times` (`earlier` holds the status of all answers but the last), and `until`, the text that ends the reading of a stream; or it is a `call` too.
 `pages: n` follows a call's cursor. `save` keeps a value, by JSON pointer or header name,
 to be used later as `{NAME}`.
 
 Text of more than one line is kept as a list of its lines. What no two runs say alike is
 kept under a name: `{S}` the sandbox, `{host}`, `{token1}`, `{credential1}`, `{session1}`,
-`{uuid1}`, `{now}`, `{now+3600}`, `{today}`, `{seconds}`, `{ms}`, `{hash of <file>}` and
+`{uuid1}`, `{now}`, `{now+3600}`, `{created+3600}` (exact, where `created` is beside it), `{today}`, `{seconds}`, `{ms}`, `{hash of <file>}` and
 `{line id of <file>:<line>}`. A hash gets its name only when it is the hash of that file.
 The usage text is compared once, in `--help`, and is `{usage}` elsewhere.

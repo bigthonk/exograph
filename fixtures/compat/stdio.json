@@ -218,7 +218,7 @@
           },
           {
            "loc": {
-            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+            "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
             "note": "decisions/refund-window.md",
             "vault": "team/platform"
            },
@@ -289,7 +289,7 @@
           {
            "by": {"actor":"agent:claude-code","kind":"ai"},
            "loc": {
-            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+            "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
             "line_id": "d7e2abc9b87a",
             "lines": [12,12],
             "note": "decisions/refund-window.md",
@@ -299,8 +299,8 @@
            "score": 0.4824,
            "superseded_by": [
             {
-             "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
-             "line_id": "b47920c7d402",
+             "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
+             "line_id": "948c891b30b9",
              "lines": [14,14],
              "note": "decisions/refund-window.md",
              "vault": "team/platform"
@@ -310,7 +310,7 @@
           {
            "by": {"actor":"agent:claude-code","kind":"ai"},
            "loc": {
-            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+            "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
             "line_id": "3db758c219f4",
             "lines": [13,13],
             "note": "decisions/refund-window.md",
@@ -322,8 +322,8 @@
           {
            "by": {"actor":"agent:claude-code","kind":"ai"},
            "loc": {
-            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
-            "line_id": "b47920c7d402",
+            "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
+            "line_id": "948c891b30b9",
             "lines": [14,14],
             "note": "decisions/refund-window.md",
             "vault": "team/platform"
@@ -806,7 +806,7 @@
            "kind": "relation",
            "name": "mentions",
            "to": {
-            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+            "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
             "note": "decisions/refund-window.md",
             "vault": "team/platform"
            }
@@ -1228,7 +1228,7 @@
           ],
           "notes": [
            {
-            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+            "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
             "path": "decisions/refund-window.md",
             "vault": "team/platform"
            },
@@ -1577,13 +1577,12 @@
       },
       {
        "call": "links",
-       "args": {"note":"projects/fees.md","kind":["evidence","anchor","relation"]},
+       "args": {"note":"projects/fees.md","kind":["evidence","anchor","relation"],"limit":100},
        "expect": {"error":{"code":"not_indexed","message":"note \"projects/fees.md\" is not in the index yet"}},
        "differs": {
         "why": "exo_tools/3",
         "rewrite": {
          "answer": {
-          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiMTZjOTY5ZDk1MWU2ZDIyNiIsImgiOiJlNTgxNDYyNjNlOTliYzkwIiwibyI6MjB9",
           "edges": [
            {
             "by": {"actor":"agent:alex-assistant","kind":"ai"},
@@ -1622,7 +1621,7 @@
             },
             "kind": "evidence",
             "to": {
-             "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+             "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
              "note": "decisions/refund-window.md",
              "vault": "team/platform"
             }
@@ -1931,9 +1930,1065 @@
              "repo": "example.test/acme/ledger",
              "symbol": "refund"
             }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:12}",
+             "lines": [12,12],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "src/server.rs",
+             "repo": "example.test/acme/ledger",
+             "symbol": "balance"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:12}",
+             "lines": [12,12],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "src/server.rs",
+             "repo": "example.test/acme/ledger",
+             "symbol": "create_entry"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:12}",
+             "lines": [12,12],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "src/server.rs",
+             "repo": "example.test/acme/ledger",
+             "symbol": "health"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:12}",
+             "lines": [12,12],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "src/server.rs",
+             "repo": "example.test/acme/ledger",
+             "symbol": "list_entries"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:12}",
+             "lines": [12,12],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "tests/balance.rs",
+             "repo": "example.test/acme/ledger",
+             "symbol": "a_refund_brings_the_balance_back"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:12}",
+             "lines": [12,12],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "tools/monthly_report.py",
+             "repo": "example.test/acme/ledger",
+             "symbol": "main"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:12}",
+             "lines": [12,12],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "tools/requirements.txt",
+             "repo": "example.test/acme/ledger"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:13}",
+             "lines": [13,13],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
+             "note": "decisions/refund-window.md",
+             "vault": "team/platform"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:13}",
+             "lines": [13,13],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "checksum": "sha256:bf03e21ff9a89eda110a0e8d2b93e76732027587714038c60dfa9558fdd82d3a",
+             "note": "decisions/rounding.md",
+             "vault": "team/platform"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:13}",
+             "lines": [13,13],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "checksum": "sha256:dde3680f1639bec1578b39b835c225239e1eb818ba8db03b4d11e0ebc77808a0",
+             "note": "projects/ledger-migration.md",
+             "vault": "team/platform"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:13}",
+             "lines": [13,13],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+             "note": "projects/ledger.md",
+             "vault": "team/platform"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:13}",
+             "lines": [13,13],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "checksum": "sha256:9f91ef6faa2bc71f977f8628428d6287f076ff862d06aae25d822828378bb75b",
+             "note": "projects/payments-platform.md",
+             "vault": "team/platform"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:13}",
+             "lines": [13,13],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "checksum": "sha256:982cff79a63c9d0f0543f9b3e3cc3cf5a4f455700523a27eeb0d425e2b9ebe60",
+             "note": "sources/docs/refund-policy.md",
+             "vault": "team/platform"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:13}",
+             "lines": [13,13],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "checksum": "sha256:de026a284c28bc3f22d8ac9b4f74fbd8c80862a6c1262ca5d4dc36a3dda1bf15",
+             "note": "sources/meetings/ledger-design-2026-10-30.md",
+             "vault": "team/platform"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:13}",
+             "lines": [13,13],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "checksum": "sha256:a7eaa93f1ddca5b6e8aa598ea9d59d94dbcf3e18526199ee0990f587e21939b1",
+             "note": "sources/meetings/payments-sync-2026-09-14.md",
+             "vault": "team/platform"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:13}",
+             "lines": [13,13],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {"commit":"3bea39860b06f80c1c47f5379a34e3d262fe867e","repo":"example.test/acme/ledger"}
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:13}",
+             "lines": [13,13],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {"commit":"aee4d5421286ebc99fb148d9f3f02213c6a5a794","repo":"example.test/acme/ledger"}
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:13}",
+             "lines": [13,13],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "Cargo.toml",
+             "repo": "example.test/acme/ledger"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:13}",
+             "lines": [13,13],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "lines": [9,9],
+             "path": "proto/ledger.proto",
+             "repo": "example.test/acme/ledger"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:13}",
+             "lines": [13,13],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "lines": [10,10],
+             "path": "proto/ledger.proto",
+             "repo": "example.test/acme/ledger"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:13}",
+             "lines": [13,13],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "src/lib.rs",
+             "repo": "example.test/acme/ledger",
+             "symbol": "refund"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:13}",
+             "lines": [13,13],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "src/quote.rs",
+             "repo": "example.test/acme/ledger",
+             "symbol": "Quote.entry"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:13}",
+             "lines": [13,13],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "src/quote.rs",
+             "repo": "example.test/acme/ledger",
+             "symbol": "Quote.total"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:13}",
+             "lines": [13,13],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "src/quote.rs",
+             "repo": "example.test/acme/ledger",
+             "symbol": "total"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:13}",
+             "lines": [13,13],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "src/refund.rs",
+             "repo": "example.test/acme/ledger"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:13}",
+             "lines": [13,13],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "src/refund.rs",
+             "repo": "example.test/acme/ledger",
+             "symbol": "refund"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:13}",
+             "lines": [13,13],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "src/server.rs",
+             "repo": "example.test/acme/ledger",
+             "symbol": "balance"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:13}",
+             "lines": [13,13],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "src/server.rs",
+             "repo": "example.test/acme/ledger",
+             "symbol": "create_entry"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:13}",
+             "lines": [13,13],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "src/server.rs",
+             "repo": "example.test/acme/ledger",
+             "symbol": "health"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:13}",
+             "lines": [13,13],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "src/server.rs",
+             "repo": "example.test/acme/ledger",
+             "symbol": "list_entries"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:13}",
+             "lines": [13,13],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "tests/balance.rs",
+             "repo": "example.test/acme/ledger",
+             "symbol": "a_refund_brings_the_balance_back"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:13}",
+             "lines": [13,13],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "tools/monthly_report.py",
+             "repo": "example.test/acme/ledger",
+             "symbol": "main"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:13}",
+             "lines": [13,13],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "tools/requirements.txt",
+             "repo": "example.test/acme/ledger"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:14}",
+             "lines": [14,14],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "checksum": "sha256:{hash of person/alex/projects/fees.md}",
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:14}",
+             "lines": [14,14],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
+             "note": "decisions/refund-window.md",
+             "vault": "team/platform"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:14}",
+             "lines": [14,14],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "checksum": "sha256:bf03e21ff9a89eda110a0e8d2b93e76732027587714038c60dfa9558fdd82d3a",
+             "note": "decisions/rounding.md",
+             "vault": "team/platform"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:14}",
+             "lines": [14,14],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "checksum": "sha256:dde3680f1639bec1578b39b835c225239e1eb818ba8db03b4d11e0ebc77808a0",
+             "note": "projects/ledger-migration.md",
+             "vault": "team/platform"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:14}",
+             "lines": [14,14],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+             "note": "projects/ledger.md",
+             "vault": "team/platform"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:14}",
+             "lines": [14,14],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "checksum": "sha256:9f91ef6faa2bc71f977f8628428d6287f076ff862d06aae25d822828378bb75b",
+             "note": "projects/payments-platform.md",
+             "vault": "team/platform"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:14}",
+             "lines": [14,14],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "checksum": "sha256:982cff79a63c9d0f0543f9b3e3cc3cf5a4f455700523a27eeb0d425e2b9ebe60",
+             "note": "sources/docs/refund-policy.md",
+             "vault": "team/platform"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:14}",
+             "lines": [14,14],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "checksum": "sha256:de026a284c28bc3f22d8ac9b4f74fbd8c80862a6c1262ca5d4dc36a3dda1bf15",
+             "note": "sources/meetings/ledger-design-2026-10-30.md",
+             "vault": "team/platform"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:14}",
+             "lines": [14,14],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "checksum": "sha256:a7eaa93f1ddca5b6e8aa598ea9d59d94dbcf3e18526199ee0990f587e21939b1",
+             "note": "sources/meetings/payments-sync-2026-09-14.md",
+             "vault": "team/platform"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:14}",
+             "lines": [14,14],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {"commit":"3bea39860b06f80c1c47f5379a34e3d262fe867e","repo":"example.test/acme/ledger"}
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:14}",
+             "lines": [14,14],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {"commit":"aee4d5421286ebc99fb148d9f3f02213c6a5a794","repo":"example.test/acme/ledger"}
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:14}",
+             "lines": [14,14],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "Cargo.toml",
+             "repo": "example.test/acme/ledger"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:14}",
+             "lines": [14,14],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "lines": [9,9],
+             "path": "proto/ledger.proto",
+             "repo": "example.test/acme/ledger"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:14}",
+             "lines": [14,14],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "lines": [10,10],
+             "path": "proto/ledger.proto",
+             "repo": "example.test/acme/ledger"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:14}",
+             "lines": [14,14],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "src/lib.rs",
+             "repo": "example.test/acme/ledger",
+             "symbol": "refund"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:14}",
+             "lines": [14,14],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "src/quote.rs",
+             "repo": "example.test/acme/ledger",
+             "symbol": "Quote.entry"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:14}",
+             "lines": [14,14],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "src/quote.rs",
+             "repo": "example.test/acme/ledger",
+             "symbol": "Quote.total"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:14}",
+             "lines": [14,14],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "src/quote.rs",
+             "repo": "example.test/acme/ledger",
+             "symbol": "total"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:14}",
+             "lines": [14,14],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "src/refund.rs",
+             "repo": "example.test/acme/ledger"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:14}",
+             "lines": [14,14],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "src/refund.rs",
+             "repo": "example.test/acme/ledger",
+             "symbol": "refund"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:14}",
+             "lines": [14,14],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "src/server.rs",
+             "repo": "example.test/acme/ledger",
+             "symbol": "balance"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:14}",
+             "lines": [14,14],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "src/server.rs",
+             "repo": "example.test/acme/ledger",
+             "symbol": "create_entry"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:14}",
+             "lines": [14,14],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "src/server.rs",
+             "repo": "example.test/acme/ledger",
+             "symbol": "health"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:14}",
+             "lines": [14,14],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "src/server.rs",
+             "repo": "example.test/acme/ledger",
+             "symbol": "list_entries"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:14}",
+             "lines": [14,14],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "tests/balance.rs",
+             "repo": "example.test/acme/ledger",
+             "symbol": "a_refund_brings_the_balance_back"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:14}",
+             "lines": [14,14],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "tools/monthly_report.py",
+             "repo": "example.test/acme/ledger",
+             "symbol": "main"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:14}",
+             "lines": [14,14],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "tools/requirements.txt",
+             "repo": "example.test/acme/ledger"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:14}",
+             "lines": [14,14],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "relation",
+            "name": "supersedes",
+            "to": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:13}",
+             "lines": [13,13],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            }
            }
           ],
-          "more": true,
+          "more": false,
           "vaults": ["agent/alex-assistant","agent/juno","org","person/alex","team/platform"]
          }
         }
@@ -1997,11 +3052,17 @@
        }
       }
      ],
-     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]}
+     "expect": {
+      "exit": 0,
+      "stderr": ["exograph: serving {S}/work/r as reader",""],
+      "opened": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}"
+     }
     },
     {
      "files": "work/r/vaults/person/alex",
      "expect": {
+      ".exograph/ (private)": "",
+      ".exograph/authors/ (private)": "",
       ".exograph/authors/472110a1.md (private)": [
        "---",
        "type: author",
@@ -2034,9 +3095,10 @@
        "---",
        ""
       ],
+      ".exograph/writes/ (private)": "",
       ".exograph/writes/{month}/{session1}.jsonl (private)": [
-       "{\"v\":1,\"id\":\"{session1}.1\",\"order\":1,\"time\":\"{now}\",\"session\":\"{session1}\",\"author\":\"472110a1\",\"vault\":\"person/alex\",\"note\":\"projects/fees.md\",\"before\":null,\"after\":\"sha256:{hash of person/alex/projects/fees.md}\",\"lines\":[\"- [fact] A refund is built in code://example.test/acme/ledger/src/refund.rs#refund@e36744bc59d6568198065664ecba391524eb0cc4 #inferred (by:alex-assistant@472110a1 {today}) ({today})\",\"- [rule] A refund costs 25 cents #stated (by:alex-assistant@472110a1 {today}) (unsourced - owner fiat, owner fiat, chat) (2026-11-30)\",\"- depends_on [[Ledger]]\"],\"served\":{\"code\":[\"code://example.test/acme/ledger/src/lib.rs#refund@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/refund.rs#refund@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/tests/balance.rs#a_refund_brings_the_balance_back@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/refund.rs@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/quote.rs#Quote.entry@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/quote.rs#Quote.total@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/quote.rs#total@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/Cargo.toml@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/proto/ledger.proto#L10@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/proto/ledger.proto#L9@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/server.rs#balance@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/server.rs#create_entry@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/server.rs#health@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/server.rs#list_entries@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/tools/monthly_report.py#main@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/tools/requirements.txt@e36744bc59d6568198065664ecba391524eb0cc4\"],\"commits\":[\"code://example.test/acme/ledger@3bea39860b06f80c1c47f5379a34e3d262fe867e\",\"code://example.test/acme/ledger@aee4d5421286ebc99fb148d9f3f02213c6a5a794\"],\"notes\":[{\"vault\":\"team/platform\",\"path\":\"decisions/refund-window.md\",\"checksum\":\"sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8\"},{\"vault\":\"team/platform\",\"path\":\"projects/ledger-migration.md\",\"checksum\":\"sha256:dde3680f1639bec1578b39b835c225239e1eb818ba8db03b4d11e0ebc77808a0\"},{\"vault\":\"team/platform\",\"path\":\"projects/ledger.md\",\"checksum\":\"sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc\"},{\"vault\":\"team/platform\",\"path\":\"projects/payments-platform.md\",\"checksum\":\"sha256:9f91ef6faa2bc71f977f8628428d6287f076ff862d06aae25d822828378bb75b\"},{\"vault\":\"team/platform\",\"path\":\"sources/docs/refund-policy.md\",\"checksum\":\"sha256:982cff79a63c9d0f0543f9b3e3cc3cf5a4f455700523a27eeb0d425e2b9ebe60\"},{\"vault\":\"team/platform\",\"path\":\"sources/meetings/payments-sync-2026-09-14.md\",\"checksum\":\"sha256:a7eaa93f1ddca5b6e8aa598ea9d59d94dbcf3e18526199ee0990f587e21939b1\"},{\"vault\":\"team/platform\",\"path\":\"decisions/rounding.md\",\"checksum\":\"sha256:bf03e21ff9a89eda110a0e8d2b93e76732027587714038c60dfa9558fdd82d3a\"},{\"vault\":\"team/platform\",\"path\":\"sources/meetings/ledger-design-2026-10-30.md\",\"checksum\":\"sha256:de026a284c28bc3f22d8ac9b4f74fbd8c80862a6c1262ca5d4dc36a3dda1bf15\"}],\"tools\":{\"history\":1,\"links\":1,\"map\":1,\"read\":1,\"search\":1,\"status\":1,\"symbol\":1}}}",
-       "{\"v\":1,\"id\":\"{session1}.2\",\"order\":2,\"time\":\"{now}\",\"session\":\"{session1}\",\"author\":\"4d94c45d\",\"vault\":\"person/alex\",\"note\":\"projects/fees.md\",\"before\":\"sha256:{hash of person/alex/projects/fees.md}\",\"after\":\"sha256:{hash 2 of person/alex/projects/fees.md}\",\"lines\":[\"- [supersedes] A refund costs 30 cents [[Fees#^{line id of person/alex/projects/fees.md:13}]] #stated (by:alex-assistant@4d94c45d {today}) (unsourced - owner fiat, owner fiat, chat) (2026-12-01)\"],\"served\":{\"code\":[\"code://example.test/acme/ledger/src/lib.rs#refund@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/refund.rs#refund@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/tests/balance.rs#a_refund_brings_the_balance_back@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/refund.rs@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/quote.rs#Quote.entry@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/quote.rs#Quote.total@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/quote.rs#total@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/Cargo.toml@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/proto/ledger.proto#L10@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/proto/ledger.proto#L9@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/server.rs#balance@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/server.rs#create_entry@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/server.rs#health@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/server.rs#list_entries@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/tools/monthly_report.py#main@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/tools/requirements.txt@e36744bc59d6568198065664ecba391524eb0cc4\"],\"commits\":[\"code://example.test/acme/ledger@3bea39860b06f80c1c47f5379a34e3d262fe867e\",\"code://example.test/acme/ledger@aee4d5421286ebc99fb148d9f3f02213c6a5a794\"],\"notes\":[{\"vault\":\"team/platform\",\"path\":\"decisions/refund-window.md\",\"checksum\":\"sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8\"},{\"vault\":\"team/platform\",\"path\":\"projects/ledger-migration.md\",\"checksum\":\"sha256:dde3680f1639bec1578b39b835c225239e1eb818ba8db03b4d11e0ebc77808a0\"},{\"vault\":\"team/platform\",\"path\":\"projects/ledger.md\",\"checksum\":\"sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc\"},{\"vault\":\"team/platform\",\"path\":\"projects/payments-platform.md\",\"checksum\":\"sha256:9f91ef6faa2bc71f977f8628428d6287f076ff862d06aae25d822828378bb75b\"},{\"vault\":\"team/platform\",\"path\":\"sources/docs/refund-policy.md\",\"checksum\":\"sha256:982cff79a63c9d0f0543f9b3e3cc3cf5a4f455700523a27eeb0d425e2b9ebe60\"},{\"vault\":\"team/platform\",\"path\":\"sources/meetings/payments-sync-2026-09-14.md\",\"checksum\":\"sha256:a7eaa93f1ddca5b6e8aa598ea9d59d94dbcf3e18526199ee0990f587e21939b1\"},{\"vault\":\"team/platform\",\"path\":\"decisions/rounding.md\",\"checksum\":\"sha256:bf03e21ff9a89eda110a0e8d2b93e76732027587714038c60dfa9558fdd82d3a\"},{\"vault\":\"team/platform\",\"path\":\"sources/meetings/ledger-design-2026-10-30.md\",\"checksum\":\"sha256:de026a284c28bc3f22d8ac9b4f74fbd8c80862a6c1262ca5d4dc36a3dda1bf15\"},{\"vault\":\"person/alex\",\"path\":\"projects/fees.md\",\"checksum\":\"sha256:{hash of person/alex/projects/fees.md}\"}],\"tools\":{\"history\":1,\"links\":1,\"map\":1,\"note_append\":1,\"read\":2,\"search\":1,\"status\":1,\"symbol\":1}}}",
+       "{\"v\":1,\"id\":\"{session1}.1\",\"order\":1,\"time\":\"{now}\",\"session\":\"{session1}\",\"author\":\"472110a1\",\"vault\":\"person/alex\",\"note\":\"projects/fees.md\",\"before\":null,\"after\":\"sha256:{hash of person/alex/projects/fees.md}\",\"lines\":[\"- [fact] A refund is built in code://example.test/acme/ledger/src/refund.rs#refund@e36744bc59d6568198065664ecba391524eb0cc4 #inferred (by:alex-assistant@472110a1 {today}) ({today})\",\"- [rule] A refund costs 25 cents #stated (by:alex-assistant@472110a1 {today}) (unsourced - owner fiat, owner fiat, chat) (2026-11-30)\",\"- depends_on [[Ledger]]\"],\"served\":{\"code\":[\"code://example.test/acme/ledger/src/lib.rs#refund@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/refund.rs#refund@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/tests/balance.rs#a_refund_brings_the_balance_back@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/refund.rs@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/quote.rs#Quote.entry@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/quote.rs#Quote.total@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/quote.rs#total@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/Cargo.toml@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/proto/ledger.proto#L10@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/proto/ledger.proto#L9@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/server.rs#balance@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/server.rs#create_entry@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/server.rs#health@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/server.rs#list_entries@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/tools/monthly_report.py#main@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/tools/requirements.txt@e36744bc59d6568198065664ecba391524eb0cc4\"],\"commits\":[\"code://example.test/acme/ledger@3bea39860b06f80c1c47f5379a34e3d262fe867e\",\"code://example.test/acme/ledger@aee4d5421286ebc99fb148d9f3f02213c6a5a794\"],\"notes\":[{\"vault\":\"team/platform\",\"path\":\"decisions/refund-window.md\",\"checksum\":\"sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371\"},{\"vault\":\"team/platform\",\"path\":\"projects/ledger-migration.md\",\"checksum\":\"sha256:dde3680f1639bec1578b39b835c225239e1eb818ba8db03b4d11e0ebc77808a0\"},{\"vault\":\"team/platform\",\"path\":\"projects/ledger.md\",\"checksum\":\"sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc\"},{\"vault\":\"team/platform\",\"path\":\"projects/payments-platform.md\",\"checksum\":\"sha256:9f91ef6faa2bc71f977f8628428d6287f076ff862d06aae25d822828378bb75b\"},{\"vault\":\"team/platform\",\"path\":\"sources/docs/refund-policy.md\",\"checksum\":\"sha256:982cff79a63c9d0f0543f9b3e3cc3cf5a4f455700523a27eeb0d425e2b9ebe60\"},{\"vault\":\"team/platform\",\"path\":\"sources/meetings/payments-sync-2026-09-14.md\",\"checksum\":\"sha256:a7eaa93f1ddca5b6e8aa598ea9d59d94dbcf3e18526199ee0990f587e21939b1\"},{\"vault\":\"team/platform\",\"path\":\"decisions/rounding.md\",\"checksum\":\"sha256:bf03e21ff9a89eda110a0e8d2b93e76732027587714038c60dfa9558fdd82d3a\"},{\"vault\":\"team/platform\",\"path\":\"sources/meetings/ledger-design-2026-10-30.md\",\"checksum\":\"sha256:de026a284c28bc3f22d8ac9b4f74fbd8c80862a6c1262ca5d4dc36a3dda1bf15\"}],\"tools\":{\"history\":1,\"links\":1,\"map\":1,\"read\":1,\"search\":1,\"status\":1,\"symbol\":1}}}",
+       "{\"v\":1,\"id\":\"{session1}.2\",\"order\":2,\"time\":\"{now}\",\"session\":\"{session1}\",\"author\":\"4d94c45d\",\"vault\":\"person/alex\",\"note\":\"projects/fees.md\",\"before\":\"sha256:{hash of person/alex/projects/fees.md}\",\"after\":\"sha256:{hash 2 of person/alex/projects/fees.md}\",\"lines\":[\"- [supersedes] A refund costs 30 cents [[Fees#^{line id of person/alex/projects/fees.md:13}]] #stated (by:alex-assistant@4d94c45d {today}) (unsourced - owner fiat, owner fiat, chat) (2026-12-01)\"],\"served\":{\"code\":[\"code://example.test/acme/ledger/src/lib.rs#refund@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/refund.rs#refund@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/tests/balance.rs#a_refund_brings_the_balance_back@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/refund.rs@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/quote.rs#Quote.entry@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/quote.rs#Quote.total@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/quote.rs#total@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/Cargo.toml@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/proto/ledger.proto#L10@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/proto/ledger.proto#L9@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/server.rs#balance@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/server.rs#create_entry@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/server.rs#health@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/server.rs#list_entries@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/tools/monthly_report.py#main@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/tools/requirements.txt@e36744bc59d6568198065664ecba391524eb0cc4\"],\"commits\":[\"code://example.test/acme/ledger@3bea39860b06f80c1c47f5379a34e3d262fe867e\",\"code://example.test/acme/ledger@aee4d5421286ebc99fb148d9f3f02213c6a5a794\"],\"notes\":[{\"vault\":\"team/platform\",\"path\":\"decisions/refund-window.md\",\"checksum\":\"sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371\"},{\"vault\":\"team/platform\",\"path\":\"projects/ledger-migration.md\",\"checksum\":\"sha256:dde3680f1639bec1578b39b835c225239e1eb818ba8db03b4d11e0ebc77808a0\"},{\"vault\":\"team/platform\",\"path\":\"projects/ledger.md\",\"checksum\":\"sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc\"},{\"vault\":\"team/platform\",\"path\":\"projects/payments-platform.md\",\"checksum\":\"sha256:9f91ef6faa2bc71f977f8628428d6287f076ff862d06aae25d822828378bb75b\"},{\"vault\":\"team/platform\",\"path\":\"sources/docs/refund-policy.md\",\"checksum\":\"sha256:982cff79a63c9d0f0543f9b3e3cc3cf5a4f455700523a27eeb0d425e2b9ebe60\"},{\"vault\":\"team/platform\",\"path\":\"sources/meetings/payments-sync-2026-09-14.md\",\"checksum\":\"sha256:a7eaa93f1ddca5b6e8aa598ea9d59d94dbcf3e18526199ee0990f587e21939b1\"},{\"vault\":\"team/platform\",\"path\":\"decisions/rounding.md\",\"checksum\":\"sha256:bf03e21ff9a89eda110a0e8d2b93e76732027587714038c60dfa9558fdd82d3a\"},{\"vault\":\"team/platform\",\"path\":\"sources/meetings/ledger-design-2026-10-30.md\",\"checksum\":\"sha256:de026a284c28bc3f22d8ac9b4f74fbd8c80862a6c1262ca5d4dc36a3dda1bf15\"},{\"vault\":\"person/alex\",\"path\":\"projects/fees.md\",\"checksum\":\"sha256:{hash of person/alex/projects/fees.md}\"}],\"tools\":{\"history\":1,\"links\":1,\"map\":1,\"note_append\":1,\"read\":2,\"search\":1,\"status\":1,\"symbol\":1}}}",
        ""
       ],
       "journal.md": [
@@ -2050,6 +3112,7 @@
        "- [todo] Ask Priya about [[Month end]] (by:alex 2026-11-20)",
        ""
       ],
+      "projects/ (private)": "",
       "projects/fees.md (private)": [
        "---",
        "title: Fees",
@@ -2515,7 +3578,11 @@
        "expect": ["{\"jsonrpc\":\"2.0\",\"id\":14,\"result\":{}}"]
       }
      ],
-     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]}
+     "expect": {
+      "exit": 0,
+      "stderr": ["exograph: serving {S}/work/r as reader",""],
+      "opened": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}"
+     }
     },
     {
      "stdio": ["--root","r"],
@@ -2535,7 +3602,11 @@
        "expect": ["{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid request\"}}"]
       }
      ],
-     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]}
+     "expect": {
+      "exit": 0,
+      "stderr": ["exograph: serving {S}/work/r as reader",""],
+      "opened": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}"
+     }
     },
     {
      "stdio": ["--root","r"],
@@ -2546,7 +3617,11 @@
        "expect": ["{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{}}"]
       }
      ],
-     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]},
+     "expect": {
+      "exit": 0,
+      "stderr": ["exograph: serving {S}/work/r as reader",""],
+      "opened": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}"
+     },
      "differs": {
       "why": "exo_mcp/6",
       "rewrite": {
@@ -2555,7 +3630,8 @@
         "exograph: serving {S}/work/r as reader",
         "exograph: an incoming line was longer than 16777216 bytes and was dropped",
         ""
-       ]
+       ],
+       "opened": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}"
       }
      }
     }

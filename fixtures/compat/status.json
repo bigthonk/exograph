@@ -362,6 +362,45 @@
        ""
       ]
      }
+    },
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "work/": "",
+      "work/r/": "",
+      "work/r/exograph.toml": [
+       "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
+       "# section 7.1, has every key.",
+       "schema       = 2",
+       "organisation = \"dan\"",
+       "",
+       "# You. Your private notes are in vaults/person/dan.",
+       "[people.dan]",
+       "",
+       "# One agent per AI client, owned by you. A client connects as its agent",
+       "# acting for you: --as agent:<name> --for person:dan.",
+       "[agents.claude-code]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.claude-desktop]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.cursor]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.codex]",
+       "owner = \"person:dan\"",
+       "",
+       "# Code to index. Add a [[repo]] table for each repository; a running server",
+       "# fetches them, or run `exograph sync`. Private repositories need the same",
+       "# ssh key or credential helper that `git clone` uses.",
+       "# [[repo]]",
+       "# url  = \"https://github.com/BurntSushi/memchr.git\"",
+       "# refs = [\"HEAD\"]",
+       ""
+      ]
+     }
     }
    ]
   },
@@ -503,6 +542,47 @@
        }
       }
      }
+    },
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "work/": "",
+      "work/r/": "",
+      "work/r/exograph.toml": [
+       "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
+       "# section 7.1, has every key.",
+       "schema       = 2",
+       "organisation = \"dan\"",
+       "",
+       "# You. Your private notes are in vaults/person/dan.",
+       "[people.dan]",
+       "",
+       "# One agent per AI client, owned by you. A client connects as its agent",
+       "# acting for you: --as agent:<name> --for person:dan.",
+       "[agents.claude-code]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.claude-desktop]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.cursor]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.codex]",
+       "owner = \"person:dan\"",
+       "",
+       "# Code to index. Add a [[repo]] table for each repository; a running server",
+       "# fetches them, or run `exograph sync`. Private repositories need the same",
+       "# ssh key or credential helper that `git clone` uses.",
+       "[[repo]]",
+       "url = \"https://github.com/a/b.git\"",
+       "",
+       "[[repo]]",
+       "url = \"https://github.com/c/d.git\"",
+       ""
+      ]
+     }
     }
    ]
   },
@@ -639,6 +719,29 @@
         "skipped": {"oversize":0,"unreadable":0}
        }
       }
+     }
+    },
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "work/": "",
+      "work/r/": "",
+      "work/r/exograph.toml": [
+       "schema = 2",
+       "organisation = \"o\"",
+       "[people.a]",
+       "teams=[\"t\"]",
+       "[agents.bot]",
+       "owner=\"team:t\"",
+       "kind=\"ai\"",
+       "model=\"m1\"",
+       "harness=\"h 1\"",
+       "[[repo]]",
+       "url=\"https://h/x/y.git\"",
+       "refs=[\"main\",\"dev\"]",
+       ""
+      ]
      }
     }
    ]

@@ -1139,7 +1139,7 @@
           {
            "by": {"actor":"agent:claude-code","kind":"ai"},
            "loc": {
-            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+            "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
             "line_id": "d7e2abc9b87a",
             "lines": [12,12],
             "note": "decisions/refund-window.md",
@@ -1149,8 +1149,8 @@
            "score": 1.0,
            "superseded_by": [
             {
-             "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
-             "line_id": "b47920c7d402",
+             "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
+             "line_id": "948c891b30b9",
              "lines": [14,14],
              "note": "decisions/refund-window.md",
              "vault": "team/platform"
@@ -1160,7 +1160,7 @@
           {
            "by": {"actor":"agent:claude-code","kind":"ai"},
            "loc": {
-            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+            "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
             "line_id": "3db758c219f4",
             "lines": [13,13],
             "note": "decisions/refund-window.md",
@@ -2051,7 +2051,7 @@
             "category": "decision",
             "date": "2026-09-14",
             "loc": {
-             "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+             "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
              "line_id": "d7e2abc9b87a",
              "lines": [12,12],
              "note": "decisions/refund-window.md",
@@ -2062,19 +2062,19 @@
             "sources": [{"at":"m1","resolved":true,"target":"Payments sync 2026-09-14"}],
             "superseded_by": [
              {
-              "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
-              "line_id": "b47920c7d402",
+              "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
+              "line_id": "948c891b30b9",
               "lines": [14,14],
               "note": "decisions/refund-window.md",
               "vault": "team/platform"
              }
             ],
-            "valid": {"from":"2026-09-14","to":"2027-01-01"},
+            "valid": {"from":"2026-09-14","to":"2099-01-01"},
             "write_id": "a1a1a1a1a1a1.1",
             "written": "2026-09-15"
            },
            "loc": {
-            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+            "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
             "line_id": "d7e2abc9b87a",
             "lines": [12,12],
             "note": "decisions/refund-window.md",
@@ -2084,8 +2084,8 @@
            "score": 1.0,
            "superseded_by": [
             {
-             "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
-             "line_id": "b47920c7d402",
+             "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
+             "line_id": "948c891b30b9",
              "lines": [14,14],
              "note": "decisions/refund-window.md",
              "vault": "team/platform"
@@ -2122,7 +2122,7 @@
             "category": "rule",
             "date": "2026-09-15",
             "loc": {
-             "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+             "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
              "line_id": "3db758c219f4",
              "lines": [13,13],
              "note": "decisions/refund-window.md",
@@ -2136,7 +2136,7 @@
             "written": "2026-09-15"
            },
            "loc": {
-            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+            "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
             "line_id": "3db758c219f4",
             "lines": [13,13],
             "note": "decisions/refund-window.md",
@@ -2971,7 +2971,11 @@
        }
       }
      ],
-     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]}
+     "expect": {
+      "exit": 0,
+      "stderr": ["exograph: serving {S}/work/r as reader",""],
+      "opened": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}"
+     }
     },
     {
      "stdio": ["--root","r","--as","person:priya"],
@@ -4554,7 +4558,7 @@
            },
            {
             "loc": {
-             "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+             "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
              "note": "decisions/refund-window.md",
              "vault": "team/platform"
             },
@@ -6289,7 +6293,11 @@
        "expect": {"answer":{"hits":[],"more":false,"skipped":[{"filter":"repo","scope":"notes"}]}}
       }
      ],
-     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]}
+     "expect": {
+      "exit": 0,
+      "stderr": ["exograph: serving {S}/work/r as reader",""],
+      "opened": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}"
+     }
     },
     {
      "stdio": ["--root","r","--as","agent:juno"],
@@ -7704,7 +7712,11 @@
        ]
       }
      ],
-     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]}
+     "expect": {
+      "exit": 0,
+      "stderr": ["exograph: serving {S}/work/r as reader",""],
+      "opened": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}"
+     }
     },
     {
      "stdio": ["--root","r"],
@@ -10642,7 +10654,11 @@
        "expect": {"answer":{"hits":[],"more":false,"skipped":[{"filter":"as_of","scope":"diffs"}]}}
       }
      ],
-     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]}
+     "expect": {
+      "exit": 0,
+      "stderr": ["exograph: serving {S}/work/r as reader",""],
+      "opened": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}"
+     }
     }
    ]
   }

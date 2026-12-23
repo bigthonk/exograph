@@ -1365,6 +1365,16 @@
      }
     },
     {
+     "run": [
+      "call",
+      "--root",
+      "r",
+      "history",
+      "{\"op\":\"pickaxe\",\"repo\":[\"example.test/acme/ledger\"],\"query\":\"total\"}"
+     ],
+     "expect": {"exit":0,"json":{"commits":[],"more":false}}
+    },
+    {
      "run": ["sync","--root","r","--no-fetch"],
      "expect": {
       "exit": 0,
@@ -1392,6 +1402,110 @@
         }
        ],
        "vault": {"defects":10,"drifted":14,"lines":55,"notes":21,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     }
+    },
+    {
+     "file": "work/r/exograph.toml",
+     "text": [
+      "schema = 2",
+      "organisation = \"larkspur\"",
+      "[index]",
+      "max_text_bytes = 100000",
+      "[[repo]]",
+      "url = \"https://example.test/acme/ledger.git\"",
+      "[people.alex]",
+      "teams = [\"platform\"]",
+      ""
+     ]
+    },
+    {
+     "run": ["sync","--root","r","--no-fetch"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "ok": true,
+       "repos": [
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 20,
+         "refs": [
+          {
+           "files": 20,
+           "moved": true,
+           "new_head": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/ledger",
+         "skipped": {"binary":1,"not_utf8":1,"oversize":0}
+        }
+       ],
+       "vault": {"defects":10,"drifted":14,"lines":55,"notes":21,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     }
+    },
+    {
+     "run": [
+      "call",
+      "--root",
+      "r",
+      "history",
+      "{\"op\":\"log\",\"repo\":[\"example.test/acme/ledger\"],\"path\":\"src/quote.rs\",\"symbol\":\"Quote.total\"}"
+     ],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "commits": [
+        {
+         "loc": {"commit":"aee4d5421286ebc99fb148d9f3f02213c6a5a794","repo":"example.test/acme/ledger"},
+         "subject": "Round a quote to the nearest cent",
+         "time": "2026-02-08T15:00:14Z"
+        },
+        {
+         "loc": {"commit":"3bea39860b06f80c1c47f5379a34e3d262fe867e","repo":"example.test/acme/ledger"},
+         "subject": "Quote an order before posting it",
+         "time": "2026-02-05T14:00:13Z"
+        }
+       ],
+       "more": false
+      }
+     }
+    },
+    {
+     "run": [
+      "call",
+      "--root",
+      "r",
+      "history",
+      "{\"op\":\"pickaxe\",\"repo\":[\"example.test/acme/ledger\"],\"query\":\"total\"}"
+     ],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "commits": [
+        {
+         "loc": {"commit":"3bea39860b06f80c1c47f5379a34e3d262fe867e","repo":"example.test/acme/ledger"},
+         "subject": "Quote an order before posting it",
+         "time": "2026-02-05T14:00:13Z"
+        },
+        {
+         "loc": {"commit":"b2b433470b24ae55b63eb074914a425dc0fcdf96","repo":"example.test/acme/ledger"},
+         "subject": "Rename the report script",
+         "time": "2026-01-20T08:00:08Z"
+        },
+        {
+         "loc": {"commit":"8c0b417fe2123e2e64df989a4626ceccf8a65002","repo":"example.test/acme/ledger"},
+         "subject": "Add the monthly report",
+         "time": "2026-01-10T03:00:03Z"
+        }
+       ],
+       "more": false
       }
      }
     }
@@ -1712,6 +1826,28 @@
      "git": ["rev-parse","HEAD","refs/heads/main"],
      "in": "work/r/mirrors/example.test/acme/web.git",
      "expect": ["9108db4c160e407fe4195da14b4ac187904b628d","9108db4c160e407fe4195da14b4ac187904b628d",""]
+    },
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "work/": "",
+      "work/r/": "",
+      "work/r/exograph.toml": [
+       "schema = 2",
+       "organisation = \"larkspur\"",
+       "",
+       "[fetch]",
+       "poll_seconds = 3600",
+       "",
+       "[[repo]]",
+       "url = \"http://{git host}/web.git\"",
+       "id  = \"example.test/acme/web\"",
+       "",
+       "[people.dan]",
+       ""
+      ]
+     }
     }
    ]
   },
@@ -1814,6 +1950,24 @@
       "refs/tags/v9 e36744bc59d6568198065664ecba391524eb0cc4",
       ""
      ]
+    },
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "work/": "",
+      "work/r/": "",
+      "work/r/exograph.toml": [
+       "schema = 2",
+       "organisation = \"larkspur\"",
+       "[[repo]]",
+       "url = \"http://{git host}/ledger.git\"",
+       "id = \"example.test/acme/ledger\"",
+       "refs = [\"HEAD\", \"dev\"]",
+       "[people.dan]",
+       ""
+      ]
+     }
     }
    ]
   },
@@ -1933,6 +2087,32 @@
       "exit": 1,
       "json": {"error":{"code":"not_indexed","message":"repository example.test/acme/none has not been fetched yet"}},
       "stderr": ["exograph: repository example.test/acme/none has not been fetched yet",""]
+     }
+    },
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "work/": "",
+      "work/r/": "",
+      "work/r/exograph.toml": [
+       "schema = 2",
+       "organisation = \"larkspur\"",
+       "",
+       "[fetch]",
+       "poll_seconds = 3600",
+       "",
+       "[[repo]]",
+       "url = \"http://{git host}/none.git\"",
+       "id  = \"example.test/acme/none\"",
+       "",
+       "[[repo]]",
+       "url = \"http://{git host}/web.git\"",
+       "id  = \"example.test/acme/web\"",
+       "",
+       "[people.dan]",
+       ""
+      ]
      }
     }
    ]

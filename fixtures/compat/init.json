@@ -21,6 +21,9 @@
     {
      "files": ".",
      "expect": {
+      "home/": "",
+      "work/": "",
+      "work/r/": "",
       "work/r/exograph.toml": [
        "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
        "# section 7.1, has every key.",
@@ -82,6 +85,9 @@
     {
      "files": ".",
      "expect": {
+      "home/": "",
+      "work/": "",
+      "work/r/": "",
       "work/r/exograph.toml": [
        "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
        "# section 7.1, has every key.",
@@ -137,6 +143,9 @@
     {
      "files": ".",
      "expect": {
+      "home/": "",
+      "work/": "",
+      "work/r/": "",
       "work/r/exograph.toml": [
        "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
        "# section 7.1, has every key.",
@@ -185,7 +194,7 @@
       ]
      }
     },
-    {"files":".","expect":{}}
+    {"files":".","expect":{"home/":"","work/":""}}
    ]
   },
   {
@@ -268,6 +277,9 @@
     {
      "files": ".",
      "expect": {
+      "home/": "",
+      "work/": "",
+      "work/r/": "",
       "work/r/exograph.toml": [
        "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
        "# section 7.1, has every key.",
@@ -328,6 +340,9 @@
     {
      "files": ".",
      "expect": {
+      "home/": "",
+      "work/": "",
+      "work/r/": "",
       "work/r/exograph.toml": [
        "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
        "# section 7.1, has every key.",
@@ -401,6 +416,9 @@
     {
      "files": ".",
      "expect": {
+      "home/": "",
+      "work/": "",
+      "work/r/": "",
       "work/r/exograph.toml": [
        "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
        "# section 7.1, has every key.",
@@ -476,6 +494,8 @@
     {
      "files": ".",
      "expect": {
+      "home/": "",
+      "home/.cursor/": "",
       "home/.cursor/mcp.json": [
        "{",
        "  \"mcpServers\": {",
@@ -495,6 +515,8 @@
        "}",
        ""
       ],
+      "work/": "",
+      "work/r/": "",
       "work/r/exograph.toml": [
        "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
        "# section 7.1, has every key.",
@@ -559,6 +581,8 @@
     {
      "files": ".",
      "expect": {
+      "home/": "",
+      "home/.cursor/": "",
       "home/.cursor/mcp.json": [
        "{",
        "  \"a\": 1,",
@@ -589,6 +613,8 @@
        "}",
        ""
       ],
+      "work/": "",
+      "work/r/": "",
       "work/r/exograph.toml": [
        "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
        "# section 7.1, has every key.",
@@ -653,6 +679,8 @@
     {
      "files": ".",
      "expect": {
+      "home/": "",
+      "home/.cursor/": "",
       "home/.cursor/mcp.json": [
        "{",
        "  \"a\": \"éé😀\\u0007/\",",
@@ -683,6 +711,8 @@
        "}",
        ""
       ],
+      "work/": "",
+      "work/r/": "",
       "work/r/exograph.toml": [
        "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
        "# section 7.1, has every key.",
@@ -744,6 +774,7 @@
     {
      "files": "home",
      "expect": {
+      ".cursor/": "",
       ".cursor/mcp.json": [
        "{",
        "  \"a\": 1,",
@@ -772,6 +803,7 @@
      "differs": {
       "why": "exo_cli/7",
       "rewrite": {
+       ".cursor/": "",
        ".cursor/mcp.json": [
         "{",
         "  \"a\": 2,",
@@ -829,7 +861,11 @@
     {
      "files": ".",
      "expect": {
+      "home/": "",
+      "home/.cursor/": "",
       "home/.cursor/mcp.json": ["[1]",""],
+      "work/": "",
+      "work/r/": "",
       "work/r/exograph.toml": [
        "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
        "# section 7.1, has every key.",
@@ -894,7 +930,11 @@
     {
      "files": ".",
      "expect": {
+      "home/": "",
+      "home/.cursor/": "",
       "home/.cursor/mcp.json": ["{\"mcpServers\": 3}",""],
+      "work/": "",
+      "work/r/": "",
       "work/r/exograph.toml": [
        "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
        "# section 7.1, has every key.",
@@ -959,7 +999,11 @@
     {
      "files": ".",
      "expect": {
+      "home/": "",
+      "home/.cursor/": "",
       "home/.cursor/mcp.json": ["{\"mcpServers\": {",""],
+      "work/": "",
+      "work/r/": "",
       "work/r/exograph.toml": [
        "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
        "# section 7.1, has every key.",
@@ -1021,6 +1065,8 @@
     {
      "files": ".",
      "expect": {
+      "home/": "",
+      "home/.cursor/": "",
       "home/.cursor/mcp.json": [
        "{",
        "  \"mcpServers\": {",
@@ -1040,6 +1086,8 @@
        "}",
        ""
       ],
+      "work/": "",
+      "work/r/": "",
       "work/r/exograph.toml": [
        "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
        "# section 7.1, has every key.",
@@ -1101,7 +1149,11 @@
     {
      "files": ".",
      "expect": {
+      "home/": "",
+      "home/.cursor/": "",
       "home/.cursor/mcp.json": ["{\"mcpServers\": {\"exograph\": {}}}",""],
+      "work/": "",
+      "work/r/": "",
       "work/r/exograph.toml": [
        "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
        "# section 7.1, has every key.",
@@ -1160,6 +1212,9 @@
     {
      "files": ".",
      "expect": {
+      "home/": "",
+      "home/.config/": "",
+      "home/.config/Claude/": "",
       "home/.config/Claude/claude_desktop_config.json": [
        "{",
        "  \"mcpServers\": {",
@@ -1179,6 +1234,11 @@
        "}",
        ""
       ],
+      "home/Library/": "",
+      "home/Library/Application Support/": "",
+      "home/Library/Application Support/Claude/": "",
+      "work/": "",
+      "work/r with space/": "",
       "work/r with space/exograph.toml": [
        "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
        "# section 7.1, has every key.",
@@ -1234,6 +1294,8 @@
     {
      "files": ".",
      "expect": {
+      "home/": "",
+      "home/exograph/": "",
       "home/exograph/exograph.toml": [
        "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
        "# section 7.1, has every key.",
@@ -1264,7 +1326,8 @@
        "# url  = \"https://github.com/BurntSushi/memchr.git\"",
        "# refs = [\"HEAD\"]",
        ""
-      ]
+      ],
+      "work/": ""
      }
     }
    ]
@@ -1277,7 +1340,7 @@
      "run": ["init","--root","r","--no-clients"],
      "expect": {"exit":1,"stderr":["exograph: name: no name could be made from your login name; give --name <name>",""]}
     },
-    {"files":".","expect":{}}
+    {"files":".","expect":{"home/":"","work/":""}}
    ]
   },
   {
@@ -1301,6 +1364,9 @@
     {
      "files": ".",
      "expect": {
+      "home/": "",
+      "work/": "",
+      "work/r/": "",
       "work/r/exograph.toml": [
        "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
        "# section 7.1, has every key.",
@@ -1351,7 +1417,7 @@
       ]
      }
     },
-    {"files":".","expect":{"work/r/exograph.toml":["schema = 1",""]}}
+    {"files":".","expect":{"home/":"","work/":"","work/r/":"","work/r/exograph.toml":["schema = 1",""]}}
    ]
   },
   {
@@ -1366,7 +1432,15 @@
       "stderr": ["exograph: name: say which person you are with --name: {S}/work/r/exograph.toml names a, b",""]
      }
     },
-    {"files":".","expect":{"work/r/exograph.toml":["schema = 2","organisation = \"o\"","[people.a]","[people.b]",""]}}
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "work/": "",
+      "work/r/": "",
+      "work/r/exograph.toml": ["schema = 2","organisation = \"o\"","[people.a]","[people.b]",""]
+     }
+    }
    ]
   },
   {
@@ -1381,7 +1455,10 @@
       "stderr": ["exograph: name: say which person you are with --name: {S}/work/r/exograph.toml names no person",""]
      }
     },
-    {"files":".","expect":{"work/r/exograph.toml":["schema = 2","organisation = \"o\"",""]}}
+    {
+     "files": ".",
+     "expect": {"home/":"","work/":"","work/r/":"","work/r/exograph.toml":["schema = 2","organisation = \"o\"",""]}
+    }
    ]
   },
   {
@@ -1413,7 +1490,16 @@
       ]
      }
     },
-    {"files":".","expect":{"work/r/exograph.toml":["schema = 2","organisation = \"o\"","[people.a]",""]}}
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "home/.cursor/": "",
+      "work/": "",
+      "work/r/": "",
+      "work/r/exograph.toml": ["schema = 2","organisation = \"o\"","[people.a]",""]
+     }
+    }
    ]
   },
   {
@@ -1424,7 +1510,7 @@
      "run": ["init","--root","r","--repo","g","--no-clients"],
      "expect": {"exit":1,"stderr":["exograph: repo: {S}/work/g is not a git repository",""]}
     },
-    {"files":".","expect":{}}
+    {"files":".","expect":{"home/":"","work/":"","work/g/":""}}
    ]
   },
   {
@@ -1434,7 +1520,7 @@
      "run": ["init","--root","r","--repo","nowhere","--no-clients"],
      "expect": {"exit":1,"stderr":["exograph: repository {S}/work/nowhere: No such file or directory (os error 2)",""]}
     },
-    {"files":".","expect":{}}
+    {"files":".","expect":{"home/":"","work/":""}}
    ]
   },
   {
@@ -1493,11 +1579,14 @@
     {
      "files": ".",
      "expect": {
+      "home/": "",
       "home/asked": [
        "{S}/bin/claude mcp add --scope user exograph -- {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:dan",
        "{S}/bin/codex mcp add exograph -- {S}/x/exograph serve --root {S}/work/r --as agent:codex --for person:dan",
        ""
       ],
+      "work/": "",
+      "work/r/": "",
       "work/r/exograph.toml": [
        "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
        "# section 7.1, has every key.",
@@ -1533,6 +1622,9 @@
      "differs": {
       "why": "exo_cli/5",
       "rewrite": {
+       "home/": "",
+       "work/": "",
+       "work/r/": "",
        "work/r/exograph.toml": [
         "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
         "# section 7.1, has every key.",
@@ -1615,6 +1707,9 @@
     {
      "files": ".",
      "expect": {
+      "home/": "",
+      "work/": "",
+      "work/r/": "",
       "work/r/exograph.toml": [
        "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
        "# section 7.1, has every key.",
@@ -1693,6 +1788,9 @@
     {
      "files": ".",
      "expect": {
+      "home/": "",
+      "work/": "",
+      "work/r/": "",
       "work/r/exograph.toml": [
        "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
        "# section 7.1, has every key.",

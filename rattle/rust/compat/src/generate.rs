@@ -301,15 +301,9 @@ const TOOLS: &[(&str, usize, Make)] = &[
     ("status", 24, status),
 ];
 
-pub fn group_names() -> Vec<String> {
-    TOOLS
-        .iter()
-        .map(|(tool, _, _)| format!("tools-{tool}"))
-        .collect()
-}
-
-/// Writes the calls, without what they answer.
-pub fn write_groups() {
+/// The groups of calls and their names, without what they answer.
+pub fn groups() -> Vec<(String, Value)> {
+    let mut groups = Vec::new();
     for (seed, (tool, calls, make)) in TOOLS.iter().enumerate() {
         let mut dice = Dice(0x0347_0000 + seed as u64);
         let mut made: Vec<String> = Vec::new();
@@ -367,8 +361,9 @@ pub fn write_groups() {
             .field("about", about)
             .field("scenarios", vec![scenario])
             .build();
-        super::write(&format!("tools-{tool}.json"), &fixture);
+        groups.push((format!("tools-{tool}"), fixture));
     }
+    groups
 }
 
 /// SplitMix64: small, and the same everywhere.
@@ -869,11 +864,11 @@ fn observation(dice: &mut Dice) -> Value {
     if dice.one_in(6) {
         let args = args.with(
             "effective_from",
-            dice.of((&["2026-10-01", "2027-01-01"], &["soon"])),
+            dice.of((&["2026-10-01", "2099-01-01"], &["soon"])),
         );
         return args
             .maybe(dice, 2, "effective_to", |d| {
-                d.of((&["2027-02-15"], &["2026-01-01"]))
+                d.of((&["2099-02-15"], &["2026-01-01"]))
             })
             .0
             .build();
@@ -888,4 +883,35 @@ fn status(dice: &mut Dice) -> Args {
         "verbosity",
         |_| "detailed",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn without_answers(value: &Value) -> Value {
+        match value {
+            Value::Array(items) => Value::Array(items.iter().map(without_answers).collect()),
+            Value::Object(map) => Value::Object(exo_json::Map::from_entries(
+                map.iter()
+                    .filter(|(key, _)| !matches!(*key, "expect" | "differs"))
+                    .map(|(key, value)| (key.to_string(), without_answers(value)))
+                    .collect(),
+            )),
+            other => other.clone(),
+        }
+    }
+
+    /// None of them was lost, shortened or changed by hand since.
+    #[test]
+    fn the_recorded_calls_are_the_ones_made_here() {
+        for (group, made) in groups() {
+            let recorded = exo_compat::load(&format!("{group}.json"));
+            assert_eq!(
+                exo_json::to_string(&without_answers(&recorded)),
+                exo_json::to_string(&made),
+                "{group}"
+            );
+        }
+    }
 }

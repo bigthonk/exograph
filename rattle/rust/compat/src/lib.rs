@@ -66,6 +66,93 @@ pub fn expecting(fixture: &Value) -> Vec<String> {
     found
 }
 
+/// What a step of each kind may hold beside what it is, and the same for what is sent in
+/// one. A name that is not here is a slip that would leave something unplayed.
+const STEPS: &[(&str, &[&str])] = &[
+    ("run", &["save"]),
+    ("stdio", &["open", "send"]),
+    ("http", &["headers", "requests", "stop"]),
+    ("ui", &["headers", "requests", "stop"]),
+    ("files", &[]),
+    ("git", &["in"]),
+    ("file", &["text", "runs"]),
+    ("dir", &[]),
+    ("remove", &[]),
+    ("upstream", &["at"]),
+    ("hold", &[]),
+    ("wait", &[]),
+];
+const MESSAGES: &[(&str, &[&str])] = &[
+    ("line", &["times", "answers"]),
+    ("call", &["args", "pages"]),
+];
+const REQUESTS: &[(&str, &[&str])] = &[
+    ("call", &["args", "pages", "headers"]),
+    (
+        "",
+        &[
+            "method",
+            "path",
+            "headers",
+            "body",
+            "body_times",
+            "times",
+            "until",
+            "save",
+        ],
+    ),
+];
+
+/// Fails unless a fixture has scenarios, each of them steps, and each step only what
+/// [`play`] knows: what is misspelt would be passed over, and compared with nothing.
+pub fn validate(fixture: &Value, group: &str) {
+    let list = |value: &Value, key: &str, at: &str| {
+        let items = value.get(key).and_then(Value::as_array);
+        assert!(
+            items.is_some_and(|items| !items.is_empty()),
+            "{group}.json{at} has no {key}"
+        );
+    };
+    let known = |node: &Value, kinds: &[(&str, &[&str])], at: &str| {
+        let node = node
+            .as_object()
+            .unwrap_or_else(|| panic!("{group}.json{at} is no object"));
+        let (kind, others) = kinds
+            .iter()
+            .find(|(kind, _)| kind.is_empty() || node.contains_key(kind))
+            .unwrap_or_else(|| panic!("{group}.json{at} is of no known kind"));
+        for key in node.keys() {
+            assert!(
+                key == *kind || others.contains(&key) || matches!(key, "expect" | "differs"),
+                "{group}.json{at}: {key:?} means nothing there"
+            );
+        }
+    };
+    known(fixture, &[("scenarios", &["about"])], "");
+    list(fixture, "scenarios", "");
+    for (s, scenario) in items(fixture, "scenarios").iter().enumerate() {
+        let at = format!("/scenarios/{s}");
+        known(
+            scenario,
+            &[("name", &["steps", "user", "root", "git"])],
+            &at,
+        );
+        list(scenario, "steps", &at);
+        for (n, step) in items(scenario, "steps").iter().enumerate() {
+            let at = format!("{at}/steps/{n}");
+            known(step, STEPS, &at);
+            for (part, kinds) in [("send", MESSAGES), ("requests", REQUESTS)] {
+                if step.get(part).is_some() {
+                    list(step, part, &at);
+                }
+                for (m, node) in items(step, part).iter().enumerate() {
+                    known(node, kinds, &format!("{at}/{part}/{m}"));
+                }
+            }
+        }
+    }
+}
+
 /// Which implementation a binary is.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Program {
@@ -79,6 +166,7 @@ pub enum Program {
 /// than the fixture expects; empty when it does not.
 pub fn compare(binary: &Path, program: Program, group: &str) -> Vec<String> {
     let fixture = load(&format!("{group}.json"));
+    validate(&fixture, group);
     let differences = load("differences.json");
     let mut wrong = Vec::new();
     let places = expecting(&fixture);
@@ -86,7 +174,7 @@ pub fn compare(binary: &Path, program: Program, group: &str) -> Vec<String> {
         .into_iter()
         .find(|(name, _)| name == group)
         .map(|(_, n)| n);
-    if listed != Some(places.len() as i64) {
+    if places.is_empty() || listed != Some(places.len() as i64) {
         wrong.push(format!(
             "{group}.json expects {} things and manifest.json says {listed:?}",
             places.len()
@@ -224,5 +312,35 @@ fn clip(value: &Value) -> String {
     match text.char_indices().nth(600) {
         Some((end, _)) => format!("{}...", &text[..end]),
         None => text,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn refused(text: &str) -> bool {
+        let fixture = exo_json::parse(text).expect("JSON");
+        std::panic::catch_unwind(|| validate(&fixture, "g")).is_err()
+    }
+
+    #[test]
+    fn a_fixture_that_would_play_nothing_is_refused() {
+        assert!(!refused(
+            r#"{"scenarios":[{"name":"a","steps":[{"run":["x"]},{"stdio":[],"send":[{"call":"read","args":{}}]}]}]}"#
+        ));
+        for wrong in [
+            r#"{"scenario":[{"name":"a","steps":[{"run":["x"]}]}]}"#,
+            r#"{"scenarios":[]}"#,
+            r#"{"scenarios":{"name":"a"}}"#,
+            r#"{"scenarios":[{"name":"a","steps":[]}]}"#,
+            r#"{"scenarios":[{"name":"a","step":[{"run":["x"]}]}]}"#,
+            r#"{"scenarios":[{"name":"a","steps":[{"runs":["x"]}]}]}"#,
+            r#"{"scenarios":[{"name":"a","steps":[{"stdio":[],"sends":[{"line":"x"}]}]}]}"#,
+            r#"{"scenarios":[{"name":"a","steps":[{"stdio":[],"send":[]}]}]}"#,
+            r#"{"scenarios":[{"name":"a","steps":[{"stdio":[],"send":[{"line":"x","time":2}]}]}]}"#,
+        ] {
+            assert!(refused(wrong), "{wrong}");
+        }
     }
 }

@@ -4,18 +4,19 @@
 
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use exo_json::{ObjectBuilder, Value};
 
-use super::normal::{Normal, count, files_under, line_id, sha256};
+use super::normal::{Normal, count, line_id, sha256};
 use super::wire;
 
-/// How long a server may take to say something it owes.
+/// How long a program may take to say something it owes, or to end.
 const PATIENCE: Duration = Duration::from_secs(60);
 
 /// What was seen, and where in the fixture it belongs: a JSON pointer to the step, the
@@ -51,11 +52,7 @@ pub fn play(binary: &Path, inputs: &Path, scenario: &Value, at: &str) -> Seen {
     }
     // The program's own usage text ends every usage error; it is compared once, in the
     // answer to `--help`, and named everywhere else.
-    let usage = player
-        .start(&["--help".to_string()], Stdio::null())
-        .wait_with_output()
-        .expect("--help");
-    let usage = String::from_utf8_lossy(&usage.stdout).into_owned();
+    let (_, usage, _) = output(player.start(&["--help".to_string()], Stdio::null()));
     for (n, step) in items(scenario, "steps").iter().enumerate() {
         player.step(step, &format!("{at}/steps/{n}"), &usage);
     }
@@ -92,6 +89,8 @@ impl Player {
             gone.unwrap_or_else(|e| panic!("{at}: remove {}: {e}", path.display()));
         } else if let Some(name) = text(step, "upstream") {
             self.upstream(name, text(step, "at").unwrap_or(name));
+        } else if let Some(ms) = step["wait"].as_i64() {
+            std::thread::sleep(Duration::from_millis(ms.unsigned_abs()));
         } else if step["hold"] == Value::Bool(true) {
             self.hold();
         } else if step.get("run").is_some() {
@@ -202,6 +201,11 @@ impl Player {
         self.import(name, &self.dir.join(format!("up/{at}.git")));
         if !self.saved.iter().any(|(n, _)| n == "{git}") {
             let port = wire::serve_git(&self.dir.join("up"));
+            // As git's credential store writes it.
+            self.normal.know(
+                &format!("127.0.0.1%3a{port}"),
+                "{git host, encoded}".to_string(),
+            );
             self.normal
                 .know(&format!("127.0.0.1:{port}"), "{git host}".to_string());
             self.saved
@@ -253,8 +257,8 @@ impl Player {
         }
     }
 
-    /// The files under `path`, in the order of their normalised names: their text, and
-    /// whether only their owner may read them.
+    /// What is under `path`, in the order of the normalised names: files with their text,
+    /// directories (`name/`), links, and whether only their owner may read them.
     fn tree(&self, path: &str) -> Value {
         use std::os::unix::fs::PermissionsExt;
         let probe = self.dir.join("probe");
@@ -266,16 +270,12 @@ impl Player {
             "the suite tells private files from others: run it with umask 022"
         );
         let base = self.dir.join(path);
-        let mut files = Vec::new();
-        files_under(&base, &mut files);
         // The program itself, and what a scenario put on `PATH` or up for fetching.
-        files.retain(|f| {
-            !["x", "bin", "up", "probe"]
-                .iter()
-                .any(|own| f.starts_with(self.dir.join(own)))
-        });
+        let own = ["x", "bin", "up", "probe"].map(|own| self.dir.join(own));
+        let mut found = Vec::new();
+        walk(&base, &own, &mut found);
         let mut entries = Vec::new();
-        for file in files {
+        for (file, kind) in found {
             let mut name = self.normal.text(
                 &file
                     .strip_prefix(&base)
@@ -283,14 +283,26 @@ impl Player {
                     .display()
                     .to_string(),
             );
+            if kind.is_dir() {
+                name.push('/');
+            }
+            if kind.is_symlink() {
+                let to = std::fs::read_link(&file).expect("read the link");
+                let to = self.normal.text(&to.display().to_string());
+                entries.push((name + " (link)", Value::from(to)));
+                continue;
+            }
             if private(&file) {
                 name.push_str(" (private)");
             }
-            let bytes = std::fs::read(&file).expect("read");
-            entries.push((
-                name,
-                lines(&self.normal.text(&String::from_utf8_lossy(&bytes))),
-            ));
+            let text = if kind.is_dir() {
+                String::new()
+            } else {
+                let bytes =
+                    std::fs::read(&file).unwrap_or_else(|e| panic!("read {}: {e}", file.display()));
+                self.normal.text(&String::from_utf8_lossy(&bytes))
+            };
+            entries.push((name, lines(&text)));
         }
         entries.sort_by(|a, b| a.0.cmp(&b.0));
         Value::Object(exo_json::Map::from_entries(entries))
@@ -327,11 +339,11 @@ impl Player {
         panic!("{} stays busy", exe.display());
     }
 
-    /// The exit code and what was printed. `stdout` that is JSON as the program prints
+    /// How it ended and what was printed. `stdout` that is JSON as the program prints
     /// it is kept as JSON.
     fn outcome(
         &mut self,
-        code: Option<i32>,
+        exit: Value,
         stdout: &str,
         stderr: &str,
         usage: &str,
@@ -345,8 +357,7 @@ impl Player {
                 text.replace(usage, "{usage}\n")
             }
         };
-        let code = code.map_or(Value::from("killed"), |c| Value::from(i64::from(c)));
-        let out = ObjectBuilder::new().field("exit", code);
+        let out = ObjectBuilder::new().field("exit", exit);
         let parsed = exo_json::parse(stdout)
             .ok()
             .filter(|v| exo_json::to_string_pretty(v) + "\n" == stdout);
@@ -362,11 +373,9 @@ impl Player {
     fn run(&mut self, step: &Value, at: &str, usage: &str) {
         let args = self.words(step, "run");
         let child = self.start(&args, Stdio::null());
-        let output = child.wait_with_output().expect("wait");
-        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        let (exit, stdout, stderr) = output(child);
         let is_help = args.first().is_some_and(|a| a == "--help");
-        let seen = self.outcome(output.status.code(), &stdout, &stderr, usage, is_help);
+        let seen = self.outcome(exit, &stdout, &stderr, usage, is_help);
         if let Some(save) = step["save"].as_object() {
             let json = exo_json::parse(&stdout).unwrap_or(Value::Null);
             for (name, pointer) in save.iter() {
@@ -396,10 +405,11 @@ impl Player {
         let out = lines_of(child.stdout.take().expect("piped"));
         let err = lines_of(child.stderr.take().expect("piped"));
         let mut id = 0;
+        let mut opened = None;
         if step["open"] != Value::Bool(false) {
             id = 1;
             say(&mut stdin, INITIALIZE);
-            let _ = out.recv_timeout(PATIENCE);
+            opened = Some(owed(&out));
             say(
                 &mut stdin,
                 "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}",
@@ -414,8 +424,7 @@ impl Player {
                         &mut stdin,
                         &request.replacen("\"id\":0", &format!("\"id\":{id}"), 1),
                     );
-                    out.recv_timeout(PATIENCE)
-                        .unwrap_or_else(|_| "nothing".to_string())
+                    tool_answer(&owed(&out), id)
                 });
                 self.see(&at, answers);
                 continue;
@@ -423,22 +432,17 @@ impl Player {
             let line = self.fill(text(message, "line").expect("a line or a call"));
             let line = line.repeat(count(message.get("times"), 1) as usize);
             say(&mut stdin, &line);
-            let owed = count(message.get("answers"), i64::from(asks(&line)));
-            let mut answers = Vec::new();
-            for _ in 0..owed {
-                answers.push(Value::from(
-                    out.recv_timeout(PATIENCE)
-                        .unwrap_or_else(|_| "nothing".to_string()),
-                ));
-            }
+            let expected = count(message.get("answers"), i64::from(asks(&line)));
+            let answers = (0..expected).map(|_| Value::from(owed(&out))).collect();
             self.see(&at, Value::Array(answers));
         }
         drop(stdin);
-        let rest: Vec<String> = out.iter().collect();
-        let status = child.wait().expect("wait");
-        let errors: Vec<String> = err.iter().collect();
-        let (rest, errors) = (ended(&rest), ended(&errors));
-        let seen = self.outcome(status.code(), &rest, &errors, usage, false);
+        let exit = end(&mut child);
+        let (rest, errors) = (ended(&drain(&out)), ended(&drain(&err)));
+        let mut seen = self.outcome(exit, &rest, &errors, usage, false);
+        if let (Some(opened), Some(seen)) = (opened, seen.as_object_mut()) {
+            seen.insert("opened", opened);
+        }
         self.see(at, seen);
     }
 
@@ -447,7 +451,7 @@ impl Player {
         &mut self,
         tool: &str,
         message: &Value,
-        ask: &mut dyn FnMut(&Player, &str) -> String,
+        ask: &mut dyn FnMut(&mut Player, &str) -> Value,
     ) -> Value {
         let mut args = self.fill_value(&message["args"]);
         let mut answers = Vec::new();
@@ -464,9 +468,8 @@ impl Player {
                         .build(),
                 )
                 .build();
-            let line = ask(self, &exo_json::to_string(&request));
-            self.normal.learn(&line);
-            let answer = tool_answer(&line);
+            let answer = ask(self, &exo_json::to_string(&request));
+            self.normal.learn(&exo_json::to_string(&answer));
             let cursor = answer.pointer("/answer/cursor").cloned();
             answers.push(answer);
             match (cursor, args.as_object_mut()) {
@@ -510,8 +513,8 @@ impl Player {
         });
         let Some(port) = port else {
             // It did not start: the step says why, and no request is sent.
-            let status = child.wait().expect("wait");
-            let seen = self.outcome(status.code(), "", &ended(&first), usage, false);
+            let exit = end(&mut child);
+            let seen = self.outcome(exit, "", &ended(&first), usage, false);
             self.see(at, seen);
             return;
         };
@@ -539,11 +542,24 @@ impl Player {
                     .build()
             }
             Some(signal) => {
+                // Bit n - 1 stands for signal n; SIGINT is 2. A child inherits this.
+                let ignored = std::fs::read_to_string("/proc/self/status")
+                    .ok()
+                    .and_then(|s| {
+                        let mask = s.lines().find_map(|l| l.strip_prefix("SigIgn:"))?;
+                        u64::from_str_radix(mask.trim(), 16).ok()
+                    })
+                    .is_some_and(|mask| signal == "INT" && mask & 2 != 0);
+                assert!(
+                    !ignored,
+                    "the suite was started with SIGINT ignored, as a shell without job control starts what it runs in the background: run it in the foreground"
+                );
                 let kill = format!("kill -{signal} {}", child.id());
-                let _ = Command::new("/bin/sh").arg("-c").arg(kill).status();
-                let status = child.wait().expect("wait");
-                let errors: Vec<String> = first.into_iter().chain(err.iter()).collect();
-                self.outcome(status.code(), "", &ended(&errors), usage, false)
+                let sent = Command::new("/bin/sh").arg("-c").arg(kill).status();
+                assert!(sent.is_ok_and(|s| s.success()), "{at}: send {signal}");
+                let exit = end(&mut child);
+                first.extend(drain(&err));
+                self.outcome(exit, "", &ended(&first), usage, false)
             }
         };
         self.see(at, seen);
@@ -552,21 +568,29 @@ impl Player {
     fn request(&mut self, port: u16, step: &Value, request: &Value) -> Value {
         if let Some(tool) = text(request, "call") {
             return self.pages(tool, request, &mut |player, body| {
-                // The answer is the last event of the stream.
-                let answer = wire::request(
-                    port,
-                    &player.head(step, request, "POST", "/mcp", body.len()),
-                    body,
-                    None,
-                );
-                let stream = answer
-                    .map(|a| String::from_utf8_lossy(&a.body).into_owned())
-                    .unwrap_or_default();
-                let last = stream
-                    .lines()
-                    .rfind(|l| l.starts_with("data: "))
-                    .unwrap_or(&stream);
-                last.trim_start_matches("data: ").to_string()
+                let head = player.head(step, request, "POST", "/mcp", body.len());
+                let seen = player.answered(wire::request(port, &head, body, None));
+                // The usual stream has two events with ids: an empty one, and the answer.
+                let stream: Vec<&str> = items(&seen, "body")
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect();
+                if text(&seen, "status") == Some("HTTP/1.1 200 OK")
+                    && seen["headers"] == lines(USUAL_HEADERS)
+                    && let ["data: ", first, "retry: 3000", "", event, second, "", ""] = stream[..]
+                    && let (Some(first), Some(line), Some(second)) = (
+                        first.strip_prefix("id: "),
+                        event.strip_prefix("data: "),
+                        second.strip_prefix("id: "),
+                    )
+                {
+                    let mut answer = tool_answer(line, 0);
+                    if let Some(answer) = answer.as_object_mut() {
+                        answer.insert("events", vec![Value::from(first), Value::from(second)]);
+                    }
+                    return answer;
+                }
+                seen
             });
         }
         let body = match request.get("body") {
@@ -578,10 +602,43 @@ impl Player {
         let method = text(request, "method").unwrap_or("POST");
         let path = self.fill(text(request, "path").unwrap_or("/mcp"));
         let head = self.head(step, request, method, &path, body.len());
-        let mut answer = wire::request(port, &head, &body, text(request, "until"));
-        for _ in 1..count(request.get("times"), 1) {
-            answer = wire::request(port, &head, &body, text(request, "until"));
+        let ask = || wire::request(port, &head, &body, text(request, "until"));
+        // Of a request sent more than once, the last answer, and the status of the others.
+        let earlier: Vec<Value> = (1..count(request.get("times"), 1))
+            .map(|_| match ask() {
+                Ok(answer) => Value::from(answer.status),
+                Err(e) => Value::from(format!("no answer: {}", e.kind())),
+            })
+            .collect();
+        let answer = ask();
+        if let (Some(save), Ok(answer)) = (request["save"].as_object(), &answer) {
+            let body = String::from_utf8_lossy(&answer.body);
+            self.keep(save, answer, &body);
         }
+        let mut seen = self.answered(answer);
+        if let (false, Some(seen)) = (earlier.is_empty(), seen.as_object_mut()) {
+            seen.insert("earlier", earlier);
+        }
+        seen
+    }
+
+    /// Keeps values of an answer, by header name or JSON pointer.
+    fn keep(&mut self, save: &exo_json::Map, answer: &wire::Answer, body: &str) {
+        let json = exo_json::parse(body).unwrap_or(Value::Null);
+        for (name, from) in save.iter() {
+            let from = from.as_str().unwrap_or("");
+            let header = answer
+                .headers
+                .iter()
+                .find(|(n, _)| n == from)
+                .map(|(_, v)| v.as_str());
+            let value = header.or_else(|| json.pointer(from).and_then(Value::as_str));
+            self.save(name, value.unwrap_or("nothing"));
+        }
+    }
+
+    /// An answer whole: its status, its headers and its body.
+    fn answered(&mut self, answer: std::io::Result<wire::Answer>) -> Value {
         let answer = match answer {
             Ok(answer) => answer,
             Err(e) => {
@@ -591,19 +648,6 @@ impl Player {
             }
         };
         let body = String::from_utf8_lossy(&answer.body).into_owned();
-        if let Some(save) = request["save"].as_object() {
-            let json = exo_json::parse(&body).unwrap_or(Value::Null);
-            for (name, from) in save.iter() {
-                let from = from.as_str().unwrap_or("");
-                let header = answer
-                    .headers
-                    .iter()
-                    .find(|(n, _)| n == from)
-                    .map(|(_, v)| v.as_str());
-                let value = header.or_else(|| json.pointer(from).and_then(Value::as_str));
-                self.save(name, value.unwrap_or("nothing"));
-            }
-        }
         let mut headers = String::new();
         for (name, value) in &answer.headers {
             // The date, and how the body was framed, are the HTTP library's business.
@@ -611,7 +655,9 @@ impl Player {
                 name.as_str(),
                 "date" | "content-length" | "transfer-encoding"
             ) {
-                let value = if name == "retry-after" { "{n}" } else { value };
+                // It counts down.
+                let counts = name == "retry-after" && value.parse::<u32>().is_ok_and(|n| n > 0);
+                let value = if counts { "{n}" } else { value };
                 headers.push_str(&format!("{name}: {value}\n"));
             }
         }
@@ -659,17 +705,18 @@ impl Player {
 
 const INITIALIZE: &str = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"compat\",\"version\":\"1\"}}}";
 
+/// The headers of an answer of `/mcp` that is a stream, in a session.
+const USUAL_HEADERS: &str =
+    "content-type: text/event-stream\ncache-control: no-cache\nx-accel-buffering: no\n";
+
 /// A tool call's answer without its envelope, or the whole line when the envelope is
-/// not the usual one: the body once as text and once as a value, and nothing else.
-fn tool_answer(line: &str) -> Value {
+/// not the usual one: the id asked with, the body once as text and once as a value, and nothing else.
+fn tool_answer(line: &str, id: i64) -> Value {
     let whole = || ObjectBuilder::new().field("line", line).build();
     let Ok(message) = exo_json::parse(line) else {
         return whole();
     };
-    let (Some(id), Some(body)) = (
-        message.get("id"),
-        message.pointer("/result/structuredContent"),
-    ) else {
+    let Some(body) = message.pointer("/result/structuredContent") else {
         return whole();
     };
     let is_error = message.pointer("/result/isError") == Some(&Value::Bool(true));
@@ -679,7 +726,7 @@ fn tool_answer(line: &str) -> Value {
         .build();
     let usual = ObjectBuilder::new()
         .field("jsonrpc", "2.0")
-        .field("id", id.clone())
+        .field("id", id)
         .field(
             "result",
             ObjectBuilder::new()
@@ -692,8 +739,11 @@ fn tool_answer(line: &str) -> Value {
     if exo_json::to_string(&usual) != line {
         return whole();
     }
+    let alone = body.as_object().is_some_and(|b| b.len() == 1);
     match body.get("error") {
-        Some(error) if is_error => ObjectBuilder::new().field("error", error.clone()).build(),
+        Some(error) if is_error && alone => {
+            ObjectBuilder::new().field("error", error.clone()).build()
+        }
         _ if is_error => whole(),
         _ => ObjectBuilder::new().field("answer", body.clone()).build(),
     }
@@ -763,14 +813,92 @@ fn lines_of(pipe: impl Read + Send + 'static) -> Receiver<String> {
     receive
 }
 
-/// Runs git with a fixed identity and nobody's configuration. The suite needs git and
+/// The next line of a server that owes one.
+fn owed(out: &Receiver<String>) -> String {
+    out.recv_timeout(PATIENCE)
+        .unwrap_or_else(|_| "nothing".to_string())
+}
+
+/// The lines still to come from a program that has ended.
+fn drain(out: &Receiver<String>) -> Vec<String> {
+    let until = Instant::now() + PATIENCE;
+    let left = || until.saturating_duration_since(Instant::now());
+    std::iter::from_fn(|| out.recv_timeout(left()).ok()).collect()
+}
+
+/// Waits for a program to end: its exit code, or the signal that ended it. One that does
+/// not end is killed, and that is what was seen.
+fn end(child: &mut Child) -> Value {
+    let until = Instant::now() + PATIENCE;
+    loop {
+        if let Some(status) = child.try_wait().expect("wait") {
+            return match (status.code(), status.signal()) {
+                (Some(code), _) => Value::from(i64::from(code)),
+                (None, signal) => Value::from(format!("signal {}", signal.unwrap_or(0))),
+            };
+        }
+        if Instant::now() > until {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Value::from("it did not end");
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// How a program ended, and all it printed.
+fn output(mut child: Child) -> (Value, String, String) {
+    let all_of = |mut pipe: Box<dyn Read + Send>| {
+        let (send, receive) = channel();
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = pipe.read_to_end(&mut bytes);
+            let _ = send.send(String::from_utf8_lossy(&bytes).into_owned());
+        });
+        receive
+    };
+    let out = all_of(Box::new(child.stdout.take().expect("piped")));
+    let err = all_of(Box::new(child.stderr.take().expect("piped")));
+    let exit = end(&mut child);
+    let text = |pipe: Receiver<String>| {
+        pipe.recv_timeout(PATIENCE)
+            .unwrap_or_else(|_| "its output stays open".to_string())
+    };
+    (exit, text(out), text(err))
+}
+
+/// Everything under `dir` in the order of the paths, but the derived index, the mirrors,
+/// what is inside a `.git`, and `own`.
+fn walk(dir: &Path, own: &[PathBuf], found: &mut Vec<(PathBuf, std::fs::FileType)>) {
+    let read = |e: std::io::Error| -> ! { panic!("list {}: {e}", dir.display()) };
+    let mut entries: Vec<_> = std::fs::read_dir(dir)
+        .unwrap_or_else(|e| read(e))
+        .map(|entry| entry.unwrap_or_else(|e| read(e)))
+        .collect();
+    entries.sort_by_key(|entry| entry.path());
+    for entry in entries {
+        let (path, name) = (entry.path(), entry.file_name());
+        let kind = entry.file_type().unwrap_or_else(|e| read(e));
+        let derived = name == "index" || name == "mirrors" || name == ".git";
+        if own.contains(&path) || (derived && kind.is_dir()) {
+            continue;
+        }
+        // The month write logs are under is this one or an earlier one; they show it.
+        if !(kind.is_dir() && dir.ends_with(".exograph/writes")) {
+            found.push((path.clone(), kind));
+        }
+        if kind.is_dir() {
+            walk(&path, own, found);
+        }
+    }
+}
+
+/// Runs git by itself ([`wire::quiet_git`]). The suite needs git and
 /// fails without it.
 fn git(dir: &Path, args: &[&str], stdin: Stdio) -> String {
-    let output = Command::new("git")
+    let output = wire::quiet_git()
         .args(args)
         .current_dir(dir)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
         .stdin(stdin)
         .output()
         .unwrap_or_else(|e| panic!("the compatibility suite needs git: {e}"));

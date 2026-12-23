@@ -347,7 +347,11 @@
        }
       }
      ],
-     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]}
+     "expect": {
+      "exit": 0,
+      "stderr": ["exograph: serving {S}/work/r as reader",""],
+      "opened": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}"
+     }
     },
     {
      "stdio": ["--root","r","--as","person:priya"],
@@ -616,7 +620,11 @@
        "expect": {"error":{"code":"not_found","message":"no such repository: example.test/acme/nosuch"}}
       }
      ],
-     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]}
+     "expect": {
+      "exit": 0,
+      "stderr": ["exograph: serving {S}/work/r as reader",""],
+      "opened": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}"
+     }
     },
     {
      "stdio": ["--root","r","--as","agent:juno"],
@@ -955,7 +963,11 @@
        }
       }
      ],
-     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]}
+     "expect": {
+      "exit": 0,
+      "stderr": ["exograph: serving {S}/work/r as reader",""],
+      "opened": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}"
+     }
     },
     {
      "stdio": ["--root","r"],
@@ -1071,7 +1083,11 @@
        "expect": {"error":{"code":"not_found","message":"no such repository: example.test/acme/nosuch"}}
       }
      ],
-     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]}
+     "expect": {
+      "exit": 0,
+      "stderr": ["exograph: serving {S}/work/r as reader",""],
+      "opened": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}"
+     }
     }
    ]
   }

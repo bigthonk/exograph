@@ -212,7 +212,8 @@ run::{run_main(args, default_root, platform, stdin, &mut out, &mut err) -> u8,
 `tests/reference.rs` plays the groups `usage`, `init`, `status` and `credential` of
 `fixtures/compat/` (its `README.md`) with the skeleton binary: each command line runs in
 a sandbox (an empty environment, a home of its own), and standard output, standard
-error, the exit code and every file left behind have to be what the original did. It is
+error, the exit code and what is left in the sandbox (files, directories, links, and
+which of them only their owner may read) have to be what the original did. It is
 outside `src/`, so only cargo builds it. It does not need the original, and a missing
 fixture fails it. The places that differ are marked there with a number of the next
 section.

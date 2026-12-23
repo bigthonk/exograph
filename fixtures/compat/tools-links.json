@@ -308,7 +308,7 @@
        "expect": [
         {
          "answer": {
-          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiMzE1NTZhZDZiZjM1ZTgzOSIsImgiOiIzZjNmOTc5ODFiZjBmNDA5IiwibyI6MX0",
+          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiMzE1NTZhZDZiZjM1ZTgzOSIsImgiOiIxYTBjODA4ZmU1MjdkYjhiIiwibyI6MX0",
           "groups": [{"count":9,"key":"claude@5b905540"}],
           "more": true,
           "vaults": ["agent/alex-assistant","agent/juno","org","person/alex","team/platform"]
@@ -316,7 +316,7 @@
         },
         {
          "answer": {
-          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiMzE1NTZhZDZiZjM1ZTgzOSIsImgiOiIzZjNmOTc5ODFiZjBmNDA5IiwibyI6Mn0",
+          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiMzE1NTZhZDZiZjM1ZTgzOSIsImgiOiIxYTBjODA4ZmU1MjdkYjhiIiwibyI6Mn0",
           "groups": [{"count":5,"key":"alex-assistant@c67c1cea"}],
           "more": true,
           "vaults": ["agent/alex-assistant","agent/juno","org","person/alex","team/platform"]
@@ -406,12 +406,12 @@
        "expect": [
         {
          "answer": {
-          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiZWJkOWI0YWEyNTg2NDNiMiIsImgiOiIzZjNmOTc5ODFiZjBmNDA5IiwibyI6MX0",
+          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiZWJkOWI0YWEyNTg2NDNiMiIsImgiOiIxYTBjODA4ZmU1MjdkYjhiIiwibyI6MX0",
           "edges": [
            {
             "depth": 1,
             "from": {
-             "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+             "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
              "lines": [18,18],
              "note": "decisions/refund-window.md",
              "vault": "team/platform"
@@ -431,7 +431,7 @@
         },
         {
          "answer": {
-          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiZWJkOWI0YWEyNTg2NDNiMiIsImgiOiIzZjNmOTc5ODFiZjBmNDA5IiwibyI6Mn0",
+          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiZWJkOWI0YWEyNTg2NDNiMiIsImgiOiIxYTBjODA4ZmU1MjdkYjhiIiwibyI6Mn0",
           "edges": [
            {
             "depth": 1,
@@ -456,7 +456,7 @@
         },
         {
          "answer": {
-          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiZWJkOWI0YWEyNTg2NDNiMiIsImgiOiIzZjNmOTc5ODFiZjBmNDA5IiwibyI6M30",
+          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiZWJkOWI0YWEyNTg2NDNiMiIsImgiOiIxYTBjODA4ZmU1MjdkYjhiIiwibyI6M30",
           "edges": [
            {
             "depth": 1,
@@ -481,7 +481,7 @@
         },
         {
          "answer": {
-          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiZWJkOWI0YWEyNTg2NDNiMiIsImgiOiIzZjNmOTc5ODFiZjBmNDA5IiwibyI6NH0",
+          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiZWJkOWI0YWEyNTg2NDNiMiIsImgiOiIxYTBjODA4ZmU1MjdkYjhiIiwibyI6NH0",
           "edges": [
            {
             "depth": 1,
@@ -542,7 +542,7 @@
        "expect": [
         {
          "answer": {
-          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiNmQwY2Y1OGI5NmU5YjRkOSIsImgiOiIzZjNmOTc5ODFiZjBmNDA5IiwibyI6Mn0",
+          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiNmQwY2Y1OGI5NmU5YjRkOSIsImgiOiIxYTBjODA4ZmU1MjdkYjhiIiwibyI6Mn0",
           "edges": [
            {
             "by": {"actor":"agent:alex-assistant","kind":"ai"},
@@ -587,7 +587,7 @@
         },
         {
          "answer": {
-          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiNmQwY2Y1OGI5NmU5YjRkOSIsImgiOiIzZjNmOTc5ODFiZjBmNDA5IiwibyI6NH0",
+          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiNmQwY2Y1OGI5NmU5YjRkOSIsImgiOiIxYTBjODA4ZmU1MjdkYjhiIiwibyI6NH0",
           "edges": [
            {
             "depth": 1,
@@ -600,7 +600,7 @@
             "kind": "relation",
             "name": "mentions",
             "to": {
-             "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+             "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
              "note": "decisions/refund-window.md",
              "vault": "team/platform"
             }
@@ -628,7 +628,7 @@
         },
         {
          "answer": {
-          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiNmQwY2Y1OGI5NmU5YjRkOSIsImgiOiIzZjNmOTc5ODFiZjBmNDA5IiwibyI6Nn0",
+          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiNmQwY2Y1OGI5NmU5YjRkOSIsImgiOiIxYTBjODA4ZmU1MjdkYjhiIiwibyI6Nn0",
           "edges": [
            {
             "by": {"actor":"agent:claude","kind":"ai"},
@@ -680,7 +680,7 @@
         },
         {
          "answer": {
-          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiNmQwY2Y1OGI5NmU5YjRkOSIsImgiOiIzZjNmOTc5ODFiZjBmNDA5IiwibyI6OH0",
+          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiNmQwY2Y1OGI5NmU5YjRkOSIsImgiOiIxYTBjODA4ZmU1MjdkYjhiIiwibyI6OH0",
           "edges": [
            {
             "by": {"actor":"agent:claude","kind":"ai"},
@@ -776,12 +776,12 @@
        "args": {"note":"projects/payments-platform.md"},
        "expect": {
         "answer": {
-         "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiOTc3NDE5NGY4YzI4MDQ3YiIsImgiOiIzZjNmOTc5ODFiZjBmNDA5IiwibyI6MjB9",
+         "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiOTc3NDE5NGY4YzI4MDQ3YiIsImgiOiIxYTBjODA4ZmU1MjdkYjhiIiwibyI6MjB9",
          "edges": [
           {
            "depth": 1,
            "from": {
-            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+            "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
             "lines": [18,18],
             "note": "decisions/refund-window.md",
             "vault": "team/platform"
@@ -1218,7 +1218,7 @@
        "expect": [
         {
          "answer": {
-          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiYmJmMzg1NWFmZDAwNmU4NiIsImgiOiIzZjNmOTc5ODFiZjBmNDA5IiwibyI6NX0",
+          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiYmJmMzg1NWFmZDAwNmU4NiIsImgiOiIxYTBjODA4ZmU1MjdkYjhiIiwibyI6NX0",
           "edges": [
            {
             "by": {"actor":"agent:alex-assistant","kind":"ai"},
@@ -1314,7 +1314,7 @@
         },
         {
          "answer": {
-          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiYmJmMzg1NWFmZDAwNmU4NiIsImgiOiIzZjNmOTc5ODFiZjBmNDA5IiwibyI6MTB9",
+          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiYmJmMzg1NWFmZDAwNmU4NiIsImgiOiIxYTBjODA4ZmU1MjdkYjhiIiwibyI6MTB9",
           "edges": [
            {
             "by": {"actor":"agent:claude","kind":"ai"},
@@ -1447,7 +1447,7 @@
         },
         {
          "answer": {
-          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiYmJmMzg1NWFmZDAwNmU4NiIsImgiOiIzZjNmOTc5ODFiZjBmNDA5IiwibyI6MTV9",
+          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiYmJmMzg1NWFmZDAwNmU4NiIsImgiOiIxYTBjODA4ZmU1MjdkYjhiIiwibyI6MTV9",
           "edges": [
            {
             "by": {"actor":"agent:claude","kind":"ai"},
@@ -1568,7 +1568,7 @@
         },
         {
          "answer": {
-          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiYmJmMzg1NWFmZDAwNmU4NiIsImgiOiIzZjNmOTc5ODFiZjBmNDA5IiwibyI6MjB9",
+          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiYmJmMzg1NWFmZDAwNmU4NiIsImgiOiIxYTBjODA4ZmU1MjdkYjhiIiwibyI6MjB9",
           "edges": [
            {
             "depth": 1,
@@ -1944,7 +1944,7 @@
        "expect": [
         {
          "answer": {
-          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiNzgyMjEzNjMxZmE2ZTY2OCIsImgiOiIzZjNmOTc5ODFiZjBmNDA5IiwibyI6MX0",
+          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiNzgyMjEzNjMxZmE2ZTY2OCIsImgiOiIxYTBjODA4ZmU1MjdkYjhiIiwibyI6MX0",
           "edges": [
            {
             "by": {"actor":"agent:alex-assistant","kind":"ai"},
@@ -1978,7 +1978,7 @@
         },
         {
          "answer": {
-          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiNzgyMjEzNjMxZmE2ZTY2OCIsImgiOiIzZjNmOTc5ODFiZjBmNDA5IiwibyI6Mn0",
+          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiNzgyMjEzNjMxZmE2ZTY2OCIsImgiOiIxYTBjODA4ZmU1MjdkYjhiIiwibyI6Mn0",
           "edges": [
            {
             "by": {"actor":"agent:claude","kind":"ai"},
@@ -2012,7 +2012,7 @@
         },
         {
          "answer": {
-          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiNzgyMjEzNjMxZmE2ZTY2OCIsImgiOiIzZjNmOTc5ODFiZjBmNDA5IiwibyI6M30",
+          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiNzgyMjEzNjMxZmE2ZTY2OCIsImgiOiIxYTBjODA4ZmU1MjdkYjhiIiwibyI6M30",
           "edges": [
            {
             "by": {"actor":"agent:claude","kind":"ai"},
@@ -2046,7 +2046,7 @@
         },
         {
          "answer": {
-          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiNzgyMjEzNjMxZmE2ZTY2OCIsImgiOiIzZjNmOTc5ODFiZjBmNDA5IiwibyI6NH0",
+          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiNzgyMjEzNjMxZmE2ZTY2OCIsImgiOiIxYTBjODA4ZmU1MjdkYjhiIiwibyI6NH0",
           "edges": [
            {
             "by": {"actor":"agent:claude","kind":"ai"},
@@ -2093,7 +2093,11 @@
        }
       }
      ],
-     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]}
+     "expect": {
+      "exit": 0,
+      "stderr": ["exograph: serving {S}/work/r as reader",""],
+      "opened": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}"
+     }
     },
     {
      "stdio": ["--root","r","--as","person:priya"],
@@ -2746,7 +2750,7 @@
        "expect": [
         {
          "answer": {
-          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiMDUwZjhiNzhiNGY4MTQ2OSIsImgiOiJiN2U5YWE2ZDVjNjk2ZDhiIiwibyI6M30",
+          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiMDUwZjhiNzhiNGY4MTQ2OSIsImgiOiIwNWU3NDdkYzhhM2RlODdhIiwibyI6M30",
           "edges": [
            {
             "by": {"actor":"person:sam","kind":"unknown"},
@@ -2818,7 +2822,7 @@
         },
         {
          "answer": {
-          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiMDUwZjhiNzhiNGY4MTQ2OSIsImgiOiJiN2U5YWE2ZDVjNjk2ZDhiIiwibyI6Nn0",
+          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiMDUwZjhiNzhiNGY4MTQ2OSIsImgiOiIwNWU3NDdkYzhhM2RlODdhIiwibyI6Nn0",
           "edges": [
            {
             "by": {"actor":"agent:alex-assistant","kind":"ai"},
@@ -2876,7 +2880,7 @@
         },
         {
          "answer": {
-          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiMDUwZjhiNzhiNGY4MTQ2OSIsImgiOiJiN2U5YWE2ZDVjNjk2ZDhiIiwibyI6OX0",
+          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiMDUwZjhiNzhiNGY4MTQ2OSIsImgiOiIwNWU3NDdkYzhhM2RlODdhIiwibyI6OX0",
           "edges": [
            {
             "by": {"actor":"agent:claude","kind":"ai"},
@@ -2960,7 +2964,7 @@
         },
         {
          "answer": {
-          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiMDUwZjhiNzhiNGY4MTQ2OSIsImgiOiJiN2U5YWE2ZDVjNjk2ZDhiIiwibyI6MTJ9",
+          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiMDUwZjhiNzhiNGY4MTQ2OSIsImgiOiIwNWU3NDdkYzhhM2RlODdhIiwibyI6MTJ9",
           "edges": [
            {
             "by": {"actor":"agent:claude","kind":"ai"},
@@ -3106,7 +3110,7 @@
        "args": {"repo":"example.test/acme/ledger","depth":4,"verbosity":"detailed"},
        "expect": {
         "answer": {
-         "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiNGJlOThiZThjNzkyYmU2MyIsImgiOiJiN2U5YWE2ZDVjNjk2ZDhiIiwibyI6MjB9",
+         "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiNGJlOThiZThjNzkyYmU2MyIsImgiOiIwNWU3NDdkYzhhM2RlODdhIiwibyI6MjB9",
          "edges": [
           {
            "by": {"actor":"person:sam","kind":"unknown"},
@@ -3886,7 +3890,7 @@
        "expect": [
         {
          "answer": {
-          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiNGI5MTJkNmRmMDc4YzA3NSIsImgiOiJiN2U5YWE2ZDVjNjk2ZDhiIiwibyI6NH0",
+          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiNGI5MTJkNmRmMDc4YzA3NSIsImgiOiIwNWU3NDdkYzhhM2RlODdhIiwibyI6NH0",
           "edges": [
            {
             "by": {"actor":"agent:alex-assistant","kind":"ai"},
@@ -4027,7 +4031,7 @@
        "expect": [
         {
          "answer": {
-          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiMWM1MmYyNjE3OTU5ZTcyZSIsImgiOiJiN2U5YWE2ZDVjNjk2ZDhiIiwibyI6NX0",
+          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiMWM1MmYyNjE3OTU5ZTcyZSIsImgiOiIwNWU3NDdkYzhhM2RlODdhIiwibyI6NX0",
           "edges": [
            {
             "by": {"actor":"agent:alex-assistant","kind":"ai"},
@@ -4131,7 +4135,7 @@
         },
         {
          "answer": {
-          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiMWM1MmYyNjE3OTU5ZTcyZSIsImgiOiJiN2U5YWE2ZDVjNjk2ZDhiIiwibyI6MTB9",
+          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiMWM1MmYyNjE3OTU5ZTcyZSIsImgiOiIwNWU3NDdkYzhhM2RlODdhIiwibyI6MTB9",
           "edges": [
            {
             "by": {"actor":"agent:alex-assistant","kind":"ai"},
@@ -4383,7 +4387,7 @@
            "kind": "relation",
            "name": "mentions",
            "to": {
-            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+            "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
             "note": "decisions/refund-window.md",
             "vault": "team/platform"
            }
@@ -4930,7 +4934,7 @@
            "kind": "relation",
            "name": "mentions",
            "to": {
-            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+            "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
             "note": "decisions/refund-window.md",
             "vault": "team/platform"
            }
@@ -5587,7 +5591,7 @@
        "args": {"note":"decisions/rounding.md","depth":3},
        "expect": {
         "answer": {
-         "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiYzRkYzZhMjdkNzljN2Q4NiIsImgiOiJiN2U5YWE2ZDVjNjk2ZDhiIiwibyI6MjB9",
+         "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiYzRkYzZhMjdkNzljN2Q4NiIsImgiOiIwNWU3NDdkYzhhM2RlODdhIiwibyI6MjB9",
          "edges": [
           {
            "by": {"actor":"agent:alex-assistant","kind":"ai"},
@@ -5862,7 +5866,7 @@
            "kind": "relation",
            "name": "mentions",
            "to": {
-            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+            "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
             "note": "decisions/refund-window.md",
             "vault": "team/platform"
            }
@@ -5969,7 +5973,11 @@
        }
       }
      ],
-     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]}
+     "expect": {
+      "exit": 0,
+      "stderr": ["exograph: serving {S}/work/r as reader",""],
+      "opened": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}"
+     }
     },
     {
      "stdio": ["--root","r","--as","agent:juno"],
@@ -6051,7 +6059,7 @@
        "args": {"note":"Ledger","depth":4,"verbosity":"detailed"},
        "expect": {
         "answer": {
-         "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiOGNkMzBiZjBiYmVmNzVmMSIsImgiOiI4ZDQ3NzBjMWNiOGQwODlkIiwibyI6MjB9",
+         "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiOGNkMzBiZjBiYmVmNzVmMSIsImgiOiJhMjBmMTQ1NjJhODEzZjI3IiwibyI6MjB9",
          "edges": [
           {
            "by": {"actor":"agent:alex-assistant","kind":"ai"},
@@ -6103,7 +6111,7 @@
            "name": "mentions",
            "text": "How the invented shop keeps its books. See [[Refund window]] and [[Payments Platform]].",
            "to": {
-            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+            "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
             "note": "decisions/refund-window.md",
             "vault": "team/platform"
            }
@@ -6473,7 +6481,7 @@
            "by": {"actor":"agent:claude-code","kind":"ai"},
            "depth": 2,
            "from": {
-            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+            "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
             "line_id": "d7e2abc9b87a",
             "lines": [12,12],
             "note": "decisions/refund-window.md",
@@ -6705,7 +6713,7 @@
        "expect": [
         {
          "answer": {
-          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiZjU0YTU1MGM1N2Y4NmNiMSIsImgiOiI4ZDQ3NzBjMWNiOGQwODlkIiwibyI6NX0",
+          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiZjU0YTU1MGM1N2Y4NmNiMSIsImgiOiJhMjBmMTQ1NjJhODEzZjI3IiwibyI6NX0",
           "edges": [
            {
             "by": {"actor":"agent:alex-assistant","kind":"ai"},
@@ -6816,7 +6824,7 @@
         },
         {
          "answer": {
-          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiZjU0YTU1MGM1N2Y4NmNiMSIsImgiOiI4ZDQ3NzBjMWNiOGQwODlkIiwibyI6MTB9",
+          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiZjU0YTU1MGM1N2Y4NmNiMSIsImgiOiJhMjBmMTQ1NjJhODEzZjI3IiwibyI6MTB9",
           "edges": [
            {
             "by": {"actor":"agent:alex-assistant","kind":"ai"},
@@ -6908,7 +6916,7 @@
         },
         {
          "answer": {
-          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiZjU0YTU1MGM1N2Y4NmNiMSIsImgiOiI4ZDQ3NzBjMWNiOGQwODlkIiwibyI6MTV9",
+          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiZjU0YTU1MGM1N2Y4NmNiMSIsImgiOiJhMjBmMTQ1NjJhODEzZjI3IiwibyI6MTV9",
           "edges": [
            {
             "by": {"actor":"agent:alex-assistant","kind":"ai"},
@@ -7005,7 +7013,7 @@
         },
         {
          "answer": {
-          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiZjU0YTU1MGM1N2Y4NmNiMSIsImgiOiI4ZDQ3NzBjMWNiOGQwODlkIiwibyI6MjB9",
+          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiZjU0YTU1MGM1N2Y4NmNiMSIsImgiOiJhMjBmMTQ1NjJhODEzZjI3IiwibyI6MjB9",
           "edges": [
            {
             "depth": 2,
@@ -7034,7 +7042,7 @@
             "kind": "relation",
             "name": "mentions",
             "to": {
-             "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+             "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
              "note": "decisions/refund-window.md",
              "vault": "team/platform"
             }
@@ -7142,7 +7150,7 @@
        "expect": [
         {
          "answer": {
-          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiN2ExNzEyNTU4N2ZlMTA3YyIsImgiOiI4ZDQ3NzBjMWNiOGQwODlkIiwibyI6Nn0",
+          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiN2ExNzEyNTU4N2ZlMTA3YyIsImgiOiJhMjBmMTQ1NjJhODEzZjI3IiwibyI6Nn0",
           "edges": [
            {
             "by": {"actor":"agent:alex-assistant","kind":"ai"},
@@ -7191,7 +7199,7 @@
             "kind": "relation",
             "name": "mentions",
             "to": {
-             "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+             "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
              "note": "decisions/refund-window.md",
              "vault": "team/platform"
             }
@@ -7262,7 +7270,7 @@
         },
         {
          "answer": {
-          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiN2ExNzEyNTU4N2ZlMTA3YyIsImgiOiI4ZDQ3NzBjMWNiOGQwODlkIiwibyI6MTJ9",
+          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiN2ExNzEyNTU4N2ZlMTA3YyIsImgiOiJhMjBmMTQ1NjJhODEzZjI3IiwibyI6MTJ9",
           "edges": [
            {
             "by": {"actor":"agent:claude","kind":"ai"},
@@ -7406,7 +7414,7 @@
         },
         {
          "answer": {
-          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiN2ExNzEyNTU4N2ZlMTA3YyIsImgiOiI4ZDQ3NzBjMWNiOGQwODlkIiwibyI6MTh9",
+          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiN2ExNzEyNTU4N2ZlMTA3YyIsImgiOiJhMjBmMTQ1NjJhODEzZjI3IiwibyI6MTh9",
           "edges": [
            {
             "by": {"actor":"agent:claude","kind":"ai"},
@@ -7581,7 +7589,7 @@
        "expect": [
         {
          "answer": {
-          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiYTExYTQwMzAyZjI5NWU4ZiIsImgiOiI4ZDQ3NzBjMWNiOGQwODlkIiwibyI6MX0",
+          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiYTExYTQwMzAyZjI5NWU4ZiIsImgiOiJhMjBmMTQ1NjJhODEzZjI3IiwibyI6MX0",
           "edges": [
            {
             "by": {"actor":"person:priya","kind":"unknown"},
@@ -8020,12 +8028,12 @@
        "args": {"note":"projects/payments-platform.md","verbosity":"detailed"},
        "expect": {
         "answer": {
-         "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiOTc3NDE5NGY4YzI4MDQ3YiIsImgiOiI4ZDQ3NzBjMWNiOGQwODlkIiwibyI6MjB9",
+         "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiOTc3NDE5NGY4YzI4MDQ3YiIsImgiOiJhMjBmMTQ1NjJhODEzZjI3IiwibyI6MjB9",
          "edges": [
           {
            "depth": 1,
            "from": {
-            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+            "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
             "lines": [18,18],
             "note": "decisions/refund-window.md",
             "vault": "team/platform"
@@ -8819,20 +8827,20 @@
        "args": {"note":"projects/ledger-migration.md","direction":"both","verbosity":"detailed"},
        "expect": {
         "answer": {
-         "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiZTRkOWMwN2I5YmIxNGNmNiIsImgiOiI4ZDQ3NzBjMWNiOGQwODlkIiwibyI6MjB9",
+         "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiZTRkOWMwN2I5YmIxNGNmNiIsImgiOiJhMjBmMTQ1NjJhODEzZjI3IiwibyI6MjB9",
          "edges": [
           {
            "by": {"actor":"agent:claude-code","kind":"ai"},
            "depth": 1,
            "from": {
-            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
-            "line_id": "b47920c7d402",
+            "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
+            "line_id": "948c891b30b9",
             "lines": [14,14],
             "note": "decisions/refund-window.md",
             "vault": "team/platform"
            },
            "kind": "evidence",
-           "text": "- [supersedes] @effective:2027-01-01 The window becomes 45 days, replacing [[Refund window#^d7e2abc9b87a]] #stated (by:claude-code@d27ebabf 2026-11-29) src:[[Pricing review 2026-11-28]] @m4 (2026-11-28)",
+           "text": "- [supersedes] @effective:2099-01-01 The window becomes 45 days, replacing [[Refund window#^d7e2abc9b87a]] #stated (by:claude-code@d27ebabf 2026-11-29) src:[[Pricing review 2026-11-28]] @m4 (2026-11-28)",
            "to": {
             "checksum": "sha256:dde3680f1639bec1578b39b835c225239e1eb818ba8db03b4d11e0ebc77808a0",
             "note": "projects/ledger-migration.md",
@@ -9061,7 +9069,7 @@
            "name": "mentions",
            "text": "- [risk] The 30 day window in [[Refund window]] is checked against order data that the migration removes #hunch (by:research-bot@565b99a4 2026-10-03) src:[[sources/meetings/payments-sync-2026-09-14.md]] @m4 (2026-10-03)",
            "to": {
-            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+            "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
             "note": "decisions/refund-window.md",
             "vault": "team/platform"
            }
@@ -9097,7 +9105,7 @@
            "name": "depends_on",
            "text": "- depends_on [[Refund window]]",
            "to": {
-            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+            "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
             "note": "decisions/refund-window.md",
             "vault": "team/platform"
            }
@@ -9249,7 +9257,7 @@
            "name": "mentions",
            "text": "How the invented shop keeps its books. See [[Refund window]] and [[Payments Platform]].",
            "to": {
-            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+            "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
             "note": "decisions/refund-window.md",
             "vault": "team/platform"
            }
@@ -9643,7 +9651,11 @@
        "expect": {"answer":{"edges":[],"more":false,"vaults":["agent/juno","org","team/platform"]}}
       }
      ],
-     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]}
+     "expect": {
+      "exit": 0,
+      "stderr": ["exograph: serving {S}/work/r as reader",""],
+      "opened": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}"
+     }
     },
     {
      "stdio": ["--root","r"],
@@ -10373,7 +10385,11 @@
        }
       }
      ],
-     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]}
+     "expect": {
+      "exit": 0,
+      "stderr": ["exograph: serving {S}/work/r as reader",""],
+      "opened": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}"
+     }
     }
    ]
   }

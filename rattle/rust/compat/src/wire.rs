@@ -20,9 +20,9 @@ pub struct Answer {
 pub fn request(port: u16, head: &str, body: &str, until: Option<&str>) -> std::io::Result<Answer> {
     let mut stream = TcpStream::connect(("127.0.0.1", port))?;
     stream.set_read_timeout(Some(Duration::from_secs(20)))?;
-    stream.write_all(head.as_bytes())?;
-    // A server that refuses by the head alone may close before the body is sent.
-    let _ = stream.write_all(body.as_bytes());
+    // In one write: what a server says when it refuses by the head alone can hang on
+    // whether the body is there yet. It may also close before all of it is sent.
+    let _ = stream.write_all(format!("{head}{body}").as_bytes());
     let mut reader = BufReader::new(stream);
     let mut status = String::new();
     reader.read_line(&mut status)?;
@@ -83,6 +83,17 @@ fn read_headers(reader: &mut impl BufRead) -> std::io::Result<Vec<(String, Strin
     }
 }
 
+/// git with nothing of the caller's environment but `PATH`: no other repository, and
+/// nobody's configuration.
+pub fn quiet_git() -> Command {
+    let mut git = Command::new("git");
+    git.env_clear()
+        .envs(std::env::var_os("PATH").map(|path| ("PATH", path)))
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1");
+    git
+}
+
 /// Serves the bare repositories under `dir`, read only, until the process ends; the
 /// port. Those under `private/` are for `dan` with the password `sesame`.
 pub fn serve_git(dir: &Path) -> u16 {
@@ -122,12 +133,10 @@ fn answer_git(stream: TcpStream, dir: &Path) -> std::io::Result<()> {
         let refusal = "HTTP/1.1 401 Unauthorized\r\nwww-authenticate: Basic realm=\"git\"\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
         return stream.write_all(refusal.as_bytes());
     }
-    let mut child = Command::new("git")
+    let mut child = quiet_git()
         .arg("http-backend")
         .env("GIT_PROJECT_ROOT", dir)
         .env("GIT_HTTP_EXPORT_ALL", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("REQUEST_METHOD", method)
         .env("PATH_INFO", path)
         .env("QUERY_STRING", query)

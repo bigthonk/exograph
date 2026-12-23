@@ -410,7 +410,7 @@
           },
           {
            "loc": {
-            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+            "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
             "note": "decisions/refund-window.md",
             "vault": "team/platform"
            },
@@ -481,7 +481,7 @@
           {
            "by": {"actor":"agent:claude-code","kind":"ai"},
            "loc": {
-            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+            "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
             "line_id": "d7e2abc9b87a",
             "lines": [12,12],
             "note": "decisions/refund-window.md",
@@ -491,8 +491,8 @@
            "score": 0.4824,
            "superseded_by": [
             {
-             "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
-             "line_id": "b47920c7d402",
+             "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
+             "line_id": "948c891b30b9",
              "lines": [14,14],
              "note": "decisions/refund-window.md",
              "vault": "team/platform"
@@ -502,7 +502,7 @@
           {
            "by": {"actor":"agent:claude-code","kind":"ai"},
            "loc": {
-            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+            "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
             "line_id": "3db758c219f4",
             "lines": [13,13],
             "note": "decisions/refund-window.md",
@@ -514,8 +514,8 @@
           {
            "by": {"actor":"agent:claude-code","kind":"ai"},
            "loc": {
-            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
-            "line_id": "b47920c7d402",
+            "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
+            "line_id": "948c891b30b9",
             "lines": [14,14],
             "note": "decisions/refund-window.md",
             "vault": "team/platform"
@@ -1008,7 +1008,7 @@
            "kind": "relation",
            "name": "mentions",
            "to": {
-            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+            "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
             "note": "decisions/refund-window.md",
             "vault": "team/platform"
            }
@@ -1958,7 +1958,7 @@
           "2026-11-22",
           "2026-11-28",
           "2026-12-02",
-          "2027-01-01"
+          "2099-01-01"
          ],
          "vaults": [
           {"id":"agent/alex-assistant","notes":0},
@@ -2242,7 +2242,7 @@
           "2026-11-15",
           "2026-11-28",
           "2026-12-02",
-          "2027-01-01"
+          "2099-01-01"
          ],
          "vaults": [
           {
@@ -2907,7 +2907,7 @@
           "2026-11-04",
           "2026-11-12",
           "2026-11-15",
-          "2027-01-01"
+          "2099-01-01"
          ],
          "vaults": [
           {
@@ -3205,7 +3205,7 @@
           "2026-11-22",
           "2026-11-28",
           "2026-12-02",
-          "2027-01-01"
+          "2099-01-01"
          ],
          "vaults": [
           {"id":"agent/alex-assistant","notes":0},
@@ -3571,7 +3571,7 @@
         "status": "HTTP/1.1 200 OK",
         "headers": ["content-type: application/json","cache-control: no-store","x-content-type-options: nosniff",""],
         "json": {
-         "cursor": "eyJ2IjoxLCJ0IjoicmV2aWV3IiwiYSI6IjQ0MTM2ZmEzNTViMzY3OGEiLCJoIjoiZmJhZjFjYjE5MDE0NTk2MiIsIm8iOjJ9",
+         "cursor": "eyJ2IjoxLCJ0IjoicmV2aWV3IiwiYSI6IjQ0MTM2ZmEzNTViMzY3OGEiLCJoIjoiNDYyOTg0MTIyNGJjM2ZiYyIsIm8iOjJ9",
          "items": [
           {
            "kind": "defect",
@@ -3690,7 +3690,7 @@
         "status": "HTTP/1.1 200 OK",
         "headers": ["content-type: application/json","cache-control: no-store","x-content-type-options: nosniff",""],
         "json": {
-         "cursor": "eyJ2IjoxLCJ0IjoicmV2aWV3IiwiYSI6IjAxMmI2NTJlOGNhMTczNWIiLCJoIjoiZmJhZjFjYjE5MDE0NTk2MiIsIm8iOjV9",
+         "cursor": "eyJ2IjoxLCJ0IjoicmV2aWV3IiwiYSI6IjAxMmI2NTJlOGNhMTczNWIiLCJoIjoiNDYyOTg0MTIyNGJjM2ZiYyIsIm8iOjV9",
          "items": [
           {
            "kind": "drift",
@@ -3750,7 +3750,7 @@
         "status": "HTTP/1.1 200 OK",
         "headers": ["content-type: application/json","cache-control: no-store","x-content-type-options: nosniff",""],
         "json": {
-         "cursor": "eyJ2IjoxLCJ0IjoicmV2aWV3IiwiYSI6IjljNWVmMzM1MTkzZTU4ZTUiLCJoIjoiZmJhZjFjYjE5MDE0NTk2MiIsIm8iOjR9",
+         "cursor": "eyJ2IjoxLCJ0IjoicmV2aWV3IiwiYSI6IjljNWVmMzM1MTkzZTU4ZTUiLCJoIjoiNDYyOTg0MTIyNGJjM2ZiYyIsIm8iOjR9",
          "items": [
           {
            "kind": "inference",
@@ -3902,9 +3902,9 @@
            "lines": [
             {
              "category": "supersedes",
-             "line_id": "b47920c7d402",
+             "line_id": "948c891b30b9",
              "provenance": "stated",
-             "text": "- [supersedes] @effective:2027-01-01 The window becomes 45 days, replacing [[Refund window#^d7e2abc9b87a]] #stated (by:claude-code@d27ebabf 2026-11-29) src:[[Pricing review 2026-11-28]] @m4 (2026-11-28)"
+             "text": "- [supersedes] @effective:2099-01-01 The window becomes 45 days, replacing [[Refund window#^d7e2abc9b87a]] #stated (by:claude-code@d27ebabf 2026-11-29) src:[[Pricing review 2026-11-28]] @m4 (2026-11-28)"
             }
            ],
            "note": "decisions/refund-window.md",
@@ -4102,9 +4102,9 @@
            "lines": [
             {
              "category": "supersedes",
-             "line_id": "b47920c7d402",
+             "line_id": "948c891b30b9",
              "provenance": "stated",
-             "text": "- [supersedes] @effective:2027-01-01 The window becomes 45 days, replacing [[Refund window#^d7e2abc9b87a]] #stated (by:claude-code@d27ebabf 2026-11-29) src:[[Pricing review 2026-11-28]] @m4 (2026-11-28)"
+             "text": "- [supersedes] @effective:2099-01-01 The window becomes 45 days, replacing [[Refund window#^d7e2abc9b87a]] #stated (by:claude-code@d27ebabf 2026-11-29) src:[[Pricing review 2026-11-28]] @m4 (2026-11-28)"
             }
            ],
            "note": "decisions/refund-window.md",
@@ -4169,9 +4169,9 @@
            "lines": [
             {
              "category": "supersedes",
-             "line_id": "b47920c7d402",
+             "line_id": "948c891b30b9",
              "provenance": "stated",
-             "text": "- [supersedes] @effective:2027-01-01 The window becomes 45 days, replacing [[Refund window#^d7e2abc9b87a]] #stated (by:claude-code@d27ebabf 2026-11-29) src:[[Pricing review 2026-11-28]] @m4 (2026-11-28)"
+             "text": "- [supersedes] @effective:2099-01-01 The window becomes 45 days, replacing [[Refund window#^d7e2abc9b87a]] #stated (by:claude-code@d27ebabf 2026-11-29) src:[[Pricing review 2026-11-28]] @m4 (2026-11-28)"
             }
            ],
            "note": "decisions/refund-window.md",
@@ -4363,9 +4363,9 @@
            "lines": [
             {
              "category": "supersedes",
-             "line_id": "b47920c7d402",
+             "line_id": "948c891b30b9",
              "provenance": "stated",
-             "text": "- [supersedes] @effective:2027-01-01 The window becomes 45 days, replacing [[Refund window#^d7e2abc9b87a]] #stated (by:claude-code@d27ebabf 2026-11-29) src:[[Pricing review 2026-11-28]] @m4 (2026-11-28)"
+             "text": "- [supersedes] @effective:2099-01-01 The window becomes 45 days, replacing [[Refund window#^d7e2abc9b87a]] #stated (by:claude-code@d27ebabf 2026-11-29) src:[[Pricing review 2026-11-28]] @m4 (2026-11-28)"
             }
            ],
            "note": "decisions/refund-window.md",
@@ -5070,6 +5070,8 @@
     {
      "files": "work/r/vaults/person/alex",
      "expect": {
+      ".exograph/ (private)": "",
+      ".exograph/authors/ (private)": "",
       ".exograph/authors/a751f038.md (private)": [
        "---",
        "type: author",
@@ -5084,6 +5086,7 @@
        "---",
        ""
       ],
+      ".exograph/writes/ (private)": "",
       ".exograph/writes/{month}/{session1}.jsonl (private)": [
        "{\"v\":1,\"id\":\"{session1}.1\",\"order\":1,\"time\":\"{now}\",\"session\":\"{session1}\",\"author\":\"a751f038\",\"credential\":\"{credential-ref1}\",\"vault\":\"person/alex\",\"note\":\"direct.md\",\"before\":null,\"after\":\"sha256:{hash of person/alex/direct.md}\",\"lines\":[\"- [rule] Written in the browser #stated (by:alex@a751f038 {today}) (unsourced - owner fiat, owner fiat) (2026-11-30)\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[],\"tools\":{}}}",
        "{\"v\":1,\"id\":\"{session1}.2\",\"order\":2,\"time\":\"{now}\",\"session\":\"{session1}\",\"author\":\"a751f038\",\"credential\":\"{credential-ref1}\",\"vault\":\"person/alex\",\"note\":\"model.md\",\"before\":null,\"after\":\"sha256:{hash of person/alex/model.md}\",\"lines\":[\"- [rule] Written in the browser #stated (by:alex@a751f038 {today}) (unsourced - owner fiat, owner fiat) (2026-11-30)\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[],\"tools\":{\"note_append\":1}}}",
@@ -5664,12 +5667,11 @@
       },
       {
        "method": "GET",
-       "path": "/api/review?limit=3",
+       "path": "/api/review?limit=200",
        "expect": {
         "status": "HTTP/1.1 200 OK",
         "headers": ["content-type: application/json","cache-control: no-store","x-content-type-options: nosniff",""],
         "json": {
-         "cursor": "eyJ2IjoxLCJ0IjoicmV2aWV3IiwiYSI6IjQ0MTM2ZmEzNTViMzY3OGEiLCJoIjoiNDgzMTA5OTYyMGE5MmUyNiIsIm8iOjN9",
          "items": [
           {
            "kind": "defect",
@@ -5697,9 +5699,315 @@
            "reason": "no provenance tag",
            "text": "- [role] Runs the ledger migration",
            "vault": "team/platform"
+          },
+          {
+           "kind": "defect",
+           "line_id": "173542bd3054",
+           "note": "people/priya-nair.md",
+           "provenance": null,
+           "reason": "no provenance tag",
+           "text": "- [contact] Usually reachable in the payments channel (unsourced - owner fiat, hallway 2026-09)",
+           "vault": "team/platform"
+          },
+          {
+           "kind": "defect",
+           "line_id": "e7b1f04f868b",
+           "note": "people/sam-field.md",
+           "provenance": "hunch",
+           "reason": "no evidence: no src: citation, code:// anchor or unsourced marker",
+           "text": "- [preference] Prefers design notes before code review #hunch (2026-09)",
+           "vault": "team/platform"
+          },
+          {
+           "kind": "defect",
+           "line_id": "6b622d269799",
+           "note": "projects/ledger.md",
+           "provenance": null,
+           "reason": "no provenance tag",
+           "text": "- [note] The whole ledger was read at code://example.test/acme/ledger@e36744bc59d6568198065664ecba391524eb0cc4 (by:claude 2026-11-03)",
+           "vault": "team/platform"
+          },
+          {
+           "kind": "defect",
+           "line_id": "06807adf4311",
+           "note": "projects/ledger.md",
+           "provenance": null,
+           "reason": "no provenance tag",
+           "text": "- [question] Who owns the café ☕ rate? (by:sam 2026-11-05)",
+           "vault": "team/platform"
+          },
+          {
+           "kind": "defect",
+           "line_id": "e00b74fffcc8",
+           "note": "projects/payments-platform.md",
+           "provenance": null,
+           "reason": "no provenance tag",
+           "text": "- [note] The whole service was read at code://example.test/acme/payments@3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d (by:claude 2026-09-15)",
+           "vault": "team/platform"
+          },
+          {
+           "kind": "drift",
+           "line_id": "3b52e81e3977",
+           "note": "handbook.md",
+           "provenance": "inferred",
+           "reason": "changed code://example.test/acme/services/c/checksum.c#step@d51aefa93e71f5c23c84b7951e3ad5ff352f590b",
+           "text": "- [fact] The checksum step was read at code://example.test/acme/services/c/checksum.c#step@d51aefa93e71f5c23c84b7951e3ad5ff352f590b #inferred (by:priya 2026-10-02) (2026-10-02)",
+           "vault": "org"
+          },
+          {
+           "kind": "drift",
+           "line_id": "3db758c219f4",
+           "note": "decisions/refund-window.md",
+           "provenance": "inferred",
+           "reason": "unresolved code://example.test/acme/payments/src/refund.rs#RefundService.check_window@3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d",
+           "text": "- [rule] A refund request older than the window is declined automatically, in code://example.test/acme/payments/src/refund.rs#RefundService.check_window@3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d #inferred (by:claude-code@5d4553b9 2026-09-15) src:[[Refund policy handbook]] p.7 (2026-09-15)",
+           "vault": "team/platform"
+          },
+          {
+           "kind": "drift",
+           "line_id": "8d040d80f8ee",
+           "note": "projects/ledger.md",
+           "provenance": "inferred",
+           "reason": "gone code://example.test/acme/ledger/src/account.rs#Account.post@2c30babd47645f7bf81fa48408782bb7a799ef1e",
+           "text": "- [fact] An entry is posted through code://example.test/acme/ledger/src/account.rs#Account.post@2c30babd47645f7bf81fa48408782bb7a799ef1e #inferred (by:claude 2026-11-02) src:[[Ledger design review 2026-10-30]] @m1 (2026-10-30)",
+           "vault": "team/platform"
+          },
+          {
+           "kind": "drift",
+           "line_id": "4120ee2f33f5",
+           "note": "projects/ledger.md",
+           "provenance": "stated",
+           "reason": "changed code://example.test/acme/ledger/src/refund.rs#refund@eabb4495ee8fb1ccd1cec3a27faf8ad903b542f7",
+           "text": "- [fact] A refund turns the sign in code://example.test/acme/ledger/src/refund.rs#refund@eabb4495ee8fb1ccd1cec3a27faf8ad903b542f7 #stated (by:claude 2026-11-02) src:[[Ledger design review 2026-10-30]] @m3 (2026-10-30)",
+           "vault": "team/platform"
+          },
+          {
+           "kind": "drift",
+           "line_id": "7895f18ab1a7",
+           "note": "projects/ledger.md",
+           "provenance": "inferred",
+           "reason": "gone code://example.test/acme/ledger/tools/report.py#Report.add@8c0b417fe2123e2e64df989a4626ceccf8a65002",
+           "text": "- [fact] The report was a script of its own code://example.test/acme/ledger/tools/report.py#Report.add@8c0b417fe2123e2e64df989a4626ceccf8a65002 #inferred (by:claude 2026-11-03) (2026-11-03)",
+           "vault": "team/platform"
+          },
+          {
+           "kind": "drift",
+           "line_id": "dbbd61ac18d5",
+           "note": "projects/ledger.md",
+           "provenance": "hunch",
+           "reason": "unresolved code://example.test/acme/ledger/README.md@0123456789abcdef0123456789abcdef01234567",
+           "text": "- [fact] An unknown commit pins code://example.test/acme/ledger/README.md@0123456789abcdef0123456789abcdef01234567 #hunch (by:claude 2026-11-04) (2026-11-04)",
+           "vault": "team/platform"
+          },
+          {
+           "kind": "drift",
+           "line_id": "0f8ab20f2b06",
+           "note": "projects/payments-platform.md",
+           "provenance": "inferred",
+           "reason": "unresolved code://example.test/acme/payments/src/refund.rs#RefundService.issue@3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d",
+           "text": "- [fact] Refunds go through code://example.test/acme/payments/src/refund.rs#RefundService.issue@3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d #inferred (by:claude 2026-09-15) src:[[Payments sync 2026-09-14]] @m4 (2026-09-14)",
+           "vault": "team/platform"
+          },
+          {
+           "kind": "drift",
+           "line_id": "f3cd82c632f0",
+           "note": "projects/payments-platform.md",
+           "provenance": "stated",
+           "reason": "unresolved code://example.test/acme/payments/src/retry.rs#L12-L40@3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d",
+           "text": "- [fact] Retries are capped in code://example.test/acme/payments/src/retry.rs#L12-L40@3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d #stated (by:claude 2026-09-15) src:[[Payments sync 2026-09-14]] @m2 (2026-09-14)",
+           "vault": "team/platform"
+          },
+          {
+           "kind": "drift",
+           "line_id": "638f7d65460c",
+           "note": "projects/payments-platform.md",
+           "provenance": "stated",
+           "reason": "unresolved code://example.test/acme/payments/config/settlement%20jobs.toml@3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d",
+           "text": "- [fact] The settlement job is configured in code://example.test/acme/payments/config/settlement%20jobs.toml@3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d #stated (by:claude 2026-09-15) (unsourced - owner fiat, walkthrough 2026-09-15) (2026-09-15)",
+           "vault": "team/platform"
+          },
+          {
+           "kind": "drift",
+           "line_id": "e00b74fffcc8",
+           "note": "projects/payments-platform.md",
+           "provenance": null,
+           "reason": "unresolved code://example.test/acme/payments@3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d",
+           "text": "- [note] The whole service was read at code://example.test/acme/payments@3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d (by:claude 2026-09-15)",
+           "vault": "team/platform"
+          },
+          {
+           "kind": "drift",
+           "line_id": "32911b51ea3a",
+           "note": "projects/payments-platform.md",
+           "provenance": "hunch",
+           "reason": "unresolved code://example.test/acme/fraud/src/retry.rs@0123456789abcdef0123456789abcdef01234567",
+           "text": "- [idea] The fraud service may share the retry code code://example.test/acme/fraud/src/retry.rs@0123456789abcdef0123456789abcdef01234567 #hunch (by:claude 2026-10-02) (2026-10-02)",
+           "vault": "team/platform"
+          },
+          {
+           "kind": "drift",
+           "line_id": "215ccd9a76db",
+           "note": "projects/payments-platform.md",
+           "provenance": "inferred",
+           "reason": "unresolved code://example.test/acme/payments/README.md@3c9d0e1",
+           "text": "- [fact] An older reading pinned a short commit code://example.test/acme/payments/README.md@3c9d0e1 #inferred (by:claude 2026-09-15) (2026-09-15)",
+           "vault": "team/platform"
+          },
+          {
+           "kind": "inference",
+           "line_id": "3b52e81e3977",
+           "note": "handbook.md",
+           "provenance": "inferred",
+           "reason": "unreviewed #inferred",
+           "text": "- [fact] The checksum step was read at code://example.test/acme/services/c/checksum.c#step@d51aefa93e71f5c23c84b7951e3ad5ff352f590b #inferred (by:priya 2026-10-02) (2026-10-02)",
+           "vault": "org"
+          },
+          {
+           "kind": "inference",
+           "line_id": "9f724602c598",
+           "note": "journal.md",
+           "provenance": "hunch",
+           "reason": "unreviewed #hunch",
+           "text": "- [idea] Teach the report to read refunds #hunch (by:alex 2026-11-20) (2026-11-20)",
+           "vault": "person/alex"
+          },
+          {
+           "kind": "inference",
+           "line_id": "e7b1f04f868b",
+           "note": "people/sam-field.md",
+           "provenance": "hunch",
+           "reason": "unreviewed #hunch",
+           "text": "- [preference] Prefers design notes before code review #hunch (2026-09)",
+           "vault": "team/platform"
+          },
+          {
+           "kind": "inference",
+           "line_id": "017fdb0870e1",
+           "note": "people/sam-field.md",
+           "provenance": "inferred",
+           "reason": "unreviewed #inferred",
+           "text": "- [fact] Wrote the idempotency key scheme #inferred src:[[Payments sync 2026-09-14]] @m5",
+           "vault": "team/platform"
+          },
+          {
+           "kind": "inference",
+           "line_id": "1e13555ee149",
+           "note": "projects/ledger-migration.md",
+           "provenance": "inferred",
+           "reason": "unreviewed #inferred",
+           "text": "- [fact] Refunds will be computed from ledger entries after the migration #inferred (by:research-bot@565b99a4 2026-10-03) src:[[Payments sync 2026-09-14]] @m4 (2026-09-14)",
+           "vault": "team/platform"
+          },
+          {
+           "kind": "inference",
+           "line_id": "908e975c6f84",
+           "note": "projects/ledger-migration.md",
+           "provenance": "hunch",
+           "reason": "unreviewed #hunch",
+           "text": "- [risk] The 30 day window in [[Refund window]] is checked against order data that the migration removes #hunch (by:research-bot@565b99a4 2026-10-03) src:[[sources/meetings/payments-sync-2026-09-14.md]] @m4 (2026-10-03)",
+           "vault": "team/platform"
+          },
+          {
+           "kind": "inference",
+           "line_id": "8d040d80f8ee",
+           "note": "projects/ledger.md",
+           "provenance": "inferred",
+           "reason": "unreviewed #inferred",
+           "text": "- [fact] An entry is posted through code://example.test/acme/ledger/src/account.rs#Account.post@2c30babd47645f7bf81fa48408782bb7a799ef1e #inferred (by:claude 2026-11-02) src:[[Ledger design review 2026-10-30]] @m1 (2026-10-30)",
+           "vault": "team/platform"
+          },
+          {
+           "kind": "inference",
+           "line_id": "28ef0047e1d0",
+           "note": "projects/ledger.md",
+           "provenance": "inferred",
+           "reason": "unreviewed #inferred",
+           "text": "- [fact] The balance is read at code://example.test/acme/ledger/src/account/mod.rs#Account.balance@e36744bc59d6568198065664ecba391524eb0cc4 #inferred (by:claude 2026-11-02) (2026-11-02)",
+           "vault": "team/platform"
+          },
+          {
+           "kind": "inference",
+           "line_id": "6a611951a808",
+           "note": "projects/ledger.md",
+           "provenance": "inferred",
+           "reason": "unreviewed #inferred",
+           "text": "- [fact] The refund code is unchanged since code://example.test/acme/ledger/src/refund.rs@e36744bc59d6568198065664ecba391524eb0cc4 #inferred (by:claude 2026-11-02) (2026-11-02)",
+           "vault": "team/platform"
+          },
+          {
+           "kind": "inference",
+           "line_id": "2ca0a21f8fe2",
+           "note": "projects/ledger.md",
+           "provenance": "inferred",
+           "reason": "unreviewed #inferred",
+           "text": "- [fact] The limit is one line code://example.test/acme/ledger/src/lib.rs#L10-L12@e36744bc59d6568198065664ecba391524eb0cc4 #inferred (by:claude 2026-11-03) (2026-11-03)",
+           "vault": "team/platform"
+          },
+          {
+           "kind": "inference",
+           "line_id": "1a8ddd38dc3c",
+           "note": "projects/ledger.md",
+           "provenance": "inferred",
+           "reason": "unreviewed #inferred",
+           "text": "- [fact] The limit was once here code://example.test/acme/ledger/src/lib.rs#L8@2c30babd47645f7bf81fa48408782bb7a799ef1e #inferred (by:claude 2026-11-03) (2026-11-03)",
+           "vault": "team/platform"
+          },
+          {
+           "kind": "inference",
+           "line_id": "7895f18ab1a7",
+           "note": "projects/ledger.md",
+           "provenance": "inferred",
+           "reason": "unreviewed #inferred",
+           "text": "- [fact] The report was a script of its own code://example.test/acme/ledger/tools/report.py#Report.add@8c0b417fe2123e2e64df989a4626ceccf8a65002 #inferred (by:claude 2026-11-03) (2026-11-03)",
+           "vault": "team/platform"
+          },
+          {
+           "kind": "inference",
+           "line_id": "c0945633d76b",
+           "note": "projects/ledger.md",
+           "provenance": "inferred",
+           "reason": "unreviewed #inferred",
+           "text": "- [fact] The web front asks code://example.test/acme/web/src/api.ts#LedgerApi.balance@9108db4c16 #inferred (by:claude 2026-11-04) (2026-11-04)",
+           "vault": "team/platform"
+          },
+          {
+           "kind": "inference",
+           "line_id": "dbbd61ac18d5",
+           "note": "projects/ledger.md",
+           "provenance": "hunch",
+           "reason": "unreviewed #hunch",
+           "text": "- [fact] An unknown commit pins code://example.test/acme/ledger/README.md@0123456789abcdef0123456789abcdef01234567 #hunch (by:claude 2026-11-04) (2026-11-04)",
+           "vault": "team/platform"
+          },
+          {
+           "kind": "inference",
+           "line_id": "0f8ab20f2b06",
+           "note": "projects/payments-platform.md",
+           "provenance": "inferred",
+           "reason": "unreviewed #inferred",
+           "text": "- [fact] Refunds go through code://example.test/acme/payments/src/refund.rs#RefundService.issue@3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d #inferred (by:claude 2026-09-15) src:[[Payments sync 2026-09-14]] @m4 (2026-09-14)",
+           "vault": "team/platform"
+          },
+          {
+           "kind": "inference",
+           "line_id": "32911b51ea3a",
+           "note": "projects/payments-platform.md",
+           "provenance": "hunch",
+           "reason": "unreviewed #hunch",
+           "text": "- [idea] The fraud service may share the retry code code://example.test/acme/fraud/src/retry.rs@0123456789abcdef0123456789abcdef01234567 #hunch (by:claude 2026-10-02) (2026-10-02)",
+           "vault": "team/platform"
+          },
+          {
+           "kind": "inference",
+           "line_id": "215ccd9a76db",
+           "note": "projects/payments-platform.md",
+           "provenance": "inferred",
+           "reason": "unreviewed #inferred",
+           "text": "- [fact] An older reading pinned a short commit code://example.test/acme/payments/README.md@3c9d0e1 #inferred (by:claude 2026-09-15) (2026-09-15)",
+           "vault": "team/platform"
           }
          ],
-         "more": true,
+         "more": false,
          "total": 37
         }
        }
@@ -5731,9 +6039,9 @@
            "lines": [
             {
              "category": "supersedes",
-             "line_id": "b47920c7d402",
+             "line_id": "948c891b30b9",
              "provenance": "stated",
-             "text": "- [supersedes] @effective:2027-01-01 The window becomes 45 days, replacing [[Refund window#^d7e2abc9b87a]] #stated (by:claude-code@d27ebabf 2026-11-29) src:[[Pricing review 2026-11-28]] @m4 (2026-11-28)"
+             "text": "- [supersedes] @effective:2099-01-01 The window becomes 45 days, replacing [[Refund window#^d7e2abc9b87a]] #stated (by:claude-code@d27ebabf 2026-11-29) src:[[Pricing review 2026-11-28]] @m4 (2026-11-28)"
             }
            ],
            "note": "decisions/refund-window.md",
@@ -5809,6 +6117,8 @@
     {
      "files": "work/r/vaults/person/alex",
      "expect": {
+      ".exograph/ (private)": "",
+      ".exograph/authors/ (private)": "",
       ".exograph/authors/a751f038.md (private)": [
        "---",
        "type: author",
@@ -5823,6 +6133,7 @@
        "---",
        ""
       ],
+      ".exograph/writes/ (private)": "",
       ".exograph/writes/{month}/{session1}.jsonl (private)": [
        "{\"v\":1,\"id\":\"{session1}.1\",\"order\":1,\"time\":\"{now}\",\"session\":\"{session1}\",\"author\":\"a751f038\",\"credential\":\"{credential-ref1}\",\"vault\":\"person/alex\",\"note\":\"journal.md\",\"before\":\"sha256:3e5dda57bb96e2d313ae8acf36288cbfb3eeaaddf4907f0f3bb6a45d67efbcd7\",\"after\":\"sha256:{hash of person/alex/journal.md}\",\"lines\":[\"- [endorsed] Accepted [[Journal#^9f724602c598]] #stated (by:alex@a751f038 {today}) (unsourced - owner fiat, owner fiat) ({today})\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[{\"vault\":\"person/alex\",\"path\":\"journal.md\",\"checksum\":\"sha256:3e5dda57bb96e2d313ae8acf36288cbfb3eeaaddf4907f0f3bb6a45d67efbcd7\"}],\"tools\":{\"read\":9}}}",
        "{\"v\":1,\"id\":\"{session1}.2\",\"order\":2,\"time\":\"{now}\",\"session\":\"{session1}\",\"author\":\"a751f038\",\"credential\":\"{credential-ref1}\",\"vault\":\"person/alex\",\"note\":\"journal.md\",\"before\":\"sha256:{hash of person/alex/journal.md}\",\"after\":\"sha256:{hash 2 of person/alex/journal.md}\",\"lines\":[\"- [supersedes] Priya said yes [[Journal#^894f3c73356a]] #stated (by:alex@a751f038 {today}) (unsourced - owner fiat, owner fiat) ({today})\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[{\"vault\":\"person/alex\",\"path\":\"journal.md\",\"checksum\":\"sha256:3e5dda57bb96e2d313ae8acf36288cbfb3eeaaddf4907f0f3bb6a45d67efbcd7\"},{\"vault\":\"person/alex\",\"path\":\"journal.md\",\"checksum\":\"sha256:{hash of person/alex/journal.md}\"}],\"tools\":{\"note_append\":1,\"read\":11}}}",
@@ -6059,7 +6370,7 @@
           },
           {
            "loc": {
-            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+            "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
             "note": "decisions/refund-window.md",
             "vault": "team/platform"
            },
@@ -6130,7 +6441,7 @@
           {
            "by": {"actor":"agent:claude-code","kind":"ai"},
            "loc": {
-            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+            "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
             "line_id": "d7e2abc9b87a",
             "lines": [12,12],
             "note": "decisions/refund-window.md",
@@ -6140,8 +6451,8 @@
            "score": 0.4824,
            "superseded_by": [
             {
-             "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
-             "line_id": "b47920c7d402",
+             "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
+             "line_id": "948c891b30b9",
              "lines": [14,14],
              "note": "decisions/refund-window.md",
              "vault": "team/platform"
@@ -6151,7 +6462,7 @@
           {
            "by": {"actor":"agent:claude-code","kind":"ai"},
            "loc": {
-            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+            "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
             "line_id": "3db758c219f4",
             "lines": [13,13],
             "note": "decisions/refund-window.md",
@@ -6163,8 +6474,8 @@
           {
            "by": {"actor":"agent:claude-code","kind":"ai"},
            "loc": {
-            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
-            "line_id": "b47920c7d402",
+            "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
+            "line_id": "948c891b30b9",
             "lines": [14,14],
             "note": "decisions/refund-window.md",
             "vault": "team/platform"
@@ -6612,7 +6923,7 @@
             },
             {
              "kind": "note",
-             "line_id": "b47920c7d402",
+             "line_id": "948c891b30b9",
              "note": "decisions/refund-window.md",
              "rank": 7,
              "vault": "team/platform"
@@ -6798,7 +7109,7 @@
             },
             {
              "kind": "note",
-             "line_id": "b47920c7d402",
+             "line_id": "948c891b30b9",
              "note": "decisions/refund-window.md",
              "rank": 7,
              "vault": "team/platform"
@@ -6920,7 +7231,7 @@
          "",
          "id: {epoch1}-1",
          "event: call",
-         "data: {\"seq\":1,\"t\":\"{now}\",\"session\":\"{session3}\",\"tool\":\"search\",\"ok\":true,\"ms\":{ms},\"transport\":\"http\",\"via\":\"ui\",\"chain\":[\"person:alex\"],\"client\":\"exograph-ui 0.1.0\",\"args_summary\":\"refund\",\"counts\":{\"hits\":20},\"touched\":[{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"sources/docs/refund-policy.md\",\"rank\":1},{\"kind\":\"code\",\"rank\":2,\"repo\":\"example.test/acme/ledger\",\"path\":\"src/refund.rs\",\"symbol\":\"refund\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"decisions/refund-window.md\",\"rank\":3},{\"kind\":\"code\",\"rank\":4,\"repo\":\"example.test/acme/ledger\",\"path\":\"tests/balance.rs\",\"symbol\":\"a_refund_brings_the_balance_back\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"decisions/refund-window.md\",\"line_id\":\"d7e2abc9b87a\",\"rank\":5},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"decisions/refund-window.md\",\"line_id\":\"3db758c219f4\",\"rank\":6},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"decisions/refund-window.md\",\"line_id\":\"b47920c7d402\",\"rank\":7},{\"kind\":\"code\",\"rank\":8,\"repo\":\"example.test/acme/ledger\",\"path\":\"src/lib.rs\",\"symbol\":\"refund\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/payments-platform.md\",\"line_id\":\"0f8ab20f2b06\",\"rank\":9},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/payments-platform.md\",\"line_id\":\"2071a90789c5\",\"rank\":10},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger-migration.md\",\"line_id\":\"1e13555ee149\",\"rank\":11},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger-migration.md\",\"line_id\":\"908e975c6f84\",\"rank\":12},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"sources/meetings/payments-sync-2026-09-14.md\",\"rank\":13},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"line_id\":\"4120ee2f33f5\",\"rank\":14}]}",
+         "data: {\"seq\":1,\"t\":\"{now}\",\"session\":\"{session3}\",\"tool\":\"search\",\"ok\":true,\"ms\":{ms},\"transport\":\"http\",\"via\":\"ui\",\"chain\":[\"person:alex\"],\"client\":\"exograph-ui 0.1.0\",\"args_summary\":\"refund\",\"counts\":{\"hits\":20},\"touched\":[{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"sources/docs/refund-policy.md\",\"rank\":1},{\"kind\":\"code\",\"rank\":2,\"repo\":\"example.test/acme/ledger\",\"path\":\"src/refund.rs\",\"symbol\":\"refund\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"decisions/refund-window.md\",\"rank\":3},{\"kind\":\"code\",\"rank\":4,\"repo\":\"example.test/acme/ledger\",\"path\":\"tests/balance.rs\",\"symbol\":\"a_refund_brings_the_balance_back\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"decisions/refund-window.md\",\"line_id\":\"d7e2abc9b87a\",\"rank\":5},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"decisions/refund-window.md\",\"line_id\":\"3db758c219f4\",\"rank\":6},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"decisions/refund-window.md\",\"line_id\":\"948c891b30b9\",\"rank\":7},{\"kind\":\"code\",\"rank\":8,\"repo\":\"example.test/acme/ledger\",\"path\":\"src/lib.rs\",\"symbol\":\"refund\"},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/payments-platform.md\",\"line_id\":\"0f8ab20f2b06\",\"rank\":9},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/payments-platform.md\",\"line_id\":\"2071a90789c5\",\"rank\":10},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger-migration.md\",\"line_id\":\"1e13555ee149\",\"rank\":11},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger-migration.md\",\"line_id\":\"908e975c6f84\",\"rank\":12},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"sources/meetings/payments-sync-2026-09-14.md\",\"rank\":13},{\"kind\":\"note\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"line_id\":\"4120ee2f33f5\",\"rank\":14}]}",
          "",
          "id: {epoch1}-2",
          "event: call",
@@ -7357,9 +7668,9 @@
            "lines": [
             {
              "category": "supersedes",
-             "line_id": "b47920c7d402",
+             "line_id": "948c891b30b9",
              "provenance": "stated",
-             "text": "- [supersedes] @effective:2027-01-01 The window becomes 45 days, replacing [[Refund window#^d7e2abc9b87a]] #stated (by:claude-code@d27ebabf 2026-11-29) src:[[Pricing review 2026-11-28]] @m4 (2026-11-28)"
+             "text": "- [supersedes] @effective:2099-01-01 The window becomes 45 days, replacing [[Refund window#^d7e2abc9b87a]] #stated (by:claude-code@d27ebabf 2026-11-29) src:[[Pricing review 2026-11-28]] @m4 (2026-11-28)"
             }
            ],
            "note": "decisions/refund-window.md",
@@ -7539,6 +7850,8 @@
     {
      "files": "work/r/vaults/person/alex",
      "expect": {
+      ".exograph/ (private)": "",
+      ".exograph/authors/ (private)": "",
       ".exograph/authors/3357e07b.md (private)": [
        "---",
        "type: author",
@@ -7553,6 +7866,7 @@
        "---",
        ""
       ],
+      ".exograph/writes/ (private)": "",
       ".exograph/writes/{month}/{session1}.jsonl (private)": [
        "{\"v\":1,\"id\":\"{session1}.1\",\"order\":1,\"time\":\"{now}\",\"session\":\"{session1}\",\"author\":\"3357e07b\",\"vault\":\"person/alex\",\"note\":\"local.md\",\"before\":null,\"after\":\"sha256:{hash of person/alex/local.md}\",\"lines\":[\"- [rule] Written in the browser #stated (by:alex@3357e07b {today}) (unsourced - owner fiat, owner fiat) (2026-11-30)\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[{\"vault\":\"person/alex\",\"path\":\"journal.md\",\"checksum\":\"sha256:3e5dda57bb96e2d313ae8acf36288cbfb3eeaaddf4907f0f3bb6a45d67efbcd7\"}],\"tools\":{\"read\":1}}}",
        ""

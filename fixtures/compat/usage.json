@@ -467,7 +467,8 @@
     {
      "run": ["call","--root","/r","--agent","a","--as","person:b","status"],
      "expect": {"exit":2,"stderr":["exograph: give --as or --agent, not both","","{usage}",""]}
-    }
+    },
+    {"files":".","expect":{"home/":"","work/":""}}
    ]
   },
   {
@@ -528,7 +529,8 @@
       "why": "exograph/ui",
       "rewrite": {"exit":2,"stderr":["exograph: unknown option \"--ui=1\"","","{usage}",""]}
      }
-    }
+    },
+    {"files":".","expect":{"home/":"","work/":""}}
    ]
   }
  ]

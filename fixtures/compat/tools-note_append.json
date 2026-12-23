@@ -512,7 +512,7 @@
           "provenance": "guess",
           "sources": [{"title":"sources/docs/refund-policy.md","at":"2026-10-30"}],
           "date": "2026-11-02",
-          "effective_from": "2027-01-01"
+          "effective_from": "2099-01-01"
          }
         ],
         "relations": [{"type":"refines","target":"Rounding"}],
@@ -668,7 +668,11 @@
        }
       }
      ],
-     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]}
+     "expect": {
+      "exit": 0,
+      "stderr": ["exograph: serving {S}/work/r as reader",""],
+      "opened": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}"
+     }
     },
     {
      "stdio": ["--root","r","--as","person:priya"],
@@ -692,7 +696,7 @@
           "provenance": "stated",
           "unsourced": "owner fiat, chat",
           "effective_from": "soon",
-          "effective_to": "2027-02-15"
+          "effective_to": "2099-02-15"
          }
         ]
        },
@@ -750,8 +754,8 @@
           "category": "Not One",
           "text": "Entries are never edited",
           "provenance": "stated",
-          "effective_from": "2027-01-01",
-          "effective_to": "2027-02-15"
+          "effective_from": "2099-01-01",
+          "effective_to": "2099-02-15"
          }
         ]
        },
@@ -1219,14 +1223,14 @@
           "provenance": "inferred",
           "sources": [{"title":"sources/docs/refund-policy.md"}],
           "effective_from": "2026-10-01",
-          "effective_to": "2027-02-15"
+          "effective_to": "2099-02-15"
          },
          {
           "category": "decision",
           "text": "Refunds are entries",
           "provenance": "inferred",
           "effective_from": "2026-10-01",
-          "effective_to": "2027-02-15"
+          "effective_to": "2099-02-15"
          }
         ],
         "verbosity": "detailed"
@@ -1241,7 +1245,11 @@
        }
       }
      ],
-     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]}
+     "expect": {
+      "exit": 0,
+      "stderr": ["exograph: serving {S}/work/r as reader",""],
+      "opened": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}"
+     }
     },
     {
      "stdio": ["--root","r","--as","agent:juno"],
@@ -1284,7 +1292,7 @@
           "text": "The limit is set in code://example.test/acme/ledger/src/lib.rs#MAX_CENTS@e36744bc59d6568198065664ecba391524eb0cc4",
           "provenance": "inferred",
           "unsourced": "owner fiat, chat",
-          "effective_from": "2027-01-01",
+          "effective_from": "2099-01-01",
           "effective_to": "2026-01-01"
          }
         ],
@@ -1709,7 +1717,7 @@
           "text": "Refunds are entries",
           "provenance": "stated",
           "sources": [{"title":"sources/docs/refund-policy.md","at":"2026-10-30"}],
-          "effective_from": "2027-01-01"
+          "effective_from": "2099-01-01"
          },
          {
           "category": "endorsed",
@@ -1769,7 +1777,7 @@
           "text": "Quotes round half a cent up",
           "provenance": "stated",
           "sources": [{"title":"Ledger design review 2026-10-30","at":"m2"}],
-          "effective_from": "2027-01-01"
+          "effective_from": "2099-01-01"
          }
         ],
         "relations": [{"type":"depends_on","target":"sources/meetings/ledger-design-2026-10-30.md"}]
@@ -1784,7 +1792,11 @@
        }
       }
      ],
-     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]}
+     "expect": {
+      "exit": 0,
+      "stderr": ["exograph: serving {S}/work/r as reader",""],
+      "opened": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}"
+     }
     },
     {
      "stdio": ["--root","r"],
@@ -1800,7 +1812,7 @@
           "text": "Entries are never edited [[Ledger#^3aab0d578b83]]",
           "provenance": "stated",
           "sources": [{"title":"sources/docs/refund-policy.md","at":"line 4"}],
-          "effective_from": "2027-01-01"
+          "effective_from": "2099-01-01"
          }
         ],
         "relations": [{"type":"Bad Type","target":"projects/ledger-migration.md"}],
@@ -1826,8 +1838,8 @@
           "text": "The café rate is flat ☕",
           "provenance": "hunch",
           "date": "2026-10-30",
-          "effective_from": "2027-01-01",
-          "effective_to": "2027-02-15"
+          "effective_from": "2099-01-01",
+          "effective_to": "2099-02-15"
          },
          {
           "category": "rule",
@@ -1889,7 +1901,7 @@
           "sources": [{"title":"sources/docs/refund-policy.md","at":"m2"}],
           "date": "2026-10-30",
           "effective_from": "soon",
-          "effective_to": "2027-02-15"
+          "effective_to": "2099-02-15"
          }
         ]
        },
@@ -2052,7 +2064,7 @@
           "text": "Refunds are entries",
           "provenance": "stated",
           "sources": [{"title":"Ledger design review 2026-10-30","at":"m2"}],
-          "effective_from": "2027-01-01"
+          "effective_from": "2099-01-01"
          },
          {
           "category": "endorsed",
@@ -2149,8 +2161,8 @@
           "text": "Has a tag #stated",
           "provenance": "inferred",
           "sources": [{"title":"Ledger design review 2026-10-30"}],
-          "effective_from": "2027-01-01",
-          "effective_to": "2027-02-15"
+          "effective_from": "2099-01-01",
+          "effective_to": "2099-02-15"
          }
         ],
         "verbosity": "detailed"
@@ -2181,8 +2193,8 @@
           "provenance": "stated",
           "sources": [{"title":"Ledger design review 2026-10-30","at":"2026-10-30"}],
           "date": "2026-10-30",
-          "effective_from": "2027-01-01",
-          "effective_to": "2027-02-15"
+          "effective_from": "2099-01-01",
+          "effective_to": "2099-02-15"
          }
         ],
         "verbosity": "detailed"
@@ -2301,11 +2313,17 @@
        }
       }
      ],
-     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]}
+     "expect": {
+      "exit": 0,
+      "stderr": ["exograph: serving {S}/work/r as reader",""],
+      "opened": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}"
+     }
     },
     {
      "files": "work/r/vaults",
      "expect": {
+      "agent/": "",
+      "agent/juno/": "",
       "agent/juno/plan.md": [
        "---",
        "title: Plan",
@@ -2316,7 +2334,9 @@
        "- [fact] Juno watches the build and says petrichor when it breaks #stated (by:juno 2026-11-22) (unsourced - owner fiat, setup) (2026-11-22)",
        ""
       ],
+      "agent/orphan/": "",
       "agent/orphan/sealed.md": ["# Sealed","","- [fact] Nobody reads this wolfram line #stated (2026-11-01)",""],
+      "org/": "",
       "org/handbook.md": [
        "---",
        "title: Handbook",
@@ -2330,6 +2350,10 @@
        "- owned_by [[Priya Nair]]",
        ""
       ],
+      "person/": "",
+      "person/alex/": "",
+      "person/alex/.exograph/ (private)": "",
+      "person/alex/.exograph/authors/ (private)": "",
       "person/alex/.exograph/authors/4d94c45d.md (private)": [
        "---",
        "type: author",
@@ -2345,6 +2369,7 @@
        "---",
        ""
       ],
+      "person/alex/.exograph/writes/ (private)": "",
       "person/alex/.exograph/writes/{month}/{session1}.jsonl (private)": [
        "{\"v\":1,\"id\":\"{session1}.2\",\"order\":1,\"time\":\"{now}\",\"session\":\"{session1}\",\"author\":\"4d94c45d\",\"vault\":\"person/alex\",\"note\":\"projects/n377.md\",\"before\":null,\"after\":\"sha256:{hash of person/alex/projects/n377.md}\",\"lines\":[\"- [supersedes] The café rate is flat ☕ [[Ledger#^3aab0d578b83]] #stated (by:alex-assistant@4d94c45d {today}) (unsourced - owner fiat, owner fiat, chat) ({today})\",\"- [rule] Entries are never edited #hunch (by:alex-assistant@4d94c45d {today}) (unsourced - owner fiat, owner fiat, chat) ({today})\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[],\"tools\":{\"note_append\":1}}}",
        ""
@@ -2360,6 +2385,7 @@
        "- [todo] Ask Priya about [[Month end]] (by:alex 2026-11-20)",
        ""
       ],
+      "person/alex/projects/ (private)": "",
       "person/alex/projects/n377.md (private)": [
        "---",
        "title: Note 377",
@@ -2376,6 +2402,9 @@
        "- [rule] Entries are never edited #hunch (by:alex-assistant@4d94c45d {today}) (unsourced - owner fiat, owner fiat, chat) ({today})",
        ""
       ],
+      "person/priya/": "",
+      "person/priya/.exograph/ (private)": "",
+      "person/priya/.exograph/authors/ (private)": "",
       "person/priya/.exograph/authors/6ee340f8.md (private)": [
        "---",
        "type: author",
@@ -2406,6 +2435,7 @@
        "---",
        ""
       ],
+      "person/priya/.exograph/writes/ (private)": "",
       "person/priya/.exograph/writes/{month}/{session2}.jsonl (private)": [
        "{\"v\":1,\"id\":\"{session2}.2\",\"order\":1,\"time\":\"{now}\",\"session\":\"{session2}\",\"author\":\"782e9df9\",\"vault\":\"person/priya\",\"note\":\"projects/n140.md\",\"before\":null,\"after\":\"sha256:{hash of person/priya/projects/n140.md}\",\"lines\":[\"- [endorsed] The café rate is flat ☕ [[Ledger#^3aab0d578b83]] #stated (by:priya@782e9df9 {today}) (unsourced - owner fiat, owner fiat, chat) ({today})\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[],\"tools\":{\"note_append\":1}}}",
        "{\"v\":1,\"id\":\"{session2}.3\",\"order\":2,\"time\":\"{now}\",\"session\":\"{session2}\",\"author\":\"6ee340f8\",\"vault\":\"person/priya\",\"note\":\"projects/n906.md\",\"before\":null,\"after\":\"sha256:{hash of person/priya/projects/n906.md}\",\"lines\":[\"- refines [[Month end]]\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[],\"tools\":{\"note_append\":2}}}",
@@ -2413,6 +2443,7 @@
        ""
       ],
       "person/priya/notes.md": ["# Notes","","- [fact] Priya keeps a private word, tamarind #stated (2026-11-21)",""],
+      "person/priya/projects/ (private)": "",
       "person/priya/projects/n140.md (private)": [
        "---",
        "title: Note 140",
@@ -2458,6 +2489,9 @@
        "- refines [[Month end]]",
        ""
       ],
+      "team/": "",
+      "team/finance/": "",
+      "team/finance/decisions/": "",
       "team/finance/decisions/month-end.md": [
        "---",
        "title: Month end",
@@ -2473,6 +2507,9 @@
        "- [secret] The auditors' word is marigold #stated (by:sam 2026-11-10) (unsourced - owner fiat, finance sync) (2026-11-10)",
        ""
       ],
+      "team/platform/": "",
+      "team/platform/.exograph/": "",
+      "team/platform/.exograph/authors/": "",
       "team/platform/.exograph/authors/21087dc5.md": [
        "---",
        "type: author",
@@ -2608,6 +2645,7 @@
        "---",
        ""
       ],
+      "team/platform/.exograph/writes/": "",
       "team/platform/.exograph/writes/2026-09/a1a1a1a1a1a1.jsonl": [
        "{\"v\":1,\"id\":\"a1a1a1a1a1a1.1\",\"order\":1,\"time\":\"2026-09-15T09:30:00Z\",\"session\":\"a1a1a1a1a1a1\",\"author\":\"5d4553b9\",\"vault\":\"person/alex\",\"note\":\"decisions/refund-window.md\",\"before\":null,\"after\":\"sha256:80a0d30168661095fabc3d4925bc3062baaa7d101d82705391125af54fc3496a\",\"lines\":[\"- [decision] @effective:2026-09-14 The refund window is 30 days #stated (by:claude-code@5d4553b9 2026-09-15) src:[[Payments sync 2026-09-14]] @m1 (2026-09-14)\",\"- [rule] A refund request older than the window is declined automatically, in code://example.test/acme/payments/src/refund.rs#RefundService.check_window@3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d #inferred (by:claude-code@5d4553b9 2026-09-15) src:[[Refund policy handbook]] p.7 (2026-09-15)\",\"- applies_to [[Payments Platform]]\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[{\"path\":\"sources/meetings/payments-sync-2026-09-14.md\",\"checksum\":\"sha256:a7eaa93f1ddca5b6e8aa598ea9d59d94dbcf3e18526199ee0990f587e21939b1\"},{\"path\":\"sources/docs/refund-policy.md\",\"checksum\":\"sha256:982cff79a63c9d0f0543f9b3e3cc3cf5a4f455700523a27eeb0d425e2b9ebe60\"}],\"tools\":{\"read\":2,\"search\":2}}}",
        ""
@@ -2623,14 +2661,14 @@
       ],
       "team/platform/.exograph/writes/2026-11/c3c3c3c3c3c3.jsonl": [
        "{\"v\":1,\"id\":\"c3c3c3c3c3c3.1\",\"order\":3,\"time\":\"2026-11-29T08:10:00Z\",\"session\":\"c3c3c3c3c3c3\",\"author\":\"d27ebabf\",\"vault\":\"person/alex\",\"note\":\"projects/q1-plan.md\",\"before\":null,\"after\":\"sha256:acac75c32d47fa06875dc170f13e2b830c0f28e39cb12602f02f0089f0ec16b3\",\"lines\":[\"- [plan] Finish the migration in [[Ledger Migration]] before the refund window changes #inferred (by:claude-code@d27ebabf 2026-11-29) src:[[Pricing review 2026-11-28]] @m4 (2026-11-28)\",\"- follows [[Ledger Migration]]\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[{\"path\":\"projects/ledger-migration.md\",\"checksum\":\"sha256:dde3680f1639bec1578b39b835c225239e1eb818ba8db03b4d11e0ebc77808a0\"}],\"tools\":{\"read\":1,\"search\":4}}}",
-       "{\"v\":1,\"id\":\"c3c3c3c3c3c3.2\",\"order\":4,\"time\":\"2026-11-29T08:15:00Z\",\"session\":\"c3c3c3c3c3c3\",\"author\":\"d27ebabf\",\"vault\":\"person/alex\",\"note\":\"decisions/refund-window.md\",\"before\":\"sha256:80a0d30168661095fabc3d4925bc3062baaa7d101d82705391125af54fc3496a\",\"after\":\"sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8\",\"lines\":[\"- [supersedes] @effective:2027-01-01 The window becomes 45 days, replacing [[Refund window#^d7e2abc9b87a]] #stated (by:claude-code@d27ebabf 2026-11-29) src:[[Pricing review 2026-11-28]] @m4 (2026-11-28)\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[{\"path\":\"projects/ledger-migration.md\",\"checksum\":\"sha256:dde3680f1639bec1578b39b835c225239e1eb818ba8db03b4d11e0ebc77808a0\"},{\"path\":\"decisions/refund-window.md\",\"checksum\":\"sha256:80a0d30168661095fabc3d4925bc3062baaa7d101d82705391125af54fc3496a\"}],\"tools\":{\"read\":2,\"search\":4}}}",
+       "{\"v\":1,\"id\":\"c3c3c3c3c3c3.2\",\"order\":4,\"time\":\"2026-11-29T08:15:00Z\",\"session\":\"c3c3c3c3c3c3\",\"author\":\"d27ebabf\",\"vault\":\"person/alex\",\"note\":\"decisions/refund-window.md\",\"before\":\"sha256:80a0d30168661095fabc3d4925bc3062baaa7d101d82705391125af54fc3496a\",\"after\":\"sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371\",\"lines\":[\"- [supersedes] @effective:2099-01-01 The window becomes 45 days, replacing [[Refund window#^d7e2abc9b87a]] #stated (by:claude-code@d27ebabf 2026-11-29) src:[[Pricing review 2026-11-28]] @m4 (2026-11-28)\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[{\"path\":\"projects/ledger-migration.md\",\"checksum\":\"sha256:dde3680f1639bec1578b39b835c225239e1eb818ba8db03b4d11e0ebc77808a0\"},{\"path\":\"decisions/refund-window.md\",\"checksum\":\"sha256:80a0d30168661095fabc3d4925bc3062baaa7d101d82705391125af54fc3496a\"}],\"tools\":{\"read\":2,\"search\":4}}}",
        ""
       ],
-      "team/platform/.exograph/writes/{month}/d4d4d4d4d4d4.jsonl": [
-       "{\"v\":1,\"id\":\"d4d4d4d4d4d4.1\",\"order\":5,\"time\":\"2026-12-02T17:05:00Z\",\"session\":\"d4d4d4d4d4d4\",\"author\":\"21087dc5\",\"vault\":\"person/alex\",\"note\":\"reviews/2026-12-review.md\",\"before\":null,\"after\":\"sha256:1afa74ba7941247e2d029ebaf616cf248e8089f10c659c708ca0893f0a25f24a\",\"lines\":[\"- [endorsed] Checked against the refund handler [[Refund window#^3db758c219f4]] #stated (by:alex@21087dc5 2026-12-02) (unsourced - owner fiat, review 2026-12-02) (2026-12-02)\",\"- [contradiction] Bank transfers are not dual-written, so [[Ledger Migration#^caad44fd638d]] holds for cards only #stated (by:alex@21087dc5 2026-12-02) src:[[Ledger thread 2026-10-02]] @m2 (2026-12-02)\",\"- [endorsed] The order of work in [[projects/q1-plan.md#^26d1f3b6c03b]] is right #stated (by:alex@21087dc5 2026-12-02) (unsourced - owner fiat, review 2026-12-02) (2026-12-02)\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[{\"path\":\"decisions/refund-window.md\",\"checksum\":\"sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8\"},{\"path\":\"projects/ledger-migration.md\",\"checksum\":\"sha256:dde3680f1639bec1578b39b835c225239e1eb818ba8db03b4d11e0ebc77808a0\"},{\"path\":\"projects/q1-plan.md\",\"checksum\":\"sha256:acac75c32d47fa06875dc170f13e2b830c0f28e39cb12602f02f0089f0ec16b3\"}],\"tools\":{\"read\":3}}}",
+      "team/platform/.exograph/writes/2026-12/d4d4d4d4d4d4.jsonl": [
+       "{\"v\":1,\"id\":\"d4d4d4d4d4d4.1\",\"order\":5,\"time\":\"2026-12-02T17:05:00Z\",\"session\":\"d4d4d4d4d4d4\",\"author\":\"21087dc5\",\"vault\":\"person/alex\",\"note\":\"reviews/2026-12-review.md\",\"before\":null,\"after\":\"sha256:1afa74ba7941247e2d029ebaf616cf248e8089f10c659c708ca0893f0a25f24a\",\"lines\":[\"- [endorsed] Checked against the refund handler [[Refund window#^3db758c219f4]] #stated (by:alex@21087dc5 2026-12-02) (unsourced - owner fiat, review 2026-12-02) (2026-12-02)\",\"- [contradiction] Bank transfers are not dual-written, so [[Ledger Migration#^caad44fd638d]] holds for cards only #stated (by:alex@21087dc5 2026-12-02) src:[[Ledger thread 2026-10-02]] @m2 (2026-12-02)\",\"- [endorsed] The order of work in [[projects/q1-plan.md#^26d1f3b6c03b]] is right #stated (by:alex@21087dc5 2026-12-02) (unsourced - owner fiat, review 2026-12-02) (2026-12-02)\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[{\"path\":\"decisions/refund-window.md\",\"checksum\":\"sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371\"},{\"path\":\"projects/ledger-migration.md\",\"checksum\":\"sha256:dde3680f1639bec1578b39b835c225239e1eb818ba8db03b4d11e0ebc77808a0\"},{\"path\":\"projects/q1-plan.md\",\"checksum\":\"sha256:acac75c32d47fa06875dc170f13e2b830c0f28e39cb12602f02f0089f0ec16b3\"}],\"tools\":{\"read\":3}}}",
        ""
       ],
-      "team/platform/.exograph/writes/{month}/e5e5e5e5e5e5.jsonl": [
+      "team/platform/.exograph/writes/2026-12/e5e5e5e5e5e5.jsonl": [
        "{\"after\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"author\":\"d27ebabf\",\"before\":\"sha256:acac75c32d47fa06875dc170f13e2b830c0f28e39cb12602f02f0089f0ec16b3\",\"id\":\"e5e5e5e5e5e5.1\",\"lines\":[\"- [plan] A line that never reached the note #hunch (by:claude-code@00000000 2026-12-03) (unsourced - owner fiat, nowhere) (2026-12-03)\"],\"note\":\"projects/q1-plan.md\",\"served\":{\"code\":[],\"commits\":[],\"notes\":[],\"tools\":{}},\"session\":\"e5e5e5e5e5e5\",\"time\":\"2026-12-03T10:00:00Z\",\"v\":1}",
        ""
       ],
@@ -2648,6 +2686,7 @@
        "{\"v\":1,\"id\":\"{session3}.1\",\"order\":10,\"time\":\"{now}\",\"session\":\"{session3}\",\"author\":\"76dd1a32\",\"vault\":\"team/platform\",\"note\":\"projects/ledger.md\",\"before\":\"sha256:{hash 4 of team/platform/projects/ledger.md}\",\"after\":\"sha256:{hash 5 of team/platform/projects/ledger.md}\",\"lines\":[\"- [decision] Refunds are entries #inferred (by:juno@76dd1a32 {today}) src:[[sources/docs/refund-policy.md]] ({today})\",\"- [decision] Entries are never edited #stated (by:juno@76dd1a32 {today}) (unsourced - owner fiat, owner fiat, chat) ({today})\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[],\"tools\":{}}}",
        ""
       ],
+      "team/platform/decisions/": "",
       "team/platform/decisions/refund-window.md": [
        "---",
        "title: Refund window",
@@ -2662,7 +2701,7 @@
        "",
        "- [decision] @effective:2026-09-14 The refund window is 30 days #stated (by:claude-code@5d4553b9 2026-09-15) src:[[Payments sync 2026-09-14]] @m1 (2026-09-14)",
        "- [rule] A refund request older than the window is declined automatically, in code://example.test/acme/payments/src/refund.rs#RefundService.check_window@3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d #inferred (by:claude-code@5d4553b9 2026-09-15) src:[[Refund policy handbook]] p.7 (2026-09-15)",
-       "- [supersedes] @effective:2027-01-01 The window becomes 45 days, replacing [[Refund window#^d7e2abc9b87a]] #stated (by:claude-code@d27ebabf 2026-11-29) src:[[Pricing review 2026-11-28]] @m4 (2026-11-28)",
+       "- [supersedes] @effective:2099-01-01 The window becomes 45 days, replacing [[Refund window#^d7e2abc9b87a]] #stated (by:claude-code@d27ebabf 2026-11-29) src:[[Pricing review 2026-11-28]] @m4 (2026-11-28)",
        "",
        "## Relations",
        "",
@@ -2708,6 +2747,7 @@
        "- refines [[Ledger]]",
        ""
       ],
+      "team/platform/people/": "",
       "team/platform/people/priya-nair.md": [
        "# Priya Nair",
        "",
@@ -2746,6 +2786,7 @@
        "- works_with [[Priya Nair]]",
        ""
       ],
+      "team/platform/projects/": "",
       "team/platform/projects/ledger-migration.md": [
        "---",
        "title: Ledger Migration",
@@ -2869,6 +2910,7 @@
        "- follows [[Ledger Migration]]",
        ""
       ],
+      "team/platform/reviews/": "",
       "team/platform/reviews/2026-12-review.md": [
        "---",
        "title: Review 2026-12",
@@ -2886,6 +2928,8 @@
        "- [endorsed] The order of work in [[projects/q1-plan.md#^26d1f3b6c03b]] is right #stated (by:alex@21087dc5 2026-12-02) (unsourced - owner fiat, review 2026-12-02) (2026-12-02)",
        ""
       ],
+      "team/platform/sources/": "",
+      "team/platform/sources/chats/": "",
       "team/platform/sources/chats/ledger-thread-2026-10-02.md": [
        "# Ledger thread 2026-10-02",
        "",
@@ -2897,6 +2941,7 @@
        "- depends_on [[Payments Platform]]",
        ""
       ],
+      "team/platform/sources/docs/": "",
       "team/platform/sources/docs/refund-policy.md": [
        "---",
        "title: Refund policy handbook",
@@ -2909,6 +2954,7 @@
        "p.12 Partial refunds are allowed once per order.",
        ""
       ],
+      "team/platform/sources/meetings/": "",
       "team/platform/sources/meetings/ledger-design-2026-10-30.md": [
        "---",
        "title: Ledger design review 2026-10-30",

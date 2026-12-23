@@ -160,6 +160,28 @@
        "stderr": ["exograph: repository example.test/acme/web has not been fetched yet",""]
       }
      }
+    },
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "work/": "",
+      "work/r/": "",
+      "work/r/exograph.toml": [
+       "schema = 2",
+       "organisation = \"larkspur\"",
+       "",
+       "[fetch]",
+       "poll_seconds = 3600",
+       "",
+       "[[repo]]",
+       "url = \"{S}/up/web.git\"",
+       "id  = \"example.test/acme/web\"",
+       "",
+       "[people.dan]",
+       ""
+      ]
+     }
     }
    ]
   },
@@ -267,6 +289,28 @@
        "json": {"error":{"code":"not_indexed","message":"repository example.test/acme/web has not been fetched yet"}},
        "stderr": ["exograph: repository example.test/acme/web has not been fetched yet",""]
       }
+     }
+    },
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "work/": "",
+      "work/r/": "",
+      "work/r/exograph.toml": [
+       "schema = 2",
+       "organisation = \"larkspur\"",
+       "",
+       "[fetch]",
+       "poll_seconds = 3600",
+       "",
+       "[[repo]]",
+       "url = \"file://{S}/up/web.git\"",
+       "id  = \"example.test/acme/web\"",
+       "",
+       "[people.dan]",
+       ""
+      ]
      }
     }
    ]
@@ -381,6 +425,28 @@
        "stderr": ["exograph: repository example.test/acme/web has not been fetched yet",""]
       }
      }
+    },
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "work/": "",
+      "work/r/": "",
+      "work/r/exograph.toml": [
+       "schema = 2",
+       "organisation = \"larkspur\"",
+       "",
+       "[fetch]",
+       "poll_seconds = 3600",
+       "",
+       "[[repo]]",
+       "url = \"ssh://git@host.example.test{S}/up/web.git\"",
+       "id  = \"example.test/acme/web\"",
+       "",
+       "[people.dan]",
+       ""
+      ]
+     }
     }
    ]
   },
@@ -493,6 +559,28 @@
        "json": {"error":{"code":"not_indexed","message":"repository example.test/acme/web has not been fetched yet"}},
        "stderr": ["exograph: repository example.test/acme/web has not been fetched yet",""]
       }
+     }
+    },
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "work/": "",
+      "work/r/": "",
+      "work/r/exograph.toml": [
+       "schema = 2",
+       "organisation = \"larkspur\"",
+       "",
+       "[fetch]",
+       "poll_seconds = 3600",
+       "",
+       "[[repo]]",
+       "url = \"git@host.example.test:{S}/up/web.git\"",
+       "id  = \"example.test/acme/web\"",
+       "",
+       "[people.dan]",
+       ""
+      ]
      }
     }
    ]
@@ -785,6 +873,54 @@
        "stderr": ["exograph: repository example.test/acme/web has not been fetched yet",""]
       }
      }
+    },
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "home/.git-credentials (private)": ["http://dan:sesame@{git host, encoded}",""],
+      "home/.gitconfig": ["[credential]","\thelper = store",""],
+      "work/": "",
+      "work/r/": "",
+      "work/r/exograph.toml": [
+       "schema = 2",
+       "organisation = \"larkspur\"",
+       "",
+       "[fetch]",
+       "poll_seconds = 3600",
+       "",
+       "[[repo]]",
+       "url = \"http://{git host}/private/web.git\"",
+       "id  = \"example.test/acme/web\"",
+       "",
+       "[people.dan]",
+       ""
+      ]
+     },
+     "differs": {
+      "why": "exo_tools/1",
+      "rewrite": {
+       "home/": "",
+       "home/.git-credentials": ["http://dan:sesame@{git host}",""],
+       "home/.gitconfig": ["[credential]","\thelper = store",""],
+       "work/": "",
+       "work/r/": "",
+       "work/r/exograph.toml": [
+        "schema = 2",
+        "organisation = \"larkspur\"",
+        "",
+        "[fetch]",
+        "poll_seconds = 3600",
+        "",
+        "[[repo]]",
+        "url = \"http://{git host}/private/web.git\"",
+        "id  = \"example.test/acme/web\"",
+        "",
+        "[people.dan]",
+        ""
+       ]
+      }
+     }
     }
    ]
   },
@@ -854,6 +990,28 @@
         "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
        }
       }
+     }
+    },
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "work/": "",
+      "work/r/": "",
+      "work/r/exograph.toml": [
+       "schema = 2",
+       "organisation = \"larkspur\"",
+       "",
+       "[fetch]",
+       "poll_seconds = 3600",
+       "",
+       "[[repo]]",
+       "url = \"http://{git host}/private/web.git\"",
+       "id  = \"example.test/acme/web\"",
+       "",
+       "[people.dan]",
+       ""
+      ]
      }
     }
    ]
@@ -931,6 +1089,28 @@
        "text": "{\n  \"name\": \"@acme/web\",\n  \"version\": \"1.5.0\",\n",
        "truncated": false
       }
+     }
+    },
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "work/": "",
+      "work/r/": "",
+      "work/r/exograph.toml": [
+       "schema = 2",
+       "organisation = \"larkspur\"",
+       "",
+       "[fetch]",
+       "poll_seconds = 3600",
+       "",
+       "[[repo]]",
+       "url = \"http://dan:sesame@{git host}/private/web.git\"",
+       "id  = \"example.test/acme/web\"",
+       "",
+       "[people.dan]",
+       ""
+      ]
      }
     }
    ]

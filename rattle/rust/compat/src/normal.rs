@@ -3,6 +3,7 @@
 //! today's date. A hash gets a name only when it is the hash of what is on disk, so a
 //! wrong one stays as it is and fails the comparison.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -17,6 +18,8 @@ pub struct Normal {
     started: i64,
     /// Today's date; both dates of a scenario that ran over midnight.
     today: Vec<String>,
+    /// When each credential was first seen revoked, as it was written.
+    revoked: RefCell<BTreeMap<String, String>>,
 }
 
 impl Normal {
@@ -27,6 +30,7 @@ impl Normal {
             counts: BTreeMap::new(),
             started: now(),
             today: Vec::new(),
+            revoked: RefCell::new(BTreeMap::new()),
         };
         normal.know(&sandbox.display().to_string(), "{S}".to_string());
         normal.look_at_the_clock();
@@ -159,13 +163,18 @@ impl Normal {
     }
 
     pub fn text(&self, text: &str) -> String {
-        let mut out = text.to_string();
+        let mut out = lifetimes(text);
         for (raw, name) in &self.known {
             out = out.replace(raw.as_str(), name);
         }
         out = self.times(&out);
         for day in &self.today {
-            out = out.replace(&format!("writes/{}/", &day[..7]), "writes/{month}/");
+            // Only the log of a session of this run: the logs a root came with keep the
+            // month they are under, which may be this one.
+            out = out.replace(
+                &format!("writes/{}/{{session", &day[..7]),
+                "writes/{month}/{session",
+            );
             out = out.replace(day.as_str(), "{today}");
         }
         durations(&waits(&out))
@@ -178,7 +187,7 @@ impl Normal {
         while let Some(at) = rest.find('T') {
             let time = at
                 .checked_sub(10)
-                .and_then(|from| Some((from, time_at(&rest[from..])?)));
+                .and_then(|from| Some((from, time_at(rest.get(from..)?)?)));
             let named = time
                 .and_then(|(from, (unix, length))| Some((from, self.name_of_time(unix)?, length)));
             match named {
@@ -210,6 +219,19 @@ impl Normal {
         }
     }
 
+    /// Whether a credential that was seen revoked now says it was at another time.
+    fn revoked_anew(&self, credential: &Value) -> bool {
+        let (Some(id), Some(when)) = (credential["id"].as_str(), credential["revoked"].as_str())
+        else {
+            return false;
+        };
+        let mut revoked = self.revoked.borrow_mut();
+        revoked
+            .entry(id.to_string())
+            .or_insert_with(|| when.to_string())
+            != when
+    }
+
     /// Every string of `value`, keys too, and the seconds a repository is behind.
     pub fn value(&self, value: &Value) -> Value {
         match value {
@@ -217,11 +239,18 @@ impl Normal {
             Value::Array(items) => Value::Array(items.iter().map(|v| self.value(v)).collect()),
             Value::Object(map) => {
                 let mut entries = Vec::new();
+                let expires = lifetime(value["created"].as_str(), value["expires"].as_str());
                 for (key, item) in map.iter() {
                     let lag = matches!(key, "lag_seconds" | "max_lag_seconds");
                     let item = match item.as_i64() {
                         Some(n) if lag && n > 0 => Value::from("{seconds}"),
                         Some(_) if key == "ms" => Value::from("{ms}"),
+                        _ if key == "expires" && expires.is_some() => {
+                            Value::from(expires.as_deref())
+                        }
+                        _ if key == "revoked" && self.revoked_anew(value) => {
+                            Value::from("{another time than before}")
+                        }
                         _ => self.value(item),
                     };
                     entries.push((self.text(key), item));
@@ -233,7 +262,40 @@ impl Normal {
     }
 }
 
-/// `retry-after` and "try again in N seconds" count down.
+/// `{created+N}`: when a credential expires, by when it was made. Exact, where `{now+N}`
+/// allows for the seconds a run takes.
+fn lifetime(created: Option<&str>, expires: Option<&str>) -> Option<String> {
+    let whole = |text: &str| {
+        time_at(text)
+            .filter(|(_, length)| *length == text.len())
+            .map(|(unix, _)| unix)
+    };
+    let seconds = whole(expires?)? - whole(created?)?;
+    Some(format!("{{created{seconds:+}}}"))
+}
+
+/// The same in lines of JSON, as credentials are kept on disk.
+fn lifetimes(text: &str) -> String {
+    let field = |line: &str, key: &str| {
+        let from = line.find(key)? + key.len();
+        let to = from + line[from..].find('"')?;
+        Some(from..to)
+    };
+    text.split_inclusive('\n')
+        .map(|line| {
+            let created = field(line, "\"created\":\"").map(|at| &line[at]);
+            let Some(at) = field(line, "\"expires\":\"") else {
+                return line.to_string();
+            };
+            match lifetime(created, Some(&line[at.clone()])) {
+                Some(name) => format!("{}{name}{}", &line[..at.start], &line[at.end..]),
+                None => line.to_string(),
+            }
+        })
+        .collect()
+}
+
+/// "try again in N seconds" count down.
 fn waits(text: &str) -> String {
     let Some((before, after)) = text.split_once("again in ") else {
         return text.to_string();
@@ -375,4 +437,60 @@ pub fn count(value: Option<&Value>, default: i64) -> i64 {
         .as_ref()
         .and_then(Number::as_i64)
         .unwrap_or(default)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn normal() -> Normal {
+        Normal::new(Path::new("/nowhere/at/all"))
+    }
+
+    #[test]
+    fn text_with_wide_letters_near_a_time_is_left_alone() {
+        for text in [
+            "\u{e9}123456789T",
+            "T",
+            "\u{e9}T\u{e9}",
+            "exg_\u{e9}",
+            "2026\u{2013}12\u{2013}23T",
+        ] {
+            assert_eq!(normal().text(text), text);
+            normal().learn(text);
+        }
+    }
+
+    #[test]
+    fn only_a_log_of_this_run_loses_its_month() {
+        let mut normal = normal();
+        let month = date_of(now())[..7].to_string();
+        normal.number("0123456789ab", "session");
+        assert_eq!(
+            normal.text(&format!("writes/{month}/0123456789ab.jsonl")),
+            "writes/{month}/{session1}.jsonl"
+        );
+        let old = format!("writes/{month}/d4d4d4d4d4d4.jsonl");
+        assert_eq!(normal.text(&old), old);
+    }
+
+    #[test]
+    fn a_lifetime_is_exact() {
+        let line = "{\"created\":\"2026-11-29T08:10:00Z\",\"expires\":\"2026-11-29T20:09:59Z\"}";
+        assert!(normal().text(line).contains("\"{created+43199}\""));
+        let value = exo_json::parse(line).expect("JSON");
+        assert!(exo_json::to_string(&normal().value(&value)).contains("\"{created+43199}\""));
+    }
+
+    #[test]
+    fn a_credential_revoked_twice_keeps_its_time() {
+        let normal = normal();
+        let seen = |when: &str| {
+            let text = format!("{{\"id\":\"a\",\"revoked\":\"{when}\"}}");
+            exo_json::to_string(&normal.value(&exo_json::parse(&text).expect("JSON")))
+        };
+        let first = seen("2026-11-29T08:10:00Z");
+        assert_eq!(seen("2026-11-29T08:10:00Z"), first);
+        assert!(seen("2026-11-29T08:10:01Z").contains("another time"));
+    }
 }

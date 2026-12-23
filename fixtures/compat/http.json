@@ -32,7 +32,7 @@
       "json": {
        "chain": ["person:sam"],
        "created": "{now}",
-       "expires": "{now+3600}",
+       "expires": "{created+3600}",
        "id": "{credential2}",
        "parent": null,
        "ref": "{credential-ref2}",
@@ -377,7 +377,18 @@
        "expect": {
         "status": "HTTP/1.1 401 Unauthorized",
         "headers": ["content-type: application/json","www-authenticate: Bearer",""],
-        "json": {"error":{"code":"refused","message":"unauthorized"}}
+        "json": {"error":{"code":"refused","message":"unauthorized"}},
+        "earlier": [
+         "HTTP/1.1 401 Unauthorized",
+         "HTTP/1.1 401 Unauthorized",
+         "HTTP/1.1 401 Unauthorized",
+         "HTTP/1.1 401 Unauthorized",
+         "HTTP/1.1 401 Unauthorized",
+         "HTTP/1.1 401 Unauthorized",
+         "HTTP/1.1 401 Unauthorized",
+         "HTTP/1.1 401 Unauthorized",
+         "HTTP/1.1 401 Unauthorized"
+        ]
        }
       },
       {
@@ -548,7 +559,7 @@
       "json": {
        "chain": ["person:sam"],
        "created": "{now}",
-       "expires": "{now+3600}",
+       "expires": "{created+3600}",
        "id": "{credential2}",
        "parent": null,
        "ref": "{credential-ref2}",
@@ -1082,7 +1093,8 @@
           "rejected_authors": 1,
           "skipped": {"oversize":0,"unreadable":0}
          }
-        }
+        },
+        "events": ["0/0","1/0"]
        }
       },
       {
@@ -1117,7 +1129,7 @@
           },
           {
            "loc": {
-            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+            "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
             "note": "decisions/refund-window.md",
             "vault": "team/platform"
            },
@@ -1188,7 +1200,7 @@
           {
            "by": {"actor":"agent:claude-code","kind":"ai"},
            "loc": {
-            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+            "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
             "line_id": "d7e2abc9b87a",
             "lines": [12,12],
             "note": "decisions/refund-window.md",
@@ -1198,8 +1210,8 @@
            "score": 0.4824,
            "superseded_by": [
             {
-             "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
-             "line_id": "b47920c7d402",
+             "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
+             "line_id": "948c891b30b9",
              "lines": [14,14],
              "note": "decisions/refund-window.md",
              "vault": "team/platform"
@@ -1209,7 +1221,7 @@
           {
            "by": {"actor":"agent:claude-code","kind":"ai"},
            "loc": {
-            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+            "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
             "line_id": "3db758c219f4",
             "lines": [13,13],
             "note": "decisions/refund-window.md",
@@ -1221,8 +1233,8 @@
           {
            "by": {"actor":"agent:claude-code","kind":"ai"},
            "loc": {
-            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
-            "line_id": "b47920c7d402",
+            "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
+            "line_id": "948c891b30b9",
             "lines": [14,14],
             "note": "decisions/refund-window.md",
             "vault": "team/platform"
@@ -1325,7 +1337,8 @@
          "more": true,
          "unindexed": {"repos":["example.test/acme/unfetched"]},
          "vaults": ["agent/alex-assistant","agent/juno","org","person/alex","team/platform"]
-        }
+        },
+        "events": ["0/1","1/1"]
        }
       },
       {
@@ -1373,7 +1386,8 @@
          "text": "use crate::entry::{Entry, EntryError};\n\n/// Gives money back: the entry with its sign turned.\npub fn refund(entry: &Entry) -> Result<Entry, EntryError> {\n    entry.check()?;\n    Ok(Entry { day: entry.day, cents: -entry.cents, memo: format!(\"Refund of {}\", entry.memo) })\n}\n",
          "truncated": false,
          "vaults": ["agent/alex-assistant","agent/juno","org","person/alex","team/platform"]
-        }
+        },
+        "events": ["0/2","1/2"]
        }
       },
       {
@@ -1428,7 +1442,8 @@
          ],
          "exhaustive": false,
          "more": false
-        }
+        },
+        "events": ["0/3","1/3"]
        }
       },
       {
@@ -1631,7 +1646,8 @@
          ],
          "truncated": false,
          "vaults": ["agent/alex-assistant","agent/juno","org","person/alex","team/platform"]
-        }
+        },
+        "events": ["0/4","1/4"]
        }
       },
       {
@@ -1653,7 +1669,8 @@
           }
          ],
          "more": false
-        }
+        },
+        "events": ["0/5","1/5"]
        }
       },
       {
@@ -1710,7 +1727,7 @@
            "kind": "relation",
            "name": "mentions",
            "to": {
-            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+            "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
             "note": "decisions/refund-window.md",
             "vault": "team/platform"
            }
@@ -2063,7 +2080,8 @@
          ],
          "more": false,
          "vaults": ["agent/alex-assistant","agent/juno","org","person/alex","team/platform"]
-        }
+        },
+        "events": ["0/6","1/6"]
        }
       },
       {
@@ -2133,7 +2151,7 @@
           ],
           "notes": [
            {
-            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+            "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
             "path": "decisions/refund-window.md",
             "vault": "team/platform"
            },
@@ -2187,7 +2205,8 @@
           {"line":13,"line_id":"{line id of person/alex/projects/fees.md:13}"},
           {"line":17,"line_id":"003a7ed54b0d"}
          ]
-        }
+        },
+        "events": ["0/7","1/7"]
        }
       },
       {
@@ -2276,7 +2295,8 @@
          "text": "---\ntitle: Fees\ntype: project\nderived: true\nauthor: alex-assistant\ncreated: {today}\n---\n# Fees\n\n## Observations\n\n- [fact] A refund is built in code://example.test/acme/ledger/src/refund.rs#refund@e36744bc59d6568198065664ecba391524eb0cc4 #inferred (by:alex-assistant@16f9c9c2 {today}) ({today})\n- [rule] A refund costs 25 cents #stated (by:alex-assistant@16f9c9c2 {today}) (unsourced - owner fiat, owner fiat, chat) (2026-11-30)\n\n## Relations\n\n- depends_on [[Ledger]]\n",
          "truncated": false,
          "vaults": ["agent/alex-assistant","agent/juno","org","person/alex","team/platform"]
-        }
+        },
+        "events": ["0/8","1/8"]
        },
        "differs": {
         "why": "exo_tools/3",
@@ -2364,7 +2384,8 @@
           "text": "---\ntitle: Fees\ntype: project\nderived: true\nauthor: alex-assistant\ncreated: {today}\n---\n# Fees\n\n## Observations\n\n- [fact] A refund is built in code://example.test/acme/ledger/src/refund.rs#refund@e36744bc59d6568198065664ecba391524eb0cc4 #inferred (by:alex-assistant@16f9c9c2 {today}) ({today})\n- [rule] A refund costs 25 cents #stated (by:alex-assistant@16f9c9c2 {today}) (unsourced - owner fiat, owner fiat, chat) (2026-11-30)\n\n## Relations\n\n- depends_on [[Ledger]]\n",
           "truncated": false,
           "vaults": ["agent/alex-assistant","agent/juno","org","person/alex","team/platform"]
-         }
+         },
+         "events": ["0/8","1/8"]
         }
        }
       },
@@ -2402,7 +2423,8 @@
          "vault": "person/alex",
          "write_id": "{session1}.2",
          "written": [{"line":14,"line_id":"{line id of person/alex/projects/fees.md:14}"}]
-        }
+        },
+        "events": ["0/9","1/9"]
        }
       }
      ],
@@ -2411,6 +2433,8 @@
     {
      "files": "work/r/vaults/person/alex",
      "expect": {
+      ".exograph/ (private)": "",
+      ".exograph/authors/ (private)": "",
       ".exograph/authors/16f9c9c2.md (private)": [
        "---",
        "type: author",
@@ -2443,9 +2467,10 @@
        "---",
        ""
       ],
+      ".exograph/writes/ (private)": "",
       ".exograph/writes/{month}/{session1}.jsonl (private)": [
-       "{\"v\":1,\"id\":\"{session1}.1\",\"order\":1,\"time\":\"{now}\",\"session\":\"{session1}\",\"author\":\"16f9c9c2\",\"credential\":\"{credential-ref1}\",\"vault\":\"person/alex\",\"note\":\"projects/fees.md\",\"before\":null,\"after\":\"sha256:{hash of person/alex/projects/fees.md}\",\"lines\":[\"- [fact] A refund is built in code://example.test/acme/ledger/src/refund.rs#refund@e36744bc59d6568198065664ecba391524eb0cc4 #inferred (by:alex-assistant@16f9c9c2 {today}) ({today})\",\"- [rule] A refund costs 25 cents #stated (by:alex-assistant@16f9c9c2 {today}) (unsourced - owner fiat, owner fiat, chat) (2026-11-30)\",\"- depends_on [[Ledger]]\"],\"served\":{\"code\":[\"code://example.test/acme/ledger/src/lib.rs#refund@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/refund.rs#refund@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/tests/balance.rs#a_refund_brings_the_balance_back@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/refund.rs@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/quote.rs#Quote.entry@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/quote.rs#Quote.total@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/quote.rs#total@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/Cargo.toml@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/proto/ledger.proto#L10@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/proto/ledger.proto#L9@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/server.rs#balance@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/server.rs#create_entry@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/server.rs#health@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/server.rs#list_entries@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/tools/monthly_report.py#main@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/tools/requirements.txt@e36744bc59d6568198065664ecba391524eb0cc4\"],\"commits\":[\"code://example.test/acme/ledger@3bea39860b06f80c1c47f5379a34e3d262fe867e\",\"code://example.test/acme/ledger@aee4d5421286ebc99fb148d9f3f02213c6a5a794\"],\"notes\":[{\"vault\":\"team/platform\",\"path\":\"decisions/refund-window.md\",\"checksum\":\"sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8\"},{\"vault\":\"team/platform\",\"path\":\"projects/ledger-migration.md\",\"checksum\":\"sha256:dde3680f1639bec1578b39b835c225239e1eb818ba8db03b4d11e0ebc77808a0\"},{\"vault\":\"team/platform\",\"path\":\"projects/ledger.md\",\"checksum\":\"sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc\"},{\"vault\":\"team/platform\",\"path\":\"projects/payments-platform.md\",\"checksum\":\"sha256:9f91ef6faa2bc71f977f8628428d6287f076ff862d06aae25d822828378bb75b\"},{\"vault\":\"team/platform\",\"path\":\"sources/docs/refund-policy.md\",\"checksum\":\"sha256:982cff79a63c9d0f0543f9b3e3cc3cf5a4f455700523a27eeb0d425e2b9ebe60\"},{\"vault\":\"team/platform\",\"path\":\"sources/meetings/payments-sync-2026-09-14.md\",\"checksum\":\"sha256:a7eaa93f1ddca5b6e8aa598ea9d59d94dbcf3e18526199ee0990f587e21939b1\"},{\"vault\":\"team/platform\",\"path\":\"decisions/rounding.md\",\"checksum\":\"sha256:bf03e21ff9a89eda110a0e8d2b93e76732027587714038c60dfa9558fdd82d3a\"},{\"vault\":\"team/platform\",\"path\":\"sources/meetings/ledger-design-2026-10-30.md\",\"checksum\":\"sha256:de026a284c28bc3f22d8ac9b4f74fbd8c80862a6c1262ca5d4dc36a3dda1bf15\"}],\"tools\":{\"history\":1,\"links\":1,\"map\":1,\"read\":1,\"search\":1,\"status\":1,\"symbol\":1}}}",
-       "{\"v\":1,\"id\":\"{session1}.2\",\"order\":2,\"time\":\"{now}\",\"session\":\"{session1}\",\"author\":\"45297e3a\",\"credential\":\"{credential-ref1}\",\"vault\":\"person/alex\",\"note\":\"projects/fees.md\",\"before\":\"sha256:{hash of person/alex/projects/fees.md}\",\"after\":\"sha256:{hash 2 of person/alex/projects/fees.md}\",\"lines\":[\"- [supersedes] A refund costs 30 cents [[Fees#^{line id of person/alex/projects/fees.md:13}]] #stated (by:alex-assistant@45297e3a {today}) (unsourced - owner fiat, owner fiat, chat) (2026-12-01)\"],\"served\":{\"code\":[\"code://example.test/acme/ledger/src/lib.rs#refund@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/refund.rs#refund@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/tests/balance.rs#a_refund_brings_the_balance_back@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/refund.rs@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/quote.rs#Quote.entry@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/quote.rs#Quote.total@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/quote.rs#total@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/Cargo.toml@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/proto/ledger.proto#L10@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/proto/ledger.proto#L9@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/server.rs#balance@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/server.rs#create_entry@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/server.rs#health@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/server.rs#list_entries@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/tools/monthly_report.py#main@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/tools/requirements.txt@e36744bc59d6568198065664ecba391524eb0cc4\"],\"commits\":[\"code://example.test/acme/ledger@3bea39860b06f80c1c47f5379a34e3d262fe867e\",\"code://example.test/acme/ledger@aee4d5421286ebc99fb148d9f3f02213c6a5a794\"],\"notes\":[{\"vault\":\"team/platform\",\"path\":\"decisions/refund-window.md\",\"checksum\":\"sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8\"},{\"vault\":\"team/platform\",\"path\":\"projects/ledger-migration.md\",\"checksum\":\"sha256:dde3680f1639bec1578b39b835c225239e1eb818ba8db03b4d11e0ebc77808a0\"},{\"vault\":\"team/platform\",\"path\":\"projects/ledger.md\",\"checksum\":\"sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc\"},{\"vault\":\"team/platform\",\"path\":\"projects/payments-platform.md\",\"checksum\":\"sha256:9f91ef6faa2bc71f977f8628428d6287f076ff862d06aae25d822828378bb75b\"},{\"vault\":\"team/platform\",\"path\":\"sources/docs/refund-policy.md\",\"checksum\":\"sha256:982cff79a63c9d0f0543f9b3e3cc3cf5a4f455700523a27eeb0d425e2b9ebe60\"},{\"vault\":\"team/platform\",\"path\":\"sources/meetings/payments-sync-2026-09-14.md\",\"checksum\":\"sha256:a7eaa93f1ddca5b6e8aa598ea9d59d94dbcf3e18526199ee0990f587e21939b1\"},{\"vault\":\"team/platform\",\"path\":\"decisions/rounding.md\",\"checksum\":\"sha256:bf03e21ff9a89eda110a0e8d2b93e76732027587714038c60dfa9558fdd82d3a\"},{\"vault\":\"team/platform\",\"path\":\"sources/meetings/ledger-design-2026-10-30.md\",\"checksum\":\"sha256:de026a284c28bc3f22d8ac9b4f74fbd8c80862a6c1262ca5d4dc36a3dda1bf15\"},{\"vault\":\"person/alex\",\"path\":\"projects/fees.md\",\"checksum\":\"sha256:{hash of person/alex/projects/fees.md}\"}],\"tools\":{\"history\":1,\"links\":1,\"map\":1,\"note_append\":1,\"read\":2,\"search\":1,\"status\":1,\"symbol\":1}}}",
+       "{\"v\":1,\"id\":\"{session1}.1\",\"order\":1,\"time\":\"{now}\",\"session\":\"{session1}\",\"author\":\"16f9c9c2\",\"credential\":\"{credential-ref1}\",\"vault\":\"person/alex\",\"note\":\"projects/fees.md\",\"before\":null,\"after\":\"sha256:{hash of person/alex/projects/fees.md}\",\"lines\":[\"- [fact] A refund is built in code://example.test/acme/ledger/src/refund.rs#refund@e36744bc59d6568198065664ecba391524eb0cc4 #inferred (by:alex-assistant@16f9c9c2 {today}) ({today})\",\"- [rule] A refund costs 25 cents #stated (by:alex-assistant@16f9c9c2 {today}) (unsourced - owner fiat, owner fiat, chat) (2026-11-30)\",\"- depends_on [[Ledger]]\"],\"served\":{\"code\":[\"code://example.test/acme/ledger/src/lib.rs#refund@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/refund.rs#refund@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/tests/balance.rs#a_refund_brings_the_balance_back@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/refund.rs@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/quote.rs#Quote.entry@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/quote.rs#Quote.total@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/quote.rs#total@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/Cargo.toml@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/proto/ledger.proto#L10@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/proto/ledger.proto#L9@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/server.rs#balance@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/server.rs#create_entry@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/server.rs#health@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/server.rs#list_entries@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/tools/monthly_report.py#main@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/tools/requirements.txt@e36744bc59d6568198065664ecba391524eb0cc4\"],\"commits\":[\"code://example.test/acme/ledger@3bea39860b06f80c1c47f5379a34e3d262fe867e\",\"code://example.test/acme/ledger@aee4d5421286ebc99fb148d9f3f02213c6a5a794\"],\"notes\":[{\"vault\":\"team/platform\",\"path\":\"decisions/refund-window.md\",\"checksum\":\"sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371\"},{\"vault\":\"team/platform\",\"path\":\"projects/ledger-migration.md\",\"checksum\":\"sha256:dde3680f1639bec1578b39b835c225239e1eb818ba8db03b4d11e0ebc77808a0\"},{\"vault\":\"team/platform\",\"path\":\"projects/ledger.md\",\"checksum\":\"sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc\"},{\"vault\":\"team/platform\",\"path\":\"projects/payments-platform.md\",\"checksum\":\"sha256:9f91ef6faa2bc71f977f8628428d6287f076ff862d06aae25d822828378bb75b\"},{\"vault\":\"team/platform\",\"path\":\"sources/docs/refund-policy.md\",\"checksum\":\"sha256:982cff79a63c9d0f0543f9b3e3cc3cf5a4f455700523a27eeb0d425e2b9ebe60\"},{\"vault\":\"team/platform\",\"path\":\"sources/meetings/payments-sync-2026-09-14.md\",\"checksum\":\"sha256:a7eaa93f1ddca5b6e8aa598ea9d59d94dbcf3e18526199ee0990f587e21939b1\"},{\"vault\":\"team/platform\",\"path\":\"decisions/rounding.md\",\"checksum\":\"sha256:bf03e21ff9a89eda110a0e8d2b93e76732027587714038c60dfa9558fdd82d3a\"},{\"vault\":\"team/platform\",\"path\":\"sources/meetings/ledger-design-2026-10-30.md\",\"checksum\":\"sha256:de026a284c28bc3f22d8ac9b4f74fbd8c80862a6c1262ca5d4dc36a3dda1bf15\"}],\"tools\":{\"history\":1,\"links\":1,\"map\":1,\"read\":1,\"search\":1,\"status\":1,\"symbol\":1}}}",
+       "{\"v\":1,\"id\":\"{session1}.2\",\"order\":2,\"time\":\"{now}\",\"session\":\"{session1}\",\"author\":\"45297e3a\",\"credential\":\"{credential-ref1}\",\"vault\":\"person/alex\",\"note\":\"projects/fees.md\",\"before\":\"sha256:{hash of person/alex/projects/fees.md}\",\"after\":\"sha256:{hash 2 of person/alex/projects/fees.md}\",\"lines\":[\"- [supersedes] A refund costs 30 cents [[Fees#^{line id of person/alex/projects/fees.md:13}]] #stated (by:alex-assistant@45297e3a {today}) (unsourced - owner fiat, owner fiat, chat) (2026-12-01)\"],\"served\":{\"code\":[\"code://example.test/acme/ledger/src/lib.rs#refund@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/refund.rs#refund@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/tests/balance.rs#a_refund_brings_the_balance_back@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/refund.rs@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/quote.rs#Quote.entry@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/quote.rs#Quote.total@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/quote.rs#total@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/Cargo.toml@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/proto/ledger.proto#L10@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/proto/ledger.proto#L9@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/server.rs#balance@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/server.rs#create_entry@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/server.rs#health@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/server.rs#list_entries@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/tools/monthly_report.py#main@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/tools/requirements.txt@e36744bc59d6568198065664ecba391524eb0cc4\"],\"commits\":[\"code://example.test/acme/ledger@3bea39860b06f80c1c47f5379a34e3d262fe867e\",\"code://example.test/acme/ledger@aee4d5421286ebc99fb148d9f3f02213c6a5a794\"],\"notes\":[{\"vault\":\"team/platform\",\"path\":\"decisions/refund-window.md\",\"checksum\":\"sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371\"},{\"vault\":\"team/platform\",\"path\":\"projects/ledger-migration.md\",\"checksum\":\"sha256:dde3680f1639bec1578b39b835c225239e1eb818ba8db03b4d11e0ebc77808a0\"},{\"vault\":\"team/platform\",\"path\":\"projects/ledger.md\",\"checksum\":\"sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc\"},{\"vault\":\"team/platform\",\"path\":\"projects/payments-platform.md\",\"checksum\":\"sha256:9f91ef6faa2bc71f977f8628428d6287f076ff862d06aae25d822828378bb75b\"},{\"vault\":\"team/platform\",\"path\":\"sources/docs/refund-policy.md\",\"checksum\":\"sha256:982cff79a63c9d0f0543f9b3e3cc3cf5a4f455700523a27eeb0d425e2b9ebe60\"},{\"vault\":\"team/platform\",\"path\":\"sources/meetings/payments-sync-2026-09-14.md\",\"checksum\":\"sha256:a7eaa93f1ddca5b6e8aa598ea9d59d94dbcf3e18526199ee0990f587e21939b1\"},{\"vault\":\"team/platform\",\"path\":\"decisions/rounding.md\",\"checksum\":\"sha256:bf03e21ff9a89eda110a0e8d2b93e76732027587714038c60dfa9558fdd82d3a\"},{\"vault\":\"team/platform\",\"path\":\"sources/meetings/ledger-design-2026-10-30.md\",\"checksum\":\"sha256:de026a284c28bc3f22d8ac9b4f74fbd8c80862a6c1262ca5d4dc36a3dda1bf15\"},{\"vault\":\"person/alex\",\"path\":\"projects/fees.md\",\"checksum\":\"sha256:{hash of person/alex/projects/fees.md}\"}],\"tools\":{\"history\":1,\"links\":1,\"map\":1,\"note_append\":1,\"read\":2,\"search\":1,\"status\":1,\"symbol\":1}}}",
        ""
       ],
       "journal.md": [
@@ -2459,6 +2484,7 @@
        "- [todo] Ask Priya about [[Month end]] (by:alex 2026-11-20)",
        ""
       ],
+      "projects/ (private)": "",
       "projects/fees.md (private)": [
        "---",
        "title: Fees",
@@ -2583,7 +2609,7 @@
       "json": {
        "chain": ["person:sam"],
        "created": "{now}",
-       "expires": "{now+3600}",
+       "expires": "{created+3600}",
        "id": "{credential1}",
        "parent": null,
        "ref": "{credential-ref1}",
@@ -3002,7 +3028,8 @@
           "rejected_authors": 0,
           "skipped": {"oversize":0,"unreadable":0}
          }
-        }
+        },
+        "events": ["0/0","1/0"]
        },
        "differs": {
         "why": "exo_tools/3",
@@ -3035,7 +3062,8 @@
            "rejected_authors": 1,
            "skipped": {"oversize":0,"unreadable":0}
           }
-         }
+         },
+         "events": ["0/0","1/0"]
         }
        }
       },

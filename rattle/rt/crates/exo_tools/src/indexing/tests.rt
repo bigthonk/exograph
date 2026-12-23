@@ -372,7 +372,8 @@ fn steps(from: usize, to: usize) {
         let files = same_tree(&mut report, &file, what, "index", &roots[n].dir, &roots[t].dir, started);
         assert!(files > 10);
         if step == 10 {
-            // The index was made anew, so report and state both count every content.
+            // The index was made anew: the state counts every content, and below so does
+            // the report.
             let counts = store::read_state(&roots[n].dir, TINY).unwrap().counts;
             assert!(counts.skipped_oversize > 0, "no content is past max_text_bytes");
         }
@@ -402,6 +403,14 @@ fn steps(from: usize, to: usize) {
                 }
             }
             assert!(found, "step {step} does not show {sign}");
+        }
+    }
+    if from <= 10 && 10 < to {
+        for line in report.lines() {
+            if line.starts_with("same step 10,") {
+                assert!(line.contains("\"new_blobs\":"), "step 10 has no report");
+                assert!(!line.contains("\"new_blobs\":0"), "step 10 reports no new content");
+            }
         }
     }
     for f in roots.iter() {

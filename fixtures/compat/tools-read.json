@@ -1152,7 +1152,7 @@
            "category": "decision",
            "date": "2026-09-14",
            "loc": {
-            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+            "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
             "line_id": "d7e2abc9b87a",
             "lines": [12,12],
             "note": "decisions/refund-window.md",
@@ -1163,14 +1163,14 @@
            "sources": [{"at":"m1","resolved":true,"target":"Payments sync 2026-09-14"}],
            "superseded_by": [
             {
-             "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
-             "line_id": "b47920c7d402",
+             "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
+             "line_id": "948c891b30b9",
              "lines": [14,14],
              "note": "decisions/refund-window.md",
              "vault": "team/platform"
             }
            ],
-           "valid": {"from":"2026-09-14","to":"2027-01-01"},
+           "valid": {"from":"2026-09-14","to":"2099-01-01"},
            "write_id": "a1a1a1a1a1a1.1",
            "written": "2026-09-15"
           },
@@ -1199,7 +1199,7 @@
            "category": "rule",
            "date": "2026-09-15",
            "loc": {
-            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+            "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
             "line_id": "3db758c219f4",
             "lines": [13,13],
             "note": "decisions/refund-window.md",
@@ -1230,8 +1230,8 @@
            "category": "supersedes",
            "date": "2026-11-28",
            "loc": {
-            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
-            "line_id": "b47920c7d402",
+            "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
+            "line_id": "948c891b30b9",
             "lines": [14,14],
             "note": "decisions/refund-window.md",
             "vault": "team/platform"
@@ -1239,13 +1239,13 @@
            "pointers": [{"line_id":"d7e2abc9b87a","resolved":true,"target":"Refund window","type":"supersedes"}],
            "provenance": "stated",
            "sources": [{"at":"m4","resolved":true,"target":"Pricing review 2026-11-28"}],
-           "valid": {"from":"2027-01-01"},
+           "valid": {"from":"2099-01-01"},
            "write_id": "c3c3c3c3c3c3.2",
            "written": "2026-11-29"
           }
          ],
          "loc": {
-          "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+          "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
           "note": "decisions/refund-window.md",
           "vault": "team/platform"
          },
@@ -1253,8 +1253,8 @@
           {
            "by": [
             {
-             "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
-             "line_id": "b47920c7d402",
+             "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
+             "line_id": "948c891b30b9",
              "lines": [14,14],
              "note": "decisions/refund-window.md",
              "vault": "team/platform"
@@ -1263,7 +1263,7 @@
            "line": 12
           }
          ],
-         "text": "---\ntitle: Refund window\ntype: decision\nderived: true\nauthor: claude-code\ncreated: 2026-09-15\n---\n# Refund window\n\n## Observations\n\n- [decision] @effective:2026-09-14 The refund window is 30 days #stated (by:claude-code@5d4553b9 2026-09-15) src:[[Payments sync 2026-09-14]] @m1 (2026-09-14)\n- [rule] A refund request older than the window is declined automatically, in code://example.test/acme/payments/src/refund.rs#RefundService.check_window@3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d #inferred (by:claude-code@5d4553b9 2026-09-15) src:[[Refund policy handbook]] p.7 (2026-09-15)\n- [supersedes] @effective:2027-01-01 The window becomes 45 days, replacing [[Refund window#^d7e2abc9b87a]] #stated (by:claude-code@d27ebabf 2026-11-29) src:[[Pricing review 2026-11-28]] @m4 (2026-11-28)\n\n## Relations\n\n- applies_to [[Payments Platform]]\n",
+         "text": "---\ntitle: Refund window\ntype: decision\nderived: true\nauthor: claude-code\ncreated: 2026-09-15\n---\n# Refund window\n\n## Observations\n\n- [decision] @effective:2026-09-14 The refund window is 30 days #stated (by:claude-code@5d4553b9 2026-09-15) src:[[Payments sync 2026-09-14]] @m1 (2026-09-14)\n- [rule] A refund request older than the window is declined automatically, in code://example.test/acme/payments/src/refund.rs#RefundService.check_window@3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d #inferred (by:claude-code@5d4553b9 2026-09-15) src:[[Refund policy handbook]] p.7 (2026-09-15)\n- [supersedes] @effective:2099-01-01 The window becomes 45 days, replacing [[Refund window#^d7e2abc9b87a]] #stated (by:claude-code@d27ebabf 2026-11-29) src:[[Pricing review 2026-11-28]] @m4 (2026-11-28)\n\n## Relations\n\n- applies_to [[Payments Platform]]\n",
          "truncated": false,
          "vaults": ["agent/alex-assistant","agent/juno","org","person/alex","team/platform"]
         }
@@ -2130,7 +2130,11 @@
        }
       }
      ],
-     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]}
+     "expect": {
+      "exit": 0,
+      "stderr": ["exograph: serving {S}/work/r as reader",""],
+      "opened": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}"
+     }
     },
     {
      "stdio": ["--root","r","--as","person:priya"],
@@ -2167,7 +2171,7 @@
           }
          ],
          "loc": {
-          "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+          "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
           "note": "decisions/refund-window.md",
           "vault": "team/platform"
          },
@@ -2175,8 +2179,8 @@
           {
            "by": [
             {
-             "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
-             "line_id": "b47920c7d402",
+             "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
+             "line_id": "948c891b30b9",
              "lines": [14,14],
              "note": "decisions/refund-window.md",
              "vault": "team/platform"
@@ -2185,7 +2189,7 @@
            "line": 12
           }
          ],
-         "text": "---\ntitle: Refund window\ntype: decision\nderived: true\nauthor: claude-code\ncreated: 2026-09-15\n---\n# Refund window\n\n## Observations\n\n- [decision] @effective:2026-09-14 The refund window is 30 days #stated (by:claude-code@5d4553b9 2026-09-15) src:[[Payments sync 2026-09-14]] @m1 (2026-09-14)\n- [rule] A refund request older than the window is declined automatically, in code://example.test/acme/payments/src/refund.rs#RefundService.check_window@3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d #inferred (by:claude-code@5d4553b9 2026-09-15) src:[[Refund policy handbook]] p.7 (2026-09-15)\n- [supersedes] @effective:2027-01-01 The window becomes 45 days, replacing [[Refund window#^d7e2abc9b87a]] #stated (by:claude-code@d27ebabf 2026-11-29) src:[[Pricing review 2026-11-28]] @m4 (2026-11-28)\n\n## Relations\n\n- applies_to [[Payments Platform]]\n",
+         "text": "---\ntitle: Refund window\ntype: decision\nderived: true\nauthor: claude-code\ncreated: 2026-09-15\n---\n# Refund window\n\n## Observations\n\n- [decision] @effective:2026-09-14 The refund window is 30 days #stated (by:claude-code@5d4553b9 2026-09-15) src:[[Payments sync 2026-09-14]] @m1 (2026-09-14)\n- [rule] A refund request older than the window is declined automatically, in code://example.test/acme/payments/src/refund.rs#RefundService.check_window@3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d #inferred (by:claude-code@5d4553b9 2026-09-15) src:[[Refund policy handbook]] p.7 (2026-09-15)\n- [supersedes] @effective:2099-01-01 The window becomes 45 days, replacing [[Refund window#^d7e2abc9b87a]] #stated (by:claude-code@d27ebabf 2026-11-29) src:[[Pricing review 2026-11-28]] @m4 (2026-11-28)\n\n## Relations\n\n- applies_to [[Payments Platform]]\n",
          "truncated": false,
          "vaults": ["agent/auditor","agent/juno","org","person/priya","team/finance","team/platform"]
         }
@@ -3440,7 +3444,7 @@
         "answer": {
          "drift": [],
          "loc": {
-          "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+          "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
           "lines": [4,5],
           "note": "decisions/refund-window.md",
           "vault": "team/platform"
@@ -3552,7 +3556,11 @@
        }
       }
      ],
-     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]}
+     "expect": {
+      "exit": 0,
+      "stderr": ["exograph: serving {S}/work/r as reader",""],
+      "opened": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}"
+     }
     },
     {
      "stdio": ["--root","r","--as","agent:juno"],
@@ -4526,7 +4534,11 @@
        }
       }
      ],
-     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]}
+     "expect": {
+      "exit": 0,
+      "stderr": ["exograph: serving {S}/work/r as reader",""],
+      "opened": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}"
+     }
     },
     {
      "stdio": ["--root","r"],
@@ -5629,7 +5641,11 @@
        }
       }
      ],
-     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]}
+     "expect": {
+      "exit": 0,
+      "stderr": ["exograph: serving {S}/work/r as reader",""],
+      "opened": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}"
+     }
     }
    ]
   }

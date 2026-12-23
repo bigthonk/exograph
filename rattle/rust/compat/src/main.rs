@@ -42,17 +42,27 @@ fn main() -> ExitCode {
         );
         return ExitCode::from(2);
     };
-    if command == "generate" {
-        generate::write_groups();
-        groups = generate::group_names();
-    }
-    if groups.is_empty() {
+    if groups.is_empty() && command != "generate" {
         groups = manifest().into_iter().map(|(name, _)| name).collect();
+    }
+    match command.as_str() {
+        "generate" => {
+            assert!(groups.is_empty(), "generate makes all of its groups");
+            record(&binary, generate::groups());
+        }
+        "record" => {
+            let fixtures = groups
+                .iter()
+                .map(|group| (group.clone(), load(&format!("{group}.json"))))
+                .collect();
+            record(&binary, fixtures);
+        }
+        _ => {}
     }
     let mut wrong = 0;
     for group in &groups {
         match command.as_str() {
-            "record" | "generate" => record(&binary, group),
+            "record" => {}
             "check" => {
                 let program = if original {
                     Program::Original
@@ -88,39 +98,39 @@ fn play_all(binary: &Path, fixture: &Value) -> play::Seen {
     seen
 }
 
-fn record(binary: &Path, group: &str) {
-    let mut fixture = load(&format!("{group}.json"));
-    let seen = play_all(binary, &fixture);
-    let mut changed = 0;
-    for old in expecting(&fixture) {
-        if !seen.iter().any(|(at, _)| *at == old) {
-            println!("{}: no longer seen", describe(&fixture, group, &old));
-            object(&mut fixture, &old).remove("expect");
+/// Fills in what each fixture expects, and writes the fixtures and the manifest when all
+/// of them have been played: until then nothing on disk has changed.
+fn record(binary: &Path, mut fixtures: Vec<(String, Value)>) {
+    let mut listed = load("manifest.json");
+    for (group, fixture) in &mut fixtures {
+        exo_compat::validate(fixture, group);
+        let seen = play_all(binary, fixture);
+        assert!(!seen.is_empty(), "{group}: nothing was seen");
+        let mut changed = 0;
+        for old in expecting(fixture) {
+            if !seen.iter().any(|(at, _)| *at == old) {
+                println!("{}: no longer seen", describe(fixture, group, &old));
+                object(fixture, &old).remove("expect");
+            }
         }
-    }
-    for (at, value) in &seen {
-        let node = object(&mut fixture, at);
-        if node.get("expect").map(exo_json::to_string) != Some(exo_json::to_string(value)) {
-            changed += 1;
-            node.insert("expect", value.clone());
+        for (at, value) in &seen {
+            let node = object(fixture, at);
+            if node.get("expect").map(exo_json::to_string) != Some(exo_json::to_string(value)) {
+                changed += 1;
+                node.insert("expect", value.clone());
+            }
         }
+        object(&mut listed, "/groups").insert(group.as_str(), seen.len());
+        println!(
+            "{group}: {} recorded, {changed} of them new or changed",
+            seen.len()
+        );
     }
-    write(&format!("{group}.json"), &fixture);
-    let mut listed = if fixtures().join("manifest.json").is_file() {
-        load("manifest.json")
-    } else {
-        Value::Null
-    };
-    if listed.is_null() {
-        listed = ObjectBuilder::new().field("groups", Map::new()).build();
-    }
-    object(&mut listed, "/groups").insert(group, seen.len());
     object(&mut listed, "/groups").sort_keys();
+    for (group, fixture) in &fixtures {
+        write(&format!("{group}.json"), fixture);
+    }
     write("manifest.json", &listed);
-    println!(
-        "{group}: {} recorded, {changed} of them new or changed",
-        seen.len()
-    );
 }
 
 fn mark(binary: &Path, group: &str, why: &str, only: &str) {
@@ -167,7 +177,14 @@ fn write(name: &str, value: &Value) {
     let mut out = String::new();
     layout(value, 0, 0, &mut out);
     out.push('\n');
-    std::fs::write(fixtures().join(name), out).unwrap_or_else(|e| panic!("write {name}: {e}"));
+    // Beside the fixture first, so that it is never half written.
+    let (path, part) = (
+        fixtures().join(name),
+        fixtures().join(format!("{name}.part")),
+    );
+    std::fs::write(&part, out)
+        .and_then(|()| std::fs::rename(&part, &path))
+        .unwrap_or_else(|e| panic!("write {name}: {e}"));
 }
 
 /// JSON with one space a level, and on one line whatever fits in 120 columns.

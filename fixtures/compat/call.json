@@ -216,7 +216,7 @@
         },
         {
          "loc": {
-          "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+          "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
           "note": "decisions/refund-window.md",
           "vault": "team/platform"
          },
@@ -287,7 +287,7 @@
         {
          "by": {"actor":"agent:claude-code","kind":"ai"},
          "loc": {
-          "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+          "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
           "line_id": "d7e2abc9b87a",
           "lines": [12,12],
           "note": "decisions/refund-window.md",
@@ -297,8 +297,8 @@
          "score": 0.4824,
          "superseded_by": [
           {
-           "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
-           "line_id": "b47920c7d402",
+           "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
+           "line_id": "948c891b30b9",
            "lines": [14,14],
            "note": "decisions/refund-window.md",
            "vault": "team/platform"
@@ -308,7 +308,7 @@
         {
          "by": {"actor":"agent:claude-code","kind":"ai"},
          "loc": {
-          "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+          "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
           "line_id": "3db758c219f4",
           "lines": [13,13],
           "note": "decisions/refund-window.md",
@@ -320,8 +320,8 @@
         {
          "by": {"actor":"agent:claude-code","kind":"ai"},
          "loc": {
-          "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
-          "line_id": "b47920c7d402",
+          "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
+          "line_id": "948c891b30b9",
           "lines": [14,14],
           "note": "decisions/refund-window.md",
           "vault": "team/platform"
@@ -854,7 +854,7 @@
          "kind": "relation",
          "name": "mentions",
          "to": {
-          "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+          "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
           "note": "decisions/refund-window.md",
           "vault": "team/platform"
          }
@@ -1257,6 +1257,8 @@
     {
      "files": "work/r/vaults/person/alex",
      "expect": {
+      ".exograph/ (private)": "",
+      ".exograph/authors/ (private)": "",
       ".exograph/authors/8ce5e657.md (private)": [
        "---",
        "type: author",
@@ -1272,6 +1274,7 @@
        "---",
        ""
       ],
+      ".exograph/writes/ (private)": "",
       ".exograph/writes/{month}/{session1}.jsonl (private)": [
        "{\"v\":1,\"id\":\"{session1}.1\",\"order\":1,\"time\":\"{now}\",\"session\":\"{session1}\",\"author\":\"8ce5e657\",\"vault\":\"person/alex\",\"note\":\"projects/fees.md\",\"before\":null,\"after\":\"sha256:{hash of person/alex/projects/fees.md}\",\"lines\":[\"- [fact] A refund is built in code://example.test/acme/ledger/src/refund.rs#refund@e36744bc59d6568198065664ecba391524eb0cc4 #inferred (by:alex-assistant@8ce5e657 {today}) ({today})\",\"- [rule] A refund costs 25 cents #stated (by:alex-assistant@8ce5e657 {today}) (unsourced - owner fiat, owner fiat, chat) (2026-11-30)\",\"- depends_on [[Ledger]]\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[],\"tools\":{}}}",
        ""
@@ -1287,6 +1290,7 @@
        "- [todo] Ask Priya about [[Month end]] (by:alex 2026-11-20)",
        ""
       ],
+      "projects/ (private)": "",
       "projects/fees.md (private)": [
        "---",
        "title: Fees",
@@ -2053,7 +2057,7 @@
         },
         {
          "loc": {
-          "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+          "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
           "note": "decisions/refund-window.md",
           "vault": "team/platform"
          },
@@ -2124,7 +2128,7 @@
         {
          "by": {"actor":"agent:claude-code","kind":"ai"},
          "loc": {
-          "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+          "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
           "line_id": "d7e2abc9b87a",
           "lines": [12,12],
           "note": "decisions/refund-window.md",
@@ -2134,8 +2138,8 @@
          "score": 0.4837,
          "superseded_by": [
           {
-           "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
-           "line_id": "b47920c7d402",
+           "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
+           "line_id": "948c891b30b9",
            "lines": [14,14],
            "note": "decisions/refund-window.md",
            "vault": "team/platform"
@@ -2145,7 +2149,7 @@
         {
          "by": {"actor":"agent:claude-code","kind":"ai"},
          "loc": {
-          "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+          "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
           "line_id": "3db758c219f4",
           "lines": [13,13],
           "note": "decisions/refund-window.md",
@@ -2157,8 +2161,8 @@
         {
          "by": {"actor":"agent:claude-code","kind":"ai"},
          "loc": {
-          "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
-          "line_id": "b47920c7d402",
+          "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
+          "line_id": "948c891b30b9",
           "lines": [14,14],
           "note": "decisions/refund-window.md",
           "vault": "team/platform"
@@ -2667,7 +2671,7 @@
          "kind": "relation",
          "name": "mentions",
          "to": {
-          "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+          "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
           "note": "decisions/refund-window.md",
           "vault": "team/platform"
          }
@@ -3068,6 +3072,8 @@
     {
      "files": "work/r/vaults/agent/juno",
      "expect": {
+      ".exograph/ (private)": "",
+      ".exograph/authors/ (private)": "",
       ".exograph/authors/706d3378.md (private)": [
        "---",
        "type: author",
@@ -3083,6 +3089,7 @@
        "---",
        ""
       ],
+      ".exograph/writes/ (private)": "",
       ".exograph/writes/{month}/{session1}.jsonl (private)": [
        "{\"v\":1,\"id\":\"{session1}.1\",\"order\":1,\"time\":\"{now}\",\"session\":\"{session1}\",\"author\":\"706d3378\",\"vault\":\"agent/juno\",\"note\":\"projects/fees.md\",\"before\":null,\"after\":\"sha256:{hash of agent/juno/projects/fees.md}\",\"lines\":[\"- [fact] A refund is built in code://example.test/acme/ledger/src/refund.rs#refund@e36744bc59d6568198065664ecba391524eb0cc4 #inferred (by:juno@706d3378 {today}) ({today})\",\"- [rule] A refund costs 25 cents #stated (by:juno@706d3378 {today}) (unsourced - owner fiat, owner fiat, chat) (2026-11-30)\",\"- depends_on [[Ledger]]\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[],\"tools\":{}}}",
        ""
@@ -3097,6 +3104,7 @@
        "- [fact] Juno watches the build and says petrichor when it breaks #stated (by:juno 2026-11-22) (unsourced - owner fiat, setup) (2026-11-22)",
        ""
       ],
+      "projects/ (private)": "",
       "projects/fees.md (private)": [
        "---",
        "title: Fees",
@@ -3158,7 +3166,7 @@
          },
          {
           "loc": {
-           "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+           "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
            "note": "decisions/refund-window.md",
            "vault": "team/platform"
           },
@@ -3218,7 +3226,7 @@
          {
           "by": {"actor":"agent:claude-code","kind":"ai"},
           "loc": {
-           "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+           "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
            "line_id": "d7e2abc9b87a",
            "lines": [12,12],
            "note": "decisions/refund-window.md",
@@ -3228,8 +3236,8 @@
           "score": 0.4824,
           "superseded_by": [
            {
-            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
-            "line_id": "b47920c7d402",
+            "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
+            "line_id": "948c891b30b9",
             "lines": [14,14],
             "note": "decisions/refund-window.md",
             "vault": "team/platform"
@@ -3239,7 +3247,7 @@
          {
           "by": {"actor":"agent:claude-code","kind":"ai"},
           "loc": {
-           "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+           "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
            "line_id": "3db758c219f4",
            "lines": [13,13],
            "note": "decisions/refund-window.md",
@@ -3251,8 +3259,8 @@
          {
           "by": {"actor":"agent:claude-code","kind":"ai"},
           "loc": {
-           "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
-           "line_id": "b47920c7d402",
+           "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
+           "line_id": "948c891b30b9",
            "lines": [14,14],
            "note": "decisions/refund-window.md",
            "vault": "team/platform"
@@ -3515,7 +3523,7 @@
           "kind": "relation",
           "name": "mentions",
           "to": {
-           "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+           "checksum": "sha256:08e93a905c9e9318f4a36f6fbfd6ac5a5a037c9417a7a8a83ae80a43447fa371",
            "note": "decisions/refund-window.md",
            "vault": "team/platform"
           }
