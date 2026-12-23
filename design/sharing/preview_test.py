@@ -441,8 +441,9 @@ class Destination(Root):
         # space too); an entry that names `lines` twice; and a file of any name.
         spaced = json.dumps({"v": 1, "lines": [LINE + " \u00a0\t"]})
         twice = '{"lines": ' + json.dumps([LINE]) + ', "lines": []}'
+        nested = json.dumps({"outer": [1, {"inner": [[{"lines": [LINE]}]]}]})
         for text in (entry, spelled, "not json\n" + spelled + "\n12\n{\"lines\": 3}",
-                     spaced, "\u00a0 " + entry + "\u2003\r", twice):
+                     spaced, "\u00a0 " + entry + "\u2003\r", twice, nested):
             for name in (log, log.with_suffix(".txt")):
                 name.write_text(text + "\n")
                 shown = preview(self.root, DRAFT)
@@ -456,7 +457,11 @@ class Destination(Root):
                      # Not JSON to its end: nothing in it counts, the line and the
                      # order included.
                      entry + "junk", entry + entry, '{"order": 9007199254740992}junk',
-                     '{"a": ' + entry + ", junk}"):
+                     '{"a": ' + entry + ", junk}", nested[:-1],
+                     # Python reads these three as numbers; they are no JSON.
+                     '{"order": Infinity}', '{"x": NaN, "lines": ' + json.dumps([LINE]) + "}",
+                     '{"x": -Infinity, "lines": ' + json.dumps([LINE]) + "}",
+                     "[" + entry + ", NaN]"):
             # A torn line and a line after a byte-order mark are no JSON, and the
             # server takes neither as a write. Space before a line is another line.
             log.write_text(text + "\n")

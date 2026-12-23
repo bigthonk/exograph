@@ -476,7 +476,8 @@ def logged(root, vault):
     is a JSON list, which the server can read as an entry with its fields in order; a
     write order with no number left; or a line nested deeper than this reader follows.
     A line that is not JSON to its end is no write to the server either, and nothing
-    in it counts. A number too long to be a write order is read as the largest one."""
+    in it counts. A line that is JSON and that the server rejects for what it holds is
+    still looked into. A number too long to be a write order is read as the largest."""
     held = directory_of(root, "vaults", *vault.split("/"))
     for name in (".exograph", "writes"):
         if held is None or not os.access(held, os.R_OK | os.X_OK):
@@ -494,6 +495,12 @@ def logged(root, vault):
     class Pairs(list):
         """A JSON object, as its pairs: a name given twice is kept twice."""
 
+    class NotJson(Exception):
+        pass
+
+    def constant(name):
+        raise NotJson(name)  # NaN and Infinity, which Python reads and JSON has not.
+
     try:
         with os.scandir(held) as months:
             for month in list(months):
@@ -508,9 +515,10 @@ def logged(root, vault):
                             try:
                                 value = json.loads(
                                     entry.strip(SPACE), object_pairs_hook=Pairs,
+                                    parse_constant=constant,
                                     parse_int=lambda digits: (
                                         int(digits) if len(digits) < 18 else MAX_ORDER))
-                            except json.JSONDecodeError:
+                            except (json.JSONDecodeError, NotJson):
                                 continue  # The server takes no such line as a write.
                             if not isinstance(value, (Pairs, list)):
                                 continue  # Nor a number, a string or null.

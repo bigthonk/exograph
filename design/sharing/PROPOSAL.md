@@ -116,7 +116,8 @@ The rules the preview keeps:
   another case, bytes that are not UTF-8, a line that is a JSON list, a write order
   with no number left, a line nested deeper than the prototype follows. A line that
   is not JSON to its end, or a JSON value that is neither an object nor a list, is
-  passed over with everything in it, as the server takes none for a write.
+  passed over with everything in it, as the server takes none for a write. A line
+  that is JSON and that the server rejects for what it holds is still looked into.
 - **A decision, a rule, or a correction of one.** The line's only evidence is the
   sharer's word for where it was decided. The tool keeps that marker "for a rule or
   decision the owner states directly"
