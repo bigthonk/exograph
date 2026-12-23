@@ -1,12 +1,35 @@
 # exo_fetch
 
-Clones and fetches bare mirrors in process, for `exograph sync` (issue #7). The Rust
+Clones and fetches bare mirrors for `exograph sync` (issue #7). The Rust
 reference does this with system git in `src/git/mirror.rs`: `Mirror::ensure`
 (`git clone --bare --no-local`, then the remote's notes) and `Mirror::fetch_tracking`
 (`git fetch --prune` of branches, tags and notes, tracked refs elsewhere on their own
-refspecs). This crate leaves the same refs and objects, checked against git itself.
+refspecs). The tests compare complete SHA-1 mirrors with Git itself.
 
-## Done
+## System Git adapter (issue #348)
+
+The Cargo-only `exo_platform` crate implements `Git` for listing refs and transferring objects.
+`sync_with_git` uses the same temporary clone directory, layout checks, ref
+selection, pack merging and publication as the in-process implementation.
+`git ls-remote --symref` supplies the listing for sync and polling. A fetch
+replaces the mirror's config with the minimal bare config before running Git
+there. `git fetch --stdin` receives only missing object ids, without destination
+refs, automatic tags, maintenance or a `FETCH_HEAD` write. Git writes into a
+fresh object directory with the mirror's objects available as alternates.
+A failed transfer leaves no pack for a retry to mistake
+for a connected history. A successful transfer supplies a self-contained pack
+to the same indexing and connectivity checks as smart HTTP. Both transports
+require complete SHA-1 history, UTF-8 ref names and packs of at most 2 GiB.
+An empty listing from Git gives no unborn branch name. A later fetch follows
+the default branch once the remote advertises it.
+
+Git downloads and indexes the pack on disk before the adapter enforces the
+2 GiB limit. An oversized transfer can therefore use more disk and bandwidth
+on each attempt. If a ref moves between listing and transfer, a server that no
+longer serves the listed id can refuse it. The next sync lists refs again.
+The indexer applies its usual retry delay.
+
+## In-process implementation
 
 - `ensure(path, url, connector, tracked, options)`: nothing if `<path>/HEAD` exists;
   otherwise removes leftovers of an earlier clone that stopped (`<name>.cloning-*`),
@@ -31,9 +54,10 @@ refspecs). This crate leaves the same refs and objects, checked against git itse
   second fetch is refused) and a rename; then `HEAD`, then the loose refs are removed.
   `HEAD` follows the remote's default branch when the mirror has it (the reference's
   `point_head_at`); in a new clone of an empty repository it names the remote's unborn
-  default branch, and in a new clone of a remote whose HEAD is detached it names that
-  object (fetched with the refs), as `git clone --bare` does. A fetch leaves a HEAD the
-  remote names no branch for as it is, as the reference does.
+  default branch. When cloning a detached HEAD the Cargo adapter prefers a
+  matching branch, as `git clone --bare` does. Without a match, or in the
+  in-process build, it uses the detached object. A fetch preserves the mirror's
+  HEAD if the remote names no branch for it.
 - Packs: each fetch that brings objects adds one, and `exo_git` reads at most 4096.
   Once a mirror has 50 (`merge_packs_at`, git's `gc.autoPackLimit`), the fetch first
   merges every pack but the largest, smallest first, up to half of `max_pack_bytes`
@@ -78,8 +102,8 @@ refspecs). This crate leaves the same refs and objects, checked against git itse
 ## Not done
 
 - No contracts; `specs/` and `proofs/` are empty.
-- What exo_smart does not do (ssh, file and git URLs, protocol v0, SHA-256, shallow
-  clones) this crate does not either.
+- The in-process transport shares exo_smart's limits (no ssh, file or git URLs,
+  protocol v0, SHA-256 or shallow clones).
 - No reflogs, no `git gc`: merged packs keep deltas as they came and keep repeated
   objects, and unreachable objects are never pruned.
 - A second `exograph sync` on the same root is kept out by the sync lock; a git process
