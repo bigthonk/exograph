@@ -55,7 +55,11 @@ if verb == "query":
         sys.stdout.write(s["universe"])
         sys.stderr.write(s.get("universe_error", ""))
         sys.exit(s.get("universe_exit", 0))
-    if output == "label":
+    if output == "label" and rest[-1].startswith('kind("source file"'):
+        if s.get("sources") is None:
+            sys.exit(7)
+        print("\n".join(s["sources"]))
+    elif output == "label":
         print("\n".join(s["requested"]))
     if output == "location":
         print(s["rattle"] + "/BUILD.bazel:1:1: source file @rattle//:BUILD.bazel")
@@ -111,14 +115,14 @@ def rule(label, kind, made_by, made_as, tags=(), **attributes):
     return {"type": "RULE", "rule": {"name": label, "ruleClass": kind, "location": "/home/someone/BUILD.bazel:3:15", "attribute": listed}}
 
 
-def crate(package, name, proved=True, unproved=(), unproved_tests=(), test_proved=True, tags=(), axioms=(), kind="_library"):
+def crate(package, name, proved=True, unproved=(), unproved_tests=(), test_proved=True, tags=(), axioms=(), kind="_library", processor=None):
     """The rules that a `rattle_library` (or `rattle_binary`) and its `rattle_test` come to
     (Rattle's bazel/rules.bzl)."""
     at = f"//{package}:{name}"
     test = f"{name}_test"
     macro = "rattle_library" if kind == "_library" else "rattle_binary"
-    own = {"proved": proved, "proves_on_build": True, "axioms": list(axioms)}
-    harness_own = {"unproved": [], "proved": test_proved, "proves_on_build": True, "axioms": []}
+    own = {"proved": proved, "proves_on_build": True, "axioms": list(axioms), "processor": processor}
+    harness_own = {"unproved": [], "proved": test_proved, "proves_on_build": True, "axioms": [], "processor": processor}
     found = [
         rule(at, kind, macro, name, tags, unproved=list(unproved), with_tests=at + ".tests", **own),
         rule(at + ".tests", "_library", macro, name, ["manual"], unproved=list(unproved) + list(unproved_tests), with_tests=None, **own),
@@ -173,7 +177,8 @@ STARTED = {"id": {"started": {}}, "started": {"uuid": "u", "buildToolVersion": "
 
 
 def options(*effective):
-    return {"id": {"optionsParsed": {}}, "optionsParsed": {"cmdLine": ["--keep_going", *effective], "explicitCmdLine": list(effective)}}
+    # The effective options always hold the one that names the event file itself.
+    return {"id": {"optionsParsed": {}}, "optionsParsed": {"cmdLine": ["--keep_going", *effective, "--build_event_json_file=/tmp/events.json"], "explicitCmdLine": list(effective)}}
 
 
 def finished(code=0, name="SUCCESS"):
@@ -214,6 +219,9 @@ class Module(unittest.TestCase):
         self.write(os.path.join(self.module, "MODULE.bazel"), 'module(name = "demo")\n')
         self.write(os.path.join(self.module, ".bazelversion"), "9.3.1\n")
         self.write(os.path.join(self.module, "rt", "check.py"), FAKE_CHECK)
+        self.write(os.path.join(self.module, "rt", "crates", "one", "BUILD.bazel"), "# one\n")
+        self.write(os.path.join(self.module, "rt", "crates", "one", "src", "lib.rt"), "pub fn one() -> u32 { 1 }\n")
+        self.write(os.path.join(self.module, "rust", "crates", "two", "BUILD.bazel"), "# two\n")
         self.write(os.path.join(self.rattle, "BUILD.bazel"), "")
         self.write(os.path.join(self.rattle, "build", "rattle"), "the compiler\n")
         self.write(os.path.join(self.top, "upstream", ".gitignore"), "rattle/build/\n")
@@ -229,7 +237,8 @@ class Module(unittest.TestCase):
         os.makedirs(os.path.join(self.output_base, "external"))
         self.build_reads(self.rattle)
         self.scenario = {"log": os.path.join(self.top, "bazel.log"), "ready": os.path.join(self.top, "ready"), "rattle": self.rattle, "output_base": self.output_base,
-                         "requested": labels_of(self.rules, manual=True), "events": events(self.rules)}
+                         "requested": labels_of(self.rules, manual=True), "events": events(self.rules),
+                         "sources": ["//rt/crates/one:src/lib.rt", "//rt/crates/one:BUILD.bazel", "@rattle//:build/rattle", "@rattle//:BUILD.bazel", "@bazel_tools//tools:x"]}
 
     def build_reads(self, rattle):
         """Points the output base's `rattle+` at the checkout that the build reads, as Bazel does."""
@@ -374,7 +383,7 @@ class CompleteRuns(Module):
         self.run_tool("--bazel-flags=--disk_cache=/c --override_module=rattle=/r", "--exclude", "//rust/crates/two/...", "//rt/...", "//rust/...")
         calls = self.bazel_calls()
         queries = [c for c in calls if "query" in c]
-        self.assertEqual(len(queries), 3)
+        self.assertEqual(len(queries), 4)
         for query in queries:
             self.assertIn("--override_module=rattle=/r", query)
             self.assertNotIn("--disk_cache=/c", query)
@@ -413,7 +422,7 @@ class CompleteRuns(Module):
         self.assertIn("PASSED WITH EXCEPTIONS", said)
         self.assertNotIn("ALL CLEAR", said)
         two = self.target("//rust/crates/two:two")
-        self.assertEqual(two["proving"], {"proved": True, "unproved_modules": [], "unproved_test_modules": ["tests", "reference_rows"], "proves_on_build": True, "axioms": []})
+        self.assertEqual(two["proving"], {"proved": True, "unproved_modules": [], "unproved_test_modules": ["tests", "reference_rows"], "proves_on_build": True, "axioms": [], "processor": ""})
         self.assertEqual(self.target("//rust/crates/two:two_test")["harness_proving"], False)
         self.assertEqual(self.target("//rust/crates/two:two_test")["harnesses"], ["//rust/crates/two:two_test_harness", "//rust/crates/two:two_test_io_harness"])
         self.assertEqual(self.target("//rt/crates/one:one_rt_test")["harness_proving"], True)
@@ -422,8 +431,8 @@ class CompleteRuns(Module):
         self.assertIn("//rust/crates/two:two_test_harness", said)
 
     def test_a_test_that_has_no_harness_is_not_held_to_one(self):
-        plain = rule("//rt/crates/one:one_vs_two", "file_test", "file_test", "one_vs_two")
-        self.rules = crate("rt/crates/one", "one_rt") + [plain]
+        plain = rule("//rt/crates/one:one_vs_two", "sh_test", "file_test", "one_vs_two")
+        self.rules = self.rules + [plain]
         self.scenario["requested"] = labels_of(self.rules, manual=True)
         self.scenario["events"] = events(self.rules)
         code, said = self.run_tool()
@@ -465,10 +474,10 @@ class CompleteRuns(Module):
         self.assertEqual(self.report()["verdict"]["reasons"], ["1 target was left out of the run: //rust/crates/two:two"])
 
     def test_uncommitted_changes_keep_a_run_from_all_clear(self):
-        self.write(os.path.join(self.module, "rt", "crates", "one", "src", "lib.rt"), "pub fn one() -> u32 { 1 }\n")
+        self.write(os.path.join(self.module, "rt", "crates", "one", "src", "new.rt"), "pub fn new() -> u32 { 1 }\n")
         code, said = self.run_tool()
         self.assertEqual(code, 4, said)
-        self.assertEqual(self.report()["source"]["exograph"]["dirty"], ["?? rattle/rt/crates/one/src/lib.rt"])
+        self.assertEqual(self.report()["source"]["exograph"]["dirty"], ["?? rattle/rt/crates/one/src/new.rt"])
         self.assertIn("uncommitted", said)
 
     def test_a_checkout_that_changes_during_the_run_keeps_it_from_all_clear(self):
@@ -510,7 +519,8 @@ class CompleteRuns(Module):
         code, said = self.run_tool()
         self.assertEqual(code, 4, said)
         self.assertEqual(self.report()["source"]["rattle"],
-                         {"revision": None, "describe": None, "dirty": None, "compiler_sha256": None, "changed_during_run": False, "confirmed_by_build": True})
+                         {"revision": None, "describe": None, "dirty": None, "compiler_sha256": None, "changed_during_run": False, "inputs_not_in_git": None,
+                          "confirmed_by_build": True})
         self.assertIn("revision of Rattle is unknown", said)
         self.assertIn("compiler", said)
 
@@ -535,6 +545,23 @@ class CompleteRuns(Module):
         code, said = self.run_tool()
         self.assertEqual(code, 0, said)
 
+    def test_a_run_whose_options_are_not_known_backs_no_citation(self):
+        # The wrapper is on the command line, and the events that would say so are gone.
+        self.scenario["events"] = [e for e in events(self.rules, opts=["--run_under=/bin/true"]) if "optionsParsed" not in e["id"]]
+        code, said = self.run_tool("--bazel-flags=--run_under=/bin/true")
+        self.assertEqual(code, 3, said)
+        self.assertIsNone(self.report()["build"]["options"])
+        self.assertIn("Options:     none recorded", said)
+        self.assertEqual(proof_report.evidence(self.report(), self.target("//rt/crates/one:one_rt_test")), "unclear")
+        self.assertEqual(proof_report.evidence(self.report(), self.target("//rt/crates/one:one_rt")), "unclear")
+        # Options that lack the one this tool itself gave are not those of this build.
+        for said_by_bazel in ({}, {"cmdLine": []}, {"cmdLine": ["--keep_going"]}):
+            with self.subTest(options=said_by_bazel):
+                self.scenario["events"] = [{"id": {"optionsParsed": {}}, "optionsParsed": said_by_bazel} if "optionsParsed" in e["id"] else e for e in events(self.rules)]
+                code, said = self.run_tool()
+                self.assertEqual(code, 3, said)
+                self.assertIsNone(self.report()["build"]["options"])
+
     def test_events_without_their_options_start_or_expansion_are_incomplete(self):
         # Without the options nothing says that the build was not narrowed.
         for kind in ("optionsParsed", "started", "pattern"):
@@ -554,24 +581,37 @@ class CompleteRuns(Module):
         self.assertIn("exit code 0, but its build events say 1", said)
         self.assertNotIn("ALL CLEAR", said)
 
-    def test_a_query_that_leaves_proof_attributes_out_gives_no_plan(self):
+    def test_a_query_that_leaves_proof_attributes_out_gives_no_plan_and_keeps_the_targets(self):
         # `--proto:output_rule_attrs` can strip the attributes. Settings nobody read must
-        # not count as proving being on.
+        # not count as proving being on, and the targets must not vanish with them.
         two = "//rust/crates/two:two"
-        for label, name in ((two, "proved"), (two, "unproved"), (two, "proves_on_build"), (two, "axioms"), (two, "with_tests"), (two + ".tests", "unproved"),
-                            (two + "_test", "harness"), (two + "_test", "io_harness"), (two + "_test_harness", "proved"), (two + "_files", "tags"), (two, "name")):
+        for label, name in ((two, "proved"), (two, "unproved"), (two, "proves_on_build"), (two, "axioms"), (two, "processor"), (two, "with_tests"),
+                            (two + ".tests", "unproved"), (two + "_test", "harness"), (two + "_test", "io_harness"), (two + "_test_harness", "proved"),
+                            (two + "_files", "tags"), (two, "name")):
             with self.subTest(label=label, attribute=name):
                 stripped = copy.deepcopy(self.rules)
                 for one in stripped:
                     if one["rule"]["name"] == label:
                         one["rule"]["attribute"] = [a for a in one["rule"]["attribute"] if a["name"] != name]
-                with self.assertRaises(ValueError):
-                    proof_report.read_plan("".join(json.dumps(r) + "\n" for r in stripped))
+                rules, problems = proof_report.read_plan("".join(json.dumps(r) + "\n" for r in stripped))
+                self.assertEqual(len(problems), 1)
+                self.assertIn(f"`{name}`", problems[0])
+                self.assertEqual(sorted(rules), sorted(r["rule"]["name"] for r in self.rules))
+        self.assertEqual(proof_report.read_plan("".join(json.dumps(r) + "\n" for r in self.rules))[1], [])
+        stripped = copy.deepcopy(self.rules)
+        for one in stripped:
+            if one["rule"]["name"] in (two, two + "_test"):
+                one["rule"]["attribute"] = [a for a in one["rule"]["attribute"] if a["name"] not in ("axioms", "harness")]
         whole, self.rules = self.rules, stripped
         code, said = self.run_tool()
         self.assertEqual(code, 3, said)
         self.assertIn("the query left attributes out", self.report()["plan"]["error"])
         self.assertNotIn("ALL CLEAR", said)
+        self.assertEqual(len(self.report()["targets"]), 14)
+        self.assertIsNone(self.target(two)["proving"])
+        self.assertIsNone(self.target(two + "_test")["harness_proving"])
+        self.assertEqual(self.target(two)["build"], "built")
+        self.assertIn("1 target has unknown proof settings: //rust/crates/two:two", said)
         self.rules = whole
 
     def test_a_build_that_read_another_rattle_checkout_is_said(self):
@@ -591,15 +631,183 @@ class CompleteRuns(Module):
         self.assertIn("nothing confirms that the build read the Rattle checkout", said)
 
     def test_a_crate_proved_given_axioms_is_an_exception(self):
-        self.rules = crate("rt/crates/one", "one_rt") + crate("rust/crates/two", "two", axioms=["Prim.Axiom.lem", "two::ffi::*"], kind="_binary")
+        self.rules = crate("rt/crates/one", "one_rt") + crate("rust/crates/two", "two", axioms=["Prim.Axiom.lem"], kind="_binary")
         self.scenario["events"] = events(self.rules)
         code, said = self.run_tool()
         self.assertEqual(code, 4, said)
-        self.assertEqual(self.target("//rust/crates/two:two")["proving"]["axioms"], ["Prim.Axiom.lem", "two::ffi::*"])
-        self.assertIn("1 target is proved only given axioms: //rust/crates/two:two (Prim.Axiom.lem, two::ffi::*)", said)
-        self.assertIn("given the axioms Prim.Axiom.lem, two::ffi::*", said)
-        self.assertEqual(proof_report.evidence(self.report(), self.target("//rust/crates/two:two")), "proved, given axioms")
+        self.assertEqual(self.target("//rust/crates/two:two")["proving"]["axioms"], ["Prim.Axiom.lem"])
+        self.assertIn("1 target is proved only given axioms: //rust/crates/two:two (Prim.Axiom.lem)", said)
+        self.assertIn("given the axioms Prim.Axiom.lem", said)
+        self.assertEqual(proof_report.evidence(self.report(), self.target("//rust/crates/two:two")), "proved, with limits")
         self.assertEqual(proof_report.evidence(self.report(), self.target("//rt/crates/one:one_rt")), "proved")
+
+    def program_with_foreign_code(self, proved):
+        """The rules that a `rattle_binary` with `cc_deps` comes to: its crate, shims and
+        imports, and the program, which is conditional with foreign `axioms` and hosted,
+        with no verdict, when it says `proved = False`."""
+        at = "//rt/crates/app:app"
+        own = {"proved": proved, "proves_on_build": True, "axioms": [], "processor": None, "unproved": []}
+        found = [
+            rule(at + ".crate", "_library", "rattle_binary", "app", with_tests=at + ".tests", **own),
+            rule(at + ".tests", "_library", "rattle_binary", "app", ["manual"], with_tests=None, **own),
+            rule(at + ".shims", "_shims", "rattle_binary", "app", with_tests=None, **own),
+            rule(at + ".imports", "_imports", "rattle_binary", "app", crate=at + ".crate"),
+            rule(at + "_files", "filegroup", "rattle_binary", "app"),
+        ]
+        if proved:
+            return found + [rule(at, "_conditional_binary", "rattle_binary", "app", crate=at + ".crate", proved=True, unproved=[], axioms=["app::ffi::*"], processor=None)]
+        return found + [rule(at, "_hosted_binary", "rattle_binary", "app", crate=at + ".crate")]
+
+    def test_a_program_with_foreign_code_is_conditional_and_its_shims_prove_nothing(self):
+        self.rules = self.rules + self.program_with_foreign_code(proved=True)
+        self.scenario["requested"] = labels_of(self.rules, manual=True)
+        self.scenario["events"] = events(self.rules)
+        code, said = self.run_tool()
+        self.assertEqual(code, 4, said)
+        report = self.report()
+        self.assertTrue(report["plan"]["ok"], report["plan"])
+        app, shims = self.target("//rt/crates/app:app"), self.target("//rt/crates/app:app.shims")
+        self.assertEqual((app["role"], app["proving"]["axioms"]), ("crate", ["app::ffi::*"]))
+        self.assertEqual(proof_report.evidence(report, app), "proved, with limits")
+        # `_shims` has a crate's attributes, `proved` among them, and only writes a file.
+        self.assertEqual((shims["role"], "proving" in shims), ("other", False))
+        self.assertEqual(proof_report.evidence(report, shims), "built")
+        self.assertEqual(report["verdict"]["reasons"], ["1 target is proved only given axioms: //rt/crates/app:app (app::ffi::*)"])
+
+    def test_a_program_that_no_verdict_covers_is_an_exception(self):
+        self.rules = self.rules + self.program_with_foreign_code(proved=False)
+        self.scenario["requested"] = labels_of(self.rules, manual=True)
+        self.scenario["events"] = events(self.rules)
+        code, said = self.run_tool()
+        self.assertEqual(code, 4, said)
+        self.assertIn("proving is off for 2 targets: //rt/crates/app:app, //rt/crates/app:app.crate", said)
+        self.assertEqual(proof_report.evidence(self.report(), self.target("//rt/crates/app:app")), "built, not proved")
+
+    def test_a_rule_class_this_tool_does_not_know_is_an_exception(self):
+        self.rules = self.rules + [rule("//rt/crates/one:joined", "_some_new_program", "rattle_new", "joined", proved=True, unproved=[])]
+        self.scenario["requested"] = labels_of(self.rules, manual=True)
+        self.scenario["events"] = events(self.rules)
+        code, said = self.run_tool()
+        self.assertEqual(code, 4, said)
+        self.assertIn("1 target is of a rule class this tool does not know, so nothing says what building it proves: //rt/crates/one:joined (_some_new_program)", said)
+        self.assertEqual(self.target("//rt/crates/one:joined")["role"], "other")
+
+    def test_a_crate_proved_for_one_processor_is_an_exception(self):
+        self.rules = crate("rt/crates/one", "one_rt", processor="x86-64-v4+vbmi2+vnni+vpopcntdq") + crate("rust/crates/two", "two")
+        self.scenario["events"] = events(self.rules)
+        code, said = self.run_tool()
+        self.assertEqual(code, 4, said)
+        self.assertIn("3 targets are proved for one processor only: //rt/crates/one:one_rt (x86-64-v4+vbmi2+vnni+vpopcntdq)", said)
+        self.assertEqual(proof_report.evidence(self.report(), self.target("//rt/crates/one:one_rt")), "proved, with limits")
+        self.assertEqual(proof_report.evidence(self.report(), self.target("//rt/crates/one:one_rt_test")), "tests passed, harness unproved")
+
+    def test_a_crate_that_leaves_modules_unproved_is_proved_with_limits(self):
+        self.rules = crate("rt/crates/one", "one_rt", unproved_tests=["tests"]) + crate("rust/crates/two", "two", unproved=["slow"])
+        self.scenario["events"] = events(self.rules)
+        code, said = self.run_tool()
+        self.assertEqual(code, 4, said)
+        self.assertEqual(proof_report.evidence(self.report(), self.target("//rust/crates/two:two")), "proved, with limits")
+        # Modules that only the tests have are no part of the crate's own theorem.
+        self.assertEqual(proof_report.evidence(self.report(), self.target("//rt/crates/one:one_rt")), "proved")
+
+    def test_a_build_file_that_bazel_does_not_see_is_an_exception(self):
+        # `.bazelignore` hides a package from the query and from the build alike.
+        self.write(os.path.join(self.module, "rt", "crates", "hidden", "BUILD.bazel"), "# three\n")
+        self.git(self.repo, "add", "-A")
+        self.git(self.repo, "commit", "-q", "-m", "a package")
+        code, said = self.run_tool()
+        self.assertEqual(code, 4, said)
+        self.assertEqual(self.report()["plan"]["build_files_not_in_plan"], ["rt/crates/hidden"])
+        self.assertIn("1 package has a BUILD file and no target in Bazel's plan: //rt/crates/hidden", said)
+
+    def test_a_file_that_the_build_reads_and_git_does_not_hold_is_said(self):
+        # An ignored file that a glob picks up: `git status` shows nothing.
+        self.write(os.path.join(self.repo, ".gitignore"), "*.gen.rt\n")
+        self.git(self.repo, "add", "-A")
+        self.git(self.repo, "commit", "-q", "-m", "ignore")
+        self.write(os.path.join(self.module, "rt", "crates", "one", "src", "made.gen.rt"), "pub fn made() {}\n")
+        outside = os.path.join(self.top, "elsewhere.rt")
+        self.write(outside, "pub fn elsewhere() {}\n")
+        self.scenario["sources"] += ["//rt/crates/one:src/made.gen.rt"]
+        code, said = self.run_tool()
+        self.assertEqual(code, 4, said)
+        self.assertEqual(self.report()["source"]["exograph"]["dirty"], [])
+        self.assertEqual(self.report()["source"]["exograph"]["inputs_not_in_git"], ["//rt/crates/one:src/made.gen.rt"])
+        self.assertEqual(self.report()["source"]["rattle"]["inputs_not_in_git"], [])
+        self.assertIn("the build reads files of Exograph that its commit does not hold: 1 file: //rt/crates/one:src/made.gen.rt", said)
+        self.assertEqual(proof_report.evidence(self.report(), self.target("//rt/crates/one:one_rt")), "unclear")
+        # A tracked link that leaves the checkout, and a query that fails.
+        os.remove(os.path.join(self.module, "rt", "crates", "one", "src", "made.gen.rt"))
+        os.symlink(outside, os.path.join(self.rattle, "linked.rt"))
+        self.git(self.rattle, "add", "-A")
+        self.git(self.rattle, "commit", "-q", "-m", "a link")
+        self.scenario["sources"] = ["@rattle//:linked.rt", "@@rattle+//:BUILD.bazel", "@rattle//:build/rattle"]
+        code, said = self.run_tool()
+        self.assertEqual(self.report()["source"]["rattle"]["inputs_not_in_git"], ["@rattle//:linked.rt"])
+        self.scenario["sources"] = None
+        code, said = self.run_tool()
+        self.assertEqual(code, 4, said)
+        self.assertIn("whether the build reads files of Exograph that its commit does not hold is unknown", said)
+
+    def test_a_change_that_git_was_told_not_to_show_is_said(self):
+        hidden = os.path.join(self.module, "rt", "crates", "one", "src", "lib.rt")
+        self.git(self.repo, "update-index", "--assume-unchanged", "rattle/rt/crates/one/src/lib.rt")
+        self.write(hidden, "pub fn one() -> u32 { 2 }\n")
+        self.assertEqual(self.git(self.repo, "status", "--porcelain"), "")
+        code, said = self.run_tool()
+        self.assertEqual(code, 4, said)
+        self.assertEqual(self.report()["source"]["exograph"]["dirty"], ["hidden rattle/rt/crates/one/src/lib.rt"])
+
+    def test_git_variables_of_the_caller_do_not_point_at_another_repository(self):
+        other = os.path.join(self.top, "third")
+        self.write(os.path.join(other, "file"), "x\n")
+        self.commit(other)
+        self.write(os.path.join(self.module, "rt", "crates", "one", "src", "new.rt"), "// not committed\n")
+        done = subprocess.run(self.command(), capture_output=True, text=True, timeout=120,
+                              env=dict(self.env(), GIT_DIR=os.path.join(other, ".git"), GIT_WORK_TREE=other, GIT_INDEX_FILE=os.path.join(other, ".git", "index")))
+        self.assertEqual(done.returncode, 4, done.stdout + done.stderr)
+        self.assertEqual(self.report()["source"]["exograph"]["revision"], self.git(self.repo, "rev-parse", "HEAD"))
+        self.assertEqual(self.report()["source"]["exograph"]["dirty"], ["?? rattle/rt/crates/one/src/new.rt"])
+
+    def test_rattle_is_looked_at_before_the_plan_is_read(self):
+        # The plan is what Rattle's macros make of the BUILD files, so a Rattle that moves
+        # after the plan was read has to count as one that changed during the run.
+        self.run_tool()
+        outputs = [next(a for a in call if a.startswith("--output=")) for call in self.bazel_calls() if "query" in call]
+        self.assertEqual(outputs, ["--output=location", "--output=streamed_jsonproto", "--output=label", "--output=label"])
+
+    def test_effective_options_that_name_another_rattle_checkout_are_said(self):
+        # A .bazelrc line for `build` that the queries do not get.
+        other = os.path.join(self.top, "other", "rattle")
+        self.write(os.path.join(other, "BUILD.bazel"), "")
+        self.scenario["events"] = events(self.rules, opts=[f"--override_module=rattle={other}"])
+        code, said = self.run_tool()
+        self.assertEqual(code, 4, said)
+        self.assertEqual(self.report()["source"]["rattle"]["confirmed_by_build"], False)
+
+    def test_a_crate_without_complete_default_outputs_is_not_built(self):
+        # A library's proof checks are among its default outputs.
+        for group in ([], [{"name": "default", "incomplete": True, "fileSets": [{"id": "0"}]}]):
+            with self.subTest(group=group):
+                changed = events(self.rules)
+                for event in changed:
+                    if event["id"].get("targetCompleted", {}).get("label") == "//rt/crates/one:one_rt":
+                        event["completed"]["outputGroup"] = group
+                self.scenario["events"] = changed
+                code, said = self.run_tool()
+                self.assertEqual(code, 3, said)
+                self.assertEqual(self.target("//rt/crates/one:one_rt")["build"], "not run")
+                self.assertIn("no complete default outputs", said)
+
+    def test_a_failed_test_attempt_stands_when_the_summary_never_comes(self):
+        cut = [e for e in events(self.rules) if e["id"].get("testSummary", {}).get("label") != "//rt/crates/one:one_rt_test"]
+        cut.insert(-2, {"id": {"testResult": {"label": "//rt/crates/one:one_rt_test", "run": 1, "shard": 1, "attempt": 1, "configuration": {"id": "c1"}}},
+                        "testResult": {"status": "FAILED"}})
+        self.scenario["events"] = cut
+        self.scenario["test_exit"] = 3
+        code, said = self.run_tool()
+        self.assertEqual(code, 1, said)
+        self.assertEqual((self.target("//rt/crates/one:one_rt_test")["test"], self.target("//rt/crates/one:one_rt_test")["test_status"]), ("failed", "FAILED"))
 
     def test_a_rule_that_bazel_built_as_another_kind_is_not_built(self):
         changed = events(self.rules)
@@ -624,8 +832,10 @@ class CompleteRuns(Module):
 
     def test_an_address_or_a_url_in_an_option_is_struck_out(self):
         redact = proof_report.Redactor(self.module, self.rattle)
-        self.assertEqual(redact("--remote_cache=grpcs://cache.internal.example:9092/x --bes_backend=10.1.22.7:443"), "--remote_cache=$URL --bes_backend=$ADDRESS:443")
+        self.assertEqual(redact("--remote_cache=grpcs://cache.internal.example:9092/x --bes_backend=192.0.2.7:443"), "--remote_cache=$URL --bes_backend=$ADDRESS:443")
         self.assertEqual(redact(f"{self.rattle}/home/x /Users/someone/.cache /home/a-b/c bazel 9.3.1"), "$RATTLE/home/x ~/.cache ~/c bazel 9.3.1")
+        self.assertEqual(redact("cc -I/home/someone/include -L=/home/someone/lib a/home/kept"), "cc -I~/include -L=~/lib a/home/kept")
+        self.assertEqual(redact("no connection to 192.0.2.7. Fetching HTTPS://Cache.Example/x failed"), "no connection to $ADDRESS. Fetching $URL failed")
 
     def test_a_target_built_without_its_default_outputs_is_not_built(self):
         changed = events(self.rules, opts=["--output_groups=code"])
@@ -750,6 +960,63 @@ class InterruptedRuns(Module):
         self.assertIn("did not end", said)
         self.assertNotIn("ALL CLEAR", said)
 
+    def test_a_run_killed_at_its_very_start_does_not_leave_an_older_all_clear(self):
+        code, said = self.run_tool()
+        self.assertEqual((code, self.show()[0]), (0, 0), said)
+        # The tool waits forever for the first file it reads.
+        os.remove(os.path.join(self.module, ".bazelversion"))
+        os.mkfifo(os.path.join(self.module, ".bazelversion"))
+        tool = subprocess.Popen(self.command(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=self.env())
+        self.addCleanup(tool.stdout.close)
+        deadline = time.time() + 60
+        while self.show()[0] == 0:
+            self.assertLess(time.time(), deadline, "the old report is still there")
+            time.sleep(0.05)
+        tool.kill()
+        tool.communicate(timeout=60)
+        code, said = self.show()
+        self.assertEqual(code, 3, said)
+        self.assertIn("did not end", said)
+
+    def test_a_signal_during_the_last_look_at_the_sources_is_an_interruption(self):
+        self.command()
+        args = argparse.Namespace(module=self.module, out=self.out, bazel=shlex.quote(self.fake), bazel_flags="", mode="proved", exclude=[], patterns=[])
+        runner = proof_report.Runner()
+        before = {number: signal.getsignal(number) for number in proof_report.SIGNALS}
+        self.addCleanup(lambda: [signal.signal(number, handler) for number, handler in before.items()])
+        runner.install()
+        real_state, calls = proof_report.rattle_state, []
+
+        def rattle_state(folder):
+            calls.append(folder)
+            if len(calls) == 2:
+                os.kill(os.getpid(), signal.SIGTERM)
+            return real_state(folder)
+
+        with mock.patch.dict(os.environ, FAKE_BAZEL=self.scenario_file), mock.patch.object(proof_report, "rattle_state", rattle_state), contextlib.redirect_stderr(io.StringIO()):
+            report = proof_report.run(args, runner)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual((report["state"], report["verdict"]["result"]), ("interrupted", "incomplete"))
+        self.assertEqual(self.report()["state"], "interrupted")
+
+    def test_the_lock_is_no_file_that_somebody_else_may_have(self):
+        # `--out Cargo` must not take, or remove, a `Cargo.lock` beside it.
+        self.out = os.path.join(self.top, "Cargo")
+        self.write(self.out + ".lock", "# not ours\n")
+        code, said = self.run_tool()
+        self.assertEqual(code, 0, said)
+        with open(self.out + ".lock", encoding="utf-8") as f:
+            self.assertEqual(f.read(), "# not ours\n")
+        self.assertEqual(sorted(name for name in os.listdir(self.top) if name.startswith("Cargo")), ["Cargo", "Cargo.lock"])
+        # A file with contents where the lock goes is not ours either: nothing runs.
+        self.write(self.out + ".proof-report.lock", "somebody's notes\n")
+        os.remove(self.scenario["log"])
+        code, said = self.run_tool()
+        self.assertEqual(code, 2, said)
+        self.assertIn("is not a lock file of this tool", said)
+        self.assertTrue(os.path.exists(self.out + ".proof-report.lock"))
+        self.assertFalse(os.path.exists(self.scenario["log"]))
+
     def test_a_second_run_does_not_write_the_file_of_one_that_is_going_on(self):
         self.interrupted_scenario()
         tool = self.start_and_wait_for_hang()
@@ -765,7 +1032,7 @@ class InterruptedRuns(Module):
         # The lock goes with the run, also when the run was killed.
         self.scenario.pop("hang_at")
         self.scenario["events"] = events(self.rules)
-        self.write(self.out + ".lock", "")
+        self.write(self.out + ".proof-report.lock", "")
         code, said = self.run_tool()
         self.assertEqual(code, 0, said)
 
@@ -871,7 +1138,14 @@ class CheckerRuns(Module):
 
     def test_a_checker_run_records_its_command(self):
         self.run_tool("--mode", "checker", "--bazel-flags=--disk_cache=/c")
-        self.assertEqual(self.report()["build"], {"ran": False, "command": "fake-bazel run --disk_cache=/c NAME.dev"})
+        self.assertEqual(self.report()["build"], {"ran": False, "command": "fake-bazel run --disk_cache=/c NAME.dev", "options": ["--disk_cache=/c"]})
+
+    def test_a_checker_run_with_an_option_that_may_skip_the_checker_is_incomplete(self):
+        # `bazel run --script_path=FILE` writes a script, runs nothing and exits 0.
+        code, said = self.run_tool("--mode", "checker", "--bazel-flags=--script_path=/tmp/checker-script")
+        self.assertEqual(code, 3, said)
+        self.assertIn("not known to leave it whole: --script_path=/tmp/checker-script", said)
+        self.assertNotIn("CHECKED ONLY", said)
 
 
 class Judging(Module):
@@ -905,6 +1179,7 @@ class Judging(Module):
             "narrowing option": lambda r: r["build"]["options"].append("--test_filter=x"),
             "a test wrapper": lambda r: r["build"]["options"].append("--run_under=/bin/true"),
             "no options": lambda r: r["build"].pop("options") and r["build"].update(stream_complete=False),
+            "options unknown": lambda r: r["build"].update(options=None, stream_complete=False),
             "events with another exit code": lambda r: r["build"].update(events_exit=1),
             "events with no exit code": lambda r: r["build"].pop("events_exit"),
             "no plan": lambda r: r["plan"].update(ok=False),
@@ -916,6 +1191,11 @@ class Judging(Module):
             "one target gone": lambda r: r["targets"].pop(crate_at),
             "a plan with another count": lambda r: r["plan"].update(targets=r["plan"]["targets"] - 1),
             "a plan without its labels": lambda r: r["plan"].pop("labels_sha256"),
+            "a build file outside the plan": lambda r: r["plan"].update(build_files_not_in_plan=["rt/crates/hidden"]),
+            "build files unknown": lambda r: r["plan"].update(build_files_not_in_plan=None),
+            "no word on build files": lambda r: r["plan"].pop("build_files_not_in_plan"),
+            "an unknown rule class": lambda r: r["targets"][crate_at].update(rule="_new_program"),
+            "no rule class": lambda r: r["targets"][crate_at].pop("rule"),
             "a crate not run": lambda r: r["targets"][crate_at].update(build="not run"),
             "a crate failed": lambda r: r["targets"][crate_at].update(build="failed"),
             "a crate with an unknown outcome": lambda r: r["targets"][crate_at].update(build="fine"),
@@ -933,12 +1213,19 @@ class Judging(Module):
             "a harness with unknown settings": lambda r: r["targets"][test_at].update(harness_proving=None),
             "axioms": lambda r: r["targets"][crate_at]["proving"].update(axioms=["Prim.Axiom.lem"]),
             "no word on axioms": lambda r: r["targets"][crate_at]["proving"].pop("axioms"),
+            "one processor": lambda r: r["targets"][crate_at]["proving"].update(processor="x86-64-v3"),
+            "no word on the processor": lambda r: r["targets"][crate_at]["proving"].pop("processor"),
             "exograph revision unknown": lambda r: r["source"]["exograph"].update(revision=None),
             "exograph dirty": lambda r: r["source"]["exograph"].update(dirty=[" M rattle/x"]),
             "exograph dirt unknown": lambda r: r["source"]["exograph"].update(dirty=None),
             "rattle revision unknown": lambda r: r["source"]["rattle"].update(revision=None),
             "rattle dirty": lambda r: r["source"]["rattle"].update(dirty=["?? x"]),
             "compiler unknown": lambda r: r["source"]["rattle"].update(compiler_sha256=None),
+            "an input of exograph outside git": lambda r: r["source"]["exograph"].update(inputs_not_in_git=["//a:made.rt"]),
+            "an input of rattle outside git": lambda r: r["source"]["rattle"].update(inputs_not_in_git=["@rattle//a:made.rt"]),
+            "inputs unknown": lambda r: r["source"]["exograph"].update(inputs_not_in_git=None),
+            "no word on inputs": lambda r: r["source"]["rattle"].pop("inputs_not_in_git"),
+            "a hidden change": lambda r: r["source"]["exograph"].update(dirty=["hidden rattle/x"]),
             "another rattle checkout built": lambda r: r["source"]["rattle"].update(confirmed_by_build=False),
             "rattle checkout unconfirmed": lambda r: r["source"]["rattle"].update(confirmed_by_build=None),
             "no rattle": lambda r: r["source"].update(rattle=None),
@@ -951,6 +1238,7 @@ class Judging(Module):
             "scope with exclusions": lambda r: r["scope"].update(exclude=["//rt/crates/one/..."]),
             "bazel version unknown": lambda r: r["tools"].update(bazel=None),
         }
+        self.assertGreaterEqual(len(changes), 70)
         for name, change in changes.items():
             with self.subTest(change=name):
                 changed = copy.deepcopy(report)
@@ -1137,6 +1425,29 @@ class Events(unittest.TestCase):
         self.assertEqual(self.read([test, summary("//a:a_test")])["targets"]["//a:a_test"]["test"], "not run")
         self.assertEqual(self.read([test, summary("//a:a_test"), in_configuration(summary("//a:a_test"), "c2")])["targets"]["//a:a_test"]["test"], "passed")
 
+    def test_a_result_that_names_no_configuration_is_of_none_of_those_announced(self):
+        announced = configured("//a:a", "_library")
+        announced["children"].append({"targetCompleted": {"label": "//a:a", "configuration": {"id": "c2"}}})
+        nameless = completed("//a:a")
+        del nameless["id"]["targetCompleted"]["configuration"]
+        self.assertEqual(self.read([announced, nameless])["targets"]["//a:a"]["build"], "not run")
+        test = completed("//a:a_test")
+        test["children"] = [{"testSummary": {"label": "//a:a_test", "configuration": {"id": c}}} for c in ("c1", "c2")]
+        nameless = summary("//a:a_test")
+        del nameless["id"]["testSummary"]["configuration"]
+        self.assertEqual(self.read([test, nameless])["targets"]["//a:a_test"]["test"], "not run")
+
+    def test_a_failed_attempt_is_a_failure_whatever_comes_after(self):
+        def attempt(status):
+            return {"id": {"testResult": {"label": "//a:a_test", "run": 1, "shard": 1, "attempt": 1, "configuration": {"id": "c1"}}}, "testResult": {"status": status}}
+
+        self.assertEqual(self.read([attempt("FAILED")])["targets"]["//a:a_test"]["test"], "failed")
+        self.assertEqual(self.read([attempt("TIMEOUT"), aborted("testSummary", "//a:a_test")])["targets"]["//a:a_test"]["test"], "failed")
+        self.assertEqual(self.read([attempt("FAILED"), in_configuration(summary("//a:a_test"), "c2")])["targets"]["//a:a_test"]["test"], "failed")
+        # A passed attempt alone is no result: the summary gives that.
+        self.assertNotIn("test", self.read([attempt("PASSED")])["targets"].get("//a:a_test", {}))
+        self.assertEqual(self.read([attempt("PASSED"), summary("//a:a_test")])["targets"]["//a:a_test"]["test"], "passed")
+
     def test_a_finish_without_a_number_is_exit_code_zero_and_one_without_a_code_is_none(self):
         self.assertEqual(self.read([finished()])["exit"], 0)
         self.assertIsNone(self.read([{"id": {"buildFinished": {}}, "aborted": {"reason": "INTERNAL"}}])["exit"])
@@ -1154,6 +1465,46 @@ class Events(unittest.TestCase):
     def test_a_line_that_is_not_an_event_marks_the_stream(self):
         read = self.read([STARTED, completed("//a:a")], torn='{"id": {"targetCompleted": {"label": "//a:b"')
         self.assertEqual((read["torn"], sorted(read["targets"])), (1, ["//a:a"]))
+
+
+class RealShapes(unittest.TestCase):
+    """testdata/ holds what Bazel 9.3.1 printed on the builder for `//rust/crates/exo_hash/...`
+    of this module: the rules of `bazel query --output=streamed_jsonproto` with all their
+    attributes, and the build events of `bazel test` cut down to the kinds and fields the
+    tool reads. Paths of the builder are replaced by `/builder/...`."""
+
+    def data(self, name):
+        with open(os.path.join(HERE, "testdata", name), encoding="utf-8") as f:
+            return f.read()
+
+    def test_the_real_query_output_gives_a_plan(self):
+        rules, problems = proof_report.read_plan(self.data("bazel-9.3.1-query.jsonl"))
+        self.assertEqual(problems, [])
+        self.assertEqual(len(rules), 16)
+        self.assertEqual({r["rule"] for r in rules.values()}, {"_library", "_binary", "_dev", "_crate_test", "filegroup"})
+        self.assertFalse({r["rule"] for r in rules.values()} - set(proof_report.KNOWN_RULES))
+        targets = {t["label"].rsplit(":", 1)[1]: t for t in proof_report.plan_targets(rules, set(rules), ["//rust/crates/exo_hash/..."])}
+        self.assertEqual(sorted(targets), ["exo_hash", "exo_hash_files", "exo_hash_test", "exo_hash_test_harness", "exo_hash_test_harness_files",
+                                           "exo_hash_test_io_harness", "exo_hash_test_io_harness_files"])
+        whole = {"proved": True, "unproved_modules": [], "unproved_test_modules": [], "proves_on_build": True, "axioms": [], "processor": ""}
+        self.assertEqual((targets["exo_hash"]["role"], targets["exo_hash"]["proving"]), ("crate", whole))
+        self.assertEqual((targets["exo_hash_test_harness"]["role"], targets["exo_hash_test_harness"]["proving"]), ("harness", whole))
+        self.assertEqual(targets["exo_hash_test"]["harnesses"], ["//rust/crates/exo_hash:exo_hash_test_harness", "//rust/crates/exo_hash:exo_hash_test_io_harness"])
+        self.assertEqual((targets["exo_hash_test"]["role"], targets["exo_hash_test"]["harness_proving"]), ("test", True))
+
+    def test_the_real_events_give_every_target_its_outcome(self):
+        rules, _ = proof_report.read_plan(self.data("bazel-9.3.1-query.jsonl"))
+        targets = proof_report.plan_targets(rules, set(rules), ["//rust/crates/exo_hash/..."])
+        read = proof_report.read_events(os.path.join(HERE, "testdata", "bazel-9.3.1-events.jsonl"))
+        self.assertEqual((read["version"], read["exit"], read["exit_name"], read["last"], read["torn"]), ("9.3.1", 0, "SUCCESS", True, 0))
+        self.assertEqual(sorted(read["expanded"]), sorted(t["label"] for t in targets))
+        self.assertFalse([o for o in read["options"] if proof_report.unknown_option(o) and not o.startswith("--build_event_json_file=")])
+        report = {"targets": targets, "plan": {}, "build": {}}
+        proof_report.apply_events(report, read, lambda text: text)
+        self.assertEqual({t["build"] for t in report["targets"]}, {"built"})
+        self.assertEqual([t["test"] for t in report["targets"] if t["role"] == "test"], ["passed"])
+        self.assertEqual((report["build"]["stream_complete"], report["build"]["events_exit"], report["plan"]["not_expanded"]), (True, 0, []))
+        self.assertNotIn("planned", "".join(str(t) for t in report["targets"]))
 
 
 class ThisRepository(unittest.TestCase):
@@ -1178,6 +1529,36 @@ class ThisRepository(unittest.TestCase):
                     text = f.read()
                 self.assertNotIn("/home/", text)
                 self.assertNotIn("/Users/", text)
+
+    def test_the_document_gives_the_figures_of_the_recorded_runs(self):
+        with open(os.path.join(HERE, "REPORT.md"), encoding="utf-8") as f:
+            text = f.read()
+        loaded = {name: proof_report.load(os.path.join(HERE, "runs", name + ".json")) for name in ("complete", "interrupted")}
+
+        def count(report, key, word, tests=False):
+            return sum(t.get(key) == word for t in report["targets"] if t["requested"] and (t["role"] == "test" or not tests))
+
+        whole, cut = loaded["complete"], loaded["interrupted"]
+        total = len(whole["targets"])
+        self.assertEqual(len(cut["targets"]), total)
+        for expected in (
+            f"| Targets built | {count(whole, 'build', 'built')} of {total} | {count(cut, 'build', 'built')} of {total}; {count(cut, 'build', 'not run')} `not run` |",
+            f"| Tests | {count(whole, 'test', 'passed', True)} `passed` | {count(cut, 'test', 'passed', True)} `passed`, {count(cut, 'test', 'not run', True)} `not run` |",
+            f"| Bazel's exit code | {whole['build']['exit']} | {cut['build']['exit']} |",
+            f"| Verdict | `{whole['verdict']['result']}` | `{cut['verdict']['result']}` |",
+            f"Exograph `{whole['source']['exograph']['revision']}`",
+            f"Rattle `{whole['source']['rattle']['revision']}`",
+            f"compiler `{whole['source']['rattle']['compiler_sha256']}`",
+            f"Bazel {whole['tools']['bazel']}",
+            f"report {cut['id']} (interrupted, incomplete)",
+        ):
+            self.assertIn(expected, text)
+        for report in loaded.values():
+            self.assertEqual(report["source"], {**report["source"], "exograph": whole["source"]["exograph"], "rattle": whole["source"]["rattle"]})
+        # The citations that the document shows.
+        by_label = {t["label"]: t for t in cut["targets"]}
+        self.assertEqual(proof_report.evidence(cut, by_label["//rt/crates/exo_hash:exo_hash_rt"]), "proved")
+        self.assertEqual(proof_report.evidence(cut, by_label["//rt/crates/exo_tools:exo_tools_rt"]), "not run")
 
 
 if __name__ == "__main__":
